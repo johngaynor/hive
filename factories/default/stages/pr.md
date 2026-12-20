@@ -47,7 +47,7 @@ When a resolution would change what a Done when item says, you cannot settle it.
    - **Brought up to date:** only when the merge in section 2 had conflicts. The merge commit, and the files that conflicted.
 4. Give the description on stdin, as a heredoc: `--body-file - <<'EOF'`, then the description on the lines below, then `EOF` on a line of its own. Keep the quotes around `EOF`, since without them the shell runs what is between backticks in the description. Never put the description on the command line itself, such as with `--body`, where the shell would run that too. Write no file for it, since hive keeps the worktree of a merged card that has a file left in it.
 5. Open the pull request into the default branch with `gh pr create --base <default branch> --title <title> --body-file - <<'EOF'`, never as a draft. If the branch already has an open pull request, update that one with `gh pr edit --title <title> --body-file - <<'EOF'` instead of opening another.
-6. Read the pull request back with `gh pr view <url>`, and check that its description says what you wrote.
+6. Read the pull request back with `gh pr view`, and check that its description says what you wrote.
 
 Don't wait for the checks on it. hive's watch does. It tells the human once every one has passed, so that they are never asked to merge work whose check may yet fail, or it has GitHub merge the pull request then, or merges it itself, where the repo has asked for that.
 
