@@ -14,7 +14,8 @@ const RUNS = (choice: "vibe" | "work") => {
   const terminals = choice === "work" ? [["layout.select", { stack: "right-body", child: "work" }]] : [];
   return [...["hive-tests", "hive-services", "hive-limits", "hive-load", "middle"].map((id) => [vibe, { id }]), [work, { id: "hive-work" }], ...terminals];
 };
-const layoutRuns = () => world.runs.filter(([what]: [string]) => what === "layout.hide" || what === "layout.show" || what === "layout.select");
+/** Those of the bar's block, which bar.test.ts checks, are left out. */
+const layoutRuns = () => world.runs.filter(([what, asked]: [string, { id?: string }]) => (what === "layout.hide" || what === "layout.show" || what === "layout.select") && asked?.id !== "hive-bar");
 const selects = () => world.runs.filter(([what]: [string]) => what === "layout.select");
 const stack = (active: string) => ({ id: "right-body", active, children: [] });
 
