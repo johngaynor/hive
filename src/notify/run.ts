@@ -6,13 +6,19 @@
 
 import { randomInt } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
+import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { AlreadyRuns } from "../dispatcher.ts";
 import { HiveError } from "../error.ts";
+import { EVENTS } from "../events.ts";
+import type { Event } from "../events.ts";
+import { readLines } from "../log.ts";
 import { NOTIFYING, notifierFile } from "../reach.ts";
 import { hiveFolder, lock, save } from "../store.ts";
+import { messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
+import type { Asked, Sent } from "./cards.ts";
 import { NOTIFIERS } from "./index.ts";
-import { findToken } from "./notifier.ts";
+import { Refused, findToken } from "./notifier.ts";
 import type { Notifier, Update } from "./notifier.ts";
 
 /** What pairs a chat, and what its sender is told then. */
@@ -39,7 +45,17 @@ export interface Told {
 /** The service that hive tells the human through. There is only Telegram yet. */
 const notifier = (): Notifier => NOTIFIERS[0]!;
 
-/** Reads the bot's updates until `stop`, and pairs the first chat that sends the code. Throws AlreadyRuns when another notifier runs on this computer. */
+/** How often the notifier looks for new events, in milliseconds. */
+const LOOK = 500;
+
+/** How long a card that an event says has stopped may still show as running, as its hive ends, in milliseconds. */
+const SETTLE = 10_000;
+
+/** How long a message's buttons and replies are kept, in days, as long as the events file keeps its lines. */
+const KEPT_DAYS = 8;
+const DAY = 24 * 60 * 60 * 1000;
+
+/** Reads the bot's updates until `stop`, pairs the first chat that sends the code, and sends the paired chat each new event, with buttons that act on its card. Throws AlreadyRuns when another notifier runs on this computer. */
 export async function notify(on: Told, stop: AbortSignal, { again = AGAIN } = {}): Promise<void> {
   hiveFolder("notifier");
   const free = lock(notifierFile("lock"), NOTIFYING);
@@ -47,35 +63,168 @@ export async function notify(on: Told, stop: AbortSignal, { again = AGAIN } = {}
   try {
     const service = notifier();
     const token = await findToken(service);
-    on.listening?.(await service.check(token));
-    let offset = Number(read("offset") ?? 0) || 0;
-    while (!stop.aborted) {
-      let updates: Update[];
-      try {
-        updates = await service.updates(token, offset, stop);
-      } catch (error) {
-        if (stop.aborted) break;
-        if (!(error instanceof HiveError)) throw error;
-        on.says(`${error.message}\nIt tries again in ${again / 1000} seconds.`);
-        await wait(again, undefined, { signal: stop }).catch(() => {});
-        continue;
-      }
-      for (const update of updates) {
-        await take(service, token, update, on);
-        offset = update.id + 1;
-        save(notifierFile("offset"), `${offset}\n`);
-      }
-    }
+    const bot = await service.check(token);
+    startCursor(); // Before it says that it runs, so that it sends each event written after that.
+    on.listening?.(bot);
+    // Each goes on by itself, so that neither waits while the other tries again, and both end when either fails.
+    const ended = new AbortController();
+    const both = AbortSignal.any([stop, ended.signal]);
+    const loops = [readUpdates(service, token, on, both, again), sendEvents(service, token, on, both, again)].map((loop) => loop.catch((error: unknown) => (ended.abort(), Promise.reject(error))));
+    const [failed] = (await Promise.allSettled(loops)).flatMap((result) => (result.status === "rejected" ? [result.reason as unknown] : []));
+    if (failed !== undefined) throw failed;
   } finally {
     free();
   }
 }
 
-/** Pairs the chat of `update` when it sends the code and no chat is paired yet. Any other chat gets no answer, and is noted by its id alone, since its text can be anything. */
+/** Takes the bot's updates, in turn, until `stop`. */
+async function readUpdates(service: Notifier, token: string, on: Told, stop: AbortSignal, again: number): Promise<void> {
+  let offset = Number(read("offset") ?? 0) || 0;
+  while (!stop.aborted) {
+    let updates: Update[];
+    try {
+      updates = await service.updates(token, offset, stop);
+    } catch (error) {
+      if (stop.aborted) break;
+      if (!(error instanceof HiveError)) throw error;
+      on.says(`${error.message}\nIt tries again in ${again / 1000} seconds.`);
+      await wait(again, undefined, { signal: stop }).catch(() => {});
+      continue;
+    }
+    for (const update of updates) {
+      await take(service, token, update, on);
+      offset = update.id + 1;
+      save(notifierFile("offset"), `${offset}\n`);
+    }
+  }
+}
+
+/** The last event that the notifier has seen to, by its id and time. */
+interface Cursor {
+  id: string;
+  time: string;
+}
+
+/** A notifier that has never read the events starts after the last one there is, so that it sends nothing from before it ran. */
+function startCursor(): void {
+  if (read("events") !== null) return;
+  const last = readLines<Partial<Event>>(eventsFile()).at(-1);
+  const cursor: Cursor = typeof last?.id === "string" && typeof last.time === "string" ? { id: last.id, time: last.time } : { id: "", time: new Date().toISOString() };
+  save(notifierFile("events"), `${JSON.stringify(cursor)}\n`);
+}
+
+/** The events written after the cursor: those after its line, or, once that has been trimmed away, those written from its time on, since another hive may have written one in the same millisecond. */
+function eventsAfter(cursor: Cursor): Event[] {
+  const lines = readLines<Event>(eventsFile()).filter((line) => typeof line?.id === "string" && typeof line.time === "string" && typeof line.event === "string");
+  const at = lines.findIndex(({ id }) => id === cursor.id);
+  return at >= 0 ? lines.slice(at + 1) : lines.filter(({ time }) => Date.parse(time) >= Date.parse(cursor.time));
+}
+
+const eventsFile = () => path.join(hiveFolder(), EVENTS);
+
+/** Sends the paired chat each event once, in order, until `stop`. One that can't be sent for now is tried again, and one that Telegram refuses is passed over. With no chat paired, the events are passed over. */
+async function sendEvents(service: Notifier, token: string, on: Told, stop: AbortSignal, again: number): Promise<void> {
+  while (!stop.aborted) {
+    let pause = LOOK;
+    const cursor = JSON.parse(read("events") ?? "null") as Cursor | null ?? { id: "", time: new Date(0).toISOString() };
+    for (const event of eventsAfter(cursor)) {
+      if (stop.aborted) return;
+      const chat = read("chat");
+      if (chat !== null) {
+        try {
+          await sendEvent(service, token, chat, event, stop);
+        } catch (error) {
+          if (stop.aborted) return;
+          if (!(error instanceof HiveError)) throw error;
+          if (!(error instanceof Refused)) {
+            on.says(`${error.message}\nIt tries again in ${again / 1000} seconds.`);
+            pause = again;
+            break;
+          }
+          on.says(`${error.message}\nThe ${event.event} event of ${event.card ?? event.routine ?? event.repo} isn't sent.`);
+        }
+      }
+      save(notifierFile("events"), `${JSON.stringify({ id: event.id, time: event.time } satisfies Cursor)}\n`);
+    }
+    await wait(pause, undefined, { signal: stop }).catch(() => {});
+  }
+}
+
+/** Sends `event` to `chat`, and keeps what it sent. A card that the event says has stopped is given a moment to show so, as its hive ends, since its buttons go by how it stands. */
+async function sendEvent(service: Notifier, token: string, chat: string, event: Event, stop: AbortSignal): Promise<void> {
+  let card = event.worktree === undefined ? null : await standOf(event.worktree);
+  if (event.event === "needs-human" || event.event === "failed") {
+    for (const end = Date.now() + SETTLE; card?.status === "Working" && Date.now() < end && !stop.aborted; card = await standOf(event.worktree!)) await wait(250);
+  }
+  const all = readSent();
+  const n = all.next;
+  const { text, sending, links, keys } = messageOf(event, card, n);
+  const message = await service.send(token, chat, text, sending);
+  const now = Date.now();
+  saveSent({ next: n + 1, sent: [...all.sent.filter(({ at }) => at > now - KEPT_DAYS * DAY), { n, chat, message, at: now, text, links, worktree: event.worktree ?? null, keys }] });
+}
+
+/** The messages sent of events, and the number of the next. */
+interface AllSent {
+  next: number;
+  sent: Sent[];
+}
+
+function readSent(): AllSent {
+  try {
+    const all = JSON.parse(readFileSync(notifierFile("sent"), "utf8")) as AllSent;
+    if (Number.isInteger(all.next) && Array.isArray(all.sent)) return all;
+  } catch {
+    // None was sent yet, or what was kept can't be read, so a press of an old button finds nothing.
+  }
+  return { next: 1, sent: [] };
+}
+
+function saveSent(all: AllSent): void {
+  save(notifierFile("sent"), `${JSON.stringify(all)}\n`);
+}
+
+/** Does what the paired chat asked of a message: a press of one of its buttons, or a reply to it. Anything else from that chat is passed over. */
+async function fromPaired(service: Notifier, token: string, chat: string, update: Update, on: Told): Promise<void> {
+  const all = readSent().sent.filter((sent) => sent.chat === chat);
+  let sent: Sent | undefined;
+  let asked: Asked;
+  if (update.press !== null) {
+    await service.answerPress(token, update.press.id).catch((error: unknown) => {
+      if (!(error instanceof HiveError)) throw error;
+      on.says(error.message);
+    });
+    const press = pressOf(update.press.data);
+    if (press === null) return;
+    sent = all.find(({ n }) => n === press.n);
+    asked = { letter: press.letter };
+  } else if (update.replyTo !== null && update.text.trim() !== "") {
+    sent = all.find(({ message }) => message === update.replyTo);
+    asked = { reply: update.text.trim() };
+  } else return;
+  if (sent === undefined) return; // A message from before what is kept, or of no event.
+  const way = wayOf(sent, asked, sent.worktree === null ? null : await standOf(sent.worktree));
+  let outcome: string;
+  if ("not" in way) outcome = way.not;
+  else {
+    const { ok, said } = await runIn(sent.worktree!, way.command);
+    outcome = ok ? `Sent: ${way.shown}` : `Not sent: ${way.shown} failed: ${said}`;
+    on.says(`${ok ? "Ran" : "Couldn't run"} ${way.shown.split(" ").slice(0, 2).join(" ")} in ${sent.worktree}.`);
+  }
+  try {
+    await service.edit(token, chat, sent.message, `${sent.text}\n\n${outcome}`.slice(0, 4096), [sent.links]);
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    on.says(error.message);
+  }
+}
+
+/** Pairs the chat of `update` when it sends the code and no chat is paired yet, and does what the paired chat asks. Any other chat gets no answer, and is noted by its id alone, since its text can be anything. */
 async function take(service: Notifier, token: string, update: Update, on: Told): Promise<void> {
   if (update.chat === null) return;
   const chat = read("chat");
-  if (update.chat === chat) return; // Nothing is asked of the paired chat yet.
+  if (update.chat === chat) return fromPaired(service, token, chat, update, on);
+  if (update.press !== null) return void on.says(`Ignored an update from chat ${update.chat}, which isn't paired.`);
   const code = read("code");
   const text = update.text.trim();
   if (chat === null && code !== null && (text === code || text === `/start ${code}`)) {
@@ -123,7 +272,7 @@ export async function sendTest(): Promise<string> {
 }
 
 /** What one of the notifier's files holds, or null when it isn't there or is empty. */
-function read(name: "chat" | "code" | "offset"): string | null {
+function read(name: "chat" | "code" | "offset" | "events"): string | null {
   try {
     return readFileSync(notifierFile(name), "utf8").trim() || null;
   } catch {

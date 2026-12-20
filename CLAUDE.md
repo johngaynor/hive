@@ -27,7 +27,7 @@ A test file that you add or change is an area of its own. For any other file, fi
 | `src/code.ts` | `cli-restart` `dispatcher-restart` `watch-main` `watch-restart` `worker-updates` |
 | In `src/`: `watch.ts`, `breakdown.ts`, `github.ts` | `watch` `watch-answers` `watch-archives` `watch-automerge` `watch-automerge-off` `watch-breakdown` `watch-breakdown-restart` `watch-canceled` `watch-carries-on` `watch-fixes` `watch-leaves` `watch-limit` `watch-main` `watch-merged` `watch-parent-frees` `watch-parents` `watch-protected` `watch-restart` `watch-rounds` `watch-starts` `watch-stops` `watch-todo` `watch-trouble` `watch-updates` `watch-upwards` `cli-breakdown` `cli-watch` `github` `stands` `tests-panel` |
 | `src/card.ts`, and all in `src/trackers/` | `card` `cli` `cli-starts` `cli-breakdown` `linear-questions` `watch-answers` `watch-archives` `watch-breakdown` `watch-canceled` `watch-leaves` `watch-parents` `watch-starts` `watch-todo` `routine` `herdr` `settings` |
-| All in `src/notify/` | `notifier` `install` `cli` `chats` |
+| All in `src/notify/` | `notifier` `notifier-events` `install` `cli` `chats` |
 | `src/ended.ts` | `routine` `herdr` `ended` |
 | `src/compute.ts` | `compute` `tests-saved` |
 | `src/plain.ts` | `plain` `cli-terminal` `tests` `routine` |
