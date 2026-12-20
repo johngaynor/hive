@@ -5,12 +5,18 @@
 // that Docker picks each one and no two cards' ports can clash.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, totalmem } from "node:os";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { stringify } from "yaml";
 import { HiveError } from "./error.ts";
 import type { StepServices } from "./factory.ts";
+import { hiveFolder, save } from "./files.ts";
 import { ignoreFile } from "./git.ts";
+import { isGoing, thisProcess } from "./lock.ts";
+import { nth } from "./plain.ts";
+import { clearServicesWait, noteServicesWait } from "./services-wait.ts";
 
 /** The recipes that hive knows how to run. */
 export const RECIPES = ["postgres", "redis", "command"] as const;
@@ -331,6 +337,157 @@ export function servicesDown(folder: string): void {
   if (!docker(folder, ["compose", "-p", projectOf(folder), "down", "-v"]).ok) return;
   upIn.delete(folder);
   rmSync(file, { force: true });
+}
+
+/** The file in ~/.hive that sets how many cards on this Mac may have their services up at once. */
+export const SLOTS_FILE = "service-slots";
+
+/** A gigabyte, as hw.memsize counts it. */
+const GB = 1024 ** 3;
+
+/** How full this Mac's memory is, as macOS says. */
+export type Pressure = "normal" | "warning" | "critical";
+
+const PRESSURE: Record<string, Pressure> = { 1: "normal", 2: "warning", 4: "critical" };
+
+/**
+ * This Mac's memory, in bytes, and its pressure, as herdr/mods/hive/load.ts
+ * reads them. sysctl comes from the PATH, with /usr/sbin last, as in
+ * read-load.sh. When it can't say, the memory is what Node says, and the
+ * pressure counts as normal, so that a Mac that can't be read waits for nothing.
+ */
+export function memoryHere(): { size: number; pressure: Pressure } {
+  const run = spawnSync("sysctl", ["hw.memsize", "kern.memorystatus_vm_pressure_level"], { encoding: "utf8", env: { ...process.env, PATH: `${process.env.PATH}${path.delimiter}/usr/sbin` } });
+  const said = run.stdout ?? "";
+  const size = Number(/^hw\.memsize: (\d+)$/m.exec(said)?.[1] ?? totalmem());
+  const level = /pressure_level: ([124])$/m.exec(said)?.[1];
+  return { size, pressure: level === undefined ? "normal" : PRESSURE[level]! };
+}
+
+/** The service slots of a Mac with `size` bytes of memory when no file sets them: one for each 4 GB above 8 GB, and never fewer than 1. */
+export function defaultSlots(size: number): number {
+  return Math.max(1, Math.floor((size / GB - 8) / 4));
+}
+
+/**
+ * How many cards on this Mac may have their services up at once: the whole
+ * number in ~/.hive/service-slots, or else the default for its memory. When the
+ * file holds anything but a whole number above 0, `wrong` says so, and the
+ * default counts.
+ */
+export function serviceSlots(size = memoryHere().size): { slots: number; wrong?: string } {
+  const fallback = defaultSlots(size);
+  let text: string;
+  try {
+    text = readFileSync(path.join(homedir(), ".hive", SLOTS_FILE), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { slots: fallback };
+    throw error;
+  }
+  const held = text.trim();
+  if (/^\d+$/.test(held) && Number(held) > 0) return { slots: Number(held) };
+  const gb = Math.round(size / GB);
+  return { slots: fallback, wrong: `~/.hive/${SLOTS_FILE} holds ${JSON.stringify(held)}, which isn't a whole number above 0, so hive takes ${fallback} service slot${fallback === 1 ? "" : "s"}, one for each 4 GB of this Mac's ${gb} GB above 8 GB, and never fewer than 1.` };
+}
+
+/** The folder in ~/.hive with a file for each card that waits for a service slot, or has one and is bringing its services up. */
+const LINE = "services-line";
+
+/** How often a card that waits looks again, in milliseconds. */
+const LOOKS_EVERY = 1000;
+
+/** A card in the line. */
+interface InLine {
+  /** Its file's name, which sorts by when it began to wait. */
+  name: string;
+  checkout: string;
+  /** Whether it waits, or has its slot and is bringing its services up. */
+  state: "waiting" | "starting";
+}
+
+/** How many cards this hive has put in the line, so that two of its own that join in the same millisecond have names of their own. */
+let joined = 0;
+
+/**
+ * The worktrees that have a service stack up, by the label on their containers,
+ * so that a card whose hive has crashed keeps none, once its containers are gone.
+ * Null when Docker can't say.
+ */
+function stacksUp(folder: string): string[] | null {
+  const listed = docker(folder, ["ps", "--filter", `label=${WORKTREE_LABEL}`, "--format", `{{.Label "${WORKTREE_LABEL}"}}`]);
+  if (!listed.ok) return null;
+  return [...new Set(listed.said.split("\n").filter((line) => line.trim() !== ""))];
+}
+
+/** Each card in the line, in the order that it began to wait. One whose hive has ended is taken out of it. */
+function lineIn(folder: string): InLine[] {
+  const all: InLine[] = [];
+  for (const name of readdirSync(folder).filter((name) => /^\d+-\d+-\d+$/.test(name)).sort()) {
+    const file = path.join(folder, name);
+    try {
+      const { by, checkout, state } = JSON.parse(readFileSync(file, "utf8")) as { by: string; checkout: string; state: InLine["state"] };
+      if (isGoing(by)) all.push({ name, checkout, state });
+      else rmSync(file, { force: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; // Its card has just left the line.
+    }
+  }
+  return all;
+}
+
+/**
+ * Waits for a service slot for the card in `folder`, unless its stack is up
+ * already, and gives back what frees the line once its services are up, or have
+ * failed to come up. A card whose stack is up is in the line without waiting
+ * until then, since bringing up other services takes its stack down first. Cards wait in the order that they began to, while every
+ * slot is taken, by the stacks that are up and the cards that are bringing
+ * theirs up, and while macOS says that memory pressure is at warning or worse.
+ * While it waits, it notes where the card stands, for the watch and the Herdr
+ * panel. It waits for nothing when Docker can't say what is up, since bringing
+ * the services up then fails with why.
+ */
+export async function takeSlot(folder: string): Promise<() => void> {
+  const stacks = upIn.has(folder) ? [folder] : stacksUp(folder);
+  if (stacks === null) return () => {};
+  const line = hiveFolder(LINE);
+  const name = `${String(Date.now()).padStart(15, "0")}-${process.pid}-${++joined}`;
+  const entry = path.join(line, name);
+  const by = thisProcess();
+  const write = (state: InLine["state"]) => save(entry, JSON.stringify({ by, checkout: folder, state }));
+  const leave = () => rmSync(entry, { force: true });
+  // Its stack has the slot already, as after the step before or a hive that was killed. Bringing up other services takes it down first, so it holds its place meanwhile, or the next in line would take the slot.
+  if (stacks.includes(folder)) {
+    write("starting");
+    return leave;
+  }
+  write("waiting");
+  try {
+    let noted = "";
+    let warned = false;
+    for (let up: string[] | null = stacks; up !== null; up = stacksUp(folder)) {
+      const { size, pressure } = memoryHere();
+      const { slots, wrong } = serviceSlots(size);
+      if (wrong !== undefined && !warned) console.error(wrong);
+      warned = true;
+      const others = lineIn(line).filter((one) => one.name !== name);
+      const ahead = others.filter((one) => one.state === "waiting" && one.name < name).length;
+      const taken = new Set([...up, ...others.filter((one) => one.state === "starting").map((one) => one.checkout)]);
+      taken.delete(folder);
+      const full = taken.size >= slots;
+      if (ahead === 0 && !full && pressure === "normal") break;
+      const doing = ahead > 0 || full ? `waiting for services, ${ahead === 0 ? "next" : nth(ahead + 1)} in line` : "waiting for services, memory pressure is high";
+      if (doing !== noted) noteServicesWait(folder, doing);
+      noted = doing;
+      await setTimeout(LOOKS_EVERY);
+    }
+    write("starting");
+  } catch (error) {
+    leave();
+    throw error;
+  } finally {
+    clearServicesWait(folder);
+  }
+  return leave;
 }
 
 /** A Compose project that hive brought up for a card, by its name, and the worktree that its containers are labelled with. */
