@@ -1,0 +1,270 @@
+// How hive test and the workers reach the dispatcher: where its files are, how to
+// ask it something, and the lines that tell of a run.
+//
+// It has two tokens. The workers' lets whoever has it take runs and report on
+// them, and each worker's computer has a copy. Its own lets whoever has it run any
+// code on each machine that has a worker, so it never leaves the dispatcher's
+// computer, and works only from there. Both are only ever read from their files
+// and sent to the dispatcher, and are in no argument, environment or output.
+
+import { existsSync, readFileSync } from "node:fs";
+import { request } from "node:http";
+import type { ClientRequest } from "node:http";
+import { BlockList, isIP, isIPv6 } from "node:net";
+import { homedir } from "node:os";
+import path from "node:path";
+import { HiveError } from "../error.ts";
+import { heldSince, isHeld } from "../lock.ts";
+
+/** Where what runs on the dispatcher's own computer reaches it. */
+export const HOST = "127.0.0.1";
+
+/** The port when none is named, which is hive on the keys of a phone. */
+export const PORT = 4483;
+
+/**
+ * Which way the dispatcher and a worker talk to each other. Make it one higher
+ * with each change to that: a route, a header, or a line of a run, with what
+ * worker.sh puts in the output. A worker whose number is another gets no runs.
+ * For it to hear why, `GET /work` with `worker`, `id` and `version` is never to
+ * change, nor are the dispatcher's answers to it: 204, 401 for the token, and 409
+ * with why as its text, and with the header OTHER_HIVE when this number is why. By
+ * that header a worker knows to update itself.
+ *
+ * hive test has no such number, and one may wait while hive is updated. So `GET`
+ * and `DELETE /runs/<id>` are never to change either, nor is what it is told of a
+ * run in any way that an older one can't read. An older one sends the workers'
+ * token, so those two take either. Nor has a dispatcher such a number
+ * for hive test. So one that can run only some areas of the tests says so in each
+ * answer about a run, in the header AREAS, and hive test goes by that.
+ */
+export const PROTOCOL = 5; // 5 is the first whose worker.sh sandboxes the tests, which an older worker's doesn't.
+
+/** The header that is `yes` in the dispatcher's answer to a worker whose PROTOCOL is another, and in no other answer. */
+export const OTHER_HIVE = "x-other-hive";
+
+/** The header that is `yes` in what a dispatcher that knows areas answers to hive test, and that has the areas of a run that goes to a worker, as a part of a URL. */
+export const AREAS = "x-areas";
+
+/** The areas in a text that has them with a space between, as they are sent and kept. None stands for all the tests. */
+export function areasIn(text: string | null | undefined): string[] {
+  return text ? text.split(" ") : [];
+}
+
+/** How long a worker can have a run before it is ended, in milliseconds. The README, and what agents are told, name it too. */
+export const LIMIT = 60 * 60_000;
+
+/** How much of a run's output can wait for whoever is to get it, in bytes, before the tests are held up. */
+export const MOST_WAITING = 64 * 1024 * 1024;
+
+/** The name of the worker on the dispatcher's own computer, as Herdr calls that. No other worker can have it, since it has a space. */
+export const OWN = "this Mac";
+
+/** How worker.sh ends when it can't run the tests. */
+export const NOT_RUN = 255;
+
+/** What is so while the dispatcher's lock is held. */
+export const DISPATCHING = "a dispatcher is running on this computer";
+
+/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. */
+export function dispatcherFile(name: "lock" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl"): string {
+  return path.join(homedir(), ".hive", "dispatcher", name);
+}
+
+/** The process of the dispatcher that runs on this computer, and since when, or null when none does. */
+export function dispatcherOf(): { pid: number; since: Date } | null {
+  return heldSince(dispatcherFile("lock"), DISPATCHING);
+}
+
+/** What is so while the notifier's lock is held. */
+export const NOTIFYING = "a notifier is running on this computer";
+
+/** One of the notifier's files, in a folder of their own: its lock, the chat that is paired, the code that pairs one, where the updates go on from, the last event that it has seen to, and the messages that it sent of events. */
+export function notifierFile(name: "lock" | "chat" | "code" | "offset" | "events" | "sent"): string {
+  return path.join(homedir(), ".hive", "notifier", name);
+}
+
+/** The process of the notifier that runs on this computer, and since when, or null when none does. */
+export function notifierOf(): { pid: number; since: Date } | null {
+  return heldSince(notifierFile("lock"), NOTIFYING);
+}
+
+/** What it takes to reach a dispatcher. With no token here, that is empty. */
+export interface Dispatcher {
+  host: string;
+  port: number;
+  token: string;
+}
+
+/** The dispatcher that runs on this computer, with its own token, or null when none does, or it can't take a run yet. One of an older hive has only the workers' token, and takes that for all. */
+export function dispatcherHere(): Dispatcher | null {
+  const file = dispatcherFile("port");
+  if (!existsSync(file) || !isHeld(dispatcherFile("lock"), DISPATCHING)) return null;
+  try {
+    return { host: HOST, port: Number(readFileSync(file, "utf8")), token: tokenHere("own-token") || tokenHere() };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return null; // It has just ended.
+  }
+}
+
+/** The token that this computer has in that file, which is the workers' unless another is named, or nothing when it has none. */
+export function tokenHere(name: "token" | "own-token" = "token"): string {
+  const file = dispatcherFile(name);
+  return existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+}
+
+/** The host and port in an address such as mac.local, 10.0.0.5:4483 or [fe80::1]:4483. */
+export function addressIn(text: string): Pick<Dispatcher, "host" | "port"> {
+  const [, v6, name, said = String(PORT)] = /^(?:\[([^\]\s]+)\]|([^\s:/@[\]]+))(?::(\d+))?$/.exec(text) ?? [];
+  const [host, port] = [v6 ?? name, Number(said)];
+  if (host === undefined || port < 1 || port > 65535) throw new HiveError(`${text} is no address of a dispatcher. Give its computer's name or IP address, such as mac.local, and :port after it when that isn't ${PORT}.`);
+  return { host, port };
+}
+
+/** Whether a worker on another computer can have this name, which is also to be one for ssh. */
+export function isName(text: string): boolean {
+  return /^(?!-)[^\s\p{C}]{1,255}$/u.test(text);
+}
+
+/** The file in which the user can name this computer. */
+function nameFile(): string {
+  return path.join(homedir(), ".hive", "name");
+}
+
+/** The name that the user gave this computer, as its file has it now, or null when it has none that can be one. */
+export function ownName(): string | null {
+  try {
+    const name = readFileSync(nameFile(), "utf8").trim();
+    return isName(name) ? name : null;
+  } catch {
+    return null; // There is none, or it can't be read, which checkOwnName tells of.
+  }
+}
+
+/** What this computer is called where a machine is named. */
+export function ownNameOrOwn(): string {
+  return ownName() ?? OWN;
+}
+
+/** What the worker called `worker` is called where that is read, which differs only for the dispatcher's own. */
+export function shownName(worker: string): string {
+  return worker === OWN ? ownNameOrOwn() : worker;
+}
+
+/** Whether `name` is the one that the user gave this computer, which no worker can have. */
+export function isOwnName(name: string, own = ownName()): boolean {
+  return own !== null && bare(name) === bare(own);
+}
+
+/** Throws a HiveError when the file with this computer's name has one that it can't have, or can't be read. */
+export function checkOwnName(): void {
+  const file = nameFile();
+  let name: string;
+  try {
+    name = readFileSync(file, "utf8").trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw new HiveError(`This computer's name can't be read from ${file}: ${(error as Error).message}`);
+  }
+  if (name !== "" && !isName(name)) throw new HiveError(`This computer can't be called ${name}, which is the name in ${file}. Put one with no spaces there, such as john-ms-m5m, or remove the file.`);
+}
+
+/** The file in which the user can name the address that the dispatcher listens on. */
+export function addressFile(): string {
+  return path.join(homedir(), ".hive", "address");
+}
+
+/** The IP address that the dispatcher of this computer is to listen on, as its file has it now, or null when there is none, for HOST alone. It throws a HiveError when the file has anything else or can't be read, since it must not listen on every network then. */
+export function ownAddress(): string | null {
+  const file = addressFile();
+  let address: string;
+  try {
+    address = readFileSync(file, "utf8").trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new HiveError(`The address to listen on can't be read from ${file}: ${(error as Error).message}`);
+  }
+  if (address === "") return null;
+  if (isIP(address) === 0) throw new HiveError(`The dispatcher can't listen on ${address}, which is in ${file}, since that is no IP address. Put one of this computer's there, such as its Tailscale address, or remove the file to listen only on ${HOST}, for this computer alone.`);
+  if (isOneOf(address, ["0.0.0.0", "::"])) throw new HiveError(`${address}, which is in ${file}, isn't one address but stands for every network. Put one of this computer's IP addresses there, such as its Tailscale address, or remove the file to listen only on ${HOST}, for this computer alone.`);
+  return isOneOf(address, [HOST]) ? HOST : address;
+}
+
+/** Whether an IP address is one of those, in whatever way it is written, such as ::ffff:127.0.0.1 for 127.0.0.1. */
+function isOneOf(address: string, those: string[]): boolean {
+  const family = (one: string) => (isIPv6(one) ? "ipv6" : "ipv4");
+  const list = new BlockList();
+  for (const one of those) list.addAddress(one, family(one));
+  return list.check(address, family(address));
+}
+
+/** A computer's name in lower case, without the user in front and the .local after it, which a Mac's hostname may have or not. */
+export function bare(name: string): string {
+  return name.split("@").at(-1)!.toLowerCase().replace(/\.local$/, "");
+}
+
+/**
+ * Begins a request to the dispatcher. It isn't a fetch, which gives up on an answer that is silent for 5 minutes, as slow tests can be.
+ * When the connection breaks or `signal` stops it, whoever waits for the answer or reads it gets the error.
+ */
+export function ask({ host, port, token }: Dispatcher, method: "GET" | "POST" | "DELETE", route: string, query: Record<string, string>, signal?: AbortSignal): ClientRequest {
+  const headers = token === "" ? {} : { authorization: `Bearer ${token}` };
+  const made = request({ host, port, method, path: `${route}?${new URLSearchParams(query)}`, headers, agent: false, signal });
+  made.on("error", () => {}); // Once the answer has begun, no one else here listens for it, and a version of node that gives one then would end this process.
+  return made;
+}
+
+/**
+ * What is told of a run, a line of JSON at a time. The dispatcher says whether it
+ * waits or runs, with the machine when that is another one, how many runs go out
+ * before it each time that changes, and why it goes back in the queue. The worker
+ * tells the rest: what the tests print, in base64 so that each byte stays as it
+ * is, and how the run ended, as its exit code or as why there is none. It tells
+ * the dispatcher alone why a run couldn't start. When no worker can do the run,
+ * the dispatcher says that it failed, and in `why` the reason of each worker, such
+ * as `mini: just isn't installed`.
+ */
+export type Line = { waiting: true } | { place: number } | { running: true; on?: string } | { back: string } | { out: string } | { err: string } | { code: number } | { failed: string; why?: string[] } | { unstarted: string };
+
+/** What the dispatcher answers to `GET /state`, as JSON. Only hive on the dispatcher's own computer can ask for it, and no worker. */
+export interface State {
+  workers: WorkerState[];
+  /** The checkout of each run that waits, in the order in which they would go out now. */
+  waiting: string[];
+}
+
+/** A worker, with one that has gone until it asks again or the dispatcher ends. */
+export interface WorkerState {
+  name: string;
+  state: "busy" | "idle" | "unreachable";
+  /** Why it is unreachable, which is that it has gone or can't do runs, and null otherwise. It may have written that itself. */
+  why: string | null;
+  /** Since when it stands so, in milliseconds since 1970. */
+  since: number;
+  /** The checkout whose tests it runs, or null when it isn't busy. */
+  checkout: string | null;
+  /** How far its run is. It is left out when it isn't busy, and by a dispatcher of an older hive. */
+  tests?: Tally | undefined;
+}
+
+/** How many tests of a run have ended, how many of those failed, and how many there are in all, or null when they don't say. */
+export interface Tally {
+  ended: number;
+  failed: number;
+  total: number | null;
+}
+
+export function asText(line: Line): string {
+  return `${JSON.stringify(line)}\n`;
+}
+
+/** The lines in what `from` sends, as they come, each with how many bytes it took. It throws when the connection breaks. */
+export async function* linesFrom(from: AsyncIterable<Buffer>): AsyncGenerator<{ line: Line; size: number }> {
+  let part = "";
+  for await (const chunk of from) {
+    const lines = (part + chunk.toString("latin1")).split("\n"); // Each byte is a character of its own, so that none is cut in two.
+    part = lines.pop()!;
+    for (const line of lines) yield { line: JSON.parse(Buffer.from(line, "latin1").toString()) as Line, size: line.length + 1 };
+  }
+}

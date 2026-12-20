@@ -41,7 +41,7 @@ import { ANTHROPIC_ITEM, DEFAULT_KEY, isKey, isKeyName, keyItem } from "../../..
 import { HiveError } from "../../../src/error.ts";
 import { hiveFolder } from "../../../src/files.ts";
 import { telegram } from "../../../src/notify/telegram.ts";
-import { notifierFile } from "../../../src/reach.ts";
+import { notifierFile } from "../../../src/tests/reach.ts";
 import { LINEAR_ITEM, checkKey, hasKeyInEnvironment } from "../../../src/trackers/linear.ts";
 import { reasonOf } from "./issues.ts";
 import { ADMIN_ITEM } from "./spend.ts";
