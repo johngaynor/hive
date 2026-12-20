@@ -29,6 +29,7 @@ commands:
   factories: [src/spec/space.ts]
   space new: [src/spec/space-edit.ts]
   space factory: [src/spec/space-edit.ts]
+  space design: [src/spec/space-edit.ts, src/spec/design.ts]
   space repo: [src/spec/space-edit.ts]
   space rename: [src/spec/space-edit.ts]
   space remove: [src/spec/space-edit.ts]
