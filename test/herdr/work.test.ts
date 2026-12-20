@@ -8,6 +8,10 @@ const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr
 const READING = says({ cpu: 63, memory: 81, pressure: "warning" });
 const WIFI = says({ rate: 866, signal: -52 });
 const ETHERNET = says({ ethernet: 2500 });
+/** What wifi.ts --latency answers: the average round-trip in ms and the share lost. */
+const LATENCY = (ms: number | null, lost = 0) => says({ ms, lost: ms === null ? 100 : lost });
+/** What each read of a round answers, in the order the Work block asks them: tests.ts, this computer, its Wi-Fi and the latency. */
+const ROUND = [says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI, LATENCY(18)];
 
 /** What Herdr is asked to do for each choice: the Vibe blocks, with Agents and the chat in the middle, hidden or shown, and the Work block the other way round. Work then shows the terminals, and Vibe leaves the view that shows as it is. */
 const RUNS = (choice: "vibe" | "work") => {
@@ -129,11 +133,11 @@ for (const [kept, on] of [[undefined, "vibe"], ["vibe", "vibe"], ["work", "work"
   });
 }
 
-/** The scripts that the panel has asked to run, by their file's name. */
-const scripts = () => world.asked.map(([, [file]]: [string, string[]]) => path.basename(file!));
+/** The scripts that the panel has asked to run, by their file's name, with what they were asked beside it. */
+const scripts = () => world.asked.map(([, [file, ...args]]: [string, string[]]) => [path.basename(file!), ...args].join(" "));
 const tickAll = (cx: any) => cx.timers.forEach(({ tick }: any) => tick(context()));
 
-test("in Work, the sections it hides read nothing, and the Work block reads tests.ts, this computer and its Wi-Fi, once a tick and only while the window can be seen; in Vibe, the Work block reads nothing", async () => {
+test("in Work, the sections it hides read nothing, and the Work block reads tests.ts, this computer, its Wi-Fi and the latency, once a tick and only while the window can be seen; in Vibe, the Work block reads nothing", async () => {
   await start("work");
   // TypeScript takes these for tests.ts and limits.ts, which are beside them.
   const { TestsSection }: any = await import("../../herdr/mods/hive/tests.js");
@@ -150,16 +154,17 @@ test("in Work, the sections it hides read nothing, and the Work block reads test
 
   const cx = context();
   new WorkSection(cx);
-  assert.deepEqual(scripts(), ["tests.ts", "reading.ts", "wifi.ts"]);
+  const round = ["tests.ts", "reading.ts", "wifi.ts", "wifi.ts --latency"];
+  assert.deepEqual(scripts(), round);
   tickAll(cx);
-  assert.deepEqual(scripts(), ["tests.ts", "reading.ts", "wifi.ts"], "not while those still run");
-  world.reads.forEach((answer: any, i: number) => answer([says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI][i]));
+  assert.deepEqual(scripts(), round, "not while those still run");
+  world.reads.forEach((answer: any, i: number) => answer(ROUND[i]));
   await new Promise(setImmediate);
   tickAll(cx);
   hidden.forEach(tickAll);
-  assert.deepEqual(scripts(), ["tests.ts", "reading.ts", "wifi.ts", "tests.ts", "reading.ts", "wifi.ts"]);
+  assert.deepEqual(scripts(), [...round, ...round]);
 
-  world.reads.forEach((answer: any, i: number) => answer([says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI][i % 3]));
+  world.reads.forEach((answer: any, i: number) => answer(ROUND[i % 4]));
   await new Promise(setImmediate);
   world.asked = [];
   world.visible = false;
@@ -185,7 +190,7 @@ for (const [what, pause, resume] of PAUSES) {
     const cx = context();
     const work: any = new WorkSection(cx);
     const answerAll = async () => {
-      world.reads.forEach((answer: any, i: number) => answer([says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI][i % 3]));
+      world.reads.forEach((answer: any, i: number) => answer(ROUND[i % 4]));
       await new Promise(setImmediate);
     };
     const shown = () => {
@@ -193,46 +198,81 @@ for (const [what, pause, resume] of PAUSES) {
       return { mac: drawn(ids.get("machine-0")).texts.map(({ text }) => text).includes("63%"), wifi: drawn(ids.get("wifi")).texts.map(({ text }) => text) };
     };
     await answerAll();
-    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"] });
+    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "18 ms", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"] });
 
     pause();
     tickAll(cx);
     resume();
     assert.deepEqual(shown(), { mac: false, wifi: ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Reading"] }, "until the next read ends");
     tickAll(cx);
+    const latency = world.asked.findLastIndex(([, args]: [string, string[]]) => args.includes("--latency"));
+    world.reads.forEach((answer: any, i: number) => i !== latency && answer(ROUND[i % 4]));
+    await new Promise(setImmediate);
+    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "–", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"] }, "no latency read before the pause, until its next read ends");
     await answerAll();
-    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"] });
+    assert.deepEqual(shown(), { mac: true, wifi: ["Wi-Fi", "866 Mbps", "18 ms", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"] });
   });
 }
 
 const FAILS = { code: 1, stdout: "", stderr: "file:///wifi.ts:9\nError: macOS didn't say the Wi-Fi signal\n    at wifiOf\n" };
-/** Each row is what wifi.ts answers, read after read, and what the Wi-Fi cell then says, from the top. */
-const WIFI_STATES: [what: string, answers: object[], texts: string[]][] = [
-  ["while the first read runs", [], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Reading"]],
-  ["connected", [WIFI], ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"]],
-  ["on Ethernet", [ETHERNET], ["Ethernet", "2500 Mbps", "–", "in use", "Click to test speed", "Wired link with the router"]],
-  ["on Ethernet, after Wi-Fi", [WIFI, ETHERNET], ["Ethernet", "2500 Mbps", "–", "in use", "Click to test speed", "Wired link with the router"]],
-  ["with Wi-Fi off, after it was connected", [WIFI, says({ off: true })], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Wi-Fi is off"]],
-  ["with no Wi-Fi interface", [says({ none: true })], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "No Wi-Fi interface"]],
-  ["joined to no network", [says({ problem: "Wi-Fi is on, but joined to no network" })], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Wi-Fi is on, but joined to no network"]],
-  ["when a read fails, after it was connected", [WIFI, FAILS], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "macOS didn't say the Wi-Fi signal"]],
-  ["when a read fails without a word", [{ code: 3, stdout: "", stderr: "" }], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "node ended with 3"]],
-];
-for (const [what, answers, texts] of WIFI_STATES) {
-  test(`the Wi-Fi cell ${what} says so, with no old figure`, async () => {
-    await start("work");
-    const { WorkSection } = await import("../../herdr/mods/hive/work.js");
-    const cx = context();
-    const work: any = new WorkSection(cx);
-    for (const answer of answers) {
-      const at = world.asked.findLastIndex(([, [file]]: [string, string[]]) => path.basename(file!) === "wifi.ts");
-      world.reads[at](answer);
+/** The index in `world.asked` of the last read of the Wi-Fi, or of the latency with `--latency`. */
+const lastAsked = (flag: string | null = null) => world.asked.findLastIndex(([, [file, ...args]]: [string, string[]]) => path.basename(file!) === "wifi.ts" && (flag === null ? args.length === 0 : args.includes(flag)));
+/** The Work block in Work, with the Wi-Fi's reads answered in turn with `answers`, a tick after each, and then the latency's with `latencies`. */
+async function wifiWork(answers: object[], latencies: object[] = []) {
+  await start("work");
+  const { WorkSection } = await import("../../herdr/mods/hive/work.js");
+  const cx = context();
+  const work: any = new WorkSection(cx);
+  for (const [flag, each] of [[null, answers], ["--latency", latencies]] as const) {
+    for (const answer of each) {
+      world.reads[lastAsked(flag)](answer);
       await new Promise(setImmediate);
       tickAll(cx);
     }
-    const cell = drawn(work.draw(THEME, false, 320)).ids.get("wifi");
+  }
+  // In an object, since the fake kit answers any name, `then` too, which an await would take for a promise's.
+  return { cell: drawn(work.draw(THEME, false, 320)).ids.get("wifi") };
+}
+
+/** Each row is what wifi.ts answers, read after read, and what the Wi-Fi cell then says, from the top, with the latency's read answered with `latencies`. */
+const WIFI_STATES: [what: string, answers: object[], texts: string[], latencies?: object[]][] = [
+  ["while the first read runs", [], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Reading"]],
+  ["connected, while the latency's first read runs", [WIFI], ["Wi-Fi", "866 Mbps", "–", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"]],
+  ["connected, 18 ms from the internet", [WIFI], ["Wi-Fi", "866 Mbps", "18 ms", "-52 dBm", "–", "in use", "Click to test speed", "Link with the router"], [LATENCY(18.4)]],
+  ["on Ethernet, while the latency's first read runs", [ETHERNET], ["Ethernet", "2500 Mbps", "–", "–", "in use", "Click to test speed", "Wired link with the router"]],
+  ["on Ethernet, 18 ms from the internet", [ETHERNET], ["Ethernet", "2500 Mbps", "18 ms", "–", "in use", "Click to test speed", "Wired link with the router"], [LATENCY(18.4)]],
+  ["on Ethernet, after Wi-Fi", [WIFI, ETHERNET], ["Ethernet", "2500 Mbps", "–", "–", "in use", "Click to test speed", "Wired link with the router"]],
+  ["with Wi-Fi off, after it was connected", [WIFI, says({ off: true })], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Wi-Fi is off"], [LATENCY(18.4)]],
+  ["with no Wi-Fi interface", [says({ none: true })], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "No Wi-Fi interface"]],
+  ["joined to no network", [says({ problem: "Wi-Fi is on, but joined to no network" })], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "Wi-Fi is on, but joined to no network"], [LATENCY(null)]],
+  ["when a read fails, after it was connected", [WIFI, FAILS], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "macOS didn't say the Wi-Fi signal"]],
+  ["when a read fails without a word", [{ code: 3, stdout: "", stderr: "" }], ["Wi-Fi", "–", "–", "–", "in use", "Click to test speed", "node ended with 3"]],
+];
+for (const [what, answers, texts, latencies = []] of WIFI_STATES) {
+  test(`the Wi-Fi cell ${what} says so, with no old figure`, async () => {
+    const { cell } = await wifiWork(answers, latencies);
     assert.deepEqual(drawn(cell).texts.map(({ text }) => text), texts);
     assert.equal(cell.tip, texts.at(-1));
+  });
+}
+
+const PING_FAILS = { code: 1, stdout: "", stderr: "file:///wifi.ts:9\nError: ping gave no answer in 10 seconds\n" };
+/** Each row is what the latency's reads answer, read after read, on Ethernet, and what the cell's latency then says, with its colour. */
+const LATENCY_STATES: [what: string, latencies: object[], text: string, color: string][] = [
+  ["usual", [LATENCY(18), LATENCY(19), LATENCY(18.4)], "18 ms", "muted"],
+  ["high, at 2× its usual and 20 ms above it, after 3 answered reads", [LATENCY(18), LATENCY(19), LATENCY(17), LATENCY(64)], "64 ms", "blocked"],
+  ["high, but with fewer than 3 answered reads", [LATENCY(18), LATENCY(64)], "64 ms", "muted"],
+  ["losing packets", [LATENCY(18), LATENCY(18.2, 33.3)], "18 ms · 33% lost", "ansi1"],
+  ["with no answer, after one", [LATENCY(18), LATENCY(null)], "no answer", "ansi1"],
+  ["when its read fails, after one that answered", [LATENCY(18), PING_FAILS], "ping gave no answer in 10 seconds", "ansi1"],
+  ["when its read fails without a word", [{ code: 3, stdout: "", stderr: "" }], "node ended with 3", "ansi1"],
+];
+for (const [what, latencies, text, color] of LATENCY_STATES) {
+  test(`the Wi-Fi cell's latency to the internet ${what} says "${text}" under the rate, in ${color}, never the figure before it`, async () => {
+    const { cell } = await wifiWork([ETHERNET], latencies);
+    assert.deepEqual(drawn(cell).texts.map(({ text }) => text), ["Ethernet", "2500 Mbps", text, "–", "in use", "Click to test speed", "Wired link with the router"]);
+    const line = drawn(cell).ids.get("wifi-latency");
+    assert.deepEqual([line.color, line.tip], [color, text]);
   });
 }
 
@@ -244,7 +284,7 @@ async function testable(wifi = WIFI) {
   const { WorkSection } = await import("../../herdr/mods/hive/work.js");
   const cx = context();
   const work: any = new WorkSection(cx);
-  world.reads.forEach((answer: any, i: number) => answer([says({ dispatcher: false, waiting: 0, rows: [] }), READING, wifi][i]));
+  world.reads.forEach((answer: any, i: number) => answer([...ROUND.slice(0, 2), wifi, ROUND[3]][i]));
   await new Promise(setImmediate);
   const cell = () => drawn(work.draw(THEME, false, 320)).ids.get("wifi");
   const texts = () => drawn(cell()).texts.map(({ text }) => text);
@@ -269,13 +309,13 @@ for (const [after, said] of AGES) {
     await answer(TESTED);
     t.mock.timers.setTime(1_000_000_000_000 + after);
     const line = `↓976 ↑31 Mbps · 33 ms idle · 104 ms loaded · ${said}`;
-    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", line, "Link with the router"]);
+    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "18 ms", "-52 dBm", "–", "in use", line, "Link with the router"]);
     assert.equal(drawn(cell()).ids.get("wifi-test").tip, line, "the line is cut short in the cell, so its tooltip has all of it");
     tickAll(cx);
-    const at = world.asked.findLastIndex(([, args]: [string, string[]]) => path.basename(args[0]!) === "wifi.ts" && !args.includes("--test"));
-    world.reads[at](says({ rate: 144, signal: -71 }));
+    world.reads[lastAsked()](says({ rate: 144, signal: -71 }));
+    world.reads[lastAsked("--latency")](LATENCY(21));
     await new Promise(setImmediate);
-    assert.deepEqual(texts(), ["Wi-Fi", "144 Mbps", "-71 dBm", "–", "in use", line, "Link with the router"]);
+    assert.deepEqual(texts(), ["Wi-Fi", "144 Mbps", "21 ms", "-71 dBm", "–", "in use", line, "Link with the router"]);
     assert.equal(testsAsked().length, 1, "a read asks for no test");
   });
 }
@@ -285,7 +325,7 @@ test("on Ethernet, a click on the cell runs one measured test, and the cell then
   click();
   assert.equal(testsAsked().length, 1);
   await answer(says({ down: 212.4, up: 48.1 }));
-  assert.deepEqual(texts(), ["Ethernet", "2500 Mbps", "–", "in use", "↓212 ↑48 Mbps · just now", "Wired link with the router"]);
+  assert.deepEqual(texts(), ["Ethernet", "2500 Mbps", "18 ms", "–", "in use", "↓212 ↑48 Mbps · just now", "Wired link with the router"]);
 });
 
 test("while a test runs, the Wi-Fi cell says that it is testing, and another click starts no second test", async () => {
@@ -294,7 +334,7 @@ test("while a test runs, the Wi-Fi cell says that it is testing, and another cli
   click();
   assert.equal(testsAsked().length, 1);
   assert.ok(world.asked[testsAsked()[0]!][2]?.timeout > 90_000, "Herdr leaves the test longer than wifi.ts's own limit of 90 seconds, which says why");
-  assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", "Testing…", "Link with the router"]);
+  assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "18 ms", "-52 dBm", "–", "in use", "Testing…", "Link with the router"]);
   await answer(TESTED);
   click();
   assert.equal(testsAsked().length, 2, "once it has ended, a click tests again");
@@ -304,7 +344,7 @@ test("no timer, start or redraw asks for a measured test: only a click does", as
   const { cx, texts } = await testable();
   for (let i = 0; i < 50; i++) {
     tickAll(cx);
-    world.reads.forEach((answer: any, at: number) => answer([says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI][at % 3]));
+    world.reads.forEach((answer: any, at: number) => answer(ROUND[at % 4]));
     await new Promise(setImmediate);
     texts();
   }
@@ -325,7 +365,7 @@ for (const [what, failed, why] of FAILED_TESTS) {
     await answer(TESTED);
     click();
     await answer(failed);
-    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "-52 dBm", "–", "in use", why, "Link with the router"]);
+    assert.deepEqual(texts(), ["Wi-Fi", "866 Mbps", "18 ms", "-52 dBm", "–", "in use", why, "Link with the router"]);
     const line = drawn(cell()).ids.get("wifi-test");
     assert.equal(line.color, "ansi1");
     assert.equal(line.tip, why);
@@ -366,7 +406,7 @@ for (const [what, tests, reads, said] of TRAFFIC) {
     for (const [i, read] of reads.slice(1).entries()) {
       t.mock.timers.setTime(1_000_000_000_000 + (i + 1) * 5000);
       tickAll(cx);
-      const at = world.asked.findLastIndex(([, args]: [string, string[]]) => path.basename(args[0]!) === "wifi.ts" && !args.includes("--test"));
+      const at = world.asked.findLastIndex(([, args]: [string, string[]]) => path.basename(args[0]!) === "wifi.ts" && !args.includes("--test") && !args.includes("--latency"));
       world.reads[at](read);
       await new Promise(setImmediate);
     }
@@ -385,7 +425,7 @@ test("the Work block has the grid's cell for this Mac at the bottom left, with t
 
   world.kept["hive-layout"] = "work";
   const work: any = new WorkSection(context());
-  assert.deepEqual(scripts(), ["tests.ts", "reading.ts", "wifi.ts"]);
+  assert.deepEqual(scripts(), ["tests.ts", "reading.ts", "wifi.ts", "wifi.ts --latency"]);
   world.kept["hive-seen"] = { cards: [] };
   const row = { name: "you@studio", state: "busy", text: "a-card · build", more: null, since: Date.now() - 120_000, tests: null, id: "LAB-1" };
   world.reads[0](says({ name: "you@studio", dispatcher: false, waiting: 0, rows: [row] }));
