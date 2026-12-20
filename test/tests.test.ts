@@ -11,7 +11,7 @@ import { noteInUse } from "../src/in-use.ts";
 import { runCard } from "../src/run.ts";
 import { countTests, fileOf, git, lockRun, noteRoutine, saveRun } from "../src/store.ts";
 import type { Run } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { newWatch, pass } from "../src/watch/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, cardAt, hiveTest, logOf, uses } from "./dispatching.ts";
 import { answered, clonedRepo, commands, fakeGh, modeOf, newRun, setEnv, until } from "./fake-claude.ts";

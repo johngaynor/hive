@@ -1,6 +1,6 @@
 {
   "id": "root",
-  "type": "row",
+  "type": "column",
   "titlebar": "none",
   "traffic_lights": [
     12,
@@ -46,200 +46,220 @@
   ],
   "children": [
     {
-      "id": "sidebar",
-      "type": "column",
-      "size": {
-        "px": 320
-      },
-      "min": 44,
-      "max": 480,
-      "resizable": false,
+      "id": "window",
+      "type": "row",
       "children": [
         {
-          "id": "sidebar-top",
-          "type": "block",
-          "size": {
-            "px": 46
-          },
-          "window_drag": true,
-          "content": {
-            "mod": "sheet-side",
-            "props": {
-              "part": "top"
-            }
-          }
-        },
-        {
-          "id": "sidebar-lists",
+          "id": "sidebar",
           "type": "column",
-          "divider": {
-            "width": 1,
-            "color": "border",
-            "hover": "accent",
-            "active": "accent"
+          "size": {
+            "px": 320
           },
+          "min": 44,
+          "max": 480,
+          "resizable": false,
           "children": [
             {
-              "id": "hive",
+              "id": "sidebar-top",
               "type": "block",
               "size": {
-                "px": 152
+                "px": 46
               },
-              "min": 90,
+              "window_drag": true,
               "content": {
-                "mod": "hive"
+                "mod": "sheet-side",
+                "props": {
+                  "part": "top"
+                }
               }
             },
             {
-              "id": "spaces-box",
+              "id": "sidebar-lists",
               "type": "column",
-              "size": {
-                "weight": 1
+              "divider": {
+                "width": 1,
+                "color": "border",
+                "hover": "accent",
+                "active": "accent"
               },
-              "min": 98,
-              "resizable": false,
               "children": [
                 {
-                  "id": "spaces-top",
-                  "type": "row",
-                  "size": {
-                    "px": 8
-                  },
-                  "children": []
-                },
-                {
-                  "id": "spaces",
+                  "id": "hive",
                   "type": "block",
                   "size": {
-                    "weight": 1
+                    "px": 152
                   },
                   "min": 90,
                   "content": {
-                    "mod": "sheet-side",
-                    "props": {
-                      "part": "spaces"
-                    }
+                    "mod": "hive"
                   }
+                },
+                {
+                  "id": "spaces-box",
+                  "type": "column",
+                  "size": {
+                    "weight": 1
+                  },
+                  "min": 98,
+                  "resizable": false,
+                  "children": [
+                    {
+                      "id": "spaces-top",
+                      "type": "row",
+                      "size": {
+                        "px": 8
+                      },
+                      "children": []
+                    },
+                    {
+                      "id": "spaces",
+                      "type": "block",
+                      "size": {
+                        "weight": 1
+                      },
+                      "min": 90,
+                      "content": {
+                        "mod": "sheet-side",
+                        "props": {
+                          "part": "spaces"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "sidebar-footer",
+              "type": "block",
+              "size": {
+                "px": 32
+              },
+              "content": {
+                "mod": "sheet-side",
+                "props": {
+                  "part": "foot"
+                }
+              }
+            },
+            {
+              "id": "v2-tests",
+              "type": "block",
+              "size": {
+                "px": 1
+              },
+              "hidden": true,
+              "content": {
+                "mod": "hive",
+                "props": {
+                  "part": "tests"
+                }
+              }
+            },
+            {
+              "id": "v2-work",
+              "type": "block",
+              "size": {
+                "px": 1
+              },
+              "hidden": true,
+              "content": {
+                "mod": "hive",
+                "props": {
+                  "part": "work"
+                }
+              }
+            },
+            {
+              "id": "v2-machines",
+              "type": "block",
+              "size": {
+                "px": 1
+              },
+              "hidden": true,
+              "content": {
+                "mod": "hive",
+                "props": {
+                  "part": "machines"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "body",
+          "type": "column",
+          "resizable": false,
+          "children": [
+            {
+              "id": "views",
+              "type": "block",
+              "size": {
+                "px": 40
+              },
+              "window_drag": true,
+              "content": {
+                "mod": "hive",
+                "props": {
+                  "part": "views",
+                  "bare": true
+                }
+              }
+            },
+            {
+              "id": "right-body",
+              "type": "stack",
+              "active": "dashboard",
+              "children": [
+                {
+                  "id": "dashboard",
+                  "type": "row",
+                  "background": "background",
+                  "children": []
+                },
+                {
+                  "id": "routines",
+                  "type": "row",
+                  "background": "background",
+                  "children": []
+                },
+                {
+                  "id": "services-tab",
+                  "type": "row",
+                  "background": "background",
+                  "children": []
+                },
+                {
+                  "id": "machines",
+                  "type": "row",
+                  "background": "background",
+                  "children": []
+                },
+                {
+                  "id": "factories",
+                  "type": "row",
+                  "background": "background",
+                  "children": []
                 }
               ]
             }
           ]
-        },
-        {
-          "id": "sidebar-footer",
-          "type": "block",
-          "size": {
-            "px": 32
-          },
-          "content": {
-            "mod": "sheet-side",
-            "props": {
-              "part": "foot"
-            }
-          }
-        },
-        {
-          "id": "v2-tests",
-          "type": "block",
-          "size": {
-            "px": 1
-          },
-          "hidden": true,
-          "content": {
-            "mod": "hive",
-            "props": {
-              "part": "tests"
-            }
-          }
-        },
-        {
-          "id": "v2-work",
-          "type": "block",
-          "size": {
-            "px": 1
-          },
-          "hidden": true,
-          "content": {
-            "mod": "hive",
-            "props": {
-              "part": "work"
-            }
-          }
-        },
-        {
-          "id": "v2-machines",
-          "type": "block",
-          "size": {
-            "px": 1
-          },
-          "hidden": true,
-          "content": {
-            "mod": "hive",
-            "props": {
-              "part": "machines"
-            }
-          }
         }
       ]
     },
     {
-      "id": "body",
-      "type": "column",
-      "resizable": false,
-      "children": [
-        {
-          "id": "views",
-          "type": "block",
-          "size": {
-            "px": 40
-          },
-          "window_drag": true,
-          "content": {
-            "mod": "hive",
-            "props": {
-              "part": "views",
-              "bare": true
-            }
-          }
-        },
-        {
-          "id": "right-body",
-          "type": "stack",
-          "active": "dashboard",
-          "children": [
-            {
-              "id": "dashboard",
-              "type": "row",
-              "background": "background",
-              "children": []
-            },
-            {
-              "id": "routines",
-              "type": "row",
-              "background": "background",
-              "children": []
-            },
-            {
-              "id": "services-tab",
-              "type": "row",
-              "background": "background",
-              "children": []
-            },
-            {
-              "id": "machines",
-              "type": "row",
-              "background": "background",
-              "children": []
-            },
-            {
-              "id": "factories",
-              "type": "row",
-              "background": "background",
-              "children": []
-            }
-          ]
+      "id": "hive-bar",
+      "type": "block",
+      "size": {
+        "px": 30
+      },
+      "hidden": true,
+      "content": {
+        "mod": "hive",
+        "props": {
+          "part": "bar"
         }
-      ]
+      }
     }
   ]
 }

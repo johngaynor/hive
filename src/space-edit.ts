@@ -20,7 +20,7 @@ import { checkoutOf } from "./git.ts";
 import { readRun } from "./run-file.ts";
 import { listed, ownFactories, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
 import { linear, openIssues } from "./trackers/linear.ts";
-import { watchOf } from "./watch-file.ts";
+import { watchOf } from "./watch/watch-file.ts";
 import { worktreesOf } from "./worktree.ts";
 
 /** What a hive space command changed, or would change with dryRun. */

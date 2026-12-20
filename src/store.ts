@@ -9,6 +9,6 @@ export type { Carried, StoppedBy } from "./run-file.ts";
 export { countTests, failedTests, isTesting, lockKeeping, lockTests, noteTester, noteTests, readReport, readTests, reportTests, testersIn, testsReport } from "./tests-report.ts";
 export { lockRoutine, noteRoutine, routineIn, routineRunning } from "./routine-note.ts";
 export type { RoutineNote } from "./routine-note.ts";
-export { lockWatch, mergedIn, readLook, readSeen, saveLook, saveSeen, watchOf } from "./watch-file.ts";
-export type { Look, Need, Seen } from "./watch-file.ts";
+export { lockWatch, mergedIn, readLook, readSeen, saveLook, saveSeen, watchOf } from "./watch/watch-file.ts";
+export type { Look, Need, Seen } from "./watch/watch-file.ts";
 export type { Merged, Run, Told, Updated } from "./run-types.ts";

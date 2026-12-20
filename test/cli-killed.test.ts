@@ -8,7 +8,7 @@ import { cardsOf } from "../herdr/mods/hive/cards.ts";
 import { END } from "../src/factory.ts";
 import { readLog } from "../src/log.ts";
 import { agentIn, agentLeftIn, git, isLocked, lockRun, readRun, saveRun } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { newWatch, pass } from "../src/watch/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { clonedRepo, fakeClaude, fakeGh, ghPull, newRun, until } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive, workingClaude } from "./fake-cli.ts";

@@ -11,7 +11,7 @@ import { memoryHere, serviceSlots } from "../src/services.ts";
 import { runStep } from "../src/step.ts";
 import { readServicesWait } from "../src/services-wait.ts";
 import { lockRun, saveRun } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { newWatch, pass } from "../src/watch/watch.ts";
 import { makeWorktree } from "../src/worktree.ts";
 import { SERVICES_YAML, answered, clonedRepo, fakeClaude, fakeDocker, fakeGh, newRun, until } from "./fake-claude.ts";
 
