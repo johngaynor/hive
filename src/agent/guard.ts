@@ -431,9 +431,10 @@ function kindOf(words: Word[]): Kind | null {
   const name = path.basename(program.text);
   const rest = words.slice(first + 1);
   if (RUNS_ANOTHER.has(name)) {
-    // The command that it runs may start at any of its words, after flags and their values, as in `timeout 5 git push`. So each is taken as the start of one, with every word after it, and alone, for a word that the shell would read as a command of its own.
+    // The command that it runs may start at any of its words, after flags and their values, as in `timeout 5 git push`. So a word that names a program that the guard has a word on, or that the shell would read again as more than a plain word, is taken as the start of one, with every word after it. Every word is also taken alone, for one that the shell would read as a command of its own. A plain word of any other name starts nothing that a later word doesn't, so it is passed over: taking each word as a start would make the work grow with the square of the words at each wrapper, and a guard that answers too late refuses nothing.
     const texts = rest.map((word) => word.text);
-    return [...texts.map((_, at) => texts.slice(at).join(" ")), ...texts].some(isGuarded) ? "hidden" : null;
+    const starts = texts.flatMap((text, at) => (GUARDED.includes(path.basename(text)) || !/^[\w@%+=:,./-]+$/.test(text) ? [texts.slice(at).join(" ")] : []));
+    return [...starts, ...texts].some(isGuarded) ? "hidden" : null;
   }
   if (name === "security") return "security";
   if (name === "gh") return "gh";
