@@ -12,6 +12,7 @@ import type { Card, NewIssue } from "./card/card.ts";
 import { SessionError } from "./agent/claude.ts";
 import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
 import { readRepo } from "./spec/commands.ts";
+import { changedAreas } from "./tests/changed.ts";
 import { compute } from "./tests/compute.ts";
 import { DESIGN_KINDS, isSaved, recordSaved, repoDesignFolder, savedDesign, whenSaved } from "./spec/design.ts";
 import type { DesignKind } from "./spec/design.ts";
@@ -95,6 +96,8 @@ const USAGE = `Usage:
                               They run through hive dispatcher while that runs, also on each machine with a hive worker.
                               Otherwise they run here, at once.
                               With areas, run only those, wherever that is, when just test takes them
+  hive test --changed         Run only the areas of what changed against origin's default branch, committed or not, after saying which and why.
+                              A file that it can't place by its path runs all the tests
   hive dispatcher             Take every hive test on this computer and run one at a time, until you stop it.
                               Each card has a queue, and each routine, and each checkout where you run hive test, and the queues take turns
   hive worker <address> [<name>]
@@ -161,6 +164,8 @@ try {
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
   else if (command === "resume" && args.length === 0) await outliving(resume);
   else if (command === "stop" && args.length === 0) await stop();
+  else if (command === "test" && args.includes("--changed") && args.length > 1) fail("hive test --changed picks the areas itself, so it takes nothing else. Run hive test --changed, or hive test with the names of areas.", 2);
+  else if (command === "test" && args[0] === "--changed") process.exitCode = await testChanged(checkout());
   else if (command === "test") process.exitCode = await runTests(checkout(), [...new Set(args)]);
   else if (command === "dispatcher" && args.length === 0) await dispatcher();
   else if (command === "worker" && (args.length === 1 || args.length === 2)) await worker(args[0]!, args[1]);
@@ -962,6 +967,13 @@ async function alone(folder: string, work: () => Promise<void>): Promise<void> {
 }
 
 /** The checkout that hive is run in, or the main folder of the one repo of the space whose folder it is run in. */
+/** Runs the test areas of what has changed in `folder`, or all the tests, having said which and why. */
+async function testChanged(folder: string): Promise<number> {
+  const { areas, says } = changedAreas(folder);
+  complain(says);
+  return runTests(folder, areas);
+}
+
 function checkout(): string {
   const folder = checkoutOf(process.cwd()) ?? repoOfSpace(process.cwd());
   if (folder === null) throw new HiveError("Run this from a checkout of the card's repo. This folder isn't in one.");

@@ -127,7 +127,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
 }
 
 /** What the name of an area can be. It reaches a shell through the repo's justfile, so it has nothing in it that means something there, and can't be taken for an option. */
-const AREA = /^[\w./][\w./-]*$/;
+export const AREA = /^[\w./][\w./-]*$/;
 
 /** Why the tests of `checkout` can't be run by area, or null when they can. just is asked last, so that it runs only when nothing else is in the way. */
 function whyNoAreas(checkout: string, areas: string[], routine: RoutineNote | null): string | null {
@@ -139,7 +139,7 @@ function whyNoAreas(checkout: string, areas: string[], routine: RoutineNote | nu
 }
 
 /** Whether the test recipe in the justfile of `checkout` takes any number of arguments. */
-function takesAreas(checkout: string): boolean {
+export function takesAreas(checkout: string): boolean {
   let dump: string;
   try {
     dump = execFileSync("just", ["--dump", "--dump-format", "json"], { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: Infinity });
