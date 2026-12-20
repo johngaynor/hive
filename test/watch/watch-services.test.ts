@@ -4,11 +4,14 @@ import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { git, ignoreFile } from "../../src/git/git.ts";
+import { fileOf, git, ignoreFile } from "../../src/git/git.ts";
 import { lockRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { SERVICES_YAML, didOf, fakeDocker, ghPull } from "../fake-claude.ts";
 import { BRANCH, opened, watched } from "../fake-watch.ts";
+
+/** The note in git's folder of where a card's app is on the tailnet, for the Herdr panel. */
+const APP_NOTE = "hive-services-app.txt";
 
 /** A card at its pull request in a repo whose hive.yaml names services, with its services file as a hive that brought them up leaves it. */
 function withServices(t: TestContext) {
@@ -16,6 +19,7 @@ function withServices(t: TestContext) {
   card.commitToOrigin("hive.yaml", SERVICES_YAML);
   ignoreFile(card.folder, ".hive-services.env");
   writeFileSync(path.join(card.folder, ".hive-services.env"), "DB_HOST=localhost\nDB_PORT=55001\n");
+  writeFileSync(fileOf(card.folder, APP_NOTE), "web http://100.64.0.1:56009\n");
   return card;
 }
 
@@ -55,7 +59,11 @@ for (const [what, make, said] of STACKS) {
     assert.deepEqual(downs(docker.calls()), said === null ? [] : [`compose -p ${stack.project} down -v`]);
     const brought = didOf(checkout).filter((line) => line.includes("Brought down"));
     assert.deepEqual(brought, said === null ? [] : [said]);
-    if (existsSync(folder)) assert.equal(existsSync(path.join(folder, ".hive-services.env")), said === null || stack.worktree !== folder, "the file goes with the stack of its own worktree");
+    if (existsSync(folder)) {
+      const kept = said === null || stack.worktree !== folder;
+      assert.equal(existsSync(path.join(folder, ".hive-services.env")), kept, "the file goes with the stack of its own worktree");
+      assert.equal(existsSync(fileOf(folder, APP_NOTE)), kept, "and so does the note of its app, and so Open app in Herdr");
+    }
     else assert.equal(said?.includes("worktree or run is gone"), true, "only a merged card's worktree goes");
   });
 }

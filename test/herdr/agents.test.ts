@@ -89,6 +89,23 @@ test("a long number shows whole, in a column as wide as it needs, and a short on
   assert.equal(short.wide, long.wide, "the numbers line up");
 });
 
+test("a card whose app is up on the tailnet has Open app, which opens its URL in the browser and not the card, and one whose app isn't has none", async () => {
+  const app = { name: "web", url: "http://100.64.0.1:56009" };
+  const { draw } = await panel(working({ app }), other("pull", "On PR", { app }), other("none", "Working", { app: null }));
+  const drawn = draw();
+  assert.equal(drawn.ids.get(`open-app-/code/none`), undefined);
+  assert.ok(drawn.ids.get(`open-app-/code/pull`) !== undefined, "also once no hive runs it, while its stack is up");
+  const cx = context();
+  for (const id of ["open-app", "open-app-box", "card"]) {
+    const element = drawn.ids.get(`${id}-${FOLDER}`);
+    assert.ok(element !== undefined, `there is a ${id}`);
+    if (!cx.stopped && "click" in element) element.click({}, cx);
+  }
+  cx.open = false;
+  assert.deepEqual(cx.opened, [app.url]);
+  assert.deepEqual(world.runs, [], "it opens no tab");
+});
+
 test("Stop can't be pressed again until the card runs anew", async () => {
   const { see, draw, can, click, end } = await panel(working());
   const before = draw();

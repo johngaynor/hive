@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -217,6 +217,17 @@ function upsAndDowns(calls: string[]): string[] {
   return calls.filter((call) => !call.endsWith(" ps --format json")).map((call) => (call.endsWith(" down -v") ? "down" : `up ${call.split(" up --wait ")[1]}`));
 }
 
+/** The note in git's folder of where a card's app is on the tailnet, for the Herdr panel. */
+const APP_NOTE = "hive-services-app.txt";
+
+/** Puts `address` in ~/.hive/address for the test, so that the services are published on it too. */
+function holdAddress(t: TestContext, address: string): void {
+  const file = path.join(process.env.HOME!, ".hive", "address");
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, address);
+  t.after(() => rmSync(file, { force: true }));
+}
+
 const gate = { name: "approval", prompt: "Approve the plan, or say what to change.", outputs: "Approved." };
 
 /** Each row is how a run stops after a step that has its services up: the step and what its agent gives, with a gate after it or not, and how the run stops. */
@@ -229,23 +240,37 @@ const STOPS: [how: string, step: string, output: string, gated: boolean, stop: s
   ["is broken down", "plan", answered("main", { status: "done", handoff: "Two slices.", slices: [{ title: "Download a CSV", text: "A button.", needs: [] }] }), false, "sliced"],
 ];
 for (const [how, step, output, gated, stop] of STOPS) {
-  test(`a run that ${how} brings its services down, with their volumes, and removes the file that says where they were`, async (t) => {
+  test(`a run that ${how} brings its services down, with their volumes, and removes the file that says where they were and the note of where its app was on the tailnet`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", SERVICES_YAML);
+    holdAddress(t, "::1\n");
     const docker = fakeDocker(t);
     const claude = fakeClaude(t, [output]);
-    const served = withServices({ [step]: "data" });
+    const served = withServices({ [step]: "all" });
     // Only a card with an issue can be broken down, and the others' questions would go to it.
     const run = { ...newRun("A card", checkout), start: step, ...(stop === "sliced" ? { issue: "https://github.com/acme/api/issues/12" } : {}) };
     const used = gated ? { ...served, steps: { ...served.steps, plan: { ...served.steps.plan!, gates: [gate] } } } : served;
     if (typeof stop === "string") assert.equal(await runCard(used, run), stop);
     else await assert.rejects(runCard(used, run), stop);
     assert.equal(claude.calls().length, 1);
-    assert.deepEqual(upsAndDowns(docker.calls()), ["up db cache", "down"]);
+    assert.deepEqual(upsAndDowns(docker.calls()), ["up db cache web", "down"]);
     assert.equal(docker.calls().at(-1), `compose -p hive-${path.basename(checkout)} down -v`);
     assert.equal(existsSync(path.join(checkout, ".hive-services.env")), false);
+    assert.equal(existsSync(fileOf(checkout, APP_NOTE)), false);
   });
 }
+
+test("a step that brings up services without the app takes away the note of where the app was on the tailnet, before its agent starts", async (t) => {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("hive.yaml", SERVICES_YAML);
+  holdAddress(t, "::1\n");
+  fakeDocker(t);
+  fakeClaude(t, [plan, build, passed, asks]);
+  const seen: boolean[] = [];
+  const run = newRun("A card", checkout);
+  assert.equal(await runCard(withServices({ plan: "all", build: "data" }), run, { start: () => seen.push(existsSync(fileOf(checkout, APP_NOTE))) }), "gate");
+  assert.deepEqual(seen, [false, true, false, false], "as each step starts, the step before has the app up only at plan");
+});
 
 test("a step that needs the same services as the one before leaves them up, one that needs none brings them down, and one that needs others brings those up", async (t) => {
   const { checkout, commitToOrigin } = clonedRepo(t);

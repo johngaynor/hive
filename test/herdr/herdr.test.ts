@@ -284,6 +284,27 @@ test("the panel says which step of a card is running, since when, and whether it
   free();
 });
 
+/** Each row is what the note of a card's app on the tailnet holds, or null where there is none, and the app that the panel takes from it. Only an http:// URL counts, since the agent can write in git's folder. */
+const APPS: [note: string | null, app: { name: string; url: string } | null][] = [
+  ["web http://100.64.0.1:56009\napi http://100.64.0.1:56010\n", { name: "web", url: "http://100.64.0.1:56009" }],
+  ["web http://[fd7a:115c:a1e0::1]:56009\n", { name: "web", url: "http://[fd7a:115c:a1e0::1]:56009" }],
+  [null, null],
+  ["web https://100.64.0.1:56009\n", null],
+  ["web file:///etc/passwd\n", null],
+  ["web javascript:alert(1)\n", null],
+  ["the app is somewhere\n", null],
+  ["web http://\n", null],
+];
+
+for (const [note, app] of APPS) {
+  test(`the panel ${app === null ? "has no app" : "has the app"} of a card whose note of it ${note === null ? "isn't there" : `holds ${JSON.stringify(note)}`}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+    if (note !== null) writeFileSync(fileOf(folder, "hive-services-app.txt"), note);
+    assert.deepEqual(cardsOf([folder]).cards[0]!.app, app);
+  });
+}
+
 test("a routine's lines in the log change nothing of a card in the panel or the watch", async (t) => {
   fakeGh(t);
   const { checkout } = clonedRepo(t);
