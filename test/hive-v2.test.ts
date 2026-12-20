@@ -81,19 +81,46 @@ test("the sections that keep the counts and the line of bees read in hidden bloc
   for (const part of ["tests", "work", "machines"]) assert.ok(!switched.includes(`"v2-${part}"`), part);
 });
 
-test("the bare row has the six tabs with their counts and the gear at its end, which shows the Settings tab, and none of the other icons", async () => {
+/** The buttons of the three layouts, just left of the gear. */
+const BUTTONS = ["view-layout-vibe", "view-layout-work", "view-layout-v2"];
+
+test("the bare row has the six tabs with their counts, the layout buttons with V2 lit whichever choice is kept, and the gear at its end, which shows the Settings tab, and none of the other icons", async () => {
   fakeHerdr();
-  newWorld({ layout: stack("dashboard"), kept: { "hive-seen": { cards: [{ asks: { key: "q1" } }, { asks: { key: "q2" } }] }, "hive-all-machines": { count: 3, level: "critical" } } });
   const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
   const { openSettings }: any = await import("../herdr/mods/hive/settings.js");
-  const { texts, ids } = drawn(new ViewsHead({ bare: true }).draw(THEME));
-  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Routines", "Services", "Machines", "3", "Factories", "Settings"]);
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), [...TABS.map(tabId), "view-settings"]);
-  assert.equal(ids.get("view-settings").tip, "Settings");
-  assert.notEqual(ids.get("view-settings").click, openSettings);
-  ids.get("view-settings").click();
-  assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "settings" }]]);
+  for (const kept of [{}, { "hive-layout": "work" }]) {
+    newWorld({ layout: stack("dashboard"), kept: { ...kept, "hive-seen": { cards: [{ asks: { key: "q1" } }, { asks: { key: "q2" } }] }, "hive-all-machines": { count: 3, level: "critical" } } });
+    const { texts, ids } = drawn(new ViewsHead({ bare: true }).draw(THEME));
+    assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Routines", "Services", "Machines", "3", "Factories", "Settings", "Vibe", "Work", "V2"]);
+    assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), [...TABS.map(tabId), ...BUTTONS, "view-settings"]);
+    assert.deepEqual(BUTTONS.filter((id) => ids.get(id).fill === "selected"), ["view-layout-v2"], JSON.stringify(kept));
+    assert.deepEqual(BUTTONS.map((id) => ids.get(id).tip), ["Vibe", "Work", "V2"]);
+    assert.equal(ids.get("view-settings").tip, "Settings");
+    assert.notEqual(ids.get("view-settings").click, openSettings);
+    ids.get("view-settings").click();
+    assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "settings" }]]);
+  }
 });
+
+/** Each row is the choice clicked in hive-v2's row, with the other one kept, and what Herdr is then asked to hide, show and select, as setLayout does. */
+const BLOCKS = ["hive-tests", "hive-services", "hive-limits", "hive-load", "middle"];
+for (const [choice, kept, runs] of [
+  ["work", "vibe", [...BLOCKS.map((id) => ["layout.hide", { id }]), ["layout.show", { id: "hive-work" }], ["layout.select", { stack: "right-body", child: "work" }]]],
+  ["vibe", "work", [...BLOCKS.map((id) => ["layout.show", { id }]), ["layout.hide", { id: "hive-work" }]]],
+] as const) {
+  test(`in hive-v2, a click on ${choice} keeps it, has Herdr switch to the layout hive, then applies ${choice} there`, async () => {
+    fakeHerdr();
+    newWorld({ layout: stack("dashboard"), kept: { "hive-layout": kept } });
+    world.answer = (what: string) => {
+      if (what === "layout.switch") world.layout = null; // hive is on.
+    };
+    const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
+    await drawn(new ViewsHead({ bare: true }).draw(THEME)).ids.get(`view-layout-${choice}`).click({}, context());
+    const asked = world.runs.filter(([what, args]: [string, { id?: string }]) => what.startsWith("layout.") && args?.id !== "hive-bar");
+    assert.deepEqual(asked, [["layout.switch", { name: "hive" }], ...runs]);
+    assert.equal(world.kept["hive-layout"], choice);
+  });
+}
 
 test("in hive, in Vibe and in Work, the row has no Settings tab, and the gear opens the dialog", async () => {
   fakeHerdr();
@@ -199,7 +226,7 @@ test("in hive-v2 the Work choice changes nothing: the row keeps its six tabs, an
   newWorld({ layout: stack("dashboard"), kept: { "hive-layout": "work" } });
   const { ViewsHead }: any = await import("../herdr/mods/hive/views.js");
   const { ids } = drawn(new ViewsHead({ bare: true }).draw(THEME));
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), [...TABS.map(tabId), "view-settings"]);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), [...TABS.map(tabId), ...BUTTONS, "view-settings"]);
   ids.get("view-routines").click();
   assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "routines" }]]);
 });

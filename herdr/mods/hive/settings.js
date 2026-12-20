@@ -60,7 +60,8 @@
 // that day too, but says nothing of the credit, which is the organization's.
 //
 // Layout's is a choice of Vibe or Work for the sidebar, one for this computer,
-// whatever space you are in. layout.js keeps it, and applies it at once.
+// whatever space you are in, or V2, the layout hive-v2. layout.js keeps Vibe or
+// Work, and switches to the one chosen at once, as the row of tabs' buttons do.
 //
 // Bottom bar's has a choice of the size of the bar along the bottom of the
 // window, Thin or Regular, then a switch for the bar, which is off until it is
@@ -98,7 +99,7 @@ import { appHome, checking, closeOverlay, exec, layout, openOverlay, props, setS
 import { SIZES, WIDGETS, barOn, barSize, setBar, setBarSize, setWidget, widgetsOff } from "./bar.js";
 import { find } from "./chat.js";
 import { READ_MS, setTeam, teamFor } from "./issues.js";
-import { LAYOUTS, layoutChoice, setLayout } from "./layout.js";
+import { CHOICES, layoutOn, switchLayout } from "./layout.js";
 import { presses, seen } from "./seen.js";
 import { keyOf } from "./teams.js";
 import { noteOf, pick, picked, row, shown, spend, tellSpend, usage } from "./usage.js";
@@ -366,7 +367,7 @@ export class Settings {
     const of = (say, text) => (say?.of === text ? say : null);
     const saves = { busy: this.keyBusy, ...Object.fromEntries(Object.keys(this.keyBoxes).map((key) => [key, of(this.keySays[key], this.typed(key))])) };
     const credits = { busy: this.creditBusy, ...Object.fromEntries(Object.entries(this.creditBoxes).map(([name, box]) => [name, of(this.creditSays[name], box.value())])) };
-    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, layout: layoutChoice(), bar: { on: barOn(), off: widgetsOff(), size: barSize() }, usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, running: seen().notifier, presses: presses(), now: Date.now(), asPage: this.page };
+    const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, layout: layoutOn(), bar: { on: barOn(), off: widgetsOff(), size: barSize() }, usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, running: seen().notifier, presses: presses(), now: Date.now(), asPage: this.page };
     const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), lay: (choice, cx) => this.lay(choice, cx), switchBar: (cx) => this.switchBar(cx), sizeBar: (size, cx) => this.sizeBar(size, cx), switchWidget: (name, cx) => this.switchWidget(name, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx), toggle: (event, cx) => this.toggle(event, cx) };
     return page(t, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does);
   }
@@ -421,11 +422,12 @@ export class Settings {
     }
   }
 
-  /** Sets the layout of the sidebar, vibe or work, at once. */
+  /** Switches to the layout `choice`, vibe, work or v2, at once, as the row's button does. */
   lay(choice, cx) {
-    if (choice === layoutChoice()) return;
-    setLayout(choice);
+    if (choice === layoutOn()) return;
+    const switched = switchLayout(choice);
     cx.notify();
+    return switched;
   }
 
   /** Switches the bar along the bottom on when it is off, and off when it is on, at once. */
@@ -1039,8 +1041,8 @@ function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves 
       .when(spent !== null, (el) => el.child(said(t, spent)))
       .when(keys?.admin?.set === true, (el) => el.children([...creditPart("credit"), ...creditPart("day")]))
       .child(heading(t, "Layout").pt(12))
-      .child(div().text_color(t.muted).child("How the sidebar looks on this computer, in every space. Vibe has hive's Tests, Services, Usage and Machines. Work has none of those, and only a cell for this Mac at the bottom. It changes at once."))
-      .child(h_flex().flex_none().gap(8).items_center().children(Object.entries(LAYOUTS).map(([name, label]) => choice(t, `settings-layout-${name}`, label, name === layout, false, (cx) => lay(name, cx)))))
+      .child(div().text_color(t.muted).child("How the sidebar looks on this computer, in every space. Vibe has hive's Tests, Services, Usage and Machines. Work has none of those, and only a cell for this Mac at the bottom. V2 is the layout hive-v2, a start on a new one with one row of tabs, and Vibe or Work is kept for when you come back. It changes at once."))
+      .child(h_flex().flex_none().gap(8).items_center().children(Object.entries(CHOICES).map(([name, label]) => choice(t, `settings-layout-${name}`, label, name === layout, false, (cx) => lay(name, cx)))))
       .children(barPart(t, bar, switchBar, sizeBar, switchWidget))
       .child(heading(t, "Notifications").pt(12))
       .child(div().text_color(t.muted).child("The events that hive notifier sends to the chat paired with the bot. ~/.hive/notify keeps them, and the notifier follows a change from its next event, with no restart. A message's buttons work whatever is switched off."))
