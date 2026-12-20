@@ -97,6 +97,8 @@ test("the bare row has the six tabs with their counts, the layout buttons with V
     assert.deepEqual(BUTTONS.map((id) => ids.get(id).tip), ["Vibe", "Work", "V2"]);
     assert.equal(ids.get("view-settings").tip, "Settings");
     assert.notEqual(ids.get("view-settings").click, openSettings);
+    await ids.get("view-layout-v2").click({}, context());
+    assert.deepEqual(world.runs, [], "a click on the lit V2 asks Herdr for nothing");
     ids.get("view-settings").click();
     assert.deepEqual(world.runs, [["layout.select", { stack: "right-body", child: "settings" }]]);
   }
@@ -156,7 +158,8 @@ test("the Settings page draws every section the dialog has, without the ×, and 
   fakeHerdr();
   newWorld({ layout: stack("settings"), kept: { "hive-teams": { s1: "LAB", s2: "OPS" } } });
   const { Settings }: any = await import("../herdr/mods/hive/settings.js");
-  const headings = (tree: any) => drawn(tree).texts.map(({ text }) => text).filter((text) => ["Linear", "Claude", "Layout", "Notifications"].includes(text));
+  const headings = (tree: any) => drawn(tree).texts.map(({ text }) => text).filter((text) => ["Linear", "Claude", "Layout", "Bottom bar", "Notifications"].includes(text));
+  const layoutIds = (tree: any) => [...drawn(tree).ids.keys()].filter((id) => typeof id === "string" && id.startsWith("settings-layout-"));
   const dialog = new Settings(context());
   const dialogDrawn = dialog.draw(THEME);
   assert.ok(drawn(dialogDrawn).ids.has("settings-close"), "the dialog has the ×");
@@ -179,7 +182,9 @@ test("the Settings page draws every section the dialog has, without the ×, and 
   world.reads[0]({ code: 0, stdout: "subscription\n", stderr: "" });
   await last.spawned[0]; // The others wait for answers that never come.
   assert.deepEqual(headings(first), headings(dialogDrawn));
-  assert.deepEqual(headings(first), ["Linear", "Claude", "Layout", "Notifications"]);
+  assert.deepEqual(headings(first), ["Linear", "Claude", "Bottom bar", "Notifications"]);
+  assert.deepEqual(layoutIds(dialogDrawn), [], "the dialog has no choice of layout");
+  assert.deepEqual(layoutIds(first), [], "the page has no choice of layout");
   assert.ok(!drawn(first).ids.has("settings-close"), "the page has no ×");
   assert.equal(page.box.value(), "LAB");
 
