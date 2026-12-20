@@ -63,6 +63,29 @@ export function readAutomerge(checkout: string, latest: Latest): Automerge {
   return { automerge, except };
 }
 
+/**
+ * The files among `changed` that keep a pull request from merging by itself, in
+ * their order: those that `except` names, by themselves or as a folder that
+ * holds them, and hive.yaml. hive itself protects only the file that holds that
+ * list, whatever the list names, since a change to it could take everything
+ * else off. A listed folder can also be a link, with no path under it. Case is
+ * ignored, since `.Claude` is `.claude` on a Mac's usual disk.
+ */
+export function heldBackOf(changed: string[], except: string[]): string[] {
+  const listed = [COMMANDS_FILE, ...except].map(withoutCase);
+  const isHeld = (name: string) => listed.some((path) => name === path || name.startsWith(`${path}/`));
+  return changed.filter((name) => isHeld(withoutCase(name)));
+}
+
+/**
+ * A path in the one form that all its spellings share on a disk that ignores
+ * case. Lower case alone would miss `ſ`, which such a disk takes for `s`, and
+ * upper case alone `ẞ`, which it takes for `ss`.
+ */
+function withoutCase(name: string): string {
+  return name.normalize("NFD").toLowerCase().toUpperCase().normalize("NFD");
+}
+
 /** The text of one of the files in the commit, or null when it has no such file. */
 function read(checkout: string, { commit }: Latest, file: string): string | null {
   try {

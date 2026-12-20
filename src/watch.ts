@@ -39,7 +39,7 @@ import { NotACard, askOnIssue, beginAgain, closeIssue, closedBefore, endsOf, hea
 import type { Closed, Closing, Dependent, Slice } from "./card.ts";
 import { HIVE, codeIn, hasChanged } from "./code.ts";
 import type { Code } from "./code.ts";
-import { COMMANDS_FILE, parseHiveFile, readAutomerge } from "./commands.ts";
+import { COMMANDS_FILE, heldBackOf, parseHiveFile, readAutomerge } from "./commands.ts";
 import type { Automerge } from "./commands.ts";
 import { startCarrying } from "./detach.ts";
 import { noteCardEvent } from "./events.ts";
@@ -814,17 +814,12 @@ async function seeToAutoMerge({ repo }: Watch, card: Worktree, run: Run, pull: P
 /**
  * Why a pull request is the human's to merge though the repo asks for
  * auto-merge, or an empty text when it isn't. `except` is what the repo
- * protects. hive itself protects only the file that holds that list, whatever
- * the list names, since a change to it could take everything else off. A listed
- * folder can also be a link, with no path under it. Case is ignored, since
- * `.Claude` is `.claude` on a Mac's usual disk. One with something that no
- * reviewer saw is the human's too.
+ * protects, which heldBackOf matches. One with something that no reviewer saw
+ * is the human's too.
  */
 function whyYours(repo: string, run: Run, { base, commit }: Pull, latest: Latest, except: string[]): string {
   if (base !== latest.branch) return `it goes into ${base} and not ${latest.branch}, so it waits for you to merge it`;
-  const listed = [COMMANDS_FILE, ...except].map(withoutCase);
-  const isProtected = (name: string) => listed.some((path) => name === path || name.startsWith(`${path}/`));
-  const file = filesChanged(repo, latest, commit).find((name) => isProtected(withoutCase(name)));
+  const [file] = heldBackOf(filesChanged(repo, latest, commit), except);
   return file === undefined ? whyUnreviewed(repo, run, commit, latest) : `it changes ${file}, so it waits for you to merge it`;
 }
 
@@ -843,15 +838,6 @@ function whyUnreviewed(repo: string, { factory, handoffs }: Run, commit: string,
   const seen = handoffs.findLast(({ step, next }) => next !== null && isReview(step))?.commit;
   if (seen === undefined) return "hive has no record of which commit was reviewed, so it waits for you to merge it";
   return onlyMergedSince(repo, latest, seen, commit) ? "" : "its newest commit wasn't reviewed, so it waits for you to merge it";
-}
-
-/**
- * A path in the one form that all its spellings share on a disk that ignores
- * case. Lower case alone would miss `ſ`, which such a disk takes for `s`, and
- * upper case alone `ẞ`, which it takes for `ss`.
- */
-function withoutCase(name: string): string {
-  return name.normalize("NFD").toLowerCase().toUpperCase().normalize("NFD");
 }
 
 const FAILED_CHECK = "has a failed check";
