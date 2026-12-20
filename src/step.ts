@@ -13,7 +13,7 @@ import type { Agent, Factory, Step } from "./factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "./origin.ts";
 import { git, ignoreFolder, works } from "./git.ts";
 import type { Run, Told } from "./run-types.ts";
-import { servicesFor, servicesPrompt, wantedServices } from "./services.ts";
+import { servicesFor, servicesPrompt, takeSlot, wantedServices } from "./services.ts";
 import type { IssueName } from "./trackers/tracker.ts";
 
 /** How a step ended. */
@@ -141,7 +141,15 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   // Only a reviewer checks the change against the designs, by its role, since a factory names its steps as it likes.
   const designReview = agent.role === "review" ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
   // Last before the session, since what is up stays so until the run stops or a step needs others.
-  const up = servicesFor(folder, services, wantedServices(services, step.services));
+  const wanted = wantedServices(services, step.services);
+  // A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead.
+  const leave = wanted.length === 0 ? () => {} : await takeSlot(folder);
+  let up: ReturnType<typeof servicesFor>;
+  try {
+    up = servicesFor(folder, services, wanted);
+  } finally {
+    leave();
+  }
   const servicesUp = servicesPrompt(up);
   // Read before its session, so that a commit made meanwhile doesn't count as seen. A repo with no commit yet has none.
   const commit = !isMain && works(folder, "rev-parse", "--verify", "--quiet", "HEAD") ? { commit: git(folder, "rev-parse", "HEAD") } : {};

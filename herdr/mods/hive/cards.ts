@@ -32,6 +32,7 @@ import { checkoutOf } from "../../../src/git.ts";
 import { routineRunning } from "../../../src/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/run-file.ts";
 import type { Run } from "../../../src/run-types.ts";
+import { readServicesWait } from "../../../src/services-wait.ts";
 import { isTesting, readTests, testersIn } from "../../../src/tests-report.ts";
 import { readLook, readSeen, watchOf } from "../../../src/watch-file.ts";
 import type { Need } from "../../../src/watch-file.ts";
@@ -377,7 +378,10 @@ function doing(run: Run, step: string, slicing: boolean): string {
   const note = sentFor(run);
   const why = note === undefined ? "" : `, as its pull request ${note.problem}`;
   const tests = readTests(run.folder);
-  if (tests === null) return `${step}${why}`;
+  if (tests === null) {
+    const wait = readServicesWait(run.folder);
+    return wait === null ? `${step}${why}` : `${step}, ${wait.doing}${why}`;
+  }
   const progress = progressOf(run.folder);
   return `${step}, ${tests.doing}${why}${progress === null ? "" : `: ${progress}`}`;
 }
