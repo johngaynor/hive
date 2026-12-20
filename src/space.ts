@@ -7,7 +7,9 @@
 // looked up only among hive's, and space:<name> only among the space's. It is outside
 // every worktree, so no card's agent has it in its checkout, and it is read
 // again each time. A space's folder is also the place to run hive from: when the
-// space has one repo, hive there acts on that repo.
+// space has one repo, hive there acts on that repo. A CLAUDE.md in the space's
+// folder says how its repos relate. Every step of its repos' cards is given its
+// text, with the space's name and folder and each repo's, read as each step starts.
 
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -40,8 +42,7 @@ export function repoOfSpace(folder: string): string | null {
   if (all === null || ifThere(() => realpathSync.native(path.dirname(path.resolve(folder)))) !== all) return null;
   const space = path.join(all, path.basename(path.resolve(folder)));
   const repos = path.join(space, "repos");
-  const links = (ifThere(() => readdirSync(repos)) ?? []).filter((name) => !name.startsWith(".")).sort(); // Such as a stray .DS_Store.
-  const found = links.map((link) => ({ link, main: ifThere(() => realpathSync.native(path.join(repos, link))) }));
+  const found = linksOf(space);
   const checkouts = found.filter(({ main }) => main !== null && checkoutOf(main) !== null);
   if (checkouts.length === 1) return checkouts[0]!.main!;
   if (checkouts.length > 1) {
@@ -70,16 +71,59 @@ export function otherReposOf(checkout: string): OtherRepo[] {
   try {
     const space = spaceOf(checkout);
     const own = realpathSync.native(worktreesOf(checkout).repo);
-    const repos = path.join(space, "repos");
-    const links = (ifThere(() => readdirSync(repos)) ?? []).filter((name) => !name.startsWith(".")).sort(); // Such as a stray .DS_Store.
-    return links.flatMap((name) => {
-      const folder = ifThere(() => realpathSync.native(path.join(repos, name)));
-      return folder !== null && folder !== own && checkoutOf(folder) !== null ? [{ name, folder }] : [];
-    });
+    return linksOf(space).flatMap(({ link, main }) => (main !== null && main !== own && checkoutOf(main) !== null ? [{ name: link, folder: main }] : []));
   } catch (error) {
     if (error instanceof HiveError) return [];
     throw error;
   }
+}
+
+/** Each link in the `repos` of the space in `space`, by name, with the main folder that it leads to, or null when it leads nowhere. Names that start with a dot, such as a stray .DS_Store, are left out. */
+function linksOf(space: string): { link: string; main: string | null }[] {
+  const repos = path.join(space, "repos");
+  const links = (ifThere(() => readdirSync(repos)) ?? []).filter((name) => !name.startsWith(".")).sort();
+  return links.map((link) => ({ link, main: ifThere(() => realpathSync.native(path.join(repos, link))) }));
+}
+
+/** What the space of a repo has to say to every agent on its cards, as spaceGuidance gives it. */
+export interface SpaceGuidance {
+  name: string;
+  folder: string;
+  /** The text of the space's CLAUDE.md, trimmed. */
+  text: string;
+  /** Each repo of the space, by its link in `repos`, with its main folder, and whether it is the card's own. Links that lead to no git checkout are left out. */
+  repos: { name: string; main: string; own: boolean }[];
+}
+
+/** The text of the CLAUDE.md of the space of the repo that `checkout` is of, with the space's name and folder and its repos, or null when the repo is in no one space, or the file isn't there, can't be read or is blank. It is read each time, so a change to it counts for the next step. */
+export function spaceGuidance(checkout: string): SpaceGuidance | null {
+  let folder: string;
+  try {
+    folder = spaceOf(checkout);
+  } catch (error) {
+    if (error instanceof HiveError) return null;
+    throw error;
+  }
+  let text: string;
+  try {
+    const file = path.join(folder, "CLAUDE.md");
+    if (!statSync(file).isFile()) return null;
+    text = readFileSync(file, "utf8").trim();
+  } catch {
+    return null; // A file that can't be read is none, so that it never stops a card.
+  }
+  if (text === "") return null;
+  let repos: SpaceGuidance["repos"];
+  try {
+    const own = realpathSync.native(worktreesOf(checkout).repo);
+    repos = linksOf(folder)
+      .filter((found): found is { link: string; main: string } => found.main !== null && checkoutOf(found.main) !== null)
+      .map(({ link, main }) => ({ name: link, main, own: main === own }));
+  } catch (error) {
+    if (error instanceof HiveError) return null;
+    throw error;
+  }
+  return { name: path.basename(folder), folder, text, repos };
 }
 
 /** The label in Linear that an issue in Todo needs for the watch to start it in the repo that `checkout` is of, as `Space/<name>` after the folder of the repo's space. It throws as spaceOf does. */
@@ -199,7 +243,7 @@ function ownFactories(space: string): string[] {
 }
 
 /** The factories that hive ships, and before them the space's own when `space` is given. */
-function listed(space?: string): string {
+export function listed(space?: string): string {
   const shipped = `The factories that hive ships: ${factories().join(", ")}`;
   if (space === undefined) return shipped;
   const own = ownFactories(space);
@@ -207,7 +251,7 @@ function listed(space?: string): string {
 }
 
 /** The folder of each space in `all` that has a link to the repo whose main folder is `repo`. */
-function spacesWith(repo: string, all: string): string[] {
+export function spacesWith(repo: string, all: string): string[] {
   const main = realpathSync.native(repo); // The native one gives a folder's name in its own capitals, however a link has them.
   return (ifThere(() => readdirSync(all)) ?? [])
     .sort()
@@ -231,7 +275,7 @@ function ifThere<T>(read: () => T): T | null {
 }
 
 /** The factory that the hive.yaml of the space in `space` names: its name with no prefix, its folder, and whether it is the space's own. A prefix before the first colon, hive or space, says whose it is. Its other keys are no concern of hive's yet. */
-function factoryIn(space: string): { written: string; name: string; folder: string; own: boolean } {
+function factoryIn(space: string): ResolvedFactory {
   const file = path.join(space, "hive.yaml");
   const unusable = (why: string) => new HiveError(`${file} ${why}. It has to name the factory that the cards of the space's repos go through, in a line such as:\n  factory: <factory>\n${listed(space)}`);
   const text = ifThere(() => readFileSync(file, "utf8"));
@@ -243,38 +287,53 @@ function factoryIn(space: string): { written: string; name: string; folder: stri
     throw unusable(`isn't YAML: ${(error as Error).message.split("\n")[0]!.replace(/[.:]$/, "")}`);
   }
   const { factory } = Object(data) as Record<string, unknown>;
-  if (typeof factory !== "string" || factory.trim() === "") throw unusable("names no factory");
+  if (typeof factory !== "string") throw unusable("names no factory");
+  const found = resolveFactory(space, factory);
+  if ("why" in found) throw unusable(found.why);
+  return found;
+}
+
+/** A factory that a space's hive.yaml names, as resolveFactory finds it. */
+export interface ResolvedFactory {
+  written: string;
+  name: string;
+  folder: string;
+  own: boolean;
+}
+
+/** The factory that `written` would name in the hive.yaml of the space in `space`, which need not be there yet, or why it names none, as words that follow the file's name, such as "names no factory". It reads only which factories there are, and not whether they can be used. */
+export function resolveFactory(space: string, written: string): ResolvedFactory | { why: string } {
+  if (written.trim() === "") return { why: "names no factory" };
   // Only a name in one of the lists will do, so that no path is one.
-  const own = (name: string) => ({ written: factory, name, folder: path.join(space, "factories", name), own: true });
-  const shipped = (name: string) => ({ written: factory, name, folder: path.join(FACTORIES, name), own: false });
-  const colon = factory.indexOf(":");
+  const own = (name: string) => ({ written, name, folder: path.join(space, "factories", name), own: true });
+  const shipped = (name: string) => ({ written, name, folder: path.join(FACTORIES, name), own: false });
+  const colon = written.indexOf(":");
   if (colon === -1) {
-    if (ownFactories(space).includes(factory)) return own(factory);
-    if (factories().includes(factory)) return shipped(factory);
-    throw unusable(`names the factory ${factory}, which neither the space nor hive has`);
+    if (ownFactories(space).includes(written)) return own(written);
+    if (factories().includes(written)) return shipped(written);
+    return { why: `names the factory ${written}, which neither the space nor hive has` };
   }
-  const [prefix, name] = [factory.slice(0, colon), factory.slice(colon + 1)];
-  if (name.trim() === "") throw unusable("names no factory");
+  const [prefix, name] = [written.slice(0, colon), written.slice(colon + 1)];
+  if (name.trim() === "") return { why: "names no factory" };
   if (prefix === "space") {
     if (ownFactories(space).includes(name)) return own(name);
     const other = factories().includes(name) ? ` hive ships one of that name, which hive:${name} names.` : "";
-    throw unusable(`names the factory ${factory}, but the space has no factory ${name}.${other}`.replace(/\.$/, ""));
+    return { why: `names the factory ${written}, but the space has no factory ${name}.${other}`.replace(/\.$/, "") };
   }
   if (prefix === "hive") {
     if (factories().includes(name)) return shipped(name);
     const other = ownFactories(space).includes(name) ? ` The space has one of that name, which space:${name} names.` : "";
-    throw unusable(`names the factory ${factory}, but hive ships no factory ${name}.${other}`.replace(/\.$/, ""));
+    return { why: `names the factory ${written}, but hive ships no factory ${name}.${other}`.replace(/\.$/, "") };
   }
-  throw unusable(`names the factory ${factory}, but ${prefix}: is no prefix that hive knows. hive:<name> names a factory that hive ships, and space:<name> one of the space's own`);
+  return { why: `names the factory ${written}, but ${prefix}: is no prefix that hive knows. hive:<name> names a factory that hive ships, and space:<name> one of the space's own` };
 }
 
 function noSpace(repo: string, all: string): string {
-  const space = path.join(all, "<name>");
-  return `${repo} is in no space, so hive can't tell which factory its cards go through. To make a space, with a name and a factory of your choice:
-  mkdir -p "${space}/repos"
-  echo "factory: <factory>" > "${space}/hive.yaml"
-  ln -s "${repo}" "${space}/repos/"
+  return `${repo} is in no space, so hive can't tell which factory its cards go through. To make a space for it, with a name of your choice:
+  hive space new <name> --repo "${repo}"
+Its cards then go through hive's factory default. To have them go through another, add --factory <factory>.
 ${listed()}
-To put the repo in a space that you have already, make only the link.
+To put the repo in a space that you have already, link to it from the space's repos:
+  ln -s "${repo}" "${path.join(all, "<name>")}/repos/"
 The space gets the label Space/<name> in the Linear team that the repo's hive.yaml names in issues, as the watch makes it. A card in Todo needs that label to start.`;
 }

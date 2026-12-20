@@ -55,7 +55,7 @@ test("the watch lists every card, those that need you first, and goes on when th
 const WATCHING: [yaml: string, runs: boolean, space: { name: string; own: boolean } | null, says: string][] = [
   ["issues: LAB\n", true, { name: "default", own: false }, "A hive watch runs for <repo>, and starts each issue in Todo of the Linear team LAB that has the label Space/acme and that nothing blocks, through hive's factory default.\n"],
   ["issues: LAB\n", true, { name: "small", own: true }, "A hive watch runs for <repo>, and starts each issue in Todo of the Linear team LAB that has the label Space/acme and that nothing blocks, through the space acme's factory small.\n"],
-  ["issues: LAB\n", true, null, "A hive watch runs for <repo>, but starts none of the issues in Todo of the Linear team LAB:\n<repo> is in no space, so hive can't tell which factory its cards go through. To make a space, with a name and a factory of your choice:\n  mkdir -p …"],
+  ["issues: LAB\n", true, null, "A hive watch runs for <repo>, but starts none of the issues in Todo of the Linear team LAB:\n<repo> is in no space, so hive can't tell which factory its cards go through. To make a space for it, with a name of your choice:\n  hive space new <name> --repo \"<repo>\"\n…"],
   ["issues: github\n", true, null, "A hive watch runs for <repo>, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run.\n"],
   ["issues: LAB\n", false, null, "No hive watch runs for <repo>, so nothing starts an issue in Todo. Start a card with hive run.\n"],
 ];

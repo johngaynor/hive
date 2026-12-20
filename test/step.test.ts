@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -13,7 +13,7 @@ import type { StepServices } from "../src/factory.ts";
 import { runRoutine } from "../src/routine.ts";
 import { runStep } from "../src/step.ts";
 import { git } from "../src/store.ts";
-import { API_KEY, KEY, SERVICES_YAML, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeDocker, fakeKeychain, fickleOrigin, fakeLinear, inSpace, linearIssue, newRun, ownSpaceFolder, setAccount, setApiKey, setBilling, setEnv, swap } from "./fake-claude.ts";
+import { API_KEY, KEY, SERVICES_YAML, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeDocker, fakeKeychain, fickleOrigin, fakeLinear, inSpace, leaveSpace, linearIssue, newRun, ownSpaceFolder, setAccount, setApiKey, setBilling, setEnv, swap } from "./fake-claude.ts";
 import type { OriginDoes } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
@@ -744,6 +744,61 @@ test("in a repo with no origin, the reviewer is given the CLAUDE.md in the workt
   assert.ok(prompt.includes("Indent with three spaces."));
   assert.doesNotMatch(prompt, /git show/);
 });
+
+/** Each row is what is done to the space, which has a second repo linked in, before build and between build and review, and whether the steps are told of the space. */
+const SPACE_GUIDANCE: [what: string, before: (space: string, checkout: string) => void, between: (space: string) => void, told: boolean][] = [
+  [
+    "a CLAUDE.md, which changes between the steps",
+    (space) => writeFileSync(path.join(space, "CLAUDE.md"), "\nThe mobile app ports features from web.\n\n"),
+    (space) => writeFileSync(path.join(space, "CLAUDE.md"), "Designs live in Figma."),
+    true,
+  ],
+  ["no CLAUDE.md", () => {}, () => {}, false],
+  ["a CLAUDE.md of only blank text", (space) => writeFileSync(path.join(space, "CLAUDE.md"), "  \n\n\t\n"), () => {}, false],
+  [
+    "a CLAUDE.md, but the repo in no space by then",
+    (space, checkout) => {
+      writeFileSync(path.join(space, "CLAUDE.md"), "The mobile app ports features from web.");
+      leaveSpace(checkout);
+    },
+    () => {},
+    false,
+  ],
+];
+
+for (const [what, before, between, told] of SPACE_GUIDANCE) {
+  test(`with ${what}, each step is told ${told ? "the space's guidance, its name and folder, and its repos" : "nothing of the space"}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const { checkout: other } = clonedRepo(t, { space: false });
+    const space = ownSpaceFolder(checkout);
+    const [name, otherName] = [path.basename(space), path.basename(path.dirname(other))];
+    symlinkSync(other, path.join(space, "repos", otherName));
+    before(space, checkout);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
+    const ended = [await runStep(factory, factory.steps.build!, newRun("A card", checkout))];
+    between(space);
+    ended.push(await runStep(factory, factory.steps.review!, newRun("A card", checkout)));
+
+    assert.deepEqual(ended.map((handoff) => handoff.text), ["Done.", "Done."], "each step ends with its hand-off");
+    const [builder, reviewer] = claude.calls().map(({ args }) => args.find((arg) => arg.startsWith("--append-system-prompt="))!);
+    if (!told) {
+      for (const prompt of [builder!, reviewer!]) {
+        assert.ok(!prompt.includes("<space-instructions>"));
+        assert.ok(!prompt.includes(space), "the space's folder isn't named");
+      }
+      return;
+    }
+    for (const prompt of [builder!, reviewer!]) {
+      assert.ok(prompt.includes(`the space ${name}`), "the space's name");
+      assert.ok(prompt.includes(space), "the space's folder");
+      assert.ok(prompt.includes(`${name}: ${realpathSync(checkout)} (this card's repo)`), "the card's own repo, marked");
+      assert.ok(prompt.includes(`${otherName}: ${realpathSync(other)}\n`), "the other repo, unmarked");
+    }
+    assert.match(builder!, /<space-instructions>\nThe mobile app ports features from web\.\n<\/space-instructions>/);
+    assert.match(reviewer!, /<space-instructions>\nDesigns live in Figma\.\n<\/space-instructions>/, "the file is read again as the next step starts");
+    assert.ok(!reviewer!.includes("ports features"));
+  });
+}
 
 test("a step with one way on takes it without asking, and a step that isn't done goes nowhere", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Built." })]);
