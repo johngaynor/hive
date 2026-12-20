@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -11,7 +11,7 @@ import { saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, test } from "../dispatching.ts";
-import { clonedRepo, copyOfDefault, newRun, swap, until } from "../fake-claude.ts";
+import { clonedRepo, copyOfDefault, newRun, ownSpaceFolder, swap, until } from "../fake-claude.ts";
 import { FACTORY } from "../fake-cli.ts";
 import { fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram } from "../fake-telegram.ts";
@@ -125,4 +125,21 @@ test("the brief counts the cards of every space's repos and lists those that nee
     "ask-me: Ask me, asks a question",
   ]);
   assert.equal(await notifier.stop(), 130);
+});
+
+test("when the spaces can't be read, the paired chat and the notifier's output are told why, in words of the brief", async (t) => {
+  const telegram = fresh(t);
+  const repos = path.join(ownSpaceFolder(clonedRepo(t).checkout), "repos");
+  chmodSync(repos, 0o000);
+  try {
+    const notifier = await startNotifier(t, telegram);
+    telegram.send(PAIRED, "/brief");
+    await until("the answer is sent", () => sentOf(telegram).length === 1);
+    const said = textOf(sentOf(telegram)[0]!);
+    assert.match(said, /^hive can't read your spaces, so it can't brief you on your cards: EACCES: permission denied, scandir '.*\/repos'$/);
+    assert.ok(notifier.said().includes(said), notifier.said());
+    assert.equal(await notifier.stop(), 130);
+  } finally {
+    chmodSync(repos, 0o755); // So that the space can be cleared away.
+  }
 });

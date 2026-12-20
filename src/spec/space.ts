@@ -78,12 +78,17 @@ function spaceAt(folder: string): string | null {
   return path.join(all, path.basename(path.resolve(folder)));
 }
 
-/** The main folder of every repo that a space in ~/.hive/spaces links to, once each, in order. Links that lead to no git checkout are left out. None when there is no ~/.hive/spaces. It throws a HiveError when the spaces can't be read. */
+/** The main folder of every repo that a space in ~/.hive/spaces links to, once each, in order. Links that lead to no git checkout are left out. None when there is no ~/.hive/spaces. It throws a HiveError that says so when the spaces can't be read, for the brief of the paired chat. */
 export function reposOfSpaces(): string[] {
   const all = path.join(homedir(), ".hive/spaces");
-  const names = (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".") && ifThere(() => statSync(path.join(all, name)).isDirectory()) === true);
-  const mains = names.flatMap((name) => checkoutsOf(linksOf(path.join(all, name))).map(({ main }) => main!));
-  return [...new Set(mains)].sort();
+  try {
+    const names = (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".") && ifThere(() => statSync(path.join(all, name)).isDirectory()) === true);
+    const mains = names.flatMap((name) => checkoutsOf(linksOf(path.join(all, name))).map(({ main }) => main!));
+    return [...new Set(mains)].sort();
+  } catch (error) {
+    if (!(error instanceof SpacesUnread)) throw error;
+    throw new HiveError(`hive can't read your spaces, so it can't brief you on your cards: ${error.why}`);
+  }
 }
 
 /** Those of `links` that lead to a git checkout. */
@@ -309,6 +314,15 @@ export function spacesWith(repo: string, all: string): string[] {
     });
 }
 
+/** That the spaces can't be read, with why the file system gave, as `why`. */
+class SpacesUnread extends HiveError {
+  readonly why: string;
+  constructor(why: string) {
+    super(`hive can't read your spaces, so it can't tell which factory this repo's cards go through: ${why}`);
+    this.why = why;
+  }
+}
+
 /** What `read` gives, or null when what it reads isn't there. Any other failure is told, since a space that can't be read isn't one that is missing. */
 function ifThere<T>(read: () => T): T | null {
   try {
@@ -316,7 +330,7 @@ function ifThere<T>(read: () => T): T | null {
   } catch (error) {
     const { code, message } = error as NodeJS.ErrnoException;
     if (code === "ENOENT" || code === "ENOTDIR") return null;
-    throw new HiveError(`hive can't read your spaces, so it can't tell which factory this repo's cards go through: ${message}`);
+    throw new SpacesUnread(message);
   }
 }
 
