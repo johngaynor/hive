@@ -25,16 +25,32 @@ import { remember } from "./leftovers.ts";
 const PAIRED = 111;
 const OTHER = 222;
 
-/** The notifier's own folder and the events file, each fresh for the test, and gone once it has ended. With `paired`, a chat is paired. */
-function fresh(t: TestContext, { paired = true } = {}) {
+/** Every event, as `~/.hive/notify` names them. */
+const ALL = ["started", "needs-human", "failed", "pr-opened", "waiting-on-you", "merged", "routine-ended"] satisfies EventName[];
+
+/** Where the notifier is told which events to send. */
+const NOTIFY = path.join(homedir(), ".hive/notify");
+
+/** Writes `notify` to `~/.hive/notify`: its text, no file with null, or a folder in its place. */
+function writeNotify(notify: string | null | { folder: true }): void {
+  rmSync(NOTIFY, { recursive: true, force: true });
+  if (typeof notify === "string") writeFileSync(NOTIFY, notify);
+  else if (notify !== null) mkdirSync(NOTIFY);
+}
+
+/** The notifier's own folder, the events file and `~/.hive/notify`, each fresh for the test, and gone once it has ended. With `paired`, a chat is paired. `notify` is what `~/.hive/notify` holds, as `writeNotify` takes it, which by default switches every event on. */
+function fresh(t: TestContext, { paired = true, notify = ALL.map((name) => `${name}\n`).join("") as string | null | { folder: true } } = {}) {
   const folder = path.join(homedir(), ".hive/notifier");
   const events = path.join(homedir(), ".hive/events.jsonl");
   const clear = () => {
     rmSync(folder, { recursive: true, force: true });
     rmSync(events, { force: true });
+    rmSync(NOTIFY, { recursive: true, force: true });
   };
   clear();
   t.after(clear);
+  mkdirSync(path.dirname(NOTIFY), { recursive: true });
+  writeNotify(notify);
   if (paired) {
     mkdirSync(folder, { recursive: true });
     writeFileSync(path.join(folder, "chat"), `${PAIRED}\n`);
@@ -91,6 +107,59 @@ for (const [event, fields, head, silent, links] of EVENTS) {
     assert.equal(await notifier.stop(), 130);
   });
 }
+
+/** The id of the last line of the events file. */
+const lastEventId = () => (JSON.parse(readFileSync(path.join(homedir(), ".hive/events.jsonl"), "utf8").trim().split("\n").at(-1)!) as { id: string }).id;
+
+/** Waits until the notifier has seen to the last event written, sent or not, and a few passes more. */
+async function seenToLast(saved: (name: string) => string | null) {
+  const last = lastEventId();
+  await until("the notifier has seen to the last event", () => (JSON.parse(saved("events") ?? "null") as { id: string } | null)?.id === last);
+  await wait(1200); // Several passes, so that nothing more is sent, and nothing is said again.
+}
+
+const DEFAULTS = ["needs-human", "failed", "waiting-on-you"];
+
+/** Each row is how `~/.hive/notify` is, the events that are then sent, and what the notifier's output says once of it, if anything. */
+const SWITCHES: [name: string, notify: string | null | { folder: true }, sent: string[], says: RegExp | null][] = [
+  ["no file", null, DEFAULTS, null],
+  ["a file that names merged, with a note and a blank line", "  merged  \n\n# a note\n", ["merged"], null],
+  ["an empty file", "", [], null],
+  ["a file with a line that names no event", "needs-human\nbogus\n", DEFAULTS, /has a line that names no event: "bogus"/],
+  ["a folder in place of the file", { folder: true }, DEFAULTS, /can't be read: EISDIR/],
+];
+for (const [name, notify, sent, says] of SWITCHES) {
+  test(`with ${name} at ~/.hive/notify, the notifier sends ${sent.join(", ") || "no event"}, and passes over the others`, async (t) => {
+    const { telegram, saved } = fresh(t, { notify });
+    const notifier = await startNotifier(t, telegram);
+    for (const [event, fields] of EVENTS) noteEvent(event, () => fields);
+    await seenToLast(saved);
+    const summaries = new Map(EVENTS.map(([event, fields]) => [fields.summary, event]));
+    assert.deepEqual(sentOf(telegram).map((message) => summaries.get(textOf(message).split("\n")[1]!)), EVENTS.map(([event]) => event).filter((event) => sent.includes(event)));
+    const problems = notifier.said().split("\n").filter((line) => line.includes(NOTIFY));
+    if (says === null) assert.deepEqual(problems, [], notifier.said());
+    else {
+      assert.equal(problems.length, 1, notifier.said());
+      assert.match(problems[0]!, says);
+      assert.match(problems[0]!, /so the notifier sends the defaults: needs-human, failed, waiting-on-you\./);
+      for (const event of ALL) assert.ok(problems[0]!.includes(event), `${event} isn't in ${problems[0]}`);
+    }
+    assert.equal(await notifier.stop(), 130);
+  });
+}
+
+test("a change to ~/.hive/notify applies from the next event, with no restart of the notifier", async (t) => {
+  const { telegram, saved } = fresh(t, { notify: "" });
+  const notifier = await startNotifier(t, telegram);
+  noteEvent("failed", () => ({ ...CARD, summary: "Before" }));
+  await seenToLast(saved);
+  assert.deepEqual(sentOf(telegram), []);
+  writeFileSync(NOTIFY, "failed\n");
+  noteEvent("failed", () => ({ ...CARD, summary: "After" }));
+  await seenToLast(saved);
+  assert.deepEqual(sentOf(telegram).map((message) => textOf(message).split("\n")[1]), ["After"]);
+  assert.equal(await notifier.stop(), 130);
+});
 
 test("with no chat paired, the events are passed over and nothing is sent", async (t) => {
   const { telegram, saved } = fresh(t, { paired: false });
@@ -319,6 +388,17 @@ for (const way of WAYS) {
     assert.equal(await notifier.stop(), 130);
   });
 }
+
+test("Yes on a message already sent still runs the Dashboard's command once every event is switched off", async (t) => {
+  const way = WAYS.find(({ does }) => "button" in does && does.button === "Yes")!;
+  const { telegram, notifier, card, sent, act } = await sentFor(t, way);
+  writeNotify("");
+  await wait(1200); // Several passes of the notifier, which read the switches.
+  act(PAIRED);
+  assert.equal(await editedTo(telegram), `${textOf(sent)}\n\n${way.says}`, notifier.said());
+  await until("the command has run", () => way.done(card), 30);
+  assert.equal(await notifier.stop(), 130);
+});
 
 test("a Stop sent as a card worked doesn't stop it once a step has handed off and it works again", async (t) => {
   fakeClaude(t, [asks]);
