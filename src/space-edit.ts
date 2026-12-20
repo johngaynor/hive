@@ -13,11 +13,13 @@ import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { isMap, parseDocument } from "yaml";
+import { readRepo } from "./commands.ts";
 import { HiveError } from "./error.ts";
 import { FactoryError, readFactory } from "./factory.ts";
 import { checkoutOf } from "./git.ts";
 import { readRun } from "./run-file.ts";
 import { listed, ownFactories, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
+import { linear, openIssues } from "./trackers/linear.ts";
 import { watchOf } from "./watch-file.ts";
 import { worktreesOf } from "./worktree.ts";
 
@@ -35,6 +37,8 @@ export interface SpaceChange {
   links: { made: { link: string; to: string }[]; removed: { link: string; to: string }[] };
   /** What it left as it was, that the person may expect it to have changed. */
   untouched: string[];
+  /** The space's folder before and after, when it was renamed. */
+  renamed?: { from: string; to: string };
 }
 
 /** The factory that a new space names when it is given none. */
@@ -45,10 +49,7 @@ export function newSpace({ name, repo, factory = NEW_FACTORY, dryRun = false }: 
   const all = path.join(homedir(), ".hive/spaces");
   const folder = path.join(all, name);
   const refuse = (why: string) => new HiveError(`The space ${name === "" ? "with no name" : name} can't be made, since ${why}`);
-  if (name === "") throw refuse("a space needs a name.");
-  if (name.includes("/") || name.includes("\0")) throw refuse(`its name has to be the name of one folder in ${all}, with no /.`);
-  if (name.startsWith(".")) throw refuse(`hive skips the folders in ${all} whose names start with a dot, so its name can't.`);
-  if (taken(folder)) throw refuse(`${folder} is there already. Give it another name.`);
+  checkName(name, all, refuse);
 
   if (repo === "") throw refuse("--repo names no folder.");
   const main = mainFolder(path.resolve(repo), refuse, "--repo");
@@ -84,6 +85,112 @@ export function newSpace({ name, repo, factory = NEW_FACTORY, dryRun = false }: 
     rmSync(making, { recursive: true, force: true });
   }
   return change;
+}
+
+/**
+ * Renames the space `space` in ~/.hive/spaces to `to`. It refuses a space that
+ * isn't there, a new name that is taken or that is no folder's name, and a
+ * space with cards under way through its own factories, which would lose them.
+ * It says what it leaves as it was: the open issues that still have the old
+ * label in Linear, and a watch to start again.
+ */
+export async function renameSpace({ space, to, dryRun = false }: { space: string; to: string; dryRun?: boolean }): Promise<SpaceChange> {
+  const all = path.join(homedir(), ".hive/spaces");
+  const [from, folder] = [path.join(all, space), path.join(all, to)];
+  const refuse = (why: string) => new HiveError(`The space ${space === "" ? "with no name" : space} can't be renamed${to === "" ? "" : ` to ${to}`}, since ${why}`);
+  if (space === "" || space.includes("/") || space.includes("\0") || space.startsWith(".") || !isFolder(from)) throw refuse(`there is no space ${space === "" ? "with no name" : space} in ${all}.\n${spacesList(all)}`);
+  checkName(to, all, refuse);
+  const cards = cardsUnderWay(from);
+  if (cards.length > 0) {
+    throw refuse(`these cards are under way through the space's own factories, and would lose them:\n${cards.map((one) => `  ${one}`).join("\n")}\nFinish or stop those cards first.`);
+  }
+
+  const untouched: string[] = [];
+  for (const repo of reposOf(from)) untouched.push(...(await leftFor(repo, space, to)));
+  const change: SpaceChange = { space, folder, written: !dryRun, hiveYaml: { removed: [], added: [] }, links: { made: [], removed: [] }, untouched, renamed: { from, to: folder } };
+  if (dryRun) return change;
+  if (taken(folder)) throw refuse(`${folder} is there already. Give it another name.`); // Made while this one was checked.
+  renameSync(from, folder);
+  return change;
+}
+
+/**
+ * The worktree of each card under way through one of the factories of the
+ * space whose folder is `space`, in any of its repos: those whose run names a
+ * factory in the space's `factories/`, whatever step it is at, since the watch
+ * may send back a card that has reached the end.
+ */
+export function cardsUnderWay(space: string): string[] {
+  const factories = real(path.join(real(space), "factories"));
+  return reposOf(space).flatMap((repo) =>
+    worktreesOf(repo).worktrees.flatMap(({ folder }) => {
+      const run = readRun(folder);
+      if (run === null) return [];
+      // Only the folder that holds the factory is resolved, since a factory of the space's may be a link to one outside it, and the run names it by the link.
+      const inside = path.relative(factories, path.join(real(path.dirname(run.factory)), path.basename(run.factory)));
+      return inside !== "" && !inside.startsWith("..") && !path.isAbsolute(inside) ? [folder] : [];
+    }),
+  );
+}
+
+/** Refuses `name` with what `refuse` makes of why, when it is empty, isn't the name of one folder in `all`, starts with a dot, or is taken there. */
+function checkName(name: string, all: string, refuse: (why: string) => HiveError): void {
+  if (name === "") throw refuse("a space needs a name.");
+  if (name.includes("/") || name.includes("\0")) throw refuse(`its name has to be the name of one folder in ${all}, with no /.`);
+  if (name.startsWith(".")) throw refuse(`hive skips the folders in ${all} whose names start with a dot, so its name can't.`);
+  const folder = path.join(all, name);
+  if (taken(folder)) throw refuse(`${folder} is there already. Give it another name.`);
+}
+
+/** The spaces there are, for one who named one that isn't there. */
+function spacesList(all: string): string {
+  const names = (isFolder(all) ? readdirSync(all) : []).filter((name) => !name.startsWith(".") && isFolder(path.join(all, name))).sort();
+  return names.length === 0 ? "There are no spaces." : `The spaces are: ${names.join(", ")}`;
+}
+
+/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, also when it has none or more than one. A link that leads to no git checkout is left out. */
+function reposOf(space: string): string[] {
+  const repos = path.join(space, "repos");
+  const links = isFolder(repos) ? readdirSync(repos).filter((name) => !name.startsWith(".")) : []; // Such as a stray .DS_Store.
+  const mains = links.flatMap((link) => {
+    const main = real(path.join(repos, link));
+    return isFolder(main) && checkoutOf(main) !== null ? [real(worktreesOf(main).repo)] : [];
+  });
+  return [...new Set(mains)].sort();
+}
+
+/** What renaming the space `space` to `to` leaves as it was for the repo whose main folder is `repo`: the open issues of its Linear team that keep the old label, and a watch that runs for it. */
+async function leftFor(repo: string, space: string, to: string): Promise<string[]> {
+  const notes: string[] = [];
+  const [old, now] = [`Space/${space}`, `Space/${to}`];
+  let team: string | null = null;
+  try {
+    team = readRepo(repo).issues;
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    notes.push(`The hive.yaml of ${repo} on origin couldn't be read, so hive can't tell whether open issues in Linear still have the label ${old}, which the watch of ${repo} won't start from Todo until they have ${now}: ${error.message}`);
+  }
+  if (team !== null && linear.isPlace(team)) {
+    try {
+      const count = (await openIssues(team)).filter(({ labels }) => labels.includes(old)).length;
+      const one = count === 1;
+      notes.push(`${count} open ${one ? "issue" : "issues"} of the Linear team ${team} still ${one ? "has" : "have"} the label ${old}, so the watch of ${repo} won't start ${one ? "it" : "them"} from Todo until ${one ? "it has" : "they have"} ${now}.`);
+    } catch (error) {
+      if (!(error instanceof HiveError)) throw error;
+      notes.push(`How many open issues of the Linear team ${team} still have the label ${old} couldn't be read, and the watch of ${repo} starts none of them from Todo until they have ${now}: ${error.message}`);
+    }
+  }
+  if (watchOf(repo) !== null) notes.push(`A hive watch runs for ${repo}. Start it again, so that it goes by the space's new name.`);
+  return notes;
+}
+
+/** The real path of `file`, or the path itself when it isn't there. */
+function real(file: string): string {
+  try {
+    return realpathSync.native(file);
+  } catch {
+    return path.resolve(file);
+  }
 }
 
 /** What hive space remove removed, or would remove with dryRun. */
