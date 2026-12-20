@@ -1,7 +1,8 @@
 // Works out which test areas cover what has changed in a checkout, for
-// hive test --changed. It goes by the paths of the files alone, and by
-// test/changed.yaml, and never runs any of the repo's code. Whatever it can't
-// place runs all the tests, and it never refuses.
+// hive test --changed. It goes by the paths of the files, by the relative
+// imports that the repo's files hold, and by test/changed.yaml. It only reads
+// them, and never runs any of the repo's code. Whatever it can't place by its
+// path runs all the tests, and it never refuses.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -22,7 +23,7 @@ export interface Picked {
 }
 
 /** A changed file, by its path from the repo's root, and whether it is gone. */
-interface Change {
+export interface Change {
   file: string;
   deleted: boolean;
 }
@@ -48,6 +49,12 @@ export function changedAreas(checkout: string): Picked {
     return all(`git can't tell which files changed: ${saidBy(error)}`);
   }
   if (changes.length === 0) return all("no file has changed against origin's default branch.");
+  return pickedFor(checkout, changes, listed);
+}
+
+/** The areas that cover `changes` in `checkout`, where `listed` is what test/changed.yaml says needs all the tests, or all of them, with why. */
+export function pickedFor(checkout: string, changes: Change[], listed: string[]): Picked {
+  const all = (why: string): Picked => ({ areas: [], says: `${ALL} ${why}` });
   const needAll = changes.filter(({ file }) => listed.some((entry) => file === entry || (entry.endsWith("/") && file.startsWith(entry))));
   if (needAll.length > 0) return all(`${CHANGED_FILE} says that ${listing(needAll.map(({ file }) => file))} ${needAll.length === 1 ? "needs" : "need"} them all.`);
   const brought = new Map<string, string[]>();
@@ -58,6 +65,21 @@ export function changedAreas(checkout: string): Picked {
     else if (area !== null) brought.set(area, [...(brought.get(area) ?? []), change.file]);
   }
   if (unplaced.length > 0) return all(`${listing(unplaced)} can't be placed by ${unplaced.length === 1 ? "its path" : "their paths"}.`);
+  // The tests of what uses a changed source file run too, placed by the same rules, and a file
+  // that its path doesn't place, such as a helper in test/, is followed through to what uses it.
+  const sources = changes.filter(({ file, deleted }) => !deleted && !(file.startsWith("test/") && file.endsWith(".test.ts")));
+  if (sources.length > 0) {
+    const importers = importersIn(checkout);
+    const changed = new Set(changes.map(({ file }) => file));
+    const reaches = new Map<string, string[]>();
+    for (const { file } of sources) {
+      for (const importer of reaching(importers, file)) if (!changed.has(importer)) reaches.set(importer, [...(reaches.get(importer) ?? []), file]);
+    }
+    for (const [importer, reached] of reaches) {
+      const area = placed(checkout, { file: importer, deleted: false });
+      if (typeof area === "string") brought.set(area, [...(brought.get(area) ?? []), `${importer}, whose imports reach ${listing(reached)}`]);
+    }
+  }
   // A file area inside a folder area runs with it, so its files are that area's.
   for (const area of [...brought.keys()]) {
     const folder = [...brought.keys()].find((other) => area.startsWith(`${other}/`));
@@ -71,7 +93,7 @@ export function changedAreas(checkout: string): Picked {
 }
 
 /** The files that test/changed.yaml says need all the tests, or why it can't say. An entry that ends in / is a folder. */
-function readList(checkout: string): string[] | string {
+export function readList(checkout: string): string[] | string {
   const file = path.join(checkout, CHANGED_FILE);
   if (!existsSync(file)) return `this repo has no ${CHANGED_FILE}.`;
   let all: unknown;
@@ -105,6 +127,47 @@ function placed(checkout: string, { file, deleted }: Change): string | null | un
   if (parts[0] === "src" && parts.length > 2) return isFolder(path.join(checkout, "test", parts[1]!)) && AREA.test(parts[1]!) ? parts[1]! : undefined;
   if (parts[0] === "herdr" && parts.length > 1) return "herdr";
   return undefined;
+}
+
+/** The relative specifiers of import … from, export … from, import "…" and import("…"). */
+const IMPORT = /\b(?:import|export)\s[^"';]*?\bfrom\s*["'](\.\.?\/[^"']+)["']|\bimport\s*\(?\s*["'](\.\.?\/[^"']+)["']/g;
+
+/** For each .ts and .js file under src/, herdr/ and test/ that another one imports by a relative path, the files that import it. Each file is only read, and one that can't be read imports nothing. */
+function importersIn(checkout: string): Map<string, Set<string>> {
+  const files = git(checkout, "ls-files", "--cached", "--others", "--exclude-standard", "--full-name", "-z", "--", "src", "herdr", "test")
+    .split("\0")
+    .filter((file) => file.endsWith(".ts") || file.endsWith(".js"));
+  const known = new Set(files);
+  const importers = new Map<string, Set<string>>();
+  for (const file of files) {
+    let text: string;
+    try {
+      text = readFileSync(path.join(checkout, file), "utf8");
+    } catch {
+      continue;
+    }
+    for (const [, from, bare] of text.matchAll(IMPORT)) {
+      const imported = path.posix.join(path.posix.dirname(file), (from ?? bare)!);
+      if (!known.has(imported) || imported === file) continue;
+      importers.set(imported, (importers.get(imported) ?? new Set()).add(file));
+    }
+  }
+  return importers;
+}
+
+/** The files whose imports reach `file`, directly or through other files, nearest first. */
+function reaching(importers: Map<string, Set<string>>, file: string): string[] {
+  const seen = new Set([file]);
+  const found: string[] = [];
+  for (let at = 0, next = [file]; at < next.length; at++) {
+    for (const importer of [...(importers.get(next[at]!) ?? [])].sort()) {
+      if (seen.has(importer)) continue;
+      seen.add(importer);
+      found.push(importer);
+      next.push(importer);
+    }
+  }
+  return found;
 }
 
 function isFolder(folder: string): boolean {
