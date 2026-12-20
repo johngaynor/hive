@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
-import { DISPATCHING, HOST, dispatcherFile } from "../src/reach.ts";
+import { DISPATCHING, HOST, dispatcherFile } from "../src/tests/reach.ts";
 import { lock } from "../src/store.ts";
 import { setEnv } from "./fake-claude.ts";
 

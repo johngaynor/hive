@@ -745,3 +745,121 @@ test("hive space rename --dry-run says what it would rename and changes nothing,
     assert.equal(existsSync(to), !dryRun);
   }
 });
+
+/** What Linear answers to the lookup of the team LAB. */
+const TEAM_LAB = { teams: { nodes: [{ id: "team-lab", key: "LAB", name: "Lab" }] } };
+
+/** What Linear answers to a lookup of the label `name` in the group Space, with the team's own label of that name, or none. */
+function spaceLabel(name: string, there: boolean): object {
+  return { issueLabels: { nodes: there ? [{ id: `label-${name}`, name, parent: { name: "Space" }, team: { id: "team-lab" } }] : [] } };
+}
+
+/** What Linear answers, in turn, to hive space rename --label of `old` to `now` that renames the label. */
+const RENAMES_LABEL = (old: string, now: string): object[] => [TEAM_LAB, spaceLabel(old, true), spaceLabel(now, false), { issueLabelUpdate: { success: true } }];
+
+/** Whether a request to Linear is the one that renames a label. */
+const renamesLabel = ({ query }: { query: string }) => query.includes("issueLabelUpdate");
+
+test("hive space rename --label renames the label in Linear and then the folder, and says both", (t) => {
+  const { checkout, commitToOrigin, old, now, from, to } = toRename(t);
+  commitToOrigin("hive.yaml", "issues: LAB\n");
+  const asked = linearInTurn(t, RENAMES_LABEL(old, now));
+  const { status, stdout, stderr } = hive(checkout, "space", "rename", old, now, "--label");
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.equal(stdout, `Renamed the space ${old} to ${now}: ${from} → ${to}\nRenamed the label Space/${old} to Space/${now} in Linear.\n`);
+  assert.equal(existsSync(from), false);
+  assert.ok(existsSync(path.join(to, "hive.yaml")));
+  const requests = asked();
+  assert.equal(requests.length, 4);
+  assert.ok(renamesLabel(requests[3]!), requests[3]!.query);
+  assert.deepEqual(requests[3]!.variables, { id: `label-${old}`, name: now });
+});
+
+test("when the team has no label Space/<space>, hive space rename --label renames the folder and says that there was none to rename", (t) => {
+  const { checkout, commitToOrigin, old, now } = toRename(t);
+  commitToOrigin("hive.yaml", "issues: LAB\n");
+  const asked = linearInTurn(t, [TEAM_LAB, spaceLabel(old, false)]);
+  const { status, stdout, stderr } = hive(checkout, "space", "rename", old, now, "--label");
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.ok(stdout.endsWith(`\nLinear has no label Space/${old} in the repo's team, so there was none to rename.\n`), stdout);
+  assert.equal(existsSync(path.join(SPACES, old)), false);
+  assert.ok(existsSync(path.join(SPACES, now, "hive.yaml")));
+  assert.equal(asked().filter(renamesLabel).length, 0);
+});
+
+/**
+ * Each row is what is wrong, what the repo's hive.yaml on origin says, or null
+ * for none, what is done to the space, which gives the name that it is renamed
+ * to, what Linear answers in turn to each run, or null for no key, whether it
+ * is refused with --dry-run too, and what hive says of it, with `<old>` and
+ * `<now>` for the names.
+ */
+const LABEL_REFUSED: [what: string, yaml: string | null, prepare: (t: TestContext, space: string, now: string) => string, answers: ((old: string, now: string) => object[]) | null, dry: boolean, says: string][] = [
+  ["there is no Linear key", "issues: LAB\n", (_, __, now) => now, null, true, "LINEAR_API_KEY isn't set"],
+  ["Linear fails", "issues: LAB\n", (_, __, now) => now, () => [], true, "the label in Linear couldn't be renamed: Linear couldn't look for the team LAB: It wasn't to be asked again."],
+  ["Linear has no such team", "issues: LAB\n", (_, __, now) => now, () => [{ teams: { nodes: [] } }], true, "Linear has no team with the key LAB"],
+  ["Linear refuses to rename the label", "issues: LAB\n", (_, __, now) => now, (old, now) => [...RENAMES_LABEL(old, now).slice(0, 3), { issueLabelUpdate: { success: false } }], false, "Linear couldn't rename the label Space/<old> to Space/<now> in the team LAB: it gave no reason"],
+  ["the team has the new label already", "issues: LAB\n", (_, __, now) => now, (old, now) => [TEAM_LAB, spaceLabel(old, true), spaceLabel(now, true)], true, "The Linear team LAB has the label Space/<now> already"],
+  ["the space has no repo", "issues: LAB\n", (_, space, now) => (rmSync(path.join(space, "repos"), { recursive: true }), now), () => [], true, "the space has no repo"],
+  ["the repo's issues are on GitHub", "issues: github\n", (_, __, now) => now, () => [], true, "names no Linear team in issues, but github, so there is no label in Linear to rename"],
+  ["the repo's hive.yaml names no issues", null, (_, __, now) => now, () => [], true, "names no Linear team in issues, so there is no label in Linear to rename"],
+  ["the new name is taken", "issues: LAB\n", (t) => path.basename(inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "taken-label" })), () => [], true, `${SPACES}/taken-label is there already`],
+];
+
+for (const [what, yaml, prepare, answers, dry, says] of LABEL_REFUSED) {
+  test(`when ${what}, hive space rename --label says why, with exit 1, and renames neither the label nor the folder, also with --json`, (t) => {
+    const { checkout, commitToOrigin, space, old, now: free } = toRename(t);
+    if (yaml !== null) commitToOrigin("hive.yaml", yaml);
+    const now = prepare(t, space, free);
+    const expected = says.replaceAll("<old>", old).replaceAll("<now>", now);
+    const sent = answers === null ? [] : answers(old, now).filter((answer) => "issueLabelUpdate" in answer);
+    const before = spaces();
+    for (const more of [[], ["--json"], ...(dry ? [["--dry-run"]] : [])]) {
+      let asked = (): { query: string }[] => [];
+      if (answers === null) setEnv(t, "LINEAR_API_KEY", undefined);
+      else asked = linearInTurn(t, answers(old, now));
+      const { status, stdout, stderr } = hive(checkout, "space", "rename", old, now, "--label", ...more);
+      assert.equal(status, 1, stderr);
+      const json = more[0] === "--json";
+      assert.equal(json ? stderr : stdout, "");
+      const refused = json ? (JSON.parse(stdout) as { refused: string }).refused : stderr;
+      assert.ok(refused.startsWith(`The space ${old} can't be renamed to ${now}, since `), refused);
+      assert.ok(refused.includes(expected), `${expected} is in ${refused}`);
+      assert.equal(asked().filter(renamesLabel).length, more[0] === "--dry-run" ? 0 : sent.length); // Sent only where Linear refuses it.
+      assert.deepEqual(spaces(), before);
+    }
+  });
+}
+
+test("hive space rename --label --dry-run looks in Linear and changes nothing, and --json gives the label, or null when there was none", (t) => {
+  const { checkout, commitToOrigin, old, now, from, to } = toRename(t);
+  commitToOrigin("hive.yaml", "issues: LAB\n");
+  const before = spaces();
+  let asked = linearInTurn(t, RENAMES_LABEL(old, now));
+  const dry = hive(checkout, "space", "rename", old, now, "--label", "--dry-run");
+  assert.equal(dry.stderr, "");
+  assert.equal(dry.status, 0);
+  assert.equal(dry.stdout, `The space ${old} would be renamed to ${now}: ${from} → ${to}, but --dry-run writes nothing\nThe label Space/${old} would be renamed to Space/${now} in Linear, but --dry-run changes nothing there.\n`);
+  assert.equal(asked().length, 3); // The team, the old label and the new one.
+  assert.equal(asked().filter(renamesLabel).length, 0);
+  assert.deepEqual(spaces(), before);
+
+  const expected = (written: boolean, label: object | null) => ({ space: old, folder: to, written, hiveYaml: { removed: [], added: [] }, links: { made: [], removed: [] }, untouched: [], renamed: { from, to }, label });
+  linearInTurn(t, [TEAM_LAB, spaceLabel(old, false)]);
+  const none = hive(checkout, "space", "rename", old, now, "--label", "--dry-run", "--json");
+  assert.equal(none.stderr, "");
+  assert.equal(none.status, 0);
+  assert.deepEqual(JSON.parse(none.stdout), expected(false, null));
+  assert.deepEqual(spaces(), before);
+
+  asked = linearInTurn(t, RENAMES_LABEL(old, now));
+  const done = hive(checkout, "space", "rename", old, now, "--label", "--json");
+  assert.equal(done.stderr, "");
+  assert.equal(done.status, 0);
+  assert.deepEqual(JSON.parse(done.stdout), expected(true, { from: `Space/${old}`, to: `Space/${now}` }));
+  assert.equal(asked().filter(renamesLabel).length, 1);
+  assert.equal(existsSync(from), false);
+  assert.equal(existsSync(to), true);
+});

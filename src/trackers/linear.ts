@@ -80,6 +80,10 @@ const GROUPS = `query ($name: String!) {
 const MAKE_LABEL = `mutation ($name: String!, $team: String, $group: String, $isGroup: Boolean) {
   issueLabelCreate(input: { name: $name, teamId: $team, parentId: $group, isGroup: $isGroup }) { success issueLabel { id } }
 }`;
+/** Gives the label with the id `id` the name `name`, and leaves its group and team as they are. */
+const RENAME_LABEL = `mutation ($id: String!, $name: String!) {
+  issueLabelUpdate(id: $id, input: { name: $name }) { success }
+}`;
 /** A relation goes from the issue that blocks to the one it blocks. */
 const BLOCK = `mutation ($issue: String!, $blocker: String!) {
   issueRelationCreate(input: { issueId: $blocker, relatedIssueId: $issue, type: blocks }) { success }
@@ -154,6 +158,20 @@ export const linear: Tracker = {
     const group = found === undefined ? { id: await makeOne(`make the label group ${groupName} in the team ${place}`, { name: groupName, team: team.id, isGroup: true }), team: team.id } : { id: found.id, team: found.team?.id };
     await makeOne(`make the label ${label} in the team ${place}`, { name, group: group.id, team: group.team });
     return found === undefined ? "made-group" : "made";
+  },
+  /** The team's own label goes before the whole workspace's, when both have one. Only the name after the group changes, so the label stays in its group. */
+  async renameLabel(place, from, to, dryRun = false) {
+    const team = await teamOf(place);
+    if (team === null) throw new HiveError(`Linear has no team with the key ${place}, or the account that hive's key belongs to can't see it.`);
+    const found = (await labelsNamed(team.id, from.slice(from.indexOf("/") + 1), `look for the label ${from}`)).filter((one) => fullName(one) === from);
+    const label = found.find((one) => one.team !== null) ?? found[0];
+    if (label === undefined) return "none";
+    if ((await labelsOf(team.id, to)).length > 0) throw new HiveError(`The Linear team ${place} has the label ${to} already, and the issues with ${from} would have two. Rename or delete one of them in Linear first.`);
+    if (dryRun) return "renamed";
+    const what = `rename the label ${from} to ${to} in the team ${place}`;
+    const { issueLabelUpdate, place: keyPlace } = await ask<{ issueLabelUpdate?: { success: boolean } | null }>(what, canChange, RENAME_LABEL, { id: label.id, name: to.slice(to.indexOf("/") + 1) });
+    if (issueLabelUpdate?.success !== true) throw new HiveError(`Linear couldn't ${what}: it gave no reason\n${canChange(keyPlace)}`);
+    return "renamed";
   },
   async findOpen(place, line) {
     const { issues } = await ask<{ issues: { nodes: Found[] } }>(`look for the open issue that says "${line}"`, canSeeTeam, WITH_LINE, { team: place, line });

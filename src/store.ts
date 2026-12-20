@@ -6,7 +6,7 @@ export { checkoutOf, fileOf, git, ignoreFile, ignoreFolder, sharedFile, works } 
 export { heldSince, isGoing, isHeld, lock, thisProcess } from "./lock.ts";
 export { agentIn, agentLeftIn, agentNote, cancellationOf, carriedIn, handRun, holdOf, isLocked, isStarting, lockRun, lockStart, outputOf, readRun, runHanded, runnerOf, savedAt, saveEnding, saveRun } from "./run-file.ts";
 export type { Carried, StoppedBy } from "./run-file.ts";
-export { countTests, failedTests, isTesting, lockKeeping, lockTests, noteTester, noteTests, readReport, readTests, reportTests, testersIn, testsReport } from "./tests-report.ts";
+export { countTests, failedTests, isTesting, lockKeeping, lockTests, noteTester, noteTests, readReport, readTests, reportTests, testersIn, testsReport } from "./tests/tests-report.ts";
 export { lockRoutine, noteRoutine, routineIn, routineRunning } from "./routine-note.ts";
 export type { RoutineNote } from "./routine-note.ts";
 export { lockWatch, mergedIn, readLook, readSeen, saveLook, saveSeen, watchOf } from "./watch/watch-file.ts";

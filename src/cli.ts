@@ -12,12 +12,12 @@ import type { Card, NewIssue } from "./card.ts";
 import { SessionError } from "./claude.ts";
 import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
 import { readRepo } from "./commands.ts";
-import { compute } from "./compute.ts";
+import { compute } from "./tests/compute.ts";
 import { DESIGN_KINDS, isSaved, recordSaved, repoDesignFolder, savedDesign, whenSaved } from "./design.ts";
 import type { DesignKind } from "./design.ts";
 import { CARRY_ON, isInChat, keepOutput, routineUnderWay, startApart, takeHanded, underWay } from "./detach.ts";
 import type { Apart, Kept } from "./detach.ts";
-import { AlreadyRuns, dispatch, portIn } from "./dispatcher.ts";
+import { AlreadyRuns, dispatch, portIn } from "./tests/dispatcher.ts";
 import { noteCard } from "./ended.ts";
 import { HiveError } from "./error.ts";
 import { graphOf, mermaid, readFactory, readRoutine } from "./factory.ts";
@@ -27,7 +27,7 @@ import { FROM_LAUNCHD, installKind, installWatches, uninstallKind, uninstallWatc
 import type { Kind } from "./launchd.ts";
 import { plain } from "./plain.ts";
 import { notify, pair, sendTest, unpair } from "./notify/run.ts";
-import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "./reach.ts";
+import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "./tests/reach.ts";
 import { routines, runRoutine } from "./routine.ts";
 import type { ReportCard } from "./routine.ts";
 import { MOST_TIMES, answerGate, isFinished, issuesShown, position, resumeRun, runCard, waitsFor } from "./run.ts";
@@ -47,10 +47,10 @@ import { hearInterrupt } from "./stop.ts";
 import { keepWatch, newWatch } from "./watch/watch.ts";
 import type { Status } from "./watch/watch.ts";
 import { leftOpen } from "./watch/watch-close.ts";
-import { runTests } from "./tests.ts";
+import { runTests } from "./tests/tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { IssueName } from "./trackers/tracker.ts";
-import { keepAwake, sandboxNote, work } from "./worker.ts";
+import { keepAwake, sandboxNote, work } from "./tests/worker.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "./worktree.ts";
 
 /** How to call this hive, for commands the person can copy. */
@@ -74,9 +74,10 @@ const USAGE = `Usage:
   hive space repo <space> --remove [--dry-run] [--json]
                               Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out.
                               Each check is made first, and a refusal changes nothing. A watch of either repo has to be started again
-  hive space rename <space> <new name> [--dry-run] [--json]
+  hive space rename <space> <new name> [--label] [--dry-run] [--json]
                               Rename the space's folder, unless a card is under way through one of its own factories. Say how many
-                              open issues still have the old label Space/<space>, and when a watch has to be started again
+                              open issues still have the old label Space/<space>, and when a watch has to be started again.
+                              With --label, rename that label in Linear to Space/<new name> first, and the folder only once it is
   hive space remove <space> [--dry-run] [--json]
                               Delete the space's folder, the links in its repos and its own factories, and never a repo that a link leads to.
                               It refuses while anything in its repos is no link, or a card under way goes through one of its own factories.
@@ -315,7 +316,7 @@ function sayChange(json: boolean, change: () => SpaceChange, header: (change: Sp
 async function spaceRename(rest: string[]): Promise<void> {
   let parsed;
   try {
-    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { "dry-run": { type: "boolean" }, json: { type: "boolean" }, label: { type: "boolean" } } });
   } catch {
     return fail(USAGE, 2);
   }
@@ -324,7 +325,7 @@ async function spaceRename(rest: string[]): Promise<void> {
   // It asks Linear, so it is awaited here, and sayChange then says what it gave or why it refused, as for the others.
   let done: SpaceChange | HiveError;
   try {
-    done = await renameSpace({ space: positionals[0]!, to: positionals[1]!, dryRun: values["dry-run"] === true });
+    done = await renameSpace({ space: positionals[0]!, to: positionals[1]!, dryRun: values["dry-run"] === true, label: values.label === true });
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     done = error;
@@ -335,9 +336,12 @@ async function spaceRename(rest: string[]): Promise<void> {
       if (done instanceof HiveError) throw done;
       return done;
     },
-    ({ space, written, renamed }) => {
+    ({ space, written, renamed, label }) => {
       const [from, to] = [renamed!.from, renamed!.to];
-      return written ? `Renamed the space ${space} to ${path.basename(to)}: ${from} → ${to}` : `The space ${space} would be renamed to ${path.basename(to)}: ${from} → ${to}, but --dry-run writes nothing`;
+      const header = written ? `Renamed the space ${space} to ${path.basename(to)}: ${from} → ${to}` : `The space ${space} would be renamed to ${path.basename(to)}: ${from} → ${to}, but --dry-run writes nothing`;
+      if (label === undefined) return header;
+      if (label === null) return `${header}\nLinear has no label Space/${space} in the repo's team, so there was none to rename.`;
+      return `${header}\n${written ? `Renamed the label ${label.from} to ${label.to} in Linear.` : `The label ${label.from} would be renamed to ${label.to} in Linear, but --dry-run changes nothing there.`}`;
     },
   );
 }
