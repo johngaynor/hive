@@ -194,7 +194,7 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
   [
     "no links",
     (_, space) => rmSync(path.join(space, "repos"), { recursive: true }),
-    (space) => [`The space ${space} has no repo`, `\n  ln -s "<repo's main folder>" "${space}/repos/"\n`.trimEnd()],
+    (space) => [`The space ${space} has no repo`, `\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`],
   ],
   [
     "an only link that leads nowhere",
@@ -206,7 +206,7 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
     (space, checkout) => [
       `The space ${space} has no repo`,
       `\n  ${path.join(space, "repos", path.basename(path.dirname(checkout)))}\n`,
-      `\n  ln -s "<repo's main folder>" "${space}/repos/"`,
+      `\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`,
     ],
   ],
 ];
@@ -260,6 +260,7 @@ for (const [what, factories, [written, own]] of LOOKUP) {
         {
           name: "acme",
           folder: space,
+          claudeMd: false,
           uses: { written, name, whose: own ? "space" : "hive", folder, called: own ? `the space acme's factory ${name}` : `hive's factory ${name}` },
           factories: [
             ...factories.map((one) => usable(path.join(space, "factories", one), "space", own && one === name, one === "default")),
@@ -268,6 +269,24 @@ for (const [what, factories, [written, own]] of LOOKUP) {
         },
       ],
     });
+  });
+}
+
+/** Each row is what the space's CLAUDE.md holds, or null for none, and whether its cards' steps are given it. */
+const CLAUDE_MDS: [what: string, text: string | null, given: boolean][] = [
+  ["a CLAUDE.md with text", "# acme\nThe api serves web.\n", true],
+  ["a blank CLAUDE.md", "  \n\n", false],
+  ["no CLAUDE.md", null, false],
+];
+
+for (const [what, text, given] of CLAUDE_MDS) {
+  test(`hive factories --json says whether each space has a CLAUDE.md that its cards' steps are given, for a space with ${what}`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout);
+    if (text !== null) writeFileSync(path.join(space, "CLAUDE.md"), text);
+    const { status, stdout, stderr } = listed(t, "--json");
+    assert.equal(status, 0, stderr);
+    assert.equal(JSON.parse(stdout).spaces[0].claudeMd, given);
   });
 }
 
@@ -320,12 +339,13 @@ for (const [what, make, says] of BROKEN) {
     assert.deepEqual(healthy, {
       name: "good",
       folder: good,
+      claudeMd: false,
       uses: { written: "default", name: "default", whose: "hive", folder: FACTORY, called: "hive's factory default" },
       factories: [usable(FACTORY, "hive", true)],
     });
     const text = listed(t);
     assert.equal(text.status, 0, text.stderr);
-    for (const part of [`acme, in ${space}\n`, `good, in ${good}\n  Uses hive's factory default\n`]) assert.ok(text.stdout.includes(part), `${part} is in ${text.stdout}`);
+    for (const part of [`acme, in ${space}\n`, `good, in ${good}\n  Uses hive's factory default\n  Has no CLAUDE.md\n`]) assert.ok(text.stdout.includes(part), `${part} is in ${text.stdout}`);
   });
 }
 
@@ -334,11 +354,12 @@ test("hive factories says for a person which factory each space uses, which of i
   const space = inSpace(t, checkout, { factories: ["default", "small"] });
   const broken = inSpace(t, checkout, { name: "broken", factories: ["small"] });
   writeFileSync(path.join(broken, "factories/small/factory.yaml"), "name: [small");
+  writeFileSync(path.join(space, "CLAUDE.md"), "The api serves web.\n");
   const { status, stdout, stderr } = listed(t);
   assert.equal(status, 0, stderr);
   for (const part of [
-    `acme, in ${space}\n  Uses the space acme's factory default\n  Its own factories:\n    default, which hides hive's factory default\n    small\n  hive's factories:\n    default\n`,
-    `broken, in ${broken}\n  Uses hive's factory default\n  Its own factories:\n    small, which can't be used:\n      - factory.yaml: `,
+    `acme, in ${space}\n  Uses the space acme's factory default\n  Has a CLAUDE.md, which each step of its cards is given\n  Its own factories:\n    default, which hides hive's factory default\n    small\n  hive's factories:\n    default\n`,
+    `broken, in ${broken}\n  Uses hive's factory default\n  Has no CLAUDE.md\n  Its own factories:\n    small, which can't be used:\n      - factory.yaml: `,
   ])
     assert.ok(stdout.includes(part), `${part} is in ${stdout}`);
 });

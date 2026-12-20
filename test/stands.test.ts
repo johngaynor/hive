@@ -13,7 +13,7 @@ import { OWN, dispatcherFile } from "../src/reach.ts";
 import type { WorkerState } from "../src/reach.ts";
 import { standsHere, standsIn } from "../src/stands.ts";
 import { lockTests, noteRoutine, noteTests, readLook, reportTests } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { newWatch, pass } from "../src/watch/watch.ts";
 import { clonedRepo, didOf, fakeGh } from "./fake-claude.ts";
 import { fakeDispatcher } from "./fake-dispatcher.ts";
 

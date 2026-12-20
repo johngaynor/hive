@@ -1,6 +1,8 @@
-# Runs hive's own tests: those of the areas it is given, where the area step is
-# test/step.test.ts, or all of them when it is given none. It is run in the folder
-# that has test/ in it. An area with no file fails the run before any test starts.
+# Runs hive's own tests: those of the areas it is given, or all of them when it is
+# given none. An area is a path under test/: a folder, where the area watch is every
+# test file under test/watch/, or else a file without .test.ts, where the area step
+# is test/step.test.ts. It is run in the folder that has test/ in it. An area with
+# no folder and no file fails the run before any test starts.
 # With TEST_SHARD, such as 1/4, it runs only that shard of those files, as CI does
 # in each of its jobs. Each file is in one shard.
 # Each test has 2 minutes, or TEST_TIMEOUT in milliseconds. One that takes longer
@@ -11,9 +13,13 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit # In full, since node 
 missing=
 for area; do
   shift
+  if [ -d "test/$area" ]; then
+    set -- "$@" "test/$area/**/*.test.ts" # For count.ts and run.ts to expand, as below.
+    continue
+  fi
   set -- "$@" "test/$area.test.ts"
   [ -f "test/$area.test.ts" ] && continue
-  echo "There is no area $area, since there is no file test/$area.test.ts." >&2
+  echo "There is no area $area, since there is no folder test/$area/ and no file test/$area.test.ts." >&2
   missing=yes
 done
 [ -z "$missing" ] || exit 1

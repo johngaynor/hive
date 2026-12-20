@@ -13,7 +13,7 @@ import { runRoutine } from "../src/routine.ts";
 import { MOST_TIMES, runCard } from "../src/run.ts";
 import { startCard } from "../src/start.ts";
 import { git, readRun } from "../src/store.ts";
-import { pass } from "../src/watch.ts";
+import { pass } from "../src/watch/watch.ts";
 import { answered, clonedRepo, commands, fakeClaude, ghPull, newRun } from "./fake-claude.ts";
 import { BRANCH, URL, commitFiles, opened, reviewAt, watched } from "./fake-watch.ts";
 

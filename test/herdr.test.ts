@@ -20,7 +20,7 @@ import { MOST_TIMES } from "../src/run.ts";
 import { keepRun } from "../src/runs.ts";
 import type { Handoff } from "../src/step.ts";
 import { agentNote, fileOf, git, lock, lockRoutine, lockRun, lockTests, lockWatch, noteRoutine, noteTests, reportTests, saveRun, saveSeen } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { newWatch, pass } from "../src/watch/watch.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../src/worktree.ts";
 import { all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, newRun, ownSpaceFolder, setEnv } from "./fake-claude.ts";
 import { fakeDispatcher } from "./fake-dispatcher.ts";
@@ -591,7 +591,7 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
   [
     "no links",
     (_, space) => rmSync(path.join(space, "repos"), { recursive: true }),
-    (space) => [`The space ${space} has no repo`, `\n  ln -s "<repo's main folder>" "${space}/repos/"`],
+    (space) => [`The space ${space} has no repo`, `\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`],
   ],
   [
     "an only link that leads nowhere",
@@ -600,7 +600,7 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
       rmSync(link);
       symlinkSync(path.join(checkout, "gone"), link);
     },
-    (space, checkout) => [`The space ${space} has no repo`, `\n  ${path.join(space, "repos", path.basename(path.dirname(checkout)))}\n`, `\n  ln -s "<repo's main folder>" "${space}/repos/"`],
+    (space, checkout) => [`The space ${space} has no repo`, `\n  ${path.join(space, "repos", path.basename(path.dirname(checkout)))}\n`, `\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`],
   ],
 ];
 for (const [what, make, says] of NO_ONE_REPO) {

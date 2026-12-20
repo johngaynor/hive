@@ -11,7 +11,7 @@ import { hostname } from "node:os";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { git } from "../src/store.ts";
-import { newWatch, pass } from "../src/watch.ts";
+import { newWatch, pass } from "../src/watch/watch.ts";
 import { NAMED, TAKES, WAITS, didFor, finish, hasBegun, keepBusy, letEnd, names, otherComputer, ownHome, portOf, runsOn, startDispatcher, startNamed, startWorker, statuses, test, tokenOf, until, uses } from "./dispatching.ts";
 import type { Computer } from "./dispatching.ts";
 import { clonedHive, fakeGh, setEnv } from "./fake-claude.ts";
