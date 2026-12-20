@@ -2,7 +2,7 @@
 // tab named Terminal, split two by two, in the space's folder, with nothing
 // started in them. Once for each space while Herdr runs, so that going back and
 // forth adds no more, and a pane or the tab that you closed stays closed.
-import { home, run, spaces } from "herdr";
+import { home, panes, run, spaces } from "herdr";
 import { isWork } from "./layout.js";
 
 /** What the tab is called. */
@@ -19,10 +19,23 @@ export async function openTerminals() {
   done.add(space.id); // At once, so that a look meanwhile opens nothing more.
   if (space.tabs.some((tab) => tab.name === TERMINAL)) return;
   try {
-    // With no argv, each is a plain shell, and a split starts in the folder of the pane it splits.
-    const first = await run("tab.new", { name: TERMINAL, space: space.id, folder: space.folder || home() });
-    const right = await run("pane.split", { pane: first, direction: "right" });
+    // With no argv, each is a plain shell, and a split starts in the folder of the pane it splits. In a mod, run()
+    // gives back null, and a split with no pane cuts the focused one, which is the newest, so each pane is found
+    // in what Herdr says of the tab. One that can't be found ends it there, so that no other pane is cut.
+    await run("tab.new", { name: TERMINAL, space: space.id, folder: space.folder || home() });
+    const tab = spaces().find(({ id }) => id === space.id)?.tabs.find(({ name }) => name === TERMINAL)?.id;
+    if (tab === undefined) return;
+    const [first] = panesOf(tab);
+    if (first === undefined) return;
+    await run("pane.split", { pane: first, direction: "right" });
+    const right = panesOf(tab).find((pane) => pane !== first);
+    if (right === undefined) return;
     await run("pane.split", { pane: first, direction: "down" });
     await run("pane.split", { pane: right, direction: "down" });
   } catch {} // Not tried again while Herdr runs, so that a failure isn't on every look.
+}
+
+/** The ids of the panes of `tab`. */
+function panesOf(tab) {
+  return panes().filter((pane) => pane.tab === tab).map(({ pane }) => pane);
 }
