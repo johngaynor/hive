@@ -1,13 +1,24 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
+import { keptDesignFolder } from "../../src/design.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { didOf } from "../fake-claude.ts";
 import { AFTER, CLOSES_PARENT, DONE, ENDS_PARENT, NOTES_PARENT, family } from "../fake-watch.ts";
 
 /** The queries that read the parent. */
 const READS_PARENT = /"id":"LAB-10"/;
+
+/** Keeps a design for the parent, as its breakdown would have, and gives back whether it is still kept. */
+function keepForParent(checkout: string): () => boolean {
+  const kept = keptDesignFolder(checkout, "LAB-10");
+  mkdirSync(path.join(kept, "files", "project"), { recursive: true });
+  writeFileSync(path.join(kept, "files", "project", "A.dc.html"), "<html>A</html>");
+  writeFileSync(path.join(kept, "kept.json"), JSON.stringify({ parent: { name: "LAB-10", link: "https://linear.app/acme/issue/LAB-10" }, links: [], at: new Date().toISOString() }));
+  return () => existsSync(kept);
+}
 
 /** Each row is how a parent stands whose last open sub-issue has merged. */
 const LAST_PART: [what: string, differs: Parameters<typeof family>[1]][] = [
@@ -18,27 +29,31 @@ const LAST_PART: [what: string, differs: Parameters<typeof family>[1]][] = [
 
 for (const [what, differs] of LAST_PART) {
   test(`a merge closes the parent that it was the last open part of when ${what}`, async (t) => {
-    const { folder, watch, changes, lines, noted } = family(t, differs);
+    const { checkout, folder, watch, changes, lines, noted } = family(t, differs);
+    const isKept = keepForParent(checkout);
     assert.deepEqual([await pass(watch), await pass(watch)], [[], []]);
     assert.deepEqual(changes(), [...(differs?.first?.closed ? [] : [DONE(12)]), DONE(10)]);
     assert.deepEqual([lines, noted()], [[CLOSES_PARENT], [NOTES_PARENT]]);
     assert.equal(existsSync(folder), false);
+    assert.equal(isKept(), false, "what was kept for the closed parent is gone");
   });
 }
 
-/** Each row is a parent that a merge leaves as it is. */
-const LEFT_PARENT: [what: string, differs: Parameters<typeof family>[1]][] = [
-  ["has another open sub-issue", { sister: {} }],
-  ["is closed already", { parent: { closed: true } }],
-  ["is closed while another sub-issue is open, and blocks an issue", { parent: { closed: true }, sister: {}, more: [AFTER] }],
+/** Each row is a parent that a merge leaves as it is, and whether what was kept for it stays, which it does while the parent is open. */
+const LEFT_PARENT: [what: string, differs: Parameters<typeof family>[1], kept: boolean][] = [
+  ["has another open sub-issue", { sister: {} }, true],
+  ["is closed already", { parent: { closed: true } }, false],
+  ["is closed while another sub-issue is open, and blocks an issue", { parent: { closed: true }, sister: {}, more: [AFTER] }, true],
 ];
 
-for (const [what, differs] of LEFT_PARENT) {
+for (const [what, differs, kept] of LEFT_PARENT) {
   test(`a merge leaves a parent alone that ${what}, and says nothing of it`, async (t) => {
-    const { folder, watch, changes, lines, noted } = family(t, differs);
+    const { checkout, folder, watch, changes, lines, noted } = family(t, differs);
+    const isKept = keepForParent(checkout);
     assert.deepEqual(await pass(watch), []);
     assert.deepEqual([changes(), lines, noted()], [[DONE(12)], [], []]);
     assert.equal(existsSync(folder), false);
+    assert.equal(isKept(), kept);
   });
 }
 
@@ -61,10 +76,12 @@ const PARENT_FAILS: [what: string, fails: RegExp, why: string, both?: boolean][]
 
 for (const [what, fails, why, both = false] of PARENT_FAILS) {
   test(`when a parent ${what}, the watch says so once, and the merged card is cleared away all the same`, async (t) => {
-    const { folder, watch, said, lines, noted, mergeSister } = family(t, { fails, sister: { closed: !both }, more: [AFTER] });
+    const { checkout, folder, watch, said, lines, noted, mergeSister } = family(t, { fails, sister: { closed: !both }, more: [AFTER] });
+    const isKept = keepForParent(checkout);
     const folders = [folder, ...(both ? [mergeSister()] : [])];
     assert.deepEqual([await pass(watch), await pass(watch)], [[], []], "nothing that it blocks has a card");
     assert.deepEqual(folders.map((gone) => existsSync(gone)), folders.map(() => false));
+    assert.equal(isKept(), true, "what was kept stays for the parent that is still open");
     assert.deepEqual([lines.length, noted().length, said], [1, 1, []], lines.join("\n"));
     const part = /which (LAB-1[12]) is/.exec(lines[0]!)?.[1];
     assert.ok(lines[0]!.startsWith(`hive couldn't read or close LAB-10, which ${part} is a part of. Close it yourself once all its sub-issues are closed: https://linear.app/acme/issue/LAB-10\n${why}`), lines[0]);

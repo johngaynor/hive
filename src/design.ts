@@ -216,6 +216,18 @@ export function keptDesignFolder(checkout: string, parent: string): string {
   return sharedFile(checkout, path.join("hive-design", "cards", parent.replace(/[^A-Za-z0-9-]/g, "")));
 }
 
+/** Removes what was kept of the card that came from the issue called `parent`, with what a keep that stopped partway left beside it, once that issue has closed. It never throws: what can't be removed stays, and goes the next time. */
+export function dropKeptDesign(checkout: string, parent: string): void {
+  const kept = keptDesignFolder(checkout, parent);
+  for (const folder of [kept, `${kept}.new`]) {
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // Only clutter is left, which isn't worth stopping the rest for.
+    }
+  }
+}
+
 /** The card's own files in `.hive-design/` of the worktree at `folder`, each by its path from there, in order. */
 function ownFiles(folder: string): string[] {
   const design = path.join(folder, DESIGN_FOLDER);

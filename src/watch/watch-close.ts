@@ -8,6 +8,7 @@
 import { hasCard } from "../card/breakdown.ts";
 import { closeIssue, closedBefore } from "../card/card.ts";
 import type { Closed, Closing } from "../card/card.ts";
+import { dropKeptDesign } from "../design.ts";
 import type { Pull } from "../github.ts";
 import { noteDid } from "../log.ts";
 import { lockRun, readRun, saveRun } from "../card/run-file.ts";
@@ -100,7 +101,8 @@ function seeToParents(watch: Watch, issue: Closed, stop?: AbortSignal): Promise<
  * then that one's own parent, and so on upwards, until one has to stay open or
  * can't be read or closed. Says at once that one was closed, since the next look
  * finds it closed, and goes on past one that is closed already, which a watch
- * that was stopped partway may have left. The rest is for the caller: to start
+ * that was stopped partway may have left. Each that it finds closed loses the
+ * design that was kept for its sub-issues. The rest is for the caller: to start
  * what they blocked, and to say which couldn't be closed. When the watch was
  * stopped meanwhile, that may be all that was wrong, so the next one does this
  * again.
@@ -114,6 +116,7 @@ async function closeParents(watch: Watch, issue: Closed, stop?: AbortSignal): Pr
     else if (stop !== undefined && (await isStopped(stop))) return "stopped";
     if (parent === null) break;
     if (parent.closing.closed === null) return { parents, failed: { closing: parent.closing, part } };
+    dropKeptDesign(watch.repo, parent.closing.name); // No sub-issue of it is left to start.
     if (parent.closing.closed === "now" || isNewlyFound(watch, parent.closing)) parents.push(parent);
     below = parent;
   }
