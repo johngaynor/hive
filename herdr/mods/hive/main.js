@@ -23,6 +23,10 @@
 // machines.js draws, the Factories tab, which factories.js draws, and the row of tabs and
 // icons that switches between those seven and your terminals, which views.js draws.
 // The Tests view, the terminals and the pixel hive have an icon there, and the others a tab.
+//
+// The layout hive-v2 has only the word, the spaces and that row, bare, over
+// empty tabs. It also has hidden blocks of the Tests section, the Work block
+// and the Machines tab, which keep reading for the line of bees and the counts.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -69,7 +73,7 @@ const SECTIONS = {
   runs: (cx) => new RunsView(cx),
   machines: (cx) => new MachinesView(cx),
   factories: (cx) => new FactoriesView(cx),
-  views: () => new ViewsHead(),
+  views: () => new ViewsHead(props() ?? {}),
   settings: (cx) => new Settings(cx),
 };
 

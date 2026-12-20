@@ -462,6 +462,8 @@ just herdr
 herdr-app do layout.switch '{"name":"hive"}'
 ```
 
+`just herdr` also links a second layout, **hive-v2**, which is a start on a new one and nearly empty for now. Its sidebar has only the word hive, with its line of bees and the version, and your spaces below it. The rest of the window is one row of tabs, Dashboard, Routines, Services, Machines and Factories, with the counts that the Dashboard and Machines tabs have here, and the settings' gear at its right end. A click on a tab marks it, and there is nothing under the row yet: no Agents, no Chat and no terminals. Switch to it with `herdr-app do layout.switch '{"name":"hive-v2"}'`, and back with the command above. The rest of this section tells of the layout hive.
+
 The panel is for one repo: that of the terminal you are in, or else of another terminal of the Herdr space, or else of the Herdr space's folder. So when that folder is a [space's folder](#spaces), such as `~/.hive/spaces/acme`, the panel is for the space's one repo with no terminal open in it: it has its cards, its issues and its watch, and Start starts a card in it. Where the space has several repos, or none, or only a link that leads nowhere, the panel says so, as `hive run` does there, in place of "Open a terminal in a repo".
 
 **Agents** lists the cards of the repo that your terminal is in, and looks again every five seconds. Those that need you come first:
