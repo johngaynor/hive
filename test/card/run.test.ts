@@ -218,17 +218,24 @@ function upsAndDowns(calls: string[]): string[] {
 
 const gate = { name: "approval", prompt: "Approve the plan, or say what to change.", outputs: "Approved." };
 
-/** Each row is how a run stops after a step that has its services up: the step and what its agent gives, with a gate after it or not, and how the run stops. */
-const STOPS: [how: string, step: string, output: string, gated: boolean, stop: string | RegExp][] = [
-  ["asks the human", "plan", asks, false, "gate"],
-  ["reaches a gate", "plan", plan, true, "gate"],
-  ["fails", "plan", noGitHub, false, "failed"],
-  ["crashes", "plan", "", false, /no answer/],
-  ["ends", "pr", pr, false, "end"],
-  ["is broken down", "plan", answered("main", { status: "done", handoff: "Two slices.", slices: [{ title: "Download a CSV", text: "A button.", needs: [] }] }), false, "sliced"],
+/**
+ * Each row is how a run stops after a step that has its services up: the step
+ * and what its agent gives, with a gate after it or not, whether the step's
+ * stage has `x-keep-services: true`, and how the run stops. Only a run that
+ * ends after a step that keeps them leaves them up.
+ */
+const STOPS: [how: string, step: string, output: string, gated: boolean, keep: boolean, stop: string | RegExp][] = [
+  ["asks the human", "plan", asks, false, true, "gate"],
+  ["reaches a gate", "plan", plan, true, true, "gate"],
+  ["fails", "plan", noGitHub, false, true, "failed"],
+  ["crashes", "plan", "", false, true, /no answer/],
+  ["ends after a step without x-keep-services", "pr", pr, false, false, "end"],
+  ["ends after a step with x-keep-services", "pr", pr, false, true, "end"],
+  ["is broken down", "plan", answered("main", { status: "done", handoff: "Two slices.", slices: [{ title: "Download a CSV", text: "A button.", needs: [] }] }), false, true, "sliced"],
 ];
-for (const [how, step, output, gated, stop] of STOPS) {
-  test(`a run that ${how} brings its services down, with their volumes, and removes the file that says where they were`, async (t) => {
+for (const [how, step, output, gated, keep, stop] of STOPS) {
+  const kept = keep && stop === "end";
+  test(`a run that ${how} ${kept ? "leaves its services up, and the file that says where they are" : "brings its services down, with their volumes, and removes the file that says where they were"}`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", SERVICES_YAML);
     const docker = fakeDocker(t);
@@ -236,13 +243,13 @@ for (const [how, step, output, gated, stop] of STOPS) {
     const served = withServices({ [step]: "data" });
     // Only a card with an issue can be broken down, and the others' questions would go to it.
     const run = { ...newRun("A card", checkout), start: step, ...(stop === "sliced" ? { issue: "https://github.com/acme/api/issues/12" } : {}) };
-    const used = gated ? { ...served, steps: { ...served.steps, plan: { ...served.steps.plan!, gates: [gate] } } } : served;
+    const used = { ...served, steps: { ...served.steps, [step]: { ...served.steps[step]!, keepServices: keep, ...(gated ? { gates: [gate] } : {}) } } };
     if (typeof stop === "string") assert.equal(await runCard(used, run), stop);
     else await assert.rejects(runCard(used, run), stop);
     assert.equal(claude.calls().length, 1);
-    assert.deepEqual(upsAndDowns(docker.calls()), ["up db cache", "down"]);
-    assert.equal(docker.calls().at(-1), `compose -p hive-${path.basename(checkout)} down -v`);
-    assert.equal(existsSync(path.join(checkout, ".hive-services.env")), false);
+    assert.deepEqual(upsAndDowns(docker.calls()), kept ? ["up db cache"] : ["up db cache", "down"]);
+    if (!kept) assert.equal(docker.calls().at(-1), `compose -p hive-${path.basename(checkout)} down -v`);
+    assert.equal(existsSync(path.join(checkout, ".hive-services.env")), kept);
   });
 }
 

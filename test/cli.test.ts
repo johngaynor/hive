@@ -13,11 +13,12 @@ import { KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fake
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import "./leftovers.ts";
 
-test("show prints where a card starts, by its label, the model of each step that has one, its own or its agent's, which can use the web, which may not push, and the services that each brings up", (t) => {
+test("show prints where a card starts, by its label, the model of each step that has one, its own or its agent's, which can use the web, which may not push, the services that each brings up, and which keeps them up while its pull request is open", (t) => {
   const folder = copyWithNoModels(t);
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n      x-web: true\n");
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-web: false\n");
   swap(folder, "factory.yaml", "x-services: none\n", "x-services: [db, cache]\n");
+  swap(folder, "factory.yaml", "prompt: { file: stages/pr.md }", "x-keep-services: true\n      prompt: { file: stages/pr.md }");
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   const { status, stdout, stderr } = hive(folder, "show", folder);
   assert.equal(status, 0, stderr);
@@ -26,6 +27,8 @@ test("show prints where a card starts, by its label, the model of each step that
   assert.ok(stdout.includes("\nplan (foreman, the main agent)\n  runs on opus\n  can search the web and read pages\n  brings up services: db, cache\n  then build\n"), stdout);
   assert.ok(stdout.includes("\nbuild (foreman, the main agent)\n  brings up services: data\n  then review\n"), stdout);
   assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on sonnet\n  brings up services: all\n"), stdout);
+  assert.ok(stdout.includes("\npr (foreman, the main agent)\n  brings up services: all\n  keeps its services up while its pull request is open\n  then end: "), stdout);
+  assert.equal(stdout.match(/keeps its services up/g)?.length, 1, "only the step with the key says so");
 });
 
 test("show --mermaid prints every way in and every edge of the factory as a flowchart, and another flag is refused", () => {
