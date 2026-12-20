@@ -132,7 +132,7 @@ for (const [what, seen, word, does] of BUTTONS) {
     const { BarSection }: any = await import("../herdr/mods/hive/bar.js");
     const { ServicesSection }: any = await import("../herdr/mods/hive/services.js");
     const id = word.toLowerCase();
-    const bar = drawn(new BarSection().draw(THEME)).ids.get(`bar-services-${id}`);
+    const bar = drawn(new BarSection(context()).draw(THEME)).ids.get(`bar-services-${id}`);
     const sidebar = drawn(new ServicesSection().draw(THEME, false)).ids.get(`services-${id}`);
     assert.ok(bar !== undefined && sidebar !== undefined, `both say ${word}`);
     assert.deepEqual(["click" in bar, bar.tip], ["click" in sidebar, sidebar.tip]);
@@ -149,26 +149,186 @@ for (const [what, seen, word, does] of BUTTONS) {
   });
 }
 
-test("with every widget switched off, the bar draws none, and still shows", async () => {
-  newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["services", "machines", "usage"], "hive-seen": SEEN[1]![1] } });
+test("with every widget switched off, the bar draws none, reads no Wi-Fi and no limits, and still shows", async () => {
+  newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["services", "machines", "wifi", "usage"], "hive-seen": SEEN[1]![1] } });
   fakeHerdr();
   const { BarSection }: any = await import("../herdr/mods/hive/bar.js");
-  const { texts, ids, fills } = drawn(new BarSection().draw(THEME));
+  const { texts, ids, fills } = drawn(new BarSection(context()).draw(THEME));
   assert.deepEqual([texts, fills], [[], ["chrome"]]);
   assert.ok(ids.has("bar"));
-  for (const name of ["watch", "dispatcher", "notifier", "machines", "gap", "usage"]) assert.ok(!ids.has(`bar-${name}`), name);
+  for (const name of ["watch", "dispatcher", "notifier", "machines", "wifi", "sep-1", "gap", "usage"]) assert.ok(!ids.has(`bar-${name}`), name);
   assert.deepEqual(barRuns(), []);
+  assert.deepEqual(world.asked, []);
 });
 
-/** Each row is the widgets switched off, and the ids of what the bar then holds, from the left: the widgets, a thin line between Services and Machines, and a gap before Usage unless Machines, which fills the room, comes before it. */
+const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
+const WIFI = says({ rate: 866, signal: -52 });
+const tickAll = (cx: any) => cx.timers.forEach(({ tick }: any) => tick(context()));
+/** The indexes in `world.asked` of each read of the Wi-Fi, and of each measured test. */
+const readsAsked = () => world.asked.flatMap(([, args]: [string, string[]], i: number) => (path.basename(args[0]!) === "wifi.ts" && !args.includes("--test") ? [i] : []));
+const testsAsked = () => world.asked.flatMap(([, args]: [string, string[]], i: number) => (path.basename(args[0]!) === "wifi.ts" && args.includes("--test") ? [i] : []));
+
+/** The bar, on at `size` with what else is `kept`, made with the Wi-Fi's reads answered in turn with `answers`, a tick after each. Machines and Usage are switched off unless `kept` says else, so that the bar reads no machines and no limits. It gives the bar's section, its `cx`, and what it draws. */
+async function wifiBar(size: "thin" | "regular", answers: object[] = [WIFI], kept: object = {}) {
+  newWorld({ kept: { "hive-bar": true, "hive-bar-size": size, "hive-bar-off": ["machines", "usage"], ...kept } });
+  fakeHerdr();
+  const { BarSection }: any = await import("../herdr/mods/hive/bar.js");
+  const cx = context();
+  const section = new BarSection(cx);
+  for (const [i, answer] of answers.entries()) {
+    if (i > 0) tickAll(cx);
+    world.reads[readsAsked().at(-1)!](answer);
+    await new Promise(setImmediate);
+  }
+  const draw = () => drawn(section.draw(THEME));
+  /** The Wi-Fi widget's texts, each with its colour. */
+  const said = () => drawn(draw().ids.get("bar-wifi")).texts.map(({ text, color }) => [text, color]);
+  /** Ends the last measured test asked for with `answer`. */
+  const answer = async (answer: object) => {
+    world.reads[testsAsked().at(-1)!](answer);
+    await new Promise(setImmediate);
+  };
+  return { section, cx, draw, said, click: () => draw().ids.get("bar-wifi").click?.({}, context()), answer };
+}
+
+test("in the bar, Wi-Fi comes after Services, with a thin line before it, which goes when Services is switched off", async () => {
+  const both = (await wifiBar("thin")).draw();
+  const order = [...both.ids.keys()].filter((id) => ["bar-services", "bar-sep-1", "bar-wifi"].includes(id));
+  assert.deepEqual(order, ["bar-services", "bar-sep-1", "bar-wifi"]);
+  const line = both.ids.get("bar-sep-1");
+  assert.deepEqual([line.wide, line.fill], [1, "border"]);
+  const alone = (await wifiBar("regular", [WIFI], { "hive-bar-off": ["services", "machines", "usage"] })).draw();
+  assert.ok(alone.ids.has("bar-wifi"));
+  assert.ok(!alone.ids.has("bar-sep-1"), "no line with nothing before it");
+});
+
+const FAILS = { code: 1, stdout: "", stderr: "file:///wifi.ts:9\nError: macOS didn't say the Wi-Fi signal\n    at wifiOf\n" };
+/** Each row is what wifi.ts answers, read after read, and then all that the Wi-Fi widget says at Thin and at Regular, each with its colour. */
+const WIFI_STATES: [what: string, answers: object[], thin: string[][], regular: string[][]][] = [
+  ["while the first read runs", [], [["Reading", "muted"]], [["Reading", "muted"], ["click to test", "muted"]]],
+  ["connected", [WIFI], [["866 Mbps", "muted"]], [["866 Mbps", "foreground"], ["−52 dBm", "muted"], ["·", "muted"], ["click to test", "muted"]]],
+  ["with Wi-Fi off, after it was connected", [WIFI, says({ off: true })], [["Wi-Fi is off", "muted"]], [["Wi-Fi is off", "muted"], ["click to test", "muted"]]],
+  ["with no Wi-Fi interface", [says({ none: true })], [["No Wi-Fi interface", "muted"]], [["No Wi-Fi interface", "muted"], ["click to test", "muted"]]],
+  ["joined to no network", [says({ problem: "Wi-Fi is on, but joined to no network" })], [["Wi-Fi is on, but joined to no network", "ansi1"]], [["Wi-Fi is on, but joined to no network", "ansi1"], ["click to test", "muted"]]],
+  ["when a read fails, after it was connected", [WIFI, FAILS], [["macOS didn't say the Wi-Fi signal", "ansi1"]], [["macOS didn't say the Wi-Fi signal", "ansi1"], ["click to test", "muted"]]],
+  ["when a read fails without a word", [{ code: 3, stdout: "", stderr: "" }], [["node ended with 3", "ansi1"]], [["node ended with 3", "ansi1"], ["click to test", "muted"]]],
+];
+for (const [what, answers, thin, regular] of WIFI_STATES) {
+  for (const [size, said] of [["thin", thin], ["regular", regular]] as const) {
+    test(`at ${size}, the bar's Wi-Fi widget ${what} says so as Work's cell does, beside the Wi-Fi icon, with no old figure`, async () => {
+      const { said: shown, draw } = await wifiBar(size, answers);
+      assert.deepEqual(shown(), said);
+      assert.equal(draw().ids.get("bar-wifi").kids[0]?.file, "mods/hive/wifi.svg", "the icon comes first");
+    });
+  }
+}
+
+/** Each row is how the bar stands, and whether its Wi-Fi is read then. */
+const WIFI_READS: [what: string, kept: object, visible: boolean, reads: boolean][] = [
+  ["the bar is on and Wi-Fi shows", { "hive-bar": true, "hive-bar-off": ["machines", "usage"] }, true, true],
+  ["the bar is off", {}, true, false],
+  ["Wi-Fi is switched off", { "hive-bar": true, "hive-bar-off": ["machines", "usage", "wifi"] }, true, false],
+  ["the window can't be seen", { "hive-bar": true, "hive-bar-off": ["machines", "usage"] }, false, false],
+];
+for (const [what, kept, visible, reads] of WIFI_READS) {
+  test(`while ${what}, the bar ${reads ? "reads wifi.ts as it starts, and once each 5 seconds after that read ends" : "reads no Wi-Fi"}, and asks for no measured test`, async () => {
+    newWorld({ kept, visible });
+    fakeHerdr();
+    const { BarSection }: any = await import("../herdr/mods/hive/bar.js");
+    const cx = context();
+    const section = new BarSection(cx);
+    assert.deepEqual(cx.timers.map(({ ms }: any) => ms), [120_000, 2000, 5000, 5000], "the timers of the limits, this computer, the other machines, which read nothing here, and then the Wi-Fi's");
+    assert.equal(readsAsked().length, reads ? 1 : 0);
+    tickAll(cx);
+    assert.equal(readsAsked().length, reads ? 1 : 0, "not while one still runs");
+    for (let i = 0; i < 3; i++) {
+      world.reads.forEach((answer: any) => answer(WIFI));
+      await new Promise(setImmediate);
+      tickAll(cx);
+      section.draw(THEME);
+    }
+    assert.equal(readsAsked().length, reads ? 4 : 0);
+    assert.deepEqual(testsAsked(), []);
+  });
+}
+
+test("once the bar is switched off, its Wi-Fi reads stop, and once it is on again, it shows no old figure until a read ends", async () => {
+  const { cx, said } = await wifiBar("thin");
+  assert.deepEqual(said(), [["866 Mbps", "muted"]]);
+  world.kept["hive-bar"] = false;
+  tickAll(cx);
+  const asked = world.asked.length;
+  world.kept["hive-bar"] = true;
+  assert.deepEqual(said(), [["Reading", "muted"]]);
+  tickAll(cx);
+  assert.equal(world.asked.length, asked + 1);
+});
+
+/** Each row is how long after the test the widget is drawn, and how old it says the test is. */
+const AGES: [after: number, said: string][] = [[0, "just now"], [120_000, "2m ago"]];
+for (const [after, ago] of AGES) {
+  test(`at Regular, a click on the Wi-Fi widget runs one measured test, and the widget then shows the download and upload, and ${ago} ${after / 1000}s after it`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_000_000_000_000 });
+    const { click, answer, said } = await wifiBar("regular");
+    click();
+    assert.equal(testsAsked().length, 1);
+    assert.ok(world.asked[testsAsked()[0]!][2]?.timeout > 90_000, "Herdr leaves the test longer than wifi.ts's own limit, as for Work's cell");
+    assert.deepEqual(said().at(-1), ["Testing…", "muted"]);
+    click();
+    assert.equal(testsAsked().length, 1, "a second click while one runs starts no second");
+    await answer(says({ down: 212.4, up: 48.1 }));
+    t.mock.timers.setTime(1_000_000_000_000 + after);
+    assert.deepEqual(said(), [["866 Mbps", "foreground"], ["−52 dBm", "muted"], ["·", "muted"], [`↓212 ↑48 Mbps · ${ago}`, "muted"]]);
+    click();
+    assert.equal(testsAsked().length, 2, "once it has ended, a click tests again");
+  });
+}
+
+/** Each row is how a test ends, and why the widget then says it measured nothing. */
+const FAILED_TESTS: [what: string, answer: object, why: string][] = [
+  ["gives no figures", says({ problem: "networkQuality gave no figures" }), "networkQuality gave no figures"],
+  ["fails", { code: 1, stdout: "", stderr: "file:///wifi.ts:80\nError: networkQuality gave no answer in 90 seconds\n" }, "networkQuality gave no answer in 90 seconds"],
+  ["fails without a word", { code: 3, stdout: "", stderr: "" }, "node ended with 3"],
+];
+for (const [what, failed, why] of FAILED_TESTS) {
+  test(`at Regular, when a measured test ${what}, the Wi-Fi widget says why, in red`, async () => {
+    const { click, answer, said } = await wifiBar("regular");
+    click();
+    await answer(failed);
+    assert.deepEqual(said(), [["866 Mbps", "foreground"], ["−52 dBm", "muted"], ["·", "muted"], [why, "ansi1"]]);
+  });
+}
+
+test("at Thin, the Wi-Fi widget has no click, and no tick or draw asks for a measured test", async () => {
+  const { cx, draw } = await wifiBar("thin");
+  assert.ok(!("click" in draw().ids.get("bar-wifi")));
+  for (let i = 0; i < 20; i++) {
+    tickAll(cx);
+    world.reads.forEach((answer: any) => answer(WIFI));
+    await new Promise(setImmediate);
+    draw();
+  }
+  assert.ok(readsAsked().length > 1, "it went on reading");
+  assert.deepEqual(testsAsked(), []);
+});
+
+/** Each row is the widgets switched off, and the ids of what the bar then holds, from the left: the widgets, a thin line between two of them, and a gap before Usage unless Machines, which fills the room, comes before it. */
 const ORDER: [off: string[], held: string[]][] = [
-  [[], ["bar-services", "bar-sep-1", "bar-machines", "bar-usage"]],
-  [["services"], ["bar-machines", "bar-usage"]],
-  [["usage"], ["bar-services", "bar-sep-1", "bar-machines"]],
-  [["machines"], ["bar-services", "bar-gap", "bar-usage"]],
-  [["services", "machines"], ["bar-gap", "bar-usage"]],
-  [["services", "usage"], ["bar-machines"]],
-  [["machines", "usage"], ["bar-services"]],
+  [[], ["bar-services", "bar-sep-1", "bar-machines", "bar-sep-2", "bar-wifi", "bar-usage"]],
+  [["services"], ["bar-machines", "bar-sep-1", "bar-wifi", "bar-usage"]],
+  [["usage"], ["bar-services", "bar-sep-1", "bar-machines", "bar-sep-2", "bar-wifi"]],
+  [["machines"], ["bar-services", "bar-sep-1", "bar-wifi", "bar-gap", "bar-usage"]],
+  [["wifi"], ["bar-services", "bar-sep-1", "bar-machines", "bar-usage"]],
+  [["services", "machines"], ["bar-wifi", "bar-gap", "bar-usage"]],
+  [["services", "wifi"], ["bar-machines", "bar-usage"]],
+  [["machines", "wifi"], ["bar-services", "bar-gap", "bar-usage"]],
+  [["services", "machines", "wifi"], ["bar-gap", "bar-usage"]],
+  [["services", "usage"], ["bar-machines", "bar-sep-1", "bar-wifi"]],
+  [["machines", "usage"], ["bar-services", "bar-sep-1", "bar-wifi"]],
+  [["wifi", "usage"], ["bar-services", "bar-sep-1", "bar-machines"]],
+  [["services", "machines", "usage"], ["bar-wifi"]],
+  [["services", "wifi", "usage"], ["bar-machines"]],
+  [["machines", "wifi", "usage"], ["bar-services"]],
 ];
 for (const [off, held] of ORDER) {
   for (const size of ["thin", "regular"]) {
@@ -223,7 +383,7 @@ const THIN: [what: string, kept: object, machines: string[][]][] = [
 ];
 for (const [what, kept, machines] of THIN) {
   test(`at Thin, when ${what}, the Machines widget has each machine's square, short name and CPU / memory, coloured as the grid colours them`, async () => {
-    newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["services", "usage"], ...kept } });
+    newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["services", "wifi", "usage"], ...kept } });
     fakeHerdr();
     const { BarSection }: any = await import("../herdr/mods/hive/bar.js");
     const { ids } = drawn(new BarSection().draw(THEME));
@@ -268,7 +428,6 @@ for (const [what, other, waits, run, time, done, wait] of REGULAR_RUNS) {
   });
 }
 
-const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
 /** The scripts that were run, by their names, in the order they were asked for. */
 const scripts = (): string[] => world.asked.map(([, [script]]: [string, [string]]) => path.basename(script));
 /** Answers the script called `name`, the last time it was asked for. */
@@ -276,7 +435,7 @@ const answer = (name: string, data: unknown) => world.reads[scripts().lastIndexO
 
 test("the Machines widget shows the figures that the grid of Machines and the Tests section show, from what they read and share", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW_MS });
-  newWorld({ kept: { "hive-bar": true, "hive-bar-size": "regular", "hive-bar-off": ["services", "usage"] }, layout: layoutOf("hive") });
+  newWorld({ kept: { "hive-bar": true, "hive-bar-size": "regular", "hive-bar-off": ["services", "wifi", "usage"] }, layout: layoutOf("hive") });
   fakeHerdr();
   const { MachinesGrid }: any = await import("../herdr/mods/hive/grid.js");
   const { TestsSection }: any = await import("../herdr/mods/hive/tests.js");
@@ -315,18 +474,19 @@ const MACHINE_READS: [what: string, name: string, work: boolean, kept: object, v
   ["in hive-v2's Vibe, which has no grid", "hive-v2", false, {}, true, ["reading.ts"]],
   ["in hive-v2's Work", "hive-v2", true, {}, true, ["macs.ts"]],
   ["in hive-v2's Vibe, while the bar is off", "hive-v2", false, { "hive-bar": false }, true, []],
-  ["in hive-v2's Work, while Machines is switched off", "hive-v2", true, { "hive-bar-off": ["usage", "machines"] }, true, []],
+  ["in hive-v2's Work, while Machines is switched off", "hive-v2", true, { "hive-bar-off": ["usage", "machines", "wifi"] }, true, []],
   ["in hive-v2's Vibe, while the window is hidden", "hive-v2", false, {}, false, []],
 ];
 for (const [what, name, work, kept, visible, runs] of MACHINE_READS) {
   test(`${what}, the bar ${runs.length === 0 ? "reads nothing itself" : `runs ${runs.join(" and ")} itself`}, and never tests.ts`, async () => {
-    newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["usage"], ...(work ? { "hive-layout": "work" } : {}), ...kept }, layout: layoutOf(name), visible });
+    // Wi-Fi is off, so that the bar starts no read of wifi.ts among the scripts that are counted here.
+    newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["usage", "wifi"], ...(work ? { "hive-layout": "work" } : {}), ...kept }, layout: layoutOf(name), visible });
     fakeHerdr();
     const { BarSection }: any = await import("../herdr/mods/hive/bar.js");
     const cx = context();
     const bar = new BarSection(cx);
     assert.deepEqual(scripts(), runs);
-    assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [120_000, 2000, 5000]);
+    assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [120_000, 2000, 5000, 5000], "the limits', this computer's, the other machines' and the Wi-Fi's");
     for (const { tick } of cx.timers) tick(context());
     assert.deepEqual(scripts(), runs, "the next ticks start no second read while one runs");
     if (!runs.includes("reading.ts")) return;
@@ -421,11 +581,12 @@ const USAGE_READS: [what: string, bar: object, layout: object | null, visible: b
   ["in Work, with the window hidden", {}, WORK, false, false, [1, 1]],
   ["in Vibe, where the Usage section reads", {}, VIBE, true, false, [0, 0]],
   ["in Work, with the bar off", { "hive-bar": false }, WORK, true, false, [0, 0]],
-  ["in hive-v2, with Usage switched off", { "hive-bar-off": ["usage", "machines"] }, V2, true, true, [0, 0]],
+  ["in hive-v2, with Usage switched off", { "hive-bar-off": ["usage", "machines", "wifi"] }, V2, true, true, [0, 0]],
 ];
 for (const [what, bar, layout, visible, clears, [first, then]] of USAGE_READS) {
   test(`${what}, the bar runs limits.ts ${first === 0 ? "never" : `as it starts${then === 2 ? " and every 2 minutes" : ", and not again while the window is hidden"}, and shares the accounts`}`, async () => {
-    newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines"], "hive-usage": OLD, ...bar }, layout, visible });
+    // Wi-Fi is off, so that the bar starts no read of wifi.ts, which the test would have to answer.
+    newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines", "wifi"], "hive-usage": OLD, ...bar }, layout, visible });
     fakeHerdr();
     const { BarSection }: any = await import("../herdr/mods/hive/bar.js");
     const start = context();
@@ -446,7 +607,7 @@ for (const [what, bar, layout, visible, clears, [first, then]] of USAGE_READS) {
 }
 
 test("when limits.ts fails, the bar shares an account with why, as the Usage section does, and the widget says it", async () => {
-  newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines"] }, layout: WORK });
+  newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines", "wifi"] }, layout: WORK }); // Wi-Fi is off, as above.
   fakeHerdr();
   const { BarSection }: any = await import("../herdr/mods/hive/bar.js");
   const start = context();
@@ -458,7 +619,7 @@ test("when limits.ts fails, the bar shares an account with why, as the Usage sec
 });
 
 test("once Work hides the Usage section, the bar reads the limits at once as it is drawn, and only once", async () => {
-  newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines"] }, layout: VIBE });
+  newWorld({ kept: { "hive-bar": true, "hive-bar-off": ["machines", "wifi"] }, layout: VIBE }); // Wi-Fi is off so that its read isn't the first that the test answers.
   fakeHerdr();
   const { BarSection }: any = await import("../herdr/mods/hive/bar.js");
   const bar = new BarSection(context());

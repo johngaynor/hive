@@ -44,12 +44,13 @@ for (const [what, json, speed] of TESTS) {
   });
 }
 
-test("the read runs only system_profiler, which sends nothing over the network; networkQuality runs only with --test, which work.js asks for in one place", () => {
+test("the read runs only system_profiler, which sends nothing over the network; networkQuality runs only with --test, which wifi-reads.js asks for in one place, for Work's cell and the bar alike", () => {
   assert.deepEqual(COMMAND, ["/usr/sbin/system_profiler", ["SPAirPortDataType", "-json"]]);
   assert.deepEqual(TEST_COMMAND, ["/usr/bin/networkQuality", ["-c"]]);
-  const work = readFileSync(path.join(import.meta.dirname, "../herdr/mods/hive/work.js"), "utf8");
-  assert.equal(work.match(/--test/g)?.length, 1);
-  assert.doesNotMatch(work, /\/usr\/bin\/networkQuality|"networkQuality"/, "work.js runs it only through wifi.ts");
+  const source = (name: string) => readFileSync(path.join(import.meta.dirname, `../herdr/mods/hive/${name}`), "utf8");
+  assert.equal(source("wifi-reads.js").match(/--test/g)?.length, 1);
+  for (const name of ["wifi-reads.js", "work.js", "bar.js"]) assert.doesNotMatch(source(name), /\/usr\/bin\/networkQuality|"networkQuality"/, `${name} runs it only through wifi.ts`);
+  for (const name of ["work.js", "bar.js"]) assert.doesNotMatch(source(name), /--test/, `${name} asks for a test only through wifi-reads.js`);
 });
 
 test("this Mac tells how its Wi-Fi stands, as JSON, on a Mac", { skip: process.platform !== "darwin" && "it reads macOS's own tools" }, () => {
