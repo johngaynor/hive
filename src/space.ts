@@ -7,7 +7,9 @@
 // looked up only among hive's, and space:<name> only among the space's. It is outside
 // every worktree, so no card's agent has it in its checkout, and it is read
 // again each time. A space's folder is also the place to run hive from: when the
-// space has one repo, hive there acts on that repo.
+// space has one repo, hive there acts on that repo. A CLAUDE.md in the space's
+// folder says how its repos relate. Every step of its repos' cards is given its
+// text, with the space's name and folder and each repo's, read as each step starts.
 
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -40,8 +42,7 @@ export function repoOfSpace(folder: string): string | null {
   if (all === null || ifThere(() => realpathSync.native(path.dirname(path.resolve(folder)))) !== all) return null;
   const space = path.join(all, path.basename(path.resolve(folder)));
   const repos = path.join(space, "repos");
-  const links = (ifThere(() => readdirSync(repos)) ?? []).filter((name) => !name.startsWith(".")).sort(); // Such as a stray .DS_Store.
-  const found = links.map((link) => ({ link, main: ifThere(() => realpathSync.native(path.join(repos, link))) }));
+  const found = linksOf(space);
   const checkouts = found.filter(({ main }) => main !== null && checkoutOf(main) !== null);
   if (checkouts.length === 1) return checkouts[0]!.main!;
   if (checkouts.length > 1) {
@@ -51,6 +52,54 @@ export function repoOfSpace(folder: string): string | null {
   const broken = found.map(({ link }) => `  ${path.join(repos, link)}`);
   const leads = broken.length === 0 ? "" : `\nThese links in it lead to no git checkout:\n${broken.join("\n")}`;
   throw new HiveError(`The space ${space} has no repo, so hive can't tell which one this is for.${leads}\nTo add one, link to the repo's main folder:\n  ln -s "<repo's main folder>" "${space}/repos/"`);
+}
+
+/** Each link in the `repos` of the space in `space`, by name, with the main folder that it leads to, or null when it leads nowhere. Names that start with a dot, such as a stray .DS_Store, are left out. */
+function linksOf(space: string): { link: string; main: string | null }[] {
+  const repos = path.join(space, "repos");
+  const links = (ifThere(() => readdirSync(repos)) ?? []).filter((name) => !name.startsWith(".")).sort();
+  return links.map((link) => ({ link, main: ifThere(() => realpathSync.native(path.join(repos, link))) }));
+}
+
+/** What the space of a repo has to say to every agent on its cards, as spaceGuidance gives it. */
+export interface SpaceGuidance {
+  name: string;
+  folder: string;
+  /** The text of the space's CLAUDE.md, trimmed. */
+  text: string;
+  /** Each repo of the space, by its link in `repos`, with its main folder, and whether it is the card's own. Links that lead to no git checkout are left out. */
+  repos: { name: string; main: string; own: boolean }[];
+}
+
+/** The text of the CLAUDE.md of the space of the repo that `checkout` is of, with the space's name and folder and its repos, or null when the repo is in no one space, or the file isn't there, can't be read or is blank. It is read each time, so a change to it counts for the next step. */
+export function spaceGuidance(checkout: string): SpaceGuidance | null {
+  let folder: string;
+  try {
+    folder = spaceOf(checkout);
+  } catch (error) {
+    if (error instanceof HiveError) return null;
+    throw error;
+  }
+  let text: string;
+  try {
+    const file = path.join(folder, "CLAUDE.md");
+    if (!statSync(file).isFile()) return null;
+    text = readFileSync(file, "utf8").trim();
+  } catch {
+    return null; // A file that can't be read is none, so that it never stops a card.
+  }
+  if (text === "") return null;
+  let repos: SpaceGuidance["repos"];
+  try {
+    const own = realpathSync.native(worktreesOf(checkout).repo);
+    repos = linksOf(folder)
+      .filter((found): found is { link: string; main: string } => found.main !== null && checkoutOf(found.main) !== null)
+      .map(({ link, main }) => ({ name: link, main, own: main === own }));
+  } catch (error) {
+    if (error instanceof HiveError) return null;
+    throw error;
+  }
+  return { name: path.basename(folder), folder, text, repos };
 }
 
 /** The label in Linear that an issue in Todo needs for the watch to start it in the repo that `checkout` is of, as `Space/<name>` after the folder of the repo's space. It throws as spaceOf does. */
