@@ -936,6 +936,22 @@ hive refuses areas before it runs anything, and says why, in these cases:
 - **A name has something in it other than letters, digits, `_`, `-`, `.` and `/`,** or starts with `-`.
 - **The checkout is a [routine](#routines)'s.**
 
+**To have hive pick the areas,** run `hive test --changed`. It takes the files changed from where HEAD left origin's default branch, committed or not, and those that git doesn't follow yet but doesn't ignore. It places each by its path:
+
+- a test file, `test/<x>.test.ts` at any depth, is the area `<x>`, its path under `test/` without `.test.ts`, and runs nothing once it is deleted;
+- a file under `src/<folder>/` runs the area `<folder>`, when `test/<folder>/` is there;
+- a file under `herdr/` runs `herdr`.
+
+A file area inside a folder area that it picked too, such as `watch/watch-main` beside `watch`, runs with that one. Before anything runs, it prints each area with the files that brought it:
+
+```
+hive test --changed runs these areas:
+  card/step, for test/card/step.test.ts
+  watch, for src/watch/watch-main.ts
+```
+
+It never refuses. It runs all the tests instead, and says why, when a file can't be placed, such as `package.json`, a helper in `test/` or a file at the root of `src/`, when a file is in the `all:` list of `test/changed.yaml`, when nothing has changed, when git can't tell what has, and in a repo with no `test/changed.yaml`, a repo whose `just test` takes no areas, or a routine's checkout. `test/changed.yaml` lists the files that need all the tests though their path would place them, such as `src/git/worktree.ts`, which nearly all of hive uses. An entry that ends in `/` stands for a folder. It looks only at paths, not at what a file imports.
+
 When several cards test at once, [have them take turns](#taking-turns-with-the-tests). With no dispatcher running for that, `hive test` says so, and runs the tests in the checkout itself, at once.
 
 ### How far the tests are

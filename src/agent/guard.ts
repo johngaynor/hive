@@ -35,7 +35,7 @@ export interface Place {
 /** What the guard says of a command: refuse it with why, run a gh command in its place with these words and the body in a file, or nothing. */
 export type Verdict = { deny: string } | { gh: string[]; body: string } | null;
 
-const TEST_FORM = "`hive test`, with plain names of areas after it or none";
+const TEST_FORM = "`hive test`, with only `--changed`, plain names of areas or nothing after it";
 const FETCH_FORM = "`git fetch origin`, exactly";
 const pushForm = (branch: string | undefined) => (branch === undefined ? "no push, since this session may push no branch" : `\`git push -u origin ${branch}\`, never forced and to no other branch`);
 const GH_FORM = "`gh` with `pr create`, `pr edit`, `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`, with its body only as text or on stdin, as in `--body-file - <<'EOF'`";
@@ -591,7 +591,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
     return args.body === null ? null : { gh: ["gh", ...sub.split(" "), ...args.out], body: args.body };
   }
   if (redirs.length > 0 || words.some((word) => word.quoted)) return alone;
-  if (found === "test") return texts.slice(2).every((area) => /^\w[\w.-]*$/.test(area)) ? null : { deny: `Run the tests as ${TEST_FORM}.` };
+  if (found === "test") return texts.slice(2).join(" ") === "--changed" || texts.slice(2).every((area) => /^\w[\w.-]*$/.test(area)) ? null : { deny: `Run the tests as ${TEST_FORM}.` };
   const line = texts.join(" ");
   if (found === "fetch" && line !== "git fetch origin") return { deny: `Fetch only with ${FETCH_FORM}.` };
   const pushes = place.push === undefined ? [] : ["git push origin", "git push -u origin", "git push --set-upstream origin"].map((start) => `${start} ${place.push}`);

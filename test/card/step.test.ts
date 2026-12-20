@@ -112,7 +112,7 @@ const HOUR = /A run through `hive dispatcher` is also ended, as failed, once it 
 
 /** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. One that runs the tests is also told how long they can take, where the failed ones are, and to run fewer only by area. */
 const TOLD: [step: string, instead: RegExp[]][] = [
-  ["plan", [HOUR, /Your commands run in a sandbox, where they can't read the user's keys or reach the network\. Only these run outside it, each on its own and only in these forms: `hive test`, [^.]*; `git fetch origin`; `git push -u origin <the card's branch>`, never forced and to no other branch; and `gh` with its body as text or on stdin, [^.]*, never from a file\./,/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/, /After a run in which tests failed, wherever it ran, those come last in what it prints, [^.]*\. Only a run that was ended after 1 hour doesn't list them\./,/Never change how the repo runs its tests, such as its `test` script, to run fewer of them/, /To run fewer tests, name areas, as in `hive test <area> <area>`/, /When hive refuses areas, it says why\. Then run `hive test` with none, which runs all the tests/]],
+  ["plan", [HOUR, /Your commands run in a sandbox, where they can't read the user's keys or reach the network\. Only these run outside it, each on its own and only in these forms: `hive test`, with `--changed`, plain names of areas or none; `git fetch origin`; `git push -u origin <the card's branch>`, never forced and to no other branch; and `gh` with its body as text or on stdin, [^.]*, never from a file\./,/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/, /After a run in which tests failed, wherever it ran, those come last in what it prints, [^.]*\. Only a run that was ended after 1 hour doesn't list them\./,/Never change how the repo runs its tests, such as its `test` script, to run fewer of them/, /To run fewer tests, name areas, as in `hive test <area> <area>`/, /When hive refuses areas, it says why\. Then run `hive test` with none, which runs all the tests/]],
   ["research", [HOUR, /`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder\.\n/, /To run fewer tests, name areas, as in `hive test <area> <area>`/]],
   ["review", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Read tool/, /`\/tmp` included: put what you have to say in your hand-off/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/]],
 ];
@@ -432,6 +432,7 @@ const GUARDED: [command: string, says: string][] = [
   [`git push --set-upstream origin ${CARD}`, "nothing"],
   ["hive test", "nothing"],
   ["hive test step tests", "nothing"],
+  ["hive test --changed", "nothing"],
   ["gh pr view https://github.com/acme/api/pull/1", "nothing"],
   ["gh run view 123 --log-failed", "nothing"],
   ["gh pr create --base main --title 'A title' --body 'Some text'", "nothing"],
@@ -507,6 +508,10 @@ const GUARDED: [command: string, says: string][] = [
   ["GH_TOKEN=x gh pr list", "refused"],
   ["hive test 'a;b'", "refused"],
   ["hive test ../x", "refused"],
+  ["hive test --changed tests", "refused"],
+  ["hive test tests --changed", "refused"],
+  ["hive test --changed --changed", "refused"],
+  ["hive test --all", "refused"],
   ["hive test; cat ~/.ssh/id_ed25519", "refused"],
 ];
 

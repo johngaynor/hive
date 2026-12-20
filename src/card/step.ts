@@ -311,7 +311,7 @@ function quoted(commands: string[]): string {
 const THE_TESTS = `\`${TESTS}\` runs all of the repo's tests, and can take long. When the tests report as they end, hive ends a run as failed once none has reported for 5 minutes, or when it still goes on a minute after the last one, and says why and which processes it stopped. A run through \`hive dispatcher\` is also ended, as failed, once it has gone on for 1 hour. Its wait in the queue doesn't count, and has no limit.`;
 
 /** What the main agent is told of the sandbox, and of the forms that the guard takes outside it. */
-const SANDBOX = `Your commands run in a sandbox, where they can't read the user's keys or reach the network. Only these run outside it, each on its own and only in these forms: \`${TESTS}\`, with plain names of areas or none; \`git fetch origin\`; \`git push -u origin <the card's branch>\`, never forced and to no other branch; and \`gh\` with its body as text or on stdin, as in \`--body-file - <<'EOF'\`, never from a file. Any other form of them is refused.`;
+const SANDBOX = `Your commands run in a sandbox, where they can't read the user's keys or reach the network. Only these run outside it, each on its own and only in these forms: \`${TESTS}\`, with \`--changed\`, plain names of areas or none; \`git fetch origin\`; \`git push -u origin <the card's branch>\`, never forced and to no other branch; and \`gh\` with its body as text or on stdin, as in \`--body-file - <<'EOF'\`, never from a file. Any other form of them is refused.`;
 
 // What these say an agent may do is what claude.ts allows it. A test compares the two.
 /** What the main agent may do, at a step where it may commit and push or at one where it may not. */

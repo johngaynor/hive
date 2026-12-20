@@ -1,0 +1,10 @@
+# What hive test --changed reads, beside the paths of the changed files. It
+# places a changed test file as its own area, a file under src/<folder>/ as the
+# area <folder> when test/<folder>/ is there, and a file under herdr/ as herdr.
+# Anything else runs all the tests.
+#
+# all: lists the files that run all the tests when they change, though their
+# paths would place them in one area, since nearly all of hive uses them. An
+# entry that ends in / is a folder, and stands for every file under it.
+all:
+  - src/git/worktree.ts
