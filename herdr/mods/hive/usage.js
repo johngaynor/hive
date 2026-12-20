@@ -3,8 +3,16 @@
 // Also the account that the section shows, which is picked in the settings and
 // kept by its name, so that Herdr has it still when it starts again.
 // It is a file of its own since limits.js imports settings.js, which would else
-// have to import limits.js back.
-import { setShared, shared } from "herdr";
+// have to import limits.js back. It also runs limits.ts, for the Usage section
+// and for the bar's Usage widget, which reads it where no Usage section does.
+import { appHome, exec, setShared, shared } from "herdr";
+
+/** What limits.ts prints: the billing, the agents' account, the API key and the accounts with their limits. It throws an Error that says why when limits.ts couldn't run. */
+export async function readLimits() {
+  const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/limits.ts`]);
+  if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
+  return JSON.parse(stdout);
+}
 
 const USAGE = "hive-usage";
 const PICK = "hive-usage-pick";
