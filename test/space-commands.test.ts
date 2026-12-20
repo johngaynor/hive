@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { factoryOf } from "../src/space.ts";
-import { git } from "../src/store.ts";
-import { clonedHive, clonedRepo, inSpace } from "./fake-claude.ts";
+import { git, lockWatch, readRun, saveRun } from "../src/store.ts";
+import { makeWorktree } from "../src/worktree.ts";
+import { clonedHive, clonedRepo, inSpace, linearInTurn, newRun, ownSpaceFolder, setEnv } from "./fake-claude.ts";
 import { FACTORY, hive } from "./fake-cli.ts";
 import "./leftovers.ts";
 
@@ -259,14 +260,488 @@ test("hive space with arguments that it can't take gives the usage, with exit 2"
     ["space", "new", "acme", "--repo", checkout, "--bogus"],
     ["space", "new", "acme", "more", "--repo", checkout],
     ["space", "new", "acme", "--repo"],
+    ["space", "rename"],
+    ["space", "rename", "acme"],
+    ["space", "rename", "acme", "shop", "more"],
+    ["space", "rename", "acme", "shop", "--bogus"],
     ["space", "factory"],
     ["space", "factory", "acme"],
     ["space", "factory", "acme", "default", "more"],
     ["space", "factory", "acme", "default", "--bogus"],
+    ["space", "repo"],
+    ["space", "repo", "acme"],
+    ["space", "repo", "acme", checkout, "--remove"],
+    ["space", "repo", "acme", checkout, "more"],
+    ["space", "repo", "acme", checkout, "--bogus"],
+    ["space", "repo", "--remove"],
+    ["space", "remove"],
+    ["space", "remove", "a", "b"],
+    ["space", "remove", "acme", "--bogus"],
   ]) {
     const { status, stderr } = hive(checkout, ...args);
     assert.equal(status, 2, args.join(" "));
     assert.match(stderr, /^Usage:\n/);
   }
   assert.deepEqual(spaces(), before);
+});
+
+/** The spaces there are, each with the text of its hive.yaml and what is in its repos, each link with where it leads. */
+function spacesAndRepos(): Record<string, { yaml: string | null; repos: Record<string, string> | null }> {
+  return Object.fromEntries(
+    Object.entries(spaces()).map(([name, yaml]) => {
+      const repos = path.join(SPACES, name, "repos");
+      const entries = existsSync(repos) ? Object.fromEntries(readdirSync(repos).sort().map((one) => [one, lstatSync(path.join(repos, one)).isSymbolicLink() ? readlinkSync(path.join(repos, one)) : "(no link)"])) : null;
+      return [name, { yaml, repos: entries }];
+    }),
+  );
+}
+
+/** A repo A in a space of its own, and a repo B in no space. */
+function twoRepos(t: TestContext): { a: string; b: string; space: string; name: string; old: string } {
+  const a = clonedRepo(t).checkout;
+  const b = clonedRepo(t, { space: false }).checkout;
+  const space = ownSpaceFolder(a);
+  return { a, b, space, name: path.basename(space), old: `repos/${path.basename(path.dirname(a))}` };
+}
+
+test("hive space repo puts the new repo in place of the space's links, and hive then acts on it from the space's folder", (t) => {
+  const { a, b, space, name, old } = twoRepos(t);
+  symlinkSync(path.join(a, "gone"), path.join(space, "repos/broken"));
+  const { status, stdout, stderr } = hive(b, "space", "repo", name, b);
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.equal(stdout, `Changed the repo of the space ${name} in ${space}:\n  repos/repo → ${b}\n  repos/broken → ${path.join(a, "gone")}, removed\n  ${old} → ${a}, removed\n`);
+  assert.deepEqual(readdirSync(path.join(space, "repos")), ["repo"]);
+  assert.equal(readlinkSync(path.join(space, "repos/repo")), b);
+  assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), "factory: default\n");
+  const watching = (cwd: string) => {
+    const { status, stdout, stderr } = hive(cwd, "watching");
+    return { status, stdout, stderr };
+  };
+  const there = watching(b);
+  assert.equal(there.status, 0, there.stderr);
+  assert.deepEqual(watching(space), there);
+  assert.equal(factoryOf(b), FACTORY);
+});
+
+test("hive space repo makes the space's repos when it has none", (t) => {
+  const { b, space, name } = twoRepos(t);
+  rmSync(path.join(space, "repos"), { recursive: true });
+  const { status, stdout, stderr } = hive(b, "space", "repo", name, b);
+  assert.equal(status, 0, stderr);
+  assert.equal(stdout, `Changed the repo of the space ${name} in ${space}:\n  repos/repo → ${b}\n`);
+  assert.equal(readlinkSync(path.join(space, "repos/repo")), b);
+});
+
+test("hive space repo --remove takes the links out, and says that no card starts until the space has a repo again", (t) => {
+  const { a, space, name, old } = twoRepos(t);
+  const { status, stdout, stderr } = hive(a, "space", "repo", name, "--remove");
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.equal(
+    stdout,
+    `Took the repo out of the space ${name} in ${space}:\n  ${old} → ${a}, removed\nLeft as it is:\n  No card starts in the space ${name} until it has a repo again. To add one: hive space repo "${name}" "<repo's main folder>"\n`,
+  );
+  assert.deepEqual(readdirSync(path.join(space, "repos")), []);
+  assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), "factory: default\n");
+  assert.ok(existsSync(a));
+});
+
+/** Each row is which repo a watch runs for, if any: the one that the space has, or the one that is put in its place. */
+const WATCHES: (null | "old" | "new")[] = [null, "old", "new"];
+
+for (const runs of WATCHES) {
+  test(`hive space repo says that a watch has to be started again when one runs for ${runs === null ? "neither repo" : `the ${runs} repo`}`, (t) => {
+    const { a, b, name } = twoRepos(t);
+    const watched = runs === "old" ? a : runs === "new" ? b : null;
+    if (watched !== null) t.after(lockWatch(watched)!);
+    const { status, stdout, stderr } = hive(b, "space", "repo", name, b, "--json");
+    assert.equal(status, 0, stderr);
+    const { untouched } = JSON.parse(stdout) as { untouched: string[] };
+    assert.deepEqual(untouched, watched === null ? [] : [`A hive watch runs for ${watched} (pid ${process.pid}), started before this change: stop it and start it again, so that it watches the space as it is now.`]);
+  });
+}
+
+test("hive space repo --json gives what it wrote, or with --dry-run what it would write, for a program", (t) => {
+  const { a, b, space, name, old } = twoRepos(t);
+  for (const dry of [true, false]) {
+    const before = spacesAndRepos();
+    const { status, stdout, stderr } = hive(b, "space", "repo", name, b, "--json", ...(dry ? ["--dry-run"] : []));
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    assert.deepEqual(JSON.parse(stdout), {
+      space: name,
+      folder: space,
+      written: !dry,
+      hiveYaml: { removed: [], added: [] },
+      links: { made: [{ link: "repos/repo", to: b }], removed: [{ link: old, to: a }] },
+      untouched: [],
+    });
+    if (dry) assert.deepEqual(spacesAndRepos(), before);
+    else assert.deepEqual(readdirSync(path.join(space, "repos")), ["repo"]);
+  }
+});
+
+test("hive space repo --dry-run says what it would write, and writes nothing, also with --remove", (t) => {
+  const { a, b, space, name, old } = twoRepos(t);
+  const before = spacesAndRepos();
+  const changed = hive(b, "space", "repo", name, b, "--dry-run");
+  assert.equal(changed.status, 0, changed.stderr);
+  assert.equal(changed.stdout, `The repo of the space ${name} would be changed in ${space}, but --dry-run writes nothing:\n  repos/repo → ${b}\n  ${old} → ${a}, removed\n`);
+  const removed = hive(b, "space", "repo", name, "--remove", "--dry-run");
+  assert.equal(removed.status, 0, removed.stderr);
+  assert.ok(removed.stdout.startsWith(`The repo of the space ${name} would be taken out in ${space}, but --dry-run writes nothing:\n  ${old} → ${a}, removed\n`), removed.stdout);
+  assert.deepEqual(spacesAndRepos(), before);
+});
+
+/** Each row is what is wrong, how it comes about for repo A in the space `name` in `space` and repo B in none, the space and arguments that hive space repo is then given, and what hive says of it. */
+const REPO_REFUSED: [what: string, ask: (t: TestContext, it: { a: string; b: string; space: string; name: string }) => string[], says: string][] = [
+  ["the space isn't there", (_, { b }) => ["nosuch", b], "there is no such space in"],
+  ["the space isn't there, with --remove", () => ["nosuch", "--remove"], "there is no such space in"],
+  ["the space's name is empty", (_, { b }) => ["", b], "there is no such space in"],
+  ["the space's name starts with a dot", (_, { b }) => [".acme", b], "there is no such space in"],
+  ["the space's name is ..", (_, { b }) => ["..", b], "there is no such space in"],
+  ["the space's name has a /", (_, { b, name }) => [`${name}/repos`, b], "there is no such space in"],
+  ["the folder is missing", (_, { b, name }) => [name, path.join(b, "../nowhere")], "nowhere, which hive space repo names, isn't there"],
+  [
+    "the folder is a plain folder",
+    (t, { name }) => {
+      const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-plain-")));
+      t.after(() => rmSync(folder, { recursive: true }));
+      return [name, folder];
+    },
+    "is in no git checkout",
+  ],
+  [
+    "the folder is a folder in a checkout",
+    (_, { b, name }) => {
+      mkdirSync(path.join(b, "sub"));
+      return [name, path.join(b, "sub")];
+    },
+    "is a folder inside the checkout",
+  ],
+  [
+    "the folder is a worktree",
+    (_, { b, name }) => {
+      const worktree = `${b}-worktree`;
+      git(b, "worktree", "add", "--quiet", "-b", "other", worktree);
+      return [name, worktree];
+    },
+    "is a worktree of the repo whose main folder is",
+  ],
+  ["another space has the repo", (t, { b, name }) => (inSpace(t, b, { name: `${name}-other` }), [name, b]), "already, and no card starts in a repo that is in more than one"],
+  [
+    "the space's repos holds a folder",
+    (_, { b, space, name }) => {
+      mkdirSync(path.join(space, "repos/real"));
+      return [name, b];
+    },
+    "are no links, and hive removes only links:\n  ",
+  ],
+  [
+    "the space's repos holds a file, with --remove",
+    (_, { space, name }) => {
+      writeFileSync(path.join(space, "repos/.DS_Store"), "");
+      return [name, "--remove"];
+    },
+    "repos/.DS_Store\nMove them out of repos",
+  ],
+];
+
+for (const [what, ask, says] of REPO_REFUSED) {
+  test(`when ${what}, hive space repo says why, with exit 1, and changes nothing, also with --json`, (t) => {
+    const it = twoRepos(t);
+    const args = ask(t, it);
+    const before = spacesAndRepos();
+    const plain = hive(it.b, "space", "repo", ...args);
+    assert.equal(plain.status, 1, plain.stderr);
+    assert.equal(plain.stdout, "");
+    assert.ok(plain.stderr.includes(says), `${says} is in ${plain.stderr}`);
+    const json = hive(it.b, "space", "repo", ...args, "--json");
+    assert.equal(json.status, 1, json.stderr);
+    assert.equal(json.stderr, "");
+    const { refused } = JSON.parse(json.stdout) as { refused: string };
+    assert.ok(refused.includes(says), `${says} is in ${refused}`);
+    assert.deepEqual(spacesAndRepos(), before);
+  });
+}
+
+/** A repo in a space of its own with the space's own factory small, and the space's folder, name and the name of its link to the repo. */
+function spaced(t: TestContext): { checkout: string; space: string; name: string; link: string } {
+  const { checkout, name } = newRepo(t);
+  const space = inSpace(t, checkout, { name, factories: ["small"] });
+  return { checkout, space, name, link: path.basename(path.dirname(checkout)) };
+}
+
+/** What can be seen of a checkout: the names in its folder and what git says has changed. */
+function lookOf(checkout: string): { files: string[]; status: string } {
+  return { files: readdirSync(checkout).sort(), status: git(checkout, "status", "--porcelain") };
+}
+
+test("hive space remove deletes the space, its links and its own factories, and the repo is still there, and a card under way through hive's factory keeps it", (t) => {
+  const { checkout, space, name, link } = spaced(t);
+  const card = "Keeps hive's factory";
+  const { folder } = makeWorktree(checkout, card);
+  saveRun(newRun(card, folder));
+  const before = lookOf(checkout);
+  const { status, stdout, stderr } = hive(checkout, "space", "remove", name);
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.ok(stdout.startsWith(`Removed the space ${name} from ${space}:\n  repos/${link} → ${checkout}, removed\n  factories/small, deleted\nLeft as it is:\n  ${checkout}, which repos/${link} led to, is still there, as it was.\n`), stdout);
+  assert.equal(existsSync(space), false);
+  assert.deepEqual(readdirSync(SPACES).filter((one) => one.startsWith(".")), [], "no half-removed space is left");
+  assert.deepEqual(lookOf(checkout), before);
+  assert.equal(readRun(folder)?.factory, FACTORY);
+  const listed = JSON.parse(hive(checkout, "factories", "--json").stdout) as { spaces: { name: string }[] };
+  assert.equal(listed.spaces.find((one) => one.name === name), undefined);
+});
+
+test("hive space remove says that a watch of the repo starts no card until the repo is in a space again, only when one runs", (t) => {
+  for (const runs of [true, false]) {
+    const { checkout, name } = spaced(t);
+    const free = runs ? lockWatch(checkout)! : () => {};
+    try {
+      const { status, stdout } = hive(checkout, "space", "remove", name);
+      assert.equal(status, 0);
+      const note = `A hive watch runs for ${checkout}, and starts no card until the repo is in a space again.`;
+      assert.equal(stdout.includes(note), runs, stdout);
+    } finally {
+      free();
+    }
+  }
+});
+
+test("hive space remove --json gives what it removed, or with --dry-run what it would remove, and --dry-run deletes nothing", (t) => {
+  const { checkout, space, name, link } = spaced(t);
+  const dry = hive(checkout, "space", "remove", name, "--dry-run");
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.ok(dry.stdout.startsWith(`The space ${name} would be removed from ${space}, but --dry-run deletes nothing:\n  repos/${link} → ${checkout}, removed\n`), dry.stdout);
+  assert.ok(existsSync(path.join(space, "factories/small")));
+  for (const dryRun of [true, false]) {
+    const { status, stdout, stderr } = hive(checkout, "space", "remove", name, "--json", ...(dryRun ? ["--dry-run"] : []));
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    assert.deepEqual(JSON.parse(stdout), {
+      space: name,
+      folder: space,
+      removed: !dryRun,
+      links: { removed: [{ link: `repos/${link}`, to: checkout }] },
+      factories: ["small"],
+      untouched: [`${checkout}, which repos/${link} led to, is still there, as it was.`, `The label Space/${name} is left in Linear, on the issues that have it.`],
+    });
+    assert.equal(existsSync(space), dryRun);
+  }
+});
+
+/** Each row is what is wrong, how it comes about, as the name of the space to remove and more that the refusal says, and what hive says of it. */
+const UNREMOVED: [what: string, ask: (t: TestContext) => { name: string; more?: string[] }, says: string][] = [
+  ["there is no such space", () => ({ name: "nosuch" }), `there is no space ${SPACES}/nosuch`],
+  ["the name is empty", () => ({ name: "" }), "a space needs a name"],
+  ["the name is ..", () => ({ name: ".." }), "whose names start with a dot"],
+  ["the name starts with a dot", () => ({ name: ".acme" }), "whose names start with a dot"],
+  ["the name has a /", () => ({ name: "a/b" }), "the name of one folder"],
+  [
+    "a folder in its repos is no link",
+    (t) => {
+      const { space, name } = spaced(t);
+      mkdirSync(path.join(space, "repos/extra"));
+      return { name, more: [path.join(space, "repos/extra")] };
+    },
+    "is no link",
+  ],
+  [
+    "a file in its repos is no link",
+    (t) => {
+      const { space, name } = spaced(t);
+      writeFileSync(path.join(space, "repos/notes"), "");
+      return { name, more: [path.join(space, "repos/notes")] };
+    },
+    "is no link",
+  ],
+  [
+    "a card under way goes through one of its own factories",
+    (t) => {
+      const { checkout, space, name } = spaced(t);
+      const card = "Goes through small";
+      const { folder } = makeWorktree(checkout, card);
+      saveRun({ ...newRun(card, folder), factory: path.join(space, "factories/small") });
+      return { name, more: [`  ${folder}`, "hive stop"] };
+    },
+    "under way through the space's own factories",
+  ],
+];
+
+for (const [what, ask, says] of UNREMOVED) {
+  test(`when ${what}, hive space remove says why, with exit 1, and removes nothing, also with --json`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const { name, more = [] } = ask(t);
+    const before = spaces();
+    const all = existsSync(SPACES) ? readdirSync(SPACES, { recursive: true }).map(String).sort() : [];
+    const plain = hive(checkout, "space", "remove", name);
+    assert.equal(plain.status, 1, plain.stderr);
+    assert.equal(plain.stdout, "");
+    for (const said of [says, ...more]) assert.ok(plain.stderr.includes(said), `${said} is in ${plain.stderr}`);
+    const json = hive(checkout, "space", "remove", name, "--json");
+    assert.equal(json.status, 1, json.stderr);
+    assert.equal(json.stderr, "");
+    const { refused } = JSON.parse(json.stdout) as { refused: string };
+    assert.ok(refused.includes(says), `${says} is in ${refused}`);
+    assert.deepEqual(spaces(), before);
+    assert.deepEqual(existsSync(SPACES) ? readdirSync(SPACES, { recursive: true }).map(String).sort() : [], all);
+  });
+}
+
+/** A repo in a space of a name that no other test uses, with `factories` of its own, and a new name for the space that no other test uses either. Both are taken away after the test. */
+function toRename(t: TestContext, factories: string[] = []) {
+  const repo = clonedRepo(t, { space: false });
+  const id = path.basename(path.dirname(repo.checkout));
+  const [old, now] = [`old-${id}`, `new-${id}`];
+  const space = inSpace(t, repo.checkout, { name: old, factories });
+  t.after(() => rmSync(path.join(SPACES, now), { recursive: true, force: true }));
+  return { ...repo, space, old, now, from: path.join(SPACES, old), to: path.join(SPACES, now) };
+}
+
+/** Renames the space, and checks that it did, with what it printed. */
+function renames(checkout: string, old: string, now: string): string {
+  const { status, stdout, stderr } = hive(checkout, "space", "rename", old, now);
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  assert.ok(stdout.startsWith(`Renamed the space ${old} to ${now}: ${path.join(SPACES, old)} → ${path.join(SPACES, now)}\n`), stdout);
+  assert.equal(existsSync(path.join(SPACES, old)), false);
+  assert.ok(existsSync(path.join(SPACES, now, "hive.yaml")));
+  return stdout;
+}
+
+/** Each row is what is wrong, the space and new name that hive space rename is given, from those of a space that can be renamed, and what hive says of it. */
+const RENAME_REFUSED: [what: string, ask: (t: TestContext, old: string, now: string) => [string, string], says: string][] = [
+  ["the space isn't there", (_, old, now) => [`${old}-nosuch`, now], "-nosuch in "],
+  ["the space's name starts with a dot", (_, __, now) => [".acme", now], `there is no space .acme in ${SPACES}`],
+  ["the space's name is empty", (_, __, now) => ["", now], "there is no space with no name"],
+  ["the new name is taken", (t, old) => [old, path.basename(inSpace(t, clonedRepo(t, { space: false }).checkout, { name: "taken" }))], `${SPACES}/taken is there already`],
+  ["the new name is empty", (_, old) => [old, ""], "a space needs a name"],
+  ["the new name starts with a dot", (_, old) => [old, ".shop"], "whose names start with a dot"],
+  ["the new name is ..", (_, old) => [old, ".."], "whose names start with a dot"],
+  ["the new name has a /", (_, old) => [old, "a/b"], "the name of one folder"],
+];
+
+for (const [what, ask, says] of RENAME_REFUSED) {
+  test(`when ${what}, hive space rename says why, with exit 1, and changes nothing, also with --json`, (t) => {
+    const { checkout, old, now } = toRename(t);
+    const [space, to] = ask(t, old, now);
+    const before = spaces();
+    for (const more of [[], ["--dry-run"]]) {
+      const plain = hive(checkout, "space", "rename", space, to, ...more);
+      assert.equal(plain.status, 1, plain.stderr);
+      assert.equal(plain.stdout, "");
+      assert.ok(plain.stderr.includes(says), `${says} is in ${plain.stderr}`);
+      assert.ok(plain.stderr.startsWith(`The space ${space === "" ? "with no name" : space} can't be renamed`), plain.stderr);
+    }
+    const json = hive(checkout, "space", "rename", space, to, "--json");
+    assert.equal(json.status, 1, json.stderr);
+    assert.equal(json.stderr, "");
+    const { refused } = JSON.parse(json.stdout) as { refused: string };
+    assert.ok(refused.includes(says), `${says} is in ${refused}`);
+    assert.deepEqual(spaces(), before);
+  });
+}
+
+/** Each row is whose factory a card under way in the space's repo runs through, and whether that stops the rename. */
+const UNDER_WAY: [whose: string, stops: boolean, linked: boolean][] = [
+  ["the space's own", true, false],
+  ["the space's own, a link to a folder outside the space,", true, true],
+  ["hive's", false, false],
+];
+
+for (const [whose, stops, linked] of UNDER_WAY) {
+  test(`a card under way through ${whose} factory ${stops ? "stops hive space rename until it is done" : "doesn't stop hive space rename"}, and hive factories lists the space by its new name`, (t) => {
+    const { checkout, space, old, now } = toRename(t, ["small"]);
+    if (linked) {
+      const outside = path.join(path.dirname(checkout), "small"); // Taken away with the repo.
+      renameSync(path.join(space, "factories/small"), outside);
+      symlinkSync(outside, path.join(space, "factories/small"));
+    }
+    const { folder } = makeWorktree(checkout, "A card");
+    const run = newRun("A card", folder);
+    saveRun(stops ? { ...run, factory: path.join(space, "factories/small") } : run);
+    if (stops) {
+      const before = spaces();
+      for (const more of [[], ["--dry-run"]]) {
+        const { status, stdout, stderr } = hive(checkout, "space", "rename", old, now, ...more);
+        assert.equal(status, 1, stderr);
+        assert.equal(stdout, "");
+        assert.ok(stderr.includes(`under way through the space's own factories, and would lose them:\n  ${folder}\nFinish or stop those cards first.`), stderr);
+      }
+      assert.deepEqual(spaces(), before);
+      git(checkout, "worktree", "remove", "--force", folder); // The card is done.
+    }
+    renames(checkout, old, now);
+    const listed = JSON.parse(hive(checkout, "factories", "--json").stdout) as { spaces: { name: string }[] };
+    const names = listed.spaces.map(({ name }) => name);
+    assert.ok(names.includes(now) && !names.includes(old), names.join(", "));
+  });
+}
+
+/** An open issue of the team LAB, as Linear gives it, with the labels of the group Space that it has. */
+function openIssue(number: number, spaces: string[]): object {
+  return {
+    id: `id-${number}`,
+    identifier: `LAB-${number}`,
+    title: `Issue ${number}`,
+    url: `https://linear.app/acme/issue/LAB-${number}`,
+    createdAt: `2026-01-0${number}T00:00:00.000Z`,
+    state: { name: "Todo", type: "unstarted", position: 1 },
+    parent: null,
+    labels: { nodes: spaces.map((name) => ({ name, parent: { name: "Space" } })) },
+    inverseRelations: { nodes: [] },
+  };
+}
+
+/** Each row is what the repo's hive.yaml says, how Linear is set up for the space `<old>`, and what hive space rename says of the issues that still have its label, with `<old>`, `<now>` and `<repo>` for those, or null when it says nothing, and asks Linear nothing. */
+const LABEL_LEFT: [what: string, yaml: string, linear: (t: TestContext, old: string) => void, says: string | null][] = [
+  [
+    "Linear has two open issues with the old label",
+    "issues: LAB\n",
+    (t, old) => void linearInTurn(t, [{ issues: { nodes: [openIssue(1, [old]), openIssue(2, ["other"]), openIssue(3, [old])], pageInfo: { hasNextPage: false } } }]),
+    "2 open issues of the Linear team LAB still have the label Space/<old>, so the watch of <repo> won't start them from Todo until they have Space/<now>.",
+  ],
+  ["there is no Linear key", "issues: LAB\n", (t) => setEnv(t, "LINEAR_API_KEY", undefined), "How many open issues of the Linear team LAB still have the label Space/<old> couldn't be read, and the watch of <repo> starts none of them from Todo until they have Space/<now>: LINEAR_API_KEY isn't set"],
+  ["Linear fails", "issues: LAB\n", (t) => void linearInTurn(t, []), "How many open issues of the Linear team LAB still have the label Space/<old> couldn't be read, and the watch of <repo> starts none of them from Todo until they have Space/<now>: Linear couldn't list the open issues of the team LAB: It wasn't to be asked again."],
+  ["the repo's issues are on GitHub", "issues: github\n", (t) => void linearInTurn(t, []), null],
+];
+
+for (const [what, yaml, linear, says] of LABEL_LEFT) {
+  test(`when ${what}, hive space rename renames the space and ${says === null ? "says nothing of Linear" : "says what it can of the issues with the old label"}`, (t) => {
+    const { checkout, commitToOrigin, old, now } = toRename(t);
+    commitToOrigin("hive.yaml", yaml);
+    linear(t, old);
+    const stdout = renames(checkout, old, now);
+    if (says === null) assert.ok(!stdout.includes("Linear"), stdout);
+    else assert.ok(stdout.includes(`\nLeft as it is:\n  ${says.replaceAll("<old>", old).replaceAll("<now>", now).replaceAll("<repo>", checkout)}`), stdout);
+  });
+}
+
+test("when a hive watch runs for the repo, hive space rename says to start it again", (t) => {
+  const { checkout, old, now } = toRename(t);
+  t.after(lockWatch(checkout)!);
+  const stdout = renames(checkout, old, now);
+  assert.ok(stdout.endsWith(`\nLeft as it is:\n  A hive watch runs for ${checkout}. Start it again, so that it goes by the space's new name.\n`), stdout);
+});
+
+test("hive space rename --dry-run says what it would rename and changes nothing, and --json gives what it renamed for a program", (t) => {
+  const { checkout, old, now, from, to } = toRename(t);
+  const before = spaces();
+  const dry = hive(checkout, "space", "rename", old, now, "--dry-run");
+  assert.equal(dry.stderr, "");
+  assert.equal(dry.status, 0);
+  assert.equal(dry.stdout, `The space ${old} would be renamed to ${now}: ${from} → ${to}, but --dry-run writes nothing\n`);
+  assert.deepEqual(spaces(), before);
+  const expected = (written: boolean) => ({ space: old, folder: to, written, hiveYaml: { removed: [], added: [] }, links: { made: [], removed: [] }, untouched: [], renamed: { from, to } });
+  for (const dryRun of [true, false]) {
+    const { status, stdout, stderr } = hive(checkout, "space", "rename", old, now, "--json", ...(dryRun ? ["--dry-run"] : []));
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    assert.deepEqual(JSON.parse(stdout), expected(!dryRun));
+    assert.equal(existsSync(from), dryRun);
+    assert.equal(existsSync(to), !dryRun);
+  }
 });
