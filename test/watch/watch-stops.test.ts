@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { git, holdOf, readRun } from "../../src/store.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { makeWorktree } from "../../src/worktree.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { clonedRepo, commands, ghPull } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, NOTE, REVIEWED, commitOn, detach, idle, opened, watched } from "../fake-watch.ts";
 

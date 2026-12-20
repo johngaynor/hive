@@ -36,7 +36,7 @@ import type { Closing } from "../card/card.ts";
 import { HIVE, codeIn, hasChanged } from "../code.ts";
 import type { Code } from "../code.ts";
 import { checkoutOf } from "../git.ts";
-import type { Pull } from "../github.ts";
+import type { Pull } from "../git/github.ts";
 import { noteDid } from "../log.ts";
 import type { Run } from "../card/run-types.ts";
 import type { Handoff } from "../card/step.ts";
@@ -51,7 +51,7 @@ import type { Statuses } from "./watch-linear.ts";
 import { sweepStacks, update } from "./watch-repo.ts";
 import { look, machinesNow, noteMachines, tellPanel } from "./watch-stands.ts";
 import { startTodo } from "./watch-starts.ts";
-import { worktreesOf } from "../worktree.ts";
+import { worktreesOf } from "../git/worktree.ts";
 
 /** How a card stands, or the repo's main folder when its default branch can't be kept up to date, or a machine that can't run the tests, or the dispatcher when it can't say which do. */
 export interface Status {

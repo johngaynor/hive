@@ -7,20 +7,20 @@
 // lets GitHub do so.
 
 import path from "node:path";
-import { heldBackOf } from "../commands.ts";
-import { readFactory } from "../factory.ts";
-import { mergePull, requiresCheck, turnOffAutoMerge, turnOnAutoMerge } from "../github.ts";
-import type { Pull } from "../github.ts";
+import { heldBackOf } from "../spec/commands.ts";
+import { readFactory } from "../spec/factory.ts";
+import { mergePull, requiresCheck, turnOffAutoMerge, turnOnAutoMerge } from "../git/github.ts";
+import type { Pull } from "../git/github.ts";
 import { noteDid } from "../log.ts";
-import { filesChanged, onlyMergedSince } from "../origin.ts";
-import type { Latest } from "../origin.ts";
+import { filesChanged, onlyMergedSince } from "../git/origin.ts";
+import type { Latest } from "../git/origin.ts";
 import { holdOf } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
 import type { Status, Watch } from "./watch.ts";
 import { CHECKS_START, JUST_STOPPED, MINUTE, firstLine, isStopped, issueOf, nameOf, numberOf, standsOf } from "./watch-common.ts";
 import type { Asks } from "./watch-common.ts";
-import { wrongWith } from "../worktree.ts";
-import type { Worktree } from "../worktree.ts";
+import { wrongWith } from "../git/worktree.ts";
+import type { Worktree } from "../git/worktree.ts";
 
 export { mergeItself, readRequired, seeToAutoMerge, turnOffUnchecked, whyHeld };
 export type { AsksRequired, CheckRule };

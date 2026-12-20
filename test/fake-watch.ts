@@ -9,13 +9,13 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import type { Closing } from "../src/card/card.ts";
-import { END } from "../src/factory.ts";
+import { END } from "../src/spec/factory.ts";
 import { MOST_TIMES } from "../src/card/run.ts";
 import type { Handoff } from "../src/card/step.ts";
 import { git, readRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch/watch.ts";
 import type { Watch } from "../src/watch/watch.ts";
-import { makeWorktree } from "../src/worktree.ts";
+import { makeWorktree } from "../src/git/worktree.ts";
 import { answered, clonedRepo, commands, commitAll, copyOfDefault, didOf, fakeClaude, fakeGh, ghLink, ghPull, linearWith, newRun } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 

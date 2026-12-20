@@ -896,7 +896,7 @@ After a run in which tests failed, wherever it ran, the last thing that `hive te
 ```
 The tests that failed:
   a card that asks something shows as Asking
-    test/card.test.ts:12
+    test/card/card.test.ts:12
     Expected values to be strictly equal:
 
     'Working' !== 'Asking'
@@ -958,7 +958,7 @@ To report them, `just test` adds lines to the file that `HIVE_TESTS_REPORT` name
 ```
 passed a card that has ended shows as Finished
 failed a card that asks something shows as Asking
-  test/card.test.ts:12
+  test/card/card.test.ts:12
   Expected values to be strictly equal:
   
   'Working' !== 'Asking'

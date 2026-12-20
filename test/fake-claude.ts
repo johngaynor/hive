@@ -11,7 +11,7 @@ import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import type { Slice } from "../src/card/card.ts";
 import { readDid } from "../src/log.ts";
-import { PATIENCE } from "../src/origin.ts";
+import { PATIENCE } from "../src/git/origin.ts";
 import type { CaseCard } from "../src/card/step.ts";
 import { git } from "../src/store.ts";
 import type { Run } from "../src/store.ts";

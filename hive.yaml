@@ -42,8 +42,8 @@ automerge-except:
   - src/agent/claude.ts
   - src/card/step.ts
   - src/routine/routine.ts
-  - src/commands.ts
-  - src/origin.ts
+  - src/spec/commands.ts
+  - src/git/origin.ts
   - src/watch/watch.ts
   - src/watch/watch-automerge.ts
   - src/watch/watch-back.ts
@@ -54,7 +54,7 @@ automerge-except:
   - src/watch/watch-repo.ts
   - src/watch/watch-stands.ts
   - src/watch/watch-starts.ts
-  - src/github.ts
+  - src/git/github.ts
   - src/tests/tests.ts
   - src/tests/worker.ts
   - src/tests/worker.sh

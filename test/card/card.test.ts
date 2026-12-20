@@ -5,7 +5,7 @@ import { afterStarts, breakDown, closeIssue, endsOf, fromOfCase,putInIssue, read
 import type { Slice } from "../../src/card/card.ts";
 import { HiveError } from "../../src/error.ts";
 import { checkKey, openIssues, teamOf, type OpenIssue } from "../../src/trackers/linear.ts";
-import { cardName } from "../../src/worktree.ts";
+import { cardName } from "../../src/git/worktree.ts";
 import { KEY, OTHER, STATES, all, closing, closingLinear, fakeGhIssue, fakeGhIssues, fakeKeychain, fakeLinear, ghIssue, ghLink, linearIssue, setEnv } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 

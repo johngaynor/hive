@@ -14,7 +14,7 @@ import { readLines, readLog } from "../../src/log.ts";
 import { plain } from "../../src/plain.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { git, isLocked, lockStart, outputOf, readRun, runnerOf } from "../../src/store.ts";
-import { cardName, makeWorktree, worktreesOf } from "../../src/worktree.ts";
+import { cardName, makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { LIMIT, isGoing, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "../dispatching.ts";
 import { API_KEY, KEY, STATES, all, answered, clonedRepo, commands, fakeKeychain, fromChat, ghIssue, ghLink, inSpace, linearIssue, modeOf, ownSpaceFolder, setAccount, setBilling, setEnv, swap, until } from "../fake-claude.ts";
 import { STOP } from "../fake-cli.ts";

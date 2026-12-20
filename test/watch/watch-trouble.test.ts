@@ -4,10 +4,10 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { END } from "../../src/factory.ts";
+import { END } from "../../src/spec/factory.ts";
 import { git, lockRun, readRun, runnerOf, saveRun } from "../../src/store.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { makeWorktree } from "../../src/worktree.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { breakPs, ghPull, newRun, setEnv, until } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, SLICE, handoff, idle, opened, runFile, waitingClaude, watched } from "../fake-watch.ts";
 

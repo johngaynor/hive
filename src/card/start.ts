@@ -7,12 +7,12 @@ import { hasCard } from "./breakdown.ts";
 import type { Card } from "./card.ts";
 import { HiveError } from "../error.ts";
 import { noteCardEvent } from "./events.ts";
-import { firstStep, readFactory } from "../factory.ts";
-import { spaceOf } from "../space.ts";
+import { firstStep, readFactory } from "../spec/factory.ts";
+import { spaceOf } from "../spec/space.ts";
 import { agentLeft } from "./stop.ts";
 import { agentLeftIn, lockRun, lockStart, readRun, saveRun } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
-import { cardName, dropWorktree, makeWorktree } from "../worktree.ts";
+import { cardName, dropWorktree, makeWorktree } from "../git/worktree.ts";
 
 /** A card that was started, with none of its steps run yet. */
 export interface Started {

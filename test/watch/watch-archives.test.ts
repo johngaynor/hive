@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { saveRun } from "../../src/store.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { makeWorktree, removeWorktree } from "../../src/worktree.ts";
+import { makeWorktree, removeWorktree } from "../../src/git/worktree.ts";
 import { all, clonedRepo, fakeClaude, fakeGh, fakeLinear, newRun, statusAnswer } from "../fake-claude.ts";
 import { didFor, handoff } from "../fake-watch.ts";
 import "../leftovers.ts";

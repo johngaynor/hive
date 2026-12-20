@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { Slice } from "../../src/card/card.ts";
 import { git, outputOf, readRun, saveRun } from "../../src/store.ts";
 import type { Run } from "../../src/store.ts";
-import { makeWorktree } from "../../src/worktree.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { STATES, ghIssue, ghLink, leaveSpace, linearInTurn, linearIssue, newRun } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { CLI, FACTORY, QUESTION, cardsIn, hive, leftSliced, stops, twoSlices } from "../fake-cli.ts";

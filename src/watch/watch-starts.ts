@@ -11,7 +11,7 @@ import type { Closed, Dependent } from "../card/card.ts";
 import { noteDid } from "../log.ts";
 import { holdOf } from "../card/run-file.ts";
 import type { Merged } from "../card/run-types.ts";
-import { factoryOf, spaceLabel, whoseFactory } from "../space.ts";
+import { factoryOf, spaceLabel, whoseFactory } from "../spec/space.ts";
 import { isStartedElsewhere, startCard } from "../card/start.ts";
 import type { IssueName, PutThere, Todo } from "../trackers/tracker.ts";
 import type { Watch } from "./watch.ts";
@@ -19,7 +19,7 @@ import { carryOn } from "./watch-carry.ts";
 import { firstLine, isStopped, placeOf } from "./watch-common.ts";
 import type { Asks } from "./watch-common.ts";
 import { readSeen } from "./watch-file.ts";
-import { isWorktree, wrongWith } from "../worktree.ts";
+import { isWorktree, wrongWith } from "../git/worktree.ts";
 
 export { asMerged, asParent, startIssue, startNext, startTodo };
 export type { Part };

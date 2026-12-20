@@ -6,14 +6,14 @@
 
 import { existsSync } from "node:fs";
 import { HiveError } from "../error.ts";
-import { END, readFactory } from "../factory.ts";
-import { readPull, turnOffAutoMerge } from "../github.ts";
-import type { Pull } from "../github.ts";
+import { END, readFactory } from "../spec/factory.ts";
+import { readPull, turnOffAutoMerge } from "../git/github.ts";
+import type { Pull } from "../git/github.ts";
 import { position } from "./run.ts";
 import { stopRun } from "./stop.ts";
 import { cancellationOf, holdOf, isLocked, readRun } from "./run-file.ts";
-import { offBranch, worktreesOf, wrongWith } from "../worktree.ts";
-import type { Worktree } from "../worktree.ts";
+import { offBranch, worktreesOf, wrongWith } from "../git/worktree.ts";
+import type { Worktree } from "../git/worktree.ts";
 
 /** How a card stands once it is stopped. */
 export interface Stopped {

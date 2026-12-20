@@ -13,13 +13,13 @@ import { lstatSync, lutimesSync, readFileSync, readdirSync, statSync } from "nod
 import { homedir } from "node:os";
 import path from "node:path";
 import { headOf, sourceOf } from "../../../src/card/card.ts";
-import { COMMANDS_FILE, parseHiveFile } from "../../../src/commands.ts";
+import { COMMANDS_FILE, parseHiveFile } from "../../../src/spec/commands.ts";
 import { readEnded } from "../../../src/routine/ended.ts";
 import type { EndedRoutine } from "../../../src/routine/ended.ts";
-import { END, readFactory, readRoutine } from "../../../src/factory.ts";
+import { END, readFactory, readRoutine } from "../../../src/spec/factory.ts";
 import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/log.ts";
 import type { Did, Entry } from "../../../src/log.ts";
-import { readAt } from "../../../src/origin.ts";
+import { readAt } from "../../../src/git/origin.ts";
 import { progressOf } from "../../../src/tests/progress.ts";
 import { dispatcherOf, notifierOf } from "../../../src/tests/reach.ts";
 import { MOST_TIMES, isFinished, issuesShown, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/run.ts";
@@ -27,17 +27,17 @@ import { routines } from "../../../src/routine/routine.ts";
 import { readRuns } from "../../../src/tests/runs.ts";
 import { standsHere } from "../../../src/tests/stands.ts";
 import { HiveError } from "../../../src/error.ts";
-import { repoOfSpace, spaceLabel } from "../../../src/space.ts";
+import { repoOfSpace, spaceLabel } from "../../../src/spec/space.ts";
 import { checkoutOf } from "../../../src/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
 import type { Run } from "../../../src/card/run-types.ts";
-import { readServicesWait } from "../../../src/services-wait.ts";
+import { readServicesWait } from "../../../src/spec/services-wait.ts";
 import { isTesting, readTests, testersIn } from "../../../src/tests/tests-report.ts";
 import { readLook, readSeen, watchOf } from "../../../src/watch/watch-file.ts";
 import type { Need } from "../../../src/watch/watch-file.ts";
-import { cutOffStart, offBranch, worktreesOf } from "../../../src/worktree.ts";
-import type { OffBranch, Worktree } from "../../../src/worktree.ts";
+import { cutOffStart, offBranch, worktreesOf } from "../../../src/git/worktree.ts";
+import type { OffBranch, Worktree } from "../../../src/git/worktree.ts";
 
 /** How a card stands, those that need the human first. After its steps it waits on its pull request, and it is finished once that has merged. */
 const STATUSES = ["Stuck", "No PR", "Approve?", "Asking", "See PR", "Working", "On PR", "Finished"] as const;

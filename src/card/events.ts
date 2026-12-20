@@ -14,7 +14,7 @@ import { hiveFolder, save, writeOwn } from "../files.ts";
 import { lock } from "../lock.ts";
 import type { Run } from "./run-types.ts";
 import { readSeen } from "../watch/watch-file.ts";
-import { worktreesOf, wrongWith } from "../worktree.ts";
+import { worktreesOf, wrongWith } from "../git/worktree.ts";
 
 /** Each moment that an event is written at. */
 export type EventName = "started" | "needs-human" | "failed" | "pr-opened" | "waiting-on-you" | "merged" | "routine-ended";

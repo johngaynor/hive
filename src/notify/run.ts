@@ -16,7 +16,7 @@ import { readLines } from "../log.ts";
 import { NOTIFYING, notifierFile } from "../tests/reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
-import { wrongWith } from "../worktree.ts";
+import { wrongWith } from "../git/worktree.ts";
 import { MERGING, buttonsOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
 import type { Asked, Letter, Sent } from "./cards.ts";
 import { NOTIFIERS } from "./index.ts";

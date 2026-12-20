@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { shownAccount, signIn, whoPays } from "./billing.ts";
 import type { Payer } from "./billing.ts";
-import type { Settings } from "../commands.ts";
+import type { Settings } from "../spec/commands.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { GH_COMMANDS } from "./guard.ts";
 import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
