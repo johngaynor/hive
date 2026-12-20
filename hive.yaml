@@ -35,6 +35,7 @@ automerge-except:
   - .claude/
   - .mcp.json
   - CLAUDE.md
+  - REVIEW.md
   - factories/
   - routines/
   # What the agents may run.
