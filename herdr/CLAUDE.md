@@ -1,0 +1,11 @@
+# Working on hive's Herdr mod
+
+## The mod check
+
+Herdr's own check of the mod, `herdr-app check herdr/mods/hive`, runs as a test: `test/herdr/mod-check.test.ts`, in the area `herdr`. So every step sees it through `hive test herdr`, or `hive test herdr/mod-check` for that test alone, and through `hive test --changed` for a change under `herdr/`. The run shows what the check printed when it passed, and fails when it fails or hasn't ended within 60 seconds.
+
+- **Don't run `herdr-app check` yourself.** In the agents' sandbox it hangs, after "launchd checker submission failed … Operation not permitted" and "Connection Invalid error for service com.apple.hiservices-xpcservice". `hive test` runs it outside that sandbox.
+- **Don't leave the check to the human,** and don't plan it as theirs to run. `hive test herdr` shows it.
+- **A run that says "herdr-app isn't on the PATH, so the Herdr mod check was skipped"** ran on a machine without Herdr, such as CI's Linux, or a worker of the dispatcher whose PATH lacks it. The check wasn't shown there.
+
+When the check can't run even under `hive test`, as when it is skipped on every machine that the tests run on, or fails or times out for a reason outside the mod, such as a machine with no window server, the build step asks the human before going on. Once they agree to go on without it, the plan writes the item as `Shown by: nobody`, naming `hive test herdr/mod-check` and saying that the human agreed, so that no later card asks again.
