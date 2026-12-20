@@ -87,9 +87,15 @@ sandbox_args() {
   args=(-p "$sandbox_profile")
   args+=(-D "UNREADABLE=$(places "$HOME/.hive" "$HOME/.ssh" "$HOME/.config/gh" "$HOME/Library/Keychains" "$sealed")")
   set --
-  for profile in .profile .bashrc .bash_profile .bash_login .zshenv .zprofile .zshrc .zlogin .zlogout .config/fish; do
+  # The shell's profiles, and what git and Claude Code run commands from: git's own config, in the home folder and
+  # in its folder of XDG_CONFIG_HOME, or ~/.config, and Claude Code's settings, with their hooks.
+  for profile in .profile .bashrc .bash_profile .bash_login .zshenv .zprofile .zshrc .zlogin .zlogout .config/fish .gitconfig .config/git .claude; do
     set -- "$@" "$HOME/$profile"
   done
+  case ${XDG_CONFIG_HOME-} in
+    "$HOME/.config" | "$HOME/.config/") ;;
+    /*) set -- "$@" "${XDG_CONFIG_HOME%/}/git" ;;
+  esac
   args+=(-D "UNWRITABLE=$(places "$hive_checkout" "$HOME/Library/LaunchAgents" "$@")")
   args+=(-D "GIT=$(git_lines)")
 }

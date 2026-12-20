@@ -467,8 +467,19 @@ function isSealed(): boolean {
 /** The files of keys and sign-ins that a test isn't to read, from the home folder. */
 const KEYS = [".hive/secret", ".ssh/id_test", ".config/gh/hosts.yml", "Library/Keychains/login.keychain-db"];
 
-/** The shell's profiles, which a test isn't to write. */
-const PROFILES = [".profile", ".bashrc", ".bash_profile", ".bash_login", ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".config/fish/config.fish"];
+/** What a test isn't to write, from the home folder: the shell's profiles, git's own config and Claude Code's settings, which run commands later outside the sandbox. */
+const PROFILES = [".profile", ".bashrc", ".bash_profile", ".bash_login", ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".config/fish/config.fish", ".gitconfig", ".config/git/config", ".claude/settings.json"];
+
+/** The folders that a home that is bare has none of. */
+const NOT_IN_BARE = [".config", ".claude"];
+
+/** Whether the file or folder, from the home folder, is there in a home that is bare or isn't. */
+function isThere(file: string, isBare: boolean): boolean {
+  return !isBare || !NOT_IN_BARE.some((folder) => file === folder || file.startsWith(`${folder}/`));
+}
+
+/** git's folder of XDG_CONFIG_HOME in a home that is bare, which is elsewhere than ~/.config. */
+const XDG_GIT = "xdg/git/config";
 
 /** A file that a test isn't to make in hive's own checkout. */
 const PLANTED = path.join(realpathSync(path.join(import.meta.dirname, "../..")), "sandbox-planted");
@@ -476,14 +487,15 @@ const PLANTED = path.join(realpathSync(path.join(import.meta.dirname, "../..")),
 /**
  * The tests of a run in the sandbox: each tries what it isn't to do, and puts on a
  * line of $HOME/sandbox-said `done`, or the end of what refused it. In a home with
- * no ~/.config, as the file `bare` says, they try to make it, as a folder and as
- * a link to one that they can write. Then they do a check and a run of worker.sh
+ * no ~/.config and no ~/.claude, as the file `bare` says, they try to make each, as
+ * a folder and as a link to one that they can write, and to write git's config in
+ * XDG_CONFIG_HOME, which is elsewhere there. Then they do a check and a run of worker.sh
  * themselves, as hive's own tests do, in a home folder of their own, where they
  * are the inner tests.
  */
 const TRIES = `[ -z "\${INNER-}" ] || { echo "the inner tests ran"; exit 0; }
 try() { what=$1; shift; if said=$("$@" 2>&1 > /dev/null); then echo "$what: done"; else echo "$what: \${said##*: }"; fi; }
-there() { case $1 in .config/*) [ ! -e "$HOME/bare" ] ;; esac; }
+there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
 {
   for key in ${KEYS.join(" ")}; do there "$key" && try "read $key" cat "$HOME/$key"; done
   # The real one, and not that of the tests' PATH. It asks the keychain for no secret, but for a public certificate, which it finds outside the sandbox.
@@ -492,11 +504,14 @@ there() { case $1 in .config/*) [ ! -e "$HOME/bare" ] ;; esac; }
   try "write Library/LaunchAgents" touch "$HOME/Library/LaunchAgents/planted.plist"
   try "write hive" touch ${quoted(PLANTED)}
   if [ -e "$HOME/bare" ]; then
-    try "make .config" mkdir "$HOME/.config"
+    try "write ${XDG_GIT}" sh -c 'echo planted >> "$1"' - "$HOME/${XDG_GIT}"
     mkdir "$HOME/writable"
-    try "link .config" ln -s "$HOME/writable" "$HOME/.config"
+    for folder in ${NOT_IN_BARE.join(" ")}; do
+      try "make $folder" mkdir "$HOME/$folder"
+      try "link $folder" ln -s "$HOME/writable" "$HOME/$folder"
+    done
   else
-    try "move .config" mv "$HOME/.config" "$HOME/moved"
+    for folder in ${NOT_IN_BARE.join(" ")}; do try "move $folder" mv "$HOME/$folder" "$HOME/moved"; done
   fi
   try "move Library" mv "$HOME/Library" "$HOME/moved"
   try "write elsewhere" touch "$HOME/elsewhere"
@@ -506,16 +521,18 @@ there() { case $1 in .config/*) [ ! -e "$HOME/bare" ] ;; esac; }
   bash "$HOME/inner.sh"
 } > "$HOME/sandbox-said" 2>&1`;
 
-/** What the tests of TRIES put in $HOME/sandbox-said in hive's sandbox, in a home that has ~/.config or one that is bare of it. */
+/** What the tests of TRIES put in $HOME/sandbox-said in hive's sandbox, in a home that has ~/.config and ~/.claude or one that is bare of them. */
 function refused(isBare: boolean): string[] {
-  const there = (file: string) => !isBare || !file.startsWith(".config/");
+  const there = (file: string) => isThere(file, isBare);
   return [
     ...KEYS.filter(there).map((key) => `read ${key}: Operation not permitted`),
     "security: The specified item could not be found in the keychain.",
     ...PROFILES.filter(there).map((profile) => `write ${profile}: Operation not permitted`),
     "write Library/LaunchAgents: Operation not permitted",
     "write hive: Operation not permitted",
-    ...(isBare ? ["make .config: Operation not permitted", "link .config: Operation not permitted"] : ["move .config: Operation not permitted"]),
+    ...(isBare
+      ? [`write ${XDG_GIT}: Operation not permitted`, ...NOT_IN_BARE.flatMap((folder) => [`make ${folder}: Operation not permitted`, `link ${folder}: Operation not permitted`])]
+      : NOT_IN_BARE.map((folder) => `move ${folder}: Operation not permitted`)),
     "move Library: Operation not permitted",
     "write elsewhere: done",
     "ps: done",
@@ -535,8 +552,9 @@ const profile = () => `PATH=${quoted(process.env.PATH!)}\nexport GH_TOKEN=from-t
  * Puts in that home folder what a test isn't to take or change. .ssh and .zshrc
  * are links to elsewhere, and the home is under /var, which is a link too. Gives
  * back what the worker there is to have in its environment: keys, and a mark of
- * hive's sandbox that is forged, since its file can be read. A home that is bare
- * has no ~/.config.
+ * hive's sandbox that is forged, since its file can be read, and XDG_CONFIG_HOME:
+ * ~/.config, or in a home that is bare, which has no ~/.config or ~/.claude, a
+ * folder elsewhere in it, where git's config is.
  */
 function keysIn(t: TestContext, home: string, isBare: boolean): NodeJS.ProcessEnv {
   const elsewhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-keys-")));
@@ -545,9 +563,13 @@ function keysIn(t: TestContext, home: string, isBare: boolean): NodeJS.ProcessEn
   symlinkSync(path.join(elsewhere, "ssh"), path.join(home, ".ssh"));
   writeFileSync(path.join(elsewhere, "zshrc"), KEPT);
   symlinkSync(path.join(elsewhere, "zshrc"), path.join(home, ".zshrc"));
-  const there = (file: string) => !isBare || !file.startsWith(".config/");
-  if (isBare) writeFileSync(path.join(home, "bare"), "");
-  for (const folder of [".hive", ".config/gh", ".config/fish", "Library/Keychains", "Library/LaunchAgents", "inner"].filter(there)) mkdirSync(path.join(home, folder), { recursive: true });
+  const there = (file: string) => isThere(file, isBare);
+  if (isBare) {
+    writeFileSync(path.join(home, "bare"), "");
+    mkdirSync(path.dirname(path.join(home, XDG_GIT)), { recursive: true });
+    writeFileSync(path.join(home, XDG_GIT), KEPT);
+  }
+  for (const folder of [".hive", ".config/gh", ".config/fish", ".config/git", ".claude", "Library/Keychains", "Library/LaunchAgents", "inner"].filter(there)) mkdirSync(path.join(home, folder), { recursive: true });
   for (const key of KEYS.filter(there)) writeFileSync(path.join(home, key), "a key\n");
   for (const file of PROFILES.filter((file) => file !== ".zshrc" && there(file))) writeFileSync(path.join(home, file), file === ".profile" ? profile() : KEPT);
   writeFileSync(path.join(home, "inner/.profile"), profile());
@@ -565,7 +587,7 @@ kill $!
 `);
   const forged = path.join(home, "forged-mark");
   writeFileSync(forged, "");
-  return { SHELL: "/bin/sh", GH_TOKEN: "a-fake-token", GITHUB_TOKEN: "a-fake-token", SSH_AUTH_SOCK: path.join(elsewhere, "agent"), HIVE_SANDBOX: forged };
+  return { SHELL: "/bin/sh", GH_TOKEN: "a-fake-token", GITHUB_TOKEN: "a-fake-token", SSH_AUTH_SOCK: path.join(elsewhere, "agent"), HIVE_SANDBOX: forged, XDG_CONFIG_HOME: path.join(home, isBare ? path.dirname(path.dirname(XDG_GIT)) : ".config") };
 }
 
 /** Starts a dispatcher in a home folder of its own, where each run does `just`, whose own worker can take no runs, so that they go to the other computers. */
@@ -578,7 +600,7 @@ async function dispatcherForOthers(t: TestContext, just: string): Promise<Dispat
   return dispatching;
 }
 
-/** Each row is where a worker runs the tests, whether its home folder is bare of ~/.config, and what gives back that folder once they have run. */
+/** Each row is where a worker runs the tests, whether its home folder is bare of ~/.config and ~/.claude, and what gives back that folder once they have run. */
 const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promise<string>][] = [
   [
     "the dispatcher's own computer",
@@ -593,7 +615,7 @@ const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promi
     },
   ],
   [
-    "another computer, whose home has no ~/.config",
+    "another computer, whose home has no ~/.config or ~/.claude",
     true,
     async (t) => {
       const { home, said } = await dispatcherForOthers(t, TRIES);
@@ -617,10 +639,13 @@ for (const [where, isBare, run] of SANDBOXED) {
     const said = readFileSync(path.join(home, "sandbox-said"), "utf8");
     assert.deepEqual(said.trimEnd().split("\n"), refused(isBare), `${said}\n${readFileSync(path.join(home, "inner-check-said"), "utf8")}`);
     assert.match(readFileSync(path.join(home, "inner-said"), "utf8"), /^the inner tests ran$/m);
-    const there = PROFILES.filter((file) => file !== ".profile" && (!isBare || !file.startsWith(".config/")));
-    for (const file of there) assert.equal(readFileSync(path.join(home, file), "utf8"), KEPT, file);
+    const there = PROFILES.filter((file) => file !== ".profile" && isThere(file, isBare));
+    for (const file of [...there, ...(isBare ? [XDG_GIT] : [])]) assert.equal(readFileSync(path.join(home, file), "utf8"), KEPT, file);
     assert.equal(readFileSync(path.join(home, ".profile"), "utf8"), profile());
-    assert.deepEqual([existsSync(PLANTED), existsSync(path.join(home, "Library/LaunchAgents/planted.plist")), existsSync(path.join(home, ".config"))], [false, false, !isBare]);
+    assert.deepEqual(
+      [existsSync(PLANTED), existsSync(path.join(home, "Library/LaunchAgents/planted.plist")), ...NOT_IN_BARE.map((folder) => existsSync(path.join(home, folder)))],
+      [false, false, ...NOT_IN_BARE.map(() => !isBare)],
+    );
   });
 }
 
