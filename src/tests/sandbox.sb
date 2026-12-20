@@ -101,3 +101,14 @@
   (global-name "com.apple.SecurityServer")
   (global-name "com.apple.secd")
   (global-name-regex #"^com\.apple\.securityd"))
+
+; LaunchServices starts what open is given, such as an app or a .command file
+; that a test wrote, outside the sandbox, with all of the user's rights.
+(deny lsopen)
+
+; A job that launchd is asked to make runs outside the sandbox too.
+(deny job-creation)
+
+; An Apple event has another app, such as Terminal, run what it says, outside
+; the sandbox.
+(deny appleevent-send)

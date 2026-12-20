@@ -10,7 +10,7 @@ import { HiveError } from "../error.ts";
 import type { Tested } from "../log.ts";
 import { ownNameOrOwn } from "./reach.ts";
 import { openOwn, save, writeOwn } from "../files.ts";
-import { fileOf } from "../git.ts";
+import { fileOf } from "../git/git.ts";
 import { lockKeeping } from "./tests-report.ts";
 
 /** Where the agent finds the output of its runs in the routine's checkout, since it can't read outside that. */

@@ -10,7 +10,7 @@ import { MOST_TIMES, answerGate, approves, position, runCard } from "../../src/c
 import type { StartCard } from "../../src/card/run.ts";
 import { cardsShown } from "../../src/card/step.ts";
 import type { CardStart, CaseCard, Handoff } from "../../src/card/step.ts";
-import { fileOf } from "../../src/git.ts";
+import { fileOf } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import type { Factory, StepServices } from "../../src/spec/factory.ts";

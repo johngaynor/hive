@@ -6,7 +6,7 @@ import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { HiveError } from "../src/error.ts";
-import { git } from "../src/git.ts";
+import { git } from "../src/git/git.ts";
 import { agentLeftIn, agentNote, isLocked, lockRun } from "../src/card/run-file.ts";
 import { lockTests } from "../src/tests/tests-report.ts";
 import { lockWatch, watchOf } from "../src/watch/watch-file.ts";

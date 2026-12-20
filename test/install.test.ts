@@ -12,7 +12,7 @@ import { END } from "../src/spec/factory.ts";
 import { uninstallKind } from "../src/launchd.ts";
 import type { Kind } from "../src/launchd.ts";
 import { dispatcherOf } from "../src/tests/reach.ts";
-import { git } from "../src/git.ts";
+import { git } from "../src/git/git.ts";
 import { isLocked, saveRun } from "../src/card/run-file.ts";
 import { watchOf } from "../src/watch/watch-file.ts";
 import { makeWorktree } from "../src/git/worktree.ts";

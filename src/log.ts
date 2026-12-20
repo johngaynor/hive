@@ -15,7 +15,7 @@ import { dispatcherFile, ownName } from "./tests/reach.ts";
 import type { Handoff } from "./card/step.ts";
 import { whenKilled } from "./card/stop.ts";
 import { save, writeOwn } from "./files.ts";
-import { git, sharedFile } from "./git.ts";
+import { git, sharedFile } from "./git/git.ts";
 import { holdOf } from "./card/run-file.ts";
 import type { Run } from "./card/run-types.ts";
 import { countTests } from "./tests/tests-report.ts";

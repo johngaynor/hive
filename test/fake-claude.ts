@@ -13,7 +13,7 @@ import type { Slice } from "../src/card/card.ts";
 import { readDid } from "../src/log.ts";
 import { PATIENCE } from "../src/git/origin.ts";
 import type { CaseCard } from "../src/card/step.ts";
-import { git } from "../src/git.ts";
+import { git } from "../src/git/git.ts";
 import type { Run } from "../src/card/run-types.ts";
 import "./leftovers.ts";
 

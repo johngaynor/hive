@@ -18,7 +18,7 @@ import { readRepo } from "./commands.ts";
 import { DESIGN_KINDS, parseDesigns } from "./design.ts";
 import { HiveError } from "../error.ts";
 import { FactoryError, readFactory } from "./factory.ts";
-import { checkoutOf } from "../git.ts";
+import { checkoutOf } from "../git/git.ts";
 import { readRun } from "../card/run-file.ts";
 import { listed, ownFactories, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
