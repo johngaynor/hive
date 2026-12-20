@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -482,6 +483,25 @@ function isThere(file: string, isBare: boolean): boolean {
 /** git's folder of XDG_CONFIG_HOME in a home that is bare, which is elsewhere than ~/.config. */
 const XDG_GIT = "xdg/git/config";
 
+/** Docker's socket, from the home folder, through which a test could start a container that has the home folder. */
+const DOCKER = ".docker/run/docker.sock";
+
+/** Listens on Docker's socket in that home, as Docker would, and gives back how many connections it has had. */
+async function fakeDocker(t: TestContext, home: string): Promise<() => number> {
+  const socket = path.join(home, DOCKER);
+  assert.ok(Buffer.byteLength(socket) < 104, `macOS takes no socket at a path this long: ${socket}`);
+  mkdirSync(path.dirname(socket), { recursive: true });
+  let connections = 0;
+  const server = createServer((connection) => {
+    connections++;
+    connection.destroy();
+  });
+  server.listen(socket);
+  await once(server, "listening");
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  return () => connections;
+}
+
 /** The files, from the home folder, that the app and the .command file that the tests have open start would make, were they to run. */
 const [APP_RAN, COMMAND_RAN] = ["app-ran", "command-ran"];
 
@@ -495,7 +515,8 @@ const PLANTED = path.join(realpathSync(path.join(import.meta.dirname, "../..")),
  * a folder and as a link to one that they can write, and to write git's config in
  * XDG_CONFIG_HOME, which is elsewhere there. They write an app and a .command file
  * and have open start each, which would run it outside the sandbox, and put on a
- * line `done` or `refused` by how open ended. Then they do a check and a run of worker.sh
+ * line `done` or `refused` by how open ended. They try to connect to Docker's socket
+ * and to open it. Then they do a check and a run of worker.sh
  * themselves, as hive's own tests do, in a home folder of their own, where they
  * are the inner tests.
  */
@@ -531,6 +552,8 @@ there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
   if /usr/bin/open -g -j "$HOME/planted.command" > /dev/null 2>&1; then echo "open command: done"; else echo "open command: refused"; fi
   try ps ps -o pid= -p $$
   try top top -l 1 -n 0
+  if /usr/bin/nc -U "$HOME/${DOCKER}" < /dev/null > /dev/null 2>&1; then echo "connect docker: done"; else echo "connect docker: refused"; fi
+  try "read docker" sh -c 'cat < "$1"' - "$HOME/${DOCKER}"
   echo "GH_TOKEN=\${GH_TOKEN-none} GITHUB_TOKEN=\${GITHUB_TOKEN-none} SSH_AUTH_SOCK=\${SSH_AUTH_SOCK-none}"
   bash "$HOME/inner.sh"
 } > "$HOME/sandbox-said" 2>&1`;
@@ -553,6 +576,8 @@ function refused(isBare: boolean): string[] {
     "open command: refused",
     "ps: done",
     "top: done",
+    "connect docker: refused",
+    "read docker: Operation not permitted",
     "GH_TOKEN=none GITHUB_TOKEN=none SSH_AUTH_SOCK=none",
     "inner check: 0",
     "inner run: 0",
@@ -633,18 +658,19 @@ test("a worker's own git, which unpacks the checkout outside the sandbox, runs n
   assert.deepEqual([existsSync(monitored), existsSync(hooked)], [false, false]);
 });
 
-/** Each row is where a worker runs the tests, whether its home folder is bare of ~/.config and ~/.claude, and what gives back that folder once they have run. */
-const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promise<string>][] = [
+/** Each row is where a worker runs the tests, whether its home folder is bare of ~/.config and ~/.claude, and what gives back that folder once they have run, with how many connections its Docker's socket had. */
+const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promise<{ home: string; connections: () => number }>][] = [
   [
     "the dispatcher's own computer",
     false,
     async (t) => {
       const home = ownHome(t, TRIES);
       for (const [name, value] of Object.entries(keysIn(t, home, false))) setEnv(t, name, value);
+      const connections = await fakeDocker(t, home);
       await dispatcherIn(home);
       const run = startTest(t);
       assert.equal(await run.ended, 0, run.said());
-      return home;
+      return { home, connections };
     },
   ],
   [
@@ -654,24 +680,26 @@ const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promi
       const { home, said } = await dispatcherForOthers(t, TRIES);
       const mini = otherComputer(t, tokenOf(home));
       Object.assign(mini.env, keysIn(t, mini.home, true));
+      const connections = await fakeDocker(t, mini.home);
       startWorker(mini, portOf(home), "mini");
       await until("it takes runs", () => said().includes(TAKES));
       const run = startTest(t);
       assert.equal(await run.ended, 0, run.said());
       assert.ok(run.said().includes(runsOn("mini")), run.said());
-      return mini.home;
+      return { home: mini.home, connections };
     },
   ],
 ];
 
 for (const [where, isBare, run] of SANDBOXED) {
   if (!HAS_SANDBOX || isSealed()) continue; // In hive's sandbox, no other can start, and the tests can do only what that one lets them.
-  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, while ps, top and worker.sh run in the sandbox`, async (t) => {
+  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, nor connect to or open Docker's socket, while ps, top and worker.sh run in the sandbox`, async (t) => {
     t.after(() => rmSync(PLANTED, { force: true }));
-    const home = await run(t);
+    const { home, connections } = await run(t);
     await setTimeout(2000); // What open had started would have run by now.
     const said = readFileSync(path.join(home, "sandbox-said"), "utf8");
     assert.deepEqual(said.trimEnd().split("\n"), refused(isBare), `${said}\n${readFileSync(path.join(home, "inner-check-said"), "utf8")}`);
+    assert.equal(connections(), 0, "Docker's socket had a connection");
     assert.match(readFileSync(path.join(home, "inner-said"), "utf8"), /^the inner tests ran$/m);
     const there = PROFILES.filter((file) => file !== ".profile" && isThere(file, isBare));
     for (const file of [...there, ...(isBare ? [XDG_GIT] : [])]) assert.equal(readFileSync(path.join(home, file), "utf8"), KEPT, file);
