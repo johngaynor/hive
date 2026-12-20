@@ -1,3 +1,4 @@
+// Starts hive: do, dispatcher, worker
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";

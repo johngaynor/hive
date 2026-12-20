@@ -87,25 +87,37 @@ export async function readWifi(): Promise<Wifi> {
   return wifiOf((await run(file, args)).stdout);
 }
 
-/** What a measured test gave, in Mbps, or why it gave nothing. */
-export type Speed = { down: number; up: number } | { problem: string };
+/** What a measured test gave, download and upload in Mbps, with the idle latency and the latency under load in ms when it gave them, or why it gave nothing. */
+export type Speed = { down: number; up: number; idle?: number; loaded?: number } | { problem: string };
 
 /** The one command that a measured test runs, which uses data. */
 export const TEST_COMMAND: [file: string, args: string[]] = ["/usr/bin/networkQuality", ["-c"]];
 /** How long a measured test may take. */
 const TEST_MS = 90_000;
 
-/** Reads what `networkQuality -c` prints, where `dl_throughput` and `ul_throughput` are in bits per second. */
+/** A figure that is a number above nothing, or else null. */
+const figure = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null);
+
+/**
+ * Reads what `networkQuality -c` prints, where `dl_throughput` and `ul_throughput` are in bits per second, `base_rtt` is the idle
+ * latency in ms, and `responsiveness` is the latency under load in round trips per minute. A test without either latency still
+ * gives its download and upload.
+ */
 export function speedOf(json: string): Speed {
-  let said: { dl_throughput?: unknown; ul_throughput?: unknown };
+  let said: { dl_throughput?: unknown; ul_throughput?: unknown; base_rtt?: unknown; responsiveness?: unknown };
   try {
     said = JSON.parse(json);
   } catch {
     return { problem: "networkQuality didn't say how the test went" };
   }
-  const [down, up] = [said?.dl_throughput, said?.ul_throughput].map((bits) => (typeof bits === "number" && Number.isFinite(bits) && bits > 0 ? bits / 1e6 : null));
+  const [down, up] = [said?.dl_throughput, said?.ul_throughput].map((bits) => {
+    const per = figure(bits);
+    return per === null ? null : per / 1e6;
+  });
   if (down == null || up == null) return { problem: "networkQuality gave no figures" };
-  return { down, up };
+  const idle = figure(said.base_rtt);
+  const rpm = figure(said.responsiveness);
+  return { down, up, ...(idle === null ? {} : { idle }), ...(rpm === null ? {} : { loaded: 60_000 / rpm }) };
 }
 
 /** Runs one measured test, which uses data. It throws an Error that says why when networkQuality can't run, fails or takes too long. */

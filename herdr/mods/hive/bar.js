@@ -509,7 +509,7 @@ const WIFI_SAMPLES = [null, { rate: 866, signal: -52 }, { ethernet: 2500 }, { of
 const TEST_SAMPLES = [
   { speed: null, busy: false },
   { speed: null, busy: true },
-  { speed: { down: 212.4, up: 48.1, at: NOW - 120_000 }, busy: false },
+  { speed: { down: 975.66, up: 31.36, idle: 33.17, loaded: 103.5, at: NOW - 120_000 }, busy: false },
   { speed: { problem: "networkQuality gave no answer in 90 seconds" }, busy: false },
 ];
 const limit = (used, resets) => ({ used, resets, resetsAt: Infinity });
