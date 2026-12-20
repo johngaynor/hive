@@ -50,6 +50,8 @@ export interface Step {
   push: boolean;
   /** The label of the card that its agent gives beside its report, in a routine, or of those it can give beside what it asks the human, in a factory. Empty when it gives none. */
   card: string;
+  /** The repo's local services that are up while it runs. */
+  services: StepServices;
   prompt: string;
   /** What the step is given and what it hands on, in the factory's words. Empty when it doesn't say. */
   inputs: string;
@@ -57,6 +59,20 @@ export interface Step {
   gates: Gate[];
   /** Where a card can go from here, in order. */
   next: Next[];
+}
+
+/** Which of the repo's services a step needs: none, those that hold data, all of them, or those it names. */
+export type StepServices = "none" | "data" | "all" | string[];
+
+/** The words that `x-services` can be, other than a list of names. */
+const SERVICE_WORDS = ["none", "data", "all"];
+
+/** What `value`, a stage's x-services, says, or null when it is none of what it can be. */
+function stepServices(value: unknown): StepServices | null {
+  if (value === undefined) return "none";
+  if (typeof value === "string") return SERVICE_WORDS.includes(value) ? (value as StepServices) : null;
+  if (!Array.isArray(value) || !value.every((name) => typeof name === "string" && name.trim() !== "")) return null;
+  return [...new Set(value as string[])];
 }
 
 /** A stop where a human is asked before the card goes on. */
@@ -127,6 +143,8 @@ export function readFactory(folder: string): Factory {
     if (typeof push !== "boolean") problems.push(`${where}: its x-push must be true or false`);
     const card = "x-card" in stage ? stage["x-card"] : "";
     if ("x-card" in stage && (typeof card !== "string" || card.trim() === "")) problems.push(`${where}: its x-card must be the name of a label`);
+    const services = stepServices(stage["x-services"]);
+    if (services === null) problems.push(`${where}: its x-services must be none, data, all or a list of service names`);
     steps[stageName] = {
       name: stageName,
       agent: stage.worker,
@@ -134,6 +152,7 @@ export function readFactory(folder: string): Factory {
       web: web === true,
       push: push === true,
       card: String(card),
+      services: services ?? "none",
       prompt: readPrompt(folder, stage.prompt, where, problems),
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
@@ -189,6 +208,8 @@ export interface GraphStep {
   push: boolean;
   /** The label of the cards it gives, or empty for none. */
   card: string;
+  /** The repo's services that are up while it runs. */
+  services: StepServices;
   gates: Gate[];
 }
 
@@ -197,7 +218,7 @@ export function graphOf(factory: Factory): FactoryGraph {
   const steps = Object.values(factory.steps);
   return {
     name: factory.name,
-    steps: steps.map(({ name, agent, model, web, push, card, gates }) => ({
+    steps: steps.map(({ name, agent, model, web, push, card, services, gates }) => ({
       name,
       agent,
       main: agent === factory.mainAgent,
@@ -205,6 +226,7 @@ export function graphOf(factory: Factory): FactoryGraph {
       web,
       push,
       card,
+      services,
       gates: gates.map(({ name: gate, prompt, outputs, when }) => ({ name: gate, prompt, outputs, ...(when === undefined ? {} : { when }) })),
     })),
     starts: [...factory.labelled.map(({ step, label }) => ({ step, label })), { step: factory.first }],
@@ -365,6 +387,8 @@ interface OfsStage {
   "x-push"?: unknown;
   /** And this one: the label of the cards that the stage's agent gives. */
   "x-card"?: unknown;
+  /** And this one: which of the repo's services are up while the stage runs. None are when the key isn't there. */
+  "x-services"?: unknown;
   stages?: unknown;
 }
 

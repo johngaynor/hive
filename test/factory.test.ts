@@ -29,6 +29,8 @@ test("the default factory reads as plan, build, review, pr, with research first 
   assert.deepEqual(steps.filter(({ web }) => web).map(({ name }) => name), ["research"], "no step that builds or pushes reads strangers' pages");
   assert.deepEqual(steps.filter(({ push }) => !push).map(({ name }) => name), ["research"], "the step that reads them may not push");
   assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/research"]], "only pr gives cards, which start at research");
+  assert.deepEqual(steps.map(({ services }) => services), ["none", "none", "data", "all", "all"], "build has the data, and review and pr the whole stack, which stays up between the two");
+  assert.deepEqual(graphOf(factory).steps.map(({ services }) => services), ["none", "none", "data", "all", "all"], "the graph has them too");
 });
 
 /** Each row is what the pr step is told of a failed check that the card's change may not explain, and the rule that says so. */
@@ -167,6 +169,9 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["nothing for whether a step has the web", "factory.yaml", "to: build\n", "to: build\n      x-web: null\n", "factory.yaml plan: its x-web must be true or false"],
   ["text for whether a step may push", "factory.yaml", "to: build\n", 'to: build\n      x-push: "false"\n', "factory.yaml plan: its x-push must be true or false"],
   ["nothing for whether a step may push", "factory.yaml", "to: build\n", "to: build\n      x-push: null\n", "factory.yaml plan: its x-push must be true or false"],
+  ["a word for a step's services that isn't one", "factory.yaml", "x-services: none\n", "x-services: database\n", "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
+  ["a number for a step's services", "factory.yaml", "x-services: none\n", "x-services: 2\n", "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
+  ["a list of a step's services that has more than names", "factory.yaml", "x-services: none\n", 'x-services: [db, 2, ""]\n', "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
   ["an agent hive can't run", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: codex }", "workers/reviewer: it runs on codex, and hive can only run claude-code"],
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
 ];

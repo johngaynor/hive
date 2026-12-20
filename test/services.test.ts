@@ -39,6 +39,7 @@ test("the Compose file leaves each host port to Docker, checks each service's he
   assert.ok(web.healthcheck.test[3].includes('fetch("http://localhost:3000/")'), web.healthcheck.test[3]);
   assert.equal(web.healthcheck.start_period, "5m");
   for (const one of [db, web]) assert.ok(one.healthcheck.interval && one.healthcheck.timeout && one.healthcheck.retries, "each check has its pace");
+  for (const one of [db, web]) assert.deepEqual(one.labels, { "hive.worktree": "/repos/shop" }, "each service is labelled with the checkout it is for");
   assert.deepEqual(serviceLines(services), ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"]);
 });
 
