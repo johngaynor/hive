@@ -6,7 +6,7 @@ import { END } from "../../src/spec/factory.ts";
 import { appendLine } from "../../src/log.ts";
 import { MOST_TIMES } from "../../src/card/run.ts";
 import type { Handoff } from "../../src/card/step.ts";
-import { holdOf, lockRun, readRun, saveRun } from "../../src/store.ts";
+import { holdOf, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { ghPull } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, FAILED, NOTE, SLICE, URL, detach, handoff, idle, opened, sentBack, watched } from "../fake-watch.ts";

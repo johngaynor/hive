@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "../error.ts";
 import type { EventName } from "../card/events.ts";
-import { hiveFolder, save } from "../store.ts";
+import { hiveFolder, save } from "../files.ts";
 
 /** Whether each event is sent when the file isn't there, or can't be told. A Record, so that the compiler checks that every event is here. */
 export const DEFAULTS: Record<EventName, boolean> = {

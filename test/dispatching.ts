@@ -19,7 +19,9 @@ import type { Use } from "../src/tests/compute.ts";
 import { dispatch } from "../src/tests/dispatcher.ts";
 import type { Did, Entry } from "../src/log.ts";
 import { ask } from "../src/tests/reach.ts";
-import { git, lockRun, readTests, saveRun } from "../src/store.ts";
+import { git } from "../src/git.ts";
+import { lockRun, saveRun } from "../src/card/run-file.ts";
+import { readTests } from "../src/tests/tests-report.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
 import { TAKES_AREAS, clonedRepo, commands, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
 

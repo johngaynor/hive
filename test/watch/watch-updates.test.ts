@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { utimesSync } from "node:fs";
 import { test } from "node:test";
 import { readDid } from "../../src/log.ts";
-import { readRun } from "../../src/store.ts";
+import { readRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { didOf, ghPull } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, FAILED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, didFor, fixed, idle, mergeIn, opened, reviewAt, runFile, watched } from "../fake-watch.ts";
