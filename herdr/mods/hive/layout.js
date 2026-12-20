@@ -9,6 +9,7 @@
 // body, and shows the terminals under it, which views.js keeps showing while
 // Work is on. The sections that Work hides read nothing while it is on.
 import { run, setShared, shared } from "herdr";
+import { openTerminals } from "./terminals.js";
 
 const KEY = "hive-layout";
 /** The blocks that each choice shows. Those of the other are hidden. */
@@ -33,6 +34,7 @@ export function setLayout(choice) {
   if (!(choice in LAYOUTS)) return;
   if (shared(KEY) !== choice) setShared(KEY, choice); // It has every part of Herdr drawn again.
   applyLayout();
+  openTerminals(); // Only in Work, and at once rather than at the next look.
 }
 
 /** Has Herdr hide the blocks of the other choice and show those of this one. Work then shows the terminals. Vibe leaves the view that shows as it is. */
