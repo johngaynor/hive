@@ -28,6 +28,11 @@ export function age(since, now = Date.now()) {
   return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d`;
 }
 
+/** How long ago a watch looked, at `looked`, such as 20s ago under a minute, and else as `age` has it, such as 3m ago or 3h 5m ago. The Services tab and the bar's Services widget say it. */
+export function lookedAgo(looked, now) {
+  return `${now - looked < 60_000 ? `${Math.max(0, Math.floor((now - looked) / 1000))}s` : age(looked, now)} ago`;
+}
+
 /**
  * The watch's status, as the Services tab has it: its dot's colour in the theme, its words, its button
  * and whether that can be pressed, and what is said below it, with whether that
@@ -42,7 +47,7 @@ export function watchLine(at, presses, now) {
   if (repo === null) return { ...none, color: "dim", words: "no repo", below: tipOf(at) };
   if (!watch) return { ...none, color: "dim", words: "Looking…", below: null };
   // A watch that an older panel read says nothing of when it looked.
-  const looked = watch.looked == null ? null : `looked ${now - watch.looked < 60_000 ? `${Math.max(0, Math.floor((now - watch.looked) / 1000))}s` : age(watch.looked, now)} ago`;
+  const looked = watch.looked == null ? null : `looked ${lookedAgo(watch.looked, now)}`;
   if (watch.running) {
     const doing = `running since ${new Date(watch.running.since).toTimeString().slice(0, 5)}`;
     return runsLine(watch.running, presses, now, `${doing} · ${looked ?? "hasn't looked yet"}`, "its sessions");

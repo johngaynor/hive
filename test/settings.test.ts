@@ -919,8 +919,9 @@ for (const [what, kept, on, run] of BAR_CLICKS) {
 
 const BAR_LINE = "A bar along the bottom of the window, on this computer, in every space. It changes at once.";
 const SERVICES_SAYS = "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button.";
-/** All that the section says, with how many widgets show. */
-const BAR_SAID = (count: string) => [["Bottom bar", "foreground"], [BAR_LINE, "muted"], ["Show the bar", "foreground"], ["Services", "foreground"], [SERVICES_SAYS, "muted"], [count, "dim"]];
+const SIZE_LINE = "Thin is one line of text. Regular has room for charts and meters.";
+/** All that the section says, with how many widgets show, at Thin. */
+const BAR_SAID = (count: string) => [["Bottom bar", "foreground"], [BAR_LINE, "muted"], ["Size", "foreground"], [SIZE_LINE, "muted"], ["Thin", "accent_foreground"], ["Regular", "muted"], ["Show the bar", "foreground"], ["Services", "foreground"], [SERVICES_SAYS, "muted"], [count, "dim"]];
 /** Each row is what is kept of the bar as the dialog opens, whether the switch of Services is dimmed, what a click on it then keeps, how many widgets show before and after, and whether Services is then on. */
 const WIDGET_CLICKS: [what: string, kept: object, dimmed: boolean, sets: unknown[][], before: string, after: string, on: boolean][] = [
   ["the bar is on and Services shows", { "hive-bar": true }, false, [["hive-bar-off", ["services"]]], "1 of 1 widgets show", "0 of 1 widgets show", false],
@@ -940,6 +941,34 @@ for (const [what, kept, dimmed, sets, before, after, on] of WIDGET_CLICKS) {
     const now = bottomBar(settings);
     assert.deepEqual(now.said, BAR_SAID(after));
     assert.equal(now.services.fill, TRACK(on));
+  });
+}
+
+/** What the dialog has kept of the bar's size. */
+const sizeSets = () => world.sets.filter(([key]: [string]) => key === "hive-bar-size");
+const RESIZE = (px: number) => ["layout.resize", { id: "hive-bar", px }];
+/** Each row is what is kept of the bar as the dialog opens, the size that is clicked, what that keeps, what Herdr is then asked, the size marked before and after, and whether the choice is dimmed. */
+const SIZE_CLICKS: [what: string, kept: object, click: "thin" | "regular", sets: unknown[][], runs: unknown[][], before: string, after: string, dimmed: boolean][] = [
+  ["the bar is on at Thin, as it is by default, and Regular is clicked", { "hive-bar": true }, "regular", [["hive-bar-size", "regular"]], [RESIZE(52)], "thin", "regular", false],
+  ["the bar is on at Regular, and Thin is clicked", { "hive-bar": true, "hive-bar-size": "regular" }, "thin", [["hive-bar-size", "thin"]], [RESIZE(30)], "regular", "thin", false],
+  ["the bar is on at Thin, and Thin is clicked", { "hive-bar": true }, "thin", [], [], "thin", "thin", false],
+  ["the bar is off, and Regular is clicked", {}, "regular", [], [], "thin", "thin", true],
+];
+for (const [what, kept, click, sets, runs, before, after, dimmed] of SIZE_CLICKS) {
+  test(`while ${what}, the Bottom bar section's Size choice ${sets.length > 0 ? `keeps ${click} for this computer and has the bar resized at once` : "changes nothing"}`, async () => {
+    const { settings } = await open({ kept });
+    const lit = () => {
+      const { ids } = read(settings.draw(THEME));
+      assert.equal(ids.get("settings-bar-size").alpha, dimmed ? 0.5 : 1);
+      return { lit: ["thin", "regular"].filter((size) => ids.get(`settings-bar-${size}`).fill === "accent"), ids };
+    };
+    const was = lit();
+    assert.deepEqual(was.lit, [before]);
+    const cx = context();
+    was.ids.get(`settings-bar-${click}`).click({}, cx);
+    assert.deepEqual(sizeSets(), sets);
+    assert.deepEqual(barRuns(), runs);
+    assert.deepEqual(lit().lit, [after]);
   });
 }
 
