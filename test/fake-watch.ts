@@ -16,6 +16,7 @@ import { git, readRun, saveRun } from "../src/store.ts";
 import { newWatch, pass } from "../src/watch/watch.ts";
 import type { Watch } from "../src/watch/watch.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
+import { spaceLabel } from "../src/spec/space.ts";
 import { answered, clonedRepo, commands, commitAll, copyOfDefault, didOf, fakeClaude, fakeGh, ghLink, ghPull, linearWith, newRun } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 
@@ -252,14 +253,23 @@ export const startsIn = (said: string[]) => said.flatMap((line) => /^\S+ has sta
 
 /** What a plan step answers that breaks its card down into two, the second after the first. */
 export const slicing = answered("main", { status: "done", handoff: "Too big.", slices: [SLICE, { title: "Keep the filters", text: "The ones on screen.", needs: [1] }] });
-/** What `tracker` is asked for then, when the card came from issue 13. Linear makes each sub-issue in the team's first status to do. */
-export const slicedIn = (tracker: Chained) => [
-  { home: "home", parent: "id-13", ...(tracker === LINEAR ? { state: "todo" } : {}), title: "Download a CSV", text: "A button." },
-  { home: "home", parent: "id-13", ...(tracker === LINEAR ? { state: "todo" } : {}), title: "Keep the filters", text: "The ones on screen." },
-  { issue: "id-15", blocker: "id-14" },
-];
+/**
+ * What `tracker` is asked for then, when the card came from issue 13 in the repo
+ * of `checkout`. Linear makes each sub-issue in the team's first status to do,
+ * with the label of the repo's space as the fake Linear has it, or with none
+ * when `checkout` is null, for a repo that is in no space by then.
+ */
+export const slicedIn = (tracker: Chained, checkout: string | null) => {
+  const linear = (labels: string[]) => (tracker === LINEAR ? { state: "todo", labels } : {});
+  const labels = checkout === null ? [] : [`label-${spaceLabel(checkout).slice("Space/".length)}`];
+  return [
+    { home: "home", parent: "id-13", ...linear(labels), title: "Download a CSV", text: "A button." },
+    { home: "home", parent: "id-13", ...linear(labels), title: "Keep the filters", text: "The ones on screen." },
+    { issue: "id-15", blocker: "id-14" },
+  ];
+};
 /** What Linear is asked for then. */
-export const SLICED = slicedIn(LINEAR);
+export const sliced = (checkout: string) => slicedIn(LINEAR, checkout);
 /** Those of the changes that the tracker was asked for that don't move an issue to another status. */
 export const madeOf = (changes: object[]) => changes.filter((change) => !isDeepStrictEqual(Object.keys(change), ["issue", "state"]));
 

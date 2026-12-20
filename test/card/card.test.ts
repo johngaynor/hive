@@ -234,7 +234,7 @@ const MAKERS: Record<string, Maker> = {
       return () => requests.map(({ init }) => JSON.parse(init.body as string)).filter(({ query }) => query.startsWith("mutation")).map(({ query, variables }) => inputOf(query, variables));
     },
     // The first of the team's statuses of the type unstarted, by position.
-    make: (title, description) => ({ teamId: "home", parentId: "id-10", stateId: "todo", title, description }),
+    make: (title, description) => ({ teamId: "home", parentId: "id-10", stateId: "todo", title, description, labelIds: [] }),
     // Linear's relation goes from the issue that blocks.
     block: (issue, blocker) => ({ issueId: blocker, relatedIssueId: issue, type: "blocks" }),
   },
@@ -251,7 +251,7 @@ for (const [tracker, { link, tell, make, block }] of Object.entries(MAKERS)) {
       { title: "Pick the dates", text: "@home, from a calendar.", needs: [1, 2] },
     ].map((slice, i) => (i < done ? { ...slice, made: { id: `id-${11 + i}`, name: "", title: slice.title, link: link(11 + i) }, linked: true } : slice));
   const makeDates = make("Pick the dates", "@home, from a calendar.");
-  const breakDownTo = async (own: Slice[]) => (await breakDown(link(10), own, [], () => {})).subIssues.map((sub) => [sub.link, sub.blockers.map((blocker) => blocker.link)]);
+  const breakDownTo = async (own: Slice[]) => (await breakDown(link(10), own, [], () => {}, null)).subIssues.map((sub) => [sub.link, sub.blockers.map((blocker) => blocker.link)]);
 
   test(`a ${tracker} issue is broken down into a sub-issue for each slice, blocked by those it needs`, async (t) => {
     const asked = tell(t, [orders, csv, filters, "blocked", dates, "blocked", "blocked"]);
@@ -271,7 +271,7 @@ for (const [tracker, { link, tell, make, block }] of Object.entries(MAKERS)) {
     const saved: string[][] = [];
     const save = () => saved.push(own.map(({ made, linked }) => `${made?.id ?? "none"}${linked ? " linked" : ""}`));
     tell(t, [orders, csv, filters, new Error("It is down.")]);
-    await assert.rejects(breakDown(link(10), own, [], save), (error) => {
+    await assert.rejects(breakDown(link(10), own, [], save, null), (error) => {
       assert.ok(error instanceof HiveError, String(error));
       assert.match(error.message, /couldn't mark \S+ as blocked by \S+: It is down\./);
       assert.ok(!error.message.includes(KEY), "the key is never shown");
@@ -280,7 +280,7 @@ for (const [tracker, { link, tell, make, block }] of Object.entries(MAKERS)) {
     assert.deepEqual(saved, [["id-11", "none", "none"], ["id-11 linked", "none", "none"], ["id-11 linked", "id-12", "none"]]);
 
     const asked = tell(t, [{ ...orders, subIssues: [csv, { ...filters, title: "Renamed" }] }, "blocked", dates, "blocked", "blocked"]);
-    await breakDown(link(10), own, [], save);
+    await breakDown(link(10), own, [], save, null);
     assert.deepEqual(asked(), [block("id-12", "id-11"), makeDates, block("id-13", "id-11"), block("id-13", "id-12")]);
     assert.ok(own.every(({ linked }) => linked));
   });
@@ -308,7 +308,7 @@ for (const [tracker, { link, tell, make, block }] of Object.entries(MAKERS)) {
     test(`a ${tracker} sub-issue that slices before these were made, ${closed ? "closed" : "still open"}, is never taken for one of these`, async (t) => {
       const asked = tell(t, [{ ...orders, subIssues: [{ ...csv, closed }] }, { ...csv, number: 14 }, filters, "blocked"]);
       const before = slices(1).slice(0, 1);
-      const issue = await breakDown(link(10), slices().slice(0, 2), before, () => {});
+      const issue = await breakDown(link(10), slices().slice(0, 2), before, () => {}, null);
       assert.deepEqual(asked(), [make("Download a CSV", "A button."), make("Keep the filters", "The ones on screen."), block("id-12", "id-14")]);
       const [now, left] = afterStarts(issue, before, []).stands.split("Left from before");
       assert.match(now!, /Closed so far: 0 of 2\./);
@@ -340,7 +340,7 @@ test("a breakdown goes on where it stopped when Linear gives the issue's sub-iss
   });
   // The first is noted as made. The second was made just as hive stopped, so only its title tells.
   const own = [noted(csv), { title: filters.title, text: "The ones on screen.", needs: [1] }, { title: dates.title, text: "From a calendar.", needs: [1, 2] }];
-  const issue = await breakDown(link(10), own, old.map(noted), () => {});
+  const issue = await breakDown(link(10), own, old.map(noted), () => {}, null);
 
   const asked = requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: Record<string, string> });
   const reads = asked.filter(({ query }) => query.startsWith("query") && !/team\(/.test(query));
@@ -531,16 +531,50 @@ for (const [what, has, space, gets, isLabelled] of SPACED) {
   });
 }
 
+/** Each row is the labels that Linear has, the label of the repo's space or null when it is in none, and the ids that each sub-issue of a breakdown gets. */
+const SUB_SPACED: [what: string, has: object[], space: string | null, gets: string[]][] = [
+  ["the team has the space's label", [labelled("space", "Space", "home", "acme"), labelled("type", "Type", "home", "acme")], "Space/acme", ["space"]],
+  ["the whole workspace has the space's label", [labelled("space", "Space", null, "acme")], "Space/acme", ["space"]],
+  ["only another team has the space's label", [labelled("space", "Space", "web", "acme")], "Space/acme", []],
+  ["there is no label for the space", [labelled("other", "Type", "home", "acme")], "Space/acme", []],
+  ["the repo is in no space", [labelled("space", "Space", "home", "acme")], null, []],
+];
+
+for (const [what, has, space, gets] of SUB_SPACED) {
+  test(`when ${what}, each sub-issue of a Linear breakdown gets ${gets.length > 0 ? gets.join(" and ") : "no label"}, and hive makes no label`, async (t) => {
+    let made = 10;
+    const requests = fakeLinear(t, (query: string, variables: Record<string, string>) => ({
+      data: /team\(/.test(query) ? { team: { states: { nodes: STATES[variables.type!] } } }
+        : /issueLabels\(/.test(query) ? { issueLabels: { nodes: has.filter((label) => (label as { name: string }).name === variables.name) } }
+        : /issueRelationCreate\(/.test(query) ? { issueRelationCreate: { success: true } }
+        : /issueCreate\(/.test(query) ? { issueCreate: { issue: linearIssue({ number: ++made, title: variables.title! }) } }
+        : { issue: linearIssue({ number: 10, title: "Export orders" }) },
+    }));
+    const own: Slice[] = [{ title: "Download a CSV", text: "A button.", needs: [] }, { title: "Keep the filters", text: "The ones on screen.", needs: [1] }];
+    await breakDown("https://linear.app/acme/issue/LAB-10", own, [], () => {}, space);
+
+    const asked = requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: Record<string, string> });
+    const names = asked.filter(({ query }) => /issueLabels\(/.test(query)).map(({ variables }) => variables.name);
+    assert.deepEqual(names, space === null ? [] : ["acme", "acme"], "it looks the label up only for a space");
+    assert.deepEqual(changesOf(asked), ["issueCreate", "issueCreate", "issueRelationCreate"]);
+    const creates = asked.filter(({ query }) => /issueCreate\(/.test(query)).map(({ query, variables }) => inputOf(query, variables));
+    assert.deepEqual(creates, [
+      { teamId: "home", parentId: "id-10", stateId: "todo", title: "Download a CSV", description: "A button.", labelIds: gets },
+      { teamId: "home", parentId: "id-10", stateId: "todo", title: "Keep the filters", description: "The ones on screen.", labelIds: gets },
+    ]);
+  });
+}
+
 /** Each row is an issue that hive makes in Linear, made in a team with no status of the type unstarted. It gives back what Linear was asked to make. */
 const UNSTARTED_NONE: [what: string, make: (t: TestContext) => Promise<object[]>, made: object][] = [
   [
     "a breakdown's sub-issue",
     async (t) => {
       const asked = MAKERS.Linear!.tell(t, [{ number: 10, title: "Export orders" }, { number: 11, title: "Download a CSV" }], false);
-      await breakDown(MAKERS.Linear!.link(10), [{ title: "Download a CSV", text: "A button.", needs: [] }], [], () => {});
+      await breakDown(MAKERS.Linear!.link(10), [{ title: "Download a CSV", text: "A button.", needs: [] }], [], () => {}, null);
       return asked();
     },
-    { teamId: "home", parentId: "id-10", title: "Download a CSV", description: "A button." },
+    { teamId: "home", parentId: "id-10", title: "Download a CSV", description: "A button.", labelIds: [] },
   ],
   [
     "a routine's issue",

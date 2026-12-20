@@ -8,6 +8,8 @@ import { afterStarts, breakDown, linked, partsOf, sourceOf } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { readRepo } from "../spec/commands.ts";
 import { keepDesign } from "../spec/design.ts";
+import { spaceLabel } from "../spec/space.ts";
+import { HiveError } from "../error.ts";
 import { isFinished } from "./run.ts";
 import { readRun, saveRun } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
@@ -31,7 +33,14 @@ export async function makeSlices(run: Run): Promise<Made | null> {
   const slices = run.handoffs.at(-1)!.slices!;
   if (isFinished(slices) && slices.every(({ start }) => start !== undefined)) return null;
   const before = run.handoffs.slice(0, -1).flatMap(({ slices = [] }) => slices);
-  return { issue: await breakDown(run.issue!, slices, before, () => saveRun(run)), slices, before };
+  let space: string | null;
+  try {
+    space = spaceLabel(run.folder);
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    space = null; // The repo is in no space, or in more than one, which is said once a sub-issue can't be started.
+  }
+  return { issue: await breakDown(run.issue!, slices, before, () => saveRun(run), space), slices, before };
 }
 
 /**
