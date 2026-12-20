@@ -15,23 +15,20 @@
 // A click on the Wi-Fi cell, and nothing else, runs one measured test of
 // download and upload, which uses data. The cell then shows what it measured
 // and how long ago, or why it measured nothing. No timer or draw asks for one.
+// wifi-reads.js reads and tests the Wi-Fi, as it does for the bottom bar's.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run, window } from "herdr";
-import { GAP, HERE, KEPT, NARROW_ROW, PAD, SIDE, age, cellSide, cellsOf } from "./cells.js";
+import { GAP, HERE, KEPT, NARROW_ROW, PAD, SIDE, cellSide, cellsOf } from "./cells.js";
 import { ink, square } from "./grid.js";
 import { isWork } from "./layout.js";
 import { workingCount } from "./pieces.js";
 import { seen, sent } from "./seen.js";
 import { here, hereName, light, machines, readTests } from "./tests.js";
+import { WifiReads, speedText, whyFailed, wifiText } from "./wifi-reads.js";
 
 const READ_MS = 2000;
 const WIFI_MS = 5000;
-/** How long Herdr leaves a measured test, which is longer than the 90 seconds that wifi.ts gives networkQuality. */
-const TEST_MS = 100_000;
-
-/** Why a script failed, in its own words: the line of its error, or how it ended. */
-const whyFailed = (code, stderr) => stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`;
 
 /** What `herdr-app check` draws: this Mac with no reading yet, one that is calm and idle, and one that runs high while it runs tests. */
 const reading = (cpu, memory = 40, pressure = null) => ({ cpu, memory, pressure });
@@ -70,12 +67,8 @@ export class WorkSection {
   problem = null;
   busy = false;
   testsBusy = false;
-  /** This Mac's Wi-Fi as wifi.ts last said it, or `{ problem }` when that failed, or null before the first read ends. */
-  wifi = null;
-  wifiBusy = false;
-  /** What the last measured test gave, in Mbps, with when it ended, or `{ problem }` when it gave nothing, or null before the first. */
-  speed = null;
-  speedBusy = false;
+  /** This Mac's Wi-Fi and the last measured test. */
+  wifi = new WifiReads();
   height = null; // What the layout was last asked for, so that the first draw always asks.
 
   constructor(cx) {
@@ -117,43 +110,8 @@ export class WorkSection {
 
   /** This Mac's Wi-Fi, with system_profiler alone, which costs no data. */
   readWifi(cx) {
-    if (!this.reads()) {
-      this.wifi = null; // Reading, as before the first, so that no old figure passes for the one now when reads start again.
-      return;
-    }
-    if (this.wifiBusy) return;
-    this.wifiBusy = true;
-    cx.spawn(async (cx) => {
-      try {
-        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/wifi.ts`]);
-        if (code !== 0) throw new Error(whyFailed(code, stderr));
-        this.wifi = JSON.parse(stdout);
-      } catch (error) {
-        this.wifi = { problem: error.message }; // An old figure would pass for the one now.
-      }
-      this.wifiBusy = false;
-      cx.notify();
-    });
-  }
-
-  /** One measured test of download and upload, which uses data, so only a click asks for it. */
-  test(cx) {
-    if (this.speedBusy || checking()) return; // A second click while one runs starts no second.
-    this.speedBusy = true;
-    cx.notify();
-    cx.spawn(async (cx) => {
-      try {
-        // Herdr's own limit would end it at 30 seconds: wifi.ts gives the test 90, and says why when it takes longer.
-        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/wifi.ts`, "--test"], { timeout: TEST_MS });
-        if (code !== 0) throw new Error(whyFailed(code, stderr));
-        const said = JSON.parse(stdout);
-        this.speed = "problem" in said ? said : { ...said, at: Date.now() };
-      } catch (error) {
-        this.speed = { problem: error.message }; // The earlier figures aren't what it gives now.
-      }
-      this.speedBusy = false;
-      cx.notify();
-    });
+    if (this.reads()) this.wifi.read(cx);
+    else this.wifi.clear(); // Reading, as before the first.
   }
 
   /** What the Tests section reads in Vibe. The cell shows what it shares. */
@@ -174,8 +132,8 @@ export class WorkSection {
     const row = machines()[0] ?? (here() === null ? null : { ...here(), name });
     const cell = cellOf(row, { history: this.history, now: this.now }, agents, this.problem, name);
     this.fit(workHeight(width, narrow));
-    const speed = { line: speedText(this.speed, this.speedBusy), test: (cx) => this.test(cx) };
-    return block(t, narrow, cell, width, this.wifi, speed);
+    const speed = { line: speedText(this.wifi.speed, this.wifi.speedBusy), test: (cx) => this.wifi.test(cx) };
+    return block(t, narrow, cell, width, this.wifi.wifi, speed);
   }
 
   fit(height) {
@@ -206,22 +164,6 @@ export function samples(t) {
     ...Object.entries(WIFI_SAMPLES).map(([state, wifi]) => sample(SAMPLES[1], false, `wifi-${state}`, wifi)),
     ...Object.entries(TEST_SAMPLES).map(([state, test]) => sample(SAMPLES[1], false, `wifi-${state === "failed" ? "test-failed" : state}`, WIFI_SAMPLES.connected, test)),
   ];
-}
-
-/** The measured test's line in the Wi-Fi cell: what it gave and how long ago, or that it runs, or why it gave nothing, or that a click runs one. */
-export function speedText(speed, busy, now = Date.now()) {
-  if (busy) return { text: "Testing…", problem: false };
-  if (speed === null) return { text: "Click to test speed", problem: false };
-  if ("problem" in speed) return { text: speed.problem, problem: true };
-  const seconds = (now - speed.at) / 1000;
-  return { text: `↓${Math.round(speed.down)} ↑${Math.round(speed.up)} Mbps · ${seconds < 60 ? "just now" : `${age(speed.at, now)} ago`}`, problem: false };
-}
-
-/** What the Wi-Fi cell says: the rate and signal, each a dash when there is none now, and what stands in place of them. */
-export function wifiText(wifi) {
-  if (wifi !== null && "rate" in wifi) return { rate: `${Math.round(wifi.rate)} Mbps`, signal: `${Math.round(wifi.signal)} dBm`, note: "Link with the router", problem: false };
-  const note = wifi === null ? "Reading" : "off" in wifi ? "Wi-Fi is off" : "none" in wifi ? "No Wi-Fi interface" : wifi.problem;
-  return { rate: "–", signal: "–", note, problem: wifi !== null && "problem" in wifi };
 }
 
 /** This Mac's Wi-Fi, as high as it is wide, framed as a machine's cell is. */

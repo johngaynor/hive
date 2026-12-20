@@ -11,19 +11,31 @@
 // which shows also with none, empty.
 //
 // It is Thin, 30 pixels high with one line of text, until Regular is chosen,
-// which is 52 pixels high. The one widget is Services, from what the sidebar's
-// Services section reads, which main.js shares through seen.js. At Thin it is a
-// light and a name for the watch, the dispatcher and the notifier, green for each
-// that runs and grey else. At Regular it has two lines: the watch with when it
-// last looked, and the dispatcher and the notifier, with "· off" for one that is
-// off. Beside them is the Start or Stop button that the sidebar's Services section
-// has, which services.js's ServicesSwitch works.
-import { div } from "gpui-kit";
+// which is 52 pixels high. The widgets are Services and Wi-Fi, in that order.
+//
+// Services is from what the sidebar's Services section reads, which main.js
+// shares through seen.js. At Thin it is a light and a name for the watch, the
+// dispatcher and the notifier, green for each that runs and grey else. At Regular
+// it has two lines: the watch with when it last looked, and the dispatcher and the
+// notifier, with "· off" for one that is off. Beside them is the Start or Stop
+// button that the sidebar's Services section has, which services.js's
+// ServicesSwitch works.
+//
+// Wi-Fi is this Mac's, which wifi-reads.js reads with wifi.ts every five seconds,
+// only while the bar shows the widget and the window can be seen. A thin line
+// stands before it when a widget shows before it. At Thin it is the Wi-Fi icon
+// and the rate of the link with the router. At Regular the icon is bigger, beside
+// the rate with the signal under it, and what a click does: one measured test of
+// download and upload, which uses data, so that no timer or draw asks for one.
+// The line then says what the test measured and how long ago, or why it measured
+// nothing. With no rate, it says why in the rate's place, as Work's cell does.
+import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { run, setShared, shared } from "herdr";
+import { checking, run, setShared, shared, window } from "herdr";
 import { seen } from "./seen.js";
 import { ServicesSwitch } from "./services.js";
 import { lookedAgo } from "./watching.js";
+import { WifiReads, speedText, wifiText } from "./wifi-reads.js";
 
 const KEY = "hive-bar";
 /** The names of the widgets that are switched off. */
@@ -32,10 +44,15 @@ const OFF = "hive-bar-off";
 const SIZE = "hive-bar-size";
 /** The bar's block in the layouts. */
 const BLOCK = "hive-bar";
+/** How often the Wi-Fi is read while the widget shows, as Work's cell reads it. */
+const WIFI_MS = 5000;
+/** What the Wi-Fi widget says at Regular before any test. */
+const IDLE = "click to test";
 
 /** The widgets, in the order of the bar, by their names, with what the settings call each and say of it. */
 export const WIDGETS = {
   services: { name: "Services", says: "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button." },
+  wifi: { name: "Wi-Fi", says: "The rate of this Mac's link with its router. Regular adds the signal, and a click runs a measured test." },
 };
 
 /** The sizes of the bar, by their names, with what the settings call each and how high it is. The layout has it at Thin. */
@@ -90,21 +107,47 @@ export function applyBar() {
 
 export class BarSection {
   switch = new ServicesSwitch(); // The Services widget's button at Regular, which has its own clicks, as the sidebar's does.
+  /** This Mac's Wi-Fi and the last measured test, for the Wi-Fi widget. */
+  wifi = new WifiReads();
+
+  constructor(cx) {
+    if (checking()) return;
+    cx.timer.every(WIFI_MS, (cx) => this.readWifi(cx));
+    this.readWifi(cx);
+  }
+
+  /** Whether the Wi-Fi widget shows, and so is read: while the bar is on, the widget isn't switched off, and the window can be seen. */
+  showsWifi() {
+    return barOn() && !widgetsOff().includes("wifi") && window()?.visible !== false;
+  }
+
+  readWifi(cx) {
+    if (this.showsWifi()) this.wifi.read(cx);
+    else this.wifi.clear(); // Reading, as before the first, so that no old figure passes for the one now.
+  }
 
   draw(t) {
     const size = barSize();
-    return bar(t, seen(), widgetsOff(), size, size === "regular" ? this.switch.button() : null, Date.now());
+    const now = Date.now();
+    const wifi = { wifi: this.wifi.wifi, line: speedText(this.wifi.speed, this.wifi.speedBusy, now, IDLE), test: (cx) => this.wifi.test(cx) };
+    return bar(t, seen(), widgetsOff(), size, { button: size === "regular" ? this.switch.button() : null, wifi }, now);
   }
 }
 
-/** What each widget draws, by its name, at each size, from what seen.js has. */
-const DRAWS = { services: { thin: services, regular: servicesRegular } };
+/** What each widget draws, by its name, at each size, from what seen.js has and what `more` has: the Services widget's button and the Wi-Fi. */
+const DRAWS = { services: { thin: services, regular: servicesRegular }, wifi: { thin: wifiThin, regular: wifiRegular } };
 
-/** The bar at `size`, as the design has it, with the widgets that aren't switched off. `button` is the Services widget's at Regular, as ServicesSwitch gives it, and `now` the time that it is drawn at. */
-function bar(t, read, off, size, button, now) {
+/** The bar at `size`, as the design has it, with the widgets that aren't switched off, and a thin line before Wi-Fi when a widget shows before it. `more` has `button`, the Services widget's at Regular, as ServicesSwitch gives it, and `wifi`, with what wifi.ts last said, the measured test's line and what a click does. `now` is the time that it is drawn at. */
+function bar(t, read, off, size, more, now) {
   const box = h_flex().id("bar").size_full().overflow_hidden().px(14).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(12);
+  const shown = Object.keys(WIDGETS).filter((name) => !off.includes(name));
   return (size === "regular" ? box.py(8).gap(12) : box.py(4).gap(14))
-    .children(Object.keys(WIDGETS).filter((name) => !off.includes(name)).map((name) => DRAWS[name][size](t, read, button, now)));
+    .children(shown.flatMap((name, i) => [...(name === "wifi" && i > 0 ? [separator(t)] : []), DRAWS[name][size](t, read, more, now)]));
+}
+
+/** The thin line between widgets. */
+function separator(t) {
+  return div().id("bar-wifi-separator").flex_none().w(1).h(16).bg(t.border);
 }
 
 /** A service's light: green while it runs, and grey else. */
@@ -122,7 +165,7 @@ function services(t, { watch, dispatcher, notifier }) {
 }
 
 /** The Services widget at Regular: a line for the watch, with when it last looked, and one for the dispatcher and the notifier, each with its light, and "· off" for one that was read and doesn't run. Beside them is the button. */
-function servicesRegular(t, { watch, dispatcher, notifier }, button, now) {
+function servicesRegular(t, { watch, dispatcher, notifier }, { button }, now) {
   const off = (service) => (service && !service.problem && !service.running ? " · off" : "");
   const named = (name, service, words) => h_flex().flex_none().gap(6).items_center().child(light(t, name, service)).child(words);
   return h_flex().id("bar-services").flex_none().gap(12).items_center()
@@ -142,18 +185,59 @@ function servicesButton(t, { label, can, tip, click }) {
   return box.tooltip(tip).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_event, cx) => click(cx));
 }
 
-/** What `herdr-app check` draws: nothing read, all running, some running, and no widget, at Thin, and at Regular with a Stop and a Start that can't be pressed. */
+/** The signal as the bar writes it, with a true minus sign. */
+const signalOf = (signal) => signal.replace("-", "−");
+
+/** The Wi-Fi widget at Thin: the icon and the rate, or why there is none. */
+function wifiThin(t, _read, { wifi: { wifi } }) {
+  const { rate, note, problem } = wifiText(wifi);
+  const linked = wifi !== null && "rate" in wifi;
+  return h_flex().id("bar-wifi").flex_none().gap(6).items_center().text_color(t.muted).tooltip(note)
+    .child(svg("mods/hive/wifi.svg").flex_none().size(14))
+    .child(div().max_w(240).truncate().text_color(problem ? t.ansi1 : t.muted).child(linked ? rate : note));
+}
+
+/** The Wi-Fi widget at Regular: a bigger icon beside the rate, or why there is none, with the signal under it and the measured test's line. A click runs one test. */
+function wifiRegular(t, _read, { wifi: { wifi, line, test } }) {
+  const { rate, signal, note, problem } = wifiText(wifi);
+  const linked = wifi !== null && "rate" in wifi;
+  const testLine = div().id("bar-wifi-test").max_w(240).truncate().text_color(line.problem ? t.ansi1 : t.muted).child(line.text);
+  return h_flex().id("bar-wifi").flex_none().gap(8).items_center().cursor_pointer().tooltip(linked ? line.text : note).on_click((_event, cx) => test(cx))
+    .child(svg("mods/hive/wifi.svg").flex_none().size(20).text_color(t.muted))
+    .child(v_flex().flex_none().gap(2)
+      .child(div().max_w(240).truncate().text_color(problem ? t.ansi1 : linked ? t.foreground : t.muted).child(linked ? rate : note))
+      .child(h_flex().flex_none().gap(4).items_center().text_color(t.muted)
+        .children(linked ? [signalOf(signal), "·", testLine] : [testLine])));
+}
+
+/** What `herdr-app check` draws: nothing read, all running, some running, and Wi-Fi alone, at Thin, and at Regular with a Stop and a Start that can't be pressed. Then each state of the Wi-Fi at both sizes, and of the measured test at Regular. */
 const RUNNING = { running: { pid: 7, since: 0 } };
 const NOW = 1_000_000;
+/** Each state of the Wi-Fi as wifi.ts says it, or null while it is first read. */
+const WIFI_SAMPLES = [null, { rate: 866, signal: -52 }, { off: true }, { none: true }, { problem: "Wi-Fi is on, but joined to no network" }, { problem: "macOS didn't say the Wi-Fi signal" }];
+/** Each state of the measured test: none yet, running, ended 2 minutes before the draw, and failed. */
+const TEST_SAMPLES = [
+  { speed: null, busy: false },
+  { speed: null, busy: true },
+  { speed: { down: 212.4, up: 48.1, at: NOW - 120_000 }, busy: false },
+  { speed: { problem: "networkQuality gave no answer in 90 seconds" }, busy: false },
+];
+const STOP = { label: "Stop", can: true, tip: "Interrupt hive watch and hive dispatcher, as Ctrl-C does", click() {} };
+const START = { label: "Start", can: false, tip: "", click() {} };
 const SAMPLES = [
   [{}, [], "thin"],
   [{ watch: RUNNING, dispatcher: RUNNING, notifier: RUNNING }, [], "thin"],
   [{ watch: { running: null }, dispatcher: RUNNING, notifier: { running: null } }, [], "thin"],
   [{ watch: RUNNING, dispatcher: RUNNING, notifier: RUNNING }, ["services"], "thin"],
-  [{ watch: { ...RUNNING, looked: NOW - 20_000 }, dispatcher: RUNNING, notifier: { running: null } }, [], "regular", { label: "Stop", can: true, tip: "Interrupt hive watch and hive dispatcher, as Ctrl-C does", click() {} }],
-  [{}, [], "regular", { label: "Start", can: false, tip: "", click() {} }],
+  [{ watch: { ...RUNNING, looked: NOW - 20_000 }, dispatcher: RUNNING, notifier: { running: null } }, [], "regular", STOP],
+  [{}, [], "regular", START],
+  ...["thin", "regular"].flatMap((size) => WIFI_SAMPLES.map((wifi) => [{}, ["services"], size, START, wifi])),
+  ...TEST_SAMPLES.map((test) => [{}, ["services"], "regular", START, WIFI_SAMPLES[1], test]),
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([read, off, size, button = null], i) => div().id(`bar-sample-${i}`).h(SIZES[size].px).flex_none().child(bar(t, read, off, size, button, NOW)));
+  return SAMPLES.map(([read, off, size, button = null, wifi = WIFI_SAMPLES[1], { speed, busy } = TEST_SAMPLES[0]], i) => {
+    const more = { button, wifi: { wifi, line: speedText(speed, busy, NOW, IDLE), test() {} } };
+    return div().id(`bar-sample-${i}`).h(SIZES[size].px).flex_none().child(bar(t, read, off, size, more, NOW));
+  });
 }
