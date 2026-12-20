@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { userInfo } from "node:os";
 import path from "node:path";
 import { test as anyTest } from "node:test";
@@ -12,11 +10,10 @@ import { text } from "node:stream/consumers";
 import { END } from "../src/factory.ts";
 import { uninstallKind } from "../src/launchd.ts";
 import type { Kind } from "../src/launchd.ts";
-import { HOST, dispatcherOf } from "../src/reach.ts";
-import type { Shows } from "../src/shows.ts";
+import { dispatcherOf } from "../src/reach.ts";
 import { git, isLocked, saveRun, watchOf } from "../src/store.ts";
 import { makeWorktree } from "../src/worktree.ts";
-import { CLI, LIMIT, LOST, NAMED, WAITS, answerAt, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, portOf, rowsIn, runsOn, sandboxMark, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
+import { CLI, LIMIT, LOST, NAMED, WAITS, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, portOf, rowsIn, runsOn, sandboxMark, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
 import type { Computer } from "./dispatching.ts";
 import { TAKES_AREAS, clonedRepo, fakeGh, ghPull, newRun, setEnv, until } from "./fake-claude.ts";
 import { STOPS, workingClaude } from "./fake-cli.ts";
@@ -41,7 +38,9 @@ const BARE = "/usr/bin:/bin:/usr/sbin:/sbin";
  * returns before the agent is gone, as the real one can. What waits for that has a
  * process group of its own, or a run that hive ends as overdue in another test file
  * would take it for its own and stop it (see tests-wont-end.test.ts). bash makes
- * that group, since sh can't on every system without a terminal.
+ * that group, since sh can't on every system without a terminal. The agent left
+ * from hive web is loaded while the file `web-loaded` is there, and its bootout
+ * removes that file at once.
  */
 const launchctlOf = (kind: Kind) => `cd "$HOME/launchd" || exit
 echo "$*" >> calls
@@ -59,6 +58,8 @@ case "$1 $2" in
     bash -c 'set -m; { sleep 0.3; while [ -n "$1" ] && kill -0 "$1"; do sleep 0.05; done; rm loaded; } &' launchctl "$pid" > /dev/null 2>&1
     echo "Boot-out failed: 36: Operation now in progress" >&2
     exit 36 ;;
+  "print ${DOMAIN}/hive.web") [ -e web-loaded ] ;;
+  "bootout ${DOMAIN}/hive.web") rm web-loaded 2> /dev/null || { echo "Boot-out failed: 3: No such process" >&2; exit 3; } ;;
   *) exit 64 ;;
 esac`;
 
@@ -67,7 +68,7 @@ interface Mac extends Computer {
   kind: Kind;
   hive: (...args: string[]) => { status: number | null; stdout: string; stderr: string };
   /** Makes a file that the stand-in for launchctl goes by. */
-  note: (name: "nobody" | "broken" | "stuck" | "loaded", text?: string) => void;
+  note: (name: "nobody" | "broken" | "stuck" | "loaded" | "web-loaded", text?: string) => void;
   /** What launchctl was called with so far, without the calls that only ask. */
   changes: () => string[];
   plist: string;
@@ -112,28 +113,6 @@ async function launchDispatcher(mini: Mac): Promise<Launched> {
   return launched;
 }
 
-/** A Mac for hive web, whose login shell says something and sets `port`, which is free, where this terminal has another. */
-async function webMac(t: TestContext): Promise<Mac & { port: number }> {
-  const server = createServer();
-  await once(server.listen(0, HOST), "listening");
-  const { port } = server.address() as AddressInfo;
-  await once(server.close(), "close");
-  const mini = mac(t, "web", undefined, `echo Welcome; HIVE_WEB_PORT=${port}`);
-  mini.env.HIVE_WEB_PORT = "1";
-  return { ...mini, port };
-}
-
-/** Waits until hive web answers on that port, and gives the folder of each repo that it shows, with why it can't be read, if so. */
-async function reposAt(port: number): Promise<[folder: string, problem?: string][]> {
-  await until("hive web answers", async () => (await answerAt(HOST, port, "/page.json")) === 200, 30);
-  const { sections } = (await (await fetch(`http://${HOST}:${port}/page.json`)).json()) as Shows;
-  return sections.flatMap(({ folder, rows }) => {
-    if (folder === undefined) return [];
-    const [, problem] = /^Can't be read: (.+)$/.exec(rows[0]!.lines[0]![0].text) ?? [];
-    return [problem === undefined ? [folder] : [folder, problem]];
-  });
-}
-
 /** Runs hive uninstall. It isn't mini.hive, which holds up this process. What launchd started is this one's child here, and would count as running until it is asked how that ended. */
 async function remove({ home, env, kind }: Mac): Promise<{ status: number | null; stdout: string; stderr: string }> {
   const removing = spawn(process.execPath, [CLI, "uninstall", kind], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -141,7 +120,7 @@ async function remove({ home, env, kind }: Mac): Promise<{ status: number | null
   return { status: status as number | null, stdout, stderr };
 }
 
-/** The whole plist of an agent called `name`, that runs `command` in `folder`. Only the dispatcher's, hive web's and the notifier's are told by a variable that launchd started it. */
+/** The whole plist of an agent called `name`, that runs `command` in `folder`. Only the dispatcher's and the notifier's are told by a variable that launchd started it. */
 const agentOf = ({ home, login }: Mac, name: string, command: string, folder: string, keepAlive: string) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -157,7 +136,7 @@ const agentOf = ({ home, login }: Mac, name: string, command: string, folder: st
 <key>EnvironmentVariables</key>
 <dict>
 <key>SHELL</key>
-<string>${login}</string>${name === "dispatcher" || name === "web" || name === "notifier" ?"\n<key>HIVE_FROM_LAUNCHD</key>\n<string>1</string>" : ""}
+<string>${login}</string>${name === "dispatcher" || name === "notifier" ?"\n<key>HIVE_FROM_LAUNCHD</key>\n<string>1</string>" : ""}
 </dict>
 <key>WorkingDirectory</key>
 <string>${folder}</string>
@@ -177,7 +156,6 @@ ${keepAlive}<key>ProcessType</key>
 const plistOf = (mini: Mac, command: string) => agentOf(mini, "worker", `worker ${command}`, mini.home, "<key>KeepAlive</key>\n<true/>\n");
 const AFTER_ERROR = "<key>KeepAlive</key>\n<dict>\n<key>SuccessfulExit</key>\n<false/>\n</dict>\n";
 const dispatcherPlistOf = (mini: Mac) => agentOf(mini, "dispatcher", "dispatcher", mini.home, AFTER_ERROR);
-const webPlistOf = (mini: Mac, repos: string[]) => agentOf(mini, "web", `web ${repos.map((repo) => `'${repo}'`).join(" ")}`, mini.home, AFTER_ERROR);
 const watchPlistOf = (mini: Mac, name: string, repo: string) => agentOf(mini, name, "watch", repo, "");
 
 /** The files in the folder that launchd reads at login. */
@@ -251,7 +229,7 @@ function noLaunchctl({ home, env, put }: Mac): void {
 }
 
 /** Each row is what hive doesn't install, why, what makes it so, what it is given, what it says, and the calls that change something. */
-const REFUSED: [kind: "worker" | "watch" | "web",why: string, set: (mini: Mac, t: TestContext) => void, args: string[], says: string, changes: (mini: Mac) => string[]][] = [
+const REFUSED: [kind: "worker" | "watch", why: string, set: (mini: Mac, t: TestContext) => void, args: string[], says: string, changes: (mini: Mac) => string[]][] = [
   ["worker", "the address is none", () => {}, ["http://mac.local", "mini"], "http://mac.local is no address of a dispatcher.", () => []],
   ["worker", "no worker can have the name", () => {}, ["mac.local", "my mini"], "A worker can't be called my mini.", () => []],
   ["worker", "a login shell finds no node, though this terminal does", noNode, ["mac.local", "mini"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
@@ -262,10 +240,6 @@ const REFUSED: [kind: "worker" | "watch" | "web",why: string, set: (mini: Mac, t
   ["watch", "a repo's main folder is bare", ({ home }, t) => void git(clonedRepo(t).origin, "worktree", "add", "--quiet", "--detach", path.join(home, "tree")), ["tree"], "origin.git, is no checkout", () => []],
   ["watch", "a login shell finds no node, though this terminal does", (mini) => (withRepo(mini), noNode(mini)), ["repo"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
   ["watch", "there is no launchctl", (mini) => (withRepo(mini), noLaunchctl(mini)), ["repo"], "there is no launchctl here", () => []],
-  ["web", "a folder after a good one is in no checkout", withRepo, ["repo", "launchd"], "launchd is in no git checkout", () => []],
-  ["web", "it is given no folder and run in no checkout", () => {}, [], "is in no git checkout", () => []],
-  ["web", "a login shell sets a port that is none", (mini) => (withRepo(mini), mini.put("login", `HIVE_WEB_PORT=70000 PATH='${mini.env.PATH}' exec sh -c "$2"`)), ["repo"], "HIVE_WEB_PORT is to be a port, from 0 to 65535, and not 70000.", () => []],
-  ["web", "a login shell finds no node, though this terminal does", (mini) => (withRepo(mini), noNode(mini)), ["repo"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
 ];
 
 for (const [kind, why, set, args, says, changes] of REFUSED) {
@@ -503,93 +477,59 @@ test("hive uninstall dispatcher stops the dispatcher that launchd started, whose
   assert.deepEqual([again.status, again.stdout, again.stderr], [1, "", "No dispatcher is installed on this computer, so there is none to remove.\n"]);
 });
 
-/** Each row is what hive install web is given, where it runs, and the repos that it is for, where `card` is a worktree of `a`. */
-const WEB_FOLDERS: [what: string, given: (card: string, b: string) => string[], cwd: (mini: Mac, card: string) => string, repos: (a: string, b: string) => string[]][] = [
-  ["no folder, for the repo it is run in", () => [], (_, card) => card, (a) => [a]],
-  ["folders of two repos", (card, b) => [path.join(b, "docs"), card], ({ home }) => home, (a, b) => [b, a]],
-];
-for (const [what, given, cwd, repos] of WEB_FOLDERS) {
-  test(`hive install web, given ${what}, has launchd start it now, at login and when it ends with an error, and one with other repos takes its place`, async (t) => {
-    const [a, b, c] = [clonedRepo(t).checkout, clonedRepo(t).checkout, clonedRepo(t).checkout];
-    mkdirSync(path.join(b, "docs"));
-    const { folder: card } = makeWorktree(a, "A card");
-    const mini = await webMac(t);
-    const first = spawnSync(process.execPath, [CLI, "install", "web", ...given(card, b)], { cwd: cwd(mini, card), env: mini.env, encoding: "utf8", timeout: LIMIT });
-    assert.deepEqual([first.status, first.stderr], [0, ""]);
-    assert.match(first.stdout, /^hive web has started, /);
-    for (const words of [`http://127.0.0.1:${mini.port} `, path.join(mini.home, ".hive/web.log"), " uninstall web\n", ...repos(a, b).map((repo) => `\n  ${repo}\n`)]) assert.ok(first.stdout.includes(words), `${words} in ${first.stdout}`);
-    assert.equal(readFileSync(mini.plist, "utf8"), webPlistOf(mini, repos(a, b)));
-    const load = `bootstrap ${DOMAIN} ${mini.plist}`;
-    assert.deepEqual(mini.changes(), [load]);
+/** The service of the agent that hive install web made, before hive web was removed. */
+const OLD_WEB = `${DOMAIN}/hive.web`;
 
-    const more = [...repos(a, b), c];
-    assert.equal(mini.hive("install", "web", ...more).status, 0);
-    const bad = mini.hive("install", "web", a, "launchd");
-    assert.deepEqual([bad.status, bad.stdout, bad.stderr], [1, "", `Nothing is installed, since ${mini.home}/launchd is in no git checkout.\n`]);
-    assert.equal(readFileSync(mini.plist, "utf8"), webPlistOf(mini, more));
-    assert.deepEqual(mini.changes(), [load, `bootout ${serviceOf("web")}`, load], "the one that can't be leaves the one before");
-    assert.deepEqual(installedOn(mini), ["hive.web.plist"]);
+/** The repo's watch in the folder that launchd reads at login. */
+const WATCH_FILE = /^hive\.watch\.repo-[0-9a-f]+\.plist$/;
+
+/**
+ * Each row is a command and what it is given, the Mac it runs on, what it needs
+ * done before the old agent is there, what then shows that it did its own work,
+ * and the calls that change something, the first of which, with nothing before it,
+ * is for the old agent.
+ */
+const OLD_WEB_GOES: [command: string, kind: Kind, before: (mini: Mac, repo: string) => void, args: (repo: string) => string[], own: (mini: Mac, stdout: string, repo: string) => void, changes: (mini: Mac) => string[]][] = [
+  ["install worker", "worker", () => {}, () => ["100.64.0.1", "mini"], (mini, stdout) => {
+    assert.match(stdout, /^The worker mini has started, /);
+    assert.deepEqual([installedOn(mini), readFileSync(mini.plist, "utf8")], [["hive.worker.plist"], plistOf(mini, "'100.64.0.1' 'mini'")]);
+  }, ({ plist }) => [`bootout ${OLD_WEB}`, `bootstrap ${DOMAIN} ${plist}`]],
+  ["install dispatcher", "dispatcher", () => {}, () => [], (mini, stdout) => {
+    assert.match(stdout, /^The dispatcher has started, /);
+    assert.deepEqual([installedOn(mini), readFileSync(mini.plist, "utf8")], [["hive.dispatcher.plist"], dispatcherPlistOf(mini)]);
+  }, ({ plist }) => [`bootout ${OLD_WEB}`, `bootstrap ${DOMAIN} ${plist}`]],
+  ["install watch", "worker", () => {}, (repo) => [repo], (mini, stdout, repo) => {
+    assert.ok(stdout.includes(`${repo}: `), stdout);
+    const files = installedOn(mini);
+    assert.ok(files.length === 1 && WATCH_FILE.test(files[0]!), files.join(", "));
+  }, () => [`bootout ${OLD_WEB}`]],
+  ["uninstall worker", "worker", (mini) => assert.equal(mini.hive("install", "worker", "100.64.0.1", "mini").status, 0), () => [], (mini, stdout) => {
+    assert.equal(stdout, "The worker has stopped, and doesn't start by itself any more.\n");
+    assert.deepEqual(installedOn(mini), []);
+  }, ({ plist }) => [`bootstrap ${DOMAIN} ${plist}`, `bootout ${OLD_WEB}`, `bootout ${serviceOf("worker")}`]],
+  ["uninstall watch", "worker", (mini, repo) => assert.equal(mini.hive("install", "watch", repo).status, 0), () => [], (mini, stdout) => {
+    assert.match(stdout, /^No watch starts at login any more\.\n/);
+    assert.deepEqual(installedOn(mini), []);
+  }, () => [`bootout ${OLD_WEB}`]],
+];
+
+for (const [command, kind, before, args, own, changes] of OLD_WEB_GOES) {
+  test(`hive ${command} removes the agent left from hive web, which launchd had loaded, and does its own work as before`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const mini = mac(t, kind);
+    before(mini, checkout);
+    const old = path.join(path.dirname(mini.plist), "hive.web.plist");
+    mkdirSync(path.dirname(old), { recursive: true });
+    writeFileSync(old, "hive web\n");
+    mini.note("web-loaded");
+
+    const { status, stdout, stderr } = mini.hive(...command.split(" "), ...args(checkout));
+    assert.deepEqual([status, stderr], [0, ""]);
+    assert.deepEqual([existsSync(old), existsSync(path.join(mini.home, "launchd/web-loaded"))], [false, false]);
+    own(mini, stdout, checkout);
+    assert.deepEqual(mini.changes(), changes(mini));
   });
 }
-
-test("when launchd starts hive web after a repo's folder has gone, the page says so in its place and shows the others", async (t) => {
-  const [gone, good] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
-  const mini = await webMac(t);
-  assert.equal(mini.hive("install", "web", gone, good).status, 0);
-  rmSync(gone, { recursive: true });
-  launch(mini);
-  assert.deepEqual(await reposAt(mini.port), [[gone, "it is no git checkout any more"], [good]]);
-});
-
-test("a hive web that runs already goes on after hive install web and hive uninstall web, which say so, and the one that launchd starts ends well", async (t) => {
-  const [own, other] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
-  const mini = await webMac(t);
-  const env = { ...mini.env, HIVE_WEB_PORT: String(mini.port) };
-  spawn(process.execPath, [CLI, "web", own], { cwd: mini.home, env, stdio: "ignore" });
-  assert.deepEqual(await reposAt(mini.port), [[own]]);
-  const installed = mini.hive("install", "web", other);
-  assert.deepEqual([installed.status, installed.stderr], [0, ""]);
-  assert.match(installed.stdout, /^A hive web runs already on this port, so that one goes on, with the repos that it has\. /);
-  assert.deepEqual(await launch(mini).ended, [0, null]);
-
-  const second = spawnSync(process.execPath, [CLI, "web", other], { cwd: mini.home, env, encoding: "utf8", timeout: LIMIT });
-  assert.deepEqual([second.status, second.stderr], [1, `A hive web is running already on port ${mini.port} of this computer. To run it here instead, stop that one first, or set HIVE_WEB_PORT to another port.\n`], "in a terminal that is an error");
-  assert.match((await remove(mini)).stdout, /One that you started yourself goes on\.\n$/);
-  assert.deepEqual(await reposAt(mini.port), [[own]]);
-});
-
-test("a hive web that launchd started ends with 1 while something else has its port, so that launchd tries again", async (t) => {
-  const mini = await webMac(t);
-  assert.equal(mini.hive("install", "web", clonedRepo(t).checkout).status, 0);
-  const other = createServer();
-  t.after(() => void other.close());
-  await once(other.listen(mini.port, HOST), "listening");
-  assert.deepEqual(await launch(mini).ended, [1, null]);
-});
-
-test("hive uninstall web stops the one that launchd started, which ends with 0, leaves the worker, the dispatcher and the watches alone, and then there is none to remove", async (t) => {
-  const { checkout } = clonedRepo(t);
-  const mini = await webMac(t);
-  assert.equal(mini.hive("install", "watch", checkout).status, 0);
-  for (const kind of ["worker", "dispatcher"]) writeFileSync(path.join(path.dirname(mini.plist), `hive.${kind}.plist`), kind);
-  const all = () => installedOn(mini).map((file) => [file, readFileSync(path.join(path.dirname(mini.plist), file), "utf8")]);
-  const others = all();
-  assert.equal(others.length, 3);
-  assert.equal(mini.hive("install", "web", checkout).status, 0);
-  const { pid, ended } = launch(mini);
-  mini.note("loaded", String(pid));
-  assert.deepEqual(await reposAt(mini.port), [[checkout]]);
-
-  remember();
-  assert.deepEqual(await remove(mini), { status: 0, stdout: "The hive web that launchd started has stopped, and doesn't start by itself any more. One that you started yourself goes on.\n", stderr: "" });
-  assert.deepEqual(await ended, [0, null]);
-  assert.equal(await answerAt(HOST, mini.port), "ECONNREFUSED");
-  assert.deepEqual(all(), others);
-  assert.deepEqual(mini.changes(), [`bootstrap ${DOMAIN} ${mini.plist}`, `bootout ${serviceOf("web")}`]);
-
-  const again = mini.hive("uninstall", "web");
-  assert.deepEqual([again.status, again.stdout, again.stderr], [1, "", "No hive web is installed on this computer, so there is none to remove.\n"]);
-});
 
 test("what the stand-in for launchctl leaves waiting for an agent isn't stopped with the process group that called it, also where sh makes no group without a terminal", async (t) => {
   const { home, env, note } = mac(t, "worker");

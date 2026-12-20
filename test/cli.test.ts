@@ -225,6 +225,15 @@ test("hive with no command lists hive stop, hive run with and without a factory,
   for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive services +\S/]) assert.match(stderr, form);
 });
 
+for (const command of [["web"], ["install", "web"], ["uninstall", "web"]]) {
+  test(`hive ${command.join(" ")} is no command, so it prints the usage, which has no hive web`, () => {
+    const { status, stdout, stderr } = hive(import.meta.dirname, ...command);
+    assert.deepEqual([status, stdout], [2, ""]);
+    assert.match(stderr, /^Usage:\n/);
+    assert.doesNotMatch(stderr, /hive (install |uninstall )?web/);
+  });
+}
+
 /** Each row is the hive.yaml on origin's default branch, and the lines that hive services lists, with the ports in its Compose file by service, or null where it names no service. */
 const SERVICES: [what: string, yaml: string, listed: string[], ports: Record<string, string[]> | null][] = [
   ["no services", "commands: []", [], null],
