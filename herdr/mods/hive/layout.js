@@ -4,16 +4,17 @@
 // whatever space you are in, and Herdr keeps it when it restarts. The settings
 // set it, and the word's view applies it once as Herdr starts.
 //
-// Both are the same layout file, with the blocks of the other hidden, so that
-// the middle and the right are the same in each. The sections that Work hides
-// read nothing while it is on.
+// Both are the same layout file, with the blocks of the other hidden. Work also
+// hides the middle, with Agents and the chat, so that the right side fills the
+// body, and shows the terminals under it, which views.js keeps showing while
+// Work is on. The sections that Work hides read nothing while it is on.
 import { run, setShared, shared } from "herdr";
 import { openTerminals } from "./terminals.js";
 
 const KEY = "hive-layout";
-/** The blocks of the sidebar that each choice shows. Those of the other are hidden. */
+/** The blocks that each choice shows. Those of the other are hidden. */
 const BLOCKS = {
-  vibe: ["hive-tests", "hive-services", "hive-limits", "hive-load"],
+  vibe: ["hive-tests", "hive-services", "hive-limits", "hive-load", "middle"],
   work: ["hive-work"],
 };
 /** The choices, and what the settings call each. */
@@ -36,10 +37,11 @@ export function setLayout(choice) {
   openTerminals(); // Only in Work, and at once rather than at the next look.
 }
 
-/** Has Herdr hide the blocks of the other choice and show those of this one. */
+/** Has Herdr hide the blocks of the other choice and show those of this one. Work then shows the terminals. Vibe leaves the view that shows as it is. */
 export function applyLayout() {
   const on = layoutChoice();
   for (const [choice, ids] of Object.entries(BLOCKS)) {
     for (const id of ids) run(choice === on ? "layout.show" : "layout.hide", { id });
   }
+  if (on === "work") run("layout.select", { stack: "right-body", child: "work" });
 }
