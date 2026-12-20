@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { utimesSync } from "node:fs";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import type { CaseCard } from "../../src/step.ts";
+import type { CaseCard } from "../../src/card/step.ts";
 import { readRun, saveRun } from "../../src/store.ts";
 import type { Run } from "../../src/store.ts";
 import { pass } from "../../src/watch/watch.ts";

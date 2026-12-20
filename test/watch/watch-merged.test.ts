@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import type { Closing } from "../../src/card.ts";
+import type { Closing } from "../../src/card/card.ts";
 import { readDid } from "../../src/log.ts";
 import { fileOf, git, holdOf, lockRun, readRun, saveRun } from "../../src/store.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";

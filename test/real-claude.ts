@@ -16,8 +16,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { END } from "../src/factory.ts";
 import type { Factory, Step } from "../src/factory.ts";
-import { runSession } from "../src/claude.ts";
-import { runStep } from "../src/step.ts";
+import { runSession } from "../src/agent/claude.ts";
+import { runStep } from "../src/card/step.ts";
 import { git, works } from "../src/store.ts";
 
 const WORD = "MARMALADE";

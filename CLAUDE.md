@@ -4,9 +4,9 @@
 
 ## Which test areas a change needs
 
-`hive test tests step` runs only those two areas, and `hive test` runs them all. An area is a path under `test/`, either a folder or a file without `.test.ts`. So `watch` is every test file under `test/watch/`, `watch/watch-main` is `test/watch/watch-main.test.ts`, `tests` is every test file under `test/tests/`, and `tests/tests` is `test/tests/tests.test.ts`. Give each name in full, since hive refuses a `*`.
+`hive test tests card/step` runs only those two areas, and `hive test` runs them all. An area is a path under `test/`, either a folder or a file without `.test.ts`. So `watch` is every test file under `test/watch/`, `watch/watch-main` is `test/watch/watch-main.test.ts`, `tests` is every test file under `test/tests/`, and `tests/tests` is `test/tests/tests.test.ts`. Give each name in full, since hive refuses a `*`.
 
-A change in `src/<folder>` runs `test/<folder>`, as `src/watch/` runs `watch`. The table says which other areas such a change needs too, and the areas of each file that isn't in such a folder yet.
+A change in `src/<folder>` runs `test/<folder>`, as `src/watch/` runs `watch` and `src/card/` runs `card`. The table says which other areas such a change needs too, and the areas of each file that isn't in such a folder yet.
 
 Run the areas of what you changed while you work, and all the tests as your last run before a commit, whatever you changed.
 
@@ -14,31 +14,29 @@ A test file that you add or change is an area of its own. For any other file, fi
 
 | What changed | Its areas |
 |---|---|
-| All in `src/tests/` | `tests` `routine` `install`, for `stands.ts` and `runs.ts` also `herdr`, and for `tests-report.ts` also `store` `herdr` `log`, and the areas of `routine.ts` and `src/watch/`, and of `cards.ts` in `herdr/mods/hive/`, which use it |
-| `src/no-limit.ts` | `tests/tests` `tests/tests-count` `tests/tests-count-dispatcher` `tests/tests-goes-on` `tests/tests-panel` `tests/tests-part` `tests/tests-part-dispatcher` `tests/tests-saved` `tests/tests-wont-end` `tests/tests-wont-end-dispatcher` `tests/in-use` `routine` |
-| `src/run-file.ts` | `store` `events` `herdr` `tests/in-use` `log` `worktree` `watch/watch-waits`, and the areas of `claude.ts`, `src/tests/`, `cli.ts`, `run.ts`, `start.ts`, `stop.ts`, `detach.ts`, `hold.ts`, `src/watch/` and `breakdown.ts`, of `src/notify/cards.ts`, and of `cards.ts` and `tests.ts` in `herdr/mods/hive/`, which use it |
-| `src/routine-note.ts` | `herdr`, and the areas of `src/tests/` and `routine.ts`, and of `cards.ts` and `tests.ts` in `herdr/mods/hive/`, which use it |
-| `src/run-types.ts` | None, since it holds only types, and every run of `hive test` checks the types first |
+| All in `src/tests/` | `tests` `routine` `install`, for `stands.ts` and `runs.ts` also `herdr`, and for `tests-report.ts` also `store` `herdr` `log`, and the areas of `src/routine/` and `src/watch/`, and of `cards.ts` in `herdr/mods/hive/`, which use it |
+| All in `src/card/` | `card` `routine` `cli` `log` `tests/tests` `services-cap` `space` `herdr` `settings` `github` `tests/stands` `tests/tests-panel` `watch`, and for `run-file.ts`, `run-types.ts` and `events.ts` the lines below |
+| `src/card/run-file.ts` | `store` `card/events` `herdr` `tests/in-use` `log` `worktree` `watch/watch-waits`, and the areas of `src/agent/`, `src/tests/`, `cli.ts`, `src/card/` and `src/watch/`, of `src/notify/cards.ts`, and of `cards.ts` and `tests.ts` in `herdr/mods/hive/`, which use it |
+| `src/card/run-types.ts` | None, since it holds only types, and every run of `hive test` checks the types first |
+| `src/card/events.ts` | `card/events`, and the areas of `src/card/`, `src/routine/` and `src/watch/`, which write the events |
+| All in `src/agent/`, which has no test folder of its own | `card/step` `card/run` `card/cli-picks-up` `log` `routine` `tests/tests` `tests/tests-count` `tests/tests-count-dispatcher` `tests/tests-goes-on` `tests/tests-panel` `tests/tests-part` `tests/tests-part-dispatcher` `tests/tests-saved` `tests/tests-wont-end` `tests/tests-wont-end-dispatcher` `tests/in-use` `tests/dispatcher` `tests/worker-updates` `tests/worker` `settings` `limits` |
+| All in `src/routine/` | `routine` `card/step` `card/run` `log` `ended` `herdr`, and the areas of `src/tests/`, and of `cards.ts` and `tests.ts` in `herdr/mods/hive/`, which use `routine-note.ts` |
 | `src/launchd.ts` | `install` |
-| `src/events.ts` | `events`, and the areas of `start.ts`, `run.ts`, `routine.ts` and `src/watch/`, which write the events |
-| In `src/`: `claude.ts`, `step.ts`, `design.ts`, `routine.ts` | `step` `run` `log` `routine` `tests/tests`, and for `step.ts` also `services-cap` |
-| `src/keys.ts` | `step` `routine` `tests/tests` `tests/dispatcher` `tests/worker-updates` `tests/worker` |
-| `src/billing.ts` | `step` `routine` `cli-picks-up` `settings` `limits` |
-| In `src/`: `commands.ts`, `origin.ts` | `commands` `step` `routine` `worktree` `watch/watch-main` `watch/watch-automerge` `watch/watch-automerge-off` `watch/watch-protected` `tests/worker-updates` |
+| `src/design.ts` | `card/step` `card/run` `log` `routine` `tests/tests` |
+| In `src/`: `commands.ts`, `origin.ts` | `commands` `card/step` `routine` `worktree` `watch/watch-main` `watch/watch-automerge` `watch/watch-automerge-off` `watch/watch-protected` `tests/worker-updates` |
 | `src/services.ts` | `services` `services-cap` `commands` `cli`, and the areas of `commands.ts` |
 | `src/services-wait.ts` | `services-cap` `herdr`, and the areas of `src/watch/`, which use it |
-| `src/factory.ts`, and all in `factories/`, `routines/` and `schemas/` | `factory` `step` `run` `routine` `cli` |
-| In `src/`: `cli.ts`, `run.ts`, `start.ts`, `stop.ts`, `detach.ts`, `hold.ts` | `run` `cli` `cli-breakdown` `cli-chat` `cli-cut-short` `cli-goes-round` `cli-killed` `cli-locks` `cli-picks-up` `cli-restart` `cli-starts` `cli-stop` `cli-stop-holds` `cli-terminal` `cli-watch` `linear-questions`, for `cli.ts` also `install`, `tests/dispatcher-restart` and `tests/worker-updates`, for `start.ts` also `space` `watch/watch-leaves` `watch/watch-breakdown` `watch/watch-starts` `watch/watch-todo` `routine`, for `stop.ts` also `watch/watch-canceled`, and for `hold.ts` also `watch/watch-canceled` `watch/watch-automerge` `watch/watch-automerge-off` `watch/watch-protected` |
-| `src/space.ts` | `space` `cli` `cli-starts` `cli-picks-up` `cli-chat` `cli-watch` `watch/watch-leaves` `watch/watch-breakdown` `watch/watch-starts` `watch/watch-todo` `routine` |
+| `src/factory.ts`, and all in `factories/`, `routines/` and `schemas/` | `factory` `card/step` `card/run` `routine` `cli` |
+| `src/cli.ts` | `cli` `card/run` `card/cli-breakdown` `card/cli-chat` `card/cli-cut-short` `card/cli-goes-round` `card/cli-killed` `card/cli-locks` `card/cli-picks-up` `card/cli-restart` `card/cli-starts` `card/cli-stop` `card/cli-stop-holds` `card/cli-terminal` `card/cli-watch` `card/linear-questions` `install` `tests/dispatcher-restart` `tests/worker-updates` |
+| `src/space.ts` | `space` `cli` `card/cli-starts` `card/cli-picks-up` `card/cli-chat` `card/cli-watch` `watch/watch-leaves` `watch/watch-breakdown` `watch/watch-starts` `watch/watch-todo` `routine` |
 | `src/space-edit.ts` | `space-commands` `space` `cli` |
-| `src/code.ts` | `cli-restart` `tests/dispatcher-restart` `watch/watch-main` `watch/watch-restart` `tests/worker-updates` |
-| All in `src/watch/` | `watch` `cli-breakdown` `cli-killed` `cli-locks` `cli-stop-holds` `cli-watch` `events` `github` `tests/stands` `tests/tests-panel` `services-cap`, and for `watch-file.ts` also `store` `space` `herdr` `tests/worker`, and the areas of `cli.ts`, `stop.ts` and `events.ts`, and of `cards.ts` in `herdr/mods/hive/`, which use it |
-| In `src/`: `breakdown.ts`, `github.ts` | `watch/watch` `watch/watch-answers` `watch/watch-archives` `watch/watch-automerge` `watch/watch-automerge-off` `watch/watch-breakdown` `watch/watch-breakdown-restart` `watch/watch-canceled` `watch/watch-carries-on` `watch/watch-fixes` `watch/watch-leaves` `watch/watch-limit` `watch/watch-main` `watch/watch-merged` `watch/watch-parent-frees` `watch/watch-parents` `watch/watch-protected` `watch/watch-restart` `watch/watch-rounds` `watch/watch-starts` `watch/watch-stops` `watch/watch-todo` `watch/watch-trouble` `watch/watch-updates` `watch/watch-upwards` `cli-breakdown` `cli-watch` `github` `tests/stands` `tests/tests-panel` |
-| `src/card.ts`, and all in `src/trackers/` | `card` `cli` `cli-starts` `cli-breakdown` `linear-questions` `watch/watch-answers` `watch/watch-archives` `watch/watch-breakdown` `watch/watch-canceled` `watch/watch-leaves` `watch/watch-parents` `watch/watch-starts` `watch/watch-todo` `routine` `herdr` `settings` |
+| `src/code.ts` | `card/cli-restart` `tests/dispatcher-restart` `watch/watch-main` `watch/watch-restart` `tests/worker-updates` |
+| All in `src/watch/` | `watch` `card/cli-breakdown` `card/cli-killed` `card/cli-locks` `card/cli-stop-holds` `card/cli-watch` `card/events` `github` `tests/stands` `tests/tests-panel` `services-cap`, and for `watch-file.ts` also `store` `space` `herdr` `tests/worker`, and the areas of `cli.ts` and `src/card/`, and of `cards.ts` in `herdr/mods/hive/`, which use it |
+| `src/github.ts` | `watch/watch` `watch/watch-answers` `watch/watch-archives` `watch/watch-automerge` `watch/watch-automerge-off` `watch/watch-breakdown` `watch/watch-breakdown-restart` `watch/watch-canceled` `watch/watch-carries-on` `watch/watch-fixes` `watch/watch-leaves` `watch/watch-limit` `watch/watch-main` `watch/watch-merged` `watch/watch-parent-frees` `watch/watch-parents` `watch/watch-protected` `watch/watch-restart` `watch/watch-rounds` `watch/watch-starts` `watch/watch-stops` `watch/watch-todo` `watch/watch-trouble` `watch/watch-updates` `watch/watch-upwards` `card/cli-breakdown` `card/cli-watch` `github` `tests/stands` `tests/tests-panel` |
+| All in `src/trackers/` | `card/card` `cli` `card/cli-starts` `card/cli-breakdown` `card/linear-questions` `watch/watch-answers` `watch/watch-archives` `watch/watch-breakdown` `watch/watch-canceled` `watch/watch-leaves` `watch/watch-parents` `watch/watch-starts` `watch/watch-todo` `routine` `herdr` `settings` |
 | All in `src/notify/` | `notifier` `notifier-events` `notifier-merges` `install` `cli` `chats` |
-| `src/ended.ts` | `routine` `herdr` `ended` |
-| `src/plain.ts` | `plain` `cli-terminal` `tests/tests` `routine` |
-| In `herdr/mods/hive/`: `cards.ts` | `herdr` `routine` `tests/tests-panel` `cli-chat` `cli-killed` `cli-locks` `cli-stop` `cli-stop-holds` `watch/watch-canceled` `services-cap` `tests/dispatcher-refuses` `tests/worker` |
+| `src/plain.ts` | `plain` `card/cli-terminal` `tests/tests` `routine` |
+| In `herdr/mods/hive/`: `cards.ts` | `herdr` `routine` `tests/tests-panel` `card/cli-chat` `card/cli-killed` `card/cli-locks` `card/cli-stop` `card/cli-stop-holds` `watch/watch-canceled` `services-cap` `tests/dispatcher-refuses` `tests/worker` |
 | In `herdr/mods/hive/`: `tests.ts`, `macs.ts`, `reading.ts`, `load.ts`, `read-load.sh` | `reading` `load` `machine` `tests/in-use` `tests/stands` `tests/tests-panel` `tests/dispatcher-refuses` `tests/worker` |
 | In `herdr/mods/hive/`: `machine.ts`, `read-machine.sh` | `machine` |
 | In `herdr/mods/hive/`: `wifi.ts` | `wifi` `work` |
@@ -46,10 +44,10 @@ A test file that you add or change is an area of its own. For any other file, fi
 | In `herdr/mods/hive/`: `limits.ts` | `limits` |
 | In `herdr/mods/hive/`: `idle.ts` | `closing` |
 | In `herdr/mods/hive/`: `layout.js`, `work.js` | `work` `settings` `cells` `limits` `switches` `herdr` `tests-section` |
-| In `herdr/mods/hive/`: `stop.ts` | `cli-stop` `cli-stop-holds` `routine` |
+| In `herdr/mods/hive/`: `stop.ts` | `card/cli-stop` `card/cli-stop-holds` `routine` |
 | In `herdr/mods/hive/`: `runs.ts` | `tests/compute` |
 | In `herdr/mods/hive/`: `account.ts`, `billing.ts`, `keys.ts`, `notify.ts` | `settings` |
-| In `herdr/mods/hive/`: `starting.js` | `starting` `issues` `agents` `cli-chat` |
+| In `herdr/mods/hive/`: `starting.js` | `starting` `issues` `agents` `card/cli-chat` |
 | In `herdr/mods/hive/`: `graph.js` | `graph` `issues` `agents` |
 | All else in `herdr/`, such as the `.js` files, `chat.md` and the layout | `agents` `answers` `cells` `chart` `chats` `closing` `ended` `find` `graph` `groups` `herdr` `issues` `limits` `pieces` `readings` `routines` `settings` `switches` `teams` `tests-section` `used` `watching` `wordmark` |
 | `hive.yaml` | `commands` |

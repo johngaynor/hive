@@ -32,14 +32,14 @@
 
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
-import type { Closing } from "../card.ts";
+import type { Closing } from "../card/card.ts";
 import { HIVE, codeIn, hasChanged } from "../code.ts";
 import type { Code } from "../code.ts";
 import { checkoutOf } from "../git.ts";
 import type { Pull } from "../github.ts";
 import { noteDid } from "../log.ts";
-import type { Run } from "../run-types.ts";
-import type { Handoff } from "../step.ts";
+import type { Run } from "../card/run-types.ts";
+import type { Handoff } from "../card/step.ts";
 import { readRequired } from "./watch-automerge.ts";
 import type { CheckRule } from "./watch-automerge.ts";
 import { pickUp } from "./watch-carry.ts";

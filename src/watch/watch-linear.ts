@@ -4,13 +4,13 @@
 // goes on with such a card once that owner has moved the issue to Todo.
 
 import path from "node:path";
-import { beginAgain, replyToQuestion, settleQuestion, sourceOf, statusTypesOf, whoMovedToTodo } from "../card.ts";
+import { beginAgain, replyToQuestion, settleQuestion, sourceOf, statusTypesOf, whoMovedToTodo } from "../card/card.ts";
 import { END, readFactory } from "../factory.ts";
-import { stopFromLinear } from "../hold.ts";
+import { stopFromLinear } from "../card/hold.ts";
 import { noteDid } from "../log.ts";
-import { answerGate, position, resumeRun } from "../run.ts";
-import { cancellationOf, holdOf, readRun, saveRun } from "../run-file.ts";
-import type { Run } from "../run-types.ts";
+import { answerGate, position, resumeRun } from "../card/run.ts";
+import { cancellationOf, holdOf, readRun, saveRun } from "../card/run-file.ts";
+import type { Run } from "../card/run-types.ts";
 import type { Watch } from "./watch.ts";
 import { carryOn } from "./watch-carry.ts";
 import { firstLine, isStopped, issueOf, running, takeRun } from "./watch-common.ts";

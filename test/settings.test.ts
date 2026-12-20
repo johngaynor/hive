@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { whoPays } from "../src/billing.ts";
+import { whoPays } from "../src/agent/billing.ts";
 import { API_KEY, KEY, fakeKeychain, setAccount, setApiKey, setBilling, setEnv } from "./fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "./fake-herdr.ts";
 import { TOKEN } from "./fake-telegram.ts";

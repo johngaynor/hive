@@ -2,7 +2,7 @@
 // Given one of the two, it sets that first. The settings dialog runs this, so
 // that hive's own code reads and writes the file.
 
-import { isBilling, readBilling, saveBilling } from "../../../src/billing.ts";
+import { isBilling, readBilling, saveBilling } from "../../../src/agent/billing.ts";
 
 const mode = process.argv[2];
 try {

@@ -15,8 +15,8 @@ import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { apiKeyMissing, readAccount, readApiKey, readBilling } from "../../../src/billing.ts";
-import type { AgentsAccount, ApiKeyPick, Billing } from "../../../src/billing.ts";
+import { apiKeyMissing, readAccount, readApiKey, readBilling } from "../../../src/agent/billing.ts";
+import type { AgentsAccount, ApiKeyPick, Billing } from "../../../src/agent/billing.ts";
 
 /** All that this prints. */
 export interface Reading {

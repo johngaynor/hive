@@ -915,10 +915,10 @@ It also works from a git hook or `git rebase --exec`: the tests run on the check
 To run only some of the tests, name their areas, as a card's agent does. With none, they all run:
 
 ```sh
-hive test tests step
+hive test tests card/step
 ```
 
-hive hands the names to `just test`, each once, and the repo says what an area is. In hive's own repo it is a path under `test/`, either a folder or a file without `.test.ts`. So this runs every test file under `test/tests/` and `test/step.test.ts`, `hive test watch` runs every test file under `test/watch/`, and `hive test watch/watch-main` runs only `test/watch/watch-main.test.ts`. An area with no such folder and no such file fails the run there, with a line that names both, before any test runs.
+hive hands the names to `just test`, each once, and the repo says what an area is. In hive's own repo it is a path under `test/`, either a folder or a file without `.test.ts`. So this runs every test file under `test/tests/` and `test/card/step.test.ts`, `hive test watch` runs every test file under `test/watch/`, and `hive test watch/watch-main` runs only `test/watch/watch-main.test.ts`. An area with no such folder and no such file fails the run there, with a line that names both, before any test runs.
 
 That is so wherever hive runs the tests: in the checkout, through [the dispatcher](#taking-turns-with-the-tests), and on [other machines](#running-the-tests-on-other-machines).
 
@@ -1559,7 +1559,7 @@ Only the commands that need your sign-in run outside the sandbox, and only in th
 - **`git push origin <the card's branch>`**, also with `-u` or `--set-upstream`. It is never forced and goes to no other branch, and it isn't allowed at all when the worktree is on the default branch.
 - **`gh`** with one of the commands above, and only the flags that name no file, open no editor or browser, and pick no other repo. A body is given as text with `--body`, or on stdin, as in `gh pr create --body-file - <<'EOF'`. hive gives a body on stdin, or one of many lines, to gh in a file of its own in `~/.hive/bodies`, with `--body-file <that file>`, so that the command is one line. Claude Code keeps a command of many lines in the sandbox, where gh can't sign in, and asks before it runs one with a line that starts with `#` inside quotes, which nobody can answer in a run. Nothing in the sandbox can read or write `~/.hive`, and hive deletes the files after a day.
 
-A hook of hive's, `src/guard.ts`, runs before each command and refuses any other spelling of these: such as `--upload-pack`, `--receive-pack`, a push to another branch, a forced push, `--body-file <path>`, `-F<path>`, `git -C`, a variable set before the command, or one of them inside `sh -c`, a substitution or a pipe. It also refuses these commands once the worktree's `.git` points at another git folder, or its git folder at another shared one, and refuses `security`, which reaches the keychain.
+A hook of hive's, `src/agent/guard.ts`, runs before each command and refuses any other spelling of these: such as `--upload-pack`, `--receive-pack`, a push to another branch, a forced push, `--body-file <path>`, `-F<path>`, `git -C`, a variable set before the command, or one of them inside `sh -c`, a substitution or a pipe. It also refuses these commands once the worktree's `.git` points at another git folder, or its git folder at another shared one, and refuses `security`, which reaches the keychain.
 
 **This doesn't stop all that an agent that means harm could do.** The tests that `hive test` runs are the main agent's own. Through the dispatcher on a Mac, they run in [a sandbox of their own](#taking-turns-with-the-tests) that keeps your keys and sign-ins from them, though they can still reach the network and read your other files. With no dispatcher, or on a computer without `sandbox-exec`, they run outside any sandbox with all your rights. Claude Code's Read tool isn't in the sandbox, so an agent can still read any file that you can. Claude Code runs the hooks of the repo's settings outside the sandbox too, and a script in the card's worktree that one of them runs is one that the agent can have changed, so it runs the agent's code with all your rights. And the commands in the sandbox still see the environment that hive starts Claude Code with, with the Anthropic API key in API mode. So run hive only in repos you trust.
 

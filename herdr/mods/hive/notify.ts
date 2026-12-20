@@ -4,7 +4,7 @@
 // dialog runs this, so that hive's own code reads and writes the file.
 
 import { EVENT_NAMES, readSwitches, saveSwitches } from "../../../src/notify/switches.ts";
-import type { EventName } from "../../../src/events.ts";
+import type { EventName } from "../../../src/card/events.ts";
 
 const [how, name] = process.argv.slice(2);
 try {
