@@ -58,7 +58,7 @@ import { standsHere } from "./stands.ts";
 import { isStartedElsewhere, startCard } from "./start.ts";
 import { isSeenTo } from "./step.ts";
 import type { Handoff, Note } from "./step.ts";
-import { cancellationOf, carriedIn, checkoutOf, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, readSeen, savedAt, saveLook, saveRun, saveSeen, readTests } from "./store.ts";
+import { cancellationOf, carriedIn, checkoutOf, handRun, holdOf, isLocked, lockRun, mergedIn, readLook, readRun, readSeen, savedAt, saveLook, saveRun, saveSeen, readServicesWait, readTests } from "./store.ts";
 import type { Merged, Need, Run, Seen, StoppedBy, Updated } from "./store.ts";
 import { TRACKERS } from "./trackers/index.ts";
 import type { IssueName, PutThere, Todo, Tracker } from "./trackers/tracker.ts";
@@ -1790,7 +1790,7 @@ function running({ folder }: Worktree | OffBranch): string {
   if (slices !== undefined) return "its sub-issues are being made";
   const note = sentFor(run);
   const tests = readTests(folder);
-  const { doing, since } = tests ?? { doing: "running", since: savedAt(folder) };
+  const { doing, since } = tests ?? readServicesWait(folder) ?? { doing: "running", since: savedAt(folder) };
   const progress = tests === null ? null : progressOf(folder);
   return `${next} is ${doing}, since ${since.toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}${progress === null ? "" : `: ${progress}`}`;
 }

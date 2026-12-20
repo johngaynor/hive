@@ -319,6 +319,27 @@ export function readTests(checkout: string): { doing: string; areas: string[]; s
   return { doing, areas, since };
 }
 
+/** Notes that this process waits to bring up the services of the card in `checkout`, and where it stands, such as `waiting for services, 2nd in line`. */
+export function noteServicesWait(checkout: string, doing: string): void {
+  save(fileOf(checkout, SERVICES_WAIT), `${thisProcess()}\n${doing}`);
+}
+
+/** Takes away the note of noteServicesWait, once the card waits no more. */
+export function clearServicesWait(checkout: string): void {
+  rmSync(fileOf(checkout, SERVICES_WAIT), { force: true });
+}
+
+/** Where the card in `checkout` stands as it waits to bring up its services, and since when, or null when no hive that is still going waits for them. */
+export function readServicesWait(checkout: string): { doing: string; since: Date } | null {
+  const file = fileOf(checkout, SERVICES_WAIT);
+  const text = read(file);
+  if (text === null) return null;
+  const [by = "", doing = ""] = text.split("\n");
+  const since = statSync(file, { throwIfNoEntry: false })?.mtime;
+  if (since === undefined || doing === "" || !isGoing(by)) return null;
+  return { doing, since };
+}
+
 /** The file where the tests that run in `checkout` can add a line such as `total 185` before the first one ends, and one as each ends, which starts with `passed` or `failed`. Below `failed <name>`, lines indented by two spaces can say more of that test: its file, then its error. They can also add `started <file>` and `ended <file>` as each test file does so, which only overdue.sh reads. */
 export function testsReport(checkout: string): string {
   return fileOf(checkout, TESTS_REPORT);
@@ -564,6 +585,7 @@ const TESTS_LOCK = "hive-tests.lock";
 const KEEPING_LOCK = "hive-routine-runs.lock";
 const TESTS_NOTE = "hive-tests.txt";
 const TESTS_REPORT = "hive-tests-report.txt";
+const SERVICES_WAIT = "hive-services-wait.txt";
 const ROUTINE = "hive-routine.txt";
 const ROUTINE_LOCK = "hive-routine.lock";
 const SEEN = "hive-pull.json";

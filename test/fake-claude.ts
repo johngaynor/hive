@@ -429,15 +429,39 @@ export const SERVICES_YAML = "services:\n  db: { recipe: postgres }\n  cache: { 
  * each, and keeps the Compose file that `up` is given. It says that db is on
  * port 55001, cache on 55002 and any other on 55009. With `fails`, a call
  * whose arguments have it fails, and says so as Docker would.
+ *
+ * `docker ps` lists the worktree of each stack that is up, which are those that
+ * `stacks` sets and those that `up` brought up since, until `down` takes them
+ * down. Its calls aren't among `calls`. It also puts a sysctl first on the
+ * PATH, which says that the Mac has 16 GB and normal memory pressure, unless
+ * `memory` says otherwise, with pressure as macOS has it: 1, 2 or 4.
  */
-export function fakeDocker(t: TestContext, fails?: { when: string; says: string }): { calls: () => string[]; compose: () => string } {
+export function fakeDocker(t: TestContext, fails?: { when: string; says: string }): { calls: () => string[]; compose: () => string; stacks: (worktrees: string[]) => void; up: () => string[]; memory: (set: { size?: number; pressure?: number }) => void } {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const [log, compose] = [path.join(folder, "log"), path.join(folder, "compose.yaml")];
+  const [log, compose, stacks, size, pressure] = ["log", "compose.yaml", "stacks", "size", "pressure"].map((name) => path.join(folder, name)) as [string, string, string, string, string];
+  writeFileSync(stacks, "");
+  writeFileSync(size, String(16 * 1024 ** 3));
+  writeFileSync(pressure, "1");
   const failing = fails === undefined ? "" : `case "$*" in *"${fails.when}"*) echo "${fails.says}" >&2; exit 1 ;; esac\n`;
   const ports = `case "$*" in *" port db "*) echo 0.0.0.0:55001 ;; *" port cache "*) echo 0.0.0.0:55002 ;; *) echo 0.0.0.0:55009 ;; esac`;
-  commands(t, { docker: `echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}case "$*" in *" port "*) ${ports} ;; esac` });
-  return { calls: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []), compose: () => readFileSync(compose, "utf8") };
+  const listed = `[ "$1" != ps ] || { ${failing.replaceAll("\n", "; ")}cat "${stacks}"; exit 0; }\n`;
+  const upped = `case "$*" in *" up "*) sed -n 's/^ *hive\\.worktree: //p' "${compose}" | head -n 1 >> "${stacks}" ;; esac\n`;
+  const downed = `case "$*" in *" down "*) while read -r one; do [ "hive-$(basename "$one")" = "$3" ] || echo "$one"; done < "${stacks}" > "${stacks}.new"; mv "${stacks}.new" "${stacks}" ;; esac\n`;
+  commands(t, {
+    docker: `${listed}echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}${upped}${downed}case "$*" in *" port "*) ${ports} ;; esac`,
+    sysctl: `for name in "$@"; do case "$name" in hw.memsize) echo "hw.memsize: $(cat "${size}")" ;; kern.memorystatus_vm_pressure_level) echo "kern.memorystatus_vm_pressure_level: $(cat "${pressure}")" ;; esac; done`,
+  });
+  return {
+    calls: () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : []),
+    compose: () => readFileSync(compose, "utf8"),
+    stacks: (worktrees) => writeFileSync(stacks, worktrees.map((one) => `${one}\n`).join("")),
+    up: () => readFileSync(stacks, "utf8").split("\n").filter(Boolean),
+    memory: (set) => {
+      if (set.size !== undefined) writeFileSync(size, String(set.size));
+      if (set.pressure !== undefined) writeFileSync(pressure, String(set.pressure));
+    },
+  };
 }
 
 /** What a stand-in for just does first, for hive to see that its just test takes areas. */

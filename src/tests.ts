@@ -27,7 +27,7 @@ import { endedIn, logTests } from "./log.ts";
 import type { Tested } from "./log.ts";
 import { markReader } from "./marks.ts";
 import type { Counts, Marks } from "./marks.ts";
-import { plain } from "./plain.ts";
+import { nth, plain } from "./plain.ts";
 import { AREAS, NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "./run.ts";
@@ -624,12 +624,6 @@ function cpuIn(times: string): number | undefined {
 /** What a run does that has `ahead` others before it. */
 function inLine(ahead: number): string {
   return `waiting to run the tests, ${ahead === 0 ? "next" : nth(ahead + 1)} in line`;
-}
-
-/** Such as 2nd. */
-function nth(n: number): string {
-  const ending = { one: "st", two: "nd", few: "rd" }[new Intl.PluralRules("en", { type: "ordinal" }).select(n) as string] ?? "th";
-  return `${n}${ending}`;
 }
 
 /** Shows what tests print elsewhere, as it comes, or puts it in the file of `to`, and takes out the marks. */

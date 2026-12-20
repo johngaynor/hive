@@ -28,7 +28,7 @@ import { readRuns } from "../../../src/runs.ts";
 import { standsHere } from "../../../src/stands.ts";
 import { HiveError } from "../../../src/error.ts";
 import { repoOfSpace, spaceLabel } from "../../../src/space.ts";
-import { checkoutOf, isLocked, isTesting, readLook, readRun, readSeen, readTests, routineRunning, runnerOf, savedAt, testersIn, watchOf } from "../../../src/store.ts";
+import { checkoutOf, isLocked, isTesting, readLook, readRun, readSeen, readServicesWait, readTests, routineRunning, runnerOf, savedAt, testersIn, watchOf } from "../../../src/store.ts";
 import type { Need, Run } from "../../../src/store.ts";
 import { cutOffStart, offBranch, worktreesOf } from "../../../src/worktree.ts";
 import type { OffBranch, Worktree } from "../../../src/worktree.ts";
@@ -372,7 +372,10 @@ function doing(run: Run, step: string, slicing: boolean): string {
   const note = sentFor(run);
   const why = note === undefined ? "" : `, as its pull request ${note.problem}`;
   const tests = readTests(run.folder);
-  if (tests === null) return `${step}${why}`;
+  if (tests === null) {
+    const wait = readServicesWait(run.folder);
+    return wait === null ? `${step}${why}` : `${step}, ${wait.doing}${why}`;
+  }
   const progress = progressOf(run.folder);
   return `${step}, ${tests.doing}${why}${progress === null ? "" : `: ${progress}`}`;
 }
