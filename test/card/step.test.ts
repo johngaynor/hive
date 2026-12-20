@@ -610,6 +610,15 @@ const GUARDED: [command: string, says: string][] = [
   ["env git commit -F ../outside.txt", "refused"],
   ["echo $(git restore --pathspec-from-file=../outside.txt)", "refused"],
   ["echo ../outside.txt | xargs git restore", "refused"],
+  ["env -i git commit -F ../outside.txt", "refused"],
+  ["env -- git restore --pathspec-from-file=../outside.txt", "refused"],
+  ["timeout 10 git restore --pathspec-from-file=../outside.txt", "refused"],
+  ["nice -n 5 git commit -F ../outside.txt", "refused"],
+  ["stdbuf -oL git diff --no-index ../outside.txt /dev/null", "refused"],
+  ["timeout 10 git fetch --upload-pack=touch origin", "refused"],
+  ["cd .. && git diff outside.txt card/README.md", "refused"],
+  ["cd ..; sh -c 'git diff outside.txt card/README.md'", "refused"],
+  ["cd src && git status", "nothing"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {

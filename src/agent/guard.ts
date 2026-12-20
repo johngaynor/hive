@@ -432,10 +432,7 @@ function kindOf(words: Word[]): Kind | null {
   if (program.expands) return couldBe(program.raw, GUARDED) ? "hidden" : null;
   const name = path.basename(program.text);
   const rest = words.slice(first + 1);
-  if (RUNS_ANOTHER.has(name)) {
-    const texts = rest.map((word) => word.text);
-    return [texts.join(" "), ...texts].some(isGuarded) ? "hidden" : null;
-  }
+  if (RUNS_ANOTHER.has(name)) return runBy(rest).some(isGuarded) ? "hidden" : null;
   if (name === "security") return "security";
   if (name === "gh") return "gh";
   if (name === "hive") return rest[0]?.text === "test" ? "test" : null;
@@ -522,7 +519,7 @@ function outside(word: Word, place: Place, cwd: string): boolean {
 }
 
 /** Why a git command, in its words after `git` and its redirections, could read a file outside the card's folder, or null when it can't. */
-function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string): string | null {
+function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, moved: boolean): string | null {
   if (redirs.some((redir) => redir.text.startsWith("<") && !redir.text.startsWith("<<"))) return "git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
   let at = 0;
   while (at < rest.length && rest[at]!.text.startsWith("-")) {
@@ -569,45 +566,62 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string): s
       }
       continue;
     }
-    if (sub.text === "diff" && text !== "--" && outside(args[i]!, place, cwd)) return `${IN_WORKTREE}.`;
+    if (sub.text === "diff" && text !== "--") {
+      if (moved) return `${IN_WORKTREE}, from the card's folder, with no \`cd\` before it in the command.`;
+      if (outside(args[i]!, place, cwd)) return `${IN_WORKTREE}.`;
+    }
   }
   return null;
 }
 
-/** Why the command, or one that it runs, has git read a file outside the card's folder, or could, or null when nothing in it can. */
-function gitReads(tokens: Token[], place: Place, cwd: string): string | null {
-  for (const word of wordsOf(tokens)) {
-    for (const inner of word.inner) {
-      const why = gitReadsOf(inner, place, cwd);
-      if (why !== null) return why;
-    }
-  }
+/** The commands that a program in RUNS_ANOTHER could run, from the words after it: those that start at each of the words, so that the one after its own options and their values is among them, as in `timeout 10 git …` or `env -i git …`, and each word alone, as for `sh -c '…'`. */
+function runBy(words: Word[]): string[] {
+  const texts = words.map((word) => word.text);
+  return [...texts.map((_, at) => texts.slice(at).join(" ")), ...texts];
+}
+
+/** The programs that change the folder that the commands after them run in. */
+const MOVES = new Set(["cd", "pushd", "popd"]);
+
+/**
+ * Why the command, or one that it runs, has git read a file outside the
+ * card's folder, or could, or null when nothing in it can. `moved` is whether
+ * a command before it may have left the folder that the hook was told of, so
+ * that a path of git diff can't be judged from there.
+ */
+function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): string | null {
   for (const part of commandsIn(tokens)) {
     const words = wordsOf(part);
+    for (const word of words) {
+      for (const inner of word.inner) {
+        const why = gitReadsOf(inner, place, cwd, moved);
+        if (why !== null) return why;
+      }
+    }
     const first = words.findIndex((word) => !isAssignment(word));
     if (first < 0) continue;
     const name = path.basename(words[first]!.text);
     const rest = words.slice(first + 1);
     if (name === "git") {
       if (first > 0) return `${PLAIN_GIT}.`;
-      const why = gitReadsIn(rest, part.filter((token): token is Redir => token.kind === "redir"), place, cwd);
+      const why = gitReadsIn(rest, part.filter((token): token is Redir => token.kind === "redir"), place, cwd, moved);
       if (why !== null) return why;
     } else if (RUNS_ANOTHER.has(name)) {
       if (WORDS_FROM_ELSEWHERE.has(name) && rest.some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${name}, which gives it words that hive can't see.`;
-      const texts = rest.map((word) => word.text);
-      for (const text of [texts.join(" "), ...texts]) {
-        const why = gitReadsOf(text, place, cwd);
+      for (const text of runBy(rest)) {
+        const why = gitReadsOf(text, place, cwd, moved);
         if (why !== null) return why;
       }
     }
+    if (MOVES.has(name) || (RUNS_ANOTHER.has(name) && rest.some((word) => MOVES.has(path.basename(word.text))))) moved = true;
   }
   return null;
 }
 
 /** gitReads of a command given as text, as one that a substitution or another program runs. */
-function gitReadsOf(command: string, place: Place, cwd: string): string | null {
+function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean): string | null {
   try {
-    return gitReads(lex(command), place, cwd);
+    return gitReads(lex(command), place, cwd, moved);
   } catch {
     return /(^|[^\w.-])git([^\w.-]|$)/.test(command) ? "hive can't read this command. Write it plainly, with each quote closed." : null;
   }
