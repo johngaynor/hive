@@ -171,6 +171,7 @@ A session that stopped at a usage limit of the Claude account, or since the acco
 
 - `build stopped at the weekly limit, which resets Mon 6am`, or the 5-hour limit, when Claude Code said which limit and when it starts again. Without the time, it is `build stopped at a usage limit:` with Claude Code's own words, which tell it. `hive resume` works once the limit has started again.
 - `build stopped, since the account or API key has no credit left to pay for it:` with Claude Code's own words. `hive resume` works once there is credit again.
+
 `hive answer` is refused, with the reason, for a card that is running, has been through all its steps, or was broken down.
 
 To stop a card that is running, run this in the card's worktree, from any terminal:
