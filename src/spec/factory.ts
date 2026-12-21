@@ -95,6 +95,9 @@ export interface Next {
 
 export const END = "end";
 
+/** OFS's `workerRole` of a worker that reviews, which is how hive tells a reviewer, whatever the factory names its steps and workers. */
+export const REVIEW_ROLE = "review";
+
 /** A factory that can't be used, with everything found wrong with it. */
 export class FactoryError extends HiveError {
   readonly problems: string[];

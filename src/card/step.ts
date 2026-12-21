@@ -9,7 +9,7 @@ import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "../agent/claude.ts"
 import { COMMANDS_FILE, readRepo } from "../spec/commands.ts";
 import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, copyOwnDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, linksOfNamed, repoDesignPrompt, splitDesignLinks } from "../spec/design.ts";
 import { designsOf } from "../spec/designs-of.ts";
-import { END } from "../spec/factory.ts";
+import { END, REVIEW_ROLE } from "../spec/factory.ts";
 import type { Agent, Factory, Step } from "../spec/factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
@@ -59,7 +59,7 @@ export async function runStep(factory: Factory, step: Step, run: Run, doing?: (t
   const artboards = artboardPrompt(folder, prototypes);
   const repoDesigns = repoDesignPrompt(folder, named);
   // Only a reviewer checks the change against the designs, by its role, since a factory names its steps as it likes.
-  const designReview = agent.role === "review" ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
+  const designReview = agent.role === REVIEW_ROLE ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
   // Last before the session, since what is up stays so until the run stops or a step needs others.
   const wanted = wantedServices(services, step.services);
   // A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead. A stack kept for a pull request gives up its slot instead.
@@ -101,7 +101,7 @@ export async function runStep(factory: Factory, step: Step, run: Run, doing?: (t
   const short = asks && brief !== undefined ? briefOf(brief) : "";
   const yes = status === "needs-human" && recommends === true ? { recommends: true as const } : {};
   // A reviewer's hand-off ends with where the human can open the running app, by its role, as with the designs. It comes after the cards too.
-  const app = agent.role === "review" ? appLine(up) : "";
+  const app = agent.role === REVIEW_ROLE ? appLine(up) : "";
   const tail = app === "" ? "" : `\n\n${app}`;
   const ended: Handoff = { step: step.name, text: `${handoff.trim()}${tail}`, ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, answers: [] };
   if (status === "needs-human" && cards.length > 0) {
