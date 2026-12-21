@@ -296,9 +296,9 @@ const namesOf = (message: Asked) => rowsOf(message).map((row) => row.map(({ text
 /** Presses the button named `name` under `message`, which is the message with id `id`. */
 const tap = (telegram: FakeTelegram, id: number, message: Asked, name: string) => telegram.press(PAIRED, id, rowsOf(message).flat().find(({ text }) => text === name)!.callback_data!);
 
-/** A card that is stuck, one at a gate and one that asks a question whose step recommends something, in the brief's order, with a claude that prints `outputs`. */
+/** A card that is stuck, one at a gate and one that asks a question whose step recommends something, in the brief's order, with a claude that prints the usage of the brief's one account, and then `outputs`. */
 function threeCards(t: TestContext, outputs: string[]) {
-  const claude = fakeClaude(t, outputs); // First, so that the hives that the notifier runs have it.
+  const claude = fakeClaude(t, [used("me@acme.test", 20, LATER), ...outputs]); // First, so that the hives that the notifier runs have it.
   const checkout = clonedRepo(t).checkout;
   const stuck = cardIn(checkout, "Gave up", FAILED);
   const gate = cardIn(checkout, "Gate me", PLANNED, gated(t));
@@ -315,6 +315,7 @@ test("the first tap on Help all runs nothing, and asks whether to do each safe a
   const before = runs();
   const notifier = await startNotifier(t, telegram);
   const brief = await briefed(telegram);
+  const calls = claude.calls().length; // Those that read the brief's usage.
   assert.deepEqual(namesOf(brief), [...CARD_ROWS, ["Help all"]]);
   tap(telegram, 1, brief, "Help all");
   await until("the brief is edited", () => editsOf(telegram).length === 1);
@@ -324,8 +325,19 @@ test("the first tap on Help all runs nothing, and asks whether to do each safe a
   assert.equal(edit!.body.message_id, 1);
   await wait(1200);
   assert.equal(runs(), before);
-  assert.deepEqual(claude.calls(), []);
+  assert.equal(claude.calls().length, calls);
   assert.deepEqual(sentOf(telegram).length, 1);
+  assert.equal(await notifier.stop(), 130);
+});
+
+test("with one safe action, Help all asks whether to do this 1 thing", async (t) => {
+  const telegram = fresh(t);
+  cardIn(clonedRepo(t).checkout, "Ask me", QUESTION);
+  const notifier = await startNotifier(t, telegram);
+  const brief = await briefed(telegram);
+  tap(telegram, 1, brief, "Help all");
+  await until("the brief is edited", () => editsOf(telegram).length === 1);
+  assert.equal(textOf(editsOf(telegram)[0]!), `${textOf(brief)}\n\nDo this 1 thing?\nYes on ask-me`);
   assert.equal(await notifier.stop(), 130);
 });
 
@@ -335,6 +347,7 @@ test("Cancel under Help all's question puts the brief back as it was sent, and r
   const before = runs();
   const notifier = await startNotifier(t, telegram);
   const brief = await briefed(telegram);
+  const calls = claude.calls().length; // Those that read the brief's usage.
   tap(telegram, 1, brief, "Help all");
   await until("the brief asks", () => editsOf(telegram).length === 1);
   tap(telegram, 1, editsOf(telegram)[0]!, "Cancel");
@@ -344,13 +357,13 @@ test("Cancel under Help all's question puts the brief back as it was sent, and r
   assert.deepEqual(rowsOf(back), rowsOf(brief));
   await wait(1200);
   assert.equal(runs(), before);
-  assert.deepEqual(claude.calls(), []);
+  assert.equal(claude.calls().length, calls);
   assert.equal(await notifier.stop(), 130);
 });
 
 test("the second tap on Help all runs each action while its card stands as it did, says Not sent of one answered since, and keeps only the cards' buttons", async (t) => {
   const telegram = fresh(t);
-  // The answer from the terminal, then the steps that hive resume and hive answer approve run.
+  // After the brief's usage: the answer from the terminal, then the steps that hive resume and hive answer approve run.
   const { stuck, gate, question } = threeCards(t, [answered("main", { status: "needs-human", handoff: "Again?" }), asks, asks]);
   const notifier = await startNotifier(t, telegram);
   const brief = await briefed(telegram);
