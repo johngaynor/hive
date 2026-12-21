@@ -19,7 +19,7 @@ function ownFolder(t: TestContext, prefix: string): string {
 /** `text` as a regular expression that matches only itself, as sandbox.sh's plain_regex has it. */
 const plain = (text: string) => text.replace(/[.\\^$|?*+()[\]{}]/g, "\\$&");
 
-/** The real path of `place`, which may be a link to what isn't there, or not be there at all. */
+/** The real path of `place`, which may be a link to what isn't there, or not be there at all, nor its folders, as /private on Linux, as sandbox.sh's real_path has it. */
 function realOf(place: string): string {
   try {
     return realpathSync(place);
@@ -28,7 +28,8 @@ function realOf(place: string): string {
     try {
       stat = lstatSync(place);
     } catch {
-      return path.join(realpathSync(path.dirname(place)), path.basename(place));
+      const folder = path.dirname(place);
+      return folder === place ? place : path.join(realOf(folder), path.basename(place));
     }
     if (!stat.isSymbolicLink()) throw new Error(`${place} can't be resolved`);
     return realOf(path.resolve(path.dirname(place), readlinkSync(place)));
