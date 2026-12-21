@@ -74,8 +74,3 @@ automerge-except:
 # A routine's card becomes an issue of this Linear team, and starts. See "Where
 # a routine's card goes" in README.md.
 issues: LAB
-
-# A run of all the tests through the dispatcher goes as this many shards, each a
-# run of its own with TEST_SHARD=i/4, as CI runs them. See "Taking turns with the
-# tests" in README.md.
-test-shards: 4
