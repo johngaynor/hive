@@ -186,7 +186,7 @@ blueprint:
       to: end
 ```
 
-- **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate or `x-web`.
+- **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate, `x-web`, `x-may` or `x-subagents`.
 - **`workers/judge/worker.md`** says who the agent is, as in a factory.
 - **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change each 10 there, also in the command that waits for the last run. Runs in the background can go on at once, and those in the foreground go one after another. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
 - **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. A step of a factory can have it too, as the default factory's [pr step](../README.md#the-default-factory) does. Its agent can then give up to 20 cards beside what it asks you, each for a test that failed, and hive puts each [in an issue](#where-the-pr-steps-cards-go) where `issues` in `hive.yaml` says, or else adds them to the end of the hand-off with the label to give them.

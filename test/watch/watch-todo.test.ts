@@ -1,6 +1,7 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -118,10 +119,31 @@ function fakeTodo(t: TestContext, todo: InTodo[], fails = false, linear: Labels 
   };
 }
 
+interface RepoOptions {
+  yaml?: string | null;
+  space?: boolean;
+}
+
 /** A repo whose origin has `yaml` as its hive.yaml, or none, and a watch on it. The repo is in a space, unless `space` is false. `said` is what the watch says of issues. */
-function todoRepo(t: TestContext, { yaml = "issues: LAB\n", space = true }: { yaml?: string | null; space?: boolean } = {}) {
+function todoRepo(t: TestContext, options: RepoOptions = {}) {
   fakeClaude(t, [asks]);
   fakeGh(t);
+  return watchedRepo(t, options);
+}
+
+/** Two repos as todoRepo has one, both in the space acme, each with a watch of its own. */
+function twoRepos(t: TestContext) {
+  return [todoRepo(t), watchedRepo(t)] as const;
+}
+
+/** The folder of the space acme, which inSpace makes. */
+const acmeFolder = () => path.join(homedir(), ".hive/spaces/acme");
+
+/** The name of a repo's link in its space, as inSpace makes it. */
+const linkName = (checkout: string) => path.basename(path.dirname(checkout));
+
+/** What todoRepo gives, with no claude or gh put in place. */
+function watchedRepo(t: TestContext, { yaml = "issues: LAB\n", space = true }: RepoOptions = {}) {
   const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
   if (yaml !== null) commitToOrigin("hive.yaml", yaml);
   if (space) inSpace(t, checkout);
@@ -464,8 +486,8 @@ test("when who put an issue in Todo can't be read, the watch doesn't start it, s
 
 /** The group Space, as the whole workspace's. */
 const WORKSPACE_GROUP: InLinear = { id: "group-all", name: "Space", isGroup: true };
-/** The line that the watch says when it made the space's label, and its group too when `group` is so. */
-const MADE = (group = false) => `hive made the label Space/acme in the team LAB${group ? ", and its group Space" : ""}, since an issue in Todo needs it to start.`;
+/** The line that the watch says when it made `label`, the space's by default, and its group too when `group` is so. */
+const MADE = (group = false, label = "Space/acme") => `hive made the label ${label} in the team LAB${group ? `, and its group ${label.split("/")[0]}` : ""}, since an issue in Todo needs it to start.`;
 
 /** Each row is the labels that Linear has, what each label that the watch makes is given, in order, and what it says of that, if anything. */
 const SPACE_LABELS: [what: string, labels: InLinear[], made: object[], line: string | null][] = [
@@ -518,4 +540,114 @@ test("while Linear refuses to make the space's label, the watch reads no issue i
   await pass(watch);
   await idle(watch);
   assert.deepEqual(said.slice(2), [MADE(true), STARTED(checkout), "LAB-5 is now In Progress."]);
+});
+
+/** The labels of a team that has the space's label and the `Repo/` label of each of `checkouts`, with both groups. */
+const REPO_LABELLED = (...checkouts: string[]): InLinear[] => [
+  ...LABELLED(),
+  { id: "group-repo", name: "Repo", isGroup: true, team: true },
+  ...checkouts.map((checkout) => ({ id: `repo-${linkName(checkout)}`, name: linkName(checkout), group: "Repo", team: true })),
+];
+
+/** Has each of `watches` pass twice, in turn. */
+async function passTwice(...watches: ReturnType<typeof newWatch>[]): Promise<void> {
+  for (const watch of [...watches, ...watches]) {
+    await pass(watch);
+    await idle(watch);
+  }
+}
+
+for (const [what, again] of [["the name of its link", false], ["the name of a second link to it", true]] as const) {
+  test(`of two repos in a space, only the one whose Repo label an issue in Todo has starts it, by ${what}, and the other's watch says nothing of it`, async (t) => {
+    const [other, own] = twoRepos(t);
+    if (again) symlinkSync(own.checkout, path.join(acmeFolder(), "repos/zz-again"));
+    const name = again ? "zz-again" : linkName(own.checkout);
+    const { changes } = fakeTodo(t, [{ told: { ...FREE, labels: [SPACE, { name, group: "Repo" }] } }], false, { labels: REPO_LABELLED(other.checkout, own.checkout), refuses: null });
+    await passTwice(other.watch, own.watch);
+    assert.deepEqual(own.said, [STARTED(own.checkout), "LAB-5 is now In Progress."]);
+    assert.deepEqual(changes(), [{ issue: "id-5", state: "progress" }]);
+    assert.deepEqual([other.said, didFor(other.checkout, "LAB-5"), worktreesOf(other.checkout).worktrees], [[], [], []]);
+  });
+}
+
+/** Each row is an issue in Todo whose Repo label, or lack of one, has no watch of the space start it, whether the space has two repos, and why, by the name of the repo whose watch says it. */
+const NO_REPO: [what: string, repo: string | null, two: boolean, why: (name: string) => string][] = [
+  ["no Repo label, in a space with two repos", null, true, (name) => `it has no Repo label, and the space acme has several repos: give it Repo/${name} to start it here`],
+  ["a Repo label that names no repo of its space, which has two", "gone", true, () => "it has the label Repo/gone, and the space acme has no repo of that name"],
+  ["a Repo label that names no repo of its space, which has one", "gone", false, () => "it has the label Repo/gone, and the space acme has no repo of that name"],
+];
+
+for (const [what, repo, two, why] of NO_REPO) {
+  test(`an issue in Todo with ${what}, isn't started, and each watch says why once over two passes`, async (t) => {
+    const repos = two ? twoRepos(t) : [todoRepo(t)];
+    symlinkSync(path.join(repos[0]!.checkout, "gone"), path.join(acmeFolder(), "repos/gone")); // A link that leads nowhere makes no repo of that name.
+    const labels = repo === null ? [SPACE] : [SPACE, { name: repo, group: "Repo" }];
+    const { asked } = fakeTodo(t, [{ told: { ...FREE, labels } }], false, { labels: REPO_LABELLED(...repos.map(({ checkout }) => checkout)), refuses: null });
+    await passTwice(...repos.map(({ watch }) => watch));
+    for (const { checkout, said } of repos) {
+      const reason = why(linkName(checkout));
+      assert.deepEqual(said, [`hive didn't start LAB-5 from Todo, since ${reason}: ${LINK}`]);
+      assert.deepEqual(didFor(checkout, "LAB-5"), [`LAB-5: Not started from Todo, since ${reason}`]);
+      assert.deepEqual(worktreesOf(checkout).worktrees, []);
+    }
+    assert.ok(asked().every(({ variables }) => variables.id === undefined), "it isn't read in full");
+  });
+}
+
+/** Gives the repo's link in the space acme a name that starts with a dot, as hive names it for a folder such as ~/.dotfiles, and puts a stray file beside it that counts for nothing. */
+function dotLink(checkout: string): string {
+  const repos = path.join(acmeFolder(), "repos");
+  renameSync(path.join(repos, linkName(checkout)), path.join(repos, ".dotfiles"));
+  writeFileSync(path.join(repos, ".DS_Store"), "");
+  return ".dotfiles";
+}
+
+/** Each row is what the space of one repo has in its repos/, and what makes it so. */
+const ONE_REPO: [what: string, make: (checkout: string) => void][] = [
+  [
+    "a second link to the repo and one that leads nowhere",
+    (checkout) => {
+      symlinkSync(checkout, path.join(acmeFolder(), "repos/again"));
+      symlinkSync(path.join(checkout, "gone"), path.join(acmeFolder(), "repos/gone"));
+    },
+  ],
+  ["only a link whose name starts with a dot, and a stray .DS_Store", dotLink],
+];
+
+for (const [what, make] of ONE_REPO) {
+  test(`a space with ${what} has one repo, so the watch makes no Repo label, and starts an issue without one`, async (t) => {
+    const { checkout, watch, said } = todoRepo(t);
+    make(checkout);
+    const { made } = fakeTodo(t, [{ told: FREE }]);
+    await passTwice(watch);
+    assert.deepEqual(made(), []);
+    assert.deepEqual(said, [STARTED(checkout), "LAB-5 is now In Progress."]);
+  });
+}
+
+for (const dot of [false, true]) test(`each watch of two repos in a space${dot ? ", one with a link whose name starts with a dot," : ""} makes its own Repo label, and the group where that is missing, and says so once over two passes`, async (t) => {
+  const [first, second] = twoRepos(t);
+  const [one, two] = [linkName(first.checkout), dot ? dotLink(second.checkout) : linkName(second.checkout)];
+  const { made } = fakeTodo(t, [{ told: { ...FREE, labels: [{ name: "other", group: "Space" }] } }]); // One that neither watch says anything of.
+  await passTwice(first.watch, second.watch);
+  assert.deepEqual(made(), [{ name: "Repo", team: TEAM, isGroup: true }, { name: one, group: "made-Repo", team: TEAM }, { name: two, group: "made-Repo", team: TEAM }]);
+  assert.deepEqual(first.said, [MADE(true, `Repo/${one}`)]);
+  assert.deepEqual(second.said, [MADE(false, `Repo/${two}`)]);
+  assert.deepEqual(didFor(first.checkout, "LAB"), [`LAB: Made the label Repo/${one} and its group Repo`]);
+  assert.deepEqual(didFor(second.checkout, "LAB"), [`LAB: Made the label Repo/${two}`]);
+});
+
+test("while Linear refuses to make the repo's label, the watch reads no issue in Todo, says why once, and starts them on the first pass after the label is made", async (t) => {
+  const [{ checkout, watch, said }] = twoRepos(t);
+  const name = linkName(checkout);
+  const linear: Labels = { labels: LABELLED(), refuses: "It may not." };
+  const { asked } = fakeTodo(t, [{ told: { ...FREE, labels: [SPACE, { name, group: "Repo" }] } }], false, linear);
+  await passTwice(watch);
+  assert.equal(said.length, 1, said.join("\n"));
+  assert.ok(said[0]!.startsWith(`hive starts none of the issues in Todo of the team LAB, since it couldn't make the label Repo/${name} there:\n`) && said[0]!.includes("It may not."), said[0]);
+  assert.ok(!asked().some(({ query }) => query.includes('"unstarted"')), "Linear isn't asked for the list");
+
+  linear.refuses = null;
+  await passTwice(watch);
+  assert.deepEqual(said.slice(1), [MADE(true, `Repo/${name}`), STARTED(checkout), "LAB-5 is now In Progress."]);
 });
