@@ -17,7 +17,7 @@ import { DISPATCHING, HOST, PROTOCOL, asText, dispatcherFile } from "../../src/t
 import { lock } from "../../src/lock.ts";
 import { saveRun } from "../../src/card/run-file.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
-import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, SAYS_SHARD, WAITS, answerAt, cardAt, didFor, didIn, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownAddresses, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, shardsIn, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, tokenOf, uses } from "../dispatching.ts";
+import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, SAYS_SHARD, WAITS, answerAt, cardAt, didFor, didIn, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownAddresses, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, shardsIn, startDispatcher, startNamed, startTest, startUnfit, startWorker, startedBy, statuses, tokenOf, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
 import { KEY, commitAll, newRun, setEnv, until } from "../fake-claude.ts";
 import { NONE_FOR_LONG, clock } from "../fake-machines.ts";
@@ -132,15 +132,25 @@ for (const [what, shards, areas, routine, dispatcher] of AS_ONE) {
 /** Tests that say which shard they are, report one test that passed, and wait for a file "go" in the home folder. */
 const SHARD_WAITS = `${SAYS_SHARD}; echo passed >> "$HIVE_TESTS_REPORT"; echo "printed by $TEST_SHARD"; until [ -e "$HOME/go" ]; do sleep 0.05; done`;
 
-/** Each row is how many workers are free, by the names of those beside the dispatcher's own. */
-const SIDE_BY_SIDE: [what: string, others: string[]][] = [
-  ["3 workers are free, they run side by side", ["mini", "studio"]],
-  ["1 worker is free, they run one after another", []],
+/** Tests that are SHARD_WAITS in the checkout whose name is "t", and NAMED in the others, which keep the dispatcher's worker busy or wait. */
+const SHARD_WAITS_OR_NAMED = `if [ "$(cat name)" = t ]; then
+${SHARD_WAITS}
+else
+${NAMED}
+fi`;
+
+/** Each row is how the machines stand when hive test asks, in a repo with test-shards: 3: the names of the free workers beside the dispatcher's own, how many runs wait, the TEST_SHARD of each run that the run goes as, and what hive test says of that. */
+const SPLITS: [what: string, others: string[], waiting: number, shards: string[], says: string][] = [
+  ["3 workers are free, it goes as 3 shards side by side", ["mini", "studio"], 0, ["1/3", "2/3", "3/3"], "The tests run as 3 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
+  ["2 workers are free, it goes as 2 shards side by side", ["mini"], 0, ["1/2", "2/2"], "The tests run as 2 shards, one for each machine that is free, and what they print shows once all have ended."],
+  ["only the dispatcher's own worker is free, it goes as one", [], 0, ["none"], "The tests run as one, since fewer than 2 machines are free."],
+  ["1 run waits for a machine, it goes as one", [], 1, ["none"], "The tests run as one, since 1 run waits for a machine."],
+  ["2 runs wait for a machine, it goes as one", [], 2, ["none"], "The tests run as one, since 2 runs wait for a machine."],
 ];
 
-for (const [what, others] of SIDE_BY_SIDE) {
-  test(`with test-shards: 3, each shard waits in the queue as a run of its own with its TEST_SHARD, and when ${what}, and hive test gives one result with the sum of their tests`, async (t) => {
-    const { home, said } = await startDispatcher(t, SHARD_WAITS);
+for (const [what, others, waiting, shards, says] of SPLITS) {
+  test(`with test-shards: 3, when ${what}, each run of it in the queue has its TEST_SHARD, and hive test says so and gives one result with the sum of their tests`, async (t) => {
+    const { home, said } = await startDispatcher(t, SHARD_WAITS_OR_NAMED);
     const computers = others.map((name) => {
       const computer = otherComputer(t, tokenOf(home));
       startWorker(computer, portOf(home), name);
@@ -148,35 +158,38 @@ for (const [what, others] of SIDE_BY_SIDE) {
     });
     for (const name of others) await until(`${name} takes runs`, () => said().includes(`${name}: takes runs.\n`));
     const homes = [home, ...computers.map((computer) => computer.home)];
-    const { repo, folder } = cardAt(t, "a", 3);
+    const before = waiting === 0 ? [] : await startAll(t, home, ["a", "b", "c"].slice(0, waiting + 1));
+    const { repo, folder } = cardAt(t, "t", 3);
     const run = startTest(t, folder);
-    if (others.length > 0) await until("each worker runs a shard at once", () => homes.every((one) => shardsIn(one).length === 1));
-    else {
-      await until("a shard runs, and the others wait", () => shardsIn(home).length === 1 && statuses(home).length === 3);
-      await setTimeout(1000);
-      assert.deepEqual([shardsIn(home), statuses(home)], [["1/3"], ["running", "waiting", "waiting"]]);
-    }
+    const kinds = shards.length > 1 ? `${shards.length} shards` : "one";
+    await until(`hive test says that the tests run as ${kinds}`, () => run.said().includes("The tests run as "));
+    if (shards.length > 1) await until("each worker runs a shard at once", () => homes.every((one) => shardsIn(one).length === 1));
     for (const one of homes) writeFileSync(path.join(one, "go"), "");
+    for (const { name } of before) letEnd(home, name);
+    for (const { ended, said } of before) assert.equal(await ended, 0, said());
     assert.equal(await run.ended, 0, run.said());
 
-    assert.deepEqual(homes.flatMap(shardsIn).sort(), ["1/3", "2/3", "3/3"]);
-    if (others.length === 0) assert.deepEqual(shardsIn(home), ["1/3", "2/3", "3/3"]);
-    assert.deepEqual(statuses(home), ["passed", "passed", "passed"]);
-    assert.deepEqual(logOf(repo).map(({ event, tests }) => [event, tests]), [["started", undefined], ["passed", 3]]);
-    assert.deepEqual(uses().map(({ tests, passed }) => [tests, passed]), [[1, true], [1, true], [1, true]], "each shard is counted by itself");
-    const started = didFor(home, "a-card").filter((line) => line.includes("Started on"));
-    assert.deepEqual(started.map((line) => line.replace(/ on (this Mac|mini|studio) /, " on X ")).sort(), [1, 2, 3].map((n) => `a-card: Started on X (shard ${n} of 3)`));
     const printed = run.said();
-    const at = [1, 2, 3].map((n) => printed.indexOf(`Shard ${n} of 3:\n`));
+    assert.deepEqual(printed.match(/^The tests run as .*$/gm), [says]);
+    assert.deepEqual(homes.flatMap(shardsIn).sort(), shards);
+    assert.deepEqual(statuses(home), [...before, ...shards].map(() => "passed"), "each shard reached the queue as a run of its own");
+    assert.deepEqual(logOf(repo).map(({ event, tests }) => [event, tests]), [["started", undefined], ["passed", shards.length]]);
+    if (waiting > 0) return; // The runs before it are counted, and named, as its are.
+    assert.deepEqual(uses().map(({ tests, passed }) => [tests, passed]), shards.map(() => [1, true]), "each shard is counted by itself");
+    const started = didFor(home, "a-card").filter((line) => line.includes("Started on"));
+    const each = shards.length > 1 ? shards.map((shard) => `a-card: Started on X (shard ${shard.replace("/", " of ")})`) : ["a-card: Started on X"];
+    assert.deepEqual(started.map((line) => line.replace(/ on (this Mac|mini|studio)\b/, " on X")).sort(), each);
+    if (shards.length === 1) return;
+    const at = shards.map((shard) => printed.indexOf(`Shard ${shard.replace("/", " of ")}:\n`));
     assert.ok(at.every((place, i) => place >= 0 && (i === 0 || place > at[i - 1]!)), printed);
-    for (const n of [1, 2, 3]) assert.ok(printed.includes(`printed by ${n}/3\n`), printed);
+    for (const shard of shards) assert.ok(printed.includes(`printed by ${shard}\n`), printed);
   });
 }
 
 /** Tests that report one of their two, and then report nothing more, and don't end. */
 const STUCK = 'printf "total 2\\nstarted a.test.ts\\npassed one\\n" >> "$HIVE_TESTS_REPORT"; touch "$HOME/waits"; sleep 1000';
 
-/** Each row is what ends a shard: what hive test says of it, how the dispatcher has the shard then, and what starts the dispatcher with STUCK and gives back its home and what makes that happen. */
+/** Each row is what ends a shard: what hive test says of it, how the dispatcher has the shard then, and what starts the dispatcher with STUCK and mini as startUnfit does, and gives back its home and what makes that happen. */
 const ENDED_EARLY: [what: string, says: string, status: string, set: (t: TestContext) => Promise<{ home: string; end: () => void }>][] = [
   [
     "the dispatcher's hour",
@@ -186,7 +199,8 @@ const ENDED_EARLY: [what: string, says: string, status: string, set: (t: TestCon
       const home = ownHome(t, STUCK);
       const began = Date.now();
       t.mock.timers.enable({ apis: ["Date"], now: began }); // The dispatcher is in this process, and all else goes by the real time.
-      await dispatchHere(t, {});
+      const { port, said } = await dispatchHere(t, {});
+      await startUnfit(t, home, port, said);
       return { home, end: () => t.mock.timers.setTime(began + 60 * MINUTE) };
     },
   ],
@@ -196,25 +210,27 @@ const ENDED_EARLY: [what: string, says: string, status: string, set: (t: TestCon
     "failed",
     async (t) => {
       const setAhead = clock(t);
-      const { home } = await startDispatcher(t, STUCK);
+      const { home, said } = await startDispatcher(t, STUCK);
+      await startUnfit(t, home, portOf(home), said);
       return { home, end: () => setAhead(301) };
     },
   ],
 ];
 
 for (const [what, says, status, set] of ENDED_EARLY) {
-  test(`a shard that ${what} ends has the run fail, with why, and cancels the other shards`, async (t) => {
+  test(`a shard that ${what} ends has the run fail, with why, and cancels the other shards, also one whose machine was taken after hive test asked`, async (t) => {
     const { home, end } = await set(t);
     const { repo, folder } = cardAt(t, "a", 2);
     const run = startTest(t, folder);
-    await until("a shard runs, and the other waits", () => existsSync(path.join(home, "waits")) && statuses(home).length === 2);
+    await until("a shard runs, and the other waits", () => existsSync(path.join(home, "waits")) && statuses(home).length === 2 && statuses(home).includes("waiting"));
+    assert.ok(run.said().includes("The tests run as 2 shards, as the repo's hive.yaml says"), run.said());
     await setTimeout(2500); // What watches over the run has seen its report.
     remember();
     end();
     assert.equal(await run.ended, 1);
     assert.ok(run.said().includes(says), run.said());
-    await until("the other shard is cancelled", () => statuses(home)[1] === "cancelled");
-    assert.deepEqual(statuses(home), [status, "cancelled"]);
+    await until("the other shard is cancelled", () => statuses(home).includes("cancelled"));
+    assert.deepEqual(statuses(home).sort(), [status, "cancelled"].sort());
     assert.deepEqual(logOf(repo).map(({ event }) => event), ["started", "failed"]);
   });
 }
@@ -224,17 +240,17 @@ test("stopping a hive test whose run is in shards cancels every shard, and stops
   const mini = otherComputer(t, tokenOf(home));
   startWorker(mini, portOf(home), "mini");
   await until("mini takes runs", () => said().includes("mini: takes runs.\n"));
-  const { repo, folder } = cardAt(t, "a", 3);
+  const { repo, folder } = cardAt(t, "a", 2);
   const run = startTest(t, folder);
-  await until("two shards run, and the third waits", () => hasBegun(home, "a") && hasBegun(mini.home, "a") && statuses(home).length === 3);
+  await until("both shards run", () => hasBegun(home, "a") && hasBegun(mini.home, "a") && statuses(home).length === 2);
   const started = [startedBy(home, "a"), startedBy(mini.home, "a")];
   remember();
   run.process.kill("SIGTERM");
   assert.equal(await run.ended, 1);
-  assert.equal(run.said().replaceAll(WAITS, "").replace(/^The tests run as 3 shards.*\n/, ""), "", "it ends with no error of its own");
+  assert.equal(run.said().replaceAll(WAITS, "").replace(/^The tests run as 2 shards.*\n/, ""), "", "it ends with no error of its own");
   await until("the tests of each shard have stopped", () => !started.some(isGoing));
   await until("each shard is cancelled", () => statuses(home).every((one) => one === "cancelled"));
-  assert.equal(statuses(home).length, 3);
+  assert.equal(statuses(home).length, 2);
   assert.deepEqual(logOf(repo).map(({ event }) => event), ["started"]);
   assert.equal(uses().length, 0, "none is counted");
 });
@@ -441,14 +457,18 @@ for (const [how, end, code] of ENDS) {
   });
 }
 
-/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer, when there is one, and then does `then`. `headers` has what else is in the answer to a request. A worker that only says how it stands is heard. */
-async function standIn(t: TestContext, begins: string | null, then: (answer: ServerResponse, request: IncomingMessage) => void, headers: (request: IncomingMessage) => Record<string, string> = () => ({})): Promise<void> {
+/** Says that the dispatcher's own worker and one called mini are free, and that no run waits. */
+const TWO_FREE = (answer: ServerResponse) => answer.writeHead(200).end(JSON.stringify({ workers: [{ name: "mini", state: "idle", why: null, since: 5, checkout: null }], waiting: [] }));
+
+/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer, when there is one, and then does `then`. `headers` has what else is in the answer to a request. A worker that only says how it stands is heard, and `state` answers who asks how the machines stand. */
+async function standIn(t: TestContext, begins: string | null, then: (answer: ServerResponse, request: IncomingMessage) => void, headers: (request: IncomingMessage) => Record<string, string> = () => ({}), state = TWO_FREE): Promise<void> {
   const home = ownHome(t, "exit 0");
   mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
   t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
   const server = createServer((request, answer) => {
     request.resume().on("end", () => {
       if (request.url!.startsWith("/work?") && !request.url!.includes("ready=")) return void answer.writeHead(204).end();
+      if (request.method === "GET" && request.url!.split("?")[0] === "/state") return void state(answer);
       if (begins !== null) answer.writeHead(200, { "x-take": "1", "x-lease": "30000", "x-checkout": "here", ...headers(request) }).write(begins);
       then(answer, request);
     });
@@ -516,6 +536,19 @@ test("hive test cancels its shards and says why when a dispatcher of an older hi
   assert.equal(await ended, 1);
   assert.match(said(), /The dispatcher runs an older hive, which can't run the tests in shards\. Start the dispatcher again, then run the tests again\.\n$/);
   assert.ok(asked.includes("DELETE /runs/7"), asked.join(", "));
+});
+
+test("with test-shards, a run of all the tests goes as one when the dispatcher can't say which machines are free, and hive test says why", async (t) => {
+  const asked: URL[] = [];
+  const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+    if (method === "POST") asked.push(new URL(url!, "http://dispatcher"));
+    answer.end();
+  };
+  await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7" }), (answer) => answer.writeHead(500).end());
+  const { said, ended } = startTest(t, repoWithFile(t, 2).checkout);
+  assert.equal(await ended, 0, said());
+  assert.deepEqual(said().match(/^The tests run as .*$/gm), ["The tests run as one, since the dispatcher can't say which machines are free: The dispatcher didn't say how its machines stand. It answered with 500."]);
+  assert.deepEqual(asked.map(({ pathname, searchParams }) => [pathname, searchParams.get("shard")]), [["/runs", null]], "one run reached the queue, and it is no shard");
 });
 
 test("a worker that is stopped while it is still being sent a run ends with no error", async (t) => {
