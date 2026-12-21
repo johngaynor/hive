@@ -69,7 +69,10 @@ test("with a dispatcher running, hive test has its worker run the tests in a fre
   assert.equal(stdout, "The checkout as it stood\na new file\njustfile\nkept\nname\nkept, not committed\na new file, not committed\n\xff\n");
   assert.equal(stderr.replace(WAITS, ""), `${HERE}a warning\n`); // The worker may not have asked for a run yet.
   for (const folder of ["hive-tests", ".hive/test-runs"]) assert.deepEqual(readdirSync(path.join(home, folder)), [], `it leaves nothing in ${folder}`);
-  assert.deepEqual(logOf(repo).map(({ step, event, on, tests: count, uncommitted }) => [step, event, on, count, uncommitted]), [["plan/tests", "started", undefined, undefined, true], ["plan/tests", "failed", undefined, 1, true]]);
+  assert.deepEqual(
+    logOf(repo).map(({ step, event, on, tests: count, uncommitted, waited, cpu }) => [step, event, on, count, uncommitted, typeof waited, typeof cpu]),
+    [["plan/tests", "started", undefined, undefined, true, "undefined", "undefined"], ["plan/tests", "failed", undefined, 1, true, "number", "number"]],
+  );
   const [use, ...more] = uses();
   assert.deepEqual([use!.on, use!.passed, use!.tests, use!.card, typeof use!.waited, typeof use!.cpu, more], [undefined, false, 1, { id: null, title: "A card" }, "number", "number", []]);
 

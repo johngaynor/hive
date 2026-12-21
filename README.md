@@ -1448,12 +1448,12 @@ Each line has the time, the card, when its run began, the step and what happened
 | `crashed` | Its session gave no answer, and `why` says what Claude Code said. When that was since the session stopped at a usage limit, `limit` is `"usage"`, with `resets`, the time in UTC when the limit starts again, where Claude Code said it. When it was since the account or API key had no credit left, `limit` is `"credits"` |
 | `killed` | hive was killed during the step, such as when its terminal was closed. The line has no session and no cost |
 
-Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too. When they report how far they are, `tests` says how many there were.
+Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too. When they report how far they are, `tests` says how many there were. Their line as they end has `cpu`, the processor seconds that they took, with all that they started, when that is known. A run that went through [the dispatcher](#taking-turns-with-the-tests) also has `waited`, how many whole seconds it waited in line for a machine, which is 0 when one took it at once. A run with no dispatcher never waits, so it has no `waited`. Their `seconds` is the whole time, the wait in line included. Lines from before hive kept these don't have them.
 
 A [routine](#routines)'s runs of the tests are there too, beside those of the cards. They have no card and no `run`, and their step is the routine's name with `/tests` after it:
 
 ```json
-{"time":"2026-12-15T09:12:41.000Z","step":"flaky-tests/tests","commit":"1895e6191c2f35ee86f96823770ed2261b6c9eb9","event":"passed","seconds":48,"tests":185}
+{"time":"2026-12-15T09:12:41.000Z","step":"flaky-tests/tests","commit":"1895e6191c2f35ee86f96823770ed2261b6c9eb9","event":"passed","seconds":48,"tests":185,"waited":3,"cpu":161.42}
 ```
 
 Both lines of a run of the tests have `commit`, the full hash of the commit that the checkout was on as the run started. They also have `uncommitted`, which is `true`, when the checkout had changes then that weren't committed, so that the tests ran on other code than the commit's. A new file is such a change, and a file that git ignores isn't. Lines from before hive kept these have neither.
@@ -1467,7 +1467,7 @@ To see how often each step ran, how long it took and what it cost, run `hive log
 
 ```
 build: 41 runs, 512 minutes, $63.10
-build/tests: 77 runs, 230 minutes, $0.00
+build/tests: 77 runs, 230 minutes, 41 of them waiting, $0.00
 plan: 40 runs, 118 minutes, $21.45
 review: 44 runs, 96 minutes, $18.02
 
@@ -1475,6 +1475,8 @@ Sent back from review to build: 6 times, on 5 cards
 Asked the human: 9 times, on 7 cards
 Test runs that failed: 14, on 8 cards
 ```
+
+The tests of a step say how many of their minutes they waited in line for a machine, from the `waited` of the lines that have it. With no `waited` on any of a step's lines, its line has no such part.
 
 The last three lines count the reviews that handed off with `next` back to build, the steps that ended `needs-human`, and the runs of the tests that ended `failed`, each with how many cards they were on. Two runs of a card count as two cards, and a routine's runs of the tests count as runs but are on no card. With no log yet, it says that nothing is logged. A line that it can't read, such as one cut off when the power went, is skipped, and a note at the end says how many were.
 

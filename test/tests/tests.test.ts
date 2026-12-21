@@ -367,14 +367,15 @@ test("while a step runs the tests, the watch says so, and the log has when they 
   assert.equal(readFileSync(path.join(folder, "for-agent"), "utf8"), "yes\n", "hive test knows that an agent runs it");
 
   assert.deepEqual(
-    logOf(checkout).map(({ card: name, run: began, step, event, seconds, commit: on, uncommitted }) => [name, began, step, event, typeof seconds, on, uncommitted]),
+    // With no dispatcher, the tests never wait for a machine, so their lines have no wait.
+    logOf(checkout).map(({ card: name, run: began, step, event, seconds, commit: on, uncommitted, cpu, waited }) => [name, began, step, event, typeof seconds, on, uncommitted, typeof cpu, waited]),
     [
-      ["a-card", run.started, "build", "started", "undefined", undefined, undefined],
-      ["a-card", run.started, "build/tests", "started", "undefined", commit, undefined],
-      ["a-card", run.started, "build/tests", "failed", "number", commit, undefined],
-      ["a-card", run.started, "build/tests", "started", "undefined", commit, true],
-      ["a-card", run.started, "build/tests", "passed", "number", commit, true],
-      ["a-card", run.started, "build", "needs-human", "number", undefined, undefined],
+      ["a-card", run.started, "build", "started", "undefined", undefined, undefined, "undefined", undefined],
+      ["a-card", run.started, "build/tests", "started", "undefined", commit, undefined, "undefined", undefined],
+      ["a-card", run.started, "build/tests", "failed", "number", commit, undefined, "number", undefined],
+      ["a-card", run.started, "build/tests", "started", "undefined", commit, true, "undefined", undefined],
+      ["a-card", run.started, "build/tests", "passed", "number", commit, true, "number", undefined],
+      ["a-card", run.started, "build", "needs-human", "number", undefined, undefined, "undefined", undefined],
     ],
   );
 });

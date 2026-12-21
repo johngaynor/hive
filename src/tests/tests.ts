@@ -190,9 +190,9 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
   }
 }
 
-/** Counts a run in hive compute, unless it was stopped, and gives it back. `of` says what it was of. */
+/** Counts a run in hive compute, unless it was stopped, and gives it back. `of` says what it was of. A run that no dispatcher had waited 0 seconds there. */
 function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas"> = {}): Tested {
-  const { code, stopped, on, waited, seconds, cpu } = tested;
+  const { code, stopped, on, waited = 0, seconds, cpu } = tested;
   if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: endedIn(checkout, tested), ...of });
   return tested;
 }
@@ -416,7 +416,7 @@ interface Own {
 
 /** Runs them here at once, with no dispatcher to wait for. */
 async function testNoted(folder: string, own: Own): Promise<Tested> {
-  return { ...(await noting(folder, () => testHere(folder, own))), waited: 0 };
+  return noting(folder, () => testHere(folder, own));
 }
 
 /**
