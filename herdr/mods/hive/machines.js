@@ -28,6 +28,8 @@ const OTHERS_MS = 15_000;
 /** From this wide there are two cards side by side, and below it one. */
 const HALF = 640;
 const GB = 1024 ** 3;
+/** How faint a control is while it waits, as the design's opacity-waiting has it. */
+const WAITING = 0.45;
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const ok = (value) => ({ value });
@@ -213,7 +215,7 @@ function pair(t, id, isOff, busy, turn) {
   const one = (label, off) => choice(t, `${id}-${label.toLowerCase()}`, label, isOff === off, (_event, cx) => {
     if (!busy && isOff !== off) turn(off, cx);
   });
-  return h_flex().id(`${id}-turn`).flex_none().gap(4).items_center().opacity(busy ? 0.5 : 1).child(one("On", false)).child(one("Off", true));
+  return h_flex().id(`${id}-turn`).flex_none().gap(4).items_center().opacity(busy ? WAITING : 1).child(one("On", false)).child(one("Off", true));
 }
 
 /** A reading: its name, what it is out of and its figure, over its meter, which has a tick at each limit. One with no level of its own, such as one from before the machine was lost, is grey. */

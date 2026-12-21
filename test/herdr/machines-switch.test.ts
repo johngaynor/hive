@@ -47,7 +47,7 @@ test("a click on Off runs turn.ts for that machine, the pair is dimmed and takes
 
   draw().get(`${card}-off`).click({}, context());
   assert.deepEqual(turns(), [["node", "/home/herdr/mods/hive/turn.ts", "off", "you@mini"]]);
-  assert.equal(draw().get(`${card}-turn`).alpha, 0.5);
+  assert.equal(draw().get(`${card}-turn`).alpha, 0.45, "the design's opacity-waiting");
   draw().get(`${card}-off`).click({}, context());
   draw().get(`${card}-on`).click({}, context());
   assert.equal(turns().length, 1, "no second click counts while one is under way");
