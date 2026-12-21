@@ -144,6 +144,33 @@ for (const [what, change, areas, says] of PICKED) {
   });
 }
 
+/** What a change to src/cli.ts alone runs and says, in the row of PICKED for it. */
+const [, , CLI_AREAS, CLI_SAYS] = PICKED.find(([what]) => what === "src/cli.ts")!;
+
+/**
+ * Each row is a file under src/cli/, where test/changed.yaml names src/cli/r.ts for run, and what a change to it alone
+ * picks. A file that a command names runs the tests that start that command, and any other runs those that start any,
+ * as src/cli.ts does. Neither is the area cli, though the checkout has a test/cli/ folder.
+ */
+const CLI_FILES: [file: string, areas: string, says: string][] = [
+  ["src/cli/r.ts", "cli/bare cli/odd cli/runs", runs(
+    `cli/bare, for test/cli/bare.test.ts, which counts as starting hive run, whose modules reach src/cli/r.ts, since ${NO_HEADER}`,
+    `cli/odd, for test/cli/odd.test.ts, which counts as starting hive run, whose modules reach src/cli/r.ts, since ${FROB}`,
+    "cli/runs, for test/cli/runs.test.ts, which starts hive run, whose modules reach src/cli/r.ts",
+  )],
+  ["src/cli/out.ts", CLI_AREAS, CLI_SAYS],
+];
+
+for (const [file, areas, says] of CLI_FILES) {
+  test(`hive test --changed runs the tests that start the commands of ${file}, and no area of its own`, (t) => {
+    const checkout = based(t);
+    write(checkout, file);
+    const listed = readChanged(checkout) as Listed;
+    const own: Listed = { ...listed, commands: { ...listed.commands, run: ["src/cli/r.ts", "src/card/r.ts"] } };
+    assert.deepEqual(pickedFor(checkout, [{ file, deleted: false }], own), { areas: areas.split(" "), says });
+  });
+}
+
 /**
  * Each row is a file of hive's own, and the areas that a change to it is to pick among others. They are the areas that
  * CLAUDE.md once gave for it in a table, which hive test --changed took the place of, so these rows keep that check.

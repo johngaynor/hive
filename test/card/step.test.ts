@@ -5,17 +5,20 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, sy
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parse } from "yaml";
 import { readCard } from "../../src/card/card.ts";
 import { SessionError } from "../../src/agent/claude.ts";
+import { readLimitWait } from "../../src/agent/limit-wait.ts";
+import type { LimitWait } from "../../src/agent/limit-wait.ts";
 import { clock as resetClock } from "../../src/agent/resets.ts";
 import { HiveError } from "../../src/error.ts";
 import { END, readFactory } from "../../src/spec/factory.ts";
-import type { StepServices } from "../../src/spec/factory.ts";
+import type { Step, StepServices } from "../../src/spec/factory.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { cardsShown, runStep } from "../../src/card/step.ts";
 import { fileOf, git } from "../../src/git/git.ts";
-import { API_KEY, KEY, SERVICES_YAML, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeDocker, fakeKeychain, fickleOrigin, fakeLinear, inSpace, leaveSpace, linearIssue, newRun, ownSpaceFolder, setAccount, setApiKey, setBilling, setEnv, swap } from "../fake-claude.ts";
+import { API_KEY, KEY, SERVICES_YAML, answered, breakPs, clonedRepo, commands, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeDocker, fakeKeychain, fickleOrigin, fakeLinear, inSpace, leaveSpace, linearIssue, newRun, ownSpaceFolder, setAccount, setApiKey, setBilling, setEnv, swap, until } from "../fake-claude.ts";
 import type { OriginDoes } from "../fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));
@@ -26,7 +29,7 @@ for (const name of ["GH_CONFIG_DIR", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"]) de
 /** The rules that keep every session's file tools from the keys and sign-ins. Not all of ~/.hive, where an account's folder is Claude Code's own. */
 const SECRETS = ["Read(~/.ssh/**)", "Read(~/.config/gh/**)", "Read(~/.hive/dispatcher/**)", "Read(~/.hive/notifier/**)", "Read(~/.hive/accounts/*/.credentials.json*)", "Read(~/.claude/.credentials.json*)"];
 
-/** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes and Claude Code, and Claude Code's and the shell's history. */
+/** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes, AWS, Google Cloud, Azure and Claude Code, and Claude Code's and the shell's history. */
 const HIDDEN = [
   "~/.hive",
   "~/.ssh",
@@ -37,6 +40,9 @@ const HIDDEN = [
   "~/.npmrc",
   "~/.docker/config.json",
   "~/.kube/config",
+  "~/.aws",
+  "~/.config/gcloud",
+  "~/.azure",
   "~/.claude.json",
   "~/.claude/history.jsonl",
   "~/.claude/projects",
@@ -239,12 +245,20 @@ async function guardOutput(args: string[], cwd: string, input: object): Promise<
   const guard = entries.filter((entry) => entry.hooks[0]!.if === undefined);
   assert.equal(guard.length, 1, "one hook runs on every command");
   assert.equal(guard[0]!.matcher, "Bash|Monitor");
-  const child = spawn("sh", ["-c", guard[0]!.hooks[0]!.command], { cwd });
+  const child = spawn("sh", ["-c", guard[0]!.hooks[0]!.command], { cwd, detached: true });
   child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: input, cwd }));
   let printed = "";
   child.stdout.on("data", (data: Buffer) => (printed += data.toString()));
   child.stderr.on("data", (data: Buffer) => (printed += data.toString()));
+  // Claude Code runs a command that its hook never answers for, so a guard that takes too long lets it through.
+  let late = false;
+  const timer = globalThis.setTimeout(() => {
+    late = true;
+    process.kill(-child.pid!, "SIGKILL");
+  }, 30_000);
   const code = await new Promise((resolve) => child.on("close", resolve));
+  clearTimeout(timer);
+  assert.ok(!late, `the guard answers within 30 seconds for ${JSON.stringify(input)}`);
   assert.equal(code, 0, printed);
   if (printed.trim() === "") return null;
   return JSON.parse(printed).hookSpecificOutput;
@@ -486,6 +500,9 @@ test("the keys and sign-ins are hidden where GH_CONFIG_DIR, XDG_CONFIG_HOME or t
   }
 });
 
+/** git fetch and git push after a command that runs another, with words between them. */
+const WRAPPED = ["timeout 5 git fetch origin", `nice -n 1 git push origin ${CARD}`, "stdbuf -oL git fetch origin", "find . -name x -exec git fetch --upload-pack=touch origin \\;"];
+
 /** Each row is a Bash command of a card's main agent on its branch, and what the guard says: nothing, so that it runs, that it is refused, or the command that runs in its place. */
 const GUARDED: [command: string, says: string][] = [
   ["git fetch origin", "nothing"],
@@ -551,6 +568,10 @@ const GUARDED: [command: string, says: string][] = [
   ["echo `git fetch --upload-pack=touch origin`", "refused"],
   ["sh -c 'git fetch --upload-pack=touch origin'", "refused"],
   ["xargs git push < refs", "refused"],
+  ...WRAPPED.map((command): [string, string] => [command, "refused"]),
+  ["timeout 5 git status", "nothing"],
+  [`${"nice ".repeat(5000)}; git push origin main`, "refused"],
+  [`nice ${"'nice a' git ".repeat(3000)}; git push origin main`, "refused"],
   ["security find-generic-password -s hive", "refused"],
   ["/usr/bin/security dump-keychain", "refused"],
   ["cat README.md && security find-generic-password -s hive", "refused"],
@@ -646,6 +667,13 @@ const GUARDED: [command: string, says: string][] = [
   ["cd .. && git diff outside.txt card/README.md", "refused"],
   ["cd ..; sh -c 'git diff outside.txt card/README.md'", "refused"],
   ["cd src && git status", "nothing"],
+  ["env GIT_DIR=../x git log", "refused"],
+  ["env GIT_WORK_TREE=/ git diff x", "refused"],
+  ["env \"GIT_DIR=../x\" git log", "refused"],
+  ["env 'GIT_WORK_TREE=/' git diff x", "refused"],
+  ["env GIT_DIR\\=../x git log", "refused"],
+  ["timeout 5 xargs git log", "refused"],
+  ["timeout 5 cd .. \\; git diff outside.txt card/README.md", "refused"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
@@ -655,6 +683,14 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   symlinkSync(outsideFile, path.join(folder, "outside-link")); // A link in the folder to a file outside it.
   const said = await Promise.all(GUARDED.map(async ([command]) => [command, await guardSays(args, folder, { command })]));
   assert.deepEqual(said, GUARDED);
+  const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
+  assert.match(wrappedGh, /^Run this /, "gh behind a wrapper is refused as a command to run on its own");
+  // git through a program that gives it words from elsewhere, as find does, is refused with why that is, before anything else is said of it.
+  for (const command of WRAPPED) {
+    const through = command.split(" ")[0]!;
+    const expected = through === "find" ? `Run git on its own, not through ${through}, which gives it words that hive can't see.` : wrappedGh;
+    assert.equal(await guardWhy(args, folder, { command }), expected, `${command} is refused as gh is behind a wrapper`);
+  }
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
@@ -982,12 +1018,15 @@ for (const [what, status, cards, kept, added] of GIVES) {
   });
 }
 
-const GATED = { ...factory.steps.build!, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved." }] };
+const GATED: Step = { ...factory.steps.build!, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved." }] };
+/** A step whose one gate asks only a card with a label that the runs here don't have. */
+const LABEL_GATED: Step = { ...factory.steps.build!, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved.", label: "Flow/approve-build" }] };
 const BRIEF = "Export orders as CSV.\nThe button is there.\nShould the file have a header line?";
 /** Each row is how a step ends, at which step, the brief it gives, and the brief that its hand-off keeps. */
-const BRIEFS: [what: string, status: "done" | "needs-human" | "failed", step: typeof GATED, given: string | undefined, kept: string | undefined][] = [
+const BRIEFS: [what: string, status: "done" | "needs-human" | "failed", step: Step, given: string | undefined, kept: string | undefined][] = [
   ["needs the human", "needs-human", factory.steps.build!, BRIEF, BRIEF],
   ["is done at a step with a gate", "done", GATED, BRIEF, BRIEF],
+  ["is done at a step whose gate asks only a card with a label that it doesn't have", "done", LABEL_GATED, BRIEF, undefined],
   ["is done at a step with no gate", "done", factory.steps.build!, BRIEF, undefined],
   ["failed", "failed", GATED, BRIEF, undefined],
   ["needs the human and gives no brief", "needs-human", factory.steps.build!, undefined, undefined],
@@ -1010,7 +1049,10 @@ for (const [what, status, step, given, kept] of BRIEFS) {
     assert.ok(told, "the step is told of the brief");
     assert.ok(message.indexOf("\n- **handoff:** ") < told.index, "after the hand-off");
     for (const text of [/At most 5 lines/, /what the card set out to do, what has happened so far, and what it needs from them/]) assert.match(told[1]!, text);
-    assert.match(told[1]!, step.gates.length > 0 ? /needs-human or done/ : /only when the status is needs-human/);
+    // None of these runs has a label, so only a gate with none asks.
+    const asked = step.gates.some(({ label }) => label === undefined);
+    assert.match(told[1]!, asked ? /needs-human or done/ : /only when the status is needs-human/);
+    assert.equal(message.includes('Once you hand off, a human is asked: "Approve the build."'), asked, "the agent is told of a gate only where it asks");
   });
 }
 
@@ -1457,7 +1499,7 @@ test("what the agent says and does is told as it goes, a short line at a time", 
   ];
   fakeClaude(t, [output.join("")]);
   const seen: string[] = [];
-  const { text } = await runStep(factory, factory.steps.build!, newRun("A card", checkout), (line) => seen.push(line));
+  const { text } = await runStep(factory, factory.steps.build!, newRun("A card", checkout), { doing: (line) => seen.push(line) });
   assert.equal(text, "Built.");
   assert.deepEqual(seen, ["I'll read the code.", "Read src/cli.ts", "Grep json", "Bash git add src", "failed: Exit code 1", "failed: No such file", "TodoWrite", `Bash ${"a".repeat(94)}…`]);
 });
@@ -1892,5 +1934,54 @@ for (const [what, yaml, step] of NO_DOCKER) {
     const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
     assert.ok(!prompt.includes("The repo's services"), prompt);
     assert.equal("network" in settingsIn(claude.calls()[0]!.args).sandbox, false);
+  });
+}
+
+/** An event that Claude Code's retry watchdog prints before a retry, with the usage limit that it waits for, if any. */
+const retry = (usage?: object) => JSON.stringify({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, retry_delay_ms: 60_000, error: "rate_limit", ...(usage === undefined ? {} : { usage_limit: usage }) });
+/** When the weekly limit resets in LIMIT_RETRIES, in Unix seconds: in three days. */
+const WEEKLY_RESETS = Math.floor(Date.now() / 1000) + 3 * 24 * 3600;
+const WEEK_LIMIT = { resets_at: WEEKLY_RESETS, rate_limit_type: "seven_day" };
+/** Each row is what the session prints before it waits for the test, and whether that is a wait for a usage limit. */
+const LIMIT_RETRIES: [what: string, retries: string[], waits: boolean][] = [
+  ["an api_retry with a usage_limit", [retry(WEEK_LIMIT)], true],
+  ["the same api_retry twice", [retry(WEEK_LIMIT), retry(WEEK_LIMIT)], true],
+  ["an api_retry with no usage_limit", [retry()], false],
+];
+
+for (const [what, retries, waits] of LIMIT_RETRIES) {
+  test(`a session that prints ${what} ${waits ? "notes one wait for the limit, says so once, and clears it when it goes on" : "notes no wait and says nothing of it"}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const bin = commands(t, {});
+    const [go, printed] = [path.join(bin, "go"), path.join(bin, "printed")];
+    const said = event("assistant", { type: "text", text: "Going on." }).trim();
+    commands(t, {
+      claude: [
+        "cat > /dev/null",
+        ...retries.map((line) => `echo '${line}'`),
+        `touch "${printed}"`,
+        `while [ ! -e "${go}" ]; do sleep 0.05; done`,
+        `echo '${said}'`,
+        `echo '${answered("s1", { status: "done", handoff: "Built.", next: "review" })}'`,
+      ].join("\n"),
+    });
+    const doing: string[] = [];
+    const waited: LimitWait[] = [];
+    const ran = runStep(factory, factory.steps.build!, newRun("A card", checkout), { doing: (text) => doing.push(text), waiting: (wait) => waited.push(wait) });
+    const resets = new Date(Math.round(WEEKLY_RESETS / 60) * 60_000);
+    const line = `waits for the weekly limit, until ${resetClock(resets, new Date())}`;
+    if (waits) await until("the wait is noted", () => readLimitWait(checkout) !== null);
+    else {
+      await until("the session has printed its retry", () => existsSync(printed));
+      await sleep(300); // For hive to read it.
+    }
+    const wait = readLimitWait(checkout);
+    assert.deepEqual(wait === null ? null : { limit: wait.limit, resets: wait.resets }, waits ? { limit: "weekly", resets } : null);
+    assert.deepEqual(doing, waits ? [line] : []);
+    writeFileSync(go, "");
+    await ran;
+    assert.equal(readLimitWait(checkout), null, "the note is gone once the session goes on");
+    assert.deepEqual(doing, waits ? [line, "Going on."] : ["Going on."]);
+    assert.deepEqual(waited, waits ? [{ limit: "weekly", resets }] : []);
   });
 }

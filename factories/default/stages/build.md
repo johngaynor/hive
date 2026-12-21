@@ -4,11 +4,11 @@ The build step comes after the plan step. It makes the change that the Plan desc
 
 The human is not watching while it runs. They read the commits and the hand-off afterwards, so the commits have to match the Plan, and the hand-off has to say plainly how the build step ended and what it could not show.
 
-The build step ends with commits on the card's branch. Push nothing and open no pull request. The review step, pushing and the pull request come after this step.
+The build step ends with commits on the card's branch, brought up to date with origin's default branch before its last run of the tests, as section 3 says. Push nothing and open no pull request. The review step, pushing and the pull request come after this step.
 
 `hive test` runs all of the repo's tests, and `hive test <area> <area>` only those of the areas you name. It is the one command that runs them: any other is refused, even the `just test` that it runs. It sets up what they need first, so install nothing yourself. Wait for it, however long it takes. When the tests report as they end, hive ends a run that hangs by itself, as failed: once no test has reported for 5 minutes, or when the run still goes on a minute after the last one. It then says which, and lists the processes that it stopped. When no test has reported for 5 minutes, it also names the test files that were still running, if the tests report their files. A run through `hive dispatcher` is also ended, as failed, once it has gone on for 1 hour, and `hive test` says so. Its wait in the queue doesn't count, and has no limit. After a run in which tests failed, wherever it ran, those come last in what it prints, each with its file and error when the repo reports them. Only a run that was ended after 1 hour doesn't list them.
 
-Run `hive test --changed` while you work, and all of the tests once, with `hive test` and no areas, as your last run before the commit. `hive test --changed` picks the areas of what changed against origin's default branch, committed or not, and says which and why before it runs them. Where it can't pick them, it runs all of the tests, and says why: in a repo with no `test/changed.yaml`, one whose tests take no areas, a routine's checkout, or for a changed file that it can't place, such as `package.json`. The repo's own instructions say what an area is, and you can name areas yourself, as in `hive test <area> <area>`, such as the area of one test. Run `hive test` with no areas when hive refuses areas. It says why. Don't try to change what it names.
+Run `hive test --changed` while you work, and all of the tests once, with `hive test` and no areas, as your last run, once your work is committed and the branch is brought up to date with origin's default branch, as section 3 says. `hive test --changed` picks the areas of what changed against origin's default branch, committed or not, and says which and why before it runs them. Where it can't pick them, it runs all of the tests, and says why: in a repo with no `test/changed.yaml`, one whose tests take no areas, a routine's checkout, or for a changed file that it can't place, such as `package.json`. The repo's own instructions say what an area is, and you can name areas yourself, as in `hive test <area> <area>`, such as the area of one test. Run `hive test` with no areas when hive refuses areas. It says why. Don't try to change what it names.
 
 Never change how the repo runs its tests, such as its `test` script, to run fewer of them, not even for one run. Naming areas is the way to run fewer.
 
@@ -47,21 +47,35 @@ Stay inside the Plan. Build this Plan, not a better one you could write now:
 
 - **The code differs from the Plan in a detail** that changes nothing the card asks for, such as a helper with another name or a file that moved. Follow the code, and say so when you hand off.
 - **The Plan can't be built as written.** Following it would change what it says: a Done when item that can't be met, a different approach, or a new dependency. Ask the human before going any further: hand off as needs-human, with why, and your recommendation first.
+- **Settling a conflict with the default branch would change what a Done when item says.** You cannot settle it. Leave the merge in the worktree as it is, and hand off as needs-human, naming the files in conflict, with the resolution you recommend first, as section 3 says.
 - **A command is refused, and a Done when item can't be shown without it.** Ask the human as soon as you meet it: hand off as needs-human, naming the command in full and each item that needs it, and say which changes aren't committed yet. Give two answers, the one you recommend first. They can allow it, by adding it to the repo's list as your instructions say, and answering yes. Recommend that when the list can hold the command and it reaches nothing outside the card. Or they can have you go on with the item unshown. Once they say that they allowed it, try it, and ask again only if it is still refused.
 - **A command is refused, and you can work around it.** Go on, without asking. That is so when a test or a command you may run shows the same thing, when no Done when item needs it, such as a file you wanted to write outside the worktree, or when the human has said already to go on without it, as where the Plan has `Shown by: nobody`.
 - **Something outside the Plan.** You may find a nearby bug, a missing test or a refactor that would help. Leave it alone and say so when you hand off.
 
 ## 3. Run the tests
 
-When every Done when item has its change, run `hive test` with no areas, which runs all of the tests. The build step is done only when they all pass. Make every change before this last run, so that it tests what you commit.
+When every Done when item has its change, bring the card's branch up to date with origin's default branch, and then run `hive test` with no areas, which runs all of the tests. The build step is done only when they all pass. Make every change before this last run, so that it tests what you commit, with what the default branch has done since the card started.
 
-If a test fails, find out why and fix it. Start from the failed tests at the end of what `hive test` printed. Once you have a fix, run the area of each test that failed, and when those pass, run `hive test` with no areas again, as your last run. Change a test only when the Plan changes what that test checks, or to add a row for a new input to a case, as section 2 says. A test made to pass by weakening it is a failure you have hidden from the human.
+### Bring the branch up to date
+
+The card's branch was cut from the default branch when the card started, and other cards may have merged into the default branch since. Take in what they changed now, so that a conflict is settled and tested here, and checked in the first review, rather than found by the pr step after it. Do this before every last run of `hive test` with no areas: the first, and each one after a fix, and in a later round that the reviewer sent back.
+
+1. Commit your work first, as section 4 says, so that the merge doesn't mix with changes that aren't committed.
+2. Run `git fetch origin`.
+3. Take the default branch by a merge, never a rebase. Run `git log --oneline HEAD..origin/main`, with the repo's own default branch in place of `main`:
+   - **It shows nothing.** The card's branch holds everything on the default branch already. Make no merge commit.
+   - **It lists commits.** Merge them in with `git merge origin/main`. Resolve each file in conflict, keeping both what the card's work does and what the default branch has done since, also where they meet outside the files that conflicted, such as a function that one side renamed and the other calls. Commit the merge, by the repo's rules for commits. Note the merge commit, and each file that conflicted with how you settled it, for your hand-off.
+4. When a resolution would change what a Done when item says, you cannot settle it. Leave the merge in the worktree as it is, run no tests, and hand off as needs-human, naming the files in conflict, with the resolution you recommend first.
+
+Then run `hive test` with no areas, which now tests the merged code.
+
+If a test fails, find out why and fix it. Start from the failed tests at the end of what `hive test` printed. A test that fails only after the merge, such as one that the default branch added or changed, is yours to fix too, where the card's change and the default branch's meet. Once you have a fix, run the area of each test that failed, and when those pass, commit the fix, bring the branch up to date again, and run `hive test` with no areas again, as your last run. Change a test only when the Plan changes what that test checks, or to add a row for a new input to a case, as section 2 says. A test made to pass by weakening it is a failure you have hidden from the human.
 
 If hive ended the run because no test had reported for 5 minutes, because it still went on after the last one, or because it had gone on for 1 hour, don't just run the tests again, since the next run is likely to hang in the same way. Look for the cause by reading first: start from the test files that hive names as still running, if it names any, the processes that it says it stopped, if it lists them, and the tests that hadn't reported, and then read what your change did to them.
 
 ## 4. Commit
 
-Commit on the card's branch, by the repo's own rules for commits. Where the repo has none, write a Conventional Commits message whose type is the card's type, such as `feat: export orders as CSV`.
+Commit on the card's branch, by the repo's own rules for commits: your work before the merge in section 3, the merge itself, and each fix after a failed run. Where the repo has none, write a Conventional Commits message whose type is the card's type, such as `feat: export orders as CSV`.
 
 - Leave nothing behind: `git status` shows no changes when you are done.
 - Don't skip the repo's commit hooks. If a hook refuses the commit, fix what it names, and commit again. When you or a hook changed a file since your last run of the tests, run `hive test` with no areas again, so that it has tested the last commit.
@@ -73,6 +87,7 @@ When the commits are made, hand off:
 
 - What was built, and how many commits.
 - Which areas ran while you worked, such as those that `hive test --changed` picked, or why none did, such as what hive said when it ran all of the tests or refused areas.
+- How the branch was brought up to date with origin's default branch before that last run: the merge commit, and each file that conflicted with how you settled it, or that git merged it with no conflict, or that there was nothing to merge, so no merge commit was made.
 - That `hive test` with no areas, so all of the tests, passed on the last commit.
 - Where that last run printed `Kept Playwright's output of this run in <folder>`, that folder, with what it said the folder holds, so that the pull request can name it.
 - For each Done when item, in the Plan's order, the test or the code that makes it true, and what the test said when it failed before the change, or that it passed already, and why. The reviewer sends back an item whose new test has neither. For a test that never ends, which you didn't run unchanged, say instead that the failure before the change is the hang that the card records, with what the card says of it, and that the test's area ended and passed after the change.
@@ -91,6 +106,6 @@ In a later round, say what was done for each item the reviewer found not met and
 | A commit hook refuses the commit | Fix what it names and commit again. Never skip the hook |
 | The repo has no `just test`, and adding it isn't in the Plan | Hand off as failed, saying so |
 | `hive test` can't run, because something it needs isn't there | Hand off as failed, saying what is missing |
-| Tests still fail after you have tried what you can | Hand off as failed, with the failing tests and what you tried. Leave the work uncommitted |
+| Tests still fail after you have tried what you can | Hand off as failed, with the failing tests and what you tried. Leave the fix you were trying uncommitted |
 
 If something fails that isn't on this list, hand off as failed, with what went wrong and what you already tried, and leave the work as it is for the human. Don't work around it.

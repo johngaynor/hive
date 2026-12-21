@@ -19,7 +19,7 @@ test("the default factory reads as plan, build, review, pr, with research first 
     steps.map((step) => [step.name, step.agent, step.gates.map((gate) => gate.name), step.next.map((next) => next.step)]),
     [
       ["research", "foreman", [], ["plan", "end"]],
-      ["plan", "foreman", [], ["build"]],
+      ["plan", "foreman", ["approve-plan"], ["build"]],
       ["build", "foreman", [], ["review"]],
       ["review", "reviewer", [], ["pr", "build"]],
       ["pr", "foreman", [], ["end", "review"]],
@@ -32,6 +32,9 @@ test("the default factory reads as plan, build, review, pr, with research first 
   assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/research"]], "only pr gives cards, which start at research");
   assert.deepEqual(steps.map(({ services }) => services), ["none", "none", "data", "all", "all"], "build has the data, and review and pr the whole stack, which stays up between the two");
   assert.deepEqual(graphOf(factory).steps.map(({ services }) => services), ["none", "none", "data", "all", "all"], "the graph has them too");
+  const gate = { name: "approve-plan", prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: "The card has the label approve-plan of the group Flow.", label: "Flow/approve-plan" };
+  assert.deepEqual(factory.steps.plan!.gates, [gate], "plan asks only a card with the label Flow/approve-plan");
+  assert.deepEqual(graphOf(factory).steps.find(({ name }) => name === "plan")!.gates, [gate], "the graph gives the gate its label");
 });
 
 /** Each row is what the pr step is told of a failed check that the card's change may not explain, and the rule that says so. */
@@ -95,6 +98,12 @@ test("a step runs on its own model, or else its agent's, or else the factory's",
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-model: haiku\n");
   swap(folder, "factory.yaml", "worker: reviewer ", "x-model: fable\n      worker: reviewer ");
   assert.deepEqual(models(), ["opus", "opus", "haiku", "fable", "opus"]);
+});
+
+test("a step of an agent that isn't the main one can have x-push: false", (t) => {
+  const folder = copyOfDefault(t);
+  swap(folder, "factory.yaml", "worker: reviewer ", "x-push: false\n      worker: reviewer ");
+  assert.equal(readFactory(folder).steps.review!.push, false);
 });
 
 /** Each row is what the reviewer's worker.md has in place of `workerRole: review`, and the role that its agent then has. A missing or null role is custom, as OFS says. */
@@ -162,6 +171,9 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["an empty label for a first step", "factory.yaml", "x-label: Flow/research", 'x-label: " "', "factory.yaml start: the x-label of its edge to research must be the name of a label"],
   ["no text for a first step's label", "factory.yaml", "x-label: Flow/research", "x-label: null", "factory.yaml start: the x-label of its edge to research must be the name of a label"],
   ["a list for a first step's label", "factory.yaml", "x-label: Flow/research", "x-label: [Flow/research]", "factory.yaml start: the x-label of its edge to research must be the name of a label"],
+  ["an empty label for a gate", "factory.yaml", "x-label: Flow/approve-plan", 'x-label: ""', "factory.yaml plan: the x-label of its gate approve-plan must be the name of a label"],
+  ["no text for a gate's label", "factory.yaml", "x-label: Flow/approve-plan", "x-label: null", "factory.yaml plan: the x-label of its gate approve-plan must be the name of a label"],
+  ["a list for a gate's label", "factory.yaml", "x-label: Flow/approve-plan", "x-label: [Flow/approve-plan]", "factory.yaml plan: the x-label of its gate approve-plan must be the name of a label"],
   ["a prompt that isn't there", "factory.yaml", "stages/pr.md", "stages/ship.md", "factory.yaml pr: its prompt stages/ship.md doesn't exist"],
   ["a prompt outside the factory", "factory.yaml", "stages/pr.md", "../../README.md", "factory.yaml pr: its prompt ../../README.md is outside the factory"],
   ["a list for a step's model", "factory.yaml", "worker: foreman\n      x-model: opus", "worker: foreman\n      x-model: [opus]", "factory.yaml research: its x-model must be the name of a model"],
@@ -170,6 +182,7 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["nothing for whether a step has the web", "factory.yaml", "to: build\n", "to: build\n      x-web: null\n", "factory.yaml plan: its x-web must be true or false"],
   ["text for whether a step may push", "factory.yaml", "to: build\n", 'to: build\n      x-push: "false"\n', "factory.yaml plan: its x-push must be true or false"],
   ["nothing for whether a step may push", "factory.yaml", "to: build\n", "to: build\n      x-push: null\n", "factory.yaml plan: its x-push must be true or false"],
+  ["x-push: true on a step of an agent that isn't the main one", "factory.yaml", "worker: reviewer ", "x-push: true\n      worker: reviewer ", "factory.yaml review: its x-push can only be true for a step of foreman, the blueprint's worker, since any other agent can only read"],
   ["text for whether a step keeps its services up", "factory.yaml", "to: build\n", 'to: build\n      x-keep-services: "true"\n', "factory.yaml plan: its x-keep-services must be true or false"],
   ["nothing for whether a step keeps its services up", "factory.yaml", "to: build\n", "to: build\n      x-keep-services: null\n", "factory.yaml plan: its x-keep-services must be true or false"],
   ["a word for a step's services that isn't one", "factory.yaml", "x-services: none\n", "x-services: database\n", "factory.yaml plan: its x-services must be none, data, all or a list of service names"],

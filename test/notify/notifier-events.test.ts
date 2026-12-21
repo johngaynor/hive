@@ -17,7 +17,7 @@ import { holdOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, LIMIT, test } from "../dispatching.ts";
-import { answered, clonedRepo, copyOfDefault, fakeClaude, newRun, swap, until } from "../fake-claude.ts";
+import { PLAN_GATE, answered, clonedRepo, copyOfDefault, fakeClaude, newRun, swap, until } from "../fake-claude.ts";
 import { FACTORY, asks, leftSliced, workingClaude } from "../fake-cli.ts";
 import { fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram } from "../fake-telegram.ts";
@@ -27,7 +27,7 @@ const PAIRED = 111;
 const OTHER = 222;
 
 /** Every event, as `~/.hive/notify` names them. */
-const ALL = ["started", "needs-human", "failed", "pr-opened", "waiting-on-you", "merged", "routine-ended"] satisfies EventName[];
+const ALL = ["started", "needs-human", "failed", "pr-opened", "waiting-on-you", "limit-wait", "merged", "routine-ended"] satisfies EventName[];
 
 /** Where the notifier is told which events to send. */
 const NOTIFY = path.join(homedir(), ".hive/notify");
@@ -89,6 +89,7 @@ const EVENTS: [event: EventName, fields: EventFields, head: string, silent: bool
   ["needs-human", { ...CARD, summary: "plan asks you: Text or a number?", issue: LINEAR, question: "Text or a number?", recommends: true }, "lab-12-a-card: A card", false, [["Open in Linear", LINEAR]]],
   ["failed", { ...CARD, summary: "build failed: No.", issue: GITHUB }, "lab-12-a-card: A card", false, [["Open issue", GITHUB]]],
   ["waiting-on-you", { ...CARD, summary: "Needs you: held back", pull: PULL, issue: LINEAR }, "lab-12-a-card: A card", false, [["Open PR", PULL], ["Open in Linear", LINEAR]]],
+  ["limit-wait", { ...CARD, summary: "build waits for the weekly limit, until Mon 6am", issue: LINEAR }, "lab-12-a-card: A card", true, [["Open in Linear", LINEAR]]],
   ["started", { ...CARD, summary: "Started, at plan" }, "lab-12-a-card: A card", true, []],
   ["pr-opened", { ...CARD, summary: `pr opened its pull request, ${PULL}`, pull: PULL }, "lab-12-a-card: A card", true, [["Open PR", PULL]]],
   ["merged", { ...CARD, summary: `Merged, ${PULL}`, pull: PULL }, "lab-12-a-card: A card", true, [["Open PR", PULL]]],
@@ -119,7 +120,7 @@ async function seenToLast(saved: (name: string) => string | null) {
   await wait(1200); // Several passes, so that nothing more is sent, and nothing is said again.
 }
 
-const DEFAULTS = ["needs-human", "failed", "waiting-on-you"];
+const DEFAULTS = ["needs-human", "failed", "waiting-on-you", "limit-wait"];
 
 /** Each row is how `~/.hive/notify` is, the events that are then sent, and what the notifier's output says once of it, if anything. */
 const SWITCHES: [name: string, notify: string | null | { folder: true }, sent: string[], says: RegExp | null][] = [
@@ -142,7 +143,7 @@ for (const [name, notify, sent, says] of SWITCHES) {
     else {
       assert.equal(problems.length, 1, notifier.said());
       assert.match(problems[0]!, says);
-      assert.match(problems[0]!, /so the notifier sends the defaults: needs-human, failed, waiting-on-you\./);
+      assert.match(problems[0]!, /so the notifier sends the defaults: needs-human, failed, waiting-on-you, limit-wait\./);
       for (const event of ALL) assert.ok(problems[0]!.includes(event), `${event} isn't in ${problems[0]}`);
     }
     assert.equal(await notifier.stop(), 130);
@@ -232,7 +233,7 @@ const QUESTION: Run["handoffs"] = [{ step: "plan", text: "Text or a number?", ne
 /** A factory whose plan step has a gate after it. */
 function gated(t: TestContext): string {
   const factory = copyOfDefault(t);
-  swap(factory, "factory.yaml", "      to: build\n", "      to: build\n      gates:\n        approval: { prompt: Approve the plan., outputs: Approved. }\n");
+  swap(factory, "factory.yaml", PLAN_GATE, "approval: { prompt: Approve the plan., outputs: Approved. }");
   return factory;
 }
 

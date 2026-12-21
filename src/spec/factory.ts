@@ -46,7 +46,7 @@ export interface Step {
   model: string;
   /** Whether its agent can search the web and read pages. */
   web: boolean;
-  /** Whether the main agent may commit, push and open a pull request in it. Any other agent can only read, whatever this says. */
+  /** Whether the main agent may commit, push and open a pull request in it. Only the blueprint's worker writes and pushes: any other agent can only read, and hive refuses `x-push: true` on its step. */
   push: boolean;
   /** The label of the card that its agent gives beside its report, in a routine, or of those it can give beside what it asks the human, in a factory. Empty when it gives none. */
   card: string;
@@ -82,8 +82,10 @@ export interface Gate {
   name: string;
   prompt: string;
   outputs: string;
-  /** When the gate applies. It always does when this isn't there. */
+  /** When the gate applies, for people to read. It always does when this isn't there. */
   when?: string;
+  /** The label that a card has to have, as it started, for the gate to ask. With none, it asks every card. */
+  label?: string;
 }
 
 export interface Next {
@@ -94,6 +96,9 @@ export interface Next {
 }
 
 export const END = "end";
+
+/** OFS's `workerRole` of a worker that reviews, which is how hive tells a reviewer, whatever the factory names its steps and workers. */
+export const REVIEW_ROLE = "review";
 
 /** A factory that can't be used, with everything found wrong with it. */
 export class FactoryError extends HiveError {
@@ -143,6 +148,10 @@ export function readFactory(folder: string): Factory {
     const { "x-web": web = false, "x-push": push = true, "x-keep-services": keepServices = false } = stage;
     if (typeof web !== "boolean") problems.push(`${where}: its x-web must be true or false`);
     if (typeof push !== "boolean") problems.push(`${where}: its x-push must be true or false`);
+    // Only the main agent may write. A step of any other can only read, so an x-push: true there would ask what can't be given.
+    if (stage["x-push"] === true && stage.worker !== blueprint.worker) {
+      problems.push(`${where}: its x-push can only be true for a step of ${blueprint.worker}, the blueprint's worker, since any other agent can only read`);
+    }
     if (typeof keepServices !== "boolean") problems.push(`${where}: its x-keep-services must be true or false`);
     const card = "x-card" in stage ? stage["x-card"] : "";
     if ("x-card" in stage && (typeof card !== "string" || card.trim() === "")) problems.push(`${where}: its x-card must be the name of a label`);
@@ -160,7 +169,15 @@ export function readFactory(folder: string): Factory {
       prompt: readPrompt(folder, stage.prompt, where, problems),
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
-      gates: Object.entries(stage.gates ?? {}).map(([gateName, gate]) => ({ name: gateName, ...only(gate, "prompt", "outputs", "when") })),
+      gates: Object.entries(stage.gates ?? {}).map(([gateName, gate]): Gate => {
+        const read = { name: gateName, ...only(gate, "prompt", "outputs", "when") };
+        if (!(LABEL in gate)) return read;
+        const label = gate[LABEL];
+        // OFS's schema lets a tool's own keys hold anything.
+        if (typeof label === "string" && label.trim() !== "") return { ...read, label };
+        problems.push(`${where}: the ${LABEL} of its gate ${gateName} must be the name of a label`);
+        return read;
+      }),
       next,
     };
   }
@@ -231,7 +248,7 @@ export function graphOf(factory: Factory): FactoryGraph {
       push,
       card,
       services,
-      gates: gates.map(({ name: gate, prompt, outputs, when }) => ({ name: gate, prompt, outputs, ...(when === undefined ? {} : { when }) })),
+      gates: gates.map(({ name: gate, prompt, outputs, when, label }) => ({ name: gate, prompt, outputs, ...(when === undefined ? {} : { when }), ...(label === undefined ? {} : { label }) })),
     })),
     starts: [...factory.labelled.map(({ step, label }) => ({ step, label })), { step: factory.first }],
     edges: steps.flatMap(({ name, next }) => next.map(({ step, when }) => ({ from: name, to: step, ...(when === undefined ? {} : { when }) }))),
@@ -321,6 +338,12 @@ export function firstStep({ first, labelled }: Factory, labels: string[]): strin
   return labelled.find(({ label }) => labels.includes(label))?.step ?? first;
 }
 
+/** Those of `labels` that a gate of the factory asks for, in the order of `labels`, each once. */
+export function gateLabels({ steps }: Factory, labels: string[]): string[] {
+  const named = new Set(Object.values(steps).flatMap(({ gates }) => gates.flatMap(({ label }) => (label === undefined ? [] : [label]))));
+  return [...new Set(labels.filter((label) => named.has(label)))];
+}
+
 // The files
 
 const SPEC = "factory.yaml";
@@ -387,13 +410,14 @@ interface OfsStage {
   prompt?: string | { file: string };
   inputs?: string;
   outputs?: string;
-  gates?: Record<string, { prompt: string; outputs: string; when?: string }>;
+  /** A gate's `x-label` is hive's own key too: the label of the cards that it asks. */
+  gates?: Record<string, { prompt: string; outputs: string; when?: string; [LABEL]?: unknown }>;
   to: OfsEdges;
   /** hive's own key, since OFS has no model for a stage. */
   "x-model"?: unknown;
   /** hive's own key too: whether the stage's agent can use the web. */
   "x-web"?: unknown;
-  /** And this one: whether the stage's agent may commit, push and open a pull request. It may when the key isn't there. */
+  /** And this one: whether the stage's agent may commit, push and open a pull request. It may when the key isn't there. Only the blueprint's worker writes and pushes, so hive refuses `true` on a stage of any other worker, which can only read. */
   "x-push"?: unknown;
   /** And this one: the label of the cards that the stage's agent gives. */
   "x-card"?: unknown;

@@ -22,6 +22,7 @@ import { HiveError, saidBy } from "../error.ts";
 import { readFactory } from "../spec/factory.ts";
 import { failedPart, forAgent } from "./failed.ts";
 import { noteInUse } from "./in-use.ts";
+import { hidden } from "../agent/hidden.ts";
 import { keylessEnv } from "../agent/keys.ts";
 import { endedIn, logTests } from "../card/log.ts";
 import type { Tested } from "../card/log.ts";
@@ -620,9 +621,14 @@ function stopUnder(shell: ChildProcess, signal: NodeJS.Signals): void {
 /** What sandboxes the tests on a Mac. */
 const SANDBOX = "/usr/bin/sandbox-exec";
 
-/** What sandbox.sh goes by that is the same wherever the tests run: the profile, the checkout of hive that the tests aren't to write, and the ssh-agent's socket, which they aren't to reach, as this process has it, since a worker gives worker.sh no SSH_AUTH_SOCK. */
+/**
+ * What sandbox.sh goes by that is the same wherever the tests run: the profile, the checkout of hive that the tests
+ * aren't to write, the ssh-agent's socket, which they aren't to reach, as this process has it, since a worker gives
+ * worker.sh no SSH_AUTH_SOCK, and what the agents' sandbox hides, which they aren't to read, one to a line. That is
+ * as this process's environment has it, which runs on the machine that runs the tests, as a worker's does.
+ */
 export function sandboxSettings(): string {
-  return `sandbox_profile=${quoted(scriptText("sandbox.sb"))}\nhive_checkout=${quoted(realpathSync(HIVE))}\nagent_socket=${quoted(process.env.SSH_AUTH_SOCK ?? "")}\n`;
+  return `sandbox_profile=${quoted(scriptText("sandbox.sb"))}\nhive_checkout=${quoted(realpathSync(HIVE))}\nagent_socket=${quoted(process.env.SSH_AUTH_SOCK ?? "")}\nhidden_places=${quoted(hidden(process.env).join("\n"))}\n`;
 }
 
 /** Why hive test doesn't run the tests of the checkout of hive that it runs from. */

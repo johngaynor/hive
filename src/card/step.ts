@@ -6,15 +6,17 @@ import path from "node:path";
 import { linked, startHint } from "./card.ts";
 import { sourceOf } from "./source.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "../agent/claude.ts";
+import type { SessionSpec } from "../agent/claude.ts";
 import { COMMANDS_FILE, readRepo } from "../spec/commands.ts";
 import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, copyOwnDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, linksOfNamed, repoDesignPrompt, splitDesignLinks } from "../spec/design.ts";
 import { designsOf } from "../spec/designs-of.ts";
-import { END } from "../spec/factory.ts";
+import { END, REVIEW_ROLE } from "../spec/factory.ts";
 import type { Agent, Factory, Step } from "../spec/factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
 import type { CardStart, CaseCard, Handoff, Run, Slice, Told } from "./run-types.ts";
 import { freeKeptSlot } from "./kept.ts";
+import { gatesOf } from "./position.ts";
 import { appLine, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
 import { otherReposOf, spaceGuidance } from "../spec/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../spec/space.ts";
@@ -25,8 +27,10 @@ export function isSeenTo({ put }: CaseCard): boolean {
   return put !== undefined && !("how" in put && put.how === "made" && put.start === undefined);
 }
 
-/** Runs `step` next in `run`, and tells `doing` what its agent does. The main agent carries on the session of its last step, unless that was another step and had the web. Any other agent starts a fresh one. */
-export async function runStep(factory: Factory, step: Step, run: Run, doing?: (text: string) => void): Promise<Handoff> {
+/** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web. Any other agent starts a fresh one. */
+export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
+  // Only the gates that ask in this run count, for what the agent is told and whether its brief is kept.
+  const step: Step = { ...inSpec, gates: gatesOf(inSpec, run) };
   const { card, issue, folder, handoffs, told } = run;
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
@@ -59,7 +63,7 @@ export async function runStep(factory: Factory, step: Step, run: Run, doing?: (t
   const artboards = artboardPrompt(folder, prototypes);
   const repoDesigns = repoDesignPrompt(folder, named);
   // Only a reviewer checks the change against the designs, by its role, since a factory names its steps as it likes.
-  const designReview = agent.role === "review" ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
+  const designReview = agent.role === REVIEW_ROLE ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
   // Last before the session, since what is up stays so until the run stops or a step needs others.
   const wanted = wantedServices(services, step.services);
   // A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead. A stack kept for a pull request gives up its slot instead.
@@ -94,6 +98,7 @@ export async function runStep(factory: Factory, step: Step, run: Run, doing?: (t
     settings,
     others: others.map(({ folder }) => folder),
     doing,
+    waiting,
   });
   const { status, handoff, brief, recommends, next = step.next[0]!.step, slices = [], cards = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; brief?: string; recommends?: boolean; next?: string; slices?: Slice[]; cards?: CaseCard[] };
   // Only the human reads a brief, so it is kept only where they are asked something.
@@ -101,7 +106,7 @@ export async function runStep(factory: Factory, step: Step, run: Run, doing?: (t
   const short = asks && brief !== undefined ? briefOf(brief) : "";
   const yes = status === "needs-human" && recommends === true ? { recommends: true as const } : {};
   // A reviewer's hand-off ends with where the human can open the running app, by its role, as with the designs. It comes after the cards too.
-  const app = agent.role === "review" ? appLine(up) : "";
+  const app = agent.role === REVIEW_ROLE ? appLine(up) : "";
   const tail = app === "" ? "" : `\n\n${app}`;
   const ended: Handoff = { step: step.name, text: `${handoff.trim()}${tail}`, ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, answers: [] };
   if (status === "needs-human" && cards.length > 0) {

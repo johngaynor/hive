@@ -10,10 +10,13 @@ import type { Payer } from "./billing.ts";
 import type { Settings } from "../spec/commands.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { GH_COMMANDS } from "./guard.ts";
+import { hidden, movedIn } from "./hidden.ts";
 import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
 import { hearInterrupt, whenKilled } from "../card/stop.ts";
 import { git } from "../git/git.ts";
 import { agentNote } from "../card/run-file.ts";
+import { clearLimitWait, limitWaitOf, limitWaitText, noteLimitWait } from "./limit-wait.ts";
+import type { LimitWait } from "./limit-wait.ts";
 import { limitLine } from "./resets.ts";
 import type { Limit } from "./resets.ts";
 
@@ -48,6 +51,8 @@ export interface SessionSpec {
   started?: (() => void) | undefined;
   /** Told what the agent does while it does it, a short line at a time. */
   doing?: ((text: string) => void) | undefined;
+  /** Told once at the start of each wait for a usage limit to reset, which retries within that wait don't start again. */
+  waiting?: ((wait: LimitWait) => void) | undefined;
   /** Ends the session, for a hive that goes on after a signal to clean up. Its reason is the signal. */
   stop?: AbortSignal | undefined;
 }
@@ -146,12 +151,14 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const pass = () => stop?.reason !== "SIGINT" && running.child.kill("SIGTERM");
   stop?.addEventListener("abort", pass);
   running.child.stdin?.end(spec.message);
-  if (doing !== undefined) {
-    createInterface({ input: running.child.stdout! }).on("line", (line) => {
-      for (const text of seenIn(eventIn(keyless(line)), spec.folder)) doing(text);
-    });
-  }
+  const waits = limitWaits(spec);
+  createInterface({ input: running.child.stdout! }).on("line", (line) => {
+    const event = eventIn(keyless(line));
+    waits.seen(event);
+    if (doing !== undefined) for (const text of seenIn(event, spec.folder)) doing(text);
+  });
   const { code, ...printed } = await ended;
+  waits.ended();
   const [stdout, stderr] = [keyless(printed.stdout), keyless(printed.stderr)];
   stop?.removeEventListener("abort", pass);
   if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
@@ -200,6 +207,44 @@ function eventIn(line: string): Event | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Follows the session's waits for a usage limit. The first `api_retry` that
+ * carries a `usage_limit` starts one: it is noted for the watch and the panel,
+ * and `doing` and `waiting` are told. Retries within it start none. The first
+ * later event that isn't an `api_retry` ends it, since the session went on, as
+ * does the end of the session. An `api_retry` with no `usage_limit`, as for an
+ * overload or from an older Claude Code, is no wait.
+ */
+function limitWaits({ folder, doing, waiting }: SessionSpec): { seen: (event: Event | null) => void; ended: () => void } {
+  let open = false;
+  /** The note is only for the panel and the watch, so a session goes on without it. */
+  const tryTo = (change: () => void) => {
+    try {
+      change();
+    } catch {
+      // What the panel and the watch show only lags behind.
+    }
+  };
+  const end = () => {
+    if (!open) return;
+    open = false;
+    tryTo(() => clearLimitWait(folder));
+  };
+  return {
+    seen: (event) => {
+      if (event === null) return;
+      if (event.type !== "system" || event.subtype !== "api_retry") return end();
+      const wait = limitWaitOf(event.usage_limit);
+      if (wait === null || open) return;
+      open = true;
+      tryTo(() => noteLimitWait(folder, wait));
+      doing?.(`waits for ${limitWaitText(wait)}`);
+      waiting?.(wait);
+    },
+    ended: end,
+  };
 }
 
 /** What an event shows the agent to do, a short line for each thing: what it says, the tools it uses, and those that fail. */
@@ -283,62 +328,6 @@ function guard({ folder, push }: SessionSpec, { own, shared }: GitFolders): obje
 
 /** What runs the tests. It is the one command that a routine's agent can run, exactly as it is here, beside those that only read. */
 export const TESTS = "hive test";
-
-/** The value of a variable of `env` that names a folder, without a trailing `/`, or undefined when it is unset, empty or not an absolute path, which gh, git and Claude Code don't go by either. */
-function folderIn(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const value = env[name];
-  return value !== undefined && path.isAbsolute(value) ? value.replace(/(?<=.)\/+$/, "") : undefined;
-}
-
-/** Where the user has moved gh's folder, git's stored passwords and Claude Code's folder, by GH_CONFIG_DIR, XDG_CONFIG_HOME and their own CLAUDE_CONFIG_DIR in hive's environment, each where that is set. */
-function movedIn(env: NodeJS.ProcessEnv): { gh?: string; gitCredentials?: string; claude?: string } {
-  const xdg = folderIn(env, "XDG_CONFIG_HOME");
-  return {
-    gh: folderIn(env, "GH_CONFIG_DIR") ?? (xdg && path.join(xdg, "gh")),
-    gitCredentials: xdg && path.join(xdg, "git", "credentials"),
-    claude: folderIn(env, "CLAUDE_CONFIG_DIR"),
-  };
-}
-
-/**
- * Where keys, sign-ins and what the user typed are, which no command in the
- * sandbox may read: hive's own; those of ssh and gh; git's stored passwords
- * (`~/.netrc`, `~/.git-credentials`, `~/.config/git/credentials`); the tokens
- * of npm, Docker and Kubernetes; Claude Code's own sign-in, history and
- * transcripts; and the shell's history. Git in the sandbox could otherwise
- * read them by an option that names a file, which the guard also refuses. The
- * sandbox covers only commands, so SECRETS keeps the Read tool from the keys.
- * Where the user has moved them, as hive's environment says, they are hidden
- * there too: gh's folder at `GH_CONFIG_DIR`, or else `$XDG_CONFIG_HOME/gh`;
- * git's `$XDG_CONFIG_HOME/git/credentials`; and the sign-in, `.claude.json`,
- * history and transcripts in the user's own `CLAUDE_CONFIG_DIR`. That is
- * hive's, not the account's folder that a session may get, which is in
- * `~/.hive`.
- */
-function hidden(env: NodeJS.ProcessEnv = process.env): string[] {
-  const { gh, gitCredentials, claude } = movedIn(env);
-  const own = claude === undefined ? [] : [".credentials.json*", ".claude.json", "history.jsonl", "projects"].map((file) => path.join(claude, file));
-  return [...HIDDEN, ...(gh === undefined ? [] : [gh]), ...(gitCredentials === undefined ? [] : [gitCredentials]), ...own];
-}
-
-/** Those of hidden at their default places. */
-const HIDDEN = [
-  "~/.hive",
-  "~/.ssh",
-  "~/.config/gh",
-  "~/.netrc",
-  "~/.git-credentials",
-  "~/.config/git/credentials",
-  "~/.npmrc",
-  "~/.docker/config.json",
-  "~/.kube/config",
-  "~/.claude.json",
-  "~/.claude/history.jsonl",
-  "~/.claude/projects",
-  "~/.zsh_history",
-  "~/.bash_history",
-  "~/.zsh_sessions",
-];
 
 /**
  * The rules that keep the Read tool, the only tool of these sessions that reads
