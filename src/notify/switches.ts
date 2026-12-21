@@ -17,6 +17,7 @@ export const DEFAULTS: Record<EventName, boolean> = {
   "failed": true,
   "pr-opened": false,
   "waiting-on-you": true,
+  "limit-wait": true,
   "merged": false,
   "routine-ended": false,
 };

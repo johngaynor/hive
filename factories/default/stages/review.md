@@ -20,7 +20,7 @@ Check by reading. The build step ended with `hive test` passing on these commits
 
 The last hand-off is then the pr step's, and it names the commits of the fix. The work passed a review before, so check only the fix, and anything the build step did for it since. Read how the repo works, as section 1 says, then read the fix:
 
-- **A merge that had conflicts.** `git show <the merge commit>` shows the places where the two sides were put together by hand. Compare them with what each side did: `git diff <the merge commit>^2...<the merge commit>^1` is the card's side, and `git diff <the merge commit>^1...<the merge commit>^2` the default branch's. Check that the result keeps both, also where they meet outside the files that conflicted, such as a function that one side renamed and the other calls. A side's change that is lost is at least **Important**.
+- **A merge that had conflicts.** These rules hold for a merge of the default branch by the build step too, as section 1 says. `git show <the merge commit>` shows the places where the two sides were put together by hand. Compare them with what each side did: `git diff <the merge commit>^2...<the merge commit>^1` is the card's side, and `git diff <the merge commit>^1...<the merge commit>^2` the default branch's. Check that the result keeps both, also where they meet outside the files that conflicted, such as a function that one side renamed and the other calls. A side's change that is lost is at least **Important**.
 - **A fix for a failed check.** Read it with `git show <the commit>`. Check that it puts right what the check's log points at, and doesn't hide it, such as by weakening the test that failed.
 - **Changes that the human's review asked for.** The review's text and its line comments are under the hand-off that the card was sent back after. Read the changes with `git show <the commit>`. Check that each thing the review asks for is made, at the file and line it names, that nothing it didn't ask for is changed, and that a change to behaviour has a test. A thing it asks for that isn't made is at least **Important**.
 
@@ -35,6 +35,8 @@ Read the repo's `CLAUDE.md`, `AGENTS.md` and `README`, where they are there, and
 - **Rules for a change like this one.** A list that a new file must be added to, docs that change when the behaviour does, a version that only a release changes.
 
 Then read the range: `git log --oneline origin/main..HEAD` lists its commits and `git diff origin/main...HEAD` shows what they changed. Read the code around each change, and what calls it, since a defect is often in how a change meets the code it does not touch.
+
+The build step brings the card's branch up to date with the default branch before its last run of the tests, so the range can hold a merge of it: `git log --merges --oneline origin/main..HEAD` lists each. The build step's hand-off names each merge, and the files that conflicted. Check a merge that had conflicts by the rules for **A merge that had conflicts** under "When the pr step sent a fix": compare how it was settled with what each side did, and check that it keeps both. A side's change that the merge lost is a finding of at least **Important**. A merge that git made with no conflict needs only what the rest of this review checks.
 
 ## 2. Check each Done when item
 
