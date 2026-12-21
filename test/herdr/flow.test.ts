@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CARD_H, cardsOnSteps, layoutOf } from "../../herdr/mods/hive/flow.js";
-import { END, graphOf, readFactory } from "../../src/spec/factory.ts";
+import { END, graphOf, readFactory } from "../../src/factory/factory.ts";
 
 /** A step of a made-up graph, with nothing but its name that the layout reads. */
 const step = (name: string) => ({ name, agent: "foreman", main: true, model: "", web: false, push: true, card: "", gates: [] });

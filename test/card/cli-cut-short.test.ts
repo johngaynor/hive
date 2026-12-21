@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { END } from "../../src/spec/factory.ts";
+import { END } from "../../src/factory/factory.ts";
 import { isLocked, saveRun } from "../../src/card/run-file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { clonedRepo, didOf, fakeGh, ghPull, newRun, until } from "../fake-claude.ts";

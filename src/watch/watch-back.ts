@@ -11,7 +11,7 @@ import { isBehind, reviewComments, signedInAs, turnOffAutoMerge, updateBranch } 
 import type { Pull, Review, ReviewComment } from "../git/pulls.ts";
 import { noteDid } from "../card/log.ts";
 import { MOST_TIMES, QUESTION, fixedAt, issuesShown, sentBackTo, sentFor } from "../card/position.ts";
-import { readFactory } from "../spec/factory.ts";
+import { readFactory } from "../factory/factory.ts";
 import { savedAt, saveRun } from "../card/run-file.ts";
 import type { Note, Run, Updated } from "../card/run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";

@@ -12,7 +12,7 @@ import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { clock } from "../../src/agent/resets.ts";
-import { END } from "../../src/spec/factory.ts";
+import { END } from "../../src/factory/factory.ts";
 import { lockWatch, saveSeen } from "../../src/watch/watch-file.ts";
 import { CLI, LIMIT, test } from "../dispatching.ts";
 import { PLAN_GATE, answered, clonedRepo, copyOfDefault, fakeClaude, newRun, ownSpaceFolder, setEnv, swap, until } from "../fake-claude.ts";

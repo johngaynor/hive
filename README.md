@@ -441,7 +441,9 @@ gh repo edit --enable-auto-merge --enable-squash-merge
 | Packages | `package.json`, its lock file and `.npmrc` | A change can bring in someone else's code, which runs with the tests, and can change what a test command does |
 | What instructs agents | `CLAUDE.md`, `REVIEW.md`, `.claude/` and `.mcp.json` | A change tells every later agent what to do, and can give it more tools and permissions |
 | What agents may run | The scripts that [`commands`](#more-commands-for-the-agents) names | The command stays the same, but a change to its script has it do something else |
-| Code that decides who may do what | In hive's own repo, the files in `src/` that decide what agents may do and what merges | A change can take a limit away for all that comes after it |
+| Code that runs by itself once merged | In hive's own repo, all of `src/`, `herdr/` and `schemas/` | A change can take a limit away for all that comes after it, or run any command with your rights |
+
+In a repo whose merged code runs by itself, as hive's own does once the watch pulls it and restarts into it, list the whole of that code, not only the files that seem to decide what agents may do. Any file there can run a command with your rights, outside any sandbox, and so can weaken every limit at once.
 
 List a file before it is there, such as `.mcp.json`, when adding it would matter as much. Add any others that matter, such as the repo's migrations:
 
