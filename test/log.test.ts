@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { SessionError } from "../src/agent/claude.ts";
 import { readFactory } from "../src/factory/factory.ts";
 import type { Entry } from "../src/card/log.ts";
-import { logTests, readLog } from "../src/card/log.ts";
+import { logStep, logTests, readLog } from "../src/card/log.ts";
+import { runStep } from "../src/card/step.ts";
 import { logSummary } from "../src/card/log-summary.ts";
 import { runCard } from "../src/card/run.ts";
 import { git } from "../src/git/git.ts";
@@ -178,5 +179,29 @@ for (const [what, spoil] of SPOILED) {
     const run = newRun("A card", folder);
     assert.equal(await runCard(factory, run, { doing: () => spoil(path.join(checkout, ".git/hive-log.jsonl")) }), "gate");
     assert.deepEqual(readRun(folder)!.handoffs.map(({ text }) => text), ["The plan.", "Which?"]);
+  });
+}
+
+const missing = { grade: "Important", class: "missing error check" };
+const notMet = { grade: "Not met", class: "test missing" };
+
+/** Each row is how a step with x-findings ends, the findings it gives, and those that its end line then has. */
+const FOUND: [what: string, answer: object, line: Partial<Entry>][] = [
+  ["done with two findings, padded with spaces", { status: "done", handoff: "Sent back.", next: "build", findings: [{ grade: " Important ", class: "  missing error check\t" }, { grade: "Not met", class: " test missing" }] }, { event: "done", next: "build", findings: [missing, notMet] }],
+  ["needs-human with one", { status: "needs-human", handoff: "Build again?", findings: [missing] }, { event: "needs-human", findings: [missing] }],
+  ["failed with one", { status: "failed", handoff: "It can't be checked.", findings: [notMet] }, { event: "failed", findings: [notMet] }],
+  ["an empty list", { status: "done", handoff: "All met.", next: "qa", findings: [] }, { event: "done", next: "qa" }],
+  ["no list", { status: "done", handoff: "All met.", next: "qa" }, { event: "done", next: "qa" }],
+];
+
+for (const [what, answer, line] of FOUND) {
+  test(`the end line of a step with x-findings keeps them, trimmed and in order, when it ends ${what}`, async (t) => {
+    fakeClaude(t, [JSON.stringify({ type: "result", session_id: "review", total_cost_usd: 0.3, result: "", structured_output: answer })]);
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    const run = newRun("A card", folder);
+    await logStep(run, "review", () => runStep(factory, factory.steps.review!, run));
+    const { time, card, run: began, seconds, ...rest } = readLog(path.join(checkout, ".git/hive-log.jsonl")).at(-1)!;
+    assert.deepEqual(rest, { step: "review", cost: 0.3, session: "review", ...line });
   });
 }

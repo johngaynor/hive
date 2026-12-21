@@ -130,6 +130,13 @@ List the findings most severe first, each ending with the round that found it, a
 
 The round is 1 the first time, and one more each time the work has been sent back to the build step before.
 
+Give in `findings` what this round found, whatever the status, for hive's log. The Review still says all of it:
+
+- One item for each finding of this round, with its grade, `Critical`, `Important` or `Minor`, and its class of bug, as its line in the Review has them.
+- One item for each Done when item that this round found not met, with the grade `Not met`, and as its class the one of these that fits: `test missing`, `test checks less than the item`, `test not seen to fail` or `code doesn't do it`.
+
+Don't give again the findings carried over from an earlier round. When this round found none, and every item was met, leave `findings` out.
+
 Then choose what comes next. The first of these comes before the others, and **Not shown yet.** is only for a Review that asks it:
 
 - **A refused command leaves an item unshown.** Hand off as needs-human, with the Review and the question. Name the command in full and each item that needs it, and give two answers, the one you recommend first. They can allow it, by adding it to the repo's list as your instructions say, and answering yes. Recommend that when the list can hold the command and it reaches nothing outside the card. Or they can have the run go on with the item unshown, and the pull request then says that nobody has shown it. When this is also the second failed review, ask both at once.
