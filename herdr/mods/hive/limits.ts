@@ -53,8 +53,7 @@ export interface Limit {
 export interface Limits {
   /** When Anthropic gave these figures, in ms since 1970. With no connection, Claude Code gives the last ones it got. */
   asOf: number;
-  /** Null when Claude Code gives no figure for it, such as when the subscription has no such limit now. */
-  fiveHour: Limit | null;
+  /** Null when Claude Code gives no figure for it. */
   weekly: Limit | null;
 }
 
@@ -70,7 +69,7 @@ interface Who {
 }
 interface Usage {
   rate_limits_available: boolean;
-  rate_limits: { five_hour?: Window | null; seven_day?: Window | null; seven_day_breakdown?: { as_of?: string } | null } | null;
+  rate_limits: { seven_day?: Window | null; seven_day_breakdown?: { as_of?: string } | null } | null;
 }
 
 interface Window {
@@ -110,7 +109,6 @@ export function limitsIn(output: string, now = new Date()): Limits | null {
   const asOf = limits.seven_day_breakdown?.as_of;
   return {
     asOf: asOf === undefined ? now.getTime() : Date.parse(asOf),
-    fiveHour: limitOf(limits.five_hour, now),
     weekly: limitOf(limits.seven_day, now),
   };
 }

@@ -2,15 +2,19 @@
 // from hive's own catalog, and the Compose file that hive would run for them.
 // A repo picks a recipe and fills in its specifics. hive owns the rest: the
 // image, the healthcheck, and the host ports, which a repo can never set, so
-// that Docker picks each one and no two cards' ports can clash.
+// that Docker picks each one and no two cards' ports can clash. Each is
+// published on 127.0.0.1, and on this Mac's tailnet address when it has one,
+// never on every network.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, totalmem } from "node:os";
+import { BlockList, isIP, isIPv6 } from "node:net";
+import { homedir, networkInterfaces, totalmem } from "node:os";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { stringify } from "yaml";
 import { HiveError } from "../error.ts";
+import { HOST, addressFile } from "../tests/reach.ts";
 import type { StepServices } from "./factory.ts";
 import { hiveFolder, save } from "../files.ts";
 import { ignoreFile } from "../git/git.ts";
@@ -197,10 +201,49 @@ function literalEnv(env: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(env).map(([name, value]) => [name, literal(value)]));
 }
 
-/** The Compose file that runs the services, with the command services in `checkout`. Every port is the container's alone, so Docker picks the host's. */
-export function composeFile(services: Services, checkout: string): string {
+/** The one address that each service is always published on, so that this Mac alone reaches it. */
+const LOOPBACK = HOST;
+
+/**
+ * The addresses that the services are published on: 127.0.0.1, and the
+ * address in ~/.hive/address when that is an IP address that this Mac has now,
+ * such as its Tailscale address. When the file names another, `why` says why it
+ * was left out. It never throws, since the dispatcher's file mustn't keep a
+ * card's services from coming up.
+ */
+export function serviceAddresses(): { hosts: string[]; why?: string } {
+  const hosts = [LOOPBACK];
+  const file = `~/.hive/${path.basename(addressFile())}`;
+  const alone = `The services are on ${LOOPBACK} alone.`;
+  let address: string;
+  try {
+    address = readFileSync(addressFile(), "utf8").trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { hosts };
+    return { hosts, why: `${file} can't be read: ${(error as Error).message}. ${alone}` };
+  }
+  if (address === "") return { hosts };
+  if (isIP(address) === 0) return { hosts, why: `${file} holds ${JSON.stringify(address)}, which is no IP address. ${alone}` };
+  if (isAmong(address, [LOOPBACK])) return { hosts };
+  const own = Object.values(networkInterfaces()).flatMap((all) => (all ?? []).map((one) => one.address.replace(/%.*$/, "")));
+  if (!isAmong(address, own)) return { hosts, why: `${file} names ${address}, which this Mac doesn't have now. If it is a Tailscale address, see that Tailscale is on. ${alone}` };
+  return { hosts: [...hosts, address] };
+}
+
+/** Whether an IP address is one of those, in whatever way it is written, such as 0:0:0:0:0:0:0:1 for ::1. */
+function isAmong(address: string, those: string[]): boolean {
+  const family = (one: string) => (isIPv6(one) ? "ipv6" : "ipv4");
+  const list = new BlockList();
+  for (const one of those.filter((one) => isIP(one) !== 0)) list.addAddress(one, family(one));
+  return list.check(address, family(address));
+}
+
+/** The Compose file that runs the services, with the command services in `checkout`. Each port is published on each of `hosts`, with the host's port left to Docker. */
+export function composeFile(services: Services, checkout: string, hosts: string[]): string {
   // So that hive can tell which checkout a stack is for, also once the run that brought it up is gone.
   const labels = { [WORKTREE_LABEL]: literal(checkout) };
+  // Compose's long form, since its short one can't hold an IPv6 address.
+  const ports = (target: number) => hosts.map((host) => ({ target, host_ip: host }));
   const all = Object.fromEntries(
     Object.entries(services).map(([name, service]) => {
       if (service.recipe !== "command") {
@@ -211,7 +254,7 @@ export function composeFile(services: Services, checkout: string): string {
           {
             image: `${recipe.image}:${service.version ?? recipe.version}`,
             ...(Object.keys(env).length === 0 ? {} : { environment: env }),
-            ports: [String(recipe.port)],
+            ports: ports(recipe.port),
             healthcheck: { test: [...recipe.test], ...HEALTH },
             labels: { ...labels }, // A copy each, which the file shows in full, not as an alias of the first.
           },
@@ -228,7 +271,7 @@ export function composeFile(services: Services, checkout: string): string {
           volumes: [{ type: "bind", source: literal(checkout), target: "/app" }],
           command: ["sh", "-c", literal(run)],
           ...(Object.keys(service.env).length === 0 ? {} : { environment: literalEnv(service.env) }),
-          ports: [String(service.port)],
+          ports: ports(service.port),
           ...(service.depends_on.length === 0 ? {} : { depends_on: Object.fromEntries(service.depends_on.map((other) => [other, { condition: "service_healthy" }])) }),
           healthcheck: { test: ["CMD", "node", "-e", check], ...HEALTH, start_period: COMMAND_START },
           labels: { ...labels },
@@ -302,26 +345,64 @@ export function servicesFor(folder: string, services: Services, names: string[])
   servicesDown(folder);
   if (names.length === 0) return [];
   const project = projectOf(folder);
-  const compose = composeFile(services, folder);
+  const { hosts, why } = serviceAddresses();
+  if (why !== undefined) console.error(why);
+  const compose = composeFile(services, folder, hosts);
   const failed = (what: string, why: string) => {
     docker(folder, ["compose", "-p", project, "down", "-v"]);
     return new HiveError(`The services ${names.join(", ")} ${what}:\n${why}`);
   };
   const up = docker(folder, ["compose", "-p", project, "-f", "-", "up", "--wait", ...names], compose);
   if (!up.ok) throw failed("didn't come up healthy", up.said);
+  // Docker picks a port for each address, and `docker compose port` says only one of them, in no fixed order.
+  const listed = docker(folder, ["compose", "-p", project, "ps", "--format", "json"]);
+  if (!listed.ok) throw failed("came up, but Docker didn't say the port of each", listed.said || "It said nothing.");
+  const portOf = publishedPorts(listed.said);
   const addresses: ServiceUp[] = [];
   for (const name of names) {
     const service = services[name]!;
     const inside = service.recipe === "command" ? service.port : CATALOG[service.recipe].port;
-    const port = docker(folder, ["compose", "-p", project, "-f", "-", "port", name, String(inside)], compose);
-    const published = /:(\d+)\s*$/.exec(port.said);
-    if (!port.ok || published === null) throw failed("came up, but Docker didn't say the port of each", port.said || `It said nothing of ${name}.`);
-    addresses.push({ name, recipe: service.recipe, host: "localhost", port: Number(published[1]) });
+    const port = portOf(name, inside);
+    if (port === undefined) throw failed("came up, but Docker didn't say the port of each", `It said nothing of ${name} on ${LOOPBACK}:\n${listed.said}`);
+    addresses.push({ name, recipe: service.recipe, host: LOOPBACK, port });
   }
   ignoreFile(folder, SERVICES_FILE); // With it showing as a change, a merged card's worktree couldn't be removed.
   writeFileSync(path.join(folder, SERVICES_FILE), addresses.map(({ name, host, port }) => `${envName(name)}_HOST=${host}\n${envName(name)}_PORT=${port}\n`).join(""));
   upIn.set(folder, { names, addresses });
   return addresses;
+}
+
+/** A container as `docker compose ps --format json` says it, with only what hive reads. */
+interface Listed {
+  Service?: string;
+  Publishers?: { URL?: string; TargetPort?: number; PublishedPort?: number }[] | null;
+}
+
+/**
+ * What finds the port on 127.0.0.1 that Docker published a service's port in
+ * its container on, from what `docker compose ps --format json` said, which
+ * some versions of Compose print as an object a line, and others as an array.
+ * It finds none where Docker said none, or said something it can't read.
+ */
+export function publishedPorts(said: string): (name: string, inside: number) => number | undefined {
+  const all: Listed[] = [];
+  const take = (text: string) => {
+    try {
+      const value = JSON.parse(text) as unknown;
+      for (const one of Array.isArray(value) ? value : [value]) if (typeof one === "object" && one !== null) all.push(one as Listed);
+    } catch {
+      // Not JSON, so nothing that it says counts.
+    }
+  };
+  if (said.trimStart().startsWith("[")) take(said);
+  else for (const line of said.split("\n")) if (line.trim() !== "") take(line);
+  return (name, inside) => {
+    for (const one of all.filter((one) => one.Service === name)) {
+      const found = (one.Publishers ?? []).find((publisher) => publisher.TargetPort === inside && publisher.URL === LOOPBACK && typeof publisher.PublishedPort === "number" && publisher.PublishedPort > 0);
+      if (found !== undefined) return found.PublishedPort;
+    }
+    return undefined;
+  };
 }
 
 /**
@@ -538,7 +619,7 @@ hive has brought these up for this step, in containers of this card's own, on po
 
 ${lines.join("\n")}
 
-The same are in \`${SERVICES_FILE}\` at the root of the worktree, as \`${envName(first!.name)}_HOST\` and \`${envName(first!.name)}_PORT\` and so on for each. Git leaves that file alone, and hive brings the services down, and removes it, once no step needs them. Your commands can connect to these at localhost, though to no other host, and \`hive test\` runs the tests on this Mac with the variables in that file.`;
+The same are in \`${SERVICES_FILE}\` at the root of the worktree, as \`${envName(first!.name)}_HOST\` and \`${envName(first!.name)}_PORT\` and so on for each. Git leaves that file alone, and hive brings the services down, and removes it, once no step needs them. Your commands can connect to these at ${LOOPBACK}, though to no other host, and \`hive test\` runs the tests on this Mac with the variables in that file.`;
 }
 
 /** A variable of SERVICES_FILE, as servicesFor writes it. */

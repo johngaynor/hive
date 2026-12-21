@@ -119,6 +119,18 @@ export function fixedAt({ handoffs }: Pick<Run, "handoffs">): number {
   return handoffs.findLastIndex(({ waited }) => waited?.fixed);
 }
 
+/**
+ * Whether the card's services stay up once its run has stopped: when it has
+ * ended, not broken down, after a step whose stage has `x-keep-services: true`,
+ * and that step's own hand-off took it to the end, not a question that waits.
+ */
+export function keepsServices(factory: Factory, run: Run): boolean {
+  const last = run.handoffs.at(-1);
+  if (last === undefined || last.next !== END || last.needsHuman === true || factory.steps[last.step]?.keepServices !== true) return false;
+  const { next, slices } = position(factory, run);
+  return next === END && slices === undefined;
+}
+
 /** Each of `issues` by its name, title and link, as `LAB-21 Fix the timer test, <link>`, joined with `and`. */
 export function issuesShown(issues: IssueName[]): string {
   return issues.map(({ name, title, link }) => `${name} ${title}, ${link}`).join(", and ");
@@ -130,10 +142,13 @@ export async function runCard(
   run: Run,
   on: { start?: (step: Step) => void; doing?: (text: string) => void; handoff?: (handoff: Handoff) => void; asked?: (line: string) => void; startCard?: StartCard } = {},
 ): Promise<Stop> {
+  let stop: Stop | undefined;
   try {
-    return await goOn(factory, run, on);
+    stop = await goOn(factory, run, on);
+    return stop;
   } finally {
-    servicesDown(run.folder); // However it stops, no step runs until the next run, which brings up what it needs.
+    // However else it stops, no step runs until the next run, which brings up what it needs. One that ended after a step that keeps them leaves them for the human to try, until the watch sees its pull request closed.
+    if (stop !== "end" || !keepsServices(factory, run)) servicesDown(run.folder);
   }
 }
 
