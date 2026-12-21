@@ -13,9 +13,9 @@ import { answerGate, resumeRun } from "../card/run.ts";
 import { position } from "../card/position.ts";
 import { cancellationOf, holdOf, readRun, saveRun } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
-import type { Watch } from "./watch-types.ts";
-import { carryOn } from "./watch-carry.ts";
-import { firstLine, isStopped, issueOf, running, takeRun } from "./watch-common.ts";
+import type { Watch } from "./types.ts";
+import { carryOn } from "./carry.ts";
+import { firstLine, isStopped, issueOf, running, takeRun } from "./common.ts";
 import { isWorktree, worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
 

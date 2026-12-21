@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { END } from "../../src/spec/factory.ts";
 import { isLocked, saveRun } from "../../src/card/run-file.ts";
-import { watchOf } from "../../src/watch/watch-file.ts";
+import { watchOf } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { answered, clonedHive, clonedRepo, commands, didOf, fakeClaude, fakeGh, ghPull, newRun, until } from "../fake-claude.ts";
 import { CLI, STOPS, hive } from "../fake-cli.ts";

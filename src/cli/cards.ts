@@ -29,9 +29,9 @@ import { readRepo } from "../spec/commands.ts";
 import { readFactory, readRoutine } from "../spec/factory.ts";
 import { factoryOf, spaceLabel, spaceOf, whoseFactory } from "../spec/space.ts";
 import { TRACKERS } from "../trackers/index.ts";
-import { leftOpen } from "../watch/watch-close.ts";
-import { lockWatch, watchOf } from "../watch/watch-file.ts";
-import type { Status } from "../watch/watch-types.ts";
+import { leftOpen } from "../watch/close.ts";
+import { lockWatch, watchOf } from "../watch/file.ts";
+import type { Status } from "../watch/types.ts";
 import { keepWatch, newWatch } from "../watch/watch.ts";
 import { HIVE, checkout, commands, complain, fail, say, setTellWatch, tellWatch } from "./out.ts";
 

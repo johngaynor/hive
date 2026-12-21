@@ -10,7 +10,7 @@ import { graphOf, readFactory } from "../../src/spec/factory.ts";
 import { factoryOf, reposOfSpaces } from "../../src/spec/space.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun } from "../../src/card/run-file.ts";
-import { lockWatch } from "../../src/watch/watch-file.ts";
+import { lockWatch } from "../../src/watch/file.ts";
 import { clonedRepo, fakeClaude, inSpace, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import "../leftovers.ts";
