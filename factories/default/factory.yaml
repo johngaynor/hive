@@ -15,7 +15,7 @@ blueprint:
       worker: foreman
       x-model: opus
       x-web: true               # the only step that can search the web and read pages
-      x-subagents: true         # the only step whose agent may start subagents, since it reads pages through the subagent web-fetch
+      x-subagents: true         # its agent may start subagents, since it reads pages through the subagent web-fetch. Only review has this too
       x-may: edit               # it may change files, but not commit, push or open a pull request, so a page that steers it can't have it push: read, edit or change
       x-services: none          # the repo's services that are up while it runs: none, data, all, or a list of their names
       prompt: { file: stages/research.md }
@@ -53,6 +53,7 @@ blueprint:
     review:
       worker: reviewer          # a separate agent
       x-model: opus
+      x-subagents: true         # it starts three readers of the change, for defects, security and tests, after its own pass
       x-may: read               # the only one that a worker other than the blueprint's can have
       x-services: all           # the whole stack, to check the change running
       x-findings: true          # the grade and class of each finding go to hive's log
