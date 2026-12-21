@@ -7,8 +7,8 @@
 // the account that gh is signed in as, sends the card back too, once for each.
 
 import { askOnIssue, endsOf } from "../card/card.ts";
-import { isBehind, reviewComments, signedInAs, turnOffAutoMerge, updateBranch } from "../git/github.ts";
-import type { Pull, Review, ReviewComment } from "../git/github.ts";
+import { isBehind, reviewComments, signedInAs, turnOffAutoMerge, updateBranch } from "../git/pulls.ts";
+import type { Pull, Review, ReviewComment } from "../git/pulls.ts";
 import { noteDid } from "../log.ts";
 import { MOST_TIMES, QUESTION, fixedAt, issuesShown, sentFor } from "../card/run.ts";
 import { savedAt, saveRun } from "../card/run-file.ts";

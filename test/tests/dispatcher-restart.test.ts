@@ -13,7 +13,7 @@ import { setTimeout } from "node:timers/promises";
 import { keep, keptOf } from "../../src/tests/kept.ts";
 import { HOST, PROTOCOL, ask, dispatcherFile, dispatcherOf } from "../../src/tests/reach.ts";
 import type { Line } from "../../src/tests/reach.ts";
-import { git } from "../../src/git.ts";
+import { git } from "../../src/git/git.ts";
 import { AGAIN, HERE, LIMIT, LOST, NAMED, RESTARTED, WAITS, didIn, dispatchHere, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, ownHome, ownTokenOf, portOf, rowsIn, runsOn, startDispatcher, startNamed, startWorker, startedBy, tableIn, tokenOf, uses } from "../dispatching.ts";
 import type { Computer, Named, Working } from "../dispatching.ts";
 import { clonedHive, until as untilIn } from "../fake-claude.ts";

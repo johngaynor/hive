@@ -13,7 +13,7 @@ import { END, readFactory } from "../../src/spec/factory.ts";
 import type { StepServices } from "../../src/spec/factory.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
-import { git } from "../../src/git.ts";
+import { git } from "../../src/git/git.ts";
 import { API_KEY, KEY, SERVICES_YAML, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeDocker, fakeKeychain, fickleOrigin, fakeLinear, inSpace, leaveSpace, linearIssue, newRun, ownSpaceFolder, setAccount, setApiKey, setBilling, setEnv, swap } from "../fake-claude.ts";
 import type { OriginDoes } from "../fake-claude.ts";
 
@@ -1543,36 +1543,61 @@ for (const [how, output] of SIGNED_OUT) {
   });
 }
 
-/** Each row is the x-services of a step, in a repo with SERVICES_YAML, the services that come up for it, in hive.yaml's order, and the file that says where they are. */
-const SERVICES_UP: [wanted: StepServices, names: string[], file: string][] = [
-  ["data", ["db", "cache"], "DB_HOST=localhost\nDB_PORT=55001\nCACHE_HOST=localhost\nCACHE_PORT=55002\n"],
-  ["all", ["db", "cache", "web"], "DB_HOST=localhost\nDB_PORT=55001\nCACHE_HOST=localhost\nCACHE_PORT=55002\nWEB_HOST=localhost\nWEB_PORT=55009\n"],
-  [["web"], ["db", "web"], "DB_HOST=localhost\nDB_PORT=55001\nWEB_HOST=localhost\nWEB_PORT=55009\n"],
+/**
+ * Each row is the x-services of a step, in a repo with SERVICES_YAML, what
+ * ~/.hive/address holds, or null where there is none, the services that come
+ * up for it, in hive.yaml's order, the addresses that each port is published
+ * on, the file that says where they are, and what the step says of the
+ * address, if anything. Docker publishes each on ::1 on another port too, which
+ * the file never has.
+ */
+const SERVICES_UP: [wanted: StepServices, address: string | null, names: string[], hosts: string[], file: string, said: RegExp | null][] = [
+  ["data", null, ["db", "cache"], ["127.0.0.1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\n", null],
+  ["all", "::1\n", ["db", "cache", "web"], ["127.0.0.1", "::1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\nWEB_HOST=127.0.0.1\nWEB_PORT=55009\n", null],
+  [["web"], "100.101.102.103\n", ["db", "web"], ["127.0.0.1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nWEB_HOST=127.0.0.1\nWEB_PORT=55009\n", /names 100\.101\.102\.103, which this Mac doesn't have now\. If it is a Tailscale address, see that Tailscale is on\. The services are on 127\.0\.0\.1 alone\./],
 ];
 
 /** A repo's own sandbox settings that would open more of the network than hive does, and the Docker socket. */
 const OPEN_NETWORK = JSON.stringify({ sandbox: { network: { allowAllUnixSockets: true, allowLocalBinding: false, allowedDomains: ["*"] } } });
 
-for (const [wanted, names, file] of SERVICES_UP) {
-  test(`a step with x-services ${String(wanted)} brings up ${names.join(", ")} in the card's own Compose project before its agent starts, tells the agent where they are, and its commands may reach only localhost`, async (t) => {
+for (const [wanted, address, names, hosts, file, said] of SERVICES_UP) {
+  test(`a step with x-services ${String(wanted)} and ${address === null ? "no ~/.hive/address" : `${JSON.stringify(address)} in ~/.hive/address`} brings up ${names.join(", ")} on ${hosts.join(" and ")} in the card's own Compose project before its agent starts, tells the agent where they are on 127.0.0.1, and its commands may reach only this Mac`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", SERVICES_YAML);
     commitToOrigin(".claude/settings.json", OPEN_NETWORK);
+    const addressFile = path.join(process.env.HOME!, ".hive", "address");
+    if (address !== null) {
+      mkdirSync(path.dirname(addressFile), { recursive: true });
+      writeFileSync(addressFile, address);
+      t.after(() => rmSync(addressFile, { force: true }));
+    }
+    const errors = t.mock.method(console, "error", () => {});
     const docker = fakeDocker(t);
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Planned." })]);
     await runStep(factory, { ...factory.steps.plan!, services: wanted }, newRun("A card", checkout));
     const project = `hive-${path.basename(checkout)}`;
     assert.deepEqual(docker.calls()[0], `compose -p ${project} -f - up --wait ${names.join(" ")}`);
+    assert.deepEqual(docker.calls()[1], `compose -p ${project} ps --format json`, "the ports are read from every binding, not one");
     const { services } = parse(docker.compose());
     assert.deepEqual(Object.keys(services), ["db", "cache", "web"], "it is the repo's Compose file");
     for (const one of Object.values(services)) assert.deepEqual((one as { labels: object }).labels, { "hive.worktree": checkout });
+    assert.deepEqual(
+      services.db.ports,
+      hosts.map((host) => ({ target: 5432, host_ip: host })),
+    );
+    const spoken = errors.mock.calls.map((call) => String(call.arguments[0])).filter((one) => one.includes("~/.hive/address"));
+    if (said === null) assert.deepEqual(spoken, []);
+    else {
+      assert.equal(spoken.length, 1, spoken.join("\n"));
+      assert.match(spoken[0]!, said);
+    }
     assert.equal(readFileSync(path.join(checkout, ".hive-services.env"), "utf8"), file);
     assert.equal(git(checkout, "status", "--porcelain"), "", "git leaves the file alone");
     const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
-    assert.ok(prompt.includes("- db (postgres) at localhost:55001\n"), prompt);
-    assert.equal(prompt.includes("- cache (redis) at localhost:55002"), names.includes("cache"));
+    assert.ok(prompt.includes("- db (postgres) at 127.0.0.1:55001\n"), prompt);
+    assert.equal(prompt.includes("- cache (redis) at 127.0.0.1:55002"), names.includes("cache"));
     assert.ok(prompt.includes("`.hive-services.env` at the root of the worktree"), prompt);
-    assert.ok(prompt.includes("Your commands can connect to these at localhost, though to no other host, and `hive test` runs the tests on this Mac with the variables in that file."), prompt);
+    assert.ok(prompt.includes("Your commands can connect to these at 127.0.0.1, though to no other host, and `hive test` runs the tests on this Mac with the variables in that file."), prompt);
     assert.deepEqual(settingsIn(claude.calls()[0]!.args).sandbox.network, { allowLocalBinding: true }, "nothing of the repo's own, such as the Docker socket");
   });
 }

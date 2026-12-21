@@ -34,10 +34,10 @@ import { routines, runRoutine } from "./routine/routine.ts";
 import type { ReportCard } from "./routine/routine.ts";
 import { MOST_TIMES, answerGate, isFinished, issuesShown, position, resumeRun, runCard, waitsFor } from "./card/run.ts";
 import type { Stop } from "./card/run.ts";
-import { checkoutOf } from "./git.ts";
+import { checkoutOf } from "./git/git.ts";
 import { carriedIn, holdOf, readRun, saveEnding, saveRun } from "./card/run-file.ts";
 import type { Run } from "./card/run-types.ts";
-import { RECIPES, composeFile, serviceLines, servicesDown } from "./spec/services.ts";
+import { RECIPES, composeFile, serviceAddresses, serviceLines, servicesDown } from "./spec/services.ts";
 import { lockWatch, watchOf } from "./watch/watch-file.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./card/start.ts";
 import { factoryOf, listSpaces, repoOfSpace, spaceDesigns, spaceLabel, spaceOf, spaceOfRepos, whoseFactory } from "./spec/space.ts";
@@ -233,6 +233,7 @@ function show(factory: Factory): string {
     if (step.web) lines.push("  can search the web and read pages");
     if (!step.push) lines.push("  may not commit, push or open a pull request");
     if (step.services !== "none") lines.push(`  brings up services: ${typeof step.services === "string" ? step.services : step.services.join(", ")}`);
+    if (step.keepServices) lines.push("  keeps its services up while its pull request is open");
     for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}`);
     for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
   }
@@ -763,8 +764,10 @@ function services(): string {
   const { services: named } = readRepo(repo);
   if (Object.keys(named).length === 0) return `The hive.yaml of ${repo} names no service. Name each one under services, with its recipe: ${RECIPES.join(", ")}.`;
   const lines = serviceLines(named).map((line) => `#   ${line}`);
-  const note = "# The Compose file that hive would run for them, with each host port left to Docker:";
-  return [`# The services that the hive.yaml of ${repo} names:`, ...lines, note, composeFile(named, here).trimEnd()].join("\n");
+  const { hosts, why } = serviceAddresses();
+  if (why !== undefined) console.error(why); // Not with the rest, which is the Compose file as it stands.
+  const note = `# The Compose file that hive would run for them, with each port published on ${hosts.join(" and ")}, and each host port left to Docker:`;
+  return [`# The services that the hive.yaml of ${repo} names:`, ...lines, note, composeFile(named, here, hosts).trimEnd()].join("\n");
 }
 
 async function watch(): Promise<void> {

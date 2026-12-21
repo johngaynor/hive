@@ -7,8 +7,8 @@
 
 import { noteCardEvent } from "../card/events.ts";
 import { END, readFactory } from "../spec/factory.ts";
-import { readPull, turnOffAutoMerge } from "../git/github.ts";
-import type { Pull } from "../git/github.ts";
+import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
+import type { Pull } from "../git/pulls.ts";
 import { keepUnmerged } from "../card/hold.ts";
 import { linesOf, noteDid, stepsLogged } from "../log.ts";
 import { MOST_TIMES, fixedAt, isFinished, position, ranTooOften, sentFor, waitsFor } from "../card/run.ts";

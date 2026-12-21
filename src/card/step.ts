@@ -12,7 +12,7 @@ import { designsOf } from "../spec/designs-of.ts";
 import { END } from "../spec/factory.ts";
 import type { Agent, Factory, Step } from "../spec/factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
-import { git, ignoreFolder, works } from "../git.ts";
+import { git, ignoreFolder, works } from "../git/git.ts";
 import type { Run, Told } from "./run-types.ts";
 import { servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
 import { otherReposOf, spaceGuidance } from "../spec/space.ts";

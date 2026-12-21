@@ -5,7 +5,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { read, save } from "../files.ts";
-import { fileOf } from "../git.ts";
+import { fileOf } from "../git/git.ts";
 import { heldBy, isHeld, lock } from "../lock.ts";
 
 /** Keeps the tests in `checkout` to this process, as lockRun does its run. */

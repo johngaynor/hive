@@ -12,7 +12,7 @@ import type { Closing } from "../src/card/card.ts";
 import { END } from "../src/spec/factory.ts";
 import { MOST_TIMES } from "../src/card/run.ts";
 import type { Handoff } from "../src/card/step.ts";
-import { git } from "../src/git.ts";
+import { git } from "../src/git/git.ts";
 import { readRun, saveRun } from "../src/card/run-file.ts";
 import { newWatch, pass } from "../src/watch/watch.ts";
 import type { Watch } from "../src/watch/watch.ts";
