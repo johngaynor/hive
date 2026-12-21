@@ -16,9 +16,9 @@ import path from "node:path";
 import { isMap, parseDocument } from "yaml";
 import { readRepo } from "../repo/commands.ts";
 import { DESIGN_KINDS, parseDesigns } from "../repo/design.ts";
-import { HiveError } from "../error.ts";
+import { HiveError, saidBy } from "../error.ts";
 import { FactoryError, readFactory } from "../factory/factory.ts";
-import { checkoutOf } from "../git/git.ts";
+import { checkoutOf, git } from "../git/git.ts";
 import { readRun } from "../card/run-file.ts";
 import { linkedRepos, listed, ownFactories, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
@@ -233,7 +233,7 @@ function spacesList(all: string): string {
   return names.length === 0 ? "There are no spaces." : `The spaces are: ${names.join(", ")}`;
 }
 
-/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, once each, in order, also when it has none or more than one. What leads to no git checkout is left out, such as a stray .DS_Store or a link that leads nowhere or to itself, but not a repo whose link starts with a dot, as .dotfiles. It refuses, as `refuse` makes it, when it may not read the `repos` or what a link leads to, since a repo may be there. */
+/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, once each, in order, also when it has none or more than one. What leads to no git checkout is left out, such as a stray .DS_Store or a link that leads nowhere or to itself, but not a repo whose link starts with a dot, as .dotfiles. It refuses, as `refuse` makes it, when it may not read the `repos` or what a link leads to, and when git can't open the .git of a repo that is there. */
 function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
   const repos = path.join(space, "repos");
   const unread = (file: string, what: string, error: unknown) => refuse(`${file} can't be read, so hive can't tell ${what}: ${error instanceof Error ? error.message : String(error)}`);
@@ -244,21 +244,36 @@ function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
     throw unread(repos, "which repos the space has", error);
   }
   const mains = links.flatMap((link) => {
+    const refused = (error: unknown) => unread(path.join(repos, link), "which repo it leads to", error);
     let main: string;
+    let holds: string | null;
     try {
       main = realpathSync.native(path.join(repos, link));
       if (!isFolder(main)) return [];
-      // Of a folder or a .git that it may not read, git says only that it is no checkout.
       accessSync(main, constants.X_OK);
-      const own = path.join(main, ".git");
-      if (existsSync(own)) accessSync(own, constants.R_OK);
+      holds = gitAbove(main);
     } catch (error) {
       if (["ENOENT", "ENOTDIR", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) return []; // It leads nowhere, or to itself.
-      throw unread(path.join(repos, link), "which repo it leads to", error);
+      throw refused(error);
     }
-    return checkoutOf(main) !== null ? [real(worktreesOf(main).repo)] : [];
+    if (holds === null) return []; // It is in no checkout.
+    try {
+      git(main, "rev-parse", "--resolve-git-dir", holds); // Git passes over a .git that it can't open, and may take a repo further up in its place.
+      git(main, "rev-parse", "--show-toplevel");
+      return [real(worktreesOf(main).repo)];
+    } catch (error) {
+      throw refused(new Error(`git can't open ${holds}: ${saidBy(error)}`));
+    }
   });
   return [...new Set(mains)].sort();
+}
+
+/** The .git nearest to `folder`, in it or in a folder above it, whether or not git can open it, or null when there is none. */
+function gitAbove(folder: string): string | null {
+  const own = path.join(folder, ".git");
+  if (taken(own)) return own;
+  const above = path.dirname(folder);
+  return above === folder ? null : gitAbove(above);
 }
 
 /** What renaming the space `space` to `to` leaves as it was for its `repos`, by their main folders: the open issues that keep the old label, once for each Linear team that they name, unless `labelled`, when the label is renamed too, and each watch that runs for one. */

@@ -883,8 +883,11 @@ function renames(checkout: string, old: string, now: string): string {
   return stdout;
 }
 
-/** Each row is what is wrong, the space and new name that hive space rename is given, from those of a space that can be renamed, with a folder that no one may read meanwhile, if any, and what hive says of it. */
-const RENAME_REFUSED: [what: string, ask: (t: TestContext, old: string, now: string) => [space: string, to: string, locked?: string], says: string][] = [
+/** What hive says of a link to a repo that is there, but that git can't open. */
+const GIT_CANT = "/repos/locked can't be read, so hive can't tell which repo it leads to: git can't open ";
+
+/** Each row is what is wrong, the space and new name that hive space rename is given, from those of a space that can be renamed, with a folder that is locked meanwhile, if any, and the mode that it then has, which is 000 when none is given, and what hive says of it. */
+const RENAME_REFUSED: [what: string, ask: (t: TestContext, old: string, now: string) => [space: string, to: string, locked?: string, mode?: number], says: string][] = [
   ["the space isn't there", (_, old, now) => [`${old}-nosuch`, now], "-nosuch in "],
   ["the space's name starts with a dot", (_, __, now) => [".acme", now], `there is no space .acme in ${SPACES}`],
   ["the space's name is empty", (_, __, now) => ["", now], "there is no space with no name"],
@@ -896,22 +899,49 @@ const RENAME_REFUSED: [what: string, ask: (t: TestContext, old: string, now: str
   ["the space's repos can't be read", (_, old, now) => [old, now, path.join(SPACES, old, "repos")], "/repos can't be read, so hive can't tell which repos the space has: EACCES"],
   ["a repo of the space is in a folder that can't be searched", (t, old, now) => [old, now, path.dirname(lockedRepo(t, old))], "/repos/locked can't be read, so hive can't tell which repo it leads to: EACCES"],
   ["a repo of the space can't be read", (t, old, now) => [old, now, lockedRepo(t, old)], "/repos/locked can't be read, so hive can't tell which repo it leads to: EACCES"],
-  ["the .git of a repo of the space can't be read", (t, old, now) => [old, now, path.join(lockedRepo(t, old), ".git")], "/repos/locked can't be read, so hive can't tell which repo it leads to: EACCES"],
+  ["the .git of a repo of the space can't be read", (t, old, now) => [old, now, path.join(lockedRepo(t, old), ".git")], GIT_CANT],
+  ["the .git of a repo of the space can be listed but not opened", (t, old, now) => [old, now, path.join(lockedRepo(t, old), ".git"), 0o600], GIT_CANT],
+  ["a link leads to a worktree of a repo whose .git can't be opened", (t, old, now) => [old, now, path.join(lockedRepo(t, old, (repo) => makeWorktree(repo, "A card").folder), ".git"), 0o600], GIT_CANT],
+  ["a link leads to a folder inside a repo whose .git can't be opened", (t, old, now) => [old, now, path.join(lockedRepo(t, old, folderIn), ".git"), 0o600], GIT_CANT],
+  [
+    "the .git of a repo inside another repo can't be opened",
+    (t, old, now) => {
+      const inner = path.join(clonedRepo(t, { space: false }).checkout, "inner");
+      lockedRepo(t, old, (repo) => (renameSync(repo, inner), inner));
+      return [old, now, path.join(inner, ".git"), 0o600];
+    },
+    GIT_CANT,
+  ],
+  [
+    "git refuses a repo of the space, as one that another user owns",
+    (t, old, now) => {
+      setEnv(t, "GIT_TEST_ASSUME_DIFFERENT_OWNER", "1"); // Git's own tests set it, to have git take each repo for another user's.
+      return [old, now];
+    },
+    "detected dubious ownership",
+  ],
 ];
 
-/** Links a second repo into the space `name`, as locked, for a test to take the permissions of, and gives its main folder. */
-function lockedRepo(t: TestContext, name: string): string {
+/** Links a second repo into the space `name`, as locked, for a test to take the permissions of, and gives its main folder. The link leads to what `linked` gives for that folder, or else to the folder itself. */
+function lockedRepo(t: TestContext, name: string, linked = (repo: string) => repo): string {
   const { checkout } = clonedRepo(t, { space: false });
-  symlinkSync(checkout, path.join(SPACES, name, "repos/locked"));
+  symlinkSync(linked(checkout), path.join(SPACES, name, "repos/locked"));
   return checkout;
+}
+
+/** Makes a folder in `repo`, and gives it. */
+function folderIn(repo: string): string {
+  const folder = path.join(repo, "docs");
+  mkdirSync(folder);
+  return folder;
 }
 
 for (const [what, ask, says] of RENAME_REFUSED) {
   test(`when ${what}, hive space rename says why, with exit 1, and changes nothing, also with --json`, (t) => {
     const { checkout, old, now } = toRename(t);
-    const [space, to, locked] = ask(t, old, now);
+    const [space, to, locked, mode = 0o000] = ask(t, old, now);
     const before = spaces();
-    if (locked !== undefined) chmodSync(locked, 0o000);
+    if (locked !== undefined) chmodSync(locked, mode);
     try {
       for (const more of [[], ["--dry-run"]]) {
         const plain = hive(checkout, "space", "rename", space, to, ...more);
