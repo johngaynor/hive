@@ -6,12 +6,18 @@
 //
 // The tab above says how much there is to do on all of them. It has that from
 // the shared verdict, which this keeps.
+//
+// While a dispatcher runs, each card has an On / Off pair in its head row,
+// which switches the machine on or off for test runs through turn.ts, as hive
+// machine on and off do. The card shows the new state once the Tests section
+// has read it again.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
 import { workingCount } from "./pieces.js";
 import { CRITICAL, WARNING, keepRead, machineCards, runningTests, sumOf, thisMac } from "./readings.js";
 import { reads, seen, sent, tellRead, tellVerdict } from "./seen.js";
+import { choice } from "./switch.js";
 import { closedHere } from "./tabs.js";
 import { hereName, light, machines, otherNames } from "./tests.js";
 import { asked, show, shown } from "./views.js";
@@ -34,17 +40,35 @@ const FULL_DISK = { disk: ok({ total: 494e9, free: 44e9 }) };
 const HIGH = { ...MAC, cpu: ok(79), swap: ok({ used: 1.2 * GB, total: 4 * GB }) };
 const MINI = { ...MAC, chip: "M4", cores: 10, memory: 24 * GB, gpu: ok({ use: 3, cores: 10 }), mem: ok({ used: 14.9 * GB, total: 24 * GB }) };
 const OFF = { unreachable: "ssh: connect to host mini-3 port 22: Operation timed out" };
-// Each is another machine as the Tests section has it, and what it said each time that it was read, which is nothing yet for the last one.
+const SWITCHED_OFF = { state: "off", text: "off", more: "switched off for test runs", since: 0, isOff: true };
+// Each is another machine as the Tests section has it while a dispatcher runs, and what it said each time that it was read, which is nothing yet for the last one.
 const OTHERS = {
-  "you@mini-1": [{ state: "busy", text: "add-a-json-flag · build", more: "add-a-json-flag · build, in /code/add-a-json-flag", since: 0 }, MINI],
-  "mini-2": [{ state: "idle", text: "idle", more: null, since: 0 }, { ...MINI, ...FULL_DISK, os: ok("27.1"), update: ok("27.2.1") }],
-  "mini-3": [{ state: "idle", text: "idle", more: null, since: 0 }, MINI, OFF],
-  "mini-4": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: 0 }, OFF],
-  "mini-5": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: 0 }, MINI],
-  "mini-6": [{ state: "idle", text: "idle", more: null, since: null }, { ...MINI, chip: null, cores: null, memory: null, up: null, cpu: { problem: "top isn't there" } }],
-  "mini-7": [{ state: "idle", text: "idle", more: null, since: 0 }, { problem: "bash: not found" }],
-  "mini-8": [{ state: "idle", text: "idle", more: null, since: 0 }],
+  "you@mini-1": [{ state: "busy", text: "add-a-json-flag · build", more: "add-a-json-flag · build, in /code/add-a-json-flag", since: 0, isOff: false }, MINI],
+  "mini-2": [{ state: "idle", text: "idle", more: null, since: 0, isOff: false }, { ...MINI, ...FULL_DISK, os: ok("27.1"), update: ok("27.2.1") }],
+  "mini-3": [{ state: "idle", text: "idle", more: null, since: 0, isOff: false }, MINI, OFF],
+  "mini-4": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: 0, isOff: false }, OFF],
+  "mini-5": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: 0, isOff: false }, MINI],
+  "mini-6": [{ state: "idle", text: "idle", more: null, since: null, isOff: false }, { ...MINI, chip: null, cores: null, memory: null, up: null, cpu: { problem: "top isn't there" } }],
+  "mini-7": [{ state: "idle", text: "idle", more: null, since: 0, isOff: false }, { problem: "bash: not found" }],
+  "mini-8": [{ state: "idle", text: "idle", more: null, since: 0, isOff: false }],
+  "mini-9": [SWITCHED_OFF, MINI],
+  "mini-10": [{ state: "busy", text: "export-orders · build", more: "export-orders · build, in /code/export-orders", since: 0, isOff: true }, MINI],
 };
+/** How the switch of a machine of the samples stands, by its name: being clicked, or failed. The others are as ever. */
+const TURNING = {
+  "mini-2": { busy: true, why: null },
+  "mini-3": { busy: false, why: "The dispatcher gave no answer in 5 seconds." },
+};
+
+/** Has turn.ts switch the machine of this name off or on for test runs, and gives back why it couldn't, or null. */
+async function turn(name, off) {
+  try {
+    const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/turn.ts`, off ? "off" : "on", name]);
+    return code === 0 ? null : stderr.trim() || `node ended with ${code}`;
+  } catch (error) {
+    return error.message;
+  }
+}
 
 /** What machine.ts says of the machine of this name, or of this Mac when it has none, or `{ problem }` when it couldn't run. An old figure would pass for the one now. */
 async function take(...name) {
@@ -68,6 +92,8 @@ export class MachinesView {
   asking = new Set();
   /** The space and the tab that this was last drawn over, and how often a view had been asked for by then. */
   over = {};
+  /** How the switch of each machine stands, by its name in the Tests section: whether a click is under way, and why the last one failed, or null. */
+  turning = new Map();
 
   constructor(cx) {
     if (checking()) return;
@@ -114,7 +140,19 @@ export class MachinesView {
     const stands = machines();
     const [name, now] = [hereName(), Date.now()];
     const mine = thisMac(this.data, workingCount(cards, sent()), stands[0]?.state === "busy" || runningTests(cards, name), stands[0], now, name);
-    return machineCards(mine, stands.slice(1), reads(), now);
+    return machineCards(mine, stands.slice(1), reads(), now).map((card, i) => ({ ...card, stand: stands[i]?.name, turning: this.turning.get(stands[i]?.name) }));
+  }
+
+  /** Switches the machine of this name off or on, once at a time. A click can come before the pair is drawn as dimmed. */
+  turn(name, off, cx) {
+    if (this.turning.get(name)?.busy) return;
+    this.turning.set(name, { busy: true, why: null });
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const why = await turn(name, off);
+      this.turning.set(name, { busy: false, why });
+      cx.notify();
+    });
   }
 
   count() {
@@ -127,7 +165,7 @@ export class MachinesView {
     const { over } = this;
     this.over = now;
     if (shown() === "machines" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
-    return page(t, "machines", this.cards(), width);
+    return page(t, "machines", this.cards(), width, (name, off, cx) => this.turn(name, off, cx));
   }
 }
 
@@ -135,35 +173,47 @@ export class MachinesView {
 export function samples(t) {
   const kept = Object.fromEntries(Object.entries(OTHERS).map(([name, [, ...said]]) => [name, said.reduce((before, read) => keepRead(before, read, 0), undefined)]));
   const stands = Object.entries(OTHERS).map(([name, [stand]]) => ({ name, ...stand }));
-  const all = machineCards(thisMac(MAC, 3, false, undefined, 0, "john-ms-m5m"), stands, kept, 22 * 60_000);
+  const mine = thisMac(MAC, 0, false, { name: "john-ms-m5m", ...SWITCHED_OFF, since: 9 * 60_000 }, 22 * 60_000, "john-ms-m5m");
+  const all = machineCards(mine, stands, kept, 22 * 60_000).map((card, i) => ({ ...card, stand: i === 0 ? "john-ms-m5m" : stands[i - 1].name, turning: TURNING[stands[i - 1]?.name] }));
   const views = [[all, 1000], [[thisMac(HIGH, 1, true), all[1]], 420]];
-  return views.map(([cards, width], i) => div().id(`machines-sample-${i}`).h(440).flex_none().child(page(t, `machines-sample-${i}-view`, cards, width)));
+  return views.map(([cards, width], i) => div().id(`machines-sample-${i}`).h(440).flex_none().child(page(t, `machines-sample-${i}-view`, cards, width, () => {})));
 }
 
-/** The cards side by side in twos, each as high as the one beside it, or all in one column. */
-function page(t, id, cards, width) {
+/** The cards side by side in twos, each as high as the one beside it, or all in one column. `turn` switches a machine off or on, by its name in the Tests section. */
+function page(t, id, cards, width, turn) {
   const across = width >= HALF ? 2 : 1;
   const rows = Array.from({ length: Math.ceil(cards.length / across) }, (_, i) => cards.slice(i * across, (i + 1) * across));
   return v_flex().id(id).size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12)
     .children(rows.map((row) => div().flex().flex_row().items_stretch().flex_none().w_full().gap(12)
-      .children(row.map((each) => card(t, `${id}-${each.full}`, each)))
+      .children(row.map((each) => card(t, `${id}-${each.full}`, each, turn)))
       .when(row.length < across, (el) => el.child(div().flex_1().min_w(0)))));
 }
 
-/** One machine, as readings.js has it. */
-function card(t, id, { name, full, state, about, tip, verdict, tags, rows, last }) {
+/** One machine, as readings.js has it, with its switch while a dispatcher runs, and why the last click on that failed, in red. */
+function card(t, id, { name, full, state, about, tip, verdict, tags, rows, last, isOff, stand, turning }, turn) {
   // Herdr has no name of its own for a warning. The colour of what needs you is the same orange.
   const ink = { ok: t.foreground, warning: t.blocked, critical: t.ansi1 };
+  const why = turning?.why ?? null;
   return v_flex().id(id).flex_1().min_w(0).p(16).gap(12).rounded(4).border_1().border_color(t.border).bg(t.chrome).text_size(12).text_color(t.muted)
     .child(h_flex().gap(8).items_center()
       .child(light(t, { state }))
       .child(div().id(`${id}-name`).flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).when(full !== name, (el) => el.tooltip(full)).child(name))
-      .child(div().flex_none().font_semibold().text_color(verdict.level === "ok" ? t.dim : ink[verdict.level] ?? t.dim).child(verdict.text)))
+      .child(div().flex_none().font_semibold().text_color(verdict.level === "ok" ? t.dim : ink[verdict.level] ?? t.dim).child(verdict.text))
+      .when(typeof isOff === "boolean" && stand !== undefined, (el) => el.child(pair(t, id, isOff, turning?.busy === true, (off, cx) => turn(stand, off, cx)))))
     .child(v_flex().gap(6)
       .child(div().id(`${id}-about`).truncate().when(state === "unreachable", (el) => el.text_color(t.ansi1)).when(tip !== "", (el) => el.tooltip(tip)).child(about))
+      .when(why !== null, (el) => el.child(div().id(`${id}-why`).truncate().text_color(t.ansi1).tooltip(why).child(why)))
       .child(h_flex().flex_wrap().gap(6).children(tags.map((tag) => div().flex_none().px(6).py(1).bg(t.surface).border_1().border_color(t.border).text_size(11).child(tag)))))
     .child(v_flex().flex_1().justify_around().gap(10).py(10).border_t(1).border_b(1).border_color(t.border).children(rows.map((row) => reading(t, `${id}-${row.name}`, row, ink))))
     .child(div().truncate().text_size(11).text_color(last.warning ? t.blocked : t.dim).child(last.text));
+}
+
+/** The On / Off pair of a card, with the one that is so lit. A click on the other switches the machine. While a click is under way, the pair is dimmed and takes no other. */
+function pair(t, id, isOff, busy, turn) {
+  const one = (label, off) => choice(t, `${id}-${label.toLowerCase()}`, label, isOff === off, (_event, cx) => {
+    if (!busy && isOff !== off) turn(off, cx);
+  });
+  return h_flex().id(`${id}-turn`).flex_none().gap(4).items_center().opacity(busy ? 0.5 : 1).child(one("On", false)).child(one("Off", true));
 }
 
 /** A reading: its name, what it is out of and its figure, over its meter, which has a tick at each limit. One with no level of its own, such as one from before the machine was lost, is grey. */
