@@ -224,7 +224,17 @@ const NO_STEP: [what: string, args: string[], where: (t: TestContext, checkout: 
     1,
     /this repo has no remote called origin\.\n$/,
   ],
-  ["do with a name that is no routine's", ["do", "nope"], (_, checkout) => checkout, 1, /^There is no routine nope\.\n/],
+  [
+    "do with no --repo, in the folder of a space with several repos,",
+    ["do", "flaky-tests"],
+    (t, checkout) => {
+      linkSecondRepo(t, ownSpaceFolder(checkout), checkout);
+      return ownSpaceFolder(checkout);
+    },
+    1,
+    /^The space \S+ has several repos, so hive can't tell which one this routine is for:\n[^]*\nName the repo: hive do --repo <name> <routine>\n$/,
+  ],
+  ["do with a name that is no routine's",["do", "nope"], (_, checkout) => checkout, 1, /^There is no routine nope\.\n/],
   ["do with no name, outside a checkout", ["do"], (_, checkout) => path.dirname(checkout), 0, /^The routines, /],
 ];
 for (const [what, args, where, code, says] of NO_STEP) {

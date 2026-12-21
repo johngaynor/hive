@@ -6,6 +6,7 @@ import { HiveError } from "../error.ts";
 import { checkoutOf } from "../git/git.ts";
 import { plain } from "../plain.ts";
 import { pickRepo, repoOfSpace } from "../space/space.ts";
+import type { PickedFor } from "../space/space.ts";
 
 /** How to call this hive, for commands the person can copy. */
 export const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
@@ -42,9 +43,22 @@ export function checkout(): string {
   return found(checkoutOf(process.cwd()) ?? repoOfSpace(process.cwd()));
 }
 
-/** What checkout gives, but also in the folder of a space with several repos, where `name` says which one, by its link in the space's repos/. Anywhere else, `name` has to be that of the repo that hive is run in. */
-export function pickedRepo(name?: string): string {
-  return found(pickRepo(process.cwd(), name));
+/** What checkout gives, but also in the folder of a space with several repos, where `name` says which one the card or the routine is for, by its link in the space's repos/. Anywhere else, `name` has to be that of the repo that hive is run in. */
+export function pickedRepo(what: PickedFor, name?: string): string {
+  return found(pickRepo(process.cwd(), what, name));
+}
+
+/** Whether hive went to the repo that --repo named, so that the person may be in another folder than hive is. */
+let hasGone = false;
+
+/** What pickedRepo gives. With a `name`, hive also goes there, since gh works on the repo that hive is in, such as to read an issue like #12. */
+export function goToPicked(what: PickedFor, name?: string): string {
+  const folder = pickedRepo(what, name);
+  if (name !== undefined) {
+    process.chdir(folder);
+    hasGone = true;
+  }
+  return folder;
 }
 
 function found(folder: string | null): string {
@@ -62,8 +76,8 @@ export function checkoutHere(): string | null {
   }
 }
 
-/** The commands that carry on the run in `folder`, to copy. They work only in the card's worktree, so from elsewhere they start by going there. */
+/** The commands that carry on the run in `folder`, to copy. They work only in the card's worktree, so from elsewhere they start by going there. So they do after goToPicked went to a repo, also in a hive that a chat's hive started there, which can't tell where the person is. */
 export function commands(folder: string, ...own: string[]): string {
-  const there = checkoutHere() === folder ? [] : [`cd "${folder}"`];
+  const there = !hasGone && checkoutHere() === folder ? [] : [`cd "${folder}"`];
   return [...there, ...own.map((command) => `${HIVE} ${command}`)].map((line) => `  ${line}`).join("\n");
 }

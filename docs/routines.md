@@ -13,6 +13,12 @@ hive do lessons
 hive do test-analysis
 ```
 
+In the folder of a space with several repos, name the one that the routine is for, by [its link in the space](spaces.md#spaces):
+
+```sh
+hive do --repo web flaky-tests
+```
+
 The agent of `flaky-tests` runs the tests 10 times, and starts all 10 runs at once. [With a dispatcher](tests.md#taking-turns-with-the-tests), they take turns with the runs of your cards. Without one, they go one after another. The report starts with what hive itself counted, and how each run ended and on which machine:
 
 ```

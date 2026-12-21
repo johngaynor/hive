@@ -57,16 +57,20 @@ export function repoOfSpace(folder: string): string | null {
   throw new HiveError(`The space ${space} has no repo, so hive can't tell which one this is for.${leads}\nTo add one, name the repo's main folder:\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`);
 }
 
+/** What a repo is picked for, with the command that names the repo. */
+const NAMING = { card: 'hive run --repo <name> "<card>"', routine: "hive do --repo <name> <routine>" };
+export type PickedFor = keyof typeof NAMING;
+
 /**
- * The checkout or main folder of the repo to start a card in from `folder`, or
- * null when `folder` is in no checkout and is no space's folder. In a checkout,
- * and in the folder of a space with one repo, it is that repo, and in the folder
- * of a space with several, the one that `name` is a link to. It throws a
- * HiveError that says what to do when `name` is another repo's or none's, when
- * it is missing where the space has several repos, and as repoOfSpace does for
- * any other space.
+ * The checkout or main folder of the repo to start a card in, or do a routine
+ * on, from `folder`, or null when `folder` is in no checkout and is no space's
+ * folder. In a checkout, and in the folder of a space with one repo, it is that
+ * repo, and in the folder of a space with several, the one that `name` is a link
+ * to. It throws a HiveError that says what to do when `name` is another repo's
+ * or none's, when it is missing where the space has several repos, and as
+ * repoOfSpace does for any other space.
  */
-export function pickRepo(folder: string, name?: string): string | null {
+export function pickRepo(folder: string, what: PickedFor, name?: string): string | null {
   const checkout = checkoutOf(folder);
   if (checkout !== null) {
     if (name !== undefined) {
@@ -80,7 +84,7 @@ export function pickRepo(folder: string, name?: string): string | null {
   const called = path.basename(space);
   const repos = linkedRepos(space);
   if (repos.length > 1) {
-    if (name === undefined) throw new HiveError(`The space ${called} has several repos, so hive can't tell which one this card is for:\n${listOf(repos)}\nName the repo: hive run --repo <name> "<card>"`);
+    if (name === undefined) throw new HiveError(`The space ${called} has several repos, so hive can't tell which one this ${what} is for:\n${listOf(repos)}\nName the repo: ${NAMING[what]}`);
     const named = repos.find(({ links }) => links.includes(name));
     if (named === undefined) throw new HiveError(noRepoNamed(name, called, repos));
     return named.folder;

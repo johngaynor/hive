@@ -33,7 +33,7 @@ import { leftOpen } from "../watch/close.ts";
 import { lockWatch, watchOf } from "../watch/file.ts";
 import type { Status } from "../watch/types.ts";
 import { keepWatch, newWatch } from "../watch/watch.ts";
-import { HIVE, checkout, commands, complain, fail, pickedRepo, say, setTellWatch, tellWatch } from "./out.ts";
+import { HIVE, checkout, commands, complain, fail, goToPicked, pickedRepo, say, setTellWatch, tellWatch } from "./out.ts";
 
 /** How what runs a card's steps prints. */
 const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };
@@ -57,12 +57,10 @@ function tellApart(apart: Apart): number {
 
 /** Starts the card in the repo that hive is run in, or in the one called `name` from its space's folder, through the factory that the space names. */
 export async function run(text: string, name?: string): Promise<void> {
-  const repo = () => pickedRepo(name);
   await outliving(async () => {
-    const from = repo();
-    if (name !== undefined) process.chdir(from); // gh reads an issue such as #12 of the repo that hive is in.
+    const from = goToPicked("card", name);
     await start(factoryOf(from), text, from);
-  }, repo);
+  }, () => pickedRepo("card", name));
 }
 
 /** Starts the card in the repo that `from` is of, through the factory in `folder`. */
@@ -130,13 +128,14 @@ export async function stop(): Promise<void> {
   } else say(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
 }
 
-export async function doRoutine(name?: string): Promise<void> {
+/** Does the routine called `name` on the repo that hive is run in, or on the one called `repo` from its space's folder. With no `name`, lists the routines. */
+export async function doRoutine(name?: string, repo?: string): Promise<void> {
   const folder = routines().find((folder) => path.basename(folder) === name);
   if (name === undefined) return say(listRoutines());
   if (folder === undefined) return fail(`There is no routine ${name}.\n${listRoutines()}`);
   await outliving(async () => {
-    if (await runToReport(folder, name, checkout(), tell)) process.exitCode = 130;
-  });
+    if (await runToReport(folder, name, goToPicked("routine", repo), tell)) process.exitCode = 130;
+  }, () => pickedRepo("routine", repo));
 }
 
 /** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */

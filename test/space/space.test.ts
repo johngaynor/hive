@@ -189,7 +189,7 @@ for (const [runs, dot] of [[false, false], [true, false], [true, true]] as const
   });
 }
 
-/** Each row is a space that hive can't act on from its folder, how it comes to that, what hive then says, given the space's folder and its repo's main folder, and the arguments of hive run, when it says so only with a factory. */
+/** Each row is a space that hive can't act on from its folder, how it comes to that, what hive then says, given the space's folder and its repo's main folder, and the arguments of hive run, when it says so only with a factory. hive do then says something else, as hive run does with no factory. */
 const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[], run?: string[]][] = [
   [
     "two repos",
@@ -233,13 +233,13 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
 ];
 
 for (const [what, make, says, run] of NO_ONE_REPO) {
-  test(`from the folder of a space with ${what}, hive run${run === undefined ? ", also with --repo" : " with a factory"}, watching, watch and do say what to do and make nothing`, (t) => {
+  test(`from the folder of a space with ${what}, hive run${run === undefined ? ", also with --repo, watching, watch and do" : " with a factory, watching and watch"} say what to do and make nothing`, (t) => {
     const claude = fakeClaude(t, [asks]);
     const { checkout } = clonedRepo(t);
     const space = ownSpaceFolder(checkout);
     make(t, space, checkout);
-    const runs = run === undefined ? [["run", "A card"], ["run", "--repo", "again", "A card"]] : [["run", ...run]];
-    for (const args of [...runs, ["watching"], ["watch"], ["do", "flaky-tests"]]) {
+    const runs = run === undefined ? [["run", "A card"], ["run", "--repo", "again", "A card"], ["do", "flaky-tests"]] : [["run", ...run]];
+    for (const args of [...runs, ["watching"], ["watch"]]) {
       const { status, stdout, stderr } = hive(space, ...args);
       assert.equal(status, 1, `${args.join(" ")}: ${stderr}`);
       assert.equal(stdout, "");
