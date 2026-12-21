@@ -55,9 +55,14 @@ export function stepsTip(steps, at) {
   return at < steps.length ? `On ${steps[at]}, step ${at + 1} of ${steps.length}` : `Past all ${steps.length} steps`;
 }
 
+/** One small rectangle in `color`, for a step of a card or a sub-issue of a parent. */
+export function smallBar(color) {
+  return div().flex_none().w(10).h(4).rounded(2).bg(color);
+}
+
 /** A small rectangle for each of a card's `steps`: in the dim colour before `at`, the one it is on, in `color` at it, and in the border colour after it. */
 export function stepBars(t, steps, at, color) {
-  return steps.map((_step, i) => div().flex_none().w(10).h(4).rounded(2).bg(i < at ? t.dim : i === at ? color : t.border));
+  return steps.map((_step, i) => smallBar(i < at ? t.dim : i === at ? color : t.border));
 }
 
 /** What `herdr-app check` draws, so that a mistake in a row fails it. */

@@ -22,10 +22,11 @@
 // no relations at all in rows below. One that has a card in the repo with steps
 // has a rectangle for each step under its status, as its row in the Agents tab
 // has. A parent, which has sub-issues that hive builds in its place, says how many
-// of them are done where its status would be, and has no steps. A line in the dim
-// colour, behind the cards, joins each blocker to what it blocks. Pointing at a
-// card shows its title, and the step its card is on, or a parent's status and how
-// far its sub-issues are, and a click opens it in Linear.
+// of them are done where its status would be, and has a rectangle for each of them
+// in place of the steps. A line in the dim colour, behind the cards, joins each
+// blocker to what it blocks. Pointing at a card shows its title, and the step its
+// card is on, or a parent's status and how far its sub-issues are, and a click
+// opens it in Linear.
 //
 // Each row of Ready to start has Start at its end, which agents.js runs. The row
 // says under its title that the issue is starting, or why it couldn't be started.
@@ -41,9 +42,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
-import { COLORS, stepBars, stepsTip } from "./agents.js";
+import { COLORS, smallBar, stepBars, stepsTip } from "./agents.js";
 import { foundIssues } from "./find.js";
-import { graphOf, subIssueCounts } from "./graph.js";
+import { graphOf, subIssueCounts, subIssueKinds } from "./graph.js";
 import { chainsOf, groupsOf, ownIssues } from "./groups.js";
 import { startOf } from "./starting.js";
 import { small } from "./switch.js";
@@ -232,6 +233,14 @@ function connector(t, { from, to, segments, end }, graph, lit) {
 /** How big the square is at the blocked end of a line, as graphOf has it. */
 const END = 6;
 
+/** The colour of a parent's bar for a sub-issue, by how far that is, as subIssueKinds in graph.js has it. */
+const KIND_COLORS = { done: "dim", inProgress: "working", notStarted: "border" };
+
+/** The row of small rectangles under a card's status in the Dependencies tab, cut off at the card's edge when they don't fit. */
+function barRow(id, bars) {
+  return h_flex().id(id).flex_none().w_full().min_w(0).mt(4).gap(3).items_center().overflow_hidden().children(bars);
+}
+
 /**
  * A card of the Dependencies tab, at its place: the issue's identifier, and its status under it, with its border and
  * identifier in the accent colour when it is `lit`. When the issue has a card of the repo, `card`, with steps, a
@@ -240,8 +249,8 @@ const END = 6;
  * issue, and makes it the issue that `pointed`, as dependenciesBody has it, lights. A click opens it in Linear.
  *
  * A parent, as subIssueCounts in graph.js tells it, has how many of its sub-issues are done in place of its status, and
- * no steps, also when it has a card, since hive builds its sub-issues and not the issue itself. Pointing at it shows its
- * status and all the counts in place of the step.
+ * a rectangle for each of them that counts in place of the steps, also when it has a card, since hive builds its
+ * sub-issues and not the issue itself. Pointing at it shows its status and all the counts in place of the step.
  */
 function depCard(t, { issue, space, left, top, width, height }, card, lit, pointed) {
   const { id, identifier, title, url, state } = issue;
@@ -262,8 +271,8 @@ function depCard(t, { issue, space, left, top, width, height }, card, lit, point
     })
     .child(div().truncate().font_family(MONO).text_color(lit ? t.accent : t.foreground).child(identifier))
     .child(div().truncate().text_size(11).text_color(t.muted).child(counts === null ? state.name : `${counts.done}/${counts.total} sub-issues`))
-    .when(steps.length > 0, (el) => el.child(h_flex().id(`dep-steps-${id}`).flex_none().w_full().min_w(0).mt(4).gap(3).items_center().overflow_hidden()
-      .children(stepBars(t, steps, card.at, t[COLORS[card.status]]))));
+    .when(counts !== null, (el) => el.child(barRow(`dep-subs-${id}`, subIssueKinds(issue).map((kind) => smallBar(t[KIND_COLORS[kind]])))))
+    .when(steps.length > 0, (el) => el.child(barRow(`dep-steps-${id}`, stepBars(t, steps, card.at, t[COLORS[card.status]]))));
 }
 
 /** What the search finds of the space's own issues, as `shown`, and an element with the note above them, when there is one, and the line that the search found none, which is for the tab to add its list to. */

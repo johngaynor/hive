@@ -357,21 +357,27 @@ test("the Dependencies cards keep their places and sizes when they show their st
 /** The issue with sub-issues of the status types `types`, none of them trashed, as openIssues gives them. */
 const PARENT = (issue: object, ...types: string[]) => ({ ...issue, subIssues: types.map((type) => ({ type, trashed: false })) });
 
-test("a parent's card in Dependencies says how many of its sub-issues are done in place of its status, which its tooltip gives with all the counts, and shows no steps", async () => {
+test("a parent's card in Dependencies says how many of its sub-issues are done in place of its status, which its tooltip gives with all the counts, and has a bar for each under that in place of any steps", async () => {
   const cards = [CARD("LAB-2", "Working", 1), CARD("LAB-1", "Working", 1)];
   newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards } } });
   const { pick, answer, draw } = await panel();
   pick("Dependencies");
   await answer(LISTS(
-    LABELLED(PARENT(ISSUE("LAB-2", "LAB-1"), "completed", "started", "backlog", "unstarted", "canceled"), "Space/api"),
+    LABELLED(PARENT(ISSUE("LAB-2", "LAB-1"), "backlog", "completed", "canceled", "started", "unstarted", "completed", "triage"), "Space/api"),
     LABELLED(PARENT(ISSUE("LAB-1"), "completed", "completed"), "Space/web"),
   ));
   const { ids } = draw();
-  assert.deepEqual(read(ids.get("dep-LAB-2")).texts, [{ text: "LAB-2", color: "foreground" }, { text: "1/4 sub-issues", color: "muted" }]);
+  assert.deepEqual(read(ids.get("dep-LAB-2")).texts, [{ text: "LAB-2", color: "foreground" }, { text: "2/6 sub-issues", color: "muted" }]);
   assert.deepEqual(read(ids.get("dep-LAB-1")).texts, [{ text: "LAB-1", color: "foreground" }, { text: "2/2 sub-issues", color: "muted" }]);
-  assert.equal(ids.get("dep-LAB-2").tip, "About LAB-2\nTodo\nhive builds its sub-issues, not this issue: 1 done, 1 in progress, 2 not started");
+  assert.equal(ids.get("dep-LAB-2").tip, "About LAB-2\nTodo\nhive builds its sub-issues, not this issue: 2 done, 1 in progress, 3 not started");
   assert.equal(ids.get("dep-LAB-1").tip, "About LAB-1\nTodo\nhive builds its sub-issues, not this issue: 2 done, 0 in progress, 0 not started\nOf the space web, not this one");
   assert.deepEqual([...ids.keys()].filter((id) => String(id).startsWith("dep-steps-")), [], "also when the issue has a card with steps");
+  const bars = ids.get("dep-subs-LAB-2");
+  assert.ok(bars !== undefined, "LAB-2 has a row of bars");
+  assert.equal(ids.get("dep-LAB-2").kids.indexOf(bars), 2, "the bars are under the line that counts them");
+  assert.deepEqual(read(bars).fills, ["dim", "dim", "working", "border", "border", "border"]);
+  assert.ok(bars.kids.every(({ wide, high }: { wide: number; high: number }) => wide === 10 && high === 4), "each is as big as a step's");
+  assert.deepEqual(read(ids.get("dep-subs-LAB-1")).fills, ["dim", "dim"]);
 });
 
 test("sub-issues move and resize no card in Dependencies, and an issue whose sub-issues are all trashed, cancelled or duplicates is a card as before", async () => {
@@ -387,10 +393,13 @@ test("sub-issues move and resize no card in Dependencies, and an issue whose sub
       return { name, atLeft, atTop, wide, high };
     });
     const card = ids.get("dep-LAB-3");
-    return { places, card: { texts: read(card).texts, tip: card.tip, steps: read(ids.get("dep-steps-LAB-3")).fills } };
+    const rows = [...ids.keys()].filter((id) => String(id).startsWith("dep-subs-")).map((id) => [id, ids.get(id).kids.length]);
+    return { rows, drawing: { places, card: { texts: read(card).texts, tip: card.tip, steps: read(ids.get("dep-steps-LAB-3")).fills } } };
   };
-  const before = await drawn((issue) => issue, (issue) => issue);
-  const after = await drawn((issue) => PARENT(issue, "backlog"), (issue) => ({ ...issue, subIssues: [{ type: "started", trashed: true }, { type: "canceled", trashed: false }, { type: "duplicate", trashed: false }] }));
+  const { rows: none, drawing: before } = await drawn((issue) => issue, (issue) => issue);
+  // LAB-2 has more bars than fit in its card.
+  const { rows, drawing: after } = await drawn((issue) => PARENT(issue, ...Array(12).fill("backlog")), (issue) => ({ ...issue, subIssues: [{ type: "started", trashed: true }, { type: "canceled", trashed: false }, { type: "duplicate", trashed: false }] }));
+  assert.deepEqual([none, rows], [[], [["dep-subs-LAB-2", 12]]], "only the parent has bars");
   assert.deepEqual(after, before);
   assert.deepEqual(after.card, { texts: [{ text: "LAB-3", color: "foreground" }, { text: "Todo", color: "muted" }], tip: "About LAB-3\nOn build, step 2 of 4", steps: ["dim", "working", "border", "border"] });
 });

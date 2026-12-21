@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { graphOf, subIssueCounts } from "../../herdr/mods/hive/graph.js";
+import { graphOf, subIssueCounts, subIssueKinds } from "../../herdr/mods/hive/graph.js";
 
 const API = ["Space/api"];
 const WEB = ["Space/web"];
@@ -209,5 +209,16 @@ for (const [what, subIssues, counts] of COUNTS) {
   test(`the sub-issues of an issue with ${what} are counted`, () => {
     const [done, inProgress, notStarted, total] = counts ?? [];
     assert.deepEqual(subIssueCounts({ ...issue("1"), ...(subIssues === undefined ? {} : { subIssues }) }), counts === null ? null : { done, inProgress, notStarted, total });
+  });
+}
+
+/** Each row is an issue's sub-issues, and how far each one that counts is, in the order of the bars on its card. */
+const KINDS: [what: string, subIssues: { type: string; trashed: boolean }[], kinds: string[]][] = [
+  ["some of each, mixed", [...subs("backlog", "completed", "canceled", "started"), TRASHED, ...subs("unstarted", "duplicate", "completed", "triage", "started")], ["done", "done", "inProgress", "inProgress", "notStarted", "notStarted", "notStarted"]],
+  ["only some that don't count", [...subs("canceled", "duplicate"), TRASHED], []],
+];
+for (const [what, subIssues, kinds] of KINDS) {
+  test(`the sub-issues of an issue with ${what} are in the order done, in progress, not started`, () => {
+    assert.deepEqual(subIssueKinds({ ...issue("1"), subIssues }), kinds);
   });
 }

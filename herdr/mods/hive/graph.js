@@ -3,7 +3,8 @@
 // blocker, and those with no relation at all in rows of their own below. The
 // cards are the space's own issues, which ownIssues gives, and another space's
 // issue that blocks one of them. It also counts how far the sub-issues of a parent
-// are, for its card. It imports nothing of Herdr's, so that the tests can run it.
+// are, and puts them in order, for its card. It imports nothing of Herdr's, so that
+// the tests can run it.
 import { SPACE, ownIssues } from "./groups.js";
 
 /** How wide and high a card is, how far apart the columns and the rows are, and how far a heading is above the first card under it, as in the design. */
@@ -33,16 +34,27 @@ export function headingOf(steps) {
 }
 
 /**
+ * How far each of an issue's sub-issues is, in the order of the bars on its card: "done" for each that is done, then
+ * "inProgress" and then "notStarted". One that is trashed, cancelled or a duplicate doesn't count, so it isn't there.
+ */
+export function subIssueKinds(issue) {
+  const types = (issue.subIssues ?? []).filter(({ type, trashed }) => !trashed && type !== "canceled" && type !== "duplicate").map(({ type }) => type);
+  const done = types.filter((type) => type === "completed");
+  const inProgress = types.filter((type) => type === "started");
+  const notStarted = types.filter((type) => type !== "completed" && type !== "started");
+  return [...done.map(() => "done"), ...inProgress.map(() => "inProgress"), ...notStarted.map(() => "notStarted")];
+}
+
+/**
  * How many of an issue's sub-issues are done, in progress and not started, and how many there are in all, or null when
- * it is no parent. One that is trashed, cancelled or a duplicate doesn't count, and an issue is a parent only when it
- * has one that counts. hive builds the sub-issues of a parent, and never the parent itself.
+ * it is no parent. An issue is a parent only when it has a sub-issue that counts, as subIssueKinds has it. hive builds
+ * the sub-issues of a parent, and never the parent itself.
  */
 export function subIssueCounts(issue) {
-  const types = (issue.subIssues ?? []).filter(({ type, trashed }) => !trashed && type !== "canceled" && type !== "duplicate").map(({ type }) => type);
-  if (types.length === 0) return null;
-  const done = types.filter((type) => type === "completed").length;
-  const inProgress = types.filter((type) => type === "started").length;
-  return { done, inProgress, notStarted: types.length - done - inProgress, total: types.length };
+  const kinds = subIssueKinds(issue);
+  if (kinds.length === 0) return null;
+  const count = (kind) => kinds.filter((one) => one === kind).length;
+  return { done: count("done"), inProgress: count("inProgress"), notStarted: count("notStarted"), total: kinds.length };
 }
 
 /**
