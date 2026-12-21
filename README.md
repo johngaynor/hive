@@ -1458,6 +1458,14 @@ A [routine](#routines)'s runs of the tests are there too, beside those of the ca
 
 Both lines of a run of the tests have `commit`, the full hash of the commit that the checkout was on as the run started. They also have `uncommitted`, which is `true`, when the checkout had changes then that weren't committed, so that the tests ran on other code than the commit's. A new file is such a change, and a file that git ignores isn't. Lines from before hive kept these have neither.
 
+Both lines also have `tree`, the hash of the git tree of all that the checkout had as the run started: its commit, with the changes that weren't committed and the new files, but not the files that git ignores. It is the tree that a commit of all of that would have, so two runs on the same content have the same `tree`, whether it was committed or not. hive makes it in a copy of the checkout's index, which leaves the checkout's own index and files alone. Lines from before hive kept it have none, and so does a line where git couldn't make it.
+
+The `failed` line of a run has `failedTests` when the tests report which failed, as [the tests](#the-tests) can. Each has the test's full `name`, as hive prints it at the end of a run that failed, and its `file` from the repo's root, when the report has it on the first line below the test's, with its line number, which `failedTests` leaves out:
+
+```json
+{"time":"2026-12-21T09:14:02.000Z","card":"lab-12-a-card","run":"2026-12-21T09:01:40.000Z","step":"build/tests","commit":"1895e6191c2f35ee86f96823770ed2261b6c9eb9","uncommitted":true,"tree":"9c1e3f0a7d2b5e8c4f6a1b3d5e7f9a0c2b4d6e8f","event":"failed","seconds":170,"tests":185,"failedTests":[{"name":"a test that waits for a timer","file":"test/timer.test.ts"}]}
+```
+
 When only [some areas](#the-tests) of the tests ran, both lines have their names as `areas`, such as `["tests","step"]`, and `tests` is how many those had. A run of all the tests has no `areas`.
 
 A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars.
@@ -1474,14 +1482,17 @@ review: 44 runs, 96 minutes, $18.02
 Sent back from review to build: 6 times, on 5 cards
 Asked the human: 9 times, on 7 cards
 Test runs that failed: 14, on 8 cards
+Flaky runs: 3, on 2 cards
 ```
 
-The last three lines count the reviews that handed off with `next` back to build, the steps that ended `needs-human`, and the runs of the tests that ended `failed`, each with how many cards they were on. Two runs of a card count as two cards, and a routine's runs of the tests count as runs but are on no card. With no log yet, it says that nothing is logged. A line that it can't read, such as one cut off when the power went, is skipped, and a note at the end says how many were.
+The last four lines count the reviews that handed off with `next` back to build, the steps that ended `needs-human`, the runs of the tests that ended `failed`, and the flaky runs, each with how many cards they were on. Two runs of a card count as two cards, and a routine's runs of the tests count as runs but are on no card. With no flaky run, the last line is `Flaky runs: 0`. With no log yet, it says that nothing is logged. A line that it can't read, such as one cut off when the power went, is skipped, and a note at the end says how many were.
 
-To list the commits whose tests both failed and passed, with no uncommitted changes either time, run this. Some of their tests may be flaky. It leaves out the runs of only some areas, since two of those may have run other tests:
+A flaky run is a run of all the tests that failed, and that a run of all of them that passed on the same `tree` followed, in the same run of the card, or by the same routine. So the code that failed passed unchanged, and the failure wasn't the card's own. Each such failure counts, so two failures and then a pass on the same tree are two. A run of only some areas doesn't count, on either side, since two of those may have run other tests. Nor does a run that was stopped, which has no line of how it ended, nor a line with no `tree`, as those from before hive kept it.
+
+To list the tests that failed in runs of all the tests whose `tree` also passed a run of all of them, with how many times each did, most first, run this. These tests are likely flaky:
 
 ```sh
-jq -rs 'map(select(.commit and (.uncommitted | not) and (.areas | not))) | group_by(.commit)[] | select(any(.event == "failed") and any(.event == "passed")) | .[0].commit' "$(git rev-parse --git-common-dir)/hive-log.jsonl"
+jq -rs 'map(select(.tree and (.areas | not) and (.event == "failed" or .event == "passed"))) | group_by(.tree)[] | select(any(.event == "passed")) | .[] | select(.event == "failed") | .failedTests[]? | "\(.file // "?") \(.name)"' "$(git rev-parse --git-common-dir)/hive-log.jsonl" | sort | uniq -c | sort -rn
 ```
 
 ### The events file
