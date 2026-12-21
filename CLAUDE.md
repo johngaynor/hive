@@ -4,7 +4,7 @@
 
 ## Which test areas a change needs
 
-`hive test tests card` runs only those two areas, and `hive test` runs them all. An area is a path under `test/`, either a folder or a file without `.test.ts`. So `watch` is every test file under `test/watch/`, `tests` is every test file under `test/tests/`, and `cli` is `test/cli.test.ts`. Give each name in full, since hive refuses a `*`. An area deeper down, such as `watch/watch-main` for `test/watch/watch-main.test.ts`, has a `/` in it, and the agents' guard refuses such a name, so an agent names the folder that holds it, such as `watch`. `hive test --changed` may still pick an area with a `/` itself.
+`hive test runner card` runs only those two areas, and `hive test` runs them all. An area is a path under `test/`, either a folder or a file without `.test.ts`. So `watch` is every test file under `test/watch/`, `runner` is every test file under `test/runner/`, and `cli` is `test/cli.test.ts`. Give each name in full, since hive refuses a `*`. An area deeper down, such as `watch/watch-main` for `test/watch/watch-main.test.ts`, has a `/` in it, and the agents' guard refuses such a name, so an agent names the folder that holds it, such as `watch`. `hive test --changed` may still pick an area with a `/` itself.
 
 Run `hive test --changed` while you work. It picks the areas of what changed against origin's default branch, committed or not, and says which and why before it runs them:
 
@@ -19,13 +19,13 @@ Run `hive test` with no areas as your last run before a commit, whatever you cha
 Many tests start `src/cli.ts` as a process of its own, so what a test imports doesn't say all that it needs. So each test file that starts it names the hive commands that it starts, in a line among the comments at its top, as in `// Starts hive: run, resume, test`, or says `// Starts hive: none`. A one-word name stands for every command that starts with it, so `install` stands for `install worker`, `install notifier` and the rest. The `commands:` of `test/changed.yaml` gives the modules that `src/cli.ts` calls for each command that it handles. So:
 
 - A test file that you add, and that starts the CLI, names its commands, or none.
-- A command that you add to `src/cli.ts` gets its modules in `commands:`. `test/tests/changed.test.ts` fails when one is missing, or when a module there isn't.
+- A command that you add to `src/cli.ts` gets its modules in `commands:`. `test/runner/changed.test.ts` fails when one is missing, or when a module there isn't.
 - A helper in `test/` that starts the CLI goes in the `starts-cli:` list of `test/changed.yaml`.
 
 `src/cli.ts` only parses the command and dispatches it. A command that you add goes in four places:
 
 - Its code goes in its group's file in `src/cli/`, as the `hive space` commands are in `src/cli/space.ts`, or in a new file there for a new group. What the group files share, such as `say`, `fail` and `checkout`, is in `src/cli/out.ts`.
-- Its dispatch line goes in `src/cli.ts`, in the form `command === "x"`, with `args[0] === "y"` for a two-word command, since `test/tests/changed.test.ts` reads them there.
+- Its dispatch line goes in `src/cli.ts`, in the form `command === "x"`, with `args[0] === "y"` for a two-word command, since `test/runner/changed.test.ts` reads them there.
 - Its usage goes in `src/cli/usage.ts`.
 - In `commands:`, it gets its group's file first, and then the modules that it calls.
 

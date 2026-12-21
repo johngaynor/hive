@@ -15,13 +15,13 @@ import type { DatabaseSync } from "node:sqlite";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
-import type { Use } from "../src/tests/compute.ts";
-import { dispatch } from "../src/tests/dispatcher.ts";
+import type { Use } from "../src/runner/compute.ts";
+import { dispatch } from "../src/runner/dispatcher.ts";
 import type { Did, Entry } from "../src/card/log.ts";
-import { ask } from "../src/tests/reach.ts";
+import { ask } from "../src/runner/reach.ts";
 import { git } from "../src/git/git.ts";
 import { lockRun, saveRun } from "../src/card/run-file.ts";
-import { readTests } from "../src/tests/tests-report.ts";
+import { readTests } from "../src/runner/tests-report.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
 import { TAKES_AREAS, clonedRepo, commands, newRun, setEnv, until as untilIn } from "./fake-claude.ts";
 

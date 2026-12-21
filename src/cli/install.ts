@@ -13,11 +13,11 @@ import { worktreesOf } from "../git/worktree.ts";
 import { FROM_LAUNCHD, installKind, installWatches, uninstallKind, uninstallWatches } from "../launchd.ts";
 import type { Kind } from "../launchd.ts";
 import { notify } from "../notify/run.ts";
-import { AlreadyRuns, dispatch, portIn } from "../tests/dispatcher.ts";
-import { switchMachine } from "../tests/off.ts";
-import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "../tests/reach.ts";
-import { setTier } from "../tests/tiers.ts";
-import { keepAwake, sandboxNote, work } from "../tests/worker.ts";
+import { AlreadyRuns, dispatch, portIn } from "../runner/dispatcher.ts";
+import { switchMachine } from "../runner/off.ts";
+import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "../runner/reach.ts";
+import { setTier } from "../runner/tiers.ts";
+import { keepAwake, sandboxNote, work } from "../runner/worker.ts";
 import { HIVE, complain, fail, say } from "./out.ts";
 
 /** hive machine off and hive machine on: switches the machine `name` off or on, and says what came of it. */

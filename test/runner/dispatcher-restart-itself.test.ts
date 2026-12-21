@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { dispatcherOf } from "../../src/tests/reach.ts";
+import { dispatcherOf } from "../../src/runner/reach.ts";
 import { AGAIN, HERE, LOST, NAMED, RESTARTED, hasBegun, isGoing, portOf, startedBy, statuses } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
 import { CHANGED, dispatcherOfClone, finish, keepAllBusy, starts, test, until } from "./dispatcher-restart-shared.ts";

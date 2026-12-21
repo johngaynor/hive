@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { openQueue } from "../../src/tests/queue.ts";
+import { openQueue } from "../../src/runner/queue.ts";
 
 /** Each row is what happens, where a letter is a run of that queue that is handed in, "next" is the worker asking for one, "back" is the run that was given out last going back, and "reopen" is the dispatcher starting again, and the queues whose runs it gets, the oldest first in each. */
 const TURNS: [what: string, happens: string[], gets: string[]][] = [

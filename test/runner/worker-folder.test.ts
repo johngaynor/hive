@@ -6,7 +6,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { runScript } from "../../src/tests/worker.ts";
+import { runScript } from "../../src/runner/worker.ts";
 import { ownHome, repoWithFile, test } from "../dispatching.ts";
 import { modeOf } from "../fake-claude.ts";
 import { KEPT } from "./worker-shared.ts";

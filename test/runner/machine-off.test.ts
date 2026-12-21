@@ -11,8 +11,8 @@ import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { HOST, ask } from "../../src/tests/reach.ts";
-import type { State } from "../../src/tests/reach.ts";
+import { HOST, ask } from "../../src/runner/reach.ts";
+import type { State } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, NAMED, WAITS, dispatcherIn, hasBegun, hiveTest, letEnd, otherComputer, ownHome, ownTokenOf, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startWorker, tokenOf, until } from "../dispatching.ts";
 
 /** A test that fails when it isn't done in time. Each one here starts many processes, and waits for some seconds to see that nothing happens. */

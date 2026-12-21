@@ -14,7 +14,7 @@ import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { stringify } from "yaml";
 import { HiveError } from "../error.ts";
-import { HOST, addressFile } from "../tests/reach.ts";
+import { HOST, addressFile } from "../runner/reach.ts";
 import type { StepServices } from "./factory.ts";
 import { hiveFolder, save } from "../files.ts";
 import { ignoreFile } from "../git/git.ts";

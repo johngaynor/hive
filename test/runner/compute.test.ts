@@ -5,8 +5,8 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { compute, usage } from "../../src/tests/compute.ts";
-import type { Use } from "../../src/tests/compute.ts";
+import { compute, usage } from "../../src/runner/compute.ts";
+import type { Use } from "../../src/runner/compute.ts";
 import "../fake-claude.ts"; // For a home folder of its own.
 
 const CLI = path.join(import.meta.dirname, "../../src/cli.ts");

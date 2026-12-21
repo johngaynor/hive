@@ -13,7 +13,7 @@ import { setTimeout } from "node:timers/promises";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
 import { save } from "../src/files.ts";
 import { lockRun, saveRun } from "../src/card/run-file.ts";
-import { readTests } from "../src/tests/tests-report.ts";
+import { readTests } from "../src/runner/tests-report.ts";
 import { newWatch, pass } from "../src/watch/watch.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
 import { runRoutine } from "../src/routine/routine.ts";

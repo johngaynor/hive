@@ -12,8 +12,8 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { dispatch } from "../../src/tests/dispatcher.ts";
-import { DISPATCHING, HOST, asText, dispatcherFile } from "../../src/tests/reach.ts";
+import { dispatch } from "../../src/runner/dispatcher.ts";
+import { DISPATCHING, HOST, asText, dispatcherFile } from "../../src/runner/reach.ts";
 import { lock } from "../../src/lock.ts";
 import { HERE, LOST, NAMED, RUNS_HERE, WAITS, cardAt, didFor, didIn, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, repoWithFile, rowsIn, startDispatcher, startTest, startedBy, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
@@ -237,7 +237,7 @@ test("with test-shards, a run of all the tests goes as one when the dispatcher c
 test("a worker that is stopped while it is still being sent a run ends with no error", async (t) => {
   let sending = false;
   await standIn(t, "half of the files", () => (sending = true));
-  const worker = spawn(process.execPath, [path.join(import.meta.dirname, "../../src/tests/own-worker.ts")], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
+  const worker = spawn(process.execPath, [path.join(import.meta.dirname, "../../src/runner/own-worker.ts")], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
   let said = "";
   for (const output of [worker.stdout!, worker.stderr!]) output.on("data", (chunk: Buffer) => (said += chunk));
   // Not its own "close", which node never gives when it is this side that disconnects.

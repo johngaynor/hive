@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { quoted } from "../../src/plain.ts";
 import { hidden } from "../../src/agent/hidden.ts";
-import { scriptText } from "../../src/tests/tests.ts";
+import { scriptText } from "../../src/runner/tests.ts";
 
 /** A new folder of the test's own, by its real path. */
 function ownFolder(t: TestContext, prefix: string): string {

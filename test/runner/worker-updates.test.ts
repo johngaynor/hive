@@ -7,9 +7,9 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { codeIn } from "../../src/git/code.ts";
-import { HOST } from "../../src/tests/reach.ts";
+import { HOST } from "../../src/runner/reach.ts";
 import { git } from "../../src/git/git.ts";
-import { work } from "../../src/tests/worker.ts";
+import { work } from "../../src/runner/worker.ts";
 import { KEY_NAMES, LIMIT, NAMED, dispatchHere, hasBegun, isGoing, letEnd, network, otherComputer, ownHome, portOf, startDispatcher, startNamed, startWorker, tokenOf } from "../dispatching.ts";
 import { clonedHive, commands, until as untilIn } from "../fake-claude.ts";
 import "../leftovers.ts";
@@ -25,7 +25,7 @@ const REFUSED = "The dispatcher refuses this machine, since its hive doesn't mat
 const STARTS_AGAIN = "hive is updated here, so this worker starts again.";
 
 /** The file with the number by which a worker and a dispatcher match. */
-const REACH = "src/tests/reach.ts";
+const REACH = "src/runner/reach.ts";
 
 /** A clone of hive that doesn't match this one, with an origin that has this one's code since. `latest` is the newest commit there. */
 function behindHive(t: TestContext) {

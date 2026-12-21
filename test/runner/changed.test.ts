@@ -8,8 +8,8 @@ import type { TestContext } from "node:test";
 import { git } from "../../src/git/git.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
 import { CARRY_ON } from "../../src/card/detach.ts";
-import { pickedFor, readChanged } from "../../src/tests/changed.ts";
-import type { Listed } from "../../src/tests/changed.ts";
+import { pickedFor, readChanged } from "../../src/runner/changed.ts";
+import type { Listed } from "../../src/runner/changed.ts";
 import { RUNS_HERE, hiveTest } from "../dispatching.ts";
 import { clonedRepo } from "../fake-claude.ts";
 
@@ -92,7 +92,7 @@ const PICKED: [what: string, change: (checkout: string) => void, areas: string, 
   ["a committed change to a source file", (c) => (write(c, "src/watch/watch-main.ts"), commit(c)), "watch", runs("watch, for src/watch/watch-main.ts")],
   ["a change to a test file that isn't committed", (c) => write(c, "test/card/step.test.ts"), "card/step", runs("card/step, for test/card/step.test.ts")],
   ["a change to a test file that is only staged", (c) => (write(c, "test/card/step.test.ts"), git(c, "add", "--all")), "card/step", runs("card/step, for test/card/step.test.ts")],
-  ["a new test file that git doesn't follow yet", (c) => write(c, "test/tests/new.test.ts"), "tests/new", runs("tests/new, for test/tests/new.test.ts")],
+  ["a new test file that git doesn't follow yet", (c) => write(c, "test/runner/new.test.ts"), "runner/new", runs("runner/new, for test/runner/new.test.ts")],
   ["a source file and a test file", (c) => (write(c, "src/watch/watch-main.ts"), write(c, "test/card/step.test.ts")), "card/step watch", runs("card/step, for test/card/step.test.ts", "watch, for src/watch/watch-main.ts")],
   ["a file under herdr/", (c) => write(c, "herdr/mods/hive/cards.ts"), "herdr", runs("herdr, for herdr/mods/hive/cards.ts")],
   ["a test file in a folder whose area runs too", (c) => (write(c, "test/watch/watch-main.test.ts"), write(c, "src/watch/watch-main.ts")), "watch", runs("watch, for src/watch/watch-main.ts, test/watch/watch-main.test.ts")],
@@ -178,8 +178,8 @@ for (const [file, areas, says] of CLI_FILES) {
  * command of hive notifier, and herdr/chats neither imports nor starts it.
  */
 const HIVES_OWN: [file: string, areas: string[]][] = [
-  ["src/card/events.ts", ["card", "cli", "herdr/ended", "herdr/herdr", "herdr/settings", "log", "routine", "spec/services-cap", "spec/space", "tests/stands", "tests/tests", "tests/tests-panel", "watch"]],
-  ["src/spec/services-wait.ts", ["spec", "watch", "card/cli-breakdown", "card/cli-chat", "card/cli-killed", "card/cli-locks", "card/cli-picks-up", "card/cli-starts", "card/cli-stop-holds", "card/cli-watch", "card/events", "card/run", "card/step-accounts", "card/step-card-design", "card/step-guard", "card/step-handoff", "card/step-repo-design", "card/step-services", "card/step-told", "cli", "git/pulls", "git/worktree", "herdr/herdr", "log", "routine", "tests/stands", "tests/tests", "tests/tests-panel", "tests/worker-updates"]],
+  ["src/card/events.ts", ["card", "cli", "herdr/ended", "herdr/herdr", "herdr/settings", "log", "routine", "runner/stands", "runner/tests", "runner/tests-panel", "spec/services-cap", "spec/space", "watch"]],
+  ["src/spec/services-wait.ts", ["spec", "watch", "card/cli-breakdown", "card/cli-chat", "card/cli-killed", "card/cli-locks", "card/cli-picks-up", "card/cli-starts", "card/cli-stop-holds", "card/cli-watch", "card/events", "card/run", "card/step-accounts", "card/step-card-design", "card/step-guard", "card/step-handoff", "card/step-repo-design", "card/step-services", "card/step-told", "cli", "git/pulls", "git/worktree", "herdr/herdr", "log", "routine", "runner/stands", "runner/tests", "runner/tests-panel", "runner/worker-updates"]],
   ["src/notify/run.ts", ["notify", "install"]],
 ];
 
