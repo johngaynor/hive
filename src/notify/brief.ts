@@ -46,12 +46,18 @@ export async function cardsOfRepos(repos: string[], says: (line: string) => void
   });
 }
 
+/** The cards of `cards` that need the human, by status as the Dashboard puts them and then the newest first. */
+const needsOf = <T extends Pick<Card, "status" | "since">>(cards: T[]): T[] => cards.filter(({ status }) => NEEDS[status] !== undefined).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || b.since - a.since);
+
+/** The cards that the brief of `cards` has a line for, in its order: at most MOST_LINES of those that need the human. */
+export const neededOf = <T extends Pick<Card, "status" | "since">>(cards: T[]): T[] => needsOf(cards).slice(0, MOST_LINES);
+
 /** The text of the brief of `cards`: the counts of Agents, then the line of each card that needs the human, by status as the Dashboard puts them and then the newest first, at most MOST_LINES of them. */
 export function briefOf(cards: Pick<Card, "id" | "name" | "title" | "status" | "since">[]): string {
   const count = (kind: string) => cards.filter(({ status }) => COUNTS[status] === kind).length;
   const agents = `Agents: ${count("working")} working, ${count("waiting")} wait for you, ${count("stuck")} stuck or failed`;
-  const needs = cards.filter(({ status }) => NEEDS[status] !== undefined).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || b.since - a.since);
-  const lines = needs.slice(0, MOST_LINES).map((card) => `${card.id ?? card.name}: ${card.title}, ${NEEDS[card.status]}`);
+  const needs = needsOf(cards);
+  const lines = neededOf(cards).map((card) => `${card.id ?? card.name}: ${card.title}, ${NEEDS[card.status]}`);
   if (needs.length > MOST_LINES) lines.push(`and ${needs.length - MOST_LINES} more`);
   return [agents, "", "Needs you:", ...(lines.length > 0 ? lines : ["Nothing needs you."])].join("\n");
 }

@@ -610,9 +610,9 @@ function stopUnder(shell: ChildProcess, signal: NodeJS.Signals): void {
 /** What sandboxes the tests on a Mac. */
 const SANDBOX = "/usr/bin/sandbox-exec";
 
-/** What sandbox.sh goes by that is the same wherever the tests run: the profile, and the checkout of hive that the tests aren't to write. */
+/** What sandbox.sh goes by that is the same wherever the tests run: the profile, the checkout of hive that the tests aren't to write, and the ssh-agent's socket, which they aren't to reach, as this process has it, since a worker gives worker.sh no SSH_AUTH_SOCK. */
 export function sandboxSettings(): string {
-  return `sandbox_profile=${quoted(scriptText("sandbox.sb"))}\nhive_checkout=${quoted(realpathSync(HIVE))}\n`;
+  return `sandbox_profile=${quoted(scriptText("sandbox.sb"))}\nhive_checkout=${quoted(realpathSync(HIVE))}\nagent_socket=${quoted(process.env.SSH_AUTH_SOCK ?? "")}\n`;
 }
 
 /** Why hive test doesn't run the tests of the checkout of hive that it runs from. */

@@ -99,6 +99,9 @@ for (const [shape, said] of PS_SHAPES) {
     assert.equal(ports("web", 3000), 55009);
     assert.equal(ports("cache", 6379), undefined);
     assert.equal(ports("db", 6379), undefined);
+    assert.equal(ports("web", 3000, "100.64.0.1"), 56009, "the port on the tailnet address is one of its own");
+    assert.equal(ports("db", 5432, "0:0:0:0:0:0:0:1"), 56001, "an address however it is written");
+    assert.equal(ports("web", 3000, "::1"), undefined);
   });
 }
 

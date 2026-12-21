@@ -11,6 +11,9 @@
 // A card that is running has Stop, which runs `hive stop` in its folder. What
 // that says when it fails is under the card's line.
 //
+// A card whose app, a command service, is up on this Mac's tailnet address has
+// Open app, which opens its URL there in the browser, as cards.ts reads it.
+//
 // An issue that is ready to start has Start, which runs `hive run` for it in the
 // repo's main folder, as starting.js says. What that says when it fails is under
 // the issue's title. Start all, over them, does the same for each that shows, one
@@ -55,7 +58,7 @@ const CARDS = [
   { id: "LAB-123", title: "Export orders as CSV", name: "export-orders", status: "Asking", text: "plan asks: Should the file have a header line?", at: 0, cost: null, model: "fable" },
   { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of about 185, 1 failed", at: 1, cost: 12.345, model: "sonnet", stop: stops("s1") },
   { id: "LAB-132", title: "Count the orders", name: "count-the-orders", status: "Working", text: "plan", at: 0, cost: null, stop: stops("s2") },
-  { id: "LAB-133", title: "Merge two orders", name: "merge-two-orders", status: "Working", text: "review", at: 2, cost: 4.2, stop: stops("s3") },
+  { id: "LAB-133", title: "Merge two orders", name: "merge-two-orders", status: "Working", text: "review", at: 2, cost: 4.2, stop: stops("s3"), app: { name: "web", url: "http://100.64.0.1:56009" } },
   { id: "LAB-125", title: "Page through the orders", name: "page-through", status: "No PR", text: "ended after review, with no pull request", at: 4, cost: 3.1 },
   { id: "LAB-126", title: "Show an order's total", name: "show-a-total", status: "See PR", text: "ready to merge, https://github.com/acme/api/pull/31", at: 4, cost: 6.2, link: "https://github.com/acme/api/pull/31" },
   { id: "LAB-128", title: "Filter by customer", name: "filter-by-customer", status: "On PR", text: "waits for the checks on https://github.com/acme/api/pull/33", at: 4, cost: 8 },
@@ -63,7 +66,7 @@ const CARDS = [
   { id: null, title: "gone", name: "gone", status: "Stuck", text: "Its factory can't be read.", steps: [], at: 0, cost: null },
   { id: "LAB-130", title: "Group the orders", name: "group-the-orders", status: "Stuck", text: "its worktree is on no branch, and needs to go back to card/group-the-orders", at: 4, cost: 2.2 },
   { id: null, title: "cut-off", name: "cut-off", status: "Stuck", text: "its start was cut off, and it has no run. Clear it away to start the card again", steps: [], at: 0, cost: null },
-].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, ...card }));
+].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, app: null, ...card }));
 /** One of them is being stopped, and one couldn't be. */
 const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
 
@@ -272,7 +275,7 @@ function besideLights() {
 
 /** `idWidth` is how wide the column of the cards' numbers is, as numberWidth gives it, so that each number shows whole and the titles line up, which give up room to it. It is 0, with no column, when no card has a number. `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does. */
 function row(t, card, idWidth, withSteps, { presses, stop }) {
-  const { id, title, folder, status, since, steps, at, cost } = card;
+  const { id, title, folder, status, since, steps, at, cost, app } = card;
   const text = lineOf(card);
   const tab = tabFor(card);
   const color = t[COLORS[status]];
@@ -291,7 +294,9 @@ function row(t, card, idWidth, withSteps, { presses, stop }) {
       .child(div().w_full().truncate().font_semibold().text_color(color).child(status))
       // The box keeps a click from the row, also one on the dimmed button, such as the second of a double click.
       .when(status === "Working", (el) => el.child(div().id(`stop-box-${folder}`).on_click((_event, cx) => cx.stop_propagation())
-        .child(small(t, `stop-${folder}`, "Stop", ...(can ? ["Stop it, as hive stop does", (_event, cx) => stop(card, cx)] : []))))))
+        .child(small(t, `stop-${folder}`, "Stop", ...(can ? ["Stop it, as hive stop does", (_event, cx) => stop(card, cx)] : [])))))
+      .when(app != null, (el) => el.child(div().id(`open-app-box-${folder}`).on_click((_event, cx) => cx.stop_propagation())
+        .child(small(t, `open-app-${folder}`, "Open app", `Open ${app.name} in the browser, at ${app.url} on this Mac's tailnet address`, (_event, cx) => cx.open_url(app.url))))))
     .child(v_flex().flex_none().w(46).items_end().text_size(11).text_color(t.dim)
       .child(div().child(age(since)))
       .when(cost !== null, (el) => el.child(div().id(`cost-${folder}`).tooltip("What its steps have cost so far, as Claude Code works it out").child(money(cost)))));

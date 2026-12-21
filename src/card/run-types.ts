@@ -73,7 +73,7 @@ export interface Handoff {
   needsHuman?: boolean;
   /** What it breaks the card down into, to be made sub-issues. The card then ends there. */
   slices?: Slice[];
-  /** The cards that it gave beside what it asks the human. The end of `text` shows them, as cardsShown has them. */
+  /** The cards that it gave beside what it asks the human. The end of `text` shows them, as cardsShown has them, but for a reviewer's line of where the app is on the tailnet, which comes after them. */
   cards?: CaseCard[];
   /** The Claude Code session that ran it. */
   session: string;

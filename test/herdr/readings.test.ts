@@ -160,6 +160,7 @@ const DOES: [what: string, stand: object, about: string, state: string][] = [
   ["runs a card's tests", { state: "busy", text: "a-card · build", more: "a-card · build, in /code/a-card", since: NOON - 4 * MINUTE }, "a-card · build · 4m", "busy"],
   ["is idle", idle, "idle · 9m", "idle"],
   ["is idle since no one knows when", { ...idle, since: null }, "idle", "idle"],
+  ["is switched off", { state: "off", text: "off", more: "switched off for test runs", since: NOON - 9 * MINUTE, isOff: true }, "off · 9m", "off"],
 ];
 for (const [what, stand, about, state] of DOES) {
   test(`a machine that was read and ${what} says ${about}, with its own verdict`, () => {
@@ -170,6 +171,7 @@ for (const [what, stand, about, state] of DOES) {
 
 const gone = { name: "mini", state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: NOON - 2 * MINUTE };
 const runs = { name: "mini", state: "busy", text: "a-card · build", more: "a-card · build, in /code/a-card", since: NOON - 4 * MINUTE };
+const off = { name: "mini", state: "off", text: "off", more: "switched off for test runs", since: NOON - 9 * MINUTE, isOff: true };
 
 // Each row is what is kept of a machine that has gone, and that SSH can't read, with the figures, what they are out of, the tags and the last line that stay.
 const LOST: [what: string, kept: object, figures: string[], of: string[], tags: number, last: string][] = [
@@ -198,6 +200,7 @@ const WORKERS: [what: string, stand: object, kept: object, says: unknown[]][] = 
   ["runs tests and SSH can't read", runs, lost(), ["busy", "a-card · build · 4m", `${runs.more}. SSH can't read it: Operation timed out`, { count: 0, level: "problem", text: "can't tell" }, "25.8 GB"]],
   ["has gone, also for SSH", gone, lost(), ["unreachable", "unreachable · 2m", `${gone.more}. SSH can't read it: Operation timed out`, DOWN, "25.8 GB"]],
   ["has gone, though SSH can read it", gone, keepRead(undefined, mac({ cpu: ok(80) }), NOON), ["unreachable", "unreachable · 2m", gone.more, DOWN, "25.8 GB"]],
+  ["is switched off and can be read", off, keepRead(undefined, mac({ cpu: ok(80) }), NOON), ["off", "off · 9m", off.more, FULL, "25.8 GB"]],
 ];
 for (const [what, stand, kept, says] of WORKERS) {
   test(`with a dispatcher, the card of a machine that ${what} says so`, () => {
@@ -210,6 +213,16 @@ test("with a dispatcher, this Mac's card says when its own worker can't run test
   const card = thisMac(mac(), 3, false, gone, NOON);
   assert.deepEqual([card.state, card.about, card.tip, card.verdict, card.rows[0]!.figure], ["unreachable", "unreachable · 2m", gone.more, DOWN, thisMac(mac(), 3, false).rows[0]!.figure]);
   assert.equal(thisMac(mac(), 3, true, runs, NOON).about, "3 agents working · running tests");
+});
+
+test("with a dispatcher, this Mac's card says off when it is switched off and runs nothing, with its readings as ever and no unreachable verdict, and a run that it has still shows", () => {
+  const card = thisMac(mac(), 0, false, { ...off, name: "this Mac" }, NOON);
+  const on = thisMac(mac(), 0, false);
+  assert.deepEqual([card.state, card.about, card.verdict, card.rows[0]!.figure, card.isOff], ["idle", "off · 9m", on.verdict, on.rows[0]!.figure, true]);
+  assert.equal(thisMac(mac(), 3, false, { ...off, name: "this Mac" }, NOON).about, "3 agents working");
+  const busy = thisMac(mac(), 0, true, { ...runs, isOff: true }, NOON);
+  assert.deepEqual([busy.about, busy.isOff], ["running tests", true]);
+  assert.equal(thisMac(mac(), 0, false, { ...idle, name: "this Mac" }, NOON).isOff, undefined, "with no dispatcher there is no switch");
 });
 
 /** Each row is how this computer stands in the Tests section, the name it was given, and the name on its card, with that in full. */

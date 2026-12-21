@@ -98,14 +98,16 @@ test("in the narrow form, each machine has a row of its own", () => {
   assert.deepEqual([1, 4].map((count) => heightOf(count, 44, true)), [44, 128]);
 });
 
-test("a cell has the readings of its machine, with the newest of the chart last, and its share of memory", () => {
-  const history = [reading(10, 30), reading(55, 45), reading(92, 60)];
-  const [cell] = cellsOf([row("this Mac", "idle")], { "this Mac": gauge(history) }, 0, null, NOW);
-  assert.deepEqual(
-    [cell!.cpu, cell!.cpuLevel, cell!.memory, cell!.memoryShare, cell!.memoryLevel, cell!.bars],
-    ["92%", "critical", "60%", 60, "normal", [{ percent: 10, level: "normal" }, { percent: 55, level: "normal" }, { percent: 92, level: "critical" }]],
-  );
-});
+for (const [what, state] of [["", "idle"], [", also while it is switched off for test runs", "off"]]) {
+  test(`a cell has the readings of its machine, with the newest of the chart last, and its share of memory${what}`, () => {
+    const history = [reading(10, 30), reading(55, 45), reading(92, 60)];
+    const [cell] = cellsOf([row("this Mac", state!)], { "this Mac": gauge(history) }, 0, null, NOW);
+    assert.deepEqual(
+      [cell!.cpu, cell!.cpuLevel, cell!.memory, cell!.memoryShare, cell!.memoryLevel, cell!.bars, cell!.unreachable, cell!.light],
+      ["92%", "critical", "60%", 60, "normal", [{ percent: 10, level: "normal" }, { percent: 55, level: "normal" }, { percent: 92, level: "critical" }], false, "idle"],
+    );
+  });
+}
 
 test("a machine that is reachable but gave no reading has dashes, and keeps its chart", () => {
   const [cell] = cellsOf([row("mini", "idle")], { mini: gauge([reading(10), reading(80)], null) }, 0, null, NOW);
@@ -122,7 +124,7 @@ test("a machine that can't be reached keeps its last readings, greyed, with a da
 
 test("the heading says how many machines can't be reached, and nothing when all answer", () => {
   const says = (...states: string[]) => headingOf(cellsOf(states.map((state, i) => row(i === 0 ? "this Mac" : `mini-${i}`, state)), {}, 0, null, NOW));
-  assert.deepEqual([says("idle", "busy"), says("idle", "unreachable"), says("idle", "unreachable", "unreachable", "idle")], ["", "1 unreachable", "2 unreachable"]);
+  assert.deepEqual([says("idle", "busy"), says("idle", "unreachable"), says("idle", "unreachable", "unreachable", "idle"), says("off", "off", "unreachable")], ["", "1 unreachable", "2 unreachable", "1 unreachable"]);
 });
 
 /** Each row is how a machine stands, how many agents work on it, and what hovering it says and how its light is. Only this Mac's cell, the first, has agents. */
@@ -135,6 +137,8 @@ const TIPS: [what: string, machine: object, agents: number, tip: string, light: 
   ["is idle and no one knows since when", row("this Mac", "idle"), 0, "idle", "idle"],
   ["is idle while 3 agents work on it", row("this Mac", "idle", { since: NOW - 9 * MINUTE }), 3, "3 agents", "busy"],
   ["is idle while 1 agent works on it", row("this Mac", "idle"), 1, "1 agent", "busy"],
+  ["is switched off for test runs", row("this Mac", "off", { since: NOW - 9 * MINUTE }), 0, "off · 9m", "idle"],
+  ["is switched off and runs a run that it had", row("this Mac", "busy", { id: "LAB-718", since: NOW - 4 * MINUTE, isOff: true }), 0, "LAB-718 · 4m", "busy"],
   ["can't run tests, as its dispatcher has it", row("this Mac", "unreachable", { more: "can't run the tests: just isn't installed", since: NOW - 4 * MINUTE }), 3, "unreachable · 4m. can't run the tests: just isn't installed", "unreachable"],
 ];
 

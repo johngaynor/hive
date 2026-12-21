@@ -96,14 +96,14 @@ function cellOf(row, gauge, agents, problem, now) {
   };
 }
 
-/** What the machine does: the card whose tests it runs and for how long, or that it is idle, or that agents work on it, or that it can't be reached, with why. */
+/** What the machine does: the card whose tests it runs and for how long, or that it is idle, or switched off for test runs, or that agents work on it, or that it can't be reached, with why. */
 function tipOf(row, agents, now) {
   const since = age(row.since, now);
   const and = (what) => (since === "" ? what : `${what} · ${since}`);
   if (row.state === "unreachable") return `${and("unreachable")}. ${row.more}`;
   if (row.state === "busy") return and(row.id ?? row.text);
   if (agents > 0) return `${agents} ${agents === 1 ? "agent" : "agents"}`;
-  return and("idle");
+  return and(row.state === "off" ? "off" : "idle");
 }
 
 /** What is at the right of the heading: how many machines can't be reached, and nothing when all answer. */
