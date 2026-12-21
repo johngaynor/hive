@@ -11,7 +11,8 @@
 # how many there are in all, for hive to take out, when they report it in the
 # file that HIVE_TESTS_REPORT names.
 # Once they have ended, it puts there how much processor time they took, and which
-# failed with what is said of each.
+# failed with what is said of each, and then their load: how much processor time
+# they had taken every few seconds, as overdue.sh notes it.
 # When all have reported and the run still goes on a minute later, or when none
 # has reported for 5 minutes, it ends the run, which has then failed. In the
 # second case it also says which test files were still running, when the tests
@@ -196,21 +197,33 @@ tests_failed() {
 }
 
 # Says so every second that it has changed, and ends the run when it is overdue.
+# It notes the load of the run too, for the end of this script.
 keep_counting() {
-  local before= count
+  local before= count overdue
   exec 5>&2 2> /dev/null
   while sleep 1 && kill -0 $$; do
     count=$(counts "$report")
     [ "$count" = "$before" ] || tests_ended "$count"
     before=$count
     shell=$(cat "$book/shell") && [ -n "$shell" ] || continue
+    [ -n "$began" ] || began=$(cat "$book/began")
     group=$shell # It has one of its own, with nothing in it from before.
-    if is_overdue "$count"; then
+    is_overdue "$count"
+    overdue=$?
+    sample
+    keep "$spent" spent
+    keep "$load" load
+    if [ "$overdue" = 0 ]; then
       ! stop_run "$report" || : > "$book/overdue"
       return
     fi
-    echo "$ours" > "$book/ours.new" && mv "$book/ours.new" "$book/ours" # For finish, which may kill this partway.
+    keep "$ours" ours # For finish, which may kill this partway.
   done
+}
+
+# Keeps the text $1 in the file of $book named $2, whole, as this may be killed partway.
+keep() {
+  printf '%s\n' "$1" > "$book/$2.new" && mv "$book/$2.new" "$book/$2"
 }
 
 # times says how much processor time this shell has taken, and then, in a line of
@@ -297,6 +310,7 @@ start keep_counting
 counter=$!
 disown "$counter" # Or a newer bash says that it was killed, in what hive shows.
 testing=yes
+date +%s > "$book/began"
 start just_test
 echo $! > "$book/shell"
 wait $!
@@ -307,6 +321,14 @@ counter=
 tests_ended "$(counts "$report")"
 printf "\036%s\036" "$(tail -n 1 "$book/times")"
 tests_failed "$report"
+# The load of the run, as the counter last noted it, with a line at its end.
+shell=$(cat "$book/shell")
+began=$(cat "$book/began")
+ours=$(cat "$book/ours" 2> /dev/null)
+spent=$(cat "$book/spent" 2> /dev/null)
+load=$(cat "$book/load" 2> /dev/null)
+sample end
+load_mark
 [ "$code" != 255 ] || code=1
 [ "$code" != 254 ] || code=1
 [ ! -e "$book/overdue" ] || code=254
