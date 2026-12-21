@@ -25,6 +25,13 @@ import { checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
 import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, unpaired, worker } from "./cli/install.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
 import { USAGE } from "./cli/usage.ts";
+import { nodeFits, oldNode } from "./node.ts";
+
+// Before anything else, so that no command runs on a Node that hive can't run on.
+if (!nodeFits(process.versions.node)) {
+  complain(oldNode(process.versions.node, process.execPath));
+  process.exit(1);
+}
 
 process.on("uncaughtException", crash); // Such as one thrown in a callback, which the catch below doesn't get.
 
