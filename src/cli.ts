@@ -2,6 +2,7 @@
 // The command line: reads the command, calls the engine and prints what it
 // gives back. It decides nothing itself.
 
+import { mkdirSync } from "node:fs";
 import { isIPv6 } from "node:net";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
@@ -10,11 +11,14 @@ import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./card/brea
 import { headOf, linked, putInIssue, readCard, settleQuestion, startHint } from "./card/card.ts";
 import type { Card, NewIssue } from "./card/card.ts";
 import { SessionError } from "./agent/claude.ts";
-import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
+import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./git/code.ts";
 import { readRepo } from "./spec/commands.ts";
 import { changedAreas } from "./tests/changed.ts";
 import { compute } from "./tests/compute.ts";
-import { DESIGN_KINDS, isSaved, recordSaved, savedDesign, spaceNamed, whenSaved } from "./spec/design.ts";
+import { switchMachine } from "./tests/off.ts";
+import { setTier } from "./tests/tiers.ts";
+import { logSummary } from "./card/log-summary.ts";
+import { DESIGN_KINDS, isSaved, ownDesignFiles, ownDesignFolder, recordSaved, savedDesign, spaceNamed, whenSaved } from "./spec/design.ts";
 import { designsOf } from "./spec/designs-of.ts";
 import type { DesignKind, NamedDesign, NamedDesigns } from "./spec/design.ts";
 import { CARRY_ON, isInChat, keepOutput, routineUnderWay, startApart, takeHanded, underWay } from "./card/detach.ts";
@@ -116,6 +120,12 @@ const USAGE = `Usage:
   hive install dispatcher     On a Mac, have the dispatcher start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
   hive uninstall dispatcher   Stop the dispatcher that was installed, and have it start no more
+  hive machine off <name>     Have the dispatcher give that machine no new runs, by the name that Tests in Herdr shows, such as "this Mac".
+                              Its worker stays up, and a run that it has goes on to its end. It stays so until hive machine on
+  hive machine on <name>      Have the dispatcher give that machine runs again
+  hive machine tier <name> <n>
+                              Have the dispatcher give that machine a run only when no machine of a lower tier is free.
+                              Every machine is in tier 1 until it is set, also one that isn't connected yet
   hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
                               The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
@@ -129,6 +139,8 @@ const USAGE = `Usage:
                               or add to the open one it made before.
                               With no name, list the routines there are
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
+  hive log                    Sum up the log of the repo you are in: for each step its runs, minutes and dollars, then how often
+                              review sent a card back to build, a step asked you and a run of the tests failed, each with on how many cards
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
   hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
                               of the Linear team that the repo's hive.yaml names
@@ -138,6 +150,8 @@ const USAGE = `Usage:
   hive design saved <system|prototypes>
                               Record that a chat has just saved that design's files, from the link that hive design lists.
                               Each card's worktree made from then on gets a copy of them
+  hive design card <issue>    Make and print the folder that a chat saves the files of the design that the issue links itself into,
+                              before its card starts, and list those saved there. Each step of the card gets a copy of them
   hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
                               then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
   hive install watch <repo folder>...
@@ -181,6 +195,8 @@ try {
   else if (command === "install" && args[0] === "dispatcher" && args.length === 1) await addDispatcher();
   else if (command === "install" && args[0] === "notifier" && args.length === 1) await addNotifier();
   else if (command === "uninstall" && (args[0] === "worker" || args[0] === "dispatcher" || args[0] === "notifier") && args.length === 1) await removeKind(args[0]);
+  else if (command === "machine" && (args[0] === "off" || args[0] === "on") && args.length === 2) say(await switchMachine(args[1]!, args[0] === "off"));
+  else if (command === "machine" && args[0] === "tier" && args.length === 3) say(await setTier(args[1]!, args[2]!));
   else if (command === "notifier" && args.length === 0) await runNotifier();
   else if (command === "notifier" && args.length === 1 && args[0] === "pair") say(paired(await pair()));
   else if (command === "notifier" && args.length === 1 && args[0] === "unpair") say(unpaired(await unpair()));
@@ -189,10 +205,12 @@ try {
   else if (command === "uninstall" && args[0] === "watch") removeWatches(args.slice(1));
   else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
+  else if (command === "log" && args.length === 0) say(logSummary(checkout()));
   else if (command === "watch" && args.length === 0) await watch();
   else if (command === "watching" && args.length === 0) say(watching());
   else if (command === "design" && args.length === 0) say(design());
   else if (command === "design" && args[0] === "saved" && args.length === 2) say(designSaved(args[1]!));
+  else if (command === "design" && args[0] === "card" && args.length === 2) say(designCard(args[1]!));
   else if (command === "services" && args.length === 0) say(services());
   else if (command === CARRY_ON && args.length === 0) await carryOn();
   else fail(USAGE, 2);
@@ -233,6 +251,7 @@ function show(factory: Factory): string {
     if (step.web) lines.push("  can search the web and read pages");
     if (!step.push) lines.push("  may not commit, push or open a pull request");
     if (step.services !== "none") lines.push(`  brings up services: ${typeof step.services === "string" ? step.services : step.services.join(", ")}`);
+    if (step.keepServices) lines.push("  keeps its services up while its pull request is open");
     for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}`);
     for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
   }
@@ -754,6 +773,18 @@ function designSaved(kind: string): string {
   if (!isSaved(one.folder)) throw new HiveError(`No file of the ${kind} design is saved in ${one.folder}. Save its files there first, then run this again.`);
   const { at } = recordSaved(kind as DesignKind, one);
   return `Recorded that the ${kind} design, ${one.link}, was saved in ${one.folder} on ${whenSaved(at)}. Each card's worktree that hive makes from now on gets a copy of it.`;
+}
+
+/** Makes the folder, shared by the worktrees of the repo this is in, that a chat saves the files of the design that `issue` links itself into, and says where it is and which files are saved there already. */
+function designCard(issue: string): string {
+  const name = issue.replace(/[^A-Za-z0-9-]/g, "");
+  if (name === "") throw new HiveError(`hive design card takes the name of an issue, such as LAB-123, with letters, digits or -, not ${issue}.`);
+  const { repo } = worktreesOf(checkout());
+  const folder = ownDesignFolder(repo, name);
+  mkdirSync(folder, { recursive: true });
+  const files = ownDesignFiles(repo, name);
+  const saved = files.length === 0 ? "Nothing is saved there yet." : `Saved there already:\n${files.map((file) => `  ${file.split(path.sep).join("/")}`).join("\n")}`;
+  return `Save the files of ${name}'s own design in ${folder}, each under the path that it has in the design, such as project/Name.dc.html, with the stylesheets that it links beside it. The card's worktree gets a copy of them in .hive-design/ as hive makes it, and again as each of its steps starts.\n${saved}`;
 }
 
 /** Lists the services that the hive.yaml of the repo this is in names, as comments, then the Compose file that would run them in this checkout, so that all of it can be saved as that file. */

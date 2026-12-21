@@ -46,7 +46,15 @@ set -u
 exec 3<&0 < /dev/null
 
 runs=$HOME/hive-tests
-own=$runs/$(date +%s)-$$
+# What this script keeps of each run, which the tests can't write or read, since
+# the sandbox keeps them from all of ~/.hive. In the run's folder in $runs, where
+# they can, there are only their checkout and their report, and this script
+# writes nothing else there, nor trusts what is there. The run's two folders have
+# the same name, by which they sort in the order that the runs came.
+books=$HOME/.hive/test-runs
+this_run=$(date +%s)-$$
+own=$runs/$this_run
+book=$books/$this_run
 name=$1
 what=${2-run}
 areas=${*:3}
@@ -55,7 +63,7 @@ counter=
 testing=
 stopped=
 sandbox=/usr/bin/sandbox-exec
-sealed=$own/sealed
+sealed=$book/sealed
 # How the tests are sandboxed: by this script, in the sandbox that it is in already, or not at all.
 sandboxing=
 
@@ -108,7 +116,7 @@ finish() {
     if [ -n "$stopped" ]; then
       shell=$job
       group=$job
-      ours=$(cat "$own/ours")
+      ours=$(cat "$book/ours")
       look
     fi
     # Tests get 10 seconds to stop. What they left running goes too, since their folder does.
@@ -120,7 +128,7 @@ finish() {
     done
   fi
   [ -z "$job" ] || kill -KILL -- "-$job" $(elsewhere)
-  rm -rf "$own"
+  rm -rf "$own" "$book"
 }
 
 # A process, by its id and when it started, since ids are used again.
@@ -128,15 +136,16 @@ holder() {
   echo "$1 $(LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2> /dev/null)"
 }
 
-# Counts the runs that came before this one, whose folders sort first. One whose
-# process has gone, as after a power cut, is cleared away.
+# Counts the runs that came before this one, whose folders in $books sort first.
+# One whose process has gone, as after a power cut, is cleared away, with the
+# folder of its tests. What is in $runs counts for nothing, since tests can write it.
 ahead() {
   local LC_ALL=C run by count=0
-  for run in "$runs"/*; do
-    [ "$run" != "$own" ] || break
+  for run in "$books"/*; do
+    [ "$run" != "$book" ] || break
     [ -s "$run/holder" ] || continue
     by=$(cat "$run/holder")
-    if [ "$by" = "$(holder "${by%% *}")" ]; then count=$((count + 1)); else rm -rf "$run"; fi
+    if [ "$by" = "$(holder "${by%% *}")" ]; then count=$((count + 1)); else rm -rf "$run" "$runs/${run##*/}"; fi
   done
   echo "$count"
 }
@@ -189,13 +198,13 @@ keep_counting() {
     count=$(counts "$report")
     [ "$count" = "$before" ] || tests_ended "$count"
     before=$count
-    shell=$(cat "$own/shell") && [ -n "$shell" ] || continue
+    shell=$(cat "$book/shell") && [ -n "$shell" ] || continue
     group=$shell # It has one of its own, with nothing in it from before.
     if is_overdue "$count"; then
-      ! stop_run "$report" || : > "$own/overdue"
+      ! stop_run "$report" || : > "$book/overdue"
       return
     fi
-    echo "$ours" > "$own/ours.new" && mv "$own/ours.new" "$own/ours" # For finish, which may kill this partway.
+    echo "$ours" > "$book/ours.new" && mv "$book/ours.new" "$book/ours" # For finish, which may kill this partway.
   done
 }
 
@@ -216,7 +225,7 @@ just_test() {
     "${SHELL:-bash}" -lc "$command" 3<&- 4<&-
   fi
   local code=$?
-  times > "$own/times"
+  times > "$book/times"
   return "$code"
 }
 
@@ -244,13 +253,14 @@ trap finish EXIT
 trap "stopped=yes; exit 143" TERM INT HUP
 # Other users of this machine aren't to read the checkouts, nor what hive keeps. The
 # folders may have been there before, or been made by hand. A umask would do it too,
-# but the tests would get that.
+# but the tests would get that. The run's own folders are new: one that is there
+# already, as tests could have made it in $runs, with a link in it, isn't used.
 [ ! -d "$HOME/.hive" ] || chmod 700 "$HOME/.hive"
-mkdir -p "$runs" && chmod 700 "$runs" && mkdir -p "$own/repo" && holder $$ > "$own/holder" && mkfifo "$own/in" && : > "$sealed" && cd "$own/repo" || fail "couldn't make a folder in $runs"
+mkdir -p "$runs" "$books" && chmod 700 "$runs" "$HOME/.hive" "$books" && mkdir "$book" "$own" "$own/repo" && holder $$ > "$book/holder" && mkfifo "$book/in" && : > "$sealed" && cd "$own/repo" || fail "couldn't make a folder in $runs"
 
 # Passes stdin on, so that its end is seen while nothing reads it. The pipe is
 # opened to write too, or this would wait until something does read it.
-exec 4<> "$own/in"
+exec 4<> "$book/in"
 pass_on() {
   cat <&3 >&4
   kill -TERM $$
@@ -267,7 +277,7 @@ while count=$(ahead) && [ "$count" != 0 ]; do
   run sleep 1
 done
 
-run unpack > "$own/said" 2>&1 || fail "couldn't unpack the checkout: $(cat "$own/said")"
+run unpack > "$book/said" 2>&1 || fail "couldn't unpack the checkout: $(cat "$book/said")"
 report=$own/report
 : > "$report"
 start keep_counting
@@ -275,15 +285,15 @@ counter=$!
 disown "$counter" # Or a newer bash says that it was killed, in what hive shows.
 testing=yes
 start just_test
-echo $! > "$own/shell"
+echo $! > "$book/shell"
 wait $!
 code=$?
 # So that the last count is the one below. When it is ending the run, it takes no notice, and finishes that first.
 { kill -TERM -- "-$counter"; while kill -0 "$counter"; do sleep 0.1; done; } 2> /dev/null
 counter=
 tests_ended "$(counts "$report")"
-printf "\036%s\036" "$(tail -n 1 "$own/times")"
+printf "\036%s\036" "$(tail -n 1 "$book/times")"
 tests_failed "$report"
 [ "$code" != 255 ] || code=1
-[ ! -e "$own/overdue" ] || [ "$code" != 0 ] || code=1
+[ ! -e "$book/overdue" ] || [ "$code" != 0 ] || code=1
 exit "$code"

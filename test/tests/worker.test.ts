@@ -14,7 +14,8 @@ import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { addressIn } from "../../src/tests/reach.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch } from "../../src/watch/watch-file.ts";
-import { quoted, scriptText } from "../../src/tests/tests.ts";
+import { quoted } from "../../src/plain.ts";
+import { scriptText } from "../../src/tests/tests.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { runScript } from "../../src/tests/worker.ts";
 import { CLI, HERE, KEY_NAMES, LIMIT, NAMED, SAYS_KEYS, TAKES, WAITS, didIn, dispatchHere, dispatcherIn, finish, hasBegun, hiveTest, isGoing, keepBusy, letEnd, logOf, names, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses } from "../dispatching.ts";
@@ -57,9 +58,9 @@ test("a worker on another computer takes runs from the same queues, hive test sa
   assert.match(worker.said(), /^Taking runs of the tests, as mini\. .*\n$/);
 });
 
-/** Has worker.sh run all the tests of the checkout in the archive `files`, as the machine mini, and gives back how it ended and what it said. */
-async function scriptWith(files: Buffer): Promise<{ code: number | null; said: string }> {
-  const script = spawn("bash", ["-c", runScript(), "hive", "mini"], { stdio: ["pipe", "pipe", "pipe"] });
+/** Has worker.sh, or the text `script` in its place, run all the tests of the checkout in the archive `files`, as the machine mini, and gives back how it ended and what it said. */
+async function scriptWith(files: Buffer, text = runScript()): Promise<{ code: number | null; said: string }> {
+  const script = spawn("bash", ["-c", text, "hive", "mini"], { stdio: ["pipe", "pipe", "pipe"] });
   let said = "";
   for (const output of [script.stdout, script.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
   script.stdin.on("error", () => {}); // It may end without reading it all.
@@ -98,11 +99,46 @@ for (const [what, before] of OPEN) {
     assert.equal(code, 0, said);
     const saw = (name: string) => readFileSync(path.join(home, name), "utf8").trim();
     assert.equal(saw("folder"), "drwx------");
-    for (const name of new Set(["hive-tests", ...before])) assert.equal(modeOf(path.join(home, name)), 0o700, name);
+    for (const name of new Set(["hive-tests", ".hive", ".hive/test-runs", ...before])) assert.equal(modeOf(path.join(home, name)), 0o700, name);
     assert.equal(parseInt(saw("umask"), 8), process.umask());
     assert.deepEqual(saw("files").split("\n"), ["-rw-r--r--", "-rwxr-xr-x"]);
   });
 }
+
+/** The names of the files that worker.sh kept in the run's folder before it kept them elsewhere, which the tests could make links. */
+const BOOKKEEPING = ["times", "ours", "ours.new", "overdue", "shell", "holder", "said"];
+
+/** Of those, the ones whose link leads to a file that is there, which the test then finds as it was. The rest lead to none, which it then finds still missing. */
+const LED_TO = ["times", "ours", "overdue", "holder"];
+
+test("the run's folder, which the tests can write, has only their checkout and their report, and links that they put there in place of the worker's own files aren't written through", async (t) => {
+  const plant = BOOKKEEPING.map((name) => `ln -sf "$HOME/target-${name}" "../${name}"`).join("; ");
+  const home = ownHome(t, `LC_ALL=C ls .. > "$HOME/listed"; ${plant}; sleep 2.5`); // keep_counting looks every second.
+  for (const name of LED_TO) writeFileSync(path.join(home, `target-${name}`), KEPT);
+  const { code, said } = await scriptWith(execFileSync("tar", ["-czf", "-", "-C", repoWithFile(t).checkout, "justfile"]));
+  assert.equal(code, 0, said);
+  assert.equal(readFileSync(path.join(home, "listed"), "utf8"), "repo\nreport\n");
+  for (const name of BOOKKEEPING) {
+    const target = path.join(home, `target-${name}`);
+    if (LED_TO.includes(name)) assert.equal(readFileSync(target, "utf8"), KEPT, name);
+    else assert.equal(existsSync(target), false, name);
+  }
+});
+
+test("a run's folder that is there before the run makes it, as when tests made it with a link in it, isn't used, and the run fails as one that couldn't start", async (t) => {
+  const home = ownHome(t, 'touch "$HOME/ran"');
+  const elsewhere = path.join(home, "elsewhere");
+  mkdirSync(elsewhere);
+  mkdirSync(path.join(home, "hive-tests/1000000000-1"), { recursive: true });
+  symlinkSync(elsewhere, path.join(home, "hive-tests/1000000000-1/repo"));
+  const named = runScript().replace("$(date +%s)-$$", "1000000000-1");
+  assert.notEqual(named, runScript(), "the script names its run so");
+  const { code, said } = await scriptWith(execFileSync("tar", ["-czf", "-", "-C", repoWithFile(t).checkout, "justfile"]), named);
+  assert.equal(code, 255, said);
+  assert.match(said, /^mini: couldn't make a folder in /m);
+  assert.deepEqual(readdirSync(elsewhere), []);
+  assert.equal(existsSync(path.join(home, "ran")), false);
+});
 
 /** Each row is where a worker's machine has hive's keys, and what sets them there. */
 const KEYS_IN: [where: string, set: (t: TestContext) => void][] = [

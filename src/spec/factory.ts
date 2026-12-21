@@ -52,6 +52,8 @@ export interface Step {
   card: string;
   /** The repo's local services that are up while it runs. */
   services: StepServices;
+  /** Whether a run that ends after it leaves the card's services up while its pull request is open, for the human to try. */
+  keepServices: boolean;
   prompt: string;
   /** What the step is given and what it hands on, in the factory's words. Empty when it doesn't say. */
   inputs: string;
@@ -138,9 +140,10 @@ export function readFactory(folder: string): Factory {
     const model = stage["x-model"] ?? agents[stage.worker]?.model ?? "";
     // OFS's schema lets a tool's own keys hold anything. An agent's model has passed it, and may be empty.
     if (stage["x-model"] != null && (typeof model !== "string" || model.trim() === "")) problems.push(`${where}: its x-model must be the name of a model`);
-    const { "x-web": web = false, "x-push": push = true } = stage;
+    const { "x-web": web = false, "x-push": push = true, "x-keep-services": keepServices = false } = stage;
     if (typeof web !== "boolean") problems.push(`${where}: its x-web must be true or false`);
     if (typeof push !== "boolean") problems.push(`${where}: its x-push must be true or false`);
+    if (typeof keepServices !== "boolean") problems.push(`${where}: its x-keep-services must be true or false`);
     const card = "x-card" in stage ? stage["x-card"] : "";
     if ("x-card" in stage && (typeof card !== "string" || card.trim() === "")) problems.push(`${where}: its x-card must be the name of a label`);
     const services = stepServices(stage["x-services"]);
@@ -153,6 +156,7 @@ export function readFactory(folder: string): Factory {
       push: push === true,
       card: String(card),
       services: services ?? "none",
+      keepServices: keepServices === true,
       prompt: readPrompt(folder, stage.prompt, where, problems),
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
@@ -275,6 +279,8 @@ export interface Routine {
   step: Step;
   /** The agent that does the step. */
   agent: Agent;
+  /** How many of the repo's merged pull requests hive gives its agent, as files, before it starts. 0 when it gives none. */
+  pulls: number;
 }
 
 /** Reads the routine in `folder`, or throws a FactoryError that lists every problem it has. */
@@ -283,9 +289,13 @@ export function readRoutine(folder: string): Routine {
   if (problems.length > 0) throw new FactoryError(folder, problems);
   const spec = data as OfsFactory;
   if (Object.hasOwn(spec, TEST_RUNS)) problems.push(`${SPEC}: ${TEST_RUNS} is gone, and the prompt of its step says how many runs of the tests to make`);
+  const pulls = (spec as { [PULLS]?: unknown })[PULLS] ?? 0;
+  if (Object.hasOwn(spec, PULLS) && !(Number.isInteger(pulls) && (pulls as number) >= 1 && (pulls as number) <= MOST_PULLS)) {
+    problems.push(`${SPEC}: its ${PULLS} must be a whole number from 1 to ${MOST_PULLS}`);
+  }
   const work = readWork(folder, problems);
   if (work === null || problems.length > 0) throw new FactoryError(folder, problems);
-  return { name: path.basename(folder), description: spec.description?.trim() ?? "", ...work };
+  return { name: path.basename(folder), description: spec.description?.trim() ?? "", ...work, pulls: pulls as number };
 }
 
 /** The one step of the routine in `folder` and its agent, or null when its spec can't be read as a factory's. Why hive can't run it is added to `problems`. */
@@ -389,11 +399,17 @@ interface OfsStage {
   "x-card"?: unknown;
   /** And this one: which of the repo's services are up while the stage runs. None are when the key isn't there. */
   "x-services"?: unknown;
+  /** And this one: whether a run that ends after the stage leaves the card's services up while its pull request is open. It doesn't when the key isn't there. */
+  "x-keep-services"?: unknown;
   stages?: unknown;
 }
 
 /** A key that the spec of a routine once had, for how many times hive ran the repo's tests. */
 const TEST_RUNS = "x-test-runs";
+
+/** hive's own key of a routine's spec: how many of the repo's merged pull requests its agent is given. */
+const PULLS = "x-pulls";
+const MOST_PULLS = 1000;
 
 /** hive's own key on an edge of the start: the label of the cards that take it. */
 const LABEL = "x-label";

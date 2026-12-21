@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { readDid } from "../../src/log.ts";
+import { readDid } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { isOutOfDate, newWatch, pass } from "../../src/watch/watch.ts";
 import { clonedRepo, cutOffGit, didOf } from "../fake-claude.ts";

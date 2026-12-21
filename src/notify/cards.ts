@@ -16,11 +16,11 @@ import type { Button, Sending } from "./notifier.ts";
 /** The events that the human is pinged for, with sound. The others come with none. */
 export const PINGS: EventName[] = ["needs-human", "failed", "waiting-on-you"];
 
-/** What a button does, by the letter that its data ends with. Merge asks first, and the Merge under that question merges. */
+/** What a button does, by the letter that its data ends with. No button is made with `g` or `x` any more: they are the Merge and Cancel under the question that Merge asked before it merged in one tap, which older messages may still show. */
 const ACTIONS = { y: "Yes", a: "Approve", r: "Resume", s: "Stop", m: "Merge", g: "Merge", x: "Cancel" } as const;
 export type Letter = keyof typeof ACTIONS;
 
-/** The letters of the buttons that merge, or lead to that, which act on the pull request and run no command. */
+/** The letters of the buttons that merge, or of an older message's Cancel, which act on the pull request and run no command. */
 export const MERGING: Letter[] = ["m", "g", "x"];
 
 /** The buttons of `letters` under the message with number `n`, in a row. */
@@ -53,10 +53,14 @@ export interface Sent {
   /** The card's worktree, or null when the event is of no card. */
   worktree: string | null;
   keys: Keys;
-  /** The buttons it was sent with that act, which Cancel puts back. A message sent before hive kept them has none. */
+  /** The buttons it was sent with that act, which the Cancel of an older message puts back. A message sent before hive kept them has none. */
   actions?: Letter[];
   /** What it offers to merge, when it does. */
   merge?: Omit<Offer, "held">;
+  /** Set once a tap on its Merge has merged, so that another tap is passed over. */
+  merged?: true;
+  /** Of the brief: the worktree and name of each card that it lists, in its order, which its buttons hold the index of. A brief is of no card itself, so its `worktree` is null. */
+  cards?: { worktree: string; name: string }[];
 }
 
 /** How the card in `worktree` stands now, as the Dashboard reads it, or null when there is none there or it can't be read. The Dashboard's code is loaded only then, so that a hive with no panel beside it runs as ever until an event of a card comes. */
@@ -103,10 +107,15 @@ export function messageOf(event: Event, card: Card | null, n: number, offer: Off
   return { text, sending: { silent: !PINGS.includes(event.event), buttons }, links, keys, actions, ...merge };
 }
 
-/** What a press's data asks of which message, or null when it is no such data. */
-export function pressOf(data: string): { n: number; letter: Letter } | null {
+/** The data of the brief's button, under the message with number `n`, that sends the message of the card it lists at `index`. */
+export const cardDataOf = (n: number, index: number): string => `${n}:c${index}`;
+
+/** What a press's data asks of which message: a button that acts, or one of the brief's, by the index of its card. Null when it is no such data. */
+export function pressOf(data: string): { n: number; letter: Letter } | { n: number; card: number } | null {
   const [, n, letter] = /^(\d+):([yarsmgx])$/.exec(data) ?? [];
-  return n === undefined ? null : { n: Number(n), letter: letter as Letter };
+  if (n !== undefined) return { n: Number(n), letter: letter as Letter };
+  const [, of, card] = /^(\d+):c(\d+)$/.exec(data) ?? [];
+  return of === undefined ? null : { n: Number(of), card: Number(card) };
 }
 
 /** What the human asked of a message: a button, or a reply with its text. */

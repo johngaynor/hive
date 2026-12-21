@@ -17,8 +17,8 @@ import { COMMANDS_FILE, parseHiveFile } from "../../../src/spec/commands.ts";
 import { readEnded } from "../../../src/routine/ended.ts";
 import type { EndedRoutine } from "../../../src/routine/ended.ts";
 import { END, readFactory, readRoutine } from "../../../src/spec/factory.ts";
-import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/log.ts";
-import type { Did, Entry } from "../../../src/log.ts";
+import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/card/log.ts";
+import type { Did, Entry } from "../../../src/card/log.ts";
 import { readAt } from "../../../src/git/origin.ts";
 import { progressOf } from "../../../src/tests/progress.ts";
 import { dispatcherOf, notifierOf } from "../../../src/tests/reach.ts";
@@ -33,10 +33,13 @@ import { routineRunning } from "../../../src/routine/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
 import type { Run } from "../../../src/card/run-types.ts";
 import { readServicesWait } from "../../../src/spec/services-wait.ts";
+import { readApp } from "../../../src/spec/services-app.ts";
+import type { AppUrl } from "../../../src/spec/services-app.ts";
 import { isTesting, readTests, testersIn } from "../../../src/tests/tests-report.ts";
 import { readLook, readSeen, watchOf } from "../../../src/watch/watch-file.ts";
 import type { Need } from "../../../src/watch/watch-file.ts";
 import { cutOffStart, offBranch, worktreesOf } from "../../../src/git/worktree.ts";
+import { stoppedText } from "../../../src/agent/resets.ts";
 import type { OffBranch, Worktree } from "../../../src/git/worktree.ts";
 
 /** How a card stands, those that need the human first. After its steps it waits on its pull request, and it is finished once that has merged. */
@@ -112,6 +115,8 @@ export interface Card extends Stand {
   said: Said | null;
   /** The commands that clear it away, for the human to run, or null when its start wasn't cut off. */
   clear: string[] | null;
+  /** The first command service, such as its app, that is up for it on this Mac's tailnet address, with its http:// URL there, or null when none is. */
+  app: AppUrl | null;
 }
 
 /** All that a step said as it ended, or why its session gave no answer. */
@@ -328,10 +333,11 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, app: null };
   try {
     const running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
+    card.app = readApp(folder); // Noted while its stack is up, and taken away as the run or the watch brings it down.
     const run = readRun(folder);
     if (run === null) {
       const cut = cutOffStart(repo, worktree);
@@ -435,7 +441,10 @@ function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: 
   if (slices !== undefined) return stuck("its breakdown into sub-issues isn't finished");
   if (next === END) return ended(run, watch);
   if (ranTooOften(run, next)) return stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
-  if (entry?.event === "crashed") return { ...stuck(`${next} stopped: ${firstLine(entry.why!)}`), said: { step: next, text: entry.why!, session: entry.session ?? null } };
+  if (entry?.event === "crashed") {
+    const text = entry.limit === undefined ? `${next} stopped: ${firstLine(entry.why!)}` : stoppedText(next, entry.why!);
+    return { ...stuck(text), said: { step: next, text: entry.why!, session: entry.session ?? null } };
+  }
   if (entry?.event === "killed") return stuck(`hive was killed during ${next}`);
   if (last?.next === null && !last.needsHuman && last.note === undefined) return stuck(`${last.step} failed: ${firstLine(last.text)}`);
   return stuck(`stopped before ${next} was done`);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { age, cellsOf, headingOf, heightOf, keepReadings, levelOf, memoryLevel } from "../../herdr/mods/hive/cells.js";
+import { age, cellsOf, headingOf, heightOf, keepReadings, levelOf, memoryLevel, pageOf } from "../../herdr/mods/hive/cells.js";
 
 const NOW = 1_000_000_000_000;
 const MINUTE = 60_000;
@@ -41,14 +41,15 @@ for (const [what, memory, pressure, level] of MEMORY) {
   test(`the memory of ${what} is ${level}`, () => assert.equal(memoryLevel({ memory, pressure } as Parameters<typeof memoryLevel>[0]), level));
 }
 
-/** Each row is how many machines are named, the cells they make, and how high the section is with the sidebar 320 wide, as the layout has it for one row. */
+/** Each row is how many machines are named, the cells they make, and how high the section is with the sidebar 320 wide, as the layout has it for one row. From five on, there are pages of four, and it is two rows high on each. */
 const GRID: [count: number, cells: number, height: number][] = [
   [0, 1, 182],
   [1, 1, 182],
   [2, 2, 182],
   [3, 3, 329],
   [4, 4, 329],
-  [5, 5, 476],
+  [5, 5, 329],
+  [9, 9, 329],
 ];
 
 for (const [count, cells, height] of GRID) {
@@ -58,6 +59,25 @@ for (const [count, cells, height] of GRID) {
     assert.deepEqual(made.map(({ name }) => name), count === 0 ? ["this Mac"] : rows.map(({ name }) => name));
     assert.equal(heightOf(made.length, 320, false), height);
     assert.equal(made.length, cells);
+  });
+}
+
+/** Each row is how many cells there are, the page asked for, and the page shown, how many pages there are, and the names of the cells on it. A page past the last shows the last. */
+const PAGES: [count: number, asked: number, page: number, pages: number, names: string[]][] = [
+  [1, 0, 0, 1, ["this Mac"]],
+  [4, 0, 0, 1, ["this Mac", "mini-1", "mini-2", "mini-3"]],
+  [4, 1, 0, 1, ["this Mac", "mini-1", "mini-2", "mini-3"]],
+  [5, 0, 0, 2, ["this Mac", "mini-1", "mini-2", "mini-3"]],
+  [5, 1, 1, 2, ["mini-4"]],
+  [9, 2, 2, 3, ["mini-8"]],
+  [6, 2, 1, 2, ["mini-4", "mini-5"]],
+];
+
+for (const [count, asked, page, pages, names] of PAGES) {
+  test(`of ${count} cells, page ${asked + 1} asked for shows page ${page + 1} of ${pages}, with ${names.join(", ")}`, () => {
+    const cells = cellsOf(Array.from({ length: count }, (_, i) => row(i === 0 ? "this Mac" : `mini-${i}`, "idle")), {}, 0, null, NOW);
+    const shown = pageOf(cells, asked);
+    assert.deepEqual([shown.page, shown.pages, shown.cells.map(({ name }) => name)], [page, pages, names]);
   });
 }
 
@@ -78,14 +98,16 @@ test("in the narrow form, each machine has a row of its own", () => {
   assert.deepEqual([1, 4].map((count) => heightOf(count, 44, true)), [44, 128]);
 });
 
-test("a cell has the readings of its machine, with the newest of the chart last, and its share of memory", () => {
-  const history = [reading(10, 30), reading(55, 45), reading(92, 60)];
-  const [cell] = cellsOf([row("this Mac", "idle")], { "this Mac": gauge(history) }, 0, null, NOW);
-  assert.deepEqual(
-    [cell!.cpu, cell!.cpuLevel, cell!.memory, cell!.memoryShare, cell!.memoryLevel, cell!.bars],
-    ["92%", "critical", "60%", 60, "normal", [{ percent: 10, level: "normal" }, { percent: 55, level: "normal" }, { percent: 92, level: "critical" }]],
-  );
-});
+for (const [what, state] of [["", "idle"], [", also while it is switched off for test runs", "off"]]) {
+  test(`a cell has the readings of its machine, with the newest of the chart last, and its share of memory${what}`, () => {
+    const history = [reading(10, 30), reading(55, 45), reading(92, 60)];
+    const [cell] = cellsOf([row("this Mac", state!)], { "this Mac": gauge(history) }, 0, null, NOW);
+    assert.deepEqual(
+      [cell!.cpu, cell!.cpuLevel, cell!.memory, cell!.memoryShare, cell!.memoryLevel, cell!.bars, cell!.unreachable, cell!.light],
+      ["92%", "critical", "60%", 60, "normal", [{ percent: 10, level: "normal" }, { percent: 55, level: "normal" }, { percent: 92, level: "critical" }], false, "idle"],
+    );
+  });
+}
 
 test("a machine that is reachable but gave no reading has dashes, and keeps its chart", () => {
   const [cell] = cellsOf([row("mini", "idle")], { mini: gauge([reading(10), reading(80)], null) }, 0, null, NOW);
@@ -102,7 +124,7 @@ test("a machine that can't be reached keeps its last readings, greyed, with a da
 
 test("the heading says how many machines can't be reached, and nothing when all answer", () => {
   const says = (...states: string[]) => headingOf(cellsOf(states.map((state, i) => row(i === 0 ? "this Mac" : `mini-${i}`, state)), {}, 0, null, NOW));
-  assert.deepEqual([says("idle", "busy"), says("idle", "unreachable"), says("idle", "unreachable", "unreachable", "idle")], ["", "1 unreachable", "2 unreachable"]);
+  assert.deepEqual([says("idle", "busy"), says("idle", "unreachable"), says("idle", "unreachable", "unreachable", "idle"), says("off", "off", "unreachable")], ["", "1 unreachable", "2 unreachable", "1 unreachable"]);
 });
 
 /** Each row is how a machine stands, how many agents work on it, and what hovering it says and how its light is. Only this Mac's cell, the first, has agents. */
@@ -115,6 +137,8 @@ const TIPS: [what: string, machine: object, agents: number, tip: string, light: 
   ["is idle and no one knows since when", row("this Mac", "idle"), 0, "idle", "idle"],
   ["is idle while 3 agents work on it", row("this Mac", "idle", { since: NOW - 9 * MINUTE }), 3, "3 agents", "busy"],
   ["is idle while 1 agent works on it", row("this Mac", "idle"), 1, "1 agent", "busy"],
+  ["is switched off for test runs", row("this Mac", "off", { since: NOW - 9 * MINUTE }), 0, "off · 9m", "idle"],
+  ["is switched off and runs a run that it had", row("this Mac", "busy", { id: "LAB-718", since: NOW - 4 * MINUTE, isOff: true }), 0, "LAB-718 · 4m", "busy"],
   ["can't run tests, as its dispatcher has it", row("this Mac", "unreachable", { more: "can't run the tests: just isn't installed", since: NOW - 4 * MINUTE }), 3, "unreachable · 4m. can't run the tests: just isn't installed", "unreachable"],
 ];
 

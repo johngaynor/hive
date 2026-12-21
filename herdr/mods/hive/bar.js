@@ -57,12 +57,12 @@
 // or "–" while there are no figures. The upload is orange from 80% of the upload
 // of the last test that gave figures.
 //
-// At the right end, after a gap, is Usage: how much of the Claude 5-hour and
-// weekly limits is used, of the account that the sidebar's Usage section shows,
-// the one picked in the settings or else the first, as usage.js shares them. At
-// Thin it is "5-hour 40%" and "Weekly 56% · Mon 6am". At Regular each has a line
-// with a meter filled to it, and the weekly line ends with when the week starts
-// again. With no figures it says why, as the Usage section does. Where no Usage
+// At the right end, after a gap, is Usage: how much of the Claude weekly limit
+// is used, of the account that the sidebar's Usage section shows, the one
+// picked in the settings or else the first, as usage.js shares them. At Thin it
+// is "Weekly 56% · Mon 6am". At Regular it is a line with a meter filled to it,
+// which ends with when the week starts again. With no figures it says why, as
+// the Usage section does. Where no Usage
 // section reads the limits, as in Work, where it is hidden, and in a layout
 // that has none, the bar reads limits.ts itself while Usage shows, every 2
 // minutes as that section does, and at once when that becomes its job, and
@@ -102,7 +102,7 @@ export const WIDGETS = {
   services: { name: "Services", says: "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button." },
   machines: { name: "Machines", says: "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait." },
   wifi: { name: "Wi-Fi", says: "Wi-Fi, or \"Ethernet\" while the Mac is on Ethernet, and the latency to the internet, from pings to the internet and the router that send a few hundred bytes every 5 seconds. Nothing else it reads sends any. Its tooltip has both latencies, and the Wi-Fi's noise beside its signal. Regular adds the link's rate and the signal, the download and upload in use, and a click runs a measured test." },
-  usage: { name: "Usage", says: "The 5-hour and weekly limits. Regular adds a meter for each, and when the week starts again." },
+  usage: { name: "Usage", says: "The weekly limit. Regular adds a meter, and when the week starts again." },
 };
 /** How often the bar reads the limits while it is the one that does, as the Usage section does. */
 const READ_MS = 2 * 60_000;
@@ -326,7 +326,7 @@ export function runOf({ state, since, tests = null }, now) {
   if (state === "unreachable") return { words: "unreachable", count: false, problem: true, done: 0, time: "" };
   if (tests !== null && tests.all !== null && tests.all !== undefined) return { words: `${tests.ended}/${tests.all}`, count: true, problem: false, done: tests.all === 0 ? 0 : (100 * tests.ended) / tests.all, time };
   if (tests !== null) return { words: `${tests.ended} so far`, count: false, problem: false, done: 0, time };
-  return { words: state === "busy" ? "running tests" : "No tests", count: false, problem: false, done: 0, time };
+  return { words: state === "busy" ? "running tests" : state === "off" ? "off" : "No tests", count: false, problem: false, done: 0, time };
 }
 
 /** How long it has run, such as 46s, 1m 46s or 1h 5m, and nothing when no one knows since when. */
@@ -497,10 +497,10 @@ function progress(t, { words, count, problem, done, time }, i) {
       .child(div().id(`bar-machine-${i}-done`).h_full().w(`${done}%`).bg(t.accent)));
 }
 
-/** What the Usage widget draws of `account`, as usage.js's `shown` gives it, undefined before the first read: a row for each limit, as usage.js's `row` gives it, with `id` for its own, and what is said in place of the figures, as `noteOf` gives it, with whether that is a problem. */
+/** What the Usage widget draws of `account`, as usage.js's `shown` gives it, undefined before the first read: the row of the weekly limit, as usage.js's `row` gives it, with `id` for its own, and what is said in place of the figures, as `noteOf` gives it, with whether that is a problem. */
 function limitsOf(t, account) {
   const { limits, problem = null } = account ?? {};
-  const rows = [{ ...row(t, "5-hour", limits?.fiveHour), id: "5-hour" }, { ...row(t, "Weekly", limits?.weekly), id: "weekly" }];
+  const rows = [{ ...row(t, "Weekly", limits?.weekly), id: "weekly" }];
   return { rows, note: noteOf({ limits, problem }), problem };
 }
 
@@ -509,7 +509,7 @@ function usageNote(t, note, problem) {
   return div().id("bar-usage-note").min_w(0).max_w(320).truncate().text_color(problem === null ? t.dim : t.ansi1).tooltip(note).child(note);
 }
 
-/** The Usage widget at Thin: "5-hour 40%" and "Weekly 56% · Mon 6am", with – for a limit with no figure, and no time for it. */
+/** The Usage widget at Thin: "Weekly 56% · Mon 6am", with – when there is no figure, and no time for it. */
 function usageThin(t, { usage: account }) {
   const { rows, note, problem } = limitsOf(t, account);
   const box = h_flex().id("bar-usage").flex_none().gap(14).items_center().text_color(t.muted);
@@ -520,7 +520,7 @@ function usageThin(t, { usage: account }) {
     .when(id === "weekly" && resets !== "", (el) => el.child(`· ${resets}`))));
 }
 
-/** The Usage widget at Regular: a line for each limit, with its name, its figure and a meter filled to it, and on the weekly line when the week starts again, as the design has them. */
+/** The Usage widget at Regular: a line for the weekly limit, with its name, its figure, a meter filled to it and when the week starts again, as the design has them. */
 function usageRegular(t, { usage: account }) {
   const { rows, note, problem } = limitsOf(t, account);
   const box = v_flex().id("bar-usage").flex_none().w(190).gap(4).text_color(t.muted);
@@ -565,8 +565,8 @@ const TRAFFIC_SAMPLES = [
   { traffic: { down: 850, up: 2.1 }, measured: { down: 212.4, up: 2.4 } },
 ];
 const limit = (used, resets) => ({ used, resets, resetsAt: Infinity });
-const FIGURES = { name: "you@example.com", limits: { asOf: Infinity, fiveHour: limit(40, "3pm"), weekly: limit(56, "Mon 6am") }, problem: null };
-const HIGH = { name: "you@example.com", limits: { asOf: Infinity, fiveHour: null, weekly: limit(92, "Dec 21 12:30pm") }, problem: null };
+const FIGURES = { name: "you@example.com", limits: { asOf: Infinity, weekly: limit(56, "Mon 6am") }, problem: null };
+const HIGH = { name: "you@example.com", limits: { asOf: Infinity, weekly: limit(92, "Dec 21 12:30pm") }, problem: null };
 const SIGNED_OUT = { name: null, limits: null, problem: null };
 const BROKEN = { name: null, limits: null, problem: "claude isn't installed, or isn't on your PATH" };
 const reading = (cpu, memory = 40, pressure = null) => ({ cpu, memory, pressure });
@@ -577,8 +577,9 @@ const ROWS = [
   { name: "john-mini-1", state: "busy", text: "export-orders · build", since: NOW - 106_000, tests: { ended: 143, failed: 0, all: 185 } },
   { name: "you@mini-2", state: "busy", text: "running tests", since: NOW - 52_000, tests: { ended: 61, failed: 0, all: null } },
   { name: "mini-3", state: "unreachable", text: "unreachable", more: "can't run the tests: Operation timed out", since: null, tests: null },
+  { name: "mini-4", state: "off", text: "off", more: "switched off for test runs", since: NOW - 300_000, tests: null, isOff: true },
 ];
-const GAUGES = { [HERE]: { history: CALM, now: CALM.at(-1) }, "john-mini-1": { history: BUSY, now: BUSY.at(-1) }, "you@mini-2": { history: [], now: null }, "mini-3": { history: CALM.slice(-3), now: null } };
+const GAUGES = { [HERE]: { history: CALM, now: CALM.at(-1) }, "john-mini-1": { history: BUSY, now: BUSY.at(-1) }, "you@mini-2": { history: [], now: null }, "mini-3": { history: CALM.slice(-3), now: null }, "mini-4": { history: CALM, now: CALM.at(-1) } };
 const MACHINES = machinesOf(ROWS, GAUGES, "john-ms-m5m", 2, NOW);
 const SAMPLES = [
   [{}, ["machines"], "thin"],

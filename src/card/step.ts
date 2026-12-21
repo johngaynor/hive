@@ -3,18 +3,19 @@
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { linked, startHint } from "./card.ts";
+import { linked, sourceOf, startHint } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "../agent/claude.ts";
 import { COMMANDS_FILE, readRepo } from "../spec/commands.ts";
-import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, linksOfNamed, repoDesignPrompt, splitDesignLinks } from "../spec/design.ts";
+import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, copyOwnDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, linksOfNamed, repoDesignPrompt, splitDesignLinks } from "../spec/design.ts";
 import { designsOf } from "../spec/designs-of.ts";
 import { END } from "../spec/factory.ts";
 import type { Agent, Factory, Step } from "../spec/factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
 import type { Run, Told } from "./run-types.ts";
-import { servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
+import { freeKeptSlot } from "./kept.ts";
+import { appLine, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
 import { otherReposOf, spaceGuidance } from "../spec/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../spec/space.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -32,7 +33,7 @@ export interface Handoff {
   needsHuman?: boolean;
   /** What it breaks the card down into, to be made sub-issues. The card then ends there. */
   slices?: Slice[];
-  /** The cards that it gave beside what it asks the human. The end of `text` shows them, as cardsShown has them. */
+  /** The cards that it gave beside what it asks the human. The end of `text` shows them, as cardsShown has them, but for a reviewer's line of where the app is on the tailnet, which comes after them. */
   cards?: CaseCard[];
   /** The Claude Code session that ran it. */
   session: string;
@@ -107,7 +108,7 @@ export interface Question {
   settled?: boolean;
 }
 
-/** Something wrong with a card's pull request. */
+/** Something wrong with a card's pull request, or a review of it by the human that asks for changes. */
 export interface Note {
   /** What it is, in a word or two. Together with the commit, it says whether the card was sent back for it before. */
   problem: string;
@@ -115,10 +116,13 @@ export interface Note {
   commit: string;
   /** What the step's agent is told. */
   text: string;
+  /** GitHub's id of the human's review, when that is what it is, so that no review sends the card back twice. */
+  review?: string;
 }
 
 /** Runs `step` next in `run`, and tells `doing` what its agent does. The main agent carries on the session of its last step, unless that was another step and had the web. Any other agent starts a fresh one. */
-export async function runStep(factory: Factory, step: Step, { card, issue, folder, handoffs, told }: Run, doing?: (text: string) => void): Promise<Handoff> {
+export async function runStep(factory: Factory, step: Step, run: Run, doing?: (text: string) => void): Promise<Handoff> {
+  const { card, issue, folder, handoffs, told } = run;
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
   // Once a later step has begun on the card, there is work that breaking it down would leave behind. A step that only a label leads to comes before that.
@@ -141,6 +145,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const design = linksOfNamed(named);
   copyDesigns(folder, named); // A design saved since the worktree was made, as after a step asked for it.
   copyKeptDesign(folder, card); // What was kept of the card's parent since, or in a worktree made before hive kept it.
+  copyOwnDesign(folder, card); // What a chat saved for the card's issue since, or saved again, over the copy of before.
   // An artboard of the named prototypes doc is copied in by hive, so only the card's other designs wait for a chat, and those that its parent kept are told of with what was kept.
   const kept = keptLinks(folder);
   const { prototypes, others: cardDesigns } = splitDesignLinks(links, design);
@@ -152,8 +157,8 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const designReview = agent.role === "review" ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
   // Last before the session, since what is up stays so until the run stops or a step needs others.
   const wanted = wantedServices(services, step.services);
-  // A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead.
-  const leave = wanted.length === 0 ? () => {} : await takeSlot(folder);
+  // A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead. A stack kept for a pull request gives up its slot instead.
+  const leave = wanted.length === 0 ? () => {} : await takeSlot(folder, (up) => freeKeptSlot(run, up));
   let up: ReturnType<typeof servicesFor>;
   try {
     up = servicesFor(folder, services, wanted);
@@ -173,7 +178,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
-    prompt: `${agent.prompt}\n\n${reads} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${space === null ? "" : `\n\n${spacePrompt(space)}`}${otherRepos === "" ? "" : `\n\n${otherRepos}`}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}${keptDesign === "" ? "" : `\n\n${keptDesign}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}${servicesUp === "" ? "" : `\n\n${servicesUp}`}`,
+    prompt: `${agent.prompt}\n\n${reads} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${space === null ? "" : `\n\n${spacePrompt(space)}`}${otherRepos === "" ? "" : `\n\n${otherRepos}`}${designs.length === 0 ? "" : `\n\n${designPrompt(designs, sourceOf(card)?.name)}`}${keptDesign === "" ? "" : `\n\n${keptDesign}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}${servicesUp === "" ? "" : `\n\n${servicesUp}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
     may: !isMain ? "read" : step.push ? "change" : "edit",
@@ -190,10 +195,13 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const asks = status === "needs-human" || (status === "done" && step.gates.length > 0);
   const short = asks && brief !== undefined ? briefOf(brief) : "";
   const yes = status === "needs-human" && recommends === true ? { recommends: true as const } : {};
-  const ended: Handoff = { step: step.name, text: handoff.trim(), ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, answers: [] };
+  // A reviewer's hand-off ends with where the human can open the running app, by its role, as with the designs. It comes after the cards too.
+  const app = agent.role === "review" ? appLine(up) : "";
+  const tail = app === "" ? "" : `\n\n${app}`;
+  const ended: Handoff = { step: step.name, text: `${handoff.trim()}${tail}`, ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, answers: [] };
   if (status === "needs-human" && cards.length > 0) {
     const tidied = cards.map((card) => ({ title: card.title.trim(), text: card.text.trim(), case: card.case.trim() }));
-    return { ...ended, text: `${ended.text}${cardsShown(tidied, step.card)}`, cards: tidied };
+    return { ...ended, text: `${handoff.trim()}${cardsShown(tidied, step.card)}${tail}`, cards: tidied };
   }
   if (status !== "done" || slices.length === 0) return ended;
 
@@ -450,14 +458,16 @@ ${card}`,
       for (const told of toldAt(i)) parts.push(`**The human had said what to do differently:** ${told.text}`);
       parts.push(text);
       for (const answer of answers) parts.push(`**The human answered:** ${answer}`);
-      if (note !== undefined) parts.push(`**The watch saw:** ${note.text}`);
+      if (note !== undefined) parts.push(`${note.review === undefined ? "**The watch saw:**" : "**The human reviewed the pull request and asked for changes:**"} ${note.text}`);
     }
   }
   parts.push(`# The ${step.name} step`);
   const times = handoffs.filter((handoff) => handoff.step === step.name).length;
   if (times > 0) parts.push(`This step has run ${times === 1 ? "once" : `${times} times`} on this card already.`);
   const last = handoffs.at(-1);
-  if (last?.note !== undefined) {
+  if (last?.note?.review !== undefined) {
+    parts.push("The human reviewed the card's pull request on GitHub and asked for changes, and hive sent the card back to this step with what their review says. Make the changes that it asks for, and hand off the whole of the step again, not only what changed.");
+  } else if (last?.note !== undefined) {
     parts.push("hive watches the card's pull request, and sent the card back to this step for what it saw. Put right what the watch saw, and hand off the whole of the step again, not only what changed.");
   } else if (last?.step === step.name && last.answers.length > 0) {
     parts.push(

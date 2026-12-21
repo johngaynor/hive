@@ -13,7 +13,7 @@ import type { Dispatcher, Notifier, Routines } from "../../herdr/mods/hive/cards
 import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
 import { SessionError } from "../../src/agent/claude.ts";
 import { END, readRoutine } from "../../src/spec/factory.ts";
-import { appendLine, logStep, logTests } from "../../src/log.ts";
+import { appendLine, logStep, logTests } from "../../src/card/log.ts";
 import { DISPATCHING, NOTIFYING, OWN, dispatcherFile, notifierFile } from "../../src/tests/reach.ts";
 import type { WorkerState } from "../../src/tests/reach.ts";
 import { routines } from "../../src/routine/routine.ts";
@@ -284,6 +284,27 @@ test("the panel says which step of a card is running, since when, and whether it
   free();
 });
 
+/** Each row is what the note of a card's app on the tailnet holds, or null where there is none, and the app that the panel takes from it. Only an http:// URL counts, since the agent can write in git's folder. */
+const APPS: [note: string | null, app: { name: string; url: string } | null][] = [
+  ["web http://100.64.0.1:56009\napi http://100.64.0.1:56010\n", { name: "web", url: "http://100.64.0.1:56009" }],
+  ["web http://[fd7a:115c:a1e0::1]:56009\n", { name: "web", url: "http://[fd7a:115c:a1e0::1]:56009" }],
+  [null, null],
+  ["web https://100.64.0.1:56009\n", null],
+  ["web file:///etc/passwd\n", null],
+  ["web javascript:alert(1)\n", null],
+  ["the app is somewhere\n", null],
+  ["web http://\n", null],
+];
+
+for (const [note, app] of APPS) {
+  test(`the panel ${app === null ? "has no app" : "has the app"} of a card whose note of it ${note === null ? "isn't there" : `holds ${JSON.stringify(note)}`}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+    if (note !== null) writeFileSync(fileOf(folder, "hive-services-app.txt"), note);
+    assert.deepEqual(cardsOf([folder]).cards[0]!.app, app);
+  });
+}
+
 test("a routine's lines in the log change nothing of a card in the panel or the watch", async (t) => {
   fakeGh(t);
   const { checkout } = clonedRepo(t);
@@ -472,6 +493,25 @@ test("the panel says why a step's session gave no answer, until the step has run
   saveRun({ ...run, handoffs: [handoff("plan", "build")] });
   assert.deepEqual(only(checkout), [["Stuck", "stopped before build was done"]]);
 });
+
+/** Each row is the limit that a step's session stopped at, with the first line of why, and what the panel says. */
+const LIMITS: [limit: SessionError["limit"], line: string, text: string][] = [
+  [{ kind: "usage", resets: new Date("2026-12-21T06:00:00Z"), name: "weekly" }, "the session stopped at the weekly limit, which resets Mon 6am", "plan stopped at the weekly limit, which resets Mon 6am"],
+  [{ kind: "credits" }, "the session stopped, since the account or API key has no credit left to pay for it: Out of credit.", "plan stopped, since the account or API key has no credit left to pay for it: Out of credit."],
+];
+
+for (const [limit, line, text] of LIMITS) {
+  test(`the panel says that a step stopped at ${limit!.kind === "usage" ? "a usage limit" : "no credit"}, with Resume`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const { run } = cardAt(checkout, "A card", []);
+    const why = `${line}\nthe session ended with no answer: Out.`;
+    await assert.rejects(logStep(run, "plan", () => Promise.reject(new SessionError(why, { id: "s1", cost: 0 }, limit))));
+    assert.deepEqual(only(checkout), [["Stuck", text]]);
+    const { resume, said } = cardsOf([checkout]).cards[0]!;
+    assert.ok(resume !== null);
+    assert.deepEqual(said, { step: "plan", text: why, session: "s1" });
+  });
+}
 
 test("the panel says that hive was killed during a step, also when the step had failed before and has run the tests", (t) => {
   const { checkout } = clonedRepo(t);
@@ -849,7 +889,7 @@ const DO = ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "do"];
 test("in a repo, the panel lists each routine that hive do lists, in its order, with what it does, whether it gives a card, and the command that starts one", async (t) => {
   const { checkout } = clonedRepo(t);
   const { can, start } = await routinesOf(checkout);
-  assert.deepEqual(can.map(({ name, card }) => [name, card]), [["flaky-tests", true], ["security", true]]);
+  assert.deepEqual(can.map(({ name, card }) => [name, card]), [["flaky-tests", true], ["lessons", true], ["security", true]]);
   assert.deepEqual(can, CAN);
   assert.match(can[0]!.description, /^Runs the repo's tests many times /);
   assert.deepEqual(start, DO);

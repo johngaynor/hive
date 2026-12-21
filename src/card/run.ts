@@ -9,8 +9,8 @@ import { HiveError } from "../error.ts";
 import { firstLine, newPull, noteCardEvent } from "./events.ts";
 import { END } from "../spec/factory.ts";
 import type { Factory, Gate, Step } from "../spec/factory.ts";
-import { logStep } from "../log.ts";
-import { servicesDown } from "../spec/services.ts";
+import { logStep } from "./log.ts";
+import { servicesDown, splitAppLine } from "../spec/services.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import type { CardPut, CardStart, CaseCard, Handoff, Note } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
@@ -18,6 +18,8 @@ import { holdOf, saveRun } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
+import type { SessionError } from "../agent/claude.ts";
+import { stoppedText } from "../agent/resets.ts";
 
 /** Why a run stopped: it reached the end, the card is to be broken down, a step failed, a human is asked, it keeps going round, or the human stopped it between two steps. */
 export type Stop = "end" | "sliced" | "failed" | "gate" | "looping" | "stopped";
@@ -117,6 +119,18 @@ export function fixedAt({ handoffs }: Pick<Run, "handoffs">): number {
   return handoffs.findLastIndex(({ waited }) => waited?.fixed);
 }
 
+/**
+ * Whether the card's services stay up once its run has stopped: when it has
+ * ended, not broken down, after a step whose stage has `x-keep-services: true`,
+ * and that step's own hand-off took it to the end, not a question that waits.
+ */
+export function keepsServices(factory: Factory, run: Run): boolean {
+  const last = run.handoffs.at(-1);
+  if (last === undefined || last.next !== END || last.needsHuman === true || factory.steps[last.step]?.keepServices !== true) return false;
+  const { next, slices } = position(factory, run);
+  return next === END && slices === undefined;
+}
+
 /** Each of `issues` by its name, title and link, as `LAB-21 Fix the timer test, <link>`, joined with `and`. */
 export function issuesShown(issues: IssueName[]): string {
   return issues.map(({ name, title, link }) => `${name} ${title}, ${link}`).join(", and ");
@@ -128,10 +142,13 @@ export async function runCard(
   run: Run,
   on: { start?: (step: Step) => void; doing?: (text: string) => void; handoff?: (handoff: Handoff) => void; asked?: (line: string) => void; startCard?: StartCard } = {},
 ): Promise<Stop> {
+  let stop: Stop | undefined;
   try {
-    return await goOn(factory, run, on);
+    stop = await goOn(factory, run, on);
+    return stop;
   } finally {
-    servicesDown(run.folder); // However it stops, no step runs until the next run, which brings up what it needs.
+    // However else it stops, no step runs until the next run, which brings up what it needs. One that ended after a step that keeps them leaves them for the human to try, until the watch sees its pull request closed.
+    if (stop !== "end" || !keepsServices(factory, run)) servicesDown(run.folder);
   }
 }
 
@@ -182,7 +199,9 @@ async function goOn(factory: Factory, run: Run, on: Parameters<typeof runCard>[2
         }
       });
     } catch (error) {
-      if (!hold.isOn()) noteCardEvent("failed", run, () => ({ summary: `${next} crashed: ${firstLine((error as Error).message)}` })); // The human stopped one that is held.
+      const { message, limit } = error as SessionError;
+      const summary = limit === undefined ? `${next} crashed: ${firstLine(message)}` : stoppedText(next, message);
+      if (!hold.isOn()) noteCardEvent("failed", run, () => ({ summary })); // The human stopped one that is held.
       throw error;
     }
     saveRun({ ...run, handoffs: [...run.handoffs, handoff] }); // First, so that when it fails, `run` still says what was kept.
@@ -242,11 +261,12 @@ async function putCards(factory: Factory, run: Run, start?: StartCard): Promise<
   const cards = handoff.cards!;
   const label = factory.steps[handoff.step]?.card ?? "";
   const shown = cardsShown(cards, label);
-  // The agent's own text, before the cards. Were it changed some other way, the cards are left at its end as they are.
-  const own = handoff.text.endsWith(shown) ? handoff.text.slice(0, handoff.text.length - shown.length) : null;
+  // The agent's own text, before the cards, and the line of where the app is on the tailnet after them, which a reviewer's has. Were it changed some other way, the cards are left as they are.
+  const { body, tail } = splitAppLine(handoff.text);
+  const own = body.endsWith(shown) ? body.slice(0, body.length - shown.length) : null;
   const note = (card: CaseCard, put: CardPut) => {
     card.put = put;
-    if (own !== null) handoff.text = `${own}${cardsShown(cards, label)}`;
+    if (own !== null) handoff.text = `${own}${cardsShown(cards, label)}${tail}`;
     saveRun(run);
   };
 

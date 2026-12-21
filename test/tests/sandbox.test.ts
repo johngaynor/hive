@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { quoted, scriptText } from "../../src/tests/tests.ts";
+import { quoted } from "../../src/plain.ts";
+import { scriptText } from "../../src/tests/tests.ts";
 
 /** A new folder of the test's own, by its real path. */
 function ownFolder(t: TestContext, prefix: string): string {

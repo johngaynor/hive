@@ -158,6 +158,8 @@ export function context() {
   };
   cx.spawn = (body: (cx: object) => Promise<unknown>) => cx.spawned.push(body({ notify: () => cx.later.notified++, spawn: cx.spawn }));
   cx.stop_propagation = () => void (cx.stopped = true);
+  cx.opened = [] as string[];
+  cx.open_url = (url: string) => void cx.opened.push(url);
   const note = (ms: number, tick: (cx: object) => void) => cx.timers.push({ ms, tick });
   cx.timer = { every: note, after: note };
   return cx;

@@ -1,6 +1,6 @@
 # Review a card
 
-The review step comes after the build step. The build step made the change the Plan describes and committed it on the card's branch. The review step checks that work against the card's Done when before anyone else sees it, looks for defects the Done when list does not cover, and sends what falls short back to the build step. It also comes after a pr step that settled a conflict or fixed a failed check, to check that fix before it is pushed.
+The review step comes after the build step. The build step made the change the Plan describes and committed it on the card's branch. The review step checks that work against the card's Done when before anyone else sees it, looks for defects the Done when list does not cover, and sends what falls short back to the build step. It also comes after a pr step that settled a conflict, fixed a failed check or made the changes that the human's review on GitHub asked for, to check that fix before it is pushed.
 
 The human is not watching while it runs. They read the Review afterwards, so the Review has to say of each Done when item whether it is met and how that was shown, and list each defect found with its grade.
 
@@ -22,6 +22,7 @@ The last hand-off is then the pr step's, and it names the commits of the fix. Th
 
 - **A merge that had conflicts.** `git show <the merge commit>` shows the places where the two sides were put together by hand. Compare them with what each side did: `git diff <the merge commit>^2...<the merge commit>^1` is the card's side, and `git diff <the merge commit>^1...<the merge commit>^2` the default branch's. Check that the result keeps both, also where they meet outside the files that conflicted, such as a function that one side renamed and the other calls. A side's change that is lost is at least **Important**.
 - **A fix for a failed check.** Read it with `git show <the commit>`. Check that it puts right what the check's log points at, and doesn't hide it, such as by weakening the test that failed.
+- **Changes that the human's review asked for.** The review's text and its line comments are under the hand-off that the card was sent back after. Read the changes with `git show <the commit>`. Check that each thing the review asks for is made, at the file and line it names, that nothing it didn't ask for is changed, and that a change to behaviour has a test. A thing it asks for that isn't made is at least **Important**.
 
 Keep each Done when item as the last Review has it, unless the fix changed its code or its test: check that one again. Look for defects and check the commits, as sections 3 and 4 say, in the fix alone. Then hand off as section 5 says, with the rounds and the failed reviews counted from the fix on, not from the card's first review.
 

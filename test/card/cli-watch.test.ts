@@ -6,7 +6,7 @@ import { existsSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { END } from "../../src/spec/factory.ts";
-import { readDid } from "../../src/log.ts";
+import { readDid } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { isLocked, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch, readLook, watchOf } from "../../src/watch/watch-file.ts";
