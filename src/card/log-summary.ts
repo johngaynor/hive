@@ -1,7 +1,8 @@
 // Sums up the log of a repo's cards for hive log: how often each step ran, how
 // long it took and what it cost, as the jq line in the README did, and how
 // often review sent a card back to build, a step asked the human and a run of
-// the tests failed. It reads the log and changes nothing.
+// the tests failed, and how many runs of the tests were flaky. It reads the log
+// and changes nothing.
 
 import { readFileSync } from "node:fs";
 import type { Entry } from "./log.ts";
@@ -28,8 +29,9 @@ export function logSummary(checkout: string): string {
  * cents. A step with lines that say how long the tests waited for a machine
  * also has how many of its minutes that was. Then the times that review sent a card back to build, that a step
  * asked the human and that a run of the tests failed, each with how many cards
- * that was on, a card being its name and when its run began. A line that is no
- * such entry is left out, and a note says how many were.
+ * that was on, a card being its name and when its run began, and the flaky
+ * runs, as flaky finds them, with how many cards they were on when there are
+ * any. A line that is no such entry is left out, and a note says how many were.
  */
 export function summary(text: string): string {
   const entries: Entry[] = [];
@@ -51,8 +53,39 @@ export function summary(text: string): string {
     `Sent back from review to build: ${times(sentBack.length)}, on ${cards(sentBack)}`,
     `Asked the human: ${times(asked.length)}, on ${cards(asked)}`,
     `Test runs that failed: ${failedTests.length}, on ${cards(failedTests)}`,
+    flakyLine(flaky(entries)),
     ...note,
   ].join("\n");
+}
+
+function flakyLine(runs: Entry[]): string {
+  return runs.length === 0 ? "Flaky runs: 0" : `Flaky runs: ${runs.length}, on ${cards(runs)}`;
+}
+
+/**
+ * The failed lines of `entries` that are of flaky runs: runs of all the tests
+ * that failed, and that a run of all of them that passed on the same tree
+ * followed, of the same card's run, or of the same routine. A run of some areas
+ * doesn't count, nor one that was stopped, which has no line of how it ended,
+ * nor a line with no tree, as those from before hive kept it.
+ */
+function flaky(entries: Entry[]): Entry[] {
+  const full = (entry: Entry) => entry.step.endsWith("/tests") && entry.areas === undefined && typeof entry.tree === "string";
+  /** What a run is of: a card's run, or a routine by its name. */
+  const of = ({ card, run, step }: Entry) => (typeof card === "string" ? `card ${card}\n${run}` : `routine ${step}`);
+  /** The failed runs not yet followed by a pass, by what they are of and their tree. */
+  const waiting = new Map<string, Entry[]>();
+  const found: Entry[] = [];
+  for (const entry of entries) {
+    if (!full(entry)) continue;
+    const key = `${of(entry)}\n${entry.tree}`;
+    if (entry.event === "failed") waiting.set(key, [...(waiting.get(key) ?? []), entry]);
+    else if (entry.event === "passed") {
+      found.push(...(waiting.get(key) ?? []));
+      waiting.delete(key);
+    }
+  }
+  return found;
 }
 
 /** A line for each step that has lines with seconds, as the jq line gave them. */

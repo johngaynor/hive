@@ -3,7 +3,10 @@
 // imports that the repo's files hold, by the hive commands that each test file
 // says it starts, and by test/changed.yaml. It only reads them, and never runs
 // any of the repo's code. Whatever it can't place by its path runs all the
-// tests, and it never refuses.
+// tests, and it never refuses. A file under src/cli/, where the command
+// groups are, has no area of its own: one that test/changed.yaml names for a
+// command runs the tests that start that command, and any other counts as
+// src/cli.ts.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -19,6 +22,9 @@ export const CHANGED_FILE = "test/changed.yaml";
 
 /** The command line, which tests start as a process of its own. A change to it picks every test that starts it. */
 const CLI = "src/cli.ts";
+
+/** The folder of the command groups, whose files src/cli.ts dispatches to. One that commands: names is a module of those commands, and any other counts as src/cli.ts. */
+const CLI_FOLDER = "src/cli/";
 
 /** What begins the line near the top of a test file that names the hive commands it starts, after which they come with commas between. */
 export const HEADER = "// Starts hive:";
@@ -73,7 +79,8 @@ export function changedAreas(checkout: string): Picked {
  * The areas that cover `changes` in `checkout`, where `listed` is what
  * test/changed.yaml says, or all of them, with why. With `headers` false, it
  * leaves out what the test files say of the commands they start, and then a
- * change to src/cli.ts can't be placed.
+ * change to src/cli.ts, or to a file under src/cli/ that no command names,
+ * can't be placed.
  */
 export function pickedFor(checkout: string, changes: Change[], listed: Listed, { headers = true }: { headers?: boolean } = {}): Picked {
   const all = (why: string): Picked => ({ areas: [], says: `${ALL} ${why}` });
@@ -83,12 +90,15 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
   const bring = (area: string, why: string) => brought.set(area, [...(brought.get(area) ?? []), why]);
   const unplaced: string[] = [];
   let cli = false;
+  const named = new Set(Object.values(listed.commands).flat());
   for (const change of changes) {
-    if (headers && change.file === CLI) {
+    // A file under src/cli/ that no command names is as much the CLI as src/cli.ts is.
+    const isCli = change.file === CLI || (change.file.startsWith(CLI_FOLDER) && !named.has(change.file));
+    if (headers && isCli) {
       cli = true; // It brings the tests that start it, below.
       continue;
     }
-    const area = placed(checkout, change);
+    const area = isCli ? undefined : placed(checkout, change);
     if (area === undefined) unplaced.push(change.file);
     else if (area !== null) bring(area, change.file);
   }
@@ -167,7 +177,9 @@ export function headerOf(text: string): string[] | null {
 /**
  * The test files that start a command whose modules are a changed source file
  * or reach it through imports, each with why, and all those that start any
- * command when `cli` says that src/cli.ts has changed. A test file that names a
+ * command when `cli` says that src/cli.ts has changed, or a file under
+ * src/cli/ that no command names. A group's file there that commands: names is
+ * a module like any other, so it brings only the tests of its commands. A test file that names a
  * command the map lacks, or names none and imports a helper of starts-cli:,
  * counts as starting every command. A changed test file runs already.
  */
@@ -240,6 +252,7 @@ function placed(checkout: string, { file, deleted }: Change): string | null | un
     const area = file.slice("test/".length, -".test.ts".length);
     return AREA.test(area) ? area : undefined;
   }
+  if (file.startsWith(CLI_FOLDER)) return null; // Its tests are those that start the commands it handles, which startersOf brings, and never test/cli/.
   if (parts[0] === "src" && parts.length > 2) return isFolder(path.join(checkout, "test", parts[1]!)) && AREA.test(parts[1]!) ? parts[1]! : undefined;
   if (parts[0] === "herdr" && parts.length > 1) return "herdr";
   return undefined;

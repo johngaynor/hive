@@ -332,7 +332,7 @@ test("while a step runs the tests, the watch says so, and the log has when they 
   // The agent's session runs the tests twice, with the hive that its PATH gives it. They fail, then pass.
   const folder = commands(t, {
     claude: `echo "$HIVE_FOR_AGENT" > "$(dirname "$0")/for-agent"; hive test; hive test; echo '${answer}'`,
-    just: 'here=$(dirname "$0"); n=$(ls "$here" | grep -c began); touch "$here/began$n"; until [ -e "$here/go$n" ]; do sleep 0.05; done; [ "$n" = 1 ]',
+    just: 'here=$(dirname "$0"); n=$(ls "$here" | grep -c began); touch "$here/began$n"; until [ -e "$here/go$n" ]; do sleep 0.05; done; [ "$n" = 1 ] || printf "failed a test\\n  test/x.test.ts:3\\n  it broke\\n" >> "$HIVE_TESTS_REPORT"; [ "$n" = 1 ]',
   });
   fakeGh(t);
   const { checkout } = clonedRepo(t);
@@ -366,16 +366,20 @@ test("while a step runs the tests, the watch says so, and the log has when they 
   assert.match(await stands(), /^build asks you/);
   assert.equal(readFileSync(path.join(folder, "for-agent"), "utf8"), "yes\n", "hive test knows that an agent runs it");
 
+  const lines = logOf(checkout);
+  const tree = git(card.folder, "rev-parse", `${commit}^{tree}`); // The ignored file isn't in it.
+  const later = lines[3]?.tree;
+  assert.notEqual(later, tree, "the second run has the new file");
   assert.deepEqual(
     // With no dispatcher, the tests never wait for a machine, so their lines have no wait.
-    logOf(checkout).map(({ card: name, run: began, step, event, seconds, commit: on, uncommitted, cpu, waited }) => [name, began, step, event, typeof seconds, on, uncommitted, typeof cpu, waited]),
+    lines.map(({ card: name, run: began, step, event, seconds, commit: on, uncommitted, tree, failedTests, cpu, waited }) => [name, began, step, event, typeof seconds, on, uncommitted, tree, failedTests, typeof cpu, waited]),
     [
-      ["a-card", run.started, "build", "started", "undefined", undefined, undefined, "undefined", undefined],
-      ["a-card", run.started, "build/tests", "started", "undefined", commit, undefined, "undefined", undefined],
-      ["a-card", run.started, "build/tests", "failed", "number", commit, undefined, "number", undefined],
-      ["a-card", run.started, "build/tests", "started", "undefined", commit, true, "undefined", undefined],
-      ["a-card", run.started, "build/tests", "passed", "number", commit, true, "number", undefined],
-      ["a-card", run.started, "build", "needs-human", "number", undefined, undefined, "undefined", undefined],
+      ["a-card", run.started, "build", "started", "undefined", undefined, undefined, undefined, undefined, "undefined", undefined],
+      ["a-card", run.started, "build/tests", "started", "undefined", commit, undefined, tree, undefined, "undefined", undefined],
+      ["a-card", run.started, "build/tests", "failed", "number", commit, undefined, tree, [{ name: "a test", file: "test/x.test.ts" }], "number", undefined],
+      ["a-card", run.started, "build/tests", "started", "undefined", commit, true, later, undefined, "undefined", undefined],
+      ["a-card", run.started, "build/tests", "passed", "number", commit, true, later, undefined, "number", undefined],
+      ["a-card", run.started, "build", "needs-human", "number", undefined, undefined, undefined, undefined, "undefined", undefined],
     ],
   );
 });

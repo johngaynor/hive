@@ -49,7 +49,7 @@ function ofRoutine(home: string, checkout: string): void {
 
 test("with a dispatcher running, hive test has its worker run the tests in a fresh folder, on the checkout as it stands, and shows, counts and logs them as ever", async (t) => {
   setEnv(t, "LINEAR_API_KEY", KEY);
-  const just = 'env > "$HOME/env"; git status --porcelain; git log --format=%s; ls; cat kept "a new file"; printf "\\377\\n"; echo "a warning" >&2; echo passed >> "$HIVE_TESTS_REPORT"; until [ -e "$HOME/go" ]; do sleep 0.05; done; exit 3';
+  const just = 'env > "$HOME/env"; git status --porcelain; git log --format=%s; ls; cat kept "a new file"; printf "\\377\\n"; echo "a warning" >&2; printf "passed\\nfailed a test\\n  test/a.test.ts:3\\n  it broke\\n" >> "$HIVE_TESTS_REPORT"; until [ -e "$HOME/go" ]; do sleep 0.05; done; exit 3';
   const { home, process: dispatcher, said } = await startDispatcher(t, just);
   const { repo, folder } = cardAt(t, "a");
   writeFileSync(path.join(folder, ".gitignore"), "ignored\n");
@@ -66,15 +66,18 @@ test("with a dispatcher running, hive test has its worker run the tests in a fre
   await until("the output shows while the tests run", () => stdout.endsWith("\xff\n"));
   writeFileSync(path.join(home, "go"), "");
   assert.deepEqual(await ended, [3, null]);
-  assert.equal(stdout, "The checkout as it stood\na new file\njustfile\nkept\nname\nkept, not committed\na new file, not committed\n\xff\n");
+  assert.equal(stdout, "The checkout as it stood\na new file\njustfile\nkept\nname\nkept, not committed\na new file, not committed\n\xff\n\nThe tests that failed:\n  a test\n    test/a.test.ts:3\n    it broke\n");
   assert.equal(stderr.replace(WAITS, ""), `${HERE}a warning\n`); // The worker may not have asked for a run yet.
   for (const folder of ["hive-tests", ".hive/test-runs"]) assert.deepEqual(readdirSync(path.join(home, folder)), [], `it leaves nothing in ${folder}`);
   assert.deepEqual(
-    logOf(repo).map(({ step, event, on, tests: count, uncommitted, waited, cpu }) => [step, event, on, count, uncommitted, typeof waited, typeof cpu]),
-    [["plan/tests", "started", undefined, undefined, true, "undefined", "undefined"], ["plan/tests", "failed", undefined, 1, true, "number", "number"]],
+    logOf(repo).map(({ step, event, on, tests: count, uncommitted, failedTests, waited, cpu }) => [step, event, on, count, uncommitted, failedTests, typeof waited, typeof cpu]),
+    [
+      ["plan/tests", "started", undefined, undefined, true, undefined, "undefined", "undefined"],
+      ["plan/tests", "failed", undefined, 2, true, [{ name: "a test", file: "test/a.test.ts" }], "number", "number"],
+    ],
   );
   const [use, ...more] = uses();
-  assert.deepEqual([use!.on, use!.passed, use!.tests, use!.card, typeof use!.waited, typeof use!.cpu, more], [undefined, false, 1, { id: null, title: "A card" }, "number", "number", []]);
+  assert.deepEqual([use!.on, use!.passed, use!.tests, use!.card, typeof use!.waited, typeof use!.cpu, more], [undefined, false, 2, { id: null, title: "A card" }, "number", "number", []]);
 
   for (const file of ["token", "own-token"]) assert.equal(statSync(path.join(home, ".hive/dispatcher", file)).mode & 0o777, 0o600, file);
   const environment = readFileSync(path.join(home, "env"), "utf8");

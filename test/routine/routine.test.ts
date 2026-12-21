@@ -130,11 +130,15 @@ cp -R .hive-runs "$here/given"; git status --porcelain > "$here/status"; printf 
   assert.deepEqual(endedIn(checkout), { name: "flaky-tests", passed: 7, failed: 3, problem: null, card: { what: "printed" } });
 
   assert.deepEqual(uses().slice(counted).map(({ repo }) => repo), Array.from({ length: 10 }, () => path.basename(checkout)));
+  const log = logOf(checkout);
+  const [first, later] = [log[0]?.tree, log[2]?.tree];
+  assert.match(String(first), /^[0-9a-f]{40}$/);
+  assert.notEqual(later, first, "the file that the first run leaves is in the tree of the others");
   assert.deepEqual(
-    logOf(checkout),
+    log,
     Array.from({ length: 10 }, (_, i) => {
       // The first run leaves a file, which git doesn't ignore here.
-      const line = { step: "flaky-tests/tests", commit: full, ...(i > 0 ? { uncommitted: true } : {}) };
+      const line = { step: "flaky-tests/tests", commit: full, ...(i > 0 ? { uncommitted: true } : {}), tree: i > 0 ? later : first };
       // With no dispatcher, a run has its processor time as it ends, and no wait.
       return [{ ...line, event: "started", timed: false }, { ...line, event: how(i + 1), cpu: "number", timed: true }];
     }).flat(),
