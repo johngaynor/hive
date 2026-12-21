@@ -60,7 +60,7 @@ commands:
   uninstall worker: [src/cli/install.ts, src/launchd.ts, src/runner/reach.ts]
   uninstall dispatcher: [src/cli/install.ts, src/launchd.ts, src/runner/reach.ts]
   uninstall notifier: [src/cli/install.ts, src/launchd.ts, src/runner/reach.ts]
-  uninstall watch: [src/cli/install.ts, src/launchd.ts, src/git/worktree.ts]
+  uninstall watch: [src/cli/install.ts, src/launchd.ts, src/git/worktree.ts, src/space/space.ts]
   machine off: [src/cli/install.ts, src/runner/off.ts, src/runner/stands.ts]
   machine on: [src/cli/install.ts, src/runner/off.ts, src/runner/stands.ts]
   machine tier: [src/cli/install.ts, src/runner/tiers.ts, src/runner/stands.ts]

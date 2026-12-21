@@ -73,12 +73,15 @@ hive install watch ~/.hive/spaces/acme ~/projects/web
 
 A repo that is added to the space later gets no watch by this, so run it again then. For a space with no repo, it installs nothing, also for the other folders that you name, and says so.
 
-Each watch runs in its repo's main folder. None starts until the next login, so start one now as above if you want it before that. Another command has them start no more, for the repos that you name by their own folders, or for all when you name none:
+Each watch runs in its repo's main folder. None starts until the next login, so start one now as above if you want it before that. Another command has them start no more, for the repos that you name, by their own folders or by the folder of their space, or for all when you name none:
 
 ```sh
 hive uninstall watch ~/projects/api
+hive uninstall watch ~/.hive/spaces/acme
 hive uninstall watch
 ```
+
+A repo of the space that has no watch is passed over. For a space with no repo, or with no watch for any of its repos, it removes nothing, also for the other folders that you name, and says so.
 
 A watch that runs goes on after either command.
 
