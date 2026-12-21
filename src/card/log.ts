@@ -42,6 +42,10 @@ export interface Entry {
   session?: string | undefined;
   /** Why it crashed. */
   why?: string;
+  /** When it crashed since its session stopped at a usage limit, or for want of credit, which. */
+  limit?: "usage" | "credits" | undefined;
+  /** When that usage limit resets, where Claude Code said so, in UTC. */
+  resets?: string | undefined;
   /** The machine that the tests ran on. With none, they ran here, and this computer had no name then. */
   on?: string | undefined;
   /** How many tests there were, when they report it. */
@@ -69,8 +73,8 @@ export async function logStep(run: Run, step: string, work: () => Promise<Handof
     return handoff;
   } catch (error) {
     if (hold.isOn()) throw error; // The human stopped it, so it didn't crash.
-    const { message, session } = error as SessionError;
-    write({ event: "crashed", seconds: seconds(), cost: stepCost(file, session?.id, session?.cost), session: session?.id, why: message });
+    const { message, session, limit } = error as SessionError;
+    write({ event: "crashed", seconds: seconds(), cost: stepCost(file, session?.id, session?.cost), session: session?.id, why: message, limit: limit?.kind, resets: limit?.resets?.toISOString() });
     throw error;
   } finally {
     ended();
