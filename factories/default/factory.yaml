@@ -50,6 +50,7 @@ blueprint:
       worker: reviewer          # a separate agent
       x-model: opus
       x-services: all           # the whole stack, to check the change running
+      x-findings: true          # the grade and class of each finding go to hive's log
       prompt: { file: stages/review.md }
       inputs: The card, the plan and the change, not the chat.
       outputs: Each Done when item, met or not, and any defects.

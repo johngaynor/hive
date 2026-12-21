@@ -56,6 +56,8 @@ export interface Step {
   keepServices: boolean;
   /** Whether the runs of the tests that `hive test` hands in to the dispatcher at it go out before every run that isn't so marked, which `x-tests: first` asks. */
   testsFirst: boolean;
+  /** Whether its agent gives the grade and class of each of its findings, which its end line in the log keeps. */
+  findings: boolean;
   prompt: string;
   /** What the step is given and what it hands on, in the factory's words. Empty when it doesn't say. */
   inputs: string;
@@ -147,8 +149,9 @@ export function readFactory(folder: string): Factory {
     const model = stage["x-model"] ?? agents[stage.worker]?.model ?? "";
     // OFS's schema lets a tool's own keys hold anything. An agent's model has passed it, and may be empty.
     if (stage["x-model"] != null && (typeof model !== "string" || model.trim() === "")) problems.push(`${where}: its x-model must be the name of a model`);
-    const { "x-web": web = false, "x-push": push = true, "x-keep-services": keepServices = false } = stage;
+    const { "x-web": web = false, "x-push": push = true, "x-keep-services": keepServices = false, "x-findings": findings = false } = stage;
     if (typeof web !== "boolean") problems.push(`${where}: its x-web must be true or false`);
+    if (typeof findings !== "boolean") problems.push(`${where}: its x-findings must be true or false`);
     if (typeof push !== "boolean") problems.push(`${where}: its x-push must be true or false`);
     // Only the main agent may write. A step of any other can only read, so an x-push: true there would ask what can't be given.
     if (stage["x-push"] === true && stage.worker !== blueprint.worker) {
@@ -170,6 +173,7 @@ export function readFactory(folder: string): Factory {
       services: services ?? "none",
       keepServices: keepServices === true,
       testsFirst: stage["x-tests"] === TESTS_FIRST,
+      findings: findings === true,
       prompt: readPrompt(folder, stage.prompt, where, problems),
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
@@ -437,6 +441,8 @@ interface OfsStage {
   "x-keep-services"?: unknown;
   /** And this one: `first` when the runs of the tests that the stage hands in go out before the others that wait. They take their turn as any others when the key isn't there. */
   "x-tests"?: unknown;
+  /** And this one: whether the stage's agent gives the grade and class of each of its findings, for the log. It doesn't when the key isn't there. */
+  "x-findings"?: unknown;
   stages?: unknown;
 }
 
