@@ -68,7 +68,7 @@ test("a conflict in a factory whose last step only reads sends the card back to 
   assert.equal(didOf(checkout)[0], "a-card: Sent back to pr, since #1 conflicts with main");
 });
 
-test("the issue that hive makes of the pr step's card for a failed check has its card start at research, in a hive that goes on after the watch's, and the hand-off says so", async (t) => {
+test("the issue that hive makes of the pr step's card for a failed check has its card start at fast, in a hive that goes on after the watch's, and the hand-off says so", async (t) => {
   const card = { title: "Fix the timer test", text: "It timed out on CI.", case: "test/timer.test.ts > the timer ends" };
   const gave = answered("main", { status: "needs-human", handoff: "The check failed on a case that the change doesn't touch.", cards: [card] });
   const { checkout, folder, gh, watch, commitToOrigin } = watched(t, [opened], [gave, answered("main", { status: "needs-human", handoff: "Which is it?" })]);
@@ -88,15 +88,15 @@ test("the issue that hive makes of the pr step's card for a failed check has its
   remember(runner);
   assert.deepEqual(gh.makes().map((asked) => (asked as { title: string }).title), [card.title]);
   const { start, handoffs } = readRun(started)!;
-  assert.deepEqual([start, handoffs], ["research", []], "it starts at research, though the issue has no label");
+  assert.deepEqual([start, handoffs], ["fast", []], "it starts at fast, though the issue has no label");
 
   const last = readRun(folder)!.handoffs.at(-1)!;
   assert.ok(last.needsHuman, "the first card still waits for the human");
-  assert.ok(last.text.endsWith(`hive made it an issue: #21 ${card.title}, ${ghLink(21)}\nIt has no label, since there is no label Flow/research there, and hive makes none.\nIts card has started at research, in a hive of its own.\nThe card runs in ${started}, on the branch card/${path.basename(started)}, through hive's factory default.`), last.text);
+  assert.ok(last.text.endsWith(`hive made it an issue: #21 ${card.title}, ${ghLink(21)}\nIt has no label, since there is no label Flow/fast there, and hive makes none.\nIts card has started at fast, in a hive of its own.\nThe card runs in ${started}, on the branch card/${path.basename(started)}, through hive's factory default.`), last.text);
 
   writeFileSync(go, "");
   await until("the new card's hive has stopped", () => !isLocked(started), 30);
-  assert.deepEqual(readRun(started)!.handoffs.map(({ step, text }) => [step, text]), [["research", "Which is it?"]]);
+  assert.deepEqual(readRun(started)!.handoffs.map(({ step, text }) => [step, text]), [["fast", "Which is it?"]]);
 });
 
 /** Puts a gate on the pr step of the factory in `folder`. */

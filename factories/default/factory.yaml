@@ -75,7 +75,7 @@ blueprint:
       worker: foreman
       x-model: sonnet
       x-may: change
-      x-card: Flow/research     # for a failed check that the change doesn't explain, since research looks for the cause
+      x-card: Flow/fast         # for a failed check that the change doesn't explain: each card is one failed test, so one fast step finds the cause and fixes it
       x-services: all           # as review and qa have, so that the stack stays up across them
       x-keep-services: true     # the stack stays up while the pull request waits, and gives up its slot to a card that needs one
       prompt: { file: stages/pr.md }

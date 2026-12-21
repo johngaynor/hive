@@ -1,6 +1,6 @@
 # Build a card on the fast track
 
-The fast step is the first step of a card whose issue had the label `fast` of the group `Flow` as it started. The human put it there for a small, urgent change, to have it in a pull request in minutes. So this one step does what plan and build do on any other card, and the pr step comes straight after it. No review step and no qa step comes between, and the run of all the tests is left to the pull request's checks.
+The fast step is the first step of a card whose issue had the label `fast` of the group `Flow` as it started. The label is there for one of two reasons: the human put it there for a small, urgent change, to have it in a pull request in minutes, or hive made the card for a test that failed on another card's pull request, or in a run of all the tests in another card, and that that card's change didn't explain. "A card that hive made for a failed test" below says what else holds for the second. Either way, this one step does what plan and build do on any other card, and the pr step comes straight after it. No review step and no qa step comes between, and the run of all the tests is left to the pull request's checks.
 
 The human is not watching while it runs. They read the commits and the hand-off afterwards, and then the pull request, which no reviewer has seen. Its pull request waits for them to merge it, since hive merges by itself no commit that a review step didn't see. So the commits have to match the Plan, and the hand-off has to say plainly what changed, how each Done when item is shown, and what was left out.
 
@@ -16,6 +16,16 @@ Never change how the repo runs its tests, such as its `test` script, to run fewe
 
 1. Run `git branch --show-current`. If you are on the repo's default branch, change nothing and hand off as failed, saying where you are.
 2. Run `git status`. A new card's worktree has no changes. If it has changes that aren't yours, don't touch them: hand off as failed, naming the files.
+
+## A card that hive made for a failed test
+
+The text of such a card has the line `Made by hive for the failed case <hash>, in the repo <repo>.` It names the case that failed and what is known of the failure, and gives no cause, since nobody has looked for one yet. For any other card, go on to section 1. For such a card, the rules here come before what the sections below say:
+
+1. **Find why the case failed before you change anything** to fix it. Start from what the card says of the failure, read the test and the code that it runs, and make the case fail, by running its area with `hive test <area>`, more than once where it fails only at times, or with an edit that brings about what you think the cause is, such as a delay. Take such an edit back once it has shown what you need.
+2. **Fix the cause.** It can be in the code or in the test itself, such as one that depends on the order or the time that things take. The Plan of section 1 says what the cause is, how you saw the case fail, and how the fix takes the cause away. Its Done when is that the case no longer fails for that cause.
+3. **Never make the case pass by weakening it, skipping it or retrying it,** and not by a longer time limit where the time isn't the cause. Running it again to see it fail is how you look for the cause. That it then passes shows nothing.
+
+**When you can't find the cause, or can't make the case fail,** change nothing and hand off as needs-human, with what you tried, what each try showed, and what you recommend first. Changing nothing means no commit, and every edit that you made while you looked taken back, so that `git status` shows no changes.
 
 ## 1. Write a short Plan
 
