@@ -6,7 +6,10 @@ import { rmSync, statSync } from "node:fs";
 import { read, save } from "../files.ts";
 import { fileOf } from "../git/git.ts";
 import { isGoing, thisProcess } from "../lock.ts";
-import { clock, toMinute } from "./resets.ts";
+import { clock } from "./resets.ts";
+
+/** A reset to the nearest minute, as the Usage section rounds it, since Claude can give it a moment before the hour. */
+const toMinute = (at: number): Date => new Date(Math.round(at / 60_000) * 60_000);
 
 const LIMIT_WAIT = "hive-limit-wait.txt";
 

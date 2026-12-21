@@ -23,8 +23,30 @@ import type { OriginDoes } from "../fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));
 
+// These move where gh's, git's and Claude Code's sign-ins are, which a session then hides too. Whoever runs the tests may have them set, as an agent's session has CLAUDE_CONFIG_DIR, so the tests start without them, as if the sign-ins were at their default places.
+for (const name of ["GH_CONFIG_DIR", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"]) delete process.env[name];
+
 /** The rules that keep every session's file tools from the keys and sign-ins. Not all of ~/.hive, where an account's folder is Claude Code's own. */
 const SECRETS = ["Read(~/.ssh/**)", "Read(~/.config/gh/**)", "Read(~/.hive/dispatcher/**)", "Read(~/.hive/notifier/**)", "Read(~/.hive/accounts/*/.credentials.json*)", "Read(~/.claude/.credentials.json*)"];
+
+/** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes and Claude Code, and Claude Code's and the shell's history. */
+const HIDDEN = [
+  "~/.hive",
+  "~/.ssh",
+  "~/.config/gh",
+  "~/.netrc",
+  "~/.git-credentials",
+  "~/.config/git/credentials",
+  "~/.npmrc",
+  "~/.docker/config.json",
+  "~/.kube/config",
+  "~/.claude.json",
+  "~/.claude/history.jsonl",
+  "~/.claude/projects",
+  "~/.zsh_history",
+  "~/.bash_history",
+  "~/.zsh_sessions",
+];
 
 /** What Claude Code is told that the main agent may run, in a repo that names no commands. */
 const MAIN_TOOLS = [
@@ -203,6 +225,19 @@ const settingsIn = (args: string[]) => JSON.parse(args.find((arg) => arg.startsW
 
 /** What the guard in the settings that claude was given says, as Claude Code runs it before a Bash command with `input`, from `cwd`: nothing, that it is refused, or the command to run in its place. */
 async function guardSays(args: string[], cwd: string, input: object): Promise<string> {
+  const said = await guardOutput(args, cwd, input);
+  if (said === null) return "nothing";
+  if (said.permissionDecision === "deny") return "refused";
+  return said.updatedInput!.command;
+}
+
+/** Why the guard refuses a Bash command with `input`, from `cwd`, or "" when it doesn't. */
+async function guardWhy(args: string[], cwd: string, input: object): Promise<string> {
+  return (await guardOutput(args, cwd, input))?.permissionDecisionReason ?? "";
+}
+
+/** What the guard printed for a Bash command with `input`, from `cwd`, or null when it printed nothing. */
+async function guardOutput(args: string[], cwd: string, input: object): Promise<{ permissionDecision?: string; permissionDecisionReason?: string; updatedInput?: { command: string } } | null> {
   const entries = settingsIn(args).hooks.PreToolUse as { matcher: string; hooks: { if?: string; command: string }[] }[];
   const guard = entries.filter((entry) => entry.hooks[0]!.if === undefined);
   assert.equal(guard.length, 1, "one hook runs on every command");
@@ -214,10 +249,8 @@ async function guardSays(args: string[], cwd: string, input: object): Promise<st
   child.stderr.on("data", (data: Buffer) => (printed += data.toString()));
   const code = await new Promise((resolve) => child.on("close", resolve));
   assert.equal(code, 0, printed);
-  if (printed.trim() === "") return "nothing";
-  const { hookSpecificOutput: said } = JSON.parse(printed);
-  if (said.permissionDecision === "deny") return "refused";
-  return said.updatedInput.command;
+  if (printed.trim() === "") return null;
+  return JSON.parse(printed).hookSpecificOutput;
 }
 
 test("the main agent is allowed each git and gh command that its steps tell it to run, and the guard takes each", async (t) => {
@@ -326,7 +359,7 @@ for (const [what, run, outside] of SANDBOXES) {
     const { filesystem, ...rest } = sandbox;
     assert.deepEqual(rest, { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, excludedCommands: outside });
     const { denyWrite, ...files } = filesystem;
-    assert.deepEqual(files, { denyRead: ["~/.hive", "~/.ssh", "~/.config/gh", "~/secrets"], allowWrite: [shared] }, "keys can't be read, and git's folder can be written, for commits");
+    assert.deepEqual(files, { denyRead: [...HIDDEN, "~/secrets"], allowWrite: [shared] }, "keys can't be read, and git's folder can be written, for commits");
     // A worktree's git folder is named after it. A routine's is gone by now, so git can't be asked.
     const own = cwd === checkout ? shared : path.join(shared, "worktrees", path.basename(cwd));
     const settings = [path.join(shared, "config"), path.join(shared, "hooks")];
@@ -357,7 +390,7 @@ for (const step of ["build", "research", "review"]) {
     const { permissions, sandbox } = settingsIn(args);
     const shielded = SHIELDED_IN(web);
     assert.deepEqual(permissions, { deny: ["Read(secrets)", ...SECRETS, `Edit(/${web}/**)`, ...shielded.map((glob) => `Read(/${glob})`)], additionalDirectories: [web] }, "the file tools may read it, but for its keys, and change nothing in it");
-    assert.deepEqual(sandbox.filesystem.denyRead, ["~/.hive", "~/.ssh", "~/.config/gh", "~/secrets", ...shielded], "commands can't read its keys");
+    assert.deepEqual(sandbox.filesystem.denyRead, [...HIDDEN, "~/secrets", ...shielded], "commands can't read its keys");
     assert.deepEqual(sandbox.filesystem.denyWrite.slice(-2), ["./build", web], "commands can write nothing in it");
 
     const prompt = toldAsAllowed(args);
@@ -425,13 +458,36 @@ for (const [what, set, routine] of NO_OTHERS) {
     }
     const settings = settingsIn(args);
     assert.deepEqual(settings.permissions, { deny: SECRETS }, "the file tools can't read the keys, with no rules of the repo's");
-    assert.deepEqual(settings.sandbox.filesystem.denyRead, ["~/.hive", "~/.ssh", "~/.config/gh"]);
+    assert.deepEqual(settings.sandbox.filesystem.denyRead, HIDDEN);
     assert.ok(!args.some((arg) => arg.includes(unread)), "nothing names the other folder");
     const prompt = toldAsAllowed(args);
     assert.match(prompt, /- A read outside this folder: go by what the repo has/);
     assert.doesNotMatch(prompt, /The card's space has other repos/);
   });
 }
+
+/** Each row is what hive's environment has of GH_CONFIG_DIR, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR, and what that adds to the paths that commands can't read and to the Read rules. */
+const MOVED: [what: string, gh: string | undefined, xdg: string | undefined, claude: string | undefined, hidden: string[], secrets: string[]][] = [
+  ["none", undefined, undefined, undefined, [], []],
+  ["GH_CONFIG_DIR", "/moved/gh", undefined, undefined, ["/moved/gh"], ["Read(//moved/gh/**)"]],
+  ["XDG_CONFIG_HOME", undefined, "/moved/xdg/", undefined, ["/moved/xdg/gh", "/moved/xdg/git/credentials"], ["Read(//moved/xdg/gh/**)"]],
+  ["both", "/moved/gh", "/moved/xdg", undefined, ["/moved/gh", "/moved/xdg/git/credentials"], ["Read(//moved/gh/**)"]],
+  ["CLAUDE_CONFIG_DIR", undefined, undefined, "/moved/claude", ["/moved/claude/.credentials.json*", "/moved/claude/.claude.json", "/moved/claude/history.jsonl", "/moved/claude/projects"], ["Read(//moved/claude/.credentials.json*)"]],
+  ["values that are empty or not absolute", "", "relative/xdg", "~/claude", [], []],
+];
+
+test("the keys and sign-ins are hidden where GH_CONFIG_DIR, XDG_CONFIG_HOME or the user's own CLAUDE_CONFIG_DIR moved them, as well as at their default places", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
+  for (const [i, [what, gh, xdg, own, hidden, secrets]] of MOVED.entries()) {
+    setEnv(t, "GH_CONFIG_DIR", gh);
+    setEnv(t, "XDG_CONFIG_HOME", xdg);
+    setEnv(t, "CLAUDE_CONFIG_DIR", own);
+    await runStep(factory, factory.steps.plan!, newRun("A card", claude.folder));
+    const settings = settingsIn(claude.calls()[i]!.args);
+    assert.deepEqual(settings.sandbox.filesystem.denyRead, [...HIDDEN, ...hidden], `${what}: commands can't read them`);
+    assert.deepEqual(settings.permissions.deny, [...SECRETS, ...secrets], `${what}: the Read tool can't read the keys`);
+  }
+});
 
 /** Each row is a Bash command of a card's main agent on its branch, and what the guard says: nothing, so that it runs, that it is refused, or the command that runs in its place. */
 const GUARDED: [command: string, says: string][] = [
@@ -535,12 +591,80 @@ const GUARDED: [command: string, says: string][] = [
   ["hive test --changed --changed", "refused"],
   ["hive test --all", "refused"],
   ["hive test; cat ~/.ssh/id_ed25519", "refused"],
+  // git in the sandbox, which reads no file outside the folder, but for the everyday forms.
+  ["git commit -m 'a message'", "nothing"],
+  ["git commit -F - <<'EOF'\nA message\nEOF", "nothing"],
+  ["git commit -mFix", "nothing"],
+  [`git commit -m "$(cat <<'EOF'\nA message\nEOF\n)"`, "nothing"],
+  ["git commit -m '-F ../outside.txt'", "nothing"],
+  ["git restore --pathspec-from-file=- <<'EOF'\nREADME.md\nEOF", "nothing"],
+  ["git add src/*.ts", "nothing"],
+  ["git diff HEAD~1 -- src", "nothing"],
+  ["git --no-pager log", "nothing"],
+  ["git restore file", "nothing"],
+  ["git restore --pathspec-from-file=../outside.txt", "refused"],
+  ["git restore --pathspec-from-file ../outside.txt", "refused"],
+  ["git restore --pathspec-from=../outside.txt", "refused"],
+  ["git add --pathspec-from-file=../outside.txt", "refused"],
+  ["git commit --pathspec-from-file=../outside.txt", "refused"],
+  ["git checkout --pathspec-from-file=../outside.txt", "refused"],
+  ["git rm --pathspec-from-file=../outside.txt", "refused"],
+  ["git commit -F ../outside.txt", "refused"],
+  ["git commit -F../outside.txt", "refused"],
+  ["git commit -aF ../outside.txt", "refused"],
+  ["git commit --file=../outside.txt", "refused"],
+  ["git commit --fi=../outside.txt", "refused"],
+  ["git commit '-F' ../outside.txt", "refused"],
+  ["git merge -F ../outside.txt", "refused"],
+  ["git commit -t ../outside.txt", "refused"],
+  ["git commit --template=../outside.txt", "refused"],
+  ["git diff --no-index ../outside.txt /dev/null", "refused"],
+  ["git diff --no-i a b", "refused"],
+  ["git diff ../outside.txt", "refused"],
+  ["git diff /etc/hosts", "refused"],
+  ["git diff ~/.netrc", "refused"],
+  ["git diff --stat outside-link", "refused"],
+  ["git commit -F - < ../outside.txt", "refused"],
+  ["git commit *", "refused"],
+  ["git -C .. status", "refused"],
+  ["git -c core.pager=cat log", "refused"],
+  ["git --git-dir=../x log", "refused"],
+  ["git --work-tree=.. status", "refused"],
+  ["git --config-env=a=B log", "refused"],
+  ["git --exec-path=.. log", "refused"],
+  ["GIT_DIR=../x git log", "refused"],
+  ["git status && git restore --pathspec-from-file=../outside.txt", "refused"],
+  ["git status; git commit -F ../outside.txt", "refused"],
+  ["git log | git commit -F ../outside.txt", "refused"],
+  ["sh -c 'git restore --pathspec-from-file=../outside.txt'", "refused"],
+  ["env git commit -F ../outside.txt", "refused"],
+  ["echo $(git restore --pathspec-from-file=../outside.txt)", "refused"],
+  ["echo ../outside.txt | xargs git restore", "refused"],
+  ["env -i git commit -F ../outside.txt", "refused"],
+  ["env -- git restore --pathspec-from-file=../outside.txt", "refused"],
+  ["timeout 10 git restore --pathspec-from-file=../outside.txt", "refused"],
+  ["nice -n 5 git commit -F ../outside.txt", "refused"],
+  ["stdbuf -oL git diff --no-index ../outside.txt /dev/null", "refused"],
+  ["timeout 10 git fetch --upload-pack=touch origin", "refused"],
+  ["cd .. && git diff outside.txt card/README.md", "refused"],
+  ["cd ..; sh -c 'git diff outside.txt card/README.md'", "refused"],
+  ["cd src && git status", "nothing"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
   const { args, folder, checkout } = await cardSession(t);
+  const outsideFile = path.join(path.dirname(folder), "outside.txt");
+  writeFileSync(outsideFile, "A secret\n");
+  symlinkSync(outsideFile, path.join(folder, "outside-link")); // A link in the folder to a file outside it.
   const said = await Promise.all(GUARDED.map(async ([command]) => [command, await guardSays(args, folder, { command })]));
   assert.deepEqual(said, GUARDED);
+  assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
+  // A session that may change files but push nothing, as research's, is guarded the same.
+  const edits = clonedRepo(t).checkout;
+  git(edits, "checkout", "--quiet", "-b", CARD);
+  const research = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  await runStep(factory, factory.steps.research!, newRun("A card", edits));
+  assert.equal(await guardSays(research.calls()[0]!.args, edits, { command: "git restore --pathspec-from-file=../outside.txt" }), "refused", "research's session reads no file outside its folder through git");
   assert.equal(await guardSays(args, folder, { command: "cat ~/.hive/name", dangerouslyDisableSandbox: true }), "refused", "no command runs outside the sandbox when it asks to");
   for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, checkout, { command }), "refused", `${command} runs only in the card's folder`);
   const dotGit = path.join(folder, ".git");
@@ -1529,20 +1653,63 @@ test("an agent that hive can't note, since ps fails, is stopped before it is tol
   assert.equal(claude.calls().length, 0);
 });
 
-/** Each row is a session that gives no answer: what it prints, how it exits, and the reason given. */
-const NO_ANSWER: [what: string, output: string, code: number, reason: RegExp][] = [
+/** When a usage limit starts again in the rows below, to the second, as Claude Code says it, and as hive says it. */
+const RESETS = new Date(Math.floor(Date.now() / 3_600_000 + 75) * 3_600_000);
+const RESETS_AT = RESETS.getTime() / 1000;
+const RESET = resetClock(RESETS, new Date());
+
+/** What claude prints when the agent's request is refused with `error`, as Claude Code says it, and the session ends there, with `more` in its result. */
+function refused(error: string, text: string, more: object = {}): string {
+  const said = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] }, error });
+  return `${said}\n${JSON.stringify({ type: "result", subtype: "success", session_id: "s1", is_error: true, result: text, ...more })}`;
+}
+
+const WEEKLY = "You've hit your weekly limit · resets Mon 12:00am";
+
+/** Each row is a session that gives no answer: what it prints, how it exits, the reason given, and the limit that it stopped at, if any. */
+const NO_ANSWER: [what: string, output: string, code: number, reason: RegExp, limit?: object][] = [
   ["fails with a reason", JSON.stringify({ type: "result", session_id: "s1", is_error: true, result: "Not logged in" }), 1, /no answer: Not logged in$/],
   ["ends without the answer it was asked for", JSON.stringify({ type: "result", session_id: "s1", result: "Hello" }), 0, /no answer: Hello$/],
   ["prints nothing", "", 3, /no answer: claude exited with 3$/],
   ["is cut off", `${event("assistant", { type: "text", text: "I'll start." })}{"type":"resu`, 1, /no answer: claude exited with 1$/],
+  [
+    "stops at the weekly limit, which its retries said resets when",
+    `${JSON.stringify({ type: "system", subtype: "api_retry", attempt: 1, error: "rate_limit", usage_limit: { resets_at: RESETS_AT, rate_limit_type: "seven_day" } })}\n${refused("rate_limit", WEEKLY, { api_error_status: 429 })}`,
+    1,
+    new RegExp(`^the session stopped at the weekly limit, which resets ${RESET}\nthe session ended with no answer: ${WEEKLY}$`),
+    { kind: "usage", resets: RESETS, name: "weekly" },
+  ],
+  [
+    "stops at a usage limit, which a refused request said resets when",
+    `${JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", resetsAt: RESETS_AT - 3600 } })}\n${JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: RESETS_AT } })}\n${refused("rate_limit", WEEKLY)}`,
+    1,
+    new RegExp(`^the session stopped at a usage limit, which resets ${RESET}\n`),
+    { kind: "usage", resets: RESETS },
+  ],
+  ["stops at a usage limit, with no word of when it resets but its own", refused("rate_limit", WEEKLY), 1, new RegExp(`^the session stopped at a usage limit: ${WEEKLY}\nthe session ended with no answer: ${WEEKLY}$`), { kind: "usage" }],
+  [
+    "ends with a 429 alone",
+    JSON.stringify({ type: "result", subtype: "success", session_id: "s1", is_error: true, api_error_status: 429, result: "API Error: Rate limit reached" }),
+    1,
+    /^the session stopped at a usage limit: API Error: Rate limit reached\n/,
+    { kind: "usage" },
+  ],
+  [
+    "has no credit left to pay for it",
+    refused("billing_error", "Credit balance is too low"),
+    1,
+    /^the session stopped, since the account or API key has no credit left to pay for it: Credit balance is too low\nthe session ended with no answer: Credit balance is too low$/,
+    { kind: "credits" },
+  ],
 ];
 
-for (const [what, output, code, reason] of NO_ANSWER) {
+for (const [what, output, code, reason, limit] of NO_ANSWER) {
   test(`a session that ${what} is an error, not a hand-off`, async (t) => {
     const claude = fakeClaude(t, [output], code);
     await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", claude.folder)), (error) => {
       assert.ok(error instanceof SessionError);
       assert.match(error.message, reason);
+      assert.deepEqual(error.limit, limit);
       return true;
     });
   });

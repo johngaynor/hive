@@ -15,7 +15,9 @@ import { hearInterrupt, whenKilled } from "../card/stop.ts";
 import { git } from "../git/git.ts";
 import { agentNote } from "../card/run-file.ts";
 import { clearLimitWait, limitWaitOf, limitWaitText, noteLimitWait } from "./limit-wait.ts";
-import type { LimitWait, UsageLimit } from "./limit-wait.ts";
+import type { LimitWait } from "./limit-wait.ts";
+import { limitLine } from "./resets.ts";
+import type { Limit } from "./resets.ts";
 
 export interface SessionSpec {
   /** The folder it works in. */
@@ -64,21 +66,28 @@ export interface Session {
 export class SessionError extends HiveError {
   /** The session, unless it ended before it said which it was. */
   session: Session | undefined;
+  /** The limit that it stopped at, when that is why. */
+  limit: Limit | undefined;
 
-  constructor(message: string, session?: Session) {
+  constructor(message: string, session?: Session, limit?: Limit) {
     super(message);
     this.session = session;
+    this.limit = limit;
   }
 }
 
 /** What hive reads of the lines that Claude Code prints, each an event in JSON. */
 interface Event {
   type: string;
-  /** Of a system event, which it is, such as `api_retry`, which Claude Code's retry watchdog prints before each retry. */
-  subtype?: string;
-  /** Of an `api_retry`, the usage limit that it waits for, if any. */
-  usage_limit?: UsageLimit | null;
   message?: { content?: string | Block[] };
+  /** Of an `assistant` event, why the API refused it, such as `rate_limit` or `billing_error`. */
+  error?: string;
+  /** Of a `system` event, which it is, such as `api_retry`. */
+  subtype?: string;
+  /** Of an `api_retry` while it waits for a usage limit: when that resets, in seconds since 1970, and which limit it is, such as `seven_day`. */
+  usage_limit?: { resets_at?: number | null; rate_limit_type?: string };
+  /** Of a `rate_limit_event`: whether the request was `rejected`, and when the limit resets. */
+  rate_limit_info?: { status?: string; resetsAt?: number; rateLimitType?: string };
 }
 
 /** A part of what the agent says, does or is told. */
@@ -99,6 +108,8 @@ interface Result extends Event {
   total_cost_usd: number;
   result?: string;
   structured_output?: unknown;
+  /** The HTTP status of the API error that ended it, if one did. */
+  api_error_status?: number | null;
 }
 
 /** Runs a session until it ends. `billing` is the key or the account that it is billed to, and is read as it starts. */
@@ -139,29 +150,53 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const pass = () => stop?.reason !== "SIGINT" && running.child.kill("SIGTERM");
   stop?.addEventListener("abort", pass);
   running.child.stdin?.end(spec.message);
-  const limit = limitWaits(spec);
+  const waits = limitWaits(spec);
   createInterface({ input: running.child.stdout! }).on("line", (line) => {
     const event = eventIn(keyless(line));
-    limit.seen(event);
+    waits.seen(event);
     if (doing !== undefined) for (const text of seenIn(event, spec.folder)) doing(text);
   });
   const { code, ...printed } = await ended;
-  limit.ended();
+  waits.ended();
   const [stdout, stderr] = [keyless(printed.stdout), keyless(printed.stderr)];
   stop?.removeEventListener("abort", pass);
   if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
   // Claude Code clears old sessions away. The message holds all that the steps before handed off, so a new one can go on from there, billed as the step began.
   if (code !== 0 && spec.resume !== undefined && stderr.includes("No conversation found")) return runSession({ ...spec, resume: undefined }, billing);
 
-  /** Says why there is no answer, and on a chosen account also which one, on the first line, since the panel shows only that. */
-  const noAnswer = (why: string) =>
-    account === null ? `the session ended with no answer: ${why}` : `the session on ${shownAccount(account)} ended with no answer: ${why}\nIf that account is signed out, sign in to it with:\n  ${signIn(account)}`;
+  const events = stdout.split("\n").map(eventIn);
+  const limit = limitIn(events);
+  /** Says why there is no answer, and on a chosen account also which one, on the first line, since the panel shows only that. A limit that it stopped at comes first. */
+  const noAnswer = (why: string) => {
+    const said = account === null ? `the session ended with no answer: ${why}` : `the session on ${shownAccount(account)} ended with no answer: ${why}\nIf that account is signed out, sign in to it with:\n  ${signIn(account)}`;
+    return limit === undefined ? said : `the session ${limitLine(limit, why)}\n${said}`;
+  };
   // It isn't always the last event.
-  const result = stdout.split("\n").map(eventIn).findLast((event) => event?.type === "result") as Result | undefined;
-  if (result === undefined) throw new SessionError(noAnswer(stderr.trim() || `claude exited with ${code}`));
+  const result = events.findLast((event) => event?.type === "result") as Result | undefined;
+  if (result === undefined) throw new SessionError(noAnswer(stderr.trim() || `claude exited with ${code}`), undefined, limit);
   const session = { id: result.session_id, cost: result.total_cost_usd };
-  if (code !== 0 || result.structured_output === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason"), session);
+  if (code !== 0 || result.structured_output === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason"), session, limit);
   return { ...session, answer: result.structured_output };
+}
+
+/** The limit that a session was stopped at, if any: a usage limit, when the API refused it for that or answered 429, or no credit left. When it was a usage limit, also when it resets and which it is, from the last event that says. */
+function limitIn(events: (Event | null)[]): Limit | undefined {
+  const refused = events.findLast((event) => event?.type === "assistant" && (event.error === "rate_limit" || event.error === "billing_error"));
+  if (refused?.error === "billing_error") return { kind: "credits" };
+  const result = events.findLast((event) => event?.type === "result") as Result | undefined;
+  if (refused === undefined && result?.api_error_status !== 429) return undefined;
+  let [at, type]: [number | undefined, string | undefined] = [undefined, undefined];
+  for (const event of events) {
+    const info = event?.rate_limit_info;
+    if (event?.type === "rate_limit_event" && info?.status === "rejected" && typeof info.resetsAt === "number") {
+      // Its unit isn't documented: seconds, as with `resets_at`, unless it is too large for that.
+      [at, type] = [info.resetsAt < 1e12 ? info.resetsAt * 1000 : info.resetsAt, info.rateLimitType];
+    }
+    const usage = event?.usage_limit;
+    if (event?.type === "system" && event.subtype === "api_retry" && typeof usage?.resets_at === "number") [at, type] = [usage.resets_at * 1000, usage.rate_limit_type];
+  }
+  const name = type?.startsWith("five_hour") ? "5-hour" : type?.startsWith("seven_day") ? "weekly" : undefined;
+  return { kind: "usage", ...(at !== undefined && { resets: new Date(at) }), ...(name !== undefined && { name }) };
 }
 
 /** The event in a line, or null when it holds none, as in one that was cut off. */
@@ -293,8 +328,61 @@ function guard({ folder, push }: SessionSpec, { own, shared }: GitFolders): obje
 /** What runs the tests. It is the one command that a routine's agent can run, exactly as it is here, beside those that only read. */
 export const TESTS = "hive test";
 
-/** Where keys are, which no command in the sandbox may read: hive's own, those of ssh and of gh. The sandbox covers only commands, so SECRETS keeps the Read tool from them. */
-const HIDDEN = ["~/.hive", "~/.ssh", "~/.config/gh"];
+/** The value of a variable of `env` that names a folder, without a trailing `/`, or undefined when it is unset, empty or not an absolute path, which gh, git and Claude Code don't go by either. */
+function folderIn(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const value = env[name];
+  return value !== undefined && path.isAbsolute(value) ? value.replace(/(?<=.)\/+$/, "") : undefined;
+}
+
+/** Where the user has moved gh's folder, git's stored passwords and Claude Code's folder, by GH_CONFIG_DIR, XDG_CONFIG_HOME and their own CLAUDE_CONFIG_DIR in hive's environment, each where that is set. */
+function movedIn(env: NodeJS.ProcessEnv): { gh?: string; gitCredentials?: string; claude?: string } {
+  const xdg = folderIn(env, "XDG_CONFIG_HOME");
+  return {
+    gh: folderIn(env, "GH_CONFIG_DIR") ?? (xdg && path.join(xdg, "gh")),
+    gitCredentials: xdg && path.join(xdg, "git", "credentials"),
+    claude: folderIn(env, "CLAUDE_CONFIG_DIR"),
+  };
+}
+
+/**
+ * Where keys, sign-ins and what the user typed are, which no command in the
+ * sandbox may read: hive's own; those of ssh and gh; git's stored passwords
+ * (`~/.netrc`, `~/.git-credentials`, `~/.config/git/credentials`); the tokens
+ * of npm, Docker and Kubernetes; Claude Code's own sign-in, history and
+ * transcripts; and the shell's history. Git in the sandbox could otherwise
+ * read them by an option that names a file, which the guard also refuses. The
+ * sandbox covers only commands, so SECRETS keeps the Read tool from the keys.
+ * Where the user has moved them, as hive's environment says, they are hidden
+ * there too: gh's folder at `GH_CONFIG_DIR`, or else `$XDG_CONFIG_HOME/gh`;
+ * git's `$XDG_CONFIG_HOME/git/credentials`; and the sign-in, `.claude.json`,
+ * history and transcripts in the user's own `CLAUDE_CONFIG_DIR`. That is
+ * hive's, not the account's folder that a session may get, which is in
+ * `~/.hive`.
+ */
+function hidden(env: NodeJS.ProcessEnv = process.env): string[] {
+  const { gh, gitCredentials, claude } = movedIn(env);
+  const own = claude === undefined ? [] : [".credentials.json*", ".claude.json", "history.jsonl", "projects"].map((file) => path.join(claude, file));
+  return [...HIDDEN, ...(gh === undefined ? [] : [gh]), ...(gitCredentials === undefined ? [] : [gitCredentials]), ...own];
+}
+
+/** Those of hidden at their default places. */
+const HIDDEN = [
+  "~/.hive",
+  "~/.ssh",
+  "~/.config/gh",
+  "~/.netrc",
+  "~/.git-credentials",
+  "~/.config/git/credentials",
+  "~/.npmrc",
+  "~/.docker/config.json",
+  "~/.kube/config",
+  "~/.claude.json",
+  "~/.claude/history.jsonl",
+  "~/.claude/projects",
+  "~/.zsh_history",
+  "~/.bash_history",
+  "~/.zsh_sessions",
+];
 
 /**
  * The rules that keep the Read tool, the only tool of these sessions that reads
@@ -304,8 +392,17 @@ const HIDDEN = ["~/.hive", "~/.ssh", "~/.config/gh"];
  * working folders. These rules count where one of those folders holds the
  * keys. Not all of `~/.hive`, since an account's folder there is where Claude
  * Code reads back its own output and memory. `node test/real-claude.ts` shows
- * that they hold.
+ * that they hold. Where hive's environment has moved gh's folder or Claude
+ * Code's, by `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` or the user's own
+ * `CLAUDE_CONFIG_DIR`, they keep it from those there too. An absolute path
+ * starts with `//` in a rule.
  */
+function secrets(env: NodeJS.ProcessEnv = process.env): string[] {
+  const { gh, claude } = movedIn(env);
+  return [...SECRETS, ...(gh === undefined ? [] : [`Read(/${gh}/**)`]), ...(claude === undefined ? [] : [`Read(/${path.join(claude, ".credentials.json*")})`])];
+}
+
+/** Those of secrets at their default places. */
 const SECRETS = [
   "Read(~/.ssh/**)",
   "Read(~/.config/gh/**)",
@@ -352,7 +449,7 @@ function sandboxOf(repo: unknown, { folder, may, push, services, others = [] }: 
     excludedCommands: [...tests, ...git, ...gh],
     ...(services === true ? { network: { allowLocalBinding: true } } : {}),
     filesystem: {
-      denyRead: [...HIDDEN, ...pathsIn(denyRead), ...others.flatMap(shieldedIn)],
+      denyRead: [...hidden(), ...pathsIn(denyRead), ...others.flatMap(shieldedIn)],
       allowWrite: [shared], // For commits. Claude Code allows the folder itself.
       // What would have git run a program, outside the sandbox when it fetches or pushes, or when hive runs it: its settings and hooks, and what says where git finds them.
       // The other repos too, which Claude Code would let commands write as folders that the session may work in.
@@ -416,7 +513,7 @@ function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders)
   const { deny, ask } = Object(permissions) as Settings;
   const others = spec.others ?? [];
   settings.permissions = {
-    deny: [...(Array.isArray(deny) ? deny : []), ...SECRETS, ...others.flatMap(otherRepoRules)],
+    deny: [...(Array.isArray(deny) ? deny : []), ...secrets(), ...others.flatMap(otherRepoRules)],
     ask,
     ...(others.length > 0 ? { additionalDirectories: others } : {}),
   };

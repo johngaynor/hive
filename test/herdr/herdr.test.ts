@@ -506,6 +506,25 @@ test("the panel says why a step's session gave no answer, until the step has run
   assert.deepEqual(only(checkout), [["Stuck", "stopped before build was done"]]);
 });
 
+/** Each row is the limit that a step's session stopped at, with the first line of why, and what the panel says. */
+const LIMITS: [limit: SessionError["limit"], line: string, text: string][] = [
+  [{ kind: "usage", resets: new Date("2026-12-21T06:00:00Z"), name: "weekly" }, "the session stopped at the weekly limit, which resets Mon 6am", "plan stopped at the weekly limit, which resets Mon 6am"],
+  [{ kind: "credits" }, "the session stopped, since the account or API key has no credit left to pay for it: Out of credit.", "plan stopped, since the account or API key has no credit left to pay for it: Out of credit."],
+];
+
+for (const [limit, line, text] of LIMITS) {
+  test(`the panel says that a step stopped at ${limit!.kind === "usage" ? "a usage limit" : "no credit"}, with Resume`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const { run } = cardAt(checkout, "A card", []);
+    const why = `${line}\nthe session ended with no answer: Out.`;
+    await assert.rejects(logStep(run, "plan", () => Promise.reject(new SessionError(why, { id: "s1", cost: 0 }, limit))));
+    assert.deepEqual(only(checkout), [["Stuck", text]]);
+    const { resume, said } = cardsOf([checkout]).cards[0]!;
+    assert.ok(resume !== null);
+    assert.deepEqual(said, { step: "plan", text: why, session: "s1" });
+  });
+}
+
 test("the panel says that hive was killed during a step, also when the step had failed before and has run the tests", (t) => {
   const { checkout } = clonedRepo(t);
   const { run } = cardAt(checkout, "A card", [handoff("build", null)]);

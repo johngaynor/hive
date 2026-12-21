@@ -20,6 +20,8 @@ import { holdOf, saveRun } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
+import type { SessionError } from "../agent/claude.ts";
+import { stoppedText } from "../agent/resets.ts";
 
 /** Why a run stopped: it reached the end, the card is to be broken down, a step failed, a human is asked, it keeps going round, or the human stopped it between two steps. */
 export type Stop = "end" | "sliced" | "failed" | "gate" | "looping" | "stopped";
@@ -200,7 +202,9 @@ async function goOn(factory: Factory, run: Run, on: Parameters<typeof runCard>[2
         }
       });
     } catch (error) {
-      if (!hold.isOn()) noteCardEvent("failed", run, () => ({ summary: `${next} crashed: ${firstLine((error as Error).message)}` })); // The human stopped one that is held.
+      const { message, limit } = error as SessionError;
+      const summary = limit === undefined ? `${next} crashed: ${firstLine(message)}` : stoppedText(next, message);
+      if (!hold.isOn()) noteCardEvent("failed", run, () => ({ summary })); // The human stopped one that is held.
       throw error;
     }
     saveRun({ ...run, handoffs: [...run.handoffs, handoff] }); // First, so that when it fails, `run` still says what was kept.

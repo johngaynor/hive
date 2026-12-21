@@ -17,7 +17,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { apiKeyMissing, readAccount, readApiKey, readBilling } from "../../../src/agent/billing.ts";
 import type { AgentsAccount, ApiKeyPick, Billing } from "../../../src/agent/billing.ts";
-import { clock, toMinute } from "../../../src/agent/resets.ts";
+import { clock } from "../../../src/agent/resets.ts";
 
 /** All that this prints. */
 export interface Reading {
@@ -115,7 +115,7 @@ export function limitsIn(output: string, now = new Date()): Limits | null {
 
 function limitOf(window: Window | null | undefined, now: Date): Limit | null {
   if (window == null || window.utilization === null || window.resets_at === null) return null;
-  const resets = toMinute(Date.parse(window.resets_at));
+  const resets = new Date(Math.round(Date.parse(window.resets_at) / 60_000) * 60_000); // It can be a moment before the hour.
   return { used: window.utilization, resetsAt: resets.getTime(), resets: clock(resets, now) };
 }
 
