@@ -796,7 +796,9 @@ function services(): string {
   const lines = serviceLines(named).map((line) => `#   ${line}`);
   const { hosts, why } = serviceAddresses();
   if (why !== undefined) console.error(why); // Not with the rest, which is the Compose file as it stands.
-  const note = `# The Compose file that hive would run for them, with each port published on ${hosts.join(" and ")}, and each host port left to Docker:`;
+  const [loopback, ...others] = hosts;
+  const also = others.length === 0 ? "" : `, a command service's also on ${others.join(" and ")}`;
+  const note = `# The Compose file that hive would run for them, with each port published on ${loopback}${also}, and each host port left to Docker:`;
   return [`# The services that the hive.yaml of ${repo} names:`, ...lines, note, composeFile(named, here, hosts).trimEnd()].join("\n");
 }
 

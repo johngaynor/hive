@@ -1764,11 +1764,12 @@ for (const [how, output] of SIGNED_OUT) {
 /**
  * Each row is the x-services of a step, in a repo with SERVICES_YAML, what
  * ~/.hive/address holds, or null where there is none, the services that come
- * up for it, in hive.yaml's order, the addresses that each port is published
- * on, the file that says where they are, and what the step says of the
- * address, if anything, and the URL of the app on that address that the
- * agent is told of, if any. Docker publishes each on ::1 on another port too,
- * which the file never has.
+ * up for it, in hive.yaml's order, the addresses that the app's port is
+ * published on, while a data service's is on 127.0.0.1 alone, the file that
+ * says where they are, and what the step says of the address, if anything,
+ * and the URL of the app on that address that the agent is told of, if any.
+ * The fake Docker says each is on ::1 on another port too, which the file
+ * never has.
  */
 const SERVICES_UP: [wanted: StepServices, address: string | null, names: string[], hosts: string[], file: string, said: RegExp | null, url: string | null][] = [
   ["data", null, ["db", "cache"], ["127.0.0.1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\n", null, null],
@@ -1789,7 +1790,7 @@ function holdAddress(t: TestContext, address: string | null): void {
 const OPEN_NETWORK = JSON.stringify({ sandbox: { network: { allowAllUnixSockets: true, allowLocalBinding: false, allowedDomains: ["*"] } } });
 
 for (const [wanted, address, names, hosts, file, said, url] of SERVICES_UP) {
-  test(`a step with x-services ${String(wanted)} and ${address === null ? "no ~/.hive/address" : `${JSON.stringify(address)} in ~/.hive/address`} brings up ${names.join(", ")} on ${hosts.join(" and ")} in the card's own Compose project before its agent starts, tells the agent where they are on 127.0.0.1${url === null ? "" : ", and where the app is on the tailnet"}, and its commands may reach only this Mac`, async (t) => {
+  test(`a step with x-services ${String(wanted)} and ${address === null ? "no ~/.hive/address" : `${JSON.stringify(address)} in ~/.hive/address`} brings up ${names.join(", ")}, the data on 127.0.0.1 alone and the app on ${hosts.join(" and ")}, in the card's own Compose project before its agent starts, tells the agent where they are on 127.0.0.1${url === null ? "" : ", and where the app is on the tailnet"}, and its commands may reach only this Mac`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", SERVICES_YAML);
     commitToOrigin(".claude/settings.json", OPEN_NETWORK);
@@ -1804,9 +1805,11 @@ for (const [wanted, address, names, hosts, file, said, url] of SERVICES_UP) {
     const { services } = parse(docker.compose());
     assert.deepEqual(Object.keys(services), ["db", "cache", "web"], "it is the repo's Compose file");
     for (const one of Object.values(services)) assert.deepEqual((one as { labels: object }).labels, { "hive.worktree": checkout });
+    assert.deepEqual(services.db.ports, [{ target: 5432, host_ip: "127.0.0.1" }], "no other device can reach a data service");
+    assert.deepEqual(services.cache.ports, [{ target: 6379, host_ip: "127.0.0.1" }], "no other device can reach a data service");
     assert.deepEqual(
-      services.db.ports,
-      hosts.map((host) => ({ target: 5432, host_ip: host })),
+      services.web.ports,
+      hosts.map((host) => ({ target: 3000, host_ip: host })),
     );
     const spoken = errors.mock.calls.map((call) => String(call.arguments[0])).filter((one) => one.includes("~/.hive/address"));
     if (said === null) assert.deepEqual(spoken, []);
