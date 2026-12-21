@@ -17,7 +17,7 @@ import { readSeen } from "../watch/watch-file.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 
 /** Each moment that an event is written at. */
-export type EventName = "started" | "needs-human" | "failed" | "pr-opened" | "waiting-on-you" | "merged" | "routine-ended";
+export type EventName = "started" | "needs-human" | "failed" | "pr-opened" | "waiting-on-you" | "limit-wait" | "merged" | "routine-ended";
 
 /** One line of the events file. */
 export interface Event {

@@ -33,6 +33,7 @@ import { routineRunning } from "../../../src/routine/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
 import type { Run } from "../../../src/card/run-types.ts";
 import { readServicesWait } from "../../../src/spec/services-wait.ts";
+import { limitWaitText, readLimitWait } from "../../../src/agent/limit-wait.ts";
 import { isTesting, readTests, testersIn } from "../../../src/tests/tests-report.ts";
 import { readLook, readSeen, watchOf } from "../../../src/watch/watch-file.ts";
 import type { Need } from "../../../src/watch/watch-file.ts";
@@ -380,7 +381,9 @@ function doing(run: Run, step: string, slicing: boolean): string {
   const tests = readTests(run.folder);
   if (tests === null) {
     const wait = readServicesWait(run.folder);
-    return wait === null ? `${step}${why}` : `${step}, ${wait.doing}${why}`;
+    if (wait !== null) return `${step}, ${wait.doing}${why}`;
+    const limit = readLimitWait(run.folder);
+    return limit === null ? `${step}${why}` : `${step}, waits for ${limitWaitText(limit)}${why}`;
   }
   const progress = progressOf(run.folder);
   return `${step}, ${tests.doing}${why}${progress === null ? "" : `: ${progress}`}`;

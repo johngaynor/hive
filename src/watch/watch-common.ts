@@ -18,6 +18,7 @@ import { holdOf, lockRun, readRun, savedAt, saveRun } from "../card/run-file.ts"
 import type { StoppedBy } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
 import { readServicesWait } from "../spec/services-wait.ts";
+import { limitWaitText, readLimitWait } from "../agent/limit-wait.ts";
 import { readTests } from "../tests/tests-report.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import type { Tracker } from "../trackers/tracker.ts";
@@ -99,13 +100,19 @@ function placeOf({ repo }: Watch, asks: () => Asks, can: "todo" | "closedLongAgo
   return place === null || tracker === undefined ? null : { place, tracker };
 }
 
+/** What the card in `folder` does while its session waits for a usage limit, and since when, or null when it doesn't wait. */
+function limitWaitIn(folder: string): { doing: string; since: Date } | null {
+  const wait = readLimitWait(folder);
+  return wait === null ? null : { doing: `waiting for ${limitWaitText(wait)}`, since: wait.since };
+}
+
 function running({ folder }: Worktree | OffBranch): string {
   const run = readRun(folder)!;
   const { next, slices } = position(readFactory(run.factory), run);
   if (slices !== undefined) return "its sub-issues are being made";
   const note = sentFor(run);
   const tests = readTests(folder);
-  const { doing, since } = tests ?? readServicesWait(folder) ?? { doing: "running", since: savedAt(folder) };
+  const { doing, since } = tests ?? readServicesWait(folder) ?? limitWaitIn(folder) ?? { doing: "running", since: savedAt(folder) };
   const progress = tests === null ? null : progressOf(folder);
   return `${next} is ${doing}, since ${since.toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}${progress === null ? "" : `: ${progress}`}`;
 }

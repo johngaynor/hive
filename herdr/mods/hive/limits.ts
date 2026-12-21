@@ -17,6 +17,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { apiKeyMissing, readAccount, readApiKey, readBilling } from "../../../src/agent/billing.ts";
 import type { AgentsAccount, ApiKeyPick, Billing } from "../../../src/agent/billing.ts";
+import { clock, toMinute } from "../../../src/agent/resets.ts";
 
 /** All that this prints. */
 export interface Reading {
@@ -114,17 +115,8 @@ export function limitsIn(output: string, now = new Date()): Limits | null {
 
 function limitOf(window: Window | null | undefined, now: Date): Limit | null {
   if (window == null || window.utilization === null || window.resets_at === null) return null;
-  const resets = new Date(Math.round(Date.parse(window.resets_at) / 60_000) * 60_000); // It can be a moment before the hour.
+  const resets = toMinute(Date.parse(window.resets_at));
   return { used: window.utilization, resetsAt: resets.getTime(), resets: clock(resets, now) };
-}
-
-/** Such as 3:40pm, with the weekday when it isn't today, and the date in place of that when it is today's weekday, a week from now. */
-function clock(at: Date, now: Date): string {
-  const minutes = at.getMinutes() === 0 ? "" : `:${String(at.getMinutes()).padStart(2, "0")}`;
-  const time = `${at.getHours() % 12 || 12}${minutes}${at.getHours() < 12 ? "am" : "pm"}`;
-  if (at.toDateString() === now.toDateString()) return time;
-  const day = at.getDay() === now.getDay() ? ({ month: "short", day: "numeric" } as const) : ({ weekday: "short" } as const);
-  return `${at.toLocaleDateString("en-US", day)} ${time}`;
 }
 
 /** Each account once, with all the folders that are signed in to it. */

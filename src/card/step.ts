@@ -6,6 +6,7 @@ import path from "node:path";
 import { linked, startHint } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "../agent/claude.ts";
+import type { SessionSpec } from "../agent/claude.ts";
 import { COMMANDS_FILE, readRepo } from "../spec/commands.ts";
 import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, linksOfNamed, repoDesignPrompt, splitDesignLinks } from "../spec/design.ts";
 import { designsOf } from "../spec/designs-of.ts";
@@ -117,8 +118,8 @@ export interface Note {
   text: string;
 }
 
-/** Runs `step` next in `run`, and tells `doing` what its agent does. The main agent carries on the session of its last step, unless that was another step and had the web. Any other agent starts a fresh one. */
-export async function runStep(factory: Factory, step: Step, { card, issue, folder, handoffs, told }: Run, doing?: (text: string) => void): Promise<Handoff> {
+/** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web. Any other agent starts a fresh one. */
+export async function runStep(factory: Factory, step: Step, { card, issue, folder, handoffs, told }: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
   // Once a later step has begun on the card, there is work that breaking it down would leave behind. A step that only a label leads to comes before that.
@@ -184,6 +185,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     settings,
     others: others.map(({ folder }) => folder),
     doing,
+    waiting,
   });
   const { status, handoff, brief, recommends, next = step.next[0]!.step, slices = [], cards = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; brief?: string; recommends?: boolean; next?: string; slices?: Slice[]; cards?: CaseCard[] };
   // Only the human reads a brief, so it is kept only where they are asked something.

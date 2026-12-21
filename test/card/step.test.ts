@@ -5,16 +5,20 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, sy
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { parse } from "yaml";
 import { readCard } from "../../src/card/card.ts";
 import { SessionError } from "../../src/agent/claude.ts";
+import { readLimitWait } from "../../src/agent/limit-wait.ts";
+import type { LimitWait } from "../../src/agent/limit-wait.ts";
+import { clock as resetClock } from "../../src/agent/resets.ts";
 import { HiveError } from "../../src/error.ts";
 import { END, readFactory } from "../../src/spec/factory.ts";
 import type { StepServices } from "../../src/spec/factory.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
-import { API_KEY, KEY, SERVICES_YAML, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeDocker, fakeKeychain, fickleOrigin, fakeLinear, inSpace, leaveSpace, linearIssue, newRun, ownSpaceFolder, setAccount, setApiKey, setBilling, setEnv, swap } from "../fake-claude.ts";
+import { API_KEY, KEY, SERVICES_YAML, answered, breakPs, clonedRepo, commands, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeDocker, fakeKeychain, fickleOrigin, fakeLinear, inSpace, leaveSpace, linearIssue, newRun, ownSpaceFolder, setAccount, setApiKey, setBilling, setEnv, swap, until } from "../fake-claude.ts";
 import type { OriginDoes } from "../fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));
@@ -1304,7 +1308,7 @@ test("what the agent says and does is told as it goes, a short line at a time", 
   ];
   fakeClaude(t, [output.join("")]);
   const seen: string[] = [];
-  const { text } = await runStep(factory, factory.steps.build!, newRun("A card", checkout), (line) => seen.push(line));
+  const { text } = await runStep(factory, factory.steps.build!, newRun("A card", checkout), { doing: (line) => seen.push(line) });
   assert.equal(text, "Built.");
   assert.deepEqual(seen, ["I'll read the code.", "Read src/cli.ts", "Grep json", "Bash git add src", "failed: Exit code 1", "failed: No such file", "TodoWrite", `Bash ${"a".repeat(94)}…`]);
 });
@@ -1662,5 +1666,54 @@ for (const [what, yaml, step] of NO_DOCKER) {
     const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
     assert.ok(!prompt.includes("The repo's services"), prompt);
     assert.equal("network" in settingsIn(claude.calls()[0]!.args).sandbox, false);
+  });
+}
+
+/** An event that Claude Code's retry watchdog prints before a retry, with the usage limit that it waits for, if any. */
+const retry = (usage?: object) => JSON.stringify({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, retry_delay_ms: 60_000, error: "rate_limit", ...(usage === undefined ? {} : { usage_limit: usage }) });
+/** When the weekly limit resets in LIMIT_RETRIES, in Unix seconds: in three days. */
+const WEEKLY_RESETS = Math.floor(Date.now() / 1000) + 3 * 24 * 3600;
+const WEEKLY = { resets_at: WEEKLY_RESETS, rate_limit_type: "seven_day" };
+/** Each row is what the session prints before it waits for the test, and whether that is a wait for a usage limit. */
+const LIMIT_RETRIES: [what: string, retries: string[], waits: boolean][] = [
+  ["an api_retry with a usage_limit", [retry(WEEKLY)], true],
+  ["the same api_retry twice", [retry(WEEKLY), retry(WEEKLY)], true],
+  ["an api_retry with no usage_limit", [retry()], false],
+];
+
+for (const [what, retries, waits] of LIMIT_RETRIES) {
+  test(`a session that prints ${what} ${waits ? "notes one wait for the limit, says so once, and clears it when it goes on" : "notes no wait and says nothing of it"}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const bin = commands(t, {});
+    const [go, printed] = [path.join(bin, "go"), path.join(bin, "printed")];
+    const said = event("assistant", { type: "text", text: "Going on." }).trim();
+    commands(t, {
+      claude: [
+        "cat > /dev/null",
+        ...retries.map((line) => `echo '${line}'`),
+        `touch "${printed}"`,
+        `while [ ! -e "${go}" ]; do sleep 0.05; done`,
+        `echo '${said}'`,
+        `echo '${answered("s1", { status: "done", handoff: "Built.", next: "review" })}'`,
+      ].join("\n"),
+    });
+    const doing: string[] = [];
+    const waited: LimitWait[] = [];
+    const ran = runStep(factory, factory.steps.build!, newRun("A card", checkout), { doing: (text) => doing.push(text), waiting: (wait) => waited.push(wait) });
+    const resets = new Date(Math.round(WEEKLY_RESETS / 60) * 60_000);
+    const line = `waits for the weekly limit, until ${resetClock(resets, new Date())}`;
+    if (waits) await until("the wait is noted", () => readLimitWait(checkout) !== null);
+    else {
+      await until("the session has printed its retry", () => existsSync(printed));
+      await setTimeout(300); // For hive to read it.
+    }
+    const wait = readLimitWait(checkout);
+    assert.deepEqual(wait === null ? null : { limit: wait.limit, resets: wait.resets }, waits ? { limit: "weekly", resets } : null);
+    assert.deepEqual(doing, waits ? [line] : []);
+    writeFileSync(go, "");
+    await ran;
+    assert.equal(readLimitWait(checkout), null, "the note is gone once the session goes on");
+    assert.deepEqual(doing, waits ? [line, "Going on."] : ["Going on."]);
+    assert.deepEqual(waited, waits ? [{ limit: "weekly", resets }] : []);
   });
 }

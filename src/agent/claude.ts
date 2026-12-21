@@ -14,6 +14,8 @@ import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
 import { hearInterrupt, whenKilled } from "../card/stop.ts";
 import { git } from "../git/git.ts";
 import { agentNote } from "../card/run-file.ts";
+import { clearLimitWait, limitWaitOf, limitWaitText, noteLimitWait } from "./limit-wait.ts";
+import type { LimitWait, UsageLimit } from "./limit-wait.ts";
 
 export interface SessionSpec {
   /** The folder it works in. */
@@ -46,6 +48,8 @@ export interface SessionSpec {
   started?: (() => void) | undefined;
   /** Told what the agent does while it does it, a short line at a time. */
   doing?: ((text: string) => void) | undefined;
+  /** Told once at the start of each wait for a usage limit to reset, which retries within that wait don't start again. */
+  waiting?: ((wait: LimitWait) => void) | undefined;
   /** Ends the session, for a hive that goes on after a signal to clean up. Its reason is the signal. */
   stop?: AbortSignal | undefined;
 }
@@ -70,6 +74,10 @@ export class SessionError extends HiveError {
 /** What hive reads of the lines that Claude Code prints, each an event in JSON. */
 interface Event {
   type: string;
+  /** Of a system event, which it is, such as `api_retry`, which Claude Code's retry watchdog prints before each retry. */
+  subtype?: string;
+  /** Of an `api_retry`, the usage limit that it waits for, if any. */
+  usage_limit?: UsageLimit | null;
   message?: { content?: string | Block[] };
 }
 
@@ -131,12 +139,14 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const pass = () => stop?.reason !== "SIGINT" && running.child.kill("SIGTERM");
   stop?.addEventListener("abort", pass);
   running.child.stdin?.end(spec.message);
-  if (doing !== undefined) {
-    createInterface({ input: running.child.stdout! }).on("line", (line) => {
-      for (const text of seenIn(eventIn(keyless(line)), spec.folder)) doing(text);
-    });
-  }
+  const limit = limitWaits(spec);
+  createInterface({ input: running.child.stdout! }).on("line", (line) => {
+    const event = eventIn(keyless(line));
+    limit.seen(event);
+    if (doing !== undefined) for (const text of seenIn(event, spec.folder)) doing(text);
+  });
   const { code, ...printed } = await ended;
+  limit.ended();
   const [stdout, stderr] = [keyless(printed.stdout), keyless(printed.stderr)];
   stop?.removeEventListener("abort", pass);
   if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
@@ -161,6 +171,44 @@ function eventIn(line: string): Event | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Follows the session's waits for a usage limit. The first `api_retry` that
+ * carries a `usage_limit` starts one: it is noted for the watch and the panel,
+ * and `doing` and `waiting` are told. Retries within it start none. The first
+ * later event that isn't an `api_retry` ends it, since the session went on, as
+ * does the end of the session. An `api_retry` with no `usage_limit`, as for an
+ * overload or from an older Claude Code, is no wait.
+ */
+function limitWaits({ folder, doing, waiting }: SessionSpec): { seen: (event: Event | null) => void; ended: () => void } {
+  let open = false;
+  /** The note is only for the panel and the watch, so a session goes on without it. */
+  const tryTo = (change: () => void) => {
+    try {
+      change();
+    } catch {
+      // What the panel and the watch show only lags behind.
+    }
+  };
+  const end = () => {
+    if (!open) return;
+    open = false;
+    tryTo(() => clearLimitWait(folder));
+  };
+  return {
+    seen: (event) => {
+      if (event === null) return;
+      if (event.type !== "system" || event.subtype !== "api_retry") return end();
+      const wait = limitWaitOf(event.usage_limit);
+      if (wait === null || open) return;
+      open = true;
+      tryTo(() => noteLimitWait(folder, wait));
+      doing?.(`waits for ${limitWaitText(wait)}`);
+      waiting?.(wait);
+    },
+    ended: end,
+  };
 }
 
 /** What an event shows the agent to do, a short line for each thing: what it says, the tools it uses, and those that fail. */
