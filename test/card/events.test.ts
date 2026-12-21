@@ -86,6 +86,13 @@ const sentBack = answered("review", { status: "done", handoff: "No test.", next:
 const FAILS: [what: string, outputs: string[], stop: string, summary: RegExp, again: boolean][] = [
   ["a step that fails", [answered("main", { status: "failed", handoff: "It can't be planned.\nMore." })], "failed", /^plan failed: It can't be planned\.$/, false],
   ["a step that crashes", [""], "crashed", /^plan crashed: the session ended with no answer/, false],
+  [
+    "a step that stops for want of credit",
+    [`${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Credit balance is too low" }] }, error: "billing_error" })}\n${JSON.stringify({ type: "result", session_id: "s1", is_error: true, result: "Credit balance is too low" })}`],
+    "crashed",
+    /^plan stopped, since the account or API key has no credit left to pay for it: Credit balance is too low$/,
+    false,
+  ],
   ["a card that keeps going round", [plan, ...Array.from({ length: MOST_TIMES }, () => [build, sentBack]).flat(), build], "looping", /^Stopped, since build has run 5 times with no word from you in between$/, true],
 ];
 for (const [what, outputs, stop, summary, again] of FAILS) {

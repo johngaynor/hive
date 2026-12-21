@@ -39,6 +39,7 @@ import { isTesting, readTests, testersIn } from "../../../src/tests/tests-report
 import { readLook, readSeen, watchOf } from "../../../src/watch/watch-file.ts";
 import type { Need } from "../../../src/watch/watch-file.ts";
 import { cutOffStart, offBranch, worktreesOf } from "../../../src/git/worktree.ts";
+import { stoppedText } from "../../../src/agent/resets.ts";
 import type { OffBranch, Worktree } from "../../../src/git/worktree.ts";
 
 /** How a card stands, those that need the human first. After its steps it waits on its pull request, and it is finished once that has merged. */
@@ -440,7 +441,10 @@ function whyStopped(run: Run, entry: Entry | undefined, { next, gate, slices }: 
   if (slices !== undefined) return stuck("its breakdown into sub-issues isn't finished");
   if (next === END) return ended(run, watch);
   if (ranTooOften(run, next)) return stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`);
-  if (entry?.event === "crashed") return { ...stuck(`${next} stopped: ${firstLine(entry.why!)}`), said: { step: next, text: entry.why!, session: entry.session ?? null } };
+  if (entry?.event === "crashed") {
+    const text = entry.limit === undefined ? `${next} stopped: ${firstLine(entry.why!)}` : stoppedText(next, entry.why!);
+    return { ...stuck(text), said: { step: next, text: entry.why!, session: entry.session ?? null } };
+  }
   if (entry?.event === "killed") return stuck(`hive was killed during ${next}`);
   if (last?.next === null && !last.needsHuman && last.note === undefined) return stuck(`${last.step} failed: ${firstLine(last.text)}`);
   return stuck(`stopped before ${next} was done`);
