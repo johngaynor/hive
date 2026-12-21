@@ -50,6 +50,16 @@ const ISSUE_TABS = { issues: issuesBody, chains: chainsBody, deps: dependenciesB
 /** The colour of each status. */
 export const COLORS = { Stuck: "ansi1", "No PR": "blocked", "Approve?": "blocked", Asking: "blocked", "See PR": "blocked", Working: "working", "On PR": "muted", Finished: "done" };
 
+/** What a card's row of steps says it is on, from its `steps` and `at`, the one it is on. */
+export function stepsTip(steps, at) {
+  return at < steps.length ? `On ${steps[at]}, step ${at + 1} of ${steps.length}` : `Past all ${steps.length} steps`;
+}
+
+/** A small rectangle for each of a card's `steps`: in the dim colour before `at`, the one it is on, in `color` at it, and in the border colour after it. */
+export function stepBars(t, steps, at, color) {
+  return steps.map((_step, i) => div().flex_none().w(10).h(4).rounded(2).bg(i < at ? t.dim : i === at ? color : t.border));
+}
+
 /** What `herdr-app check` draws, so that a mistake in a row fails it. */
 const STEPS = ["plan", "build", "review", "pr"];
 const stops = (key) => ({ key, command: ["node", "cli.ts", "stop"] });
@@ -288,8 +298,8 @@ function row(t, card, idWidth, withSteps, { presses, stop }) {
       .child(div().id(`title-${folder}`).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title))
       .child(div().id(`text-${folder}`).max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(t.muted).tooltip(text).child(text))
       .when(why !== null, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.ansi1).child(why))))
-    .when(withSteps && steps.length > 0, (el) => el.child(h_flex().id(`steps-${folder}`).flex_none().gap(3).items_center().tooltip(at < steps.length ? `On ${steps[at]}, step ${at + 1} of ${steps.length}` : `Past all ${steps.length} steps`)
-      .children(steps.map((_step, i) => div().flex_none().w(10).h(4).rounded(2).bg(i < at ? t.dim : i === at ? color : t.border)))))
+    .when(withSteps && steps.length > 0, (el) => el.child(h_flex().id(`steps-${folder}`).flex_none().gap(3).items_center().tooltip(stepsTip(steps, at))
+      .children(stepBars(t, steps, at, color))))
     .child(v_flex().flex_none().w(58).gap(2).items_start()
       .child(div().w_full().truncate().font_semibold().text_color(color).child(status))
       // The box keeps a click from the row, also one on the dimmed button, such as the second of a double click.

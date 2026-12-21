@@ -22,7 +22,7 @@ function counted(method: (...args: any[]) => any): (...args: any[]) => any {
   };
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, whether it is bold, background, border colour as `edge`, width, height, id, opacity, tooltip, what a click does and what the pointer coming onto it or leaving it does, as `hover`. */
+/** An element that takes every method of the kit's, and keeps its text, colour, whether it is bold, background, border colour as `edge`, width, height, place as `atLeft` and `atTop`, id, opacity, tooltip, what a click does and what the pointer coming onto it or leaving it does, as `hover`. */
 function element(): any {
   world.elements = (world.elements ?? 0) + 1;
   world.calls = (world.calls ?? 0) + 1;
@@ -45,6 +45,8 @@ function element(): any {
     if (name === "bg") return (color: string) => ((target.fill = color), proxy);
     if (name === "w") return (width: number | string) => ((target.wide = width), proxy);
     if (name === "h") return (height: number | string) => ((target.high = height), proxy);
+    if (name === "left") return (left: number) => ((target.atLeft = left), proxy);
+    if (name === "top") return (top: number) => ((target.atTop = top), proxy);
     if (name === "tooltip") return (text: string) => ((target.tip = text), proxy);
     if (name === "on_click") return (click: (event: object, cx: object) => void) => ((target.click = click), proxy);
     if (name === "on_hover") return (hover: (hovered: boolean, cx: object) => void) => ((target.hover = hover), proxy);
