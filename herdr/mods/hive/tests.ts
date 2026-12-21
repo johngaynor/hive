@@ -33,6 +33,8 @@ export interface Row {
   tests: { ended: number; failed: number; all: number | null } | null;
   /** The ID of the card whose tests it runs, such as LAB-718. Left out when there is none: the card didn't come from an issue, or it is a run by hand. */
   id?: string;
+  /** Whether it is switched off for test runs, also while it still has a run. Only a row of the dispatcher's has it, so the Machines tab has a switch only while one runs. */
+  isOff?: boolean;
 }
 
 export interface Line {
@@ -49,8 +51,13 @@ export async function lineNow(): Promise<Line> {
   return { waiting: stands.waiting, rows: stands.machines.map(rowIn), dispatcher: true };
 }
 
-/** The row of a machine that the dispatcher has. */
-function rowIn({ name, state, why, since, checkout, tests, isOwn }: Stand): Row {
+/** The row of a machine that the dispatcher has, with whether it is switched off. */
+function rowIn(stand: Stand): Row {
+  return { ...stateIn(stand), isOff: stand.isOff === true }; // A dispatcher of an older hive doesn't say.
+}
+
+/** What a machine that the dispatcher has does. */
+function stateIn({ name, state, why, since, checkout, tests, isOwn }: Stand): Row {
   if (checkout !== null) return { name, state, since, ...runIn(checkout, isOwn, tests) };
   if (state === "unreachable") return { name, state, text: "unreachable", more: `can't run the tests: ${why}`, since, tests: null };
   if (state === "off") return { name, state, text: "off", more: "switched off for test runs", since, tests: null };

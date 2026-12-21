@@ -326,7 +326,7 @@ export function runOf({ state, since, tests = null }, now) {
   if (state === "unreachable") return { words: "unreachable", count: false, problem: true, done: 0, time: "" };
   if (tests !== null && tests.all !== null && tests.all !== undefined) return { words: `${tests.ended}/${tests.all}`, count: true, problem: false, done: tests.all === 0 ? 0 : (100 * tests.ended) / tests.all, time };
   if (tests !== null) return { words: `${tests.ended} so far`, count: false, problem: false, done: 0, time };
-  return { words: state === "busy" ? "running tests" : "No tests", count: false, problem: false, done: 0, time };
+  return { words: state === "busy" ? "running tests" : state === "off" ? "off" : "No tests", count: false, problem: false, done: 0, time };
 }
 
 /** How long it has run, such as 46s, 1m 46s or 1h 5m, and nothing when no one knows since when. */
@@ -577,8 +577,9 @@ const ROWS = [
   { name: "john-mini-1", state: "busy", text: "export-orders · build", since: NOW - 106_000, tests: { ended: 143, failed: 0, all: 185 } },
   { name: "you@mini-2", state: "busy", text: "running tests", since: NOW - 52_000, tests: { ended: 61, failed: 0, all: null } },
   { name: "mini-3", state: "unreachable", text: "unreachable", more: "can't run the tests: Operation timed out", since: null, tests: null },
+  { name: "mini-4", state: "off", text: "off", more: "switched off for test runs", since: NOW - 300_000, tests: null, isOff: true },
 ];
-const GAUGES = { [HERE]: { history: CALM, now: CALM.at(-1) }, "john-mini-1": { history: BUSY, now: BUSY.at(-1) }, "you@mini-2": { history: [], now: null }, "mini-3": { history: CALM.slice(-3), now: null } };
+const GAUGES = { [HERE]: { history: CALM, now: CALM.at(-1) }, "john-mini-1": { history: BUSY, now: BUSY.at(-1) }, "you@mini-2": { history: [], now: null }, "mini-3": { history: CALM.slice(-3), now: null }, "mini-4": { history: CALM, now: CALM.at(-1) } };
 const MACHINES = machinesOf(ROWS, GAUGES, "john-ms-m5m", 2, NOW);
 const SAMPLES = [
   [{}, ["machines"], "thin"],
