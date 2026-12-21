@@ -15,6 +15,7 @@ import type { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { setTimeout } from "node:timers/promises";
 import { headOf } from "../card/card.ts";
+import { fileFlaky } from "../card/flaky.ts";
 import { HIVE } from "../git/code.ts";
 import { countUse } from "./compute.ts";
 import type { Use } from "./compute.ts";
@@ -88,8 +89,9 @@ exit $code`;
  * minutes, or when it hasn't ended a minute after its last test did. The
  * dispatcher also ends one, as failed, once its worker has had it for 1 hour.
  * With no dispatcher, one that reports nothing goes on until someone stops it.
- * While a step of a card is running there, the run is logged as that step's.
- * Every run counts in hive compute, with the card when it was a step's, but for
+ * While a step of a card is running there, the run is logged as that step's,
+ * and when all of them pass on code that they failed on earlier in the card's
+ * run, the tests that failed are filed as cards, as fileFlaky says. Every run counts in hive compute, with the card when it was a step's, but for
  * one that someone stopped or that the dispatcher ended. The checkout of a
  * routine is for testForRoutine. With `areas`, it runs only those, wherever that
  * is, or throws why it can't, before it runs anything.
@@ -110,6 +112,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   if (services !== null || dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, before it notes or logs a run.
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
+  let tested: Tested;
   try {
     const card = inStep ? headOf(run.card) : undefined;
     const some = areas.length > 0 ? areas : undefined;
@@ -131,11 +134,13 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
       const keep = services === null ? undefined : () => keepResults(checkout, step!);
       return counted(checkout, through ?? (await testNoted(checkout, { areas, env: services ?? {}, keep })), { card, areas: some });
     };
-    const { code } = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
-    return code;
+    tested = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
   } finally {
     free();
   }
+  // Once the tests are free again, since the trackers can take a while. It never throws.
+  if (step !== undefined && tested.code === 0 && !tested.stopped && areas.length === 0) await fileFlaky(checkout, run!);
+  return tested.code;
 }
 
 /** Into how many shards the repo's hive.yaml on origin's default branch splits a run of all the tests of `checkout`, or null for none. When that can't be read, they run as one, and it says why. */
@@ -341,14 +346,14 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
     const dispatcher = dispatcherHere();
     const free = dispatcher === null ? await whenFree(() => lockTests(checkout), LOOK) : null;
     try {
-      const { tested, run } = await keepRun(checkout, kept, (out, load) =>
+      const { tested, run } = await keepRun(checkout, kept, (out, load, filesRan) =>
         logTests(checkout, null, name, async () => {
-          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out, load });
+          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out, load, filesRan });
           if (through !== null) return counted(checkout, through);
           // With no dispatcher, or when it ended before it had the run.
           const own = free ?? (await whenFree(() => lockTests(checkout), LOOK));
           try {
-            return counted(checkout, await testNoted(checkout, { out, load }));
+            return counted(checkout, await testNoted(checkout, { out, load, filesRan }));
           } finally {
             if (free === null) own?.();
           }
@@ -389,7 +394,7 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
 }
 
 /** Does what testThrough says, with what the tests print going to `output`. */
-async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, load }: Own, output: Output): Promise<Ran | null> {
+async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, load, filesRan }: Own, output: Output): Promise<Ran | null> {
   const since = Date.now();
   if (out === undefined) noteTests(folder, TO_RUN);
   const files = shard?.joint.files ?? packed(folder);
@@ -405,6 +410,8 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   let report = "";
   /** The load of the run, from a worker that notes it. */
   let loaded = undefined as string | undefined; // As code is below.
+  /** When each of its test files that ended ran, from a worker that notes it. */
+  let timed = undefined as string | undefined;
   let on: string | undefined;
   let overdue = false;
   let counts: Counts = { passed: 0, failed: 0, total: 0 };
@@ -417,7 +424,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   /** Shows what is written to what it gives back. Each start of the tests has its own, since a mark of the one before may have come only in part. */
   const shown = () => {
     const written = new PassThrough();
-    show(written, { took: (times) => (cpu = cpuIn(times)), count, failed: (lines) => (report = lines), load: (lines) => (loaded = lines) }, output);
+    show(written, { took: (times) => (cpu = cpuIn(times)), count, failed: (lines) => (report = lines), load: (lines) => (loaded = lines), files: (lines) => (timed = lines) }, output);
     return written;
   };
   let printed = shown();
@@ -453,7 +460,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
       await finished(printed, { signal });
       output.startAnew();
       printed = shown();
-      [cpu, tests, report, loaded] = [undefined, 0, "", undefined]; // Of the run that was lost.
+      [cpu, tests, report, loaded, timed] = [undefined, 0, "", undefined, undefined]; // Of the run that was lost.
       doing = TO_RUN;
       if (shard !== undefined) {
         shard.joint.note(doing);
@@ -532,6 +539,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   }
   if (code === NOT_RUN) throw new HiveError("The tests couldn't be run."); // Why is printed already.
   if (loaded !== undefined) load?.(loaded);
+  if (timed !== undefined) filesRan?.(timed);
   return tested(code);
 }
 
@@ -603,6 +611,8 @@ interface Own {
   keep?: (() => string) | undefined;
   /** For a routine's run, which keeps its load: is told that, as markReader gives it, once the run has ended, wherever it ran. A worker from before hive noted it gives none. */
   load?: ((lines: string) => void) | undefined;
+  /** For a routine's run too: is told when each test file that ended ran, as markReader gives it, once the run has ended, when the tests report their files. */
+  filesRan?: ((lines: string) => void) | undefined;
 }
 
 /** Runs them here at once, with no dispatcher to wait for. */
@@ -699,9 +709,9 @@ async function printing<R extends Ran | null>(folder: string, out: number | unde
 }
 
 /** Runs them here. `out` is as in printing, and `areas` as in Own. */
-async function testHere(folder: string, { out, areas = [], env = {}, keep, load }: Own): Promise<Tested> {
+async function testHere(folder: string, { out, areas = [], env = {}, keep, load, filesRan }: Own): Promise<Tested> {
   return printing(folder, out, async ({ file }) => {
-    const tested = await testInto(folder, file ?? "inherit", areas, env, load);
+    const tested = await testInto(folder, file ?? "inherit", areas, env, load, filesRan);
     const kept = tested.stopped || keep === undefined ? "" : keep();
     if (kept !== "") {
       if (file === undefined) process.stdout.write(kept);
@@ -754,8 +764,8 @@ function localTime(date: Date): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}-${two(date.getMinutes())}-${two(date.getSeconds())}`;
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. Nor do they get a TEST_SHARD, since this is a run of all of them. They get none of hive's keys, since they could print them. On a Mac, they run in hive's sandbox, as sandboxed says. `env` has more variables for them, which can't take the place of hive's own. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. */
-async function testInto(folder: string, out: number | "inherit", areas: string[], env: Record<string, string>, load?: (lines: string) => void): Promise<Tested> {
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. Nor do they get a TEST_SHARD, since this is a run of all of them. They get none of hive's keys, since they could print them. On a Mac, they run in hive's sandbox, as sandboxed says. `env` has more variables for them, which can't take the place of hive's own. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. */
+async function testInto(folder: string, out: number | "inherit", areas: string[], env: Record<string, string>, load?: (lines: string) => void, filesRan?: (lines: string) => void): Promise<Tested> {
   const { shell, script, done } = sandboxed(folder);
   const loadFile = load === undefined ? undefined : fileOf(folder, `hive-routine-load-${process.pid}.txt`);
   try {
@@ -770,7 +780,7 @@ async function testInto(folder: string, out: number | "inherit", areas: string[]
     const tested = await end(tests, (signal) => stopUnder(tests, signal));
     const overdue = await watch.end();
     if (tested.code === 127 && times === "") throw new HiveError(NO_JUST);
-    if (loadFile !== undefined && !tested.stopped && existsSync(loadFile)) markReader({ count: () => {}, load }).read(readFileSync(loadFile));
+    if (loadFile !== undefined && !tested.stopped && existsSync(loadFile)) markReader({ count: () => {}, load, files: filesRan }).read(readFileSync(loadFile));
     return { ...tested, code: overdue ? tested.code || 1 : tested.code, cpu: cpuIn(times) };
   } finally {
     if (loadFile !== undefined) rmSync(loadFile, { force: true });
