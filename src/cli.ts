@@ -8,12 +8,10 @@ import { isIPv6 } from "node:net";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { inspect, styleText } from "node:util";
-import { linked, putInIssue, readCard, settleQuestion, startHint } from "./card/card.ts";
-import type { NewIssue } from "./card/card.ts";
+import { readCard, settleQuestion } from "./card/card.ts";
 import { STUCK, afterwards, goOn, runSteps, runsOn } from "./card/go-on.ts";
 import type { Tell } from "./card/go-on.ts";
-import { begin, startIssueCard } from "./card/issue-start.ts";
-import type { IssueStart } from "./card/issue-start.ts";
+import { begin } from "./card/issue-start.ts";
 import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./git/code.ts";
 import { readRepo } from "./spec/commands.ts";
 import { changedAreas } from "./tests/changed.ts";
@@ -24,10 +22,10 @@ import { logSummary } from "./card/log-summary.ts";
 import { DESIGN_KINDS, isSaved, ownDesignFiles, ownDesignFolder, recordSaved, savedDesign, spaceNamed, whenSaved } from "./spec/design.ts";
 import { designsOf } from "./spec/designs-of.ts";
 import type { DesignKind, NamedDesign, NamedDesigns } from "./spec/design.ts";
-import { CARRY_ON, isInChat, routineUnderWay, startApart, takeHanded } from "./card/detach.ts";
+import { CARRY_ON, isInChat, startApart, takeHanded } from "./card/detach.ts";
 import type { Apart } from "./card/detach.ts";
 import { AlreadyRuns, dispatch, portIn } from "./tests/dispatcher.ts";
-import { noteCard } from "./routine/ended.ts";
+import { runToReport } from "./routine/report-card.ts";
 import { HiveError } from "./error.ts";
 import { graphOf, mermaid, readFactory, readRoutine } from "./spec/factory.ts";
 import type { Factory } from "./spec/factory.ts";
@@ -37,8 +35,7 @@ import type { Kind } from "./launchd.ts";
 import { plain } from "./plain.ts";
 import { notify, pair, sendTest, unpair } from "./notify/run.ts";
 import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "./tests/reach.ts";
-import { routines, runRoutine } from "./routine/routine.ts";
-import type { ReportCard } from "./card/card.ts";
+import { routines } from "./routine/routine.ts";
 import { answerGate, resumeRun } from "./card/run.ts";
 import { position } from "./card/position.ts";
 import { checkoutOf } from "./git/git.ts";
@@ -62,7 +59,7 @@ import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDe
 import { USAGE } from "./cli/usage.ts";
 
 /** How what runs a card's steps prints. Here, before the command is read, since it is a const. */
-const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), hive: HIVE };
+const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };
 
 /** Says why this hive ends to the watch that started it for a card, if one did. */
 let tellWatch: (why: string) => void = () => {};
@@ -254,81 +251,9 @@ async function doRoutine(name?: string): Promise<void> {
   const folder = routines().find((folder) => path.basename(folder) === name);
   if (name === undefined) return say(listRoutines());
   if (folder === undefined) return fail(`There is no routine ${name}.\n${listRoutines()}`);
-  await outliving(() => runToReport(folder, name));
-}
-
-/** Does the routine called `name`, in `folder`, prints its report, and sees to its card. */
-async function runToReport(folder: string, name: string): Promise<void> {
-  const from = checkout();
-  let left = "";
-  try {
-    const report = await runRoutine(folder, from, {
-      start: ({ step, agent }) => say(`Running ${step.name}, with ${agent.name}. This can take a while, since the agent may run the tests many times.`),
-      started: () => routineUnderWay(from, name),
-      doing: showDoing,
-      left: (own, why) => (left = `The routine's own checkout is still there, since it can't be removed: ${why}\nTo remove it:\n  git worktree remove --force --force "${own}"`),
-    });
-    if (report === null) process.exitCode = 130;
-    else {
-      say(`\n${report.text}\nThe report is kept in ${report.file}${report.runs === 0 ? "" : "\nThe output of each run is beside it."}`);
-      const { card } = report;
-      if (card === null) say("\nThere is no card to make.");
-      else if (card !== undefined) await giveCard(card, report.file);
-      if (report.problem !== null) fail(report.problem);
-    }
-  } finally {
-    if (left !== "") complain(left);
-  }
-}
-
-/** Puts a routine's card in an issue where the repo says to: a new one, with the label of the repo's space where there is one, which hive then starts, or a comment on the routine's open one, which it doesn't. Where the repo says nothing, or that can't be done, the card is printed, for the human to make. What became of it is noted for the Dashboard, with the routine whose report is in `file`. */
-async function giveCard({ place, ...card }: ReportCard, file: string): Promise<void> {
-  const printed = `\nThe card to make, with the label ${card.label}:\n\n${card.title}\n\n${card.text}`;
-  if (place === null) {
-    noteCard(file, { what: "printed" });
-    return say(printed);
-  }
-  let space: string | null;
-  try {
-    space = spaceLabel(checkout());
-  } catch {
-    space = null; // The repo is in no space, or in more than one, which startMade says once the issue is made.
-  }
-  let put: Awaited<ReturnType<typeof putInIssue>>;
-  try {
-    put = await putInIssue(place, card, space);
-  } catch (error) {
-    noteCard(file, { what: "failed", why: wrongWith(error) });
-    say(printed);
-    return fail(`hive couldn't put the card in an issue, so do that yourself, as a comment if this routine has an open one. ${wrongWith(error)}`);
-  }
-  const { issue } = put;
-  const { name, title, link } = issue;
-  const became = { what: put.isNew ? "made" : "added", issue: { name, title, link } } as const;
-  noteCard(file, became); // Before it starts, so that the issue is known also when hive is killed meanwhile.
-  if (!put.isNew) return say(`\nhive added what it found to the routine's open issue, as a comment: ${linked(issue)}`);
-  const missing = put.labelled ? "" : `\nIt has no label, since there is no label ${card.label} there, and hive makes none.`;
-  say(`\nhive made the card an issue: ${linked(issue)}${missing}`);
-  const why = startMade(checkout(), put, card.label, await startIssueCard(checkout(), put, card.label));
-  if (why !== null) noteCard(file, { ...became, why });
-}
-
-/** Says what came of the start of the card of an issue that hive do has just made in the repo that `from` is of, as `started` has it. When it couldn't be started, it says how to start it, and gives back why, or else null. */
-function startMade(from: string, { issue, labelled, readsLabels }: NewIssue, label: string, started: IssueStart): string | null {
-  for (const line of started.said) say(line);
-  if (started.became === "elsewhere") {
-    say("Something else, such as hive watch, has started the card already, so hive do leaves it to that.");
-    return null;
-  }
-  const code = started.apart === undefined ? undefined : tellApart(started.apart); // It prints why, when that isn't 0.
-  if (started.became === "started") return null;
-  const { why, folder } = started;
-  if (folder === undefined) {
-    fail(`hive couldn't start the card. ${why}\nTo start it${startHint({ labelled, readsLabels }, label)}:\n${commands(from, `run ${issue.link}`)}`);
-    return why;
-  }
-  fail(`The card has its worktree, but hive couldn't run it there.${code === undefined ? ` ${why}` : ""} Its issue is ${linked(issue)}\nOnce that is put right, go on with it:\n${commands(folder, "resume")}`);
-  return why;
+  await outliving(async () => {
+    if (await runToReport(folder, name, checkout(), tell)) process.exitCode = 130;
+  });
 }
 
 /** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */

@@ -62,7 +62,7 @@ commands:
   notifier pair: [src/notify/run.ts, src/tests/reach.ts]
   notifier unpair: [src/notify/run.ts]
   notifier test: [src/notify/run.ts]
-  do: [src/card/issue-start.ts, src/routine/routine.ts, src/routine/ended.ts, src/card/card.ts, src/card/start.ts, src/card/detach.ts, src/spec/space.ts, src/spec/factory.ts]
+  do: [src/routine/report-card.ts, src/card/issue-start.ts, src/routine/routine.ts, src/routine/ended.ts, src/card/card.ts, src/card/start.ts, src/card/detach.ts, src/spec/space.ts, src/spec/factory.ts]
   compute: [src/tests/compute.ts]
   log: [src/card/log-summary.ts, src/card/log.ts]
   watch: [src/watch/watch.ts, src/watch/watch-file.ts, src/watch/watch-close.ts, src/card/stop.ts, src/card/go-on.ts]
