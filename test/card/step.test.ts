@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, sy
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { setTimeout } from "node:timers/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { parse } from "yaml";
 import { readCard } from "../../src/card/card.ts";
 import { SessionError } from "../../src/agent/claude.ts";
@@ -1967,7 +1967,7 @@ for (const [what, retries, waits] of LIMIT_RETRIES) {
     if (waits) await until("the wait is noted", () => readLimitWait(checkout) !== null);
     else {
       await until("the session has printed its retry", () => existsSync(printed));
-      await setTimeout(300); // For hive to read it.
+      await sleep(300); // For hive to read it.
     }
     const wait = readLimitWait(checkout);
     assert.deepEqual(wait === null ? null : { limit: wait.limit, resets: wait.resets }, waits ? { limit: "weekly", resets } : null);
