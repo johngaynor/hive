@@ -178,8 +178,8 @@ for (const [file, areas, says] of CLI_FILES) {
  * command of hive notifier, and herdr/chats neither imports nor starts it.
  */
 const HIVES_OWN: [file: string, areas: string[]][] = [
-  ["src/card/events.ts", ["card", "cli", "herdr/ended", "herdr/herdr", "herdr/settings", "log", "routine", "space/space", "spec/services-cap", "tests/stands", "tests/tests", "tests/tests-panel", "watch"]],
-  ["src/spec/services-wait.ts", ["spec", "watch", "card/cli-breakdown", "card/cli-chat", "card/cli-killed", "card/cli-locks", "card/cli-picks-up", "card/cli-starts", "card/cli-stop-holds", "card/cli-watch", "card/events", "card/run", "card/step-accounts", "card/step-card-design", "card/step-guard", "card/step-handoff", "card/step-repo-design", "card/step-services", "card/step-told", "cli", "git/pulls", "git/worktree", "herdr/herdr", "log", "routine", "tests/stands", "tests/tests", "tests/tests-panel", "tests/worker-updates"]],
+  ["src/card/events.ts", ["card", "cli", "herdr/ended", "herdr/herdr", "herdr/settings", "log", "routine", "services/services-cap", "space/space", "tests/stands", "tests/tests", "tests/tests-panel", "watch"]],
+  ["src/services/wait.ts", ["services", "watch", "card/cli-breakdown", "card/cli-chat", "card/cli-killed", "card/cli-locks", "card/cli-picks-up", "card/cli-starts", "card/cli-stop-holds", "card/cli-watch", "card/events", "card/run", "card/step-accounts", "card/step-card-design", "card/step-guard", "card/step-handoff", "card/step-repo-design", "card/step-services", "card/step-told", "cli", "git/pulls", "git/worktree", "herdr/herdr", "log", "routine", "tests/stands", "tests/tests", "tests/tests-panel", "tests/worker-updates"]],
   ["src/notify/run.ts", ["notify", "install"]],
 ];
 

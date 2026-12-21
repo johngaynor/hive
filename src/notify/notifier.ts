@@ -40,6 +40,8 @@ export interface Update {
   id: number;
   /** The chat it came from, or null when it is no message in a chat. */
   chat: string | null;
+  /** The user who sent it, or null when no one person did, as with a message that an anonymous admin of a group sends as the chat. */
+  from: string | null;
   /** What it says, which is empty when it has no text. Never to be logged, since anyone can send the bot anything. */
   text: string;
   /** The id of the message that it replies to, or null when it is no reply. */
