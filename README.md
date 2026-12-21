@@ -1570,6 +1570,9 @@ When a command is refused, and a Done when item can't be shown without it, the s
 ### What an agent can do
 
 Each step runs in Claude Code with no one at the keyboard. It uses your Claude Code sign-in, or the account that `~/.hive/account` names, in [Subscription mode](#hive), and your Anthropic API key in API mode.
+When a step reaches a usage limit, the 5-hour one or the weekly one, or an API rate limit, it waits for the limit to reset and then goes on in the same session, so no work is lost.
+While it waits, the step holds its card's place, which can be days at the weekly limit.
+Running out of credits, or reaching a spend limit, still ends the step.
 The main agent carries its session on from step to step. It starts a new one after a step that [can use the web](#letting-a-step-use-the-web), when Claude Code has cleared the old one away, and when the card's account has changed. It can change files in the card's worktree, and can run these commands:
 
 - **`hive test`**, for all the tests or with the [areas](#test-areas) to run.

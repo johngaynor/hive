@@ -183,7 +183,7 @@ function short(text: string): string {
   return line.length <= 100 ? line : `${line.slice(0, 99)}…`;
 }
 
-/** This environment, with this hive as its `hive`, and less the keys that hive reads cards with, which no agent needs. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there. */
+/** This environment, with this hive as its `hive`, and less the keys that hive reads cards with, which no agent needs. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there. Claude Code's retry watchdog is always on. */
 function sessionEnv({ key, folder }: Payer): NodeJS.ProcessEnv {
   const bin = path.join(import.meta.dirname, "../../bin");
   const env: NodeJS.ProcessEnv = {
@@ -191,6 +191,8 @@ function sessionEnv({ key, folder }: Payer): NodeJS.ProcessEnv {
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
     BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. The hook of unlimited gives it to the tests.
     HIVE_FOR_AGENT: "yes", // So that hive test keeps a run that failed short enough for Claude Code to show it whole.
+    // No one is at the keyboard, so at a usage limit, a rate limit or an overload the session waits until it resets and goes on, whatever the shell says. A limit then costs time, not the step.
+    CLAUDE_CODE_RETRY_WATCHDOG: "1",
   };
   if (key !== null) env[ANTHROPIC_KEY] = key;
   if (folder !== null) {
