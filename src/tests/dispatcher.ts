@@ -45,6 +45,7 @@ import type { Line, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { readRun } from "../card/run-file.ts";
+import { asArgument, isOffIn, namesIn, offText } from "./off.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 
@@ -193,7 +194,10 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
         record(shownName(OWN), "The dispatcher started");
         for (const note of before) note();
         const worker = keepWorker(desk.lost);
-        looking = setInterval(desk.endLong, LOOK);
+        looking = setInterval(() => {
+          desk.endLong();
+          desk.lookOff();
+        }, LOOK);
         on.listening?.(own, address);
         if (!stop.aborted) await once(stop, "abort");
         rmSync(isAt, { force: true });
@@ -273,6 +277,8 @@ interface Desk {
   lost: (how: string) => void;
   /** Ends each run that a worker has had for too long, as timed out. */
   endLong: () => void;
+  /** Reads again which machines are switched off, and gives out or gives up runs when that has changed. */
+  lookOff: () => void;
   /** Does nothing more, and leaves every run as it is. */
   close: () => void;
 }
@@ -354,6 +360,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   /** Why each name was refused last, so that it is said once and not each time that it tries again. */
   const refusals = new Map<string, string>();
   let closed = false;
+  /** The file of the machines that are switched off, as it was last read, and the names in it. One that can't be read counts as none. */
+  let offNow = offIfRead() ?? "";
+  let off = namesIn(offNow);
+  const isOff = (worker: string) => isOffIn(off, worker);
 
   const says = (text: string) => on.says?.(text);
   const recordRun = (run: Run, text: string) => record((run.name ??= nameOf(run.checkout)), text);
@@ -429,10 +439,11 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     follow(id, run, to, from).catch(() => to.destroy()); // Such as when someone removed the log.
   };
 
-  /** Gives out runs for as long as one waits that a free worker can have. One whose hive test isn't connected keeps its place. */
+  /** Gives out runs for as long as one waits that a free worker can have. One whose hive test isn't connected keeps its place. A worker that is switched off gets none. */
   const giveOut = () => {
     if (missing.size > 0) return;
     for (const { worker, to, done } of [...free]) {
+      if (isOff(worker)) continue;
       const number = randomUUID();
       const not = [...runs].flatMap(([id, { to, notBy }]) => (to === null || notBy.has(worker) ? [id] : []));
       const id = queue.next(worker, not, workers.get(worker)!.id, number);
@@ -459,15 +470,15 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     }
   };
 
-  /** Ends the runs that wait and that no worker can do, since whoever waits for one would wait for good. */
+  /** Ends the runs that wait and that no worker can do, since whoever waits for one would wait for good. A worker that is switched off can't do any. */
   const giveUp = () => {
     const own = workers.get(OWN);
     if (own === undefined || own.isGone) return; // It is about to start.
     if (Date.now() < patientUntil) return;
-    const there = [...workers].filter(([, { isGone }]) => !isGone);
+    const there = [...workers].filter(([, { isGone }]) => !isGone).map(([name, { why }]): [string, string | null] => [name, isOff(name) ? `it is switched off. hive machine on ${asArgument(shownName(name))} switches it on.` : why]);
     for (const [id, { to, notBy }] of [...runs]) {
-      if (to === null || !isWaiting(id) || !there.every(([name, { why }]) => why !== null || notBy.has(name))) continue;
-      const unable = there.flatMap(([name, { why }]) => (why === null || notBy.has(name) ? [] : [`${shownName(name)}: ${why}`]));
+      if (to === null || !isWaiting(id) || !there.every(([name, why]) => why !== null || notBy.has(name))) continue;
+      const unable = there.flatMap(([name, why]) => (why === null || notBy.has(name) ? [] : [`${shownName(name)}: ${why}`]));
       const tried = [...notBy].map(([name, why]) => `${shownName(name)}: ${why}`); // They have said so in the run's output already.
       end(id, "failed", { failed: ["The tests couldn't be run.", ...unable].join("\n"), why: [...tried, ...unable] });
     }
@@ -635,9 +646,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const take = [...takes.values()].find(({ worker }) => worker === name);
     if (take !== undefined) {
       const run = runs.get(take.run);
-      return { name, state: "busy", why: null, since: take.since, checkout: run?.checkout ?? null, tests: run?.kept.tests() };
+      return { name, state: "busy", why: null, isOff: isOff(name), since: take.since, checkout: run?.checkout ?? null, tests: run?.kept.tests() };
     }
-    return { name, state: isGone || why !== null ? "unreachable" : "idle", why, since, checkout: null };
+    if (isOff(name)) return { name, state: "off", why: null, isOff: true, since, checkout: null };
+    return { name, state: isGone || why !== null ? "unreachable" : "idle", why, isOff: false, since, checkout: null };
   };
 
   return {
@@ -803,6 +815,12 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
         take.stop();
       }
     },
+    lookOff: () => {
+      const now = offIfRead();
+      if (closed || now === null || now === offNow) return;
+      [offNow, off] = [now, namesIn(now)];
+      settle();
+    },
     close: () => {
       if (closed) return;
       closed = true;
@@ -812,6 +830,15 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       for (const { news } of [...runs.values(), ...over.values()]) news.emit("change");
     },
   };
+}
+
+/** The file of the machines that are switched off, or null when it can't be read, which leaves things as they were. */
+function offIfRead(): string | null {
+  try {
+    return offText();
+  } catch {
+    return null;
+  }
 }
 
 /** Waits until more can be written to it, or it is gone. */

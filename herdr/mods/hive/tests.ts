@@ -21,7 +21,8 @@ import { isLocked, readRun } from "../../../src/card/run-file.ts";
 
 export interface Row {
   name: string;
-  state: "busy" | "idle" | "unreachable";
+  /** `off` is one that is switched off for test runs and has no run. */
+  state: "busy" | "idle" | "unreachable" | "off";
   /** What it does, such as `a-card · build`. */
   text: string;
   /** More on that, such as with the checkout whose tests it runs, or why it can't run any. */
@@ -52,6 +53,7 @@ export async function lineNow(): Promise<Line> {
 function rowIn({ name, state, why, since, checkout, tests, isOwn }: Stand): Row {
   if (checkout !== null) return { name, state, since, ...runIn(checkout, isOwn, tests) };
   if (state === "unreachable") return { name, state, text: "unreachable", more: `can't run the tests: ${why}`, since, tests: null };
+  if (state === "off") return { name, state, text: "off", more: "switched off for test runs", since, tests: null };
   // The tests of a routine that began before the dispatcher did run here without it.
   const here = isOwn ? rowHere(name) : null;
   return here?.state === "busy" ? here : { name, state, text: "idle", more: null, since, tests: null };

@@ -290,6 +290,52 @@ test("only the agent of a routine with x-card is asked for a card, and told of i
   assert.ok(labelled.message.startsWith(without.message) && /card/.test(labelled.message.slice(without.message.length)), labelled.message);
 });
 
+test("the agent of a routine with x-pulls is given that many merged pull requests, which hive reads with gh before it starts, a file each that git ignores, and told where they are", async (t) => {
+  const own = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(own, { recursive: true }));
+  cpSync(FLAKY, own, { recursive: true });
+  writeFileSync(path.join(own, "stages/judge.md"), "Look.");
+  swap(own, "factory.yaml", "repositories: []", "repositories: []\nx-pulls: 3");
+  const merged = [
+    { number: 12, title: "Fix the timer", mergedAt: "2026-12-13T10:00:00Z", body: "Left to the human: run `herdr-app check`.\n" },
+    { number: 9, title: "Add a 'list'", mergedAt: "2026-12-12T10:00:00Z", body: "Fixed after a failed check: tests." },
+  ];
+  const folder = commands(t, {
+    gh: `here=$(dirname "$0"); printf '%s\\n' "$@" > "$here/gh-args"; [ ! -e "$here/started" ] || touch "$here/late"; cat "$here/merged.json"`,
+    claude: `here=$(dirname "$0"); touch "$here/started"; cat > "$here/message"; cp -R .hive-pulls "$here/given"; git status --porcelain > "$here/status"; printf '%s' '${answered("s1", { report: "None recurs.", card: null })}'`,
+  });
+  writeFileSync(path.join(folder, "merged.json"), JSON.stringify(merged));
+  const { checkout } = clonedRepo(t);
+
+  const report = await runRoutine(own, checkout);
+  assert.equal(report?.problem, null);
+  assert.equal(readFileSync(path.join(folder, "gh-args"), "utf8"), "pr\nlist\n--state\nmerged\n--limit\n3\n--json\nnumber,title,mergedAt,body\n");
+  assert.ok(!existsSync(path.join(folder, "late")), "gh is asked before the agent starts");
+  const given = path.join(folder, "given");
+  assert.deepEqual(readdirSync(given).sort(), ["pull-12.md", "pull-9.md"]);
+  assert.equal(readFileSync(path.join(given, "pull-12.md"), "utf8"), "# #12 Fix the timer\n\nMerged 2026-12-13T10:00:00Z.\n\nLeft to the human: run `herdr-app check`.\n");
+  assert.equal(readFileSync(path.join(given, "pull-9.md"), "utf8"), "# #9 Add a 'list'\n\nMerged 2026-12-12T10:00:00Z.\n\nFixed after a failed check: tests.\n");
+  assert.equal(readFileSync(path.join(folder, "status"), "utf8"), "", "git ignores the pull requests that the agent is given");
+  const message = readFileSync(path.join(folder, "message"), "utf8");
+  assert.ok(message.includes("the last 2 merged pull requests") && message.includes("`.hive-pulls/`"), message);
+});
+
+test("when gh can't list the merged pull requests of a routine with x-pulls, hive do says why and fails, starts no agent, and leaves only that the routine failed, and why", async (t) => {
+  const folder = commands(t, {
+    gh: 'echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4',
+    claude: `touch "$(dirname "$0")/started"; printf '%s' '${answered("s1", { report: "None recurs.", card: null })}'`,
+  });
+  const { checkout } = clonedRepo(t);
+  const before = stateOf(checkout);
+  const from = Date.now();
+  const { status, stdout, stderr } = hive(checkout, "do", "lessons");
+  assert.deepEqual([status, stderr], [1, "The merged pull requests couldn't be read: To get started with GitHub CLI, please run:  gh auth login\n"]);
+  assert.doesNotMatch(stdout, /report/);
+  assert.ok(!existsSync(path.join(folder, "started")), "no agent starts");
+  assert.deepEqual(stateOf(checkout), before);
+  assert.deepEqual(await cutShortIn(checkout, from), { name: "lessons", how: "failed", timed: true, runs: 0, why: stderr.trim() });
+});
+
 const FIX = { title: "Fix the timer's test", text: "It failed in 1 of 2 runs." };
 const LABEL = { id: "label", name: "research", parent: { name: "Flow" }, team: null };
 const NO_LABEL = "It has no label, since there is no label Flow/research there, and hive makes none.\n";
@@ -778,6 +824,6 @@ for (const [args, expected, says] of LISTED) {
     const [said, other] = expected === 0 ? [stdout, stderr] : [stderr, stdout];
     assert.deepEqual([status, other], [expected, ""]);
     assert.ok(said.startsWith(`${says}The routines, each run with node ${CLI} do <routine>:\n`), said);
-    for (const name of ["flaky-tests", "security"]) assert.match(said, new RegExp(`^  ${name} +\\S`, "m"));
+    for (const name of ["flaky-tests", "lessons", "security"]) assert.match(said, new RegExp(`^  ${name} +\\S`, "m"));
   });
 }
