@@ -1,0 +1,52 @@
+// What src/cli.ts and the files of its command groups share: how hive prints,
+// how it fails, and the checkout that it is run in.
+
+import path from "node:path";
+import { HiveError } from "../error.ts";
+import { checkoutOf } from "../git/git.ts";
+import { plain } from "../plain.ts";
+import { repoOfSpace } from "../spec/space.ts";
+
+/** How to call this hive, for commands the person can copy. */
+export const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
+
+/** What carries on a run that is stuck at a step: as it was, or with what to do differently. */
+export const STUCK = ["resume", 'answer "<what to change>"'];
+
+/** Prints it on stdout. All that hive says goes through this or complain, since it may hold what others wrote, which must not act on the terminal. */
+export function say(text: string): void {
+  console.log(plain(text));
+}
+
+/** Prints it on stderr, as say does on stdout. */
+export function complain(text: string): void {
+  console.error(plain(text));
+}
+
+export function fail(message: string, code = 1): void {
+  complain(message);
+  process.exitCode = code;
+}
+
+/** The checkout that hive is run in, or the main folder of the one repo of the space whose folder it is run in. */
+export function checkout(): string {
+  const folder = checkoutOf(process.cwd()) ?? repoOfSpace(process.cwd());
+  if (folder === null) throw new HiveError("Run this from a checkout of the card's repo. This folder isn't in one.");
+  return folder;
+}
+
+/** What checkout gives, or null where it would throw. */
+export function checkoutHere(): string | null {
+  try {
+    return checkout();
+  } catch (error) {
+    if (error instanceof HiveError) return null;
+    throw error;
+  }
+}
+
+/** The commands that carry on the run in `folder`, to copy. They work only in the card's worktree, so from elsewhere they start by going there. */
+export function commands(folder: string, ...own: string[]): string {
+  const there = checkoutHere() === folder ? [] : [`cd "${folder}"`];
+  return [...there, ...own.map((command) => `${HIVE} ${command}`)].map((line) => `  ${line}`).join("\n");
+}

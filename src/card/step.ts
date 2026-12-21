@@ -16,6 +16,7 @@ import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
 import type { CardStart, CaseCard, Handoff, Run, Slice, Told } from "./run-types.ts";
 import { freeKeptSlot } from "./kept.ts";
+import { gatesOf } from "./position.ts";
 import { appLine, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
 import { otherReposOf, spaceGuidance } from "../spec/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../spec/space.ts";
@@ -27,7 +28,9 @@ export function isSeenTo({ put }: CaseCard): boolean {
 }
 
 /** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web. Any other agent starts a fresh one. */
-export async function runStep(factory: Factory, step: Step, run: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
+export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
+  // Only the gates that ask in this run count, for what the agent is told and whether its brief is kept.
+  const step: Step = { ...inSpec, gates: gatesOf(inSpec, run) };
   const { card, issue, folder, handoffs, told } = run;
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
