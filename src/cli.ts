@@ -2,6 +2,7 @@
 // The command line: reads the command, calls the engine and prints what it
 // gives back. It decides nothing itself.
 
+import { mkdirSync } from "node:fs";
 import { isIPv6 } from "node:net";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
@@ -16,7 +17,7 @@ import { changedAreas } from "./tests/changed.ts";
 import { compute } from "./tests/compute.ts";
 import { switchMachine } from "./tests/off.ts";
 import { logSummary } from "./card/log-summary.ts";
-import { DESIGN_KINDS, isSaved, recordSaved, savedDesign, spaceNamed, whenSaved } from "./spec/design.ts";
+import { DESIGN_KINDS, isSaved, ownDesignFiles, ownDesignFolder, recordSaved, savedDesign, spaceNamed, whenSaved } from "./spec/design.ts";
 import { designsOf } from "./spec/designs-of.ts";
 import type { DesignKind, NamedDesign, NamedDesigns } from "./spec/design.ts";
 import { CARRY_ON, isInChat, keepOutput, routineUnderWay, startApart, takeHanded, underWay } from "./card/detach.ts";
@@ -145,6 +146,8 @@ const USAGE = `Usage:
   hive design saved <system|prototypes>
                               Record that a chat has just saved that design's files, from the link that hive design lists.
                               Each card's worktree made from then on gets a copy of them
+  hive design card <issue>    Make and print the folder that a chat saves the files of the design that the issue links itself into,
+                              before its card starts, and list those saved there. Each step of the card gets a copy of them
   hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
                               then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
   hive install watch <repo folder>...
@@ -202,6 +205,7 @@ try {
   else if (command === "watching" && args.length === 0) say(watching());
   else if (command === "design" && args.length === 0) say(design());
   else if (command === "design" && args[0] === "saved" && args.length === 2) say(designSaved(args[1]!));
+  else if (command === "design" && args[0] === "card" && args.length === 2) say(designCard(args[1]!));
   else if (command === "services" && args.length === 0) say(services());
   else if (command === CARRY_ON && args.length === 0) await carryOn();
   else fail(USAGE, 2);
@@ -764,6 +768,18 @@ function designSaved(kind: string): string {
   if (!isSaved(one.folder)) throw new HiveError(`No file of the ${kind} design is saved in ${one.folder}. Save its files there first, then run this again.`);
   const { at } = recordSaved(kind as DesignKind, one);
   return `Recorded that the ${kind} design, ${one.link}, was saved in ${one.folder} on ${whenSaved(at)}. Each card's worktree that hive makes from now on gets a copy of it.`;
+}
+
+/** Makes the folder, shared by the worktrees of the repo this is in, that a chat saves the files of the design that `issue` links itself into, and says where it is and which files are saved there already. */
+function designCard(issue: string): string {
+  const name = issue.replace(/[^A-Za-z0-9-]/g, "");
+  if (name === "") throw new HiveError(`hive design card takes the name of an issue, such as LAB-123, with letters, digits or -, not ${issue}.`);
+  const { repo } = worktreesOf(checkout());
+  const folder = ownDesignFolder(repo, name);
+  mkdirSync(folder, { recursive: true });
+  const files = ownDesignFiles(repo, name);
+  const saved = files.length === 0 ? "Nothing is saved there yet." : `Saved there already:\n${files.map((file) => `  ${file.split(path.sep).join("/")}`).join("\n")}`;
+  return `Save the files of ${name}'s own design in ${folder}, each under the path that it has in the design, such as project/Name.dc.html, with the stylesheets that it links beside it. The card's worktree gets a copy of them in .hive-design/ as hive makes it, and again as each of its steps starts.\n${saved}`;
 }
 
 /** Lists the services that the hive.yaml of the repo this is in names, as comments, then the Compose file that would run them in this checkout, so that all of it can be saved as that file. */

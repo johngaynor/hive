@@ -279,6 +279,8 @@ export interface Routine {
   step: Step;
   /** The agent that does the step. */
   agent: Agent;
+  /** How many of the repo's merged pull requests hive gives its agent, as files, before it starts. 0 when it gives none. */
+  pulls: number;
 }
 
 /** Reads the routine in `folder`, or throws a FactoryError that lists every problem it has. */
@@ -287,9 +289,13 @@ export function readRoutine(folder: string): Routine {
   if (problems.length > 0) throw new FactoryError(folder, problems);
   const spec = data as OfsFactory;
   if (Object.hasOwn(spec, TEST_RUNS)) problems.push(`${SPEC}: ${TEST_RUNS} is gone, and the prompt of its step says how many runs of the tests to make`);
+  const pulls = (spec as { [PULLS]?: unknown })[PULLS] ?? 0;
+  if (Object.hasOwn(spec, PULLS) && !(Number.isInteger(pulls) && (pulls as number) >= 1 && (pulls as number) <= MOST_PULLS)) {
+    problems.push(`${SPEC}: its ${PULLS} must be a whole number from 1 to ${MOST_PULLS}`);
+  }
   const work = readWork(folder, problems);
   if (work === null || problems.length > 0) throw new FactoryError(folder, problems);
-  return { name: path.basename(folder), description: spec.description?.trim() ?? "", ...work };
+  return { name: path.basename(folder), description: spec.description?.trim() ?? "", ...work, pulls: pulls as number };
 }
 
 /** The one step of the routine in `folder` and its agent, or null when its spec can't be read as a factory's. Why hive can't run it is added to `problems`. */
@@ -400,6 +406,10 @@ interface OfsStage {
 
 /** A key that the spec of a routine once had, for how many times hive ran the repo's tests. */
 const TEST_RUNS = "x-test-runs";
+
+/** hive's own key of a routine's spec: how many of the repo's merged pull requests its agent is given. */
+const PULLS = "x-pulls";
+const MOST_PULLS = 1000;
 
 /** hive's own key on an edge of the start: the label of the cards that take it. */
 const LABEL = "x-label";
