@@ -7,7 +7,7 @@ import path from "node:path";
 import { beginAgain, replyToQuestion, settleQuestion, sourceOf, statusTypesOf, whoMovedToTodo } from "../card/card.ts";
 import { END, readFactory } from "../spec/factory.ts";
 import { stopFromLinear } from "../card/hold.ts";
-import { noteDid } from "../log.ts";
+import { noteDid } from "../card/log.ts";
 import { answerGate, position, resumeRun } from "../card/run.ts";
 import { cancellationOf, holdOf, readRun, saveRun } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";

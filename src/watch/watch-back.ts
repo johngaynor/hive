@@ -9,7 +9,7 @@
 import { askOnIssue, endsOf } from "../card/card.ts";
 import { isBehind, reviewComments, signedInAs, turnOffAutoMerge, updateBranch } from "../git/pulls.ts";
 import type { Pull, Review, ReviewComment } from "../git/pulls.ts";
-import { noteDid } from "../log.ts";
+import { noteDid } from "../card/log.ts";
 import { MOST_TIMES, QUESTION, fixedAt, issuesShown, sentFor } from "../card/run.ts";
 import { savedAt, saveRun } from "../card/run-file.ts";
 import type { Run, Updated } from "../card/run-types.ts";

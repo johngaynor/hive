@@ -9,7 +9,7 @@ import { noteEvent } from "../../src/card/events.ts";
 import type { Event } from "../../src/card/events.ts";
 import { END, readFactory } from "../../src/spec/factory.ts";
 import type { Factory } from "../../src/spec/factory.ts";
-import { readLines } from "../../src/log.ts";
+import { readLines } from "../../src/card/log.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { MOST_TIMES, runCard } from "../../src/card/run.ts";
 import { startCard } from "../../src/card/start.ts";

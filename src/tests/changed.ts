@@ -249,13 +249,13 @@ function placed(checkout: string, { file, deleted }: Change): string | null | un
 const IMPORT = /\b(?:import|export)\s[^"';]*?\bfrom\s*["'](\.\.?\/[^"']+)["']|\bimport\s*\(?\s*["'](\.\.?\/[^"']+)["']/g;
 
 /** The .ts and .js files under src/, herdr/ and test/, and for each that another one imports by a relative path, the files that import it. */
-interface Walk {
+export interface Walk {
   files: string[];
   importers: Map<string, Set<string>>;
 }
 
 /** What Walk holds, for `checkout`. Each file is only read, and one that can't be read imports nothing. */
-function importersIn(checkout: string): Walk {
+export function importersIn(checkout: string): Walk {
   const files = git(checkout, "ls-files", "--cached", "--others", "--exclude-standard", "--full-name", "-z", "--", "src", "herdr", "test")
     .split("\0")
     .filter((file) => file.endsWith(".ts") || file.endsWith(".js"));

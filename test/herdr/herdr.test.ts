@@ -13,7 +13,7 @@ import type { Dispatcher, Notifier, Routines } from "../../herdr/mods/hive/cards
 import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
 import { SessionError } from "../../src/agent/claude.ts";
 import { END, readRoutine } from "../../src/spec/factory.ts";
-import { appendLine, logStep, logTests } from "../../src/log.ts";
+import { appendLine, logStep, logTests } from "../../src/card/log.ts";
 import { DISPATCHING, NOTIFYING, OWN, dispatcherFile, notifierFile } from "../../src/tests/reach.ts";
 import type { WorkerState } from "../../src/tests/reach.ts";
 import { routines } from "../../src/routine/routine.ts";
@@ -868,7 +868,7 @@ const DO = ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "do"];
 test("in a repo, the panel lists each routine that hive do lists, in its order, with what it does, whether it gives a card, and the command that starts one", async (t) => {
   const { checkout } = clonedRepo(t);
   const { can, start } = await routinesOf(checkout);
-  assert.deepEqual(can.map(({ name, card }) => [name, card]), [["flaky-tests", true], ["security", true]]);
+  assert.deepEqual(can.map(({ name, card }) => [name, card]), [["flaky-tests", true], ["lessons", true], ["security", true]]);
   assert.deepEqual(can, CAN);
   assert.match(can[0]!.description, /^Runs the repo's tests many times /);
   assert.deepEqual(start, DO);

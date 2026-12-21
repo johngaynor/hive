@@ -179,16 +179,17 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
 ];
 
-/** Each row is a routine that hive has, with its one step, the agent of that, what the step's prompt says of running the tests, and what no prompt of it may name. */
-const ROUTINES: [routine: string, step: string, agent: string, runs: RegExp, never: RegExp | null][] = [
-  ["flaky-tests", "judge", "judge", /Run `hive test` 10 times, and start all 10 runs at once/, null],
-  ["security", "audit", "auditor", /Run no tests/, /hive/i],
+/** Each row is a routine that hive has, with its one step, the agent of that, what the step's prompt says of running the tests, what no prompt of it may name, and how many merged pull requests hive gives its agent. */
+const ROUTINES: [routine: string, step: string, agent: string, runs: RegExp, never: RegExp | null, pulls: number][] = [
+  ["flaky-tests", "judge", "judge", /Run `hive test` 10 times, and start all 10 runs at once/, null, 0],
+  ["security", "audit", "auditor", /Run no tests/, /hive/i, 0],
+  ["lessons", "read", "reader", /Run no tests/, null, 100],
 ];
 
-for (const [routine, step, agent, runs, never] of ROUTINES) {
+for (const [routine, step, agent, runs, never, pulls] of ROUTINES) {
   test(`the ${routine} routine has one step, with a prompt for it, which says how many runs to make, and for its agent`, () => {
     const folder = path.join(import.meta.dirname, "../../routines", routine);
-    assert.equal(readRoutine(folder).name, routine);
+    assert.deepEqual([readRoutine(folder).name, readRoutine(folder).pulls], [routine, pulls]);
     const { steps, agents } = readFactory(folder);
     assert.deepEqual(Object.values(steps).map(({ name, agent, model, card, web }) => [name, agent, model, card, web]), [[step, agent, "opus", "Flow/research", false]]);
     assert.match(steps[step]!.prompt, runs);
@@ -202,6 +203,7 @@ for (const [routine, step, agent, runs, never] of ROUTINES) {
 /** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
 const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["x-test-runs", `x-test-runs: 2\n${blueprint("to: end")}`, "factory.yaml: x-test-runs is gone, and the prompt of its step says how many runs of the tests to make"],
+  ...["0", "many", "1001", "2.5"].map((value): [string, string, string] => [`x-pulls: ${value}`, `x-pulls: ${value}\n${blueprint("to: end")}`, "factory.yaml: its x-pulls must be a whole number from 1 to 1000"]),
   ["no blueprint", "", "factory.yaml: it has no blueprint, so there are no steps to run"],
   ["two steps", blueprint("to: tell }, tell: { worker: one, prompt: Tell., to: end"), "factory.yaml: it has 2 steps, and hive runs only one in a routine"],
   ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
