@@ -16,8 +16,8 @@ import { HiveError } from "../../src/error.ts";
 import { END, readFactory } from "../../src/spec/factory.ts";
 import type { StepServices } from "../../src/spec/factory.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
-import { runStep } from "../../src/card/step.ts";
-import { git } from "../../src/git/git.ts";
+import { cardsShown, runStep } from "../../src/card/step.ts";
+import { fileOf, git } from "../../src/git/git.ts";
 import { API_KEY, KEY, SERVICES_YAML, answered, breakPs, clonedRepo, commands, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeDocker, fakeKeychain, fickleOrigin, fakeLinear, inSpace, leaveSpace, linearIssue, newRun, ownSpaceFolder, setAccount, setApiKey, setBilling, setEnv, swap, until } from "../fake-claude.ts";
 import type { OriginDoes } from "../fake-claude.ts";
 
@@ -1769,29 +1769,34 @@ for (const [how, output] of SIGNED_OUT) {
  * ~/.hive/address holds, or null where there is none, the services that come
  * up for it, in hive.yaml's order, the addresses that each port is published
  * on, the file that says where they are, and what the step says of the
- * address, if anything. Docker publishes each on ::1 on another port too, which
- * the file never has.
+ * address, if anything, and the URL of the app on that address that the
+ * agent is told of, if any. Docker publishes each on ::1 on another port too,
+ * which the file never has.
  */
-const SERVICES_UP: [wanted: StepServices, address: string | null, names: string[], hosts: string[], file: string, said: RegExp | null][] = [
-  ["data", null, ["db", "cache"], ["127.0.0.1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\n", null],
-  ["all", "::1\n", ["db", "cache", "web"], ["127.0.0.1", "::1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\nWEB_HOST=127.0.0.1\nWEB_PORT=55009\n", null],
-  [["web"], "100.101.102.103\n", ["db", "web"], ["127.0.0.1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nWEB_HOST=127.0.0.1\nWEB_PORT=55009\n", /names 100\.101\.102\.103, which this Mac doesn't have now\. If it is a Tailscale address, see that Tailscale is on\. The services are on 127\.0\.0\.1 alone\./],
+const SERVICES_UP: [wanted: StepServices, address: string | null, names: string[], hosts: string[], file: string, said: RegExp | null, url: string | null][] = [
+  ["data", null, ["db", "cache"], ["127.0.0.1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\n", null, null],
+  ["all", "::1\n", ["db", "cache", "web"], ["127.0.0.1", "::1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\nWEB_HOST=127.0.0.1\nWEB_PORT=55009\n", null, "http://[::1]:56009"],
+  [["web"], "100.101.102.103\n", ["db", "web"], ["127.0.0.1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nWEB_HOST=127.0.0.1\nWEB_PORT=55009\n", /names 100\.101\.102\.103, which this Mac doesn't have now\. If it is a Tailscale address, see that Tailscale is on\. The services are on 127\.0\.0\.1 alone\./, null],
 ];
+
+/** Puts `address` in ~/.hive/address for the test, or leaves it with none when it is null. */
+function holdAddress(t: TestContext, address: string | null): void {
+  if (address === null) return;
+  const addressFile = path.join(process.env.HOME!, ".hive", "address");
+  mkdirSync(path.dirname(addressFile), { recursive: true });
+  writeFileSync(addressFile, address);
+  t.after(() => rmSync(addressFile, { force: true }));
+}
 
 /** A repo's own sandbox settings that would open more of the network than hive does, and the Docker socket. */
 const OPEN_NETWORK = JSON.stringify({ sandbox: { network: { allowAllUnixSockets: true, allowLocalBinding: false, allowedDomains: ["*"] } } });
 
-for (const [wanted, address, names, hosts, file, said] of SERVICES_UP) {
-  test(`a step with x-services ${String(wanted)} and ${address === null ? "no ~/.hive/address" : `${JSON.stringify(address)} in ~/.hive/address`} brings up ${names.join(", ")} on ${hosts.join(" and ")} in the card's own Compose project before its agent starts, tells the agent where they are on 127.0.0.1, and its commands may reach only this Mac`, async (t) => {
+for (const [wanted, address, names, hosts, file, said, url] of SERVICES_UP) {
+  test(`a step with x-services ${String(wanted)} and ${address === null ? "no ~/.hive/address" : `${JSON.stringify(address)} in ~/.hive/address`} brings up ${names.join(", ")} on ${hosts.join(" and ")} in the card's own Compose project before its agent starts, tells the agent where they are on 127.0.0.1${url === null ? "" : ", and where the app is on the tailnet"}, and its commands may reach only this Mac`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", SERVICES_YAML);
     commitToOrigin(".claude/settings.json", OPEN_NETWORK);
-    const addressFile = path.join(process.env.HOME!, ".hive", "address");
-    if (address !== null) {
-      mkdirSync(path.dirname(addressFile), { recursive: true });
-      writeFileSync(addressFile, address);
-      t.after(() => rmSync(addressFile, { force: true }));
-    }
+    holdAddress(t, address);
     const errors = t.mock.method(console, "error", () => {});
     const docker = fakeDocker(t);
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Planned." })]);
@@ -1819,7 +1824,36 @@ for (const [wanted, address, names, hosts, file, said] of SERVICES_UP) {
     assert.equal(prompt.includes("- cache (redis) at 127.0.0.1:55002"), names.includes("cache"));
     assert.ok(prompt.includes("`.hive-services.env` at the root of the worktree"), prompt);
     assert.ok(prompt.includes("Your commands can connect to these at 127.0.0.1, though to no other host, and `hive test` runs the tests on this Mac with the variables in that file."), prompt);
+    if (url === null) assert.ok(!prompt.includes("from any device on this Mac's tailnet") && !prompt.includes("pull request that you open or edit"), prompt);
+    else {
+      assert.ok(prompt.includes(`- web at ${url}\n`), prompt);
+      assert.ok(prompt.includes("Put this URL in any pull request that you open or edit"), prompt);
+    }
+    assert.equal(existsSync(fileOf(checkout, "hive-services-app.txt")), url !== null, "the panel's note of the app");
     assert.deepEqual(settingsIn(claude.calls()[0]!.args).sandbox.network, { allowLocalBinding: true }, "nothing of the repo's own, such as the Docker socket");
+  });
+}
+
+/** Each row is a step of the default factory, its x-services, what ~/.hive/address holds, whether it gives a card beside what it asks, and the line that its hand-off ends with, or null when it ends as the agent gave it, and with the card. */
+const APP_LINES: [step: string, wanted: StepServices, address: string | null, gives: boolean, line: string | null][] = [
+  ["review", "all", "::1\n", false, "Running on the tailnet: web at http://[::1]:56009"],
+  ["review", "all", "::1\n", true, "Running on the tailnet: web at http://[::1]:56009"],
+  ["review", "all", null, false, null],
+  ["review", "data", "::1\n", false, null],
+  ["plan", "all", "::1\n", false, null],
+];
+
+for (const [step, wanted, address, gives, line] of APP_LINES) {
+  test(`the hand-off of ${step}, with x-services ${String(wanted)} and ${address === null ? "no ~/.hive/address" : "a tailnet address"}${gives ? ", which gives a card," : ""} ${line === null ? "says nothing of the app" : "ends with where the app is on the tailnet"}`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", SERVICES_YAML);
+    holdAddress(t, address);
+    fakeDocker(t);
+    fakeClaude(t, [answered("s1", { status: gives ? "needs-human" : "done", handoff: "Looked at it.\n", ...(gives && { cards: [timer] }) })]);
+    const run = { ...newRun("A card", checkout), handoffs: step === "plan" ? [] : [{ step: "build", text: "Built.", next: "review", session: "s0", answers: [] }] };
+    const ended = await runStep(factory, { ...factory.steps[step]!, services: wanted, ...(gives && { card: "Flow/research" }) }, run);
+    const own = `Looked at it.${gives ? cardsShown([timer], "Flow/research") : ""}`;
+    assert.equal(ended.text, line === null ? own : `${own}\n\n${line}`);
   });
 }
 

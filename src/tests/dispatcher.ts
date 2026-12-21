@@ -36,7 +36,7 @@ import { allKept, forget, keep, keptOf } from "./kept.ts";
 import type { Kept } from "./kept.ts";
 import { FROM_LAUNCHD } from "../launchd.ts";
 import { everyTick } from "./lease.ts";
-import { noteDispatched } from "../log.ts";
+import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
@@ -46,6 +46,7 @@ import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { readRun } from "../card/run-file.ts";
 import { asArgument, isOffIn, namesIn, offText } from "./off.ts";
+import { inTierOrder, tierIn, tierLines, tiersText } from "./tiers.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 
@@ -197,6 +198,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
         looking = setInterval(() => {
           desk.endLong();
           desk.lookOff();
+          desk.lookTiers();
         }, LOOK);
         on.listening?.(own, address);
         if (!stop.aborted) await once(stop, "abort");
@@ -279,6 +281,8 @@ interface Desk {
   endLong: () => void;
   /** Reads again which machines are switched off, and gives out or gives up runs when that has changed. */
   lookOff: () => void;
+  /** Reads again the tier of each machine, and gives out runs when that has changed. */
+  lookTiers: () => void;
   /** Does nothing more, and leaves every run as it is. */
   close: () => void;
 }
@@ -364,6 +368,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   let offNow = offIfRead() ?? "";
   let off = namesIn(offNow);
   const isOff = (worker: string) => isOffIn(off, worker);
+  /** The file of the tiers, as it was last read, and the tiers in it. One that can't be read counts as none, so that every machine is in tier 1. */
+  let tiersNow = tiersIfRead() ?? "";
+  let tiers = tierLines(tiersNow);
+  const tierOf = (worker: string) => tierIn(tiers, worker);
 
   const says = (text: string) => on.says?.(text);
   const recordRun = (run: Run, text: string) => record((run.name ??= nameOf(run.checkout)), text);
@@ -439,10 +447,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     follow(id, run, to, from).catch(() => to.destroy()); // Such as when someone removed the log.
   };
 
-  /** Gives out runs for as long as one waits that a free worker can have. One whose hive test isn't connected keeps its place. A worker that is switched off gets none. */
+  /** Gives out runs for as long as one waits that a free worker can have, to those of the lowest tier first, and within a tier to the one that asked first. One whose hive test isn't connected keeps its place. A worker that is switched off gets none. */
   const giveOut = () => {
     if (missing.size > 0) return;
-    for (const { worker, to, done } of [...free]) {
+    for (const { worker, to, done } of inTierOrder(free, tierOf)) {
       if (isOff(worker)) continue;
       const number = randomUUID();
       const not = [...runs].flatMap(([id, { to, notBy }]) => (to === null || notBy.has(worker) ? [id] : []));
@@ -646,10 +654,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const take = [...takes.values()].find(({ worker }) => worker === name);
     if (take !== undefined) {
       const run = runs.get(take.run);
-      return { name, state: "busy", why: null, isOff: isOff(name), since: take.since, checkout: run?.checkout ?? null, tests: run?.kept.tests() };
+      return { name, state: "busy", why: null, isOff: isOff(name), tier: tierOf(name), since: take.since, checkout: run?.checkout ?? null, tests: run?.kept.tests() };
     }
-    if (isOff(name)) return { name, state: "off", why: null, isOff: true, since, checkout: null };
-    return { name, state: isGone || why !== null ? "unreachable" : "idle", why, isOff: false, since, checkout: null };
+    if (isOff(name)) return { name, state: "off", why: null, isOff: true, tier: tierOf(name), since, checkout: null };
+    return { name, state: isGone || why !== null ? "unreachable" : "idle", why, isOff: false, tier: tierOf(name), since, checkout: null };
   };
 
   return {
@@ -821,6 +829,12 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       [offNow, off] = [now, namesIn(now)];
       settle();
     },
+    lookTiers: () => {
+      const now = tiersIfRead();
+      if (closed || now === null || now === tiersNow) return;
+      [tiersNow, tiers] = [now, tierLines(now)];
+      settle();
+    },
     close: () => {
       if (closed) return;
       closed = true;
@@ -836,6 +850,15 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 function offIfRead(): string | null {
   try {
     return offText();
+  } catch {
+    return null;
+  }
+}
+
+/** The file of the tiers, or null when it can't be read, which leaves things as they were. */
+function tiersIfRead(): string | null {
+  try {
+    return tiersText();
   } catch {
     return null;
   }

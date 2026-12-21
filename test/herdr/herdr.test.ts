@@ -15,7 +15,7 @@ import { SessionError } from "../../src/agent/claude.ts";
 import { clearLimitWait, limitWaitOf, noteLimitWait } from "../../src/agent/limit-wait.ts";
 import { clock } from "../../src/agent/resets.ts";
 import { END, readRoutine } from "../../src/spec/factory.ts";
-import { appendLine, logStep, logTests } from "../../src/log.ts";
+import { appendLine, logStep, logTests } from "../../src/card/log.ts";
 import { DISPATCHING, NOTIFYING, OWN, dispatcherFile, notifierFile } from "../../src/tests/reach.ts";
 import type { WorkerState } from "../../src/tests/reach.ts";
 import { routines } from "../../src/routine/routine.ts";
@@ -314,6 +314,27 @@ for (const [type, name, ended] of LIMIT_WAITS) {
     clearLimitWait(folder);
     assert.deepEqual(only(folder), [["Working", "build"]]);
     assert.match((await pass(watch))[0]!.text, /^build is running, since \d\d:\d\d$/);
+  });
+}
+
+/** Each row is what the note of a card's app on the tailnet holds, or null where there is none, and the app that the panel takes from it. Only an http:// URL counts, since the agent can write in git's folder. */
+const APPS: [note: string | null, app: { name: string; url: string } | null][] = [
+  ["web http://100.64.0.1:56009\napi http://100.64.0.1:56010\n", { name: "web", url: "http://100.64.0.1:56009" }],
+  ["web http://[fd7a:115c:a1e0::1]:56009\n", { name: "web", url: "http://[fd7a:115c:a1e0::1]:56009" }],
+  [null, null],
+  ["web https://100.64.0.1:56009\n", null],
+  ["web file:///etc/passwd\n", null],
+  ["web javascript:alert(1)\n", null],
+  ["the app is somewhere\n", null],
+  ["web http://\n", null],
+];
+
+for (const [note, app] of APPS) {
+  test(`the panel ${app === null ? "has no app" : "has the app"} of a card whose note of it ${note === null ? "isn't there" : `holds ${JSON.stringify(note)}`}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+    if (note !== null) writeFileSync(fileOf(folder, "hive-services-app.txt"), note);
+    assert.deepEqual(cardsOf([folder]).cards[0]!.app, app);
   });
 }
 

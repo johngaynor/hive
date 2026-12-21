@@ -542,6 +542,7 @@ const REGULAR_RUNS: [what: string, other: { state: string; since: number; tests?
   ["a run hasn't said how many tests it has", { state: "busy", since: NOW_MS - 46_000, tests: { ended: 87, failed: 0, all: null } }, 1, "87 so far:dim", "46s", "0%", ["1:blocked", " run waits:muted"]],
   ["a run has no counts", { state: "busy", since: NOW_MS - (3600 + 300) * 1000, tests: null }, 0, "running tests:dim", "1h 5m", "0%", ["0:blocked", " runs wait:muted"]],
   ["the machine is idle", { state: "idle", since: NOW_MS - 60_000 }, 3, "No tests:dim", "", "0%", ["3:blocked", " runs wait:muted"]],
+  ["the machine is switched off for test runs", { state: "off", since: NOW_MS - 60_000 }, 3, "off:dim", "", "0%", ["3:blocked", " runs wait:muted"]],
   ["the machine can't be reached", { state: "unreachable", since: NOW_MS - 60_000 }, 3, "unreachable:ansi1", "", "0%", ["3:blocked", " runs wait:muted"]],
 ];
 for (const [what, other, waits, run, time, done, wait] of REGULAR_RUNS) {
@@ -561,6 +562,7 @@ for (const [what, other, waits, run, time, done, wait] of REGULAR_RUNS) {
     assert.deepEqual(said("bar-machine-0"), ["john-ms-m5m:muted", "9%:foreground", " / :dim", "57%:foreground", "No tests:dim", ":dim"]);
     const figures = other.state === "unreachable" ? ["–:dim", " / :dim", "50%:dim"] : ["95%:ansi1", " / :dim", "50%:foreground"];
     assert.deepEqual(said("bar-machine-1"), ["john-mini-1:muted", ...figures, run, `${time}:dim`]);
+    if (other.state === "off") assert.equal(ids.get("bar-machine-1").tip, "off · 1m", "its tooltip says off where an idle one's says idle");
     assert.equal(ids.get("bar-machine-1-done").wide, done);
     assert.equal(ids.get("bar-machine-1-done").fill, "accent");
     const chart = ids.get("bar-machine-1-chart");

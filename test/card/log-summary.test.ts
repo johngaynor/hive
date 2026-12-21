@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { NOTHING_LOGGED, summary } from "../../src/card/log-summary.ts";
-import type { Entry } from "../../src/log.ts";
+import type { Entry } from "../../src/card/log.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { clonedRepo } from "../fake-claude.ts";
 

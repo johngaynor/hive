@@ -35,20 +35,23 @@ export interface FakeTelegram {
   count: () => number;
   /** Has each ask from now on fail so, or none with null. */
   fail: (fails: Fails) => void;
+  /** Has each message that it is asked to send from now on wait `ms` milliseconds before the fake answers, once it is in what the fake was asked. */
+  slow: (ms: number) => void;
 }
 
 /** Makes the fake. `token` is what goes in HIVE_TELEGRAM_TOKEN, or null for none. A message that it was asked to send has the id that is its number among those, from 1. */
 export function fakeTelegram(t: TestContext, { token = TOKEN as string | null, fails = null as Fails } = {}): FakeTelegram {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-telegram-")));
   t.after(() => rmSync(folder, { recursive: true }));
-  const [log, updates, failing, module] = [path.join(folder, "asked.jsonl"), path.join(folder, "updates.jsonl"), path.join(folder, "fails"), path.join(folder, "telegram.mjs")];
+  const [log, updates, failing, slowness, module] = [path.join(folder, "asked.jsonl"), path.join(folder, "updates.jsonl"), path.join(folder, "fails"), path.join(folder, "slow"), path.join(folder, "telegram.mjs")];
   writeFileSync(updates, "");
   writeFileSync(failing, fails ?? "");
+  writeFileSync(slowness, "0");
   writeFileSync(
     module,
     `import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
-const [log, updates, failing] = ${JSON.stringify([log, updates, failing])};
+const [log, updates, failing, slowness] = ${JSON.stringify([log, updates, failing, slowness])};
 const read = () => readFileSync(updates, "utf8").split("\\n").filter(Boolean).map((line) => JSON.parse(line));
 const sent = () => (existsSync(log) ? readFileSync(log, "utf8").split("\\n").filter((line) => line.includes('"method":"sendMessage"')).length : 0);
 globalThis.fetch = async (url, { body, signal }) => {
@@ -60,7 +63,9 @@ globalThis.fetch = async (url, { body, signal }) => {
   if (fails === "rejects" && method !== "getUpdates") return new Response(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: chat not found" }), { status: 400 });
   if (method !== "getUpdates") {
     appendFileSync(log, JSON.stringify({ token, method, body: asked }) + "\\n");
-    return Response.json({ ok: true, result: method === "getMe" ? { id: 1, is_bot: true, username: "hive_test_bot" } : method === "sendMessage" ? { message_id: sent() } : true });
+    const result = method === "getMe" ? { id: 1, is_bot: true, username: "hive_test_bot" } : method === "sendMessage" ? { message_id: sent() } : true;
+    if (method === "sendMessage") await setTimeout(Number(readFileSync(slowness, "utf8")));
+    return Response.json({ ok: true, result });
   }
   for (let tries = 0; tries < 40; tries++) {
     if (signal?.aborted) throw new DOMException("This operation was aborted", "AbortError");
@@ -83,5 +88,6 @@ globalThis.fetch = async (url, { body, signal }) => {
     asked: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Asked) : []),
     count: () => next - 100,
     fail: (fails) => writeFileSync(failing, fails ?? ""),
+    slow: (ms) => writeFileSync(slowness, String(ms)),
   };
 }

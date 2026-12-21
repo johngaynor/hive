@@ -9,6 +9,8 @@
 # paths would place them in one area, since nearly all of hive uses them. An
 # entry that ends in / is a folder, and stands for every file under it.
 all:
+  - src/card/log.ts
+  - src/git/code.ts
   - src/git/git.ts
   - src/git/worktree.ts
 
@@ -40,7 +42,7 @@ commands:
   stop: [src/card/hold.ts, src/card/run-file.ts]
   test: [src/tests/tests.ts, src/tests/changed.ts]
   dispatcher: [src/tests/dispatcher.ts, src/tests/worker.ts, src/launchd.ts]
-  worker: [src/tests/worker.ts, src/tests/reach.ts, src/code.ts]
+  worker: [src/tests/worker.ts, src/tests/reach.ts, src/git/code.ts]
   install worker: [src/launchd.ts, src/tests/reach.ts]
   install dispatcher: [src/launchd.ts, src/tests/reach.ts]
   install notifier: [src/launchd.ts, src/tests/reach.ts]
@@ -51,13 +53,14 @@ commands:
   uninstall watch: [src/launchd.ts, src/git/worktree.ts]
   machine off: [src/tests/off.ts, src/tests/stands.ts]
   machine on: [src/tests/off.ts, src/tests/stands.ts]
+  machine tier: [src/tests/tiers.ts, src/tests/stands.ts]
   notifier: [src/notify/run.ts, src/tests/reach.ts, src/launchd.ts]
   notifier pair: [src/notify/run.ts, src/tests/reach.ts]
   notifier unpair: [src/notify/run.ts]
   notifier test: [src/notify/run.ts]
   do: [src/routine/routine.ts, src/routine/ended.ts, src/card/card.ts, src/card/start.ts, src/card/detach.ts, src/spec/space.ts, src/spec/factory.ts]
   compute: [src/tests/compute.ts]
-  log: [src/card/log-summary.ts, src/log.ts]
+  log: [src/card/log-summary.ts, src/card/log.ts]
   watch: [src/watch/watch.ts, src/watch/watch-file.ts, src/watch/watch-close.ts, src/card/stop.ts]
   watching: [src/watch/watch-file.ts, src/spec/commands.ts, src/spec/space.ts, src/trackers/index.ts]
   design: [src/spec/design.ts, src/spec/commands.ts]

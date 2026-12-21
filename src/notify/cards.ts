@@ -59,6 +59,8 @@ export interface Sent {
   merge?: Omit<Offer, "held">;
   /** Set once a tap on its Merge has merged, so that another tap is passed over. */
   merged?: true;
+  /** Of the brief: the worktree and name of each card that it lists, in its order, which its buttons hold the index of. A brief is of no card itself, so its `worktree` is null. */
+  cards?: { worktree: string; name: string }[];
 }
 
 /** How the card in `worktree` stands now, as the Dashboard reads it, or null when there is none there or it can't be read. The Dashboard's code is loaded only then, so that a hive with no panel beside it runs as ever until an event of a card comes. */
@@ -105,10 +107,15 @@ export function messageOf(event: Event, card: Card | null, n: number, offer: Off
   return { text, sending: { silent: !PINGS.includes(event.event), buttons }, links, keys, actions, ...merge };
 }
 
-/** What a press's data asks of which message, or null when it is no such data. */
-export function pressOf(data: string): { n: number; letter: Letter } | null {
+/** The data of the brief's button, under the message with number `n`, that sends the message of the card it lists at `index`. */
+export const cardDataOf = (n: number, index: number): string => `${n}:c${index}`;
+
+/** What a press's data asks of which message: a button that acts, or one of the brief's, by the index of its card. Null when it is no such data. */
+export function pressOf(data: string): { n: number; letter: Letter } | { n: number; card: number } | null {
   const [, n, letter] = /^(\d+):([yarsmgx])$/.exec(data) ?? [];
-  return n === undefined ? null : { n: Number(n), letter: letter as Letter };
+  if (n !== undefined) return { n: Number(n), letter: letter as Letter };
+  const [, of, card] = /^(\d+):c(\d+)$/.exec(data) ?? [];
+  return of === undefined ? null : { n: Number(of), card: Number(card) };
 }
 
 /** What the human asked of a message: a button, or a reply with its text. */

@@ -10,7 +10,7 @@ import { closeIssue, closedBefore, sourceOf } from "../card/card.ts";
 import type { Closed, Closing } from "../card/card.ts";
 import type { Pull } from "../git/pulls.ts";
 import { dropKeptDesign, dropOwnDesign } from "../spec/design.ts";
-import { noteDid } from "../log.ts";
+import { noteDid } from "../card/log.ts";
 import { lockRun, readRun, saveRun } from "../card/run-file.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import type { Status, Watch } from "./watch.ts";
