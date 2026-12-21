@@ -18,6 +18,8 @@ export interface Run {
   started?: string;
   /** The step it starts at, which its card's labels settled as it began. A run saved before hive kept this has none, and starts at the factory's `first`. */
   start?: string;
+  /** Those of its card's labels, as it began, that a gate of its factory asks for, so that a later change of label moves nothing. It has none when the card had none of them, or was saved before hive kept them, and then no gate with a label asks. */
+  labels?: string[];
   /** Whether a watch started it, so that when that watch is stopped, the next one carries it on. One that the human started is theirs to go on with. */
   byWatch?: boolean;
   /** What became of its issue when it merged. It is kept only when the worktree couldn't be removed, so that the issue isn't seen to again. */

@@ -66,7 +66,7 @@ const step = (name, more = {}) => ({ name, agent: "foreman", main: true, model: 
 /** As graphOf gives hive's default. */
 const DEFAULT = {
   name: "Default",
-  steps: [step("research", { web: true, push: false }), step("plan"), step("build"), step("review", { agent: "reviewer", main: false }), step("pr", { model: "sonnet", card: "Flow/research" })],
+  steps: [step("research", { web: true, push: false }), step("plan", { gates: [{ name: "approve-plan", prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: "The card has the label approve-plan of the group Flow.", label: "Flow/approve-plan" }] }),step("build"), step("review", { agent: "reviewer", main: false }), step("pr", { model: "sonnet", card: "Flow/research" })],
   starts: [{ step: "research", label: "Flow/research" }, { step: "plan" }],
   edges: [
     { from: "research", to: "plan", when: "The human approved something." },
@@ -83,7 +83,7 @@ const DEFAULT = {
 const GATED = {
   name: "Gated",
   steps: [
-    step("build", { model: "", web: true, push: false, card: "Flow/research", gates: [{ name: "lint", prompt: "Run the linter.", outputs: "What it said." }, { name: "types", prompt: "Check the types.", outputs: "What it said." }] }),
+    step("build", { model: "", web: true, push: false, card: "Flow/research", gates: [{ name: "lint", prompt: "Run the linter.", outputs: "What it said." }, { name: "types", prompt: "Check the types.", outputs: "What it said.", label: "Flow/typed" }] }),
     step("check", { agent: "checker", main: false, model: "sonnet" }),
   ],
   starts: [{ step: "build" }],
@@ -323,7 +323,7 @@ function stepBox(t, id, { x, y, w, h }, { name, agent, main, model, web, push, c
   return v_flex().id(id).absolute().left(x).top(y).w(w).h(h).px(8).py(6).gap(2).overflow_hidden().rounded(4).border_1().border_color(t.border).bg(t.background).text_size(11)
     .child(h_flex().gap(6).items_center()
       .child(div().min_w(0).truncate().font_family(MONO).font_semibold().text_color(t.foreground).child(name))
-      .when(gates.length > 0, (el) => el.child(div().id(`${id}-gates`).flex_none().size(10).tooltip(`gates: ${gates.map((gate) => gate.name).join(", ")}`).child(paint(DIAMOND, t.accent)))))
+      .when(gates.length > 0, (el) => el.child(div().id(`${id}-gates`).flex_none().size(10).tooltip(`gates: ${gates.map((gate) => (gate.label === undefined ? gate.name : `${gate.name} (${gate.label})`)).join(", ")}`).child(paint(DIAMOND, t.accent)))))
     .child(h_flex().gap(6)
       .child(div().min_w(0).truncate().text_color(t.muted).child(agent))
       .child(div().flex_none().text_color(t.dim).child(main ? "main session" : "fresh session")))
