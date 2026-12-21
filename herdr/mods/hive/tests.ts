@@ -31,6 +31,10 @@ export interface Row {
   since: number | null;
   /** How many of its tests have ended and failed, and how many there are, or null when that isn't known. */
   tests: { ended: number; failed: number; all: number | null } | null;
+  /** The areas of the tests that its run is of, or none when it is of them all. Left out when nothing is known of its run: by a dispatcher of an older hive, and on this computer's row when no dispatcher runs. */
+  areas?: string[];
+  /** The shard of all the tests that its run is, such as 2/4, or "" when it is no shard. Left out as `areas` is. */
+  shard?: string;
   /** The ID of the card whose tests it runs, such as LAB-718. Left out when there is none: the card didn't come from an issue, or it is a run by hand. */
   id?: string;
   /** Whether it is switched off for test runs, also while it still has a run. Only a row of the dispatcher's has it, so the Machines tab has a switch only while one runs. */
@@ -59,8 +63,8 @@ function rowIn(stand: Stand): Row {
 }
 
 /** What a machine that the dispatcher has does. */
-function stateIn({ name, state, why, since, checkout, tests, isOwn }: Stand): Row {
-  if (checkout !== null) return { name, state, since, ...runIn(checkout, isOwn, tests) };
+function stateIn({ name, state, why, since, checkout, tests, isOwn, areas, shard }: Stand): Row {
+  if (checkout !== null) return { name, state, since, ...runIn(checkout, isOwn, tests, areas === undefined || shard === undefined ? undefined : { areas, shard }) };
   if (state === "unreachable") return { name, state, text: "unreachable", more: `can't run the tests: ${why}`, since, tests: null };
   if (state === "off") return { name, state, text: "off", more: "switched off for test runs", since, tests: null };
   // The tests of a routine that began before the dispatcher did run here without it.
@@ -76,10 +80,20 @@ function rowHere(name = ownNameOrOwn()): Row {
   return { name, state: "busy", since, ...(checkout === null ? { text: "running tests", more: null, tests: null } : runIn(checkout)) };
 }
 
-/** What the run of the tests of `checkout` is for, and how far it is. A run by hand has no step. `isOwn` is false for a run of a worker that was started with hive worker. `tally` is what the dispatcher says of its tests, which one of an older hive doesn't. */
-function runIn(checkout: string, isOwn = true, tally?: Tally): Pick<Row, "text" | "more" | "tests" | "id"> {
+/** The areas and the shard of a run, as the dispatcher says them. */
+type Of = Required<Pick<Row, "areas" | "shard">>;
+
+/** Which of the tests a run is of, for the tooltip, with every area, or nothing when that isn't known. */
+function ofWhich(of?: Of): string {
+  if (of === undefined) return "";
+  if (of.shard !== "") return `, shard ${of.shard.replace("/", " of ")} of all the tests`;
+  return of.areas.length > 0 ? `, the areas ${of.areas.join(" ")}` : ", all the tests";
+}
+
+/** What the run of the tests of `checkout` is for, and how far it is. A run by hand has no step. `isOwn` is false for a run of a worker that was started with hive worker. `tally` is what the dispatcher says of its tests, and `of` its areas and shard, which one of an older hive doesn't. */
+function runIn(checkout: string, isOwn = true, tally?: Tally, of?: Of): Pick<Row, "text" | "more" | "tests" | "id" | "areas" | "shard"> {
   const name = path.basename(checkout);
-  const doing = (text: string, tests: Row["tests"], id: string | null = null) => ({ text, more: `${text}, in ${checkout}`, tests, ...(id === null ? {} : { id }) });
+  const doing = (text: string, tests: Row["tests"], id: string | null = null) => ({ text, more: `${text}${ofWhich(of)}, in ${checkout}`, tests, ...(id === null ? {} : { id }), ...of });
   try {
     const run = readRun(checkout);
     const { ended, failed, all } = countOf(checkout, tally);

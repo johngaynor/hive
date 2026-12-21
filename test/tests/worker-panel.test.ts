@@ -41,7 +41,7 @@ test("the panel and the watch say whose tests each machine runs, how far they ar
     const { waiting, rows, dispatcher } = await lineNow();
     return [dispatcher, waiting, ...rows.map(({ name, state, text, more, tests }) => [name, state, text, more, tests])];
   };
-  const its = ({ checkout }: Named) => ["busy", "a-card · plan", `a-card · plan, in ${checkout}`, { ended: 1, failed: 0, all: 3 }];
+  const its = ({ checkout }: Named) => ["busy", "a-card · plan", `a-card · plan, all the tests, in ${checkout}`, { ended: 1, failed: 0, all: 3 }];
   const busy = [true, 2, ["this Mac", ...its(a)], ["mini", ...its(c)]];
   await until("each has told of its first test", async () => JSON.stringify(await shows()) === JSON.stringify(busy), 5).catch(() => {});
   assert.deepEqual(await shows(), busy);
@@ -111,8 +111,8 @@ test("the panel reads how busy each worker's machine is over SSH by its name, an
   const { cpu, memory } = second!.reading!;
   assert.ok(cpu >= 0 && cpu <= 100 && memory > 0 && memory <= 100, `${cpu}% and ${memory}% are no shares`);
   assert.deepEqual((await lineNow()).rows.map(({ name, state, more }) => [name, state, more]), [
-    ["this Mac", "busy", `a-card · plan, in ${a.checkout}`],
-    ["deaf", "busy", `a-card · plan, in ${b.checkout}`],
+    ["this Mac", "busy", `a-card · plan, all the tests, in ${a.checkout}`],
+    ["deaf", "busy", `a-card · plan, all the tests, in ${b.checkout}`],
     ["mini", "idle", null],
   ]);
   await finish(a, home);
