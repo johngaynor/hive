@@ -6,10 +6,10 @@
 // repo's hive.yaml names that were closed more than a day ago.
 
 import { hasCard } from "../card/breakdown.ts";
-import { closeIssue, closedBefore } from "../card/card.ts";
+import { closeIssue, closedBefore, sourceOf } from "../card/card.ts";
 import type { Closed, Closing } from "../card/card.ts";
 import type { Pull } from "../git/pulls.ts";
-import { dropKeptDesign } from "../spec/design.ts";
+import { dropKeptDesign, dropOwnDesign } from "../spec/design.ts";
 import { noteDid } from "../log.ts";
 import { lockRun, readRun, saveRun } from "../card/run-file.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -66,6 +66,8 @@ async function clearAway(watch: Watch, card: Worktree, pull: Pull, stop?: AbortS
     if (failed !== undefined) tellParent(watch, failed.closing, failed.part);
     const kept = removeWorktree(card, pull.commit);
     if (kept === null) {
+      const issue = sourceOf(run.card);
+      if (issue !== null) dropOwnDesign(watch.repo, issue.name); // Its worktree is gone, so no step copies its design again.
       const told = run.closing?.closed === null; // By how the card stood until now.
       watch.on.merged?.(nameOf(card), pull, told ? null : closing);
       noteDid(watch.repo, { name: issueOf(run), text: `Merged, ${numberOf(pull)}. Its worktree and branch are gone.`, pull: numberOf(pull) });
