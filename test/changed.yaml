@@ -1,6 +1,7 @@
 # What hive test --changed reads, beside the paths of the changed files. It
 # places a changed test file as its own area, a file under src/<folder>/ as the
 # area <folder> when test/<folder>/ is there, and a file under herdr/ as herdr.
+# A file under src/cli/ has no area of its own, as commands: below says.
 # Anything else runs all the tests. A changed source file also runs the areas
 # of the files whose relative imports reach it, placed by the same rules, and
 # followed through any that they don't place, such as a helper in test/.
@@ -23,19 +24,22 @@ all:
 # stands for install worker, install notifier and the rest.
 #
 # commands: gives the modules that src/cli.ts calls for each command it
-# handles, by its one or two words. A changed source file runs each test that
-# starts a command whose modules are that file or reach it through imports. A
-# change to src/cli.ts runs every test that starts a command. Each command that
-# src/cli.ts handles is here, and test/tests/changed.test.ts fails when one isn't.
+# handles, by its one or two words. A command whose code is in its group's file
+# in src/cli/, such as src/cli/space.ts, has that file first. A changed source
+# file runs each test that starts a command whose modules are that file or
+# reach it through imports. A change to src/cli.ts, or to a file under src/cli/
+# that no command here names, such as src/cli/out.ts, runs every test that
+# starts a command. Each command that src/cli.ts handles is here, and
+# test/tests/changed.test.ts fails when one isn't.
 commands:
   show: [src/spec/factory.ts]
   factories: [src/spec/space.ts]
-  space new: [src/spec/space-edit.ts]
-  space factory: [src/spec/space-edit.ts]
-  space design: [src/spec/space-edit.ts, src/spec/design.ts]
-  space repo: [src/spec/space-edit.ts]
-  space rename: [src/spec/space-edit.ts]
-  space remove: [src/spec/space-edit.ts]
+  space new: [src/cli/space.ts, src/spec/space-edit.ts]
+  space factory: [src/cli/space.ts, src/spec/space-edit.ts]
+  space design: [src/cli/space.ts, src/spec/space-edit.ts, src/spec/design.ts]
+  space repo: [src/cli/space.ts, src/spec/space-edit.ts]
+  space rename: [src/cli/space.ts, src/spec/space-edit.ts]
+  space remove: [src/cli/space.ts, src/spec/space-edit.ts]
   run: [src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/space.ts, src/spec/factory.ts]
   answer: [src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/commands.ts, src/spec/factory.ts]
   resume: [src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/commands.ts, src/spec/factory.ts]

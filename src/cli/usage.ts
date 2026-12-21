@@ -1,0 +1,100 @@
+// What hive prints when it can't take a command: a line or more on each that it
+// takes. A new command adds its own here, beside those of its group.
+
+export const USAGE = `Usage:
+  hive show <factory>         Check a factory and print its steps
+  hive show <factory> --mermaid
+                              Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
+  hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, its own factories and hive's,
+                              and what is wrong with any that can't be used. With --json, for a program, with each usable factory's graph
+  hive space new <name> --repo <main folder> [--factory <factory>] [--dry-run] [--json]
+                              Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
+                              the factory, hive:default when none is given. Each check is made first, and a refusal writes nothing.
+                              With --dry-run, say what would be written and write nothing. With --json, for a program
+  hive space factory <space> <factory> [--dry-run] [--json]
+                              Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
+                              The file's comments and other keys stay as they were, and cards under way keep their factory.
+                              Each check is made first, and a refusal writes nothing. --dry-run and --json as above
+  hive space design <space> <system|prototypes> <link> [--dry-run] [--json]
+  hive space design <space> <system|prototypes> --remove [--dry-run] [--json]
+                              Set the link of that design under design in the space's hive.yaml, one https://claude.ai/ link with
+                              artifact in its path, or with --remove take it out. The file's comments and other keys stay as they were,
+                              and cards under way keep their copy. Each check is made first, and a refusal writes nothing. --dry-run and --json as above
+  hive space repo <space> <main folder> [--dry-run] [--json]
+  hive space repo <space> --remove [--dry-run] [--json]
+                              Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out.
+                              Each check is made first, and a refusal changes nothing. A watch of either repo has to be started again
+  hive space rename <space> <new name> [--label] [--dry-run] [--json]
+                              Rename the space's folder, unless a card is under way through one of its own factories. Say how many
+                              open issues still have the old label Space/<space>, and when a watch has to be started again.
+                              With --label, rename that label in Linear to Space/<new name> first, and the folder only once it is
+  hive space remove <space> [--dry-run] [--json]
+                              Delete the space's folder, the links in its repos and its own factories, and never a repo that a link leads to.
+                              It refuses while anything in its repos is no link, or a card under way goes through one of its own factories.
+                              With --dry-run, say what would be removed and remove nothing. With --json, for a program
+  hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
+                              The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
+  hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
+  hive answer <text>          In a card's worktree, answer what its run asks you,
+                              or tell a step that failed or stopped what to do differently
+  hive resume                 In a card's worktree, pick up its run, such as at a step that failed
+  hive stop                   In a card's worktree, stop its run, whichever terminal it is in, or only this card when hive watch runs it.
+                              No watch runs it again until resume or answer goes on with it.
+                              One that waits on its pull request is held too: no watch sends it back, and GitHub doesn't merge it by itself
+  hive test [<area>...]       Run all the tests of the checkout you are in with just test, as a card's agents do.
+                              They run through hive dispatcher while that runs, also on each machine with a hive worker.
+                              Otherwise they run here, at once.
+                              With areas, run only those, wherever that is, when just test takes them
+  hive test --changed         Run only the areas of what changed against origin's default branch, committed or not, after saying which and why.
+                              A file that it can't place by its path runs all the tests
+  hive dispatcher             Take every hive test on this computer and run one at a time, until you stop it.
+                              Each card has a queue, and each routine, and each checkout where you run hive test, and the queues take turns
+  hive worker <address> [<name>]
+                              On another computer, run what the dispatcher at that address has waiting too, one at a time, until you stop it.
+                              The name is what ssh knows this computer by, when that isn't its hostname
+  hive install worker <address> [<name>]
+                              On a Mac, have that worker start now, at each login and again each time that it ends,
+                              in place of the one that was installed before
+  hive uninstall worker       Stop the worker that was installed, and have it start no more
+  hive install dispatcher     On a Mac, have the dispatcher start now, at each login and again when it crashes or ends with an error.
+                              One that runs already goes on, and once you stop it, it stays off until the next login
+  hive uninstall dispatcher   Stop the dispatcher that was installed, and have it start no more
+  hive machine off <name>     Have the dispatcher give that machine no new runs, by the name that Tests in Herdr shows, such as "this Mac".
+                              Its worker stays up, and a run that it has goes on to its end. It stays so until hive machine on
+  hive machine on <name>      Have the dispatcher give that machine runs again
+  hive machine tier <name> <n>
+                              Have the dispatcher give that machine a run only when no machine of a lower tier is free.
+                              Every machine is in tier 1 until it is set, also one that isn't connected yet
+  hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
+                              The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
+  hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
+  hive notifier unpair        Forget the chat that is paired
+  hive notifier test          Send the chat that is paired a test message, whether or not the notifier runs
+  hive install notifier       On a Mac, have the notifier start now, at each login and again when it crashes or ends with an error.
+                              One that runs already goes on, and once you stop it, it stays off until the next login
+  hive uninstall notifier     Stop the notifier that was installed, and have it start no more
+  hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
+                              It can make an issue too, in the team that the repo's hive.yaml names, and start its card,
+                              or add to the open one it made before.
+                              With no name, list the routines there are
+  hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
+  hive log                    Sum up the log of the repo you are in: for each step its runs, minutes and dollars, then how often
+                              review sent a card back to build, a step asked you and a run of the tests failed, each with on how many cards
+  hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
+  hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
+                              of the Linear team that the repo's hive.yaml names
+  hive design                 List the designs on claude.ai that the hive.yaml of the repo's space or the repo's own names, the space's
+                              winning, each with the folder that a chat saves its files into, and when they were saved there.
+                              In the folder of a space with several repos, list only those that the space's hive.yaml names
+  hive design saved <system|prototypes>
+                              Record that a chat has just saved that design's files, from the link that hive design lists.
+                              Each card's worktree made from then on gets a copy of them
+  hive design card <issue>    Make and print the folder that a chat saves the files of the design that the issue links itself into,
+                              before its card starts, and list those saved there. Each step of the card gets a copy of them
+  hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
+                              then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
+  hive install watch <repo folder>...
+                              On a Mac, have a watch of each of these repos start at each login, and only then
+  hive uninstall watch [<repo folder>...]
+                              Have the watches of these repos start at login no more, or with none named, all of them.
+                              One that runs goes on`;
