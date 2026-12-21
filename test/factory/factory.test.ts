@@ -39,7 +39,7 @@ test("the default factory reads as plan, build, review, qa, pr, with research fi
   assert.deepEqual(steps.map(({ name, may }) => [name, may]), [["research", "edit"], ["fast", "change"], ["plan", "change"], ["build", "change"], ["review", "read"], ["qa", "change"], ["pr", "change"]], "the step that reads them may not push, and the reviewer may only read");
   assert.deepEqual(graphOf(factory).steps.map(({ may }) => may), steps.map(({ may }) => may), "the graph has them too");
   assert.deepEqual(steps.filter(({ findings }) => findings).map(({ name }) => name), ["review"], "only review gives its findings to the log");
-  assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/research"]], "only pr gives cards, which start at research");
+  assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/fast"]], "only pr gives cards, which start at fast");
   assert.deepEqual(steps.map(({ services }) => services), ["none", "data", "none", "data", "all", "all", "all"], "fast and build have the data, and review, qa and pr the whole stack, which stays up across them");
   assert.deepEqual(graphOf(factory).steps.map(({ services }) => services), ["none", "data", "none", "data", "all", "all", "all"], "the graph has them too");
   assert.deepEqual(steps.filter(({ testsFirst }) => testsFirst).map(({ name }) => name), ["fast"], "only the fast track's runs of the tests go out before the others");
@@ -115,6 +115,11 @@ const FAST: [what: string, rule: RegExp][] = [
   ["not to run hive test with no areas", /Don't run `hive test` with no areas/],
   ["to say that the run of all the tests is left to the pull request's checks", /run of all the tests is left to the pull request's checks/],
   ["to say that no review step and no qa step saw the change", /no review step and no qa step saw the change/],
+  ["that its label is there for a small, urgent change of the human's, or for a test that failed in another card", /The label is there for one of two reasons: the human put it there for a small, urgent change[^\n]*, or hive made the card for a test that failed on another card's pull request[^\n]* and that that card's change didn't explain/],
+  ["how to tell a card that hive made for a failed test", /`Made by hive for the failed case <hash>, in the repo <repo>\.`/],
+  ["to find why such a test failed before it changes anything, and to fix the cause", /\*\*Find why the case failed before you change anything\*\*[^\n]*\n(?:[^\n]*\n)*?[^\n]*\*\*Fix the cause\.\*\*/],
+  ["never to make such a test pass by weakening, skipping or retrying it", /Never make the case pass by weakening it, skipping it or retrying it/],
+  ["to ask the human, with nothing changed, when it can't find the cause or can't make such a test fail", /\*\*When you can't find the cause, or can't make the case fail,\*\* change nothing and hand off as needs-human, with what you tried[^\n]*no commit[^\n]*`git status` shows no changes/],
 ];
 for (const [what, rule] of FAST) {
   test(`the fast step is told ${what}`, () => {
