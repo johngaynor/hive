@@ -10,8 +10,9 @@ import type { TestContext } from "node:test";
 import { saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
+import { clock } from "../../src/agent/resets.ts";
 import { CLI, test } from "../dispatching.ts";
-import { clonedRepo, copyOfDefault, newRun, ownSpaceFolder, swap, until } from "../fake-claude.ts";
+import { clonedRepo, copyOfDefault, newRun, ownSpaceFolder, setEnv, swap, until } from "../fake-claude.ts";
 import { FACTORY } from "../fake-cli.ts";
 import { fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram } from "../fake-telegram.ts";
@@ -19,16 +20,55 @@ import type { Asked, FakeTelegram } from "../fake-telegram.ts";
 const PAIRED = 111;
 const OTHER = 222;
 
-/** The notifier's own folder, fresh for the test, with the chat PAIRED paired, and the fake. */
-function fresh(t: TestContext): FakeTelegram {
+/** What Claude Code prints when it is asked how much is used, cut to what hive reads, as in test/herdr/limits.test.ts. */
+const answer = (response: object, request_id = "limits") => `{"type":"system"}\n${JSON.stringify({ type: "control_response", response: { subtype: "success", request_id, response } })}\n`;
+/** That of an account called `email`, which has used `weekly` percent of its weekly limit, which starts again at `resets`. */
+const used = (email: string, weekly: number, resets: Date) =>
+  answer({ account: { email } }, "who") + answer({ rate_limits_available: true, rate_limits: { seven_day: { utilization: weekly, resets_at: resets.toISOString() } } });
+
+const LATER = new Date(2100, 0, 1);
+/** How the brief says when LATER is. */
+const later = () => clock(LATER, new Date());
+
+/**
+ * Accounts that the claude first on the PATH answers for: the usual one, and one
+ * for each folder in ~/.hive/accounts, so that the brief starts no real claude.
+ * One without an answer fails, with "no answer".
+ */
+function signedIn(t: TestContext, usual: string, others: Record<string, string | null>): void {
+  const home = homedir();
+  const accounts = path.join(home, ".hive/accounts");
+  const bin = path.join(home, "claude-bin");
+  const clear = () => {
+    for (const one of [accounts, bin, path.join(home, "answer")]) rmSync(one, { recursive: true, force: true });
+  };
+  clear();
+  t.after(clear);
+  writeFileSync(path.join(home, "answer"), usual);
+  for (const [name, output] of Object.entries(others)) {
+    mkdirSync(path.join(accounts, name), { recursive: true });
+    if (output !== null) writeFileSync(path.join(accounts, name, "answer"), output);
+  }
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "claude"), '#!/bin/sh\ncat > /dev/null\ncd "${CLAUDE_CONFIG_DIR:-$HOME}"\n[ -e answer ] || { echo "no answer" >&2; exit 1; }\ncat answer\n');
+  chmodSync(path.join(bin, "claude"), 0o755);
+  setEnv(t, "PATH", `${bin}${path.delimiter}${process.env.PATH}`);
+}
+
+/** The notifier's own folder, fresh for the test, with the chat PAIRED paired, and the fake, with one account signed in, which has used 20% unless `others` or `usual` say otherwise. */
+function fresh(t: TestContext, others: Record<string, string | null> = {}, usual = used("me@acme.test", 20, LATER)): FakeTelegram {
   const folder = path.join(homedir(), ".hive/notifier");
   const clear = () => rmSync(folder, { recursive: true, force: true });
   clear();
   t.after(clear);
   mkdirSync(folder, { recursive: true });
   writeFileSync(path.join(folder, "chat"), `${PAIRED}\n`);
+  signedIn(t, usual, others);
   return fakeTelegram(t);
 }
+
+/** The Usage section of the one account that `fresh` signs in by default. */
+const usage = () => ["", "Usage:", `me@acme.test: Weekly 20% · ${later()}`];
 
 /** Starts hive notifier on this home folder, with the fake, and waits until it reads the updates. */
 async function startNotifier(t: TestContext, telegram: FakeTelegram) {
@@ -63,7 +103,8 @@ function gated(t: TestContext): string {
   return factory;
 }
 
-const NOTHING = "Agents: 0 working, 0 wait for you, 0 stuck or failed\n\nNeeds you:\nNothing needs you.";
+/** The brief with no cards, and the one account of `fresh`. */
+const nothing = () => ["Agents: 0 working, 0 wait for you, 0 stuck or failed", ...usage(), "", "Needs you:", "Nothing needs you."].join("\n");
 
 for (const command of ["/brief", "/executive_brief", "/brief@hive_bot", " /executive_brief@hive_bot "]) {
   test(`the paired chat that sends ${JSON.stringify(command)} gets one plain brief, with no buttons`, async (t) => {
@@ -75,7 +116,7 @@ for (const command of ["/brief", "/executive_brief", "/brief@hive_bot", " /execu
     const [brief, ...more] = sentOf(telegram);
     assert.deepEqual(more, []);
     assert.equal(brief!.body.chat_id, PAIRED);
-    assert.equal(textOf(brief!), NOTHING);
+    assert.equal(textOf(brief!), nothing());
     assert.equal(brief!.body.reply_markup, undefined);
     assert.doesNotMatch(textOf(brief!), /[|`]/);
     assert.equal(await notifier.stop(), 130);
@@ -118,11 +159,31 @@ test("the brief counts the cards of every space's repos and lists those that nee
   await until("the brief is sent", () => sentOf(telegram).length === 1);
   assert.deepEqual(textOf(sentOf(telegram)[0]!).split("\n"), [
     "Agents: 0 working, 2 wait for you, 1 stuck or failed",
+    ...usage(),
     "",
     "Needs you:",
     "gave-up: Gave up, is stuck",
     "gate-me: Gate me, waits at a gate to approve",
     "ask-me: Ask me, asks a question",
+  ]);
+  assert.equal(await notifier.stop(), 130);
+});
+
+test("Usage has a line for each Claude account, the usual one first: its weekly figure, – for one that has started again since, or why it has none", async (t) => {
+  const telegram = fresh(t, { b: used("b@acme.test", 70, new Date(2000, 0, 1)), broken: null }, used("me@acme.test", 40.4, LATER));
+  const notifier = await startNotifier(t, telegram);
+  telegram.send(PAIRED, "/brief");
+  await until("the brief is sent", () => sentOf(telegram).length === 1);
+  assert.deepEqual(textOf(sentOf(telegram)[0]!).split("\n"), [
+    "Agents: 0 working, 0 wait for you, 0 stuck or failed",
+    "",
+    "Usage:",
+    `me@acme.test: Weekly 40% · ${later()}`,
+    "b@acme.test: Weekly –",
+    "broken: Claude Code can't say how much is used: no answer",
+    "",
+    "Needs you:",
+    "Nothing needs you.",
   ]);
   assert.equal(await notifier.stop(), 130);
 });

@@ -18,7 +18,7 @@ import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { wrongWith } from "../git/worktree.ts";
 import { reposOfSpaces } from "../spec/space.ts";
-import { briefOf, cardsOfRepos, isBrief } from "./brief.ts";
+import { accountsOf, briefOf, cardsOfRepos, isBrief } from "./brief.ts";
 import { MERGING, buttonsOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
 import type { Asked, Letter, Sent } from "./cards.ts";
 import { NOTIFIERS } from "./index.ts";
@@ -231,11 +231,12 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
   await editSent(service, token, sent, `${sent.text}\n\n${outcome}`, [sent.links], on);
 }
 
-/** Sends the paired chat the brief of the cards of every repo of every space. It isn't kept with the messages of events, so a reply to it finds nothing, and does nothing. When the spaces can't be read, the chat and the notifier's output are told why in its place. When it can't be sent, the notifier says why, and goes on. */
+/** Sends the paired chat the brief of the cards of every repo of every space, and of the usage of each Claude account, which it waits for while the cards are read. It isn't kept with the messages of events, so a reply to it finds nothing, and does nothing. When the spaces can't be read, the chat and the notifier's output are told why in its place. When it can't be sent, the notifier says why, and goes on. */
 async function sendBrief(service: Notifier, token: string, chat: string, on: Told): Promise<void> {
+  const usage = accountsOf(); // It never rejects: it gives why the accounts can't be read in their place.
   let text: string;
   try {
-    text = briefOf(await cardsOfRepos(reposOfSpaces(), (line) => on.says(line)));
+    text = briefOf(await cardsOfRepos(reposOfSpaces(), (line) => on.says(line)), await usage);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     on.says(error.message);

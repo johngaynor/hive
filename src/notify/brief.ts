@@ -1,10 +1,13 @@
 // The brief that the paired chat gets when it sends /brief or /executive_brief:
-// how many cards of every space work, wait for the human, or are stuck, and a
-// line for each that needs the human. The cards are read as the Dashboard reads
-// them, and no Claude is behind it. It is plain lines, to read at a glance on a
-// phone.
+// how many cards of every space work, wait for the human, or are stuck, how much
+// of each Claude account's weekly limit is used, and a line for each card that
+// needs the human. The cards are read as the Dashboard reads them, the accounts
+// as Herdr's Usage widget reads them, and no Claude is behind it: each account's
+// claude is only asked how much is used, as for /usage. It is plain lines, to read
+// at a glance on a phone.
 
 import type { Card } from "../../herdr/mods/hive/cards.ts";
+import type { Account } from "../../herdr/mods/hive/limits.ts";
 
 /** The most cards that the brief has a line for. The rest are counted in one line after them. */
 export const MOST_LINES = 10;
@@ -46,12 +49,40 @@ export async function cardsOfRepos(repos: string[], says: (line: string) => void
   });
 }
 
-/** The text of the brief of `cards`: the counts of Agents, then the line of each card that needs the human, by status as the Dashboard puts them and then the newest first, at most MOST_LINES of them. */
-export function briefOf(cards: Pick<Card, "id" | "name" | "title" | "status" | "since">[]): string {
+/** The Claude accounts, as `read` gives them, which is limits.ts's `accounts` by default, or why they can't be read. Each account that fails says so itself, so this is only for when none can be. */
+export async function accountsOf(read?: () => Promise<Account[]>): Promise<Account[] | string> {
+  try {
+    return await (read ?? (await import("../../herdr/mods/hive/limits.ts")).accounts)();
+  } catch (error) {
+    // Any error: the accounts that can't be read leave the rest of the brief as it is.
+    return `The accounts' usage can't be read: ${error instanceof Error ? error.message.trim() : String(error)}`;
+  }
+}
+
+// What follows says of an account what the Usage widget says, by the rules of `row` and `noteOf` in
+// herdr/mods/hive/usage.js, which node can't load, since it imports Herdr's own module. Keep the two alike.
+
+/** What is said in place of the figures when an account has none and no problem, as usage.js's NO_LIMITS. */
+const NO_LIMITS = "None: signed out, or on an API key.";
+/** What an account is called when Claude Code gives no email for it, as the settings call it. */
+const UNNAMED = "The account claude is signed in to";
+
+/** The line of `account` in Usage, such as `me@acme.test: Weekly 56% · Mon 6am`: its weekly figure, or `–` for one that isn't known or has started again since, or why it has no figures. */
+export function usageLine({ name, limits, problem }: Pick<Account, "name" | "limits" | "problem">, now = Date.now()): string {
+  const note = problem ?? (limits === null ? NO_LIMITS : null);
+  if (note !== null) return `${name ?? UNNAMED}: ${note}`;
+  const weekly = limits?.weekly;
+  const figure = !weekly || weekly.resetsAt <= now ? "–" : `${Math.min(100, Math.round(weekly.used))}% · ${weekly.resets}`;
+  return `${name ?? UNNAMED}: Weekly ${figure}`;
+}
+
+/** The text of the brief of `cards` and `usage`: the counts of Agents, then the line of each account, or why they can't be read, then the line of each card that needs the human, by status as the Dashboard puts them and then the newest first, at most MOST_LINES of them. */
+export function briefOf(cards: Pick<Card, "id" | "name" | "title" | "status" | "since">[], usage: Account[] | string, now = Date.now()): string {
   const count = (kind: string) => cards.filter(({ status }) => COUNTS[status] === kind).length;
   const agents = `Agents: ${count("working")} working, ${count("waiting")} wait for you, ${count("stuck")} stuck or failed`;
+  const accounts = typeof usage === "string" ? [usage] : usage.map((account) => usageLine(account, now));
   const needs = cards.filter(({ status }) => NEEDS[status] !== undefined).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || b.since - a.since);
   const lines = needs.slice(0, MOST_LINES).map((card) => `${card.id ?? card.name}: ${card.title}, ${NEEDS[card.status]}`);
   if (needs.length > MOST_LINES) lines.push(`and ${needs.length - MOST_LINES} more`);
-  return [agents, "", "Needs you:", ...(lines.length > 0 ? lines : ["Nothing needs you."])].join("\n");
+  return [agents, "", "Usage:", ...accounts, "", "Needs you:", ...(lines.length > 0 ? lines : ["Nothing needs you."])].join("\n");
 }
