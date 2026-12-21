@@ -59,6 +59,7 @@ commands:
   watching: [src/watch/watch-file.ts, src/spec/commands.ts, src/spec/space.ts, src/trackers/index.ts]
   design: [src/spec/design.ts, src/spec/commands.ts]
   design saved: [src/spec/design.ts, src/spec/commands.ts]
+  design card: [src/spec/design.ts, src/spec/commands.ts]
   services: [src/spec/services.ts, src/spec/commands.ts]
   carry-on: [src/card/detach.ts, src/card/run.ts, src/card/run-file.ts, src/card/breakdown.ts, src/spec/factory.ts]
 

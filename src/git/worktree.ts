@@ -9,7 +9,7 @@ import { existsSync, rmSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { readRepo } from "../spec/commands.ts";
-import { copyDesigns, copyKeptDesign, repoNamed } from "../spec/design.ts";
+import { copyDesigns, copyKeptDesign, copyOwnDesign, repoNamed } from "../spec/design.ts";
 import type { NamedDesigns } from "../spec/design.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
@@ -71,6 +71,7 @@ export function makeWorktree(checkout: string, card: string, designsOf?: (latest
       git(checkout, "worktree", "add", "--quiet", folder, branch);
       copyDesigns(folder, designs); // So that the designs are there before the first step looks.
       copyKeptDesign(folder, card); // And those of the card that this one is a part of.
+      copyOwnDesign(folder, card); // And those that a chat saved for the card's own issue.
     } catch (error) {
       const clear = [
         () => git(checkout, "worktree", "remove", "--force", folder),
