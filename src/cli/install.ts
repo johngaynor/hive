@@ -31,9 +31,9 @@ export async function machineTier(name: string, tier: string): Promise<void> {
   say(await setTier(name, tier));
 }
 
-/** hive dispatcher purge: has the dispatcher cancel every run that it has, and says how many of each name. */
-export async function dispatcherPurge(): Promise<void> {
-  say(await purgeRuns());
+/** hive dispatcher purge: has the dispatcher cancel every run that it has, or with `waiting` only those that wait, and says how many of each name. */
+export async function dispatcherPurge(waiting: boolean): Promise<void> {
+  say(await purgeRuns(waiting));
 }
 
 /** Runs the dispatcher until it is stopped or its own code has changed, and then until its tests have stopped. With new code it then starts again. One that launchd started ends with 0 after a stop, and also when another one runs already, since launchd would start it again after any other code. */

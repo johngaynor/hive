@@ -819,9 +819,11 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     },
     purge: (to, query) => {
       if (closed) return refuse(to, 503);
-      if (query.size > 0) return refuse(to, 400);
+      if ([...query.keys()].some((key) => key !== "waiting")) return refuse(to, 400);
+      const waiting = query.has("waiting"); // Then a run that a worker has goes on to its end.
       const counts = new Map<string, number>();
       for (const [id, run] of [...runs]) {
+        if (waiting && !isWaiting(id)) continue;
         const [, take] = takeOf(id) ?? [];
         end(id, "cancelled", { failed: PURGED }); // Kept in over, so that its hive test reads why, also one that comes back.
         take?.stop();

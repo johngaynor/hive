@@ -50,7 +50,7 @@ try {
   else if (command === "test" && args.includes("--changed") && args.length > 1) fail("hive test --changed picks the areas itself, so it takes nothing else. Run hive test --changed, or hive test with the names of areas.", 2);
   else if (command === "test" && args[0] === "--changed") process.exitCode = await testChanged(checkout());
   else if (command === "test") process.exitCode = await runTests(checkout(), [...new Set(args)]);
-  else if (command === "dispatcher" && args[0] === "purge" && args.length === 1) await dispatcherPurge();
+  else if (command === "dispatcher" && args[0] === "purge" && (args.length === 1 || (args.length === 2 && args[1] === "--waiting"))) await dispatcherPurge(args[1] === "--waiting");
   else if (command === "dispatcher" && args.length === 0) await dispatcher();
   else if (command === "worker" && (args.length === 1 || args.length === 2)) await worker(args[0]!, args[1]);
   else if (command === "install" && args[0] === "worker" && (args.length === 2 || args.length === 3)) await addWorker(args[1]!, args[2]);
