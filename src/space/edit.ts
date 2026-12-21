@@ -351,22 +351,22 @@ function readOr<T>(read: () => T, refuse: (why: string) => HiveError): T {
   }
 }
 
-/** The real path of the git checkout that `link` leads to, or null when it leads nowhere, or to something else. It throws what the file system said when that can't be read, since a folder that can't be read, or one whose .git can't be, may be a checkout. */
+/** The real path of the git checkout that `link` leads to, or null when it leads nowhere, or to something else. It throws an error that says why when it can't tell: the link can't be followed, as when it leads to itself, or git finds no checkout though there is a .git in the folder or above it, which git may only have no permission to read. */
 function checkoutAt(link: string): string | null {
+  let real: string;
   try {
-    const real = realpathSync.native(link);
+    real = realpathSync.native(link);
     if (!statSync(real).isDirectory()) return null;
-    if (checkoutOf(real) !== null) return real;
-    // git finds no checkout either when it can't read the folder, or what it needs of its .git. The first of these that isn't there says that it is none.
-    for (const one of ["", ".git", ".git/HEAD", ".git/objects", ".git/refs", ".git/config"]) {
-      const file = path.join(real, one);
-      accessSync(file, statSync(file).isDirectory() ? constants.R_OK | constants.X_OK : constants.R_OK);
-    }
-    return null;
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
-    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return null;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw error;
+  }
+  if (checkoutOf(real) !== null) return real;
+  for (let folder = real; ; folder = path.dirname(folder)) {
+    const dotGit = path.join(folder, ".git");
+    if (lstatSync(dotGit, { throwIfNoEntry: false }) !== undefined) throw new Error(`git finds no checkout there, though there is a ${dotGit}`);
+    if (folder === path.dirname(folder)) return null;
   }
 }
 
@@ -402,7 +402,7 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
   const removed = going.map(linkTo);
 
   const touched = new Set<string>();
-  const unfollowed: { one: string; why: string }[] = []; // The links that may lead to a repo, though hive can't read where.
+  const unfollowed: { one: string; why: string }[] = []; // The links that may lead to a repo, though hive can't tell.
   let hasRepo = given !== null;
   for (const one of links) {
     try {
@@ -427,7 +427,7 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
     if (add) {
       const [closed] = unfollowed;
       if (closed !== undefined) throw refuse(`hive can't read where repos/${closed.one} leads, so it can't tell which repos the space would have: ${closed.why}\nLet hive read it, or take that link out first: ${removeCommand(name, closed.one)}`);
-      const had = readOr(() => linkedRepos(folder), (why) => refuse(`hive can't read which repos the space has: ${why}`));
+      const had = linkedRepos(folder); // It can follow each link, since checkoutAt could.
       const same = had.find((one) => one.folder === main);
       if (same !== undefined) throw refuse(`the space ${name} has the repo ${main} already, as repos/${same.name}`);
       const link = path.join(repos, called);
