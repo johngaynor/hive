@@ -234,7 +234,7 @@ Each subject has a doc of its own in `docs/`:
 
 **A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. [A chat in Herdr](docs/your-cards-in-herdr.md#your-cards-in-herdr) does that for a card that it makes. hive makes neither the label nor the group. The card then starts at one more step, before plan:
 
-- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. It lists what is worth doing, and changes nothing. No other step can use the web, and plan starts a session of its own, with only what research handed off. Research has [`x-may: edit`](docs/step-keys.md#what-a-steps-agent-may-do), so it can't commit, push or open a pull request.
+- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. When the question has several lines of inquiry, parts that don't depend on each other, it reads up to 4 of them at once, with a reader for each, which is a [subagent](docs/step-keys.md#letting-a-step-start-subagents). It checks what the answer rests on itself. It lists what is worth doing, and changes nothing. No other step can use the web, and plan starts a session of its own, with only what research handed off. Research has [`x-may: edit`](docs/step-keys.md#what-a-steps-agent-may-do), so it can't commit, push or open a pull request.
 - **It always asks you which of those things to do:** all, some by number, or none. `hive answer "Do 1 and 3"` has plan go on with those alone. You can also have it look further, as often as you like.
 - **With nothing approved the run ends there,** with no pull request, so the card shows as **No PR**. Its worktree and its issue are then yours to clear away and close.
 
@@ -246,7 +246,7 @@ Each subject has a doc of its own in `docs/`:
 - **It leaves out** the run of all the tests, which the pull request's checks are instead, and the review and qa steps. Its hand-off says so, and pr says so in the pull request's description. When pr settles a conflict or fixes a failed check, that goes to review as on any card.
 - **Its pull request waits for you to merge it,** even where the repo [asks for auto-merge](docs/merging-without-you.md#merging-without-you), since no review step saw its commits: the watch lists it as `hive has no record of which commit was reviewed, so it waits for you to merge it`.
 
-Each step [names its model](docs/step-keys.md#setting-a-steps-model): research, fast, plan, build, review and qa run on Opus, and pr on Sonnet.
+Each step [names its model](docs/step-keys.md#setting-a-steps-model): research runs on Fable, pr on Sonnet, and fast, plan, build, review and qa on Opus.
 The session that plan, build, qa and pr share changes its model only once, from qa to pr, and so does the one that fast and pr share, from fast to pr.
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
