@@ -54,7 +54,7 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(message.includes("- build: Something must be fixed."));
   assert.ok(message.indexOf("- build: Something must be fixed.") < message.indexOf("\n- **brief:** "), "the brief comes after where the card goes next");
   assert.ok(args.includes("--permission-mode=manual"));
-  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"));
+  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup"));
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")));
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
   assert.deepEqual(Object.keys(settings).sort(), ["hooks", "permissions", "sandbox"], "it has only the sandbox, the guard and the rules that keep the keys from the file tools");
@@ -170,22 +170,18 @@ const NO_WAKEUP = ["--disallowedTools=ScheduleWakeup"];
 const NO_SUBAGENTS = ["--disallowedTools=ScheduleWakeup,Agent,Workflow"];
 const READ_ONLY = ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"];
 
-/** The default factory, with x-subagents on review, a step that may only read. */
-const reviewStarts: Factory = { ...factory, steps: { ...factory.steps, review: { ...factory.steps.review!, subagents: true } } };
-
 /** Each row is a step, what its agent may run in a repo that names the commands `just lint` and `gh api user`, and the tools that it can't use. A row may name the factory that the step is of, which is otherwise the default one. */
 const ALLOWED: [step: string, tools: string, disallowed: string[], from?: Factory][] = [
   ["research", `${NO_PUSH_TOOLS},Bash(just lint),Bash(gh api user),WebSearch,WebFetch`, NO_WAKEUP],
   ["plan", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`, NO_SUBAGENTS],
   ["build", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`, NO_SUBAGENTS],
-  ["review", "Bash(just lint),Bash(gh api user)", READ_ONLY],
+  ["review", "Bash(just lint),Bash(gh api user)", ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup"]],
   ["pr", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`, NO_SUBAGENTS],
   ["plan", "Bash(just lint),Bash(gh api user)", READ_ONLY, readPlan],
-  ["review", "Bash(just lint),Bash(gh api user)", ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup"], reviewStarts],
 ];
 
 for (const [step, tools, disallowed, from = factory] of ALLOWED) {
-  test(`the agent of ${step}${from === factory ? "" : ` with x-may: ${from.steps[step]!.may}${from.steps[step]!.subagents ? " and x-subagents: true" : ""}`} may run the commands that the repo names, and is told so`, async (t) => {
+  test(`the agent of ${step}${from === factory ? "" : ` with x-may: ${from.steps[step]!.may}`} may run the commands that the repo names, and is told so`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", "commands: [just lint, gh api user]");
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
@@ -209,7 +205,7 @@ test("an agent that may only read can use the web too, at a step that has it", a
   await runStep(withWeb, withWeb.steps.review!, newRun("A card", claude.folder));
   const { args } = claude.calls()[0]!;
   assert.ok(args.includes("--allowedTools=WebSearch,WebFetch"));
-  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"));
+  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup"));
   assert.ok(args.some((arg) => arg.startsWith("--append-system-prompt=") && arg.includes("You may search the web")));
 });
 

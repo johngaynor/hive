@@ -97,7 +97,7 @@ export class AgentsSection {
     this.presses = new Map();
     /** The last press of Start on each issue, by pressKey, as startOf in starting.js has them. */
     this.starts = new Map();
-    /** The id of the issue whose card the pointer is on in Dependencies, which lights it, its lines and the cards they join, or null. */
+    /** The id of the issue whose card the pointer is on in Dependencies, which lights it, its lines, the cards they join and those of its sub-issues, or null. */
     this.lit = null;
     if (checking()) return;
     tellSent({}); // Herdr has just started, so no answer is on its way.
