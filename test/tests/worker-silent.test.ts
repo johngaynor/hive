@@ -1,4 +1,4 @@
-// Starts hive: dispatcher, worker, test
+// Starts hive: worker, test
 // A worker that isn't heard from for longer than its lease. The other tests of
 // the workers are in the other worker-*.test.ts files.
 import assert from "node:assert/strict";
