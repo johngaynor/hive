@@ -48,19 +48,23 @@ test("the file keeps each machine once, with the last tools that it showed it wi
   const home = mkdtempSync(path.join(tmpdir(), "hive-home-"));
   t.after(() => rmSync(home, { recursive: true }));
   setEnv(t, "HOME", home);
-  const shown = readShown();
+  const said: string[] = [];
+  const says = (text: string) => void said.push(text);
+  const shown = readShown(says);
   assert.equal(shown.size, 0, "there is no file yet");
-  noteShown(shown, "mini", "old");
-  noteShown(shown, OWN, TOOLS);
-  noteShown(shown, "studio", "");
-  noteShown(shown, "mini", TOOLS);
+  noteShown(shown, "mini", "old", says);
+  noteShown(shown, OWN, TOOLS, says);
+  noteShown(shown, "studio", "", says);
+  noteShown(shown, "mini", TOOLS, says);
   assert.equal(readFileSync(dispatcherFile("shown"), "utf8"), `mini\t${TOOLS}\n${OWN}\t${TOOLS}\n`);
-  assert.deepEqual(readShown(), shown);
+  assert.deepEqual(readShown(says), shown);
+  assert.equal(said.join("\n"), "");
 
   rmSync(dispatcherFile("shown"));
   mkdirSync(dispatcherFile("shown")); // So that it can be neither read nor written.
   writeFileSync(path.join(dispatcherFile("shown"), "a file"), "");
-  assert.equal(readShown().size, 0);
-  noteShown(shown, "studio", TOOLS);
+  assert.equal(readShown(says).size, 0);
+  noteShown(shown, "studio", TOOLS, says);
+  assert.deepEqual(said.map((text) => text.split(": ")[0]), [`Which machines have shown that they can run tests can't be read from ${dispatcherFile("shown")}`, `That studio has shown that it can run tests can't be kept in ${dispatcherFile("shown")}`]);
   assert.ok(hasShown(shown, "studio", TOOLS), "it counts though the file can't be written");
 });

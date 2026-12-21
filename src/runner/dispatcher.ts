@@ -387,10 +387,12 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   let tiersNow = tiersIfRead() ?? "";
   let tiers = tierLines(tiersNow);
   const tierOf = (worker: string) => tierIn(tiers, worker);
-  /** The machines that have shown that they can run tests. */
-  const shown = readShown();
+  /** When this dispatcher started, in milliseconds since 1970. */
+  const began = Date.now();
 
   const says = (text: string) => on.says?.(text);
+  /** The machines that have shown that they can run tests. */
+  const shown = readShown(says);
   const recordRun = (run: Run, text: string) => record((run.name ??= nameOf(run.checkout)), text);
   const recordBack = (run: Run, why: string) => recordRun(run, `Back in the queue: ${why}`);
   const recordUnable = (worker: string, why: string) => record(shownName(worker), `Can't run the tests: ${why}`);
@@ -464,15 +466,17 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     follow(id, run, to, from).catch(() => to.destroy()); // Such as when someone removed the log.
   };
 
-  /** Whether a machine that could do the runs may only not be back yet: the dispatcher's own worker, which is about to start, or any other soon after a start. */
-  const isEarly = () => {
+  /** Whether a machine that could take the run may only not be back yet: any soon after a start, and the dispatcher's own worker for a lease after it has gone, since it starts again when it has died. One that dies at each start, or hangs, isn't waited for longer. */
+  const mayComeBack = ({ notBy }: Run) => {
+    if (Date.now() < patientUntil) return true;
     const own = workers.get(OWN);
-    return own === undefined || own.isGone || Date.now() < patientUntil;
+    const goneSince = own === undefined ? began : own.isGone ? own.since : null;
+    return goneSince !== null && Date.now() - goneSince < lease && !isOff(OWN) && !notBy.has(OWN);
   };
-  /** Whether a machine other than `worker` is there that could take the run, also one that is busy now. */
-  const couldGoElsewhere = ({ notBy }: Run, worker: string) => [...workers].some(([name, { isGone, why }]) => name !== worker && !isGone && why === null && !isOff(name) && !notBy.has(name));
+  /** Whether a machine other than `worker` is there that could take the run, also one that is busy now. One that has gone has a `why` too. */
+  const couldGoElsewhere = ({ notBy }: Run, worker: string) => [...workers].some(([name, { why }]) => name !== worker && why === null && !isOff(name) && !notBy.has(name));
   /** Whether the worker isn't to get the run now. */
-  const isRuledOut = (run: Run, worker: string) => run.notBy.has(worker) || (run.backFrom === worker && (isEarly() || couldGoElsewhere(run, worker)));
+  const isRuledOut = (run: Run, worker: string) => run.notBy.has(worker) || (run.backFrom === worker && (mayComeBack(run) || couldGoElsewhere(run, worker)));
 
   /** Gives out runs for as long as one waits that a free worker can have, to those of the lowest tier first, and within a tier to the one that asked first. One whose hive test isn't connected keeps its place. A worker that is switched off gets none. */
   const giveOut = () => {
@@ -508,7 +512,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   /** Ends the runs that wait and that no worker can do, since whoever waits for one would wait for good. A worker that is switched off can't do any. */
   const giveUp = () => {
-    if (isEarly()) return;
+    const own = workers.get(OWN);
+    if (own === undefined || own.isGone) return; // It is about to start.
+    if (Date.now() < patientUntil) return;
     const there = [...workers].filter(([, { isGone }]) => !isGone).map(([name, { why }]): [string, string | null] => [name, isOff(name) ? `it is switched off. hive machine on ${asArgument(shownName(name))} switches it on.` : why]);
     for (const [id, { to, notBy }] of [...runs]) {
       if (to === null || !isWaiting(id) || !there.every(([name, why]) => why !== null || notBy.has(name))) continue;
@@ -791,7 +797,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
             const hasPassed = "code" in line && line.code === 0;
             const { tools } = workers.get(worker)!;
             const hasReported = run.kept.tests().ended > 0;
-            if (hasPassed || hasReported) noteShown(shown, worker, tools);
+            if (hasPassed || hasReported) noteShown(shown, worker, tools, says);
             if (hasPassed || hasReported || hasShown(shown, worker, tools) || run.backFrom !== null || !couldGoElsewhere(run, worker)) end(id, hasPassed ? "passed" : "failed", line);
             else {
               const name = shownName(worker);
@@ -814,7 +820,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
             settle();
           } else {
             tell(id, line);
-            if (run.kept.tests().ended > 0) noteShown(shown, worker, workers.get(worker)!.tools); // Now, since the run may be cancelled before its end.
+            if (run.kept.tests().ended > 0) noteShown(shown, worker, workers.get(worker)!.tools, says); // Now, since the run may be cancelled before its end.
             while (isOwn() && run.kept.size() - run.sent > MOST_WAITING) await once(run.news, "change"); // Whoever reads it is slower than the tests.
           }
         }

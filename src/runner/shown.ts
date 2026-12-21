@@ -8,7 +8,7 @@
 
 import { hiveFolder, read, save } from "../files.ts";
 import { plain } from "../plain.ts";
-import { dispatcherFile } from "./reach.ts";
+import { dispatcherFile, shownName } from "./reach.ts";
 
 /** The most of what a worker says that it runs the tests with that counts, in characters. */
 const MOST = 300;
@@ -29,24 +29,27 @@ export function shownIn(text: string): Shown {
   }));
 }
 
-/** The machines in the file, or none when there is no file or it can't be read. */
-export function readShown(): Shown {
+/** The machines in the file, or none when there is no file. When it can't be read, there are none either, and `says` is told why. */
+export function readShown(says: (text: string) => void): Shown {
+  const file = dispatcherFile("shown");
   try {
-    return shownIn(read(dispatcherFile("shown")) ?? "");
-  } catch {
+    return shownIn(read(file) ?? "");
+  } catch (error) {
+    says(`Which machines have shown that they can run tests can't be read from ${file}: ${(error as Error).message}. Each has to show it again, and the file is written anew once one has.`);
     return new Map();
   }
 }
 
-/** Notes that the machine has shown it with those tools, in `shown` and in the file. When the file can't be written, it counts until the dispatcher ends. A machine that didn't say its tools is not noted, as no one could tell when they change. */
-export function noteShown(shown: Shown, worker: string, tools: string): void {
+/** Notes that the machine has shown it with those tools, in `shown` and in the file. When the file can't be written, `says` is told why, and it counts until the dispatcher ends. A machine that didn't say its tools is not noted, as no one could tell when they change. */
+export function noteShown(shown: Shown, worker: string, tools: string, says: (text: string) => void): void {
   if (tools === "" || hasShown(shown, worker, tools)) return;
   shown.set(worker, tools);
+  const file = dispatcherFile("shown");
   try {
     hiveFolder("dispatcher");
-    save(dispatcherFile("shown"), [...shown].map(([name, line]) => `${name}\t${line}\n`).join(""));
-  } catch {
-    // Such as with a full disk. The next one that is noted writes it all.
+    save(file, [...shown].map(([name, line]) => `${name}\t${line}\n`).join(""));
+  } catch (error) { // Such as with a full disk. The next one that is noted writes them all.
+    says(`That ${shownName(worker)} has shown that it can run tests can't be kept in ${file}: ${(error as Error).message}. It counts until the dispatcher stops.`);
   }
 }
 

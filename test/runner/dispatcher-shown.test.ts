@@ -3,18 +3,19 @@
 // run tests goes back in its queue once, while another machine could take it.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { save } from "../../src/files.ts";
+import { hiveFolder, save } from "../../src/files.ts";
 import { OWN } from "../../src/runner/reach.ts";
-import { LIMIT, NAMED, TAKES, didFor, didIn, dispatcherIn, finish, hasBegun, keepBusy, letEnd, otherComputer, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, statuses, tokenOf, until } from "../dispatching.ts";
+import { standsHere } from "../../src/runner/stands.ts";
+import { AGAIN, LIMIT, NAMED, TAKES, didFor, didIn, dispatchHere, dispatcherIn, finish, hasBegun, keepBusy, letEnd, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, statuses, tokenOf, until } from "../dispatching.ts";
 import type { Computer, Dispatching } from "../dispatching.ts";
-import { SAYS_VERSION } from "../fake-claude.ts";
+import { SAYS_VERSION, setEnv } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { ofRoutine } from "./dispatcher-shared.ts";
 
@@ -172,6 +173,118 @@ test("a run that went back doesn't go to that machine again after the dispatcher
   assert.ok(!existsSync(path.join(home, ".hive/dispatcher/shown")), "neither machine has shown anything");
 });
 
+/** The worker that the dispatcher in this process has started. */
+const ownWorker = () => Number(spawnSync("pgrep", ["-P", String(process.pid), "-f", "own-worker.ts"], { encoding: "utf8" }).stdout.trim());
+
+/** Each row is whether the dispatcher's own worker comes back once it was killed, and the lease. */
+const KILLED: [what: string, comesBack: boolean, lease: number][] = [
+  ["goes to this Mac, not to that machine again, when this Mac's worker dies and comes back", true, 30_000],
+  ["goes to that machine again once this Mac's worker has been gone for as long as the lease", false, 6000],
+];
+
+for (const [what, comesBack, lease] of KILLED) {
+  test(`a run that went back ${what}`, async (t) => {
+    const home = ownHome(t, NAMED);
+    const dispatcher = await dispatchHere(t, { lease });
+    const a = await keepBusy(t, home);
+    const mini = await joins(t, { home, said: dispatcher.said });
+    const b = startNamed(t, "b");
+    await until("b goes back", () => b.said().endsWith(BACK));
+    await finish(a, home);
+    await until("b runs on this Mac", () => hasBegun(home, "b"));
+    take(home, "b");
+    remember();
+    if (!comesBack) setEnv(t, "NODE_OPTIONS", `--require ${path.join(home, "nowhere.cjs")}`); // So that each worker that the dispatcher starts from now on dies at once.
+    const killed = Date.now();
+    process.kill(ownWorker(), "SIGKILL"); // mini is free, and waits for a run.
+    if (comesBack) {
+      await until("b runs on this Mac again", () => hasBegun(home, "b"));
+      await finish(b, home);
+      assert.deepEqual(ranOn(mini.home), ["b"]);
+      return;
+    }
+    await until("b ends", () => b.process.exitCode !== null);
+    assert.equal(await b.ended, 7, b.said());
+    assert.deepEqual(ranOn(mini.home), ["b", "b"]);
+    assert.ok(Date.now() - killed > lease, "not before the lease is over");
+  });
+}
+
+test("after a restart, a run that went back isn't given to that machine again while another that could take it isn't back yet", async (t) => {
+  const home = ownHome(t, NAMED);
+  hiveFolder("dispatcher");
+  switchOff(home); // So that only the other two get runs.
+  save(path.join(home, ".hive/dispatcher/tiers"), "2 studio\n"); // So that b goes to mini first.
+  const first = await dispatcherIn(home);
+  const port = portOf(home);
+  const studio = otherComputer(t, tokenOf(home));
+  const { process: worker } = startWorker(studio, port, "studio");
+  await until("studio takes runs", () => first.said().includes("studio: takes runs.\n"));
+  const a = await keepBusy(t, studio.home);
+  const mini = await joins(t, first);
+  const b = startNamed(t, "b");
+  await until("b goes back", () => b.said().endsWith(BACK));
+  worker.kill("SIGSTOP"); // So that it neither asks for b once a is stopped, nor is back before it goes on.
+  a.process.kill("SIGTERM");
+  await a.ended;
+  await until("a is cancelled", () => statuses(home)[0] === "cancelled");
+  await stop(first);
+  const again = await dispatcherIn(home, port);
+  await until("mini is back", () => again.said().includes(TAKES));
+  await until("b's hive test is back", () => b.said().includes(AGAIN));
+  const c = startNamed(t, "c");
+  assert.equal(await c.ended, 7, c.said());
+  assert.deepEqual(ranOn(mini.home), ["b", "c"], "mini has asked for a run, and got c, though b came first");
+  worker.kill("SIGCONT");
+  await until("b runs on studio", () => hasBegun(studio.home, "b"));
+  await finish(b, studio.home);
+  assert.deepEqual(ranOn(mini.home), ["b", "c"]);
+});
+
+/** A login shell that does `first` before what it is given, where $2 is that. */
+const shellThat = (first: string) => `${first}\nexec sh -c "$2"`;
+
+/** Each row is how a machine is, what makes it so, and what the dispatcher keeps of what it runs the tests with, or null for nothing, once a run has passed there. */
+const TOOLS: [what: string, set: (mini: Computer) => void, keeps: (() => string) | null][] = [
+  ["whose node and just don't say their versions", ({ put }) => (put("node", "echo broken; exit 1"), put("just", FAILS.replace('echo "just 1.0"; exit;', "exit 1;"))), () => toolsWith("no just").replace(/, v[^,]+,/, ", no node,")],
+  ["whose login shell prints something first", ({ put }) => put("login", shellThat("echo Welcome; echo")), () => toolsWith("just 1.0")],
+  ["whose tools can't be looked at", ({ put }) => put("login", shellThat('case $2 in *uname*) echo "a part"; exit 1 ;; esac')), null],
+  ["whose tools take longer than 10 seconds to look at", ({ put }) => put("login", shellThat('case $2 in *uname*) echo "a part"; exec sleep 15 ;; esac')), null], // It ends by itself soon after.
+];
+
+for (const [what, set, keeps] of TOOLS) {
+  test(`a machine ${what} still takes runs, and ${keeps === null ? "nothing is kept of it" : "what it does say is kept"} once one has passed`, async (t) => {
+    const home = ownHome(t, NAMED);
+    hiveFolder("dispatcher");
+    switchOff(home); // So that mini gets the run.
+    const { said } = await dispatcherIn(home);
+    const mini = otherComputer(t, tokenOf(home));
+    mini.put("just", FAILS);
+    set(mini);
+    if (existsSync(path.join(mini.home, "bin/login"))) mini.env.SHELL = path.join(mini.home, "bin/login");
+    put(mini.home, "passes");
+    startWorker(mini, portOf(home), "mini");
+    await until("mini takes runs", () => said().includes(TAKES));
+    const b = startNamed(t, "b");
+    await until("b ends", () => b.process.exitCode !== null);
+    assert.equal(await b.ended, 0, b.said());
+    const file = path.join(home, ".hive/dispatcher/shown");
+    assert.equal(existsSync(file) ? readFileSync(file, "utf8") : null, keeps && `mini\t${keeps()}\n`);
+  });
+}
+
+test("the dispatcher says in its terminal when it can't read which machines have shown that they can run tests, or can't keep that, and goes on", async (t) => {
+  const home = ownHome(t, "exit 0");
+  hiveFolder("dispatcher");
+  const file = path.join(home, ".hive/dispatcher/shown");
+  mkdirSync(file);
+  put(file, "a file"); // So that it can be neither read nor written, also by root.
+  const { said } = await dispatcherIn(home);
+  assert.ok(said().includes(`Which machines have shown that they can run tests can't be read from ${file}: EISDIR`), said());
+  for (const run of [startNamed(t, "a"), startNamed(t, "b")]) assert.equal(await run.ended, 0, run.said());
+  assert.equal(said().split(`That this Mac has shown that it can run tests can't be kept in ${file}: `).length, 2, said());
+});
+
 /** Each row is how the machines stand when a run fails before any test, and what makes it so, with what is to happen while the run is there. */
 const ENDS: [what: string, set: (t: TestContext) => Promise<{ home: string; meanwhile?: () => Promise<void> }>][] = [
   ...(["passes", "reports"] as const).map((before): (typeof ENDS)[number] => [
@@ -234,6 +347,31 @@ const ENDS: [what: string, set: (t: TestContext) => Promise<{ home: string; mean
       return dispatcher;
     },
   ],
+  [
+    "the other machine couldn't start it",
+    async (t) => {
+      const dispatcher = await startDispatcher(t, NAMED);
+      const { home } = dispatcher;
+      save(path.join(home, ".hive/dispatcher/tiers"), "2 mini\n"); // So that b goes to this Mac first.
+      put(home, "hive-tests"); // A file where its folder goes.
+      await joins(t, dispatcher);
+      const inTier = async () => (await standsHere())!.machines.find(({ name }) => name === "mini")?.tier === 2;
+      await until("the dispatcher has read the tiers", inTier);
+      return dispatcher;
+    },
+  ],
+  [
+    "the other machine was there and has gone",
+    async (t) => {
+      const dispatcher = await startDispatcher(t, FAILS);
+      const { home, said } = dispatcher;
+      const { process: worker } = startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini");
+      await until("mini takes runs", () => said().includes(TAKES));
+      worker.kill("SIGKILL");
+      await until("it has gone", () => said().includes("The connection to the worker on mini broke."));
+      return dispatcher;
+    },
+  ],
 ];
 
 for (const [what, set] of ENDS) {
@@ -241,9 +379,10 @@ for (const [what, set] of ENDS) {
     const { home, meanwhile } = await set(t);
     const b = startNamed(t, "b");
     await meanwhile?.();
+    await until("b ends", () => b.process.exitCode !== null);
     assert.equal(await b.ended, 7, b.said());
     assert.ok(b.said().endsWith("this just is too old\n"), b.said());
-    assert.ok(!b.said().includes("goes back in the queue"), b.said());
+    assert.ok(!b.said().includes("before any test started"), b.said());
     assert.equal(statuses(home).at(-1), "failed");
     assert.ok(!didIn(home).some((line) => line.includes("before any test started")), didIn(home).join("\n"));
   });
