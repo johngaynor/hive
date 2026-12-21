@@ -49,6 +49,8 @@ export const USAGE = `Usage:
                               A file that it can't place by its path runs all the tests
   hive dispatcher             Take every hive test on this computer and run one at a time, until you stop it.
                               Each card has a queue, and each routine, and each checkout where you run hive test, and the queues take turns
+  hive dispatcher purge       Cancel every run that the dispatcher has, waiting or running.
+                              Each hive test ends as failed, and says to run the tests again
   hive worker <address> [<name>]
                               On another computer, run what the dispatcher at that address has waiting too, one at a time, until you stop it.
                               The name is what ssh knows this computer by, when that isn't its hostname
