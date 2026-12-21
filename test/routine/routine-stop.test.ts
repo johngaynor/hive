@@ -182,6 +182,6 @@ for (const [args, expected, says] of LISTED) {
     const [said, other] = expected === 0 ? [stdout, stderr] : [stderr, stdout];
     assert.deepEqual([status, other], [expected, ""]);
     assert.ok(said.startsWith(`${says}The routines, each run with node ${CLI} do <routine>:\n`), said);
-    for (const name of ["flaky-tests", "lessons", "security", "test-analysis"]) assert.match(said, new RegExp(`^  ${name} +\\S`, "m"));
+    for (const name of ["flaky-tests", "guard", "lessons", "security", "test-analysis"]) assert.match(said, new RegExp(`^  ${name} +\\S`, "m"));
   });
 }
