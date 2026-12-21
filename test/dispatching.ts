@@ -323,6 +323,20 @@ export interface Working {
   ended: Promise<number | null>;
 }
 
+/**
+ * Starts a worker called mini, for the dispatcher in that home folder, at that
+ * port, that is free when hive test asks, so that a run of all the tests goes as
+ * 2 shards, but that can't start a run. So the shard that it is given goes back,
+ * to wait for the dispatcher's own worker, as when another run takes a machine
+ * between the question and the hand-in. `said` is what the dispatcher has said.
+ */
+export async function startUnfit(t: TestContext, home: string, port: number, said: () => string): Promise<void> {
+  const mini = otherComputer(t, tokenOf(home));
+  writeFileSync(path.join(mini.home, "hive-tests"), "a file where its folder goes");
+  startWorker(mini, port, "mini");
+  await until("mini takes runs", () => said().includes("mini: takes runs.\n"));
+}
+
 /** Runs hive worker on that computer, in a process group of its own, as in a terminal. `at` is the dispatcher's whole address, or only its port. */
 export function startWorker({ home, env, cli = CLI }: Computer, at: number | string, ...name: string[]): Working {
   const running = spawn(process.execPath, [cli, "worker", typeof at === "number" ? `127.0.0.1:${at}` : at, ...name], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
