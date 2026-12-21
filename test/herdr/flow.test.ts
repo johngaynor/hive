@@ -21,7 +21,7 @@ const SHAPES: [what: string, graph: any, columns: Record<string, number>, edges:
   [
     "hive's default",
     graphOf(readFactory("factories/default")),
-    { research: 1, plan: 2, build: 3, review: 4, pr: 5, [END]: 6 },
+    { research: 1, plan: 2, build: 3, review: 4, qa: 5, pr: 6, [END]: 7 },
     [
       "start>research straight 0 [Flow/research]",
       "start>plan over 0",
@@ -29,10 +29,12 @@ const SHAPES: [what: string, graph: any, columns: Record<string, number>, edges:
       "research>end over 1: The human approved nothing.",
       "plan>build straight 0",
       "build>review straight 0",
-      "review>pr straight 0: Nothing must be fixed.",
+      "review>qa straight 0: Nothing must be fixed.",
       "review>build back 0: Something must be fixed.",
+      "qa>pr straight 0: Every item that shows in the app was seen to work, or there was nothing to try.",
+      "qa>build back 1: An item didn't work.",
       "pr>end straight 0: The pull request is open and has all of the work.",
-      "pr>review back 1: You settled a conflict, fixed a failed check or made the changes of the human's review, and have not pushed it.",
+      "pr>review back 2: You settled a conflict, fixed a failed check or made the changes of the human's review, and have not pushed it.",
     ],
     null,
   ],
@@ -96,7 +98,7 @@ for (const [what, shape, columns, edges, chips] of SHAPES) {
   });
 }
 
-const DEFAULT_STEPS = ["plan", "build", "review", "pr"];
+const DEFAULT_STEPS = ["plan", "build", "review", "qa", "pr"];
 const FOLDER = "/hive/factories/default";
 /** A card as the panel has it, with what cardsOnSteps reads. */
 const card = (name: string, at: number, factory: string | null = FOLDER, steps = DEFAULT_STEPS) => ({ name, at, factory, steps });

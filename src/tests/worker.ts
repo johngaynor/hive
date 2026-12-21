@@ -23,7 +23,7 @@ import { saidBy } from "../error.ts";
 import { KEYS, keylessEnv } from "../agent/keys.ts";
 import { everyTick } from "./lease.ts";
 import { askOrigin } from "../git/origin.ts";
-import { AREAS, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OWN, PROTOCOL, areasIn, asText, ask, shownName } from "./reach.ts";
+import { AREAS, IS_SHARD, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OVERDUE, OWN, PROTOCOL, SHARD, areasIn, asText, ask, shownName } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { git } from "../git/git.ts";
 import { noting, sandboxSettings, scriptText } from "./tests.ts";
@@ -134,14 +134,15 @@ export async function work({ name, reach, say, stop, hive }: Worker, { again = A
       request.end();
       const answer = await answerTo(request);
       clearTimeout(limit);
-      const { "x-take": take, "x-lease": lease, "x-checkout": checkout, [AREAS]: areas = "" } = answer.headers as Record<string, string | undefined>;
+      const { "x-take": take, "x-lease": lease, "x-checkout": checkout, [AREAS]: areas = "", [SHARD]: given = "" } = answer.headers as Record<string, string | undefined>;
+      const shard = IS_SHARD.test(given) ? given : ""; // The dispatcher sends no other.
       if (take === undefined) return (await refusal(answer)) === null;
       const toTell = openToTell(reach, take, held);
       const onReach = (why: string | null) => tell(why === null ? "The dispatcher is there again." : `The dispatcher can't be reached: ${why}\nThe tests go on, and what they print is kept until it is there again.`);
       letGo = keepLease({ reach, take, lease: Number(lease), toTell, lost: drop, onReach }); // From now on, since a large checkout can take longer than the lease to get here.
       const files = Buffer.concat((await answer.toArray()) as Buffer[]);
       if (stop.aborted) return true; // The run has gone back.
-      const run = () => runTests({ name, files, areas: areasIn(decodeURIComponent(areas)), toTell, held, stop });
+      const run = () => runTests({ name, files, areas: areasIn(decodeURIComponent(areas)), shard, toTell, held, stop });
       const why = await (name === OWN ? noting(decodeURIComponent(checkout!), run) : run());
       if (why !== null) say(`A run couldn't start here: ${why}`);
       return why === null;
@@ -449,6 +450,8 @@ interface Work {
   files: Buffer;
   /** The areas of the tests to run, or none for all of them. */
   areas: string[];
+  /** The shard of all the tests to run, such as 2/4, or "" for no shard. */
+  shard: string;
   toTell: ToTell;
   /** Aborted once the worker no longer has the run. */
   held: AbortController;
@@ -456,13 +459,13 @@ interface Work {
 }
 
 /** Runs them to their end, or until the worker no longer has the run or is stopped. Gives back why the run couldn't start, or else null. */
-async function runTests({ name, files, areas, toTell, held, stop }: Work): Promise<string | null> {
+async function runTests({ name, files, areas, shard, toTell, held, stop }: Work): Promise<string | null> {
   const { signal } = held;
   toTell.open();
 
   const shown = shownName(name); // Read once, as in whyUnable.
-  // Detached, so that Ctrl-C doesn't reach it. It would end then, as if the tests had failed.
-  const script = spawn("bash", ["-c", runScript(), "hive", shown, "run", ...areas], { stdio: ["pipe", "pipe", "pipe"], detached: true, env: environment() });
+  // Detached, so that Ctrl-C doesn't reach it. It would end then, as if the tests had failed. The shard is in the script's text, and in no variable that the tests could get.
+  const script = spawn("bash", ["-c", `shard=${shard}\n${runScript()}`, "hive", shown, "run", ...areas], { stdio: ["pipe", "pipe", "pipe"], detached: true, env: environment() });
   const cancel = () => script.stdin.destroy(); // The script stops the tests then, as it does when this process is killed.
   script.stdin.on("error", () => {}); // It may end without reading it all. How it ended says why.
   script.stdin.write(`${files.length}\n`);
@@ -517,6 +520,6 @@ async function runTests({ name, files, areas, toTell, held, stop }: Work): Promi
     return null;
   }
   const why = code === NOT_RUN ? whyNot({ stderr: complaint }, shown) : null;
-  await toTell.finish(why !== null ? { unstarted: why } : code === null ? { failed: `What ran the tests was ended by ${endedBy}.` } : { code });
+  await toTell.finish(why !== null ? { unstarted: why } : code === null ? { failed: `What ran the tests was ended by ${endedBy}.` } : code === OVERDUE ? { code: 1, overdue: true } : { code });
   return why;
 }

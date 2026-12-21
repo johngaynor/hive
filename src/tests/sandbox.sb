@@ -1,11 +1,15 @@
 (version 1)
 ; The macOS sandbox that a repo's tests run in, with sandbox-exec, on a worker and
 ; with no dispatcher in the checkout. sandbox.sh sets it up. All is
-; allowed but what this denies, which is what would give the tests the user's
-; keys and sign-ins, or have something of theirs run later outside the sandbox.
+; allowed but writes outside WRITABLE and what this denies, which is what would
+; give the tests the user's keys and sign-ins, or have something of theirs run
+; later outside the sandbox.
 ;
-; It takes three parameters, each a list of real paths, one to a line, with no
+; It takes four parameters, each a list of real paths, one to a line, with no
 ; links in them, since the sandbox goes by real paths:
+; - WRITABLE: all that can be written, and all in it. Nothing else can be, so
+;   that the tests can't change a program or a file that runs later outside the
+;   sandbox, wherever it is. The rules below go before it, in what it holds too.
 ; - UNREADABLE: what can't be read or written, nor anything in it.
 ; - UNWRITABLE: what can't be written, nor anything in it.
 ; Nor can the folders above either be renamed or removed, which would take what
@@ -39,6 +43,13 @@
     (else (lines-from text start (+ at 1) found))))
 
 (define (lines text) (lines-from text 0 0 '()))
+
+; Nothing can be written but what WRITABLE holds. The rules after these go before them, as a later rule does.
+(deny file-write*)
+
+(for-each
+  (lambda (path) (allow file-write* (subpath path)))
+  (lines (param "WRITABLE")))
 
 (define (parent-from path at)
   (cond

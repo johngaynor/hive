@@ -50,6 +50,10 @@ export interface Entry {
   on?: string | undefined;
   /** How many tests there were, when they report it. */
   tests?: number | undefined;
+  /** How many whole seconds the tests waited in line for a machine, which seconds counts too. Only a run that went through the dispatcher can wait, so one that ran here with none has no wait, and lines from before hive kept it have none either. */
+  waited?: number | undefined;
+  /** The processor time that the tests took, with all that they started, in seconds, when it is known. */
+  cpu?: number | undefined;
   /** The full hash of the commit that the checkout was on when the tests started. */
   commit?: string;
   /** Whether the checkout had changes then that weren't committed, so that the tests ran on other code than the commit's. With none, the line doesn't say. */
@@ -105,7 +109,7 @@ export interface Tested {
   seconds: number;
   /** How many tests ended, when they went through the dispatcher. Otherwise the report in their checkout says it, which is of one run at a time. */
   tests?: number;
-  /** How long passed from when the run was started until it had the machine that ran them to their end, in whole seconds, rounded down. */
+  /** How long passed from when the run was started until it had the machine that ran them to their end, in whole seconds, rounded down. With none, no dispatcher had the run, and they ran here at once. */
   waited?: number;
   /** The processor time they took, with all that they started, in seconds. It may not be known when they were stopped. */
   cpu?: number | undefined;
@@ -119,7 +123,7 @@ export async function logTests(checkout: string, run: Run | null, name: string, 
   const tested = await work();
   if (tested.stopped) return tested;
   const passed = tested.code === 0;
-  write({ event: passed ? "passed" : "failed", seconds: seconds(), on: tested.on ?? ownName() ?? undefined, tests: endedIn(checkout, tested), failedTests: passed ? undefined : failedIn(tested.report ?? "") });
+  write({ event: passed ? "passed" : "failed", seconds: seconds(), on: tested.on ?? ownName() ?? undefined, tests: endedIn(checkout, tested), waited: tested.waited, cpu: tested.cpu, failedTests: passed ? undefined : failedIn(tested.report ?? "") });
   return tested;
 }
 
