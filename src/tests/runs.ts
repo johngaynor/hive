@@ -7,7 +7,7 @@ import { chmodSync, closeSync, copyFileSync, lstatSync, mkdirSync, readFileSync,
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "../error.ts";
-import type { Tested } from "../log.ts";
+import type { Tested } from "../card/log.ts";
 import { ownNameOrOwn } from "./reach.ts";
 import { openOwn, save, writeOwn } from "../files.ts";
 import { fileOf } from "../git/git.ts";

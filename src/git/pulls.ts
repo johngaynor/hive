@@ -3,7 +3,8 @@
 // whether a branch requires a check, turns GitHub's auto-merge on the
 // pull request on and off, merges it as a squash itself, for the watch where no
 // check is required and for the notifier when the paired human asks, and has
-// GitHub bring its branch up to date. It changes nothing else.
+// GitHub bring its branch up to date. It also reads the repo's last merged pull
+// requests, for a routine. It changes nothing else.
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -182,6 +183,24 @@ export async function updateBranch({ folder }: Worktree, { url, base }: Pull): P
     await gh(folder, "pr", "update-branch", url);
   } catch (error) {
     throw error instanceof HiveError ? error : new HiveError(`its branch couldn't be brought up to date with ${base}: ${saidBy(error)}`);
+  }
+}
+
+/** A merged pull request, with what its description says. */
+export interface Merged {
+  number: number;
+  title: string;
+  /** In UTC, such as 2026-12-13T10:00:00Z. */
+  mergedAt: string;
+  body: string;
+}
+
+/** The last `count` pull requests merged in the repo that `folder` is a checkout of, the newest first, as gh lists them. */
+export async function readMerged(folder: string, count: number): Promise<Merged[]> {
+  try {
+    return JSON.parse(await gh(folder, "pr", "list", "--state", "merged", "--limit", String(count), "--json", "number,title,mergedAt,body")) as Merged[];
+  } catch (error) {
+    throw new HiveError(`The merged pull requests couldn't be read: ${saidBy(error)}`); // Also when gh isn't there, or prints what isn't JSON.
   }
 }
 

@@ -10,15 +10,15 @@
 
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import type { SessionError } from "./agent/claude.ts";
-import { dispatcherFile, ownName } from "./tests/reach.ts";
-import type { Handoff } from "./card/step.ts";
-import { whenKilled } from "./card/stop.ts";
-import { save, writeOwn } from "./files.ts";
-import { git, sharedFile } from "./git/git.ts";
-import { holdOf } from "./card/run-file.ts";
-import type { Run } from "./card/run-types.ts";
-import { countTests } from "./tests/tests-report.ts";
+import type { SessionError } from "../agent/claude.ts";
+import { dispatcherFile, ownName } from "../tests/reach.ts";
+import type { Handoff } from "./step.ts";
+import { whenKilled } from "./stop.ts";
+import { save, writeOwn } from "../files.ts";
+import { git, sharedFile } from "../git/git.ts";
+import { holdOf } from "./run-file.ts";
+import type { Run } from "./run-types.ts";
+import { countTests } from "../tests/tests-report.ts";
 
 /** One line of the log. */
 export interface Entry {
@@ -184,7 +184,13 @@ const DID = "hive-watch.jsonl";
 /** How many of those lines are kept, the newest ones, and as many of the dispatcher's. */
 const MOST_DID = 100;
 
-/** Notes what the watch over the repo that `checkout` is of has just done. Only that watch may call it, since it writes the file whole. The watch goes on without the line when that fails, as on a full disk. */
+/**
+ * Notes what the watch over the repo that `checkout` is of has just done. Only
+ * that watch may call it, since it writes the file whole, but for a card's hive
+ * that brings down a kept stack to take its slot. A line of that hive's can be
+ * lost when the watch writes at the same moment, and nothing else is. The watch
+ * goes on without the line when that fails, as on a full disk.
+ */
 export function noteDid(checkout: string, did: Omit<Did, "time">): void {
   noteIn(() => sharedFile(checkout, DID), did);
 }

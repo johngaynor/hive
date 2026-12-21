@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { END } from "../../src/spec/factory.ts";
-import { readLog } from "../../src/log.ts";
+import { readLog } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { agentIn, agentLeftIn, isLocked, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
