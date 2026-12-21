@@ -432,9 +432,13 @@ function kindOf(words: Word[]): Kind | null {
   const rest = words.slice(first + 1);
   if (RUNS_ANOTHER.has(name)) {
     // The command that it runs may start at any of its words, after flags and their values, as in `timeout 5 git push`. So a word that names a program that the guard has a word on, or that the shell would read again as more than a plain word, is taken as the start of one, with every word after it. Every word is also taken alone, for one that the shell would read as a command of its own. A plain word of any other name starts nothing that a later word doesn't, so it is passed over: taking each word as a start would make the work grow with the square of the words at each wrapper, and a guard that answers too late refuses nothing.
+    // Each is made only as it is judged, so that once `isGuarded` has spent what it may on the command, no more are made.
     const texts = rest.map((word) => word.text);
-    const starts = texts.flatMap((text, at) => (GUARDED.includes(path.basename(text)) || !/^[\w@%+=:,./-]+$/.test(text) ? [texts.slice(at).join(" ")] : []));
-    return [...starts, ...texts].some(isGuarded) ? "hidden" : null;
+    for (let at = 0; at < texts.length; at++) {
+      const text = texts[at]!;
+      if ((GUARDED.includes(path.basename(text)) || !/^[\w@%+=:,./-]+$/.test(text)) && isGuarded(texts.slice(at).join(" "))) return "hidden";
+    }
+    return texts.some(isGuarded) ? "hidden" : null;
   }
   if (name === "security") return "security";
   if (name === "gh") return "gh";
@@ -452,8 +456,16 @@ function kindOf(words: Word[]): Kind | null {
 /** What `isGuarded` said of each command, so that each is judged once. A command that runs another has every run of its words judged, and each of those has its own judged again, which without this grows twice as long with each word, as in `nice nice … nice`, and the guard would answer too late to refuse anything. */
 const judged = new Map<string, boolean>();
 
+/** How many characters `isGuarded` may still be given for the command that `judge()` is given, which it sets. A command can name commands within commands, as a wrapper of quoted words, which the guard reads again at each level, so no shape of its words could take more of the guard's time than this. Past it, `isGuarded` says yes to all, and `judge()` refuses the command, since a guard that answers too late refuses nothing. */
+let budget = Infinity;
+
+/** What `judge()` lets `isGuarded` read of a command of this length: a few times the command itself, and enough for every command that an agent writes. */
+const budgetFor = (length: number) => 1_000_000 + 20 * length;
+
 /** Whether the command, or one that it runs, is one that the guard has a word on. */
 function isGuarded(command: string): boolean {
+  budget -= command.length;
+  if (budget < 0) return true;
   let said = judged.get(command);
   if (said === undefined) {
     said = guards(command);
@@ -578,6 +590,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   const { command } = input;
   if (typeof command !== "string") return null;
   judged.clear();
+  budget = budgetFor(command.length);
   let tokens: Token[];
   try {
     tokens = lex(command);
@@ -587,6 +600,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   const parts = commandsIn(tokens);
   const nested = wordsOf(tokens).some((word) => word.inner.some(isGuarded));
   const found = parts.map((part) => kindOf(wordsOf(part))).find((kind) => kind !== null);
+  if (budget < 0) return { deny: "This command names too many commands within others for hive to read in time. Write it plainly, with fewer wrappers and quoted commands." };
   if (found === undefined && !nested) return null;
   if (found === "security") return { deny: "The keychain is out of an agent's reach." };
   const forms = `These run outside the sandbox only ${ON_ITS_OWN}: ${TEST_FORM}; ${FETCH_FORM}; ${pushForm(place.push)}; and ${GH_FORM}.`;

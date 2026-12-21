@@ -520,6 +520,7 @@ const GUARDED: [command: string, says: string][] = [
   ...WRAPPED.map((command): [string, string] => [command, "refused"]),
   ["timeout 5 git status", "nothing"],
   [`${"nice ".repeat(5000)}; git push origin main`, "refused"],
+  [`nice ${"'nice a' git ".repeat(3000)}; git push origin main`, "refused"],
   ["security find-generic-password -s hive", "refused"],
   ["/usr/bin/security dump-keychain", "refused"],
   ["cat README.md && security find-generic-password -s hive", "refused"],
