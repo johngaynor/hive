@@ -32,7 +32,8 @@ export async function purgeRuns(limit = LIMIT): Promise<string> {
     if (dispatcherHere() === null) throw new HiveError(NO_DISPATCHER); // It has just ended.
     throw new HiveError(`The dispatcher can't be reached: ${(error as Error).message}`);
   }
-  if (status === 401 || status === 404) throw new HiveError("The dispatcher is of an older hive, so it can't purge its runs. Stop it, then start it again.");
+  if (status === 404) throw new HiveError("The dispatcher is of an older hive, so it can't purge its runs. Stop it, then start it again.");
+  if (status === 401) throw new HiveError("The dispatcher refused to purge its runs, since it is of an older hive or its own token has changed since it started. Stop it, then start it again."); // An older one takes only the workers' token there.
   if (status !== 200) throw new HiveError(`The dispatcher didn't purge its runs. It answered with ${status}.`);
   const { cancelled } = JSON.parse(said) as Purged;
   if (cancelled.length === 0) return "The dispatcher has no runs to cancel.";

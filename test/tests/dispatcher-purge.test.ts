@@ -4,13 +4,16 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import type { ServerResponse } from "node:http";
 import type { TestContext } from "node:test";
 import { USAGE } from "../../src/cli/usage.ts";
+import { HiveError } from "../../src/error.ts";
 import { plain } from "../../src/plain.ts";
 import { PURGED } from "../../src/tests/dispatcher.ts";
-import { NO_DISPATCHER } from "../../src/tests/purge.ts";
+import { NO_DISPATCHER, purgeRuns } from "../../src/tests/purge.ts";
 import { CLI, LIMIT, NAMED, butTurns, cardAt, didFor, dispatcherIn, hasBegun, isGoing, letEnd, ownHome, rowsIn, startAll, startNamed, startTest, startedBy, statuses, test, until } from "../dispatching.ts";
 import type { Named, Started } from "../dispatching.ts";
+import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { HEADING } from "../last-part.ts";
 
 /** Runs hive dispatcher with those arguments on this computer. */
@@ -84,6 +87,22 @@ const ASKED: [args: string[], dispatcher: boolean, stdout: string, stderr: strin
   [["purge", "--all"], true, "", `${plain(USAGE)}\n`, 2],
   [["purge", "x"], false, "", `${plain(USAGE)}\n`, 2],
 ];
+
+/** Each row is how what listens on the dispatcher's port answers POST /purge, or null when it doesn't, and what hive dispatcher purge says then. */
+const ANSWERS: [what: string, answer: ((to: ServerResponse) => void) | null, says: string][] = [
+  ["is of an older hive, which has no such route", (to) => to.writeHead(404).end(), "The dispatcher is of an older hive, so it can't purge its runs. Stop it, then start it again."],
+  ["refuses the token", (to) => to.writeHead(401).end(), "The dispatcher refused to purge its runs, since it is of an older hive or its own token has changed since it started. Stop it, then start it again."],
+  ["is closing", (to) => to.writeHead(503).end(), "The dispatcher didn't purge its runs. It answered with 503."],
+  ["breaks the connection", (to) => to.destroy(), "The dispatcher can't be reached: socket hang up"],
+  ["gives no answer", null, "The dispatcher gave no answer in 0.5 seconds."],
+];
+
+for (const [what, answer, says] of ANSWERS) {
+  test(`when the dispatcher ${what}, hive dispatcher purge says so`, async (t) => {
+    await fakeDispatcher(t, (to) => answer?.(to));
+    await assert.rejects(purgeRuns(500), (error: Error) => error instanceof HiveError && error.message === says);
+  });
+}
 
 for (const [args, dispatcher, stdout, stderr, status] of ASKED) {
   test(`hive dispatcher ${args.join(" ")} ${dispatcher ? "with a dispatcher and no runs" : "with no dispatcher"} ends with ${status}`, async (t) => {
