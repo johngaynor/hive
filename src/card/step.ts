@@ -14,7 +14,7 @@ import { END, REVIEW_ROLE } from "../spec/factory.ts";
 import type { Agent, Factory, Step } from "../spec/factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
-import type { CardStart, CaseCard, Handoff, Run, Slice, Told } from "./run-types.ts";
+import type { CardStart, CaseCard, Finding, Handoff, Run, Slice, Told } from "./run-types.ts";
 import { freeKeptSlot } from "./kept.ts";
 import { gatesOf } from "./position.ts";
 import { appLine, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
@@ -100,7 +100,9 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
     doing,
     waiting,
   });
-  const { status, handoff, brief, recommends, next = step.next[0]!.step, slices = [], cards = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; brief?: string; recommends?: boolean; next?: string; slices?: Slice[]; cards?: CaseCard[] };
+  const { status, handoff, brief, recommends, next = step.next[0]!.step, slices = [], cards = [], findings = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; brief?: string; recommends?: boolean; next?: string; slices?: Slice[]; cards?: CaseCard[]; findings?: Finding[] };
+  // Only the log reads them, so they go on every way that the step can end.
+  const found = step.findings ? findings.map((finding) => ({ grade: finding.grade.trim(), class: finding.class.trim() })) : [];
   // Only the human reads a brief, so it is kept only where they are asked something.
   const asks = status === "needs-human" || (status === "done" && step.gates.length > 0);
   const short = asks && brief !== undefined ? briefOf(brief) : "";
@@ -108,7 +110,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   // A reviewer's hand-off ends with where the human can open the running app, by its role, as with the designs. It comes after the cards too.
   const app = agent.role === REVIEW_ROLE ? appLine(up) : "";
   const tail = app === "" ? "" : `\n\n${app}`;
-  const ended: Handoff = { step: step.name, text: `${handoff.trim()}${tail}`, ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, answers: [] };
+  const ended: Handoff = { step: step.name, text: `${handoff.trim()}${tail}`, ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, ...(found.length > 0 && { findings: found }), answers: [] };
   if (status === "needs-human" && cards.length > 0) {
     const tidied = cards.map((card) => ({ title: card.title.trim(), text: card.text.trim(), case: card.case.trim() }));
     return { ...ended, text: `${handoff.trim()}${cardsShown(tidied, step.card)}${tail}`, cards: tidied };
@@ -329,6 +331,15 @@ const CARDS = `One card for each case that failed and that is to be seen to on a
   - text: its description, in Markdown. Whoever works on the card sees neither your hand-off nor this card, so it has to be enough by itself.
   - case: the test's file from the repo's root and its full name just as the log prints it, on one line, so that whoever writes of the same case names it in the same way.`;
 
+/** How many findings a step can give, and how long each of a finding's grade and class can be. */
+const MOST_FINDINGS = 50;
+const FINDING_LENGTH = 100;
+
+/** What a step is told when it gives its findings for the log. It names no grade and no class, since those are the stage prompt's. */
+const FINDINGS = `One item for each finding that the step's own rules say to give here, with its grade and its class of fault in a few words, each on one line of at most ${FINDING_LENGTH} characters. When there is none, leave this out. The list goes to hive's log, and no one reads it in place of your hand-off, so the hand-off still says all of it. hive takes at most ${MOST_FINDINGS}. Each has:
+  - grade: the finding's grade.
+  - class: its class of fault.`;
+
 /** How a step can end. OFS has no word for a step that has to ask, so any step of any factory can. */
 const STATUSES = ["done", "needs-human", "failed"] as const;
 
@@ -345,10 +356,12 @@ function answerShape(step: Step, canSlice: boolean): object {
   const slices = { type: "array", items: { type: "object", properties: slice, required: Object.keys(slice), additionalProperties: false } };
   const card = { title: CARD_TITLE, text: { type: "string", pattern: "\\S" }, case: ONE_LINE };
   const cards = { type: "array", maxItems: MOST_CARDS, items: { type: "object", properties: card, required: Object.keys(card), additionalProperties: false } };
+  const finding = { grade: { ...ONE_LINE, maxLength: FINDING_LENGTH }, class: { ...ONE_LINE, maxLength: FINDING_LENGTH } };
+  const findings = { type: "array", maxItems: MOST_FINDINGS, items: { type: "object", properties: finding, required: Object.keys(finding), additionalProperties: false } };
   // Any step can stop for the human, so any can give a brief, and none has to.
   const brief = { type: "string" };
   const recommends = { type: "boolean" };
-  return { type: "object", properties: { ...always, brief, recommends, ...(canSlice && { slices }), ...(step.card !== "" && { cards }) }, required: Object.keys(always), additionalProperties: false };
+  return { type: "object", properties: { ...always, brief, recommends, ...(canSlice && { slices }), ...(step.card !== "" && { cards }), ...(step.findings && { findings }) }, required: Object.keys(always), additionalProperties: false };
 }
 
 function stepMessage(step: Step, card: string, handoffs: Handoff[], told: Told[], canSlice: boolean): string {
@@ -407,6 +420,7 @@ ${card}`,
   parts[parts.length - 1] += "\n- **recommends:** Give it only when the status is needs-human, and leave it out otherwise. It is true when you recommend an answer that a plain yes from the human takes, and false when they have to say what they want.";
   if (canSlice) parts[parts.length - 1] += `\n- **slices:** ${SLICES}`;
   if (step.card !== "") parts[parts.length - 1] += `\n- **cards:** ${CARDS}`;
+  if (step.findings) parts[parts.length - 1] += `\n- **findings:** ${FINDINGS}`;
   for (const gate of step.gates) {
     parts.push(`Once you hand off, a human is asked: "${gate.prompt}" They see only the hand-off.${choices(step).length > 1 ? " Choose next as if they approve." : ""}`);
   }

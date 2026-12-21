@@ -12,7 +12,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:
 import path from "node:path";
 import type { SessionError } from "../agent/claude.ts";
 import { dispatcherFile, ownName } from "../runner/reach.ts";
-import type { Handoff } from "./run-types.ts";
+import type { Finding, Handoff } from "./run-types.ts";
 import { whenKilled } from "./stop.ts";
 import { save, writeOwn } from "../files.ts";
 import { fileOf, git, gitIndexed, sharedFile } from "../git/git.ts";
@@ -40,6 +40,8 @@ export interface Entry {
   cost?: number | undefined;
   /** The Claude Code session that ran it. */
   session?: string | undefined;
+  /** The grade and class of each finding that a step with `x-findings` gave as it ended, in their order. With none, it gave none, or the step can't give them, or the line is from before hive kept them. */
+  findings?: Finding[] | undefined;
   /** Why it crashed. */
   why?: string;
   /** When it crashed since its session stopped at a usage limit, or for want of credit, which. */
@@ -83,9 +85,9 @@ export async function logStep(run: Run, step: string, work: () => Promise<Handof
   });
   try {
     const handoff = await work();
-    const { next, needsHuman, session, sessionCost } = handoff;
+    const { next, needsHuman, session, sessionCost, findings } = handoff;
     const event = needsHuman ? "needs-human" : next === null ? "failed" : "done";
-    write({ event, next: next ?? undefined, seconds: seconds(), cost: stepCost(file, session, sessionCost), session });
+    write({ event, next: next ?? undefined, seconds: seconds(), cost: stepCost(file, session, sessionCost), session, findings });
     return handoff;
   } catch (error) {
     if (hold.isOn()) throw error; // The human stopped it, so it didn't crash.
