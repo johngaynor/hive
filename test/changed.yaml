@@ -1,6 +1,8 @@
 # What hive test --changed reads, beside the paths of the changed files. It
 # places a changed test file as its own area, a file under src/<folder>/ as the
 # area <folder> when test/<folder>/ is there, and a file under herdr/ as herdr.
+# A doc under docs/ is the area docs when test/docs.test.ts is there, and also
+# runs each test file that names the doc by its path, such as docs/tests.md.
 # A file under src/cli/ has no area of its own, as commands: below says.
 # Anything else runs all the tests. A changed source file also runs the areas
 # of the files whose relative imports reach it, placed by the same rules, and

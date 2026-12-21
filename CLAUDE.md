@@ -1,6 +1,11 @@
 # Working on hive
 
-`README.md` says what hive does and how its parts fit together.
+`README.md` is the overview: what hive does and how its parts fit together, with a list of the docs. `docs/` has one doc for each subject, such as `docs/tests.md` for the tests.
+
+- A step reads the docs of what it changes.
+- A change is written up in the doc of its subject, not in `README.md`.
+- A new subject gets a new doc in `docs/`, and a line in the `## Docs` list of `README.md` with a link to it and what it holds.
+- A link to a heading in another doc names that doc, as in `[the dispatcher](tests.md#taking-turns-with-the-tests)`. `test/docs.test.ts` fails when a link of `README.md` or of a doc leads to no file or heading, or when `README.md` doesn't link to a doc.
 
 ## Which test areas a change needs
 
@@ -10,6 +15,7 @@ Run `hive test --changed` while you work. It picks the areas of what changed aga
 
 - A test file that you add or change is an area of its own.
 - A change in `src/<folder>/` runs `test/<folder>`, as `src/watch/` runs `watch`, and one anywhere in `herdr/` runs `herdr`.
+- A change to a doc in `docs/` runs `docs`, which is `test/docs.test.ts`, and each test file that names that doc by its path, such as `docs/tests.md`. A change to `README.md` runs all the tests.
 - A changed source file also runs the areas of the files whose imports reach it, directly or through other files.
 - A changed source file also runs each test that starts `src/cli.ts` for a command that reaches it, as the next part says.
 - A file that it can't place, such as one in the list below, runs all the tests, and it says so.

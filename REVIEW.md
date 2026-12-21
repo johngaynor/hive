@@ -8,4 +8,4 @@ The kinds of fault that recur in hive. The review step reads this file from the 
 - A test or code path that depends on the Mac, such as `sandbox-exec` or reading the machine, also passes on CI's Linux. From LAB-982, LAB-990 and LAB-1040.
 - Text that hive prints shows control characters as signs. From #106, #117 and #123.
 - Each state of what a change reads, such as a service that is off, a file or folder that can't be read, or a link to somewhere else, has its own path and message, and a test row. From #335, #355 and #418.
-- Text that a change adds to the README, a `CLAUDE.md`, a prompt or a comment says only what the code does, and names for the agents to run only commands that their guard allows. From #352, #412 and #433.
+- Text that a change adds to the README or a doc in `docs/`, a `CLAUDE.md`, a prompt or a comment says only what the code does, and names for the agents to run only commands that their guard allows. From #352, #412 and #433.

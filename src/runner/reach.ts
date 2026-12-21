@@ -64,7 +64,7 @@ export const IS_SHARD = /^[1-9]\d{0,3}\/[1-9]\d{0,3}$/;
 /** How worker.sh ends when it ended the tests itself, since no test had reported for long, or they went on after the last one. */
 export const OVERDUE = 254;
 
-/** How long a worker can have a run before it is ended, in milliseconds. The README, and what agents are told, name it too. */
+/** How long a worker can have a run before it is ended, in milliseconds. docs/tests.md, and what agents are told, name it too. */
 export const LIMIT = 60 * 60_000;
 
 /** How much of a run's output can wait for whoever is to get it, in bytes, before the tests are held up. */

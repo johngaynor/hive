@@ -1,12 +1,13 @@
 # What a card's agents may run in this repo with no one asked, beside what hive
-# always allows. Each is one exact command. See "More commands for the agents"
-# in README.md. Only this file on the default branch counts.
+# always allows. Each is one exact command. See
+# docs/more-commands-for-the-agents.md. Only this file on the default branch
+# counts.
 commands:
   - herdr-app check herdr/mods/hive
   - node herdr/bees.ts
 
 # GitHub merges a card's pull request by itself once its required checks pass.
-# See "Merging without you" in README.md.
+# See docs/merging-without-you.md.
 automerge: true
 
 # A pull request that changes any of these waits for a human to merge it. A repo
@@ -51,10 +52,10 @@ automerge-except:
   - schemas/
 
 # A routine's card becomes an issue of this Linear team, and starts. See "Where
-# a routine's card goes" in README.md.
+# a routine's card goes" in docs/routines.md.
 issues: LAB
 
 # A run of all the tests through the dispatcher goes as up to this many shards,
 # one for each machine that is free, each a run of its own with TEST_SHARD=i/k.
-# See "Taking turns with the tests" in README.md.
+# See "Taking turns with the tests" in docs/tests.md.
 test-shards: 4
