@@ -1,7 +1,7 @@
 // Starts hive: run, factories, watching
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -167,9 +167,15 @@ test("hive run from the folder of a space with one repo starts the card in that 
   assert.equal(readRun(folder)!.factory, FACTORY);
 });
 
-for (const runs of [false, true]) {
-  test(`hive watching says the same from the folder of a space with one repo as from its main folder, when ${runs ? "a" : "no"} watch runs`, (t) => {
-    const { checkout } = clonedRepo(t);
+for (const [runs, dot] of [[false, false], [true, false], [true, true]] as const) {
+  test(`hive watching says the same from the folder of a space with one repo${dot ? ", whose link has a name that starts with a dot," : ""} as from its main folder, when ${runs ? "a" : "no"} watch runs`, (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", "issues: LAB\n");
+    if (dot) {
+      const repos = path.join(ownSpaceFolder(checkout), "repos");
+      renameSync(path.join(repos, path.basename(path.dirname(checkout))), path.join(repos, ".dotfiles"));
+      writeFileSync(path.join(repos, ".DS_Store"), "");
+    }
     if (runs) t.after(lockWatch(checkout)!);
     const said = (cwd: string) => {
       const { status, stdout, stderr } = hive(cwd, "watching");
@@ -178,6 +184,7 @@ for (const runs of [false, true]) {
     const there = said(checkout);
     assert.equal(there.status, 0, there.stderr);
     assert.ok(there.stdout.includes(checkout), there.stdout);
+    if (runs) assert.ok(there.stdout.includes(`that has the label Space/${path.basename(ownSpaceFolder(checkout))} and that nothing blocks`), there.stdout);
     assert.deepEqual(said(ownSpaceFolder(checkout)), there);
   });
 }
