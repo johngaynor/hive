@@ -11,6 +11,7 @@ import { cardName } from "../../src/git/worktree.ts";
 import { answered, commands, copyOfDefault, didOf, ghLink, ghPull, linearWith, swap, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { BRANCH, CONFLICT, FAILED, FIRST, REVIEWED, SLICE, URL, didFor, fixed, handoff, idle, opened, watched } from "../fake-watch.ts";
+import { END } from "../../src/spec/factory.ts";
 
 test("a pull request that no check has run on after a while is the human's to judge", async (t) => {
   const { folder, gh, watch } = watched(t, [opened]);
@@ -50,6 +51,21 @@ test("a conflict and a failed check each send the card back once for each commit
   const [conflict, failed, done] = ["Sent back to pr, since #1 conflicts with main", "Sent back to pr, since a check failed on #1: tests", "pr is done"].map((text) => `a-card: ${text}`);
   assert.deepEqual(didOf(checkout), [conflict, done, failed, done, conflict, done]);
   assert.deepEqual(readDid(checkout).map(({ pull }) => pull), ["#1", undefined, "#1", undefined, "#1", undefined]);
+});
+
+test("a conflict in a factory whose last step only reads sends the card back to the step before it that pushes", async (t) => {
+  const { checkout, folder, gh, calls, watch } = watched(t, [handoff("pr", "check"), handoff("check", END)]);
+  const factory = copyOfDefault(t);
+  swap(factory, "factory.yaml", "{ stage: end, when: The pull request is open and has all of the work. }", "{ stage: check, when: The pull request is open and has all of the work. }");
+  swap(factory, "factory.yaml", "and have not pushed it.\" }\n", "and have not pushed it.\" }\n    check:\n      worker: reviewer\n      prompt: { file: stages/review.md }\n      outputs: Whether the pull request holds.\n      to: end\n");
+  saveRun({ ...readRun(folder)!, factory });
+  gh.set({ [BRANCH]: ghPull(CONFLICT) });
+  await pass(watch);
+  await idle(watch);
+  const { message } = calls()[0]!;
+  assert.ok(message.includes("Do only the pr step"), message);
+  assert.ok(message.includes("**The watch saw:**"), message);
+  assert.equal(didOf(checkout)[0], "a-card: Sent back to pr, since #1 conflicts with main");
 });
 
 test("the issue that hive makes of the pr step's card for a failed check has its card start at research, in a hive that goes on after the watch's, and the hand-off says so", async (t) => {
