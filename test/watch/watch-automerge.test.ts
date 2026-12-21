@@ -5,11 +5,12 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { Handoff } from "../../src/card/run-types.ts";
+import { END } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
 import { holdOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { CHECK_RULE, FREE_PLAN, copyOfDefault, didOf, ghPull, newRun, swap } from "../fake-claude.ts";
+import { CHECK_RULE, DOCS, FREE_PLAN, copyOfDefault, didOf, ghPull, newRun, swap } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, FAILED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, didFor, handoff, idle, mergeIn, opened, reviewAt, runFile, turnOn, watched } from "../fake-watch.ts";
 
 /** Each row is a repo's hive.yaml, what GitHub says of a card's pull request, whether the watch turns auto-merge on, and how the card stands then. */
@@ -193,6 +194,15 @@ const SINCE: [what: string, change: (card: Since) => void, waits: string | null,
       commitFiles(folder, "b.txt");
     },
     null,
+  ],
+  [
+    "a commit since the proofread step of hive's factory docs",
+    ({ folder }) => {
+      const seen = { session: "editor", commit: git(folder, "rev-parse", "HEAD") };
+      saveRun({ ...readRun(folder)!, factory: DOCS, start: "draft", handoffs: [handoff("draft", "proofread"), handoff("proofread", "publish", seen), handoff("publish", END)] });
+      commitFiles(folder, "b.txt");
+    },
+    UNREVIEWED,
   ],
 ];
 

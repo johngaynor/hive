@@ -3,7 +3,7 @@
 - **[A space](spaces.md#spaces) on your computer,** which names the factory that its cards go through.
 - **A `just test`:** a `justfile` whose `test` recipe runs all of the repo's tests. A card's worktree starts with nothing installed, so the recipe sets up what the tests need first.
 - **An `origin` on GitHub**, with `gh` signed in, for the pull request.
-- **A check on its pull requests that runs its tests,** so that a failing test never reaches the default branch. hive's own repo has two checks on each pull request, both in [`.github/workflows/tests.yml`](../.github/workflows/tests.yml): `tests`, which runs the tests in 4 shards side by side, and `typecheck`, which runs `npm run typecheck` once, so that a type error shows under its own name and the tests still run. `just test` on your own computer checks the types too, before any test runs.
+- **A check on its pull requests that runs its tests,** so that a failing test never reaches the default branch. hive's own repo has two checks on each pull request, both in [`.github/workflows/tests.yml`](../.github/workflows/tests.yml): `tests`, which runs the tests in 6 shards side by side, and `typecheck`, which runs `npm run typecheck` once, so that a type error shows under its own name and the tests still run. `just test` on your own computer checks the types too, before any test runs.
 
 That is all hive asks. The tests can also [report how far they are](tests.md#how-far-the-tests-are), and the repo can [allow its agents more commands](more-commands-for-the-agents.md#more-commands-for-the-agents). How a repo runs its tests stays in the repo, and nothing about any one repo goes in hive or in a factory.
 

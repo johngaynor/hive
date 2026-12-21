@@ -3,8 +3,9 @@
 # test file under test/watch/, or else a file without .test.ts, where the area card/run
 # is test/card/run.test.ts. It is run in the folder that has test/ in it. An area with
 # no folder and no file fails the run before any test starts.
-# With TEST_SHARD, such as 1/4, it runs only that shard of those files, as CI does
-# in each of its jobs. Each file is in one shard.
+# With TEST_SHARD, such as 1/6, it runs only that shard of those files, as CI does
+# in each of its jobs. Each file is in one shard. shards.ts deals them out by how
+# long each takes, which test/times.txt lists.
 # Each test has 2 minutes, or TEST_TIMEOUT in milliseconds. One that takes longer
 # fails by its name, and the others go on. A file can take longer than that.
 
