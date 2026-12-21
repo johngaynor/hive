@@ -4,12 +4,14 @@
 
 import path from "node:path";
 import { hasCard } from "./breakdown.ts";
+import { headOf } from "./card.ts";
 import type { Card } from "./card.ts";
 import { HiveError } from "../error.ts";
 import { noteCardEvent } from "./events.ts";
 import { designsOf } from "../repo/designs-of.ts";
 import { firstStep, gateLabels, readFactory } from "../factory/factory.ts";
-import { spaceOf } from "../space/space.ts";
+import { repoInSpace, repoOfIssue } from "../space/space.ts";
+import type { RepoInSpace } from "../space/space.ts";
 import { agentLeft } from "./stop.ts";
 import { agentLeftIn, lockRun, lockStart, readRun, saveRun } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
@@ -39,14 +41,15 @@ export function isStartedElsewhere(error: unknown, repo: string, name: string): 
 /**
  * Starts the card in the repo that `checkout` is of, to go through the factory
  * in the folder `factory`. The repo has to be in a space, whichever factory that
- * names. When the card can't start, it throws a HiveError and leaves nothing
- * behind. Nothing else runs in this process meanwhile, so that two that start
- * the same card can't get in each other's way. `byWatch` is whether a watch
- * starts it, which the run keeps from the first, so that the next watch carries
- * it on whenever its watch is stopped.
+ * names, and the card's issue may have no `Repo/` label that names another repo,
+ * or none of the space. When the card can't start, it throws a HiveError and
+ * leaves nothing behind. Nothing else runs in this process meanwhile, so that
+ * two that start the same card can't get in each other's way. `byWatch` is
+ * whether a watch starts it, which the run keeps from the first, so that the
+ * next watch carries it on whenever its watch is stopped.
  */
 export function startCard(checkout: string, factory: string, { card, labels, issue }: Card, byWatch = false): Started {
-  spaceOf(checkout); // Every start comes through here, so this is what keeps a repo with no space from getting a card.
+  refuseOthers(repoInSpace(checkout), card, labels); // Every start comes through here, so this is what keeps a repo with no space, and one that the issue isn't for, from getting a card.
   const read = readFactory(factory); // When the factory can't be read, nothing is made.
   const start = firstStep(read, labels);
   // The labels that its gates ask for are settled now too, as the start is, so that a later change of label moves nothing.
@@ -71,6 +74,15 @@ export function startCard(checkout: string, factory: string, { card, labels, iss
   } finally {
     started();
   }
+}
+
+/** Throws a HiveError when the `Repo/` label among `labels`, those of the issue that `card` came from, names another repo than `repo`, or none of its space. An issue with no such label is for the repo that it is started in. */
+function refuseOthers(repo: RepoInSpace, card: string, labels: string[]): void {
+  const whose = repoOfIssue(labels, repo);
+  if (whose.is === "own" || whose.is === "unlabelled") return;
+  const has = `${headOf(card).id ?? "The card"} has the label ${whose.label}`;
+  if (whose.is === "unknown") throw new HiveError(`${has}, and the space ${repo.space} has no repo of that name.`);
+  throw new HiveError(`${has}, so it is for the repo ${whose.repo.name} of the space ${repo.space}, and not for this one. Run this from ${whose.repo.folder}.`);
 }
 
 /** Keeps the run in `folder` to this process, as lockRun does, but when another has it, it throws a HiveError that says so. */

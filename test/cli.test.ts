@@ -193,6 +193,53 @@ for (const [what, link, reason] of UNREADABLE) {
   });
 }
 
+/** Each row is the name in the Repo label of an issue, or null for none, by the name of this repo's link, whether hive runs in a worktree of the repo, and why the issue isn't started, by the other repo's main folder, or null when it is. The space acme has this repo and another, linked as api and again as web. */
+const REPO_LABELS: [what: string, label: (own: string) => string | null, inWorktree: boolean, refusal: ((other: string) => string) | null][] = [
+  ["another repo's Repo label", () => "api", false, (other) => `LAB-12 has the label Repo/api, so it is for the repo api of the space acme, and not for this one. Run this from ${other}.`],
+  ["another repo's Repo label, from a worktree,", () => "api", true, (other) => `LAB-12 has the label Repo/api, so it is for the repo api of the space acme, and not for this one. Run this from ${other}.`],
+  ["a Repo label after a second link to another repo", () => "web", false, (other) => `LAB-12 has the label Repo/web, so it is for the repo api of the space acme, and not for this one. Run this from ${other}.`],
+  ["a Repo label that names no repo of the space", () => "gone", false, () => "LAB-12 has the label Repo/gone, and the space acme has no repo of that name."],
+  ["no Repo label", () => null, false, null],
+  ["this repo's Repo label", (own) => own, false, null],
+];
+
+for (const [what, label, inWorktree, refusal] of REPO_LABELS) {
+  test(`in a space with two repos, hive run of an issue with ${what} ${refusal === null ? "starts it here" : "is refused, and nothing is made or moved"}`, (t) => {
+    const claude = fakeClaude(t, [asks]);
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout);
+    const other = linkSecondRepo(t, space, checkout)[0]!;
+    symlinkSync(other, path.join(space, "repos/web"));
+    const from = inWorktree ? path.join(path.dirname(checkout), "by-hand") : checkout;
+    if (inWorktree) git(checkout, "worktree", "add", "--quiet", "-b", "by-hand", from);
+
+    const name = label(path.basename(path.dirname(checkout)));
+    const issue = linearIssue({ number: 12, title: "Export orders", state: "unstarted", labels: name === null ? [] : [{ name, group: "Repo" }] });
+    // It stands in for Linear in hive's own process, where the test can't, and notes what it is asked. One answer has what a read, and a move to In Progress, each look for.
+    const [linear, asked] = ["linear.mjs", "asked"].map((file) => path.join(path.dirname(checkout), file)) as [string, string];
+    const answer = JSON.stringify({ data: { issue, team: { states: { nodes: [{ id: "progress", name: "In Progress", position: 1 }] } }, issueUpdate: { success: true } } });
+    writeFileSync(linear, `import { appendFileSync } from "node:fs";\nglobalThis.fetch = async (url, { body }) => {\n  appendFileSync(${JSON.stringify(asked)}, body + "\\n");\n  return new Response(${JSON.stringify(answer)});\n};\n`);
+    setEnv(t, "NODE_OPTIONS", `--import=${pathToFileURL(linear)}`);
+    setEnv(t, "LINEAR_API_KEY", KEY);
+    const moves = () => readFileSync(asked, "utf8").trim().split("\n").filter((body) => body.includes("issueUpdate")).length;
+    const stands = () => [checkout, other].map((repo) => [git(repo, "for-each-ref"), git(repo, "worktree", "list")]);
+    const before = stands();
+
+    const { status, stdout, stderr } = hive(from, "run", "LAB-12");
+    if (refusal !== null) {
+      assert.deepEqual([status, stdout, stderr], [1, "", `${refusal(other)}\n`]);
+      assert.deepEqual(stands(), before);
+      assert.ok(!existsSync(`${checkout}-worktrees`));
+      assert.deepEqual([moves(), claude.calls()], [0, []]);
+      return;
+    }
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(worktreesOf(checkout).worktrees, [{ folder: path.join(`${checkout}-worktrees`, "lab-12-export-orders"), branch: "card/lab-12-export-orders" }]);
+    assert.deepEqual(worktreesOf(other).worktrees, []);
+    assert.deepEqual([moves(), claude.calls().length], [1, 1]);
+  });
+}
+
 test("an answer isn't taken while hive can't take the repo's hive.yaml, and is once it can", (t) => {
   const claude = fakeClaude(t, [asks]);
   const { checkout, commitToOrigin } = clonedRepo(t);
