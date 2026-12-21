@@ -190,10 +190,10 @@ test("only the agent of a step with x-findings is asked for its findings, and to
   const { findings, ...others } = asked!.schema.properties;
   assert.deepEqual({ ...asked!.schema, properties: others }, without!.schema, "findings are the only difference, and may be left out");
   assert.equal(findings.maxItems, 50);
-  assert.deepEqual(findings.items.required, ["grade", "class"]);
-  assert.deepEqual(Object.keys(findings.items.properties), ["grade", "class"]);
+  assert.deepEqual(findings.items.required, ["grade", "class"], "by may be left out");
+  assert.deepEqual(Object.keys(findings.items.properties), ["grade", "class", "by"]);
   assert.equal(findings.items.additionalProperties, false);
-  for (const key of ["grade", "class"]) {
+  for (const key of ["grade", "class", "by"]) {
     assert.equal(findings.items.properties[key].maxLength, 100);
     const pattern = new RegExp(findings.items.properties[key].pattern);
     assert.deepEqual(["A line", " ", "Two\nlines"].map((text) => pattern.test(text)), [true, false, false], `a ${key} is one line`);
@@ -201,8 +201,8 @@ test("only the agent of a step with x-findings is asked for its findings, and to
 
   const [before, told] = asked!.message.split("\n- **findings:** ");
   assert.equal(before, without!.message, "what it is told of findings comes last, and is the only difference");
-  for (const text of [/at most 50/, /hive's log/, /hand-off still says/]) assert.match(told!, text);
-  assert.doesNotMatch(told!, /Critical|Important|Minor|Not met/, "the grades are the stage prompt's");
+  for (const text of [/at most 50/, /hive's log/, /hand-off still says/, /- by: who found it first[^\n]*Otherwise leave it out/]) assert.match(told!, text);
+  assert.doesNotMatch(told!, /Critical|Important|Minor|Not met|reviewer|defects|security/, "the grades and the finders are the stage prompt's");
 });
 
 const csv = { title: "Download a CSV",text: "Done when: there is a button.", needs: [] };

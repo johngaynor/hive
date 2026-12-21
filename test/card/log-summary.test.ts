@@ -219,6 +219,50 @@ const LOGS: [what: string, lines: string[], said: string[]][] = [
       "Flaky runs: 0",
     ],
   ],
+  [
+    "findings that say who found them first, one finder in two spellings, beside findings that don't say it or whose by is no text",
+    [
+      line({
+        card: "a",
+        run: "1",
+        step: "review",
+        event: "done",
+        next: "build",
+        seconds: 60,
+        findings: [
+          { grade: "Minor", class: "x", by: "tests" },
+          { grade: "Important", class: "x", by: "tests" },
+          { grade: "Important", class: "x", by: "defects" },
+          { grade: "Important", class: "x", by: "defects" },
+          { grade: "Important", class: "x" },
+        ],
+      }),
+      line({ card: "b", run: "1", step: "review", event: "done", next: "build", seconds: 60, findings: [{ grade: "important", class: "x", by: "Defects" }] }),
+      JSON.stringify({
+        time: "2026-12-20T09:00:00.000Z",
+        card: "c",
+        run: "1",
+        step: "review",
+        event: "done",
+        seconds: 60,
+        findings: [1, null, " "].map((by) => ({ grade: "Important", class: "x", by })),
+      }),
+    ],
+    [
+      "review: 3 runs, 3 minutes, $0.00",
+      "",
+      "Sent back from review to build: 2 times, on 2 cards",
+      "Findings: 9, on 3 cards",
+      "  8 Important: x",
+      "  1 Minor: x",
+      "  Found first by defects: 3 Important, on 2 cards",
+      "  Found first by tests: 1 Important, on 1 card",
+      "  Found first by tests: 1 Minor, on 1 card",
+      "Asked the human: 0 times, on 0 cards",
+      "Test runs that failed: 0, on 0 cards",
+      "Flaky runs: 0",
+    ],
+  ],
   ["no line", [], [NOTHING_LOGGED]],
   ["only blank lines", ["", "  ", ""], [NOTHING_LOGGED]],
   ["only a line that was cut off", ['{"time":"2026-12-1'], [NOTHING_LOGGED, "", "1 line of the log couldn't be read, and was skipped."]],
@@ -241,7 +285,11 @@ test("hive log, in a card's worktree, says that nothing is logged until there is
   const log = () => spawnSync(process.execPath, [CLI, "log"], { cwd: folder, encoding: "utf8" });
   const before = log();
   assert.deepEqual([before.status, before.stdout], [0, `${NOTHING_LOGGED}\n`]);
-  writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), `${line({ card: "a-card", run: "1", step: "plan", event: "needs-human", seconds: 120, cost: 0.5 })}\n`);
+  const lines = [
+    line({ card: "a-card", run: "1", step: "plan", event: "needs-human", seconds: 120, cost: 0.5 }),
+    line({ card: "a-card", run: "1", step: "review", event: "done", next: "pr", seconds: 60, cost: 1, findings: [{ grade: "Minor", class: "unclear name", by: "defects" }] }),
+  ];
+  writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), `${lines.join("\n")}\n`);
   const { status, stdout } = log();
-  assert.deepEqual([status, stdout.split("\n")], [0, ["plan: 1 runs, 2 minutes, $0.50", "", "Sent back from review to build: 0 times, on 0 cards", "Findings: 0", "Asked the human: 1 time, on 1 card", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0", ""]]);
+  assert.deepEqual([status, stdout.split("\n")], [0, ["plan: 1 runs, 2 minutes, $0.50", "review: 1 runs, 1 minutes, $1.00", "", "Sent back from review to build: 0 times, on 0 cards", "Findings: 1, on 1 card", "  1 Minor: unclear name", "  Found first by defects: 1 Minor, on 1 card", "Asked the human: 1 time, on 1 card", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0", ""]]);
 });

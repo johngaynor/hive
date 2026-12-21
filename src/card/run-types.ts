@@ -77,7 +77,7 @@ export interface Handoff {
   slices?: Slice[];
   /** The cards that it gave beside what it asks the human. The end of `text` shows them, as cardsShown has them, but for a reviewer's line of where the app is on the tailnet, which comes after them. */
   cards?: CaseCard[];
-  /** The grade and class of each finding that it gave, in their order, at a step with `x-findings`. Its end line in the log keeps them. Not there when it gave none. */
+  /** The grade and class of each finding that it gave, and who found it first when it said so, in their order, at a step with `x-findings`. Its end line in the log keeps them. Not there when it gave none. */
   findings?: Finding[];
   /** The Claude Code session that ran it. */
   session: string;
@@ -109,6 +109,8 @@ export interface Handoff {
 export interface Finding {
   grade: string;
   class: string;
+  /** Who found it first, in the stage prompt's words too. Not there when the step didn't say. */
+  by?: string;
 }
 
 /** A card that a step's agent wrote for a case that failed, which hive puts in an issue where the repo says to, or else leaves for the human to make. */

@@ -1,9 +1,9 @@
 // Sums up the log of a repo's cards for hive log: how often each step ran, how
 // long it took and what it cost, as the jq line in the README did, and how
 // often review sent a card back to build, how many findings the steps logged
-// and of which kinds, how often a step asked the human and a run of the tests
-// failed, and how many runs of the tests were flaky. It reads the log and
-// changes nothing.
+// and of which kinds, who found them first, how often a step asked the human
+// and a run of the tests failed, and how many runs of the tests were flaky. It
+// reads the log and changes nothing.
 
 import { readFileSync } from "node:fs";
 import type { Entry } from "./log.ts";
@@ -30,7 +30,7 @@ export function logSummary(checkout: string): string {
  * dollars, as the README's jq line gave them, but with the dollars always in
  * cents. A step with lines that say how long the tests waited for a machine
  * also has how many of its minutes that was. Then the times that review sent a card back to build, the findings
- * that any step logged with their kinds, as findingLines gives them, the times that a step
+ * that any step logged with their kinds and who found them first, as findingLines gives them, the times that a step
  * asked the human and that a run of the tests failed, each with how many cards
  * that was on, a card being its name and when its run began, and the flaky
  * runs, as flaky finds them, with how many cards they were on when there are
@@ -72,11 +72,16 @@ const KINDS_SHOWN = 10;
  * shown as it was first logged. Kinds go by count, largest first, and then by
  * grade and class, lowercased. A line with no findings, as an older hive's,
  * has none, and so does one whose findings are no array, and an item that is
- * no object with a string grade and class is left out. It names no step, grade
- * or class: it reads only what the lines have.
+ * no object with a string grade and class is left out. Last comes a line for
+ * each finder and grade, compared and shown as kinds are, and sorted by finder
+ * and then grade: how many findings it was first to find, and on how many
+ * cards. A finding whose by is missing, blank or no text is in no such line. It
+ * names no step, grade, class or finder: it reads only what the lines have.
  */
 function findingLines(entries: Entry[]): string[] {
   const kinds = new Map<string, { grade: string; class: string; count: number }>();
+  /** The findings of each finder and grade, by the line of the log that each is on. */
+  const firsts = new Map<string, { by: string; grade: string; on: Entry[] }>();
   const on: Entry[] = [];
   let n = 0;
   for (const entry of entries) {
@@ -89,6 +94,12 @@ function findingLines(entries: Entry[]): string[] {
       const kind = kinds.get(key);
       if (kind === undefined) kinds.set(key, { grade: finding.grade, class: finding.class, count: 1 });
       else kind.count++;
+      const by: unknown = finding.by;
+      if (typeof by !== "string" || by.trim() === "") continue;
+      const finder = `${by.toLowerCase()}\n${finding.grade.toLowerCase()}`;
+      const first = firsts.get(finder);
+      if (first === undefined) firsts.set(finder, { by, grade: finding.grade, on: [entry] });
+      else first.on.push(entry);
     }
   }
   if (n === 0) return ["Findings: 0"];
@@ -96,11 +107,13 @@ function findingLines(entries: Entry[]): string[] {
   const sorted = [...kinds.values()].sort(
     (a, b) => b.count - a.count || order(a.grade.toLowerCase(), b.grade.toLowerCase()) || order(a.class.toLowerCase(), b.class.toLowerCase()),
   );
+  const finders = [...firsts.values()].sort((a, b) => order(a.by.toLowerCase(), b.by.toLowerCase()) || order(a.grade.toLowerCase(), b.grade.toLowerCase()));
   const more = sorted.length - KINDS_SHOWN;
   return [
     `Findings: ${n}, on ${cards(on)}`,
     ...sorted.slice(0, KINDS_SHOWN).map(({ grade, class: kind, count }) => `  ${count} ${grade}: ${kind}`),
     ...(more > 0 ? [`  and ${more} more ${more === 1 ? "kind" : "kinds"}`] : []),
+    ...finders.map(({ by, grade, on }) => `  Found first by ${by}: ${on.length} ${grade}, on ${cards(on)}`),
   ];
 }
 

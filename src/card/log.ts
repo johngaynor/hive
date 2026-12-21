@@ -40,7 +40,7 @@ export interface Entry {
   cost?: number | undefined;
   /** The Claude Code session that ran it. */
   session?: string | undefined;
-  /** The grade and class of each finding that a step with `x-findings` gave as it ended, in their order. With none, it gave none, or the step can't give them, or the line is from before hive kept them. */
+  /** The grade and class of each finding that a step with `x-findings` gave as it ended, and who found it first when it said so, in their order. With none, it gave none, or the step can't give them, or the line is from before hive kept them. */
   findings?: Finding[] | undefined;
   /** Why it crashed. */
   why?: string;
