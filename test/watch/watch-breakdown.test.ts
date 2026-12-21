@@ -5,24 +5,26 @@ import path from "node:path";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { git, ignoreFolder } from "../../src/git/git.ts";
-import { readRun } from "../../src/card/run-file.ts";
+import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName, worktreesOf } from "../../src/git/worktree.ts";
 import { SOMEONE, all, besidesStatuses, clonedRepo, inSpace, leaveSpace, ownSpaceFolder } from "../fake-claude.ts";
 import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, asks, chain, didFor, folderOf, idle, madeOf, sliced, slicedIn, slicing, slicingApart } from "../fake-watch.ts";
 import type { Chained } from "../fake-watch.ts";
 
-/** Each row is a card that a merge started, its tracker, and whether its issue is blocked by another one by the time that it is broken down. */
-const BREAKS: [what: string, tracker: Chained, blocked: boolean][] = [
+/** Each row is a card that a merge started, its tracker, whether its issue is blocked by another one by the time that it is broken down, and the folder of the merged card's own factory when that was expanded. */
+const BREAKS: [what: string, tracker: Chained, blocked: boolean, from?: string][] = [
+  ["a card that a merge started through the factory of the merged card, which was expanded, keeps whose factory that is, and so does its sub-issue", LINEAR, false, "/acme/factories/small"],
   ["a Linear card that a merge started is broken down into its sub-issues and cleared away, and the one that nothing blocks is started", LINEAR, false],
   ["a GitHub card that a merge started is broken down into its sub-issues and cleared away, and the one that nothing blocks is started", GITHUB, false],
   ["a card whose issue is blocked since is broken down all the same, and none of its sub-issues is started", LINEAR, true],
 ];
 
-for (const [what, tracker, blocked] of BREAKS) {
+for (const [what, tracker, blocked, from] of BREAKS) {
   test(what, async (t) => {
     const next = { ...NEXT };
-    const { checkout, factory, watch, said, calls, changes, go } = chain(t, [next], { claude: [slicing, asks], tracker });
+    const { checkout, folder: merged, factory, watch, said, calls, changes, go } = chain(t, [next], { claude: [slicing, asks], tracker });
+    if (from !== undefined) saveRun({ ...readRun(merged)!, from });
     const { name, link } = tracker;
     const told: [card: string, stands: string, kept: string | null][] = [];
     watch.on.sliced = ({ folder }, stands, kept) => told.push([path.basename(folder), stands, kept]);
@@ -44,14 +46,14 @@ for (const [what, tracker, blocked] of BREAKS) {
     assert.equal(git(checkout, "branch", "--format=%(refname:short)"), [...started.map(({ branch }) => branch), "main"].join("\n"));
     if (!blocked) {
       const run = readRun(own)!;
-      assert.deepEqual([run.factory, run.byWatch, run.card.split("\n")[0]], [factory, true, `${name(14)} Download a CSV`]);
+      assert.deepEqual([run.factory, run.from, run.byWatch, run.card.split("\n")[0]], [factory, from, true, `${name(14)} Download a CSV`]);
       assert.equal(readFileSync(path.join(own, ".hive-design/project/A.dc.html"), "utf8"), "<html>project/A.dc.html</html>", "it has the files that were saved for the card it is a part of");
       assert.equal(existsSync(path.join(own, ".hive-design/prototypes")), false, "and not the repo's designs");
       assert.equal(git(own, "status", "--porcelain", "--untracked-files=all"), "");
     }
     const moves = blocked || tracker.begins === undefined ? [] : [tracker.begins(14)];
     assert.deepEqual(changes().filter((change) => isDeepStrictEqual(Object.keys(change), ["issue", "state"]) && !JSON.stringify(change).match(/id-1[23]"/)), moves);
-    const lines = blocked ? [] : [`${name(14)} has started, since ${name(13)} was broken down and nothing blocks it. It runs in ${own}, on the branch card/${card}, through the factory in ${factory}.`];
+    const lines = blocked ? [] : [`${name(14)} has started, since ${name(13)} was broken down and nothing blocks it. It runs in ${own}, on the branch card/${card}, through the factory in ${from ?? factory}.`];
     assert.deepEqual(said.filter((line) => !line.startsWith(`${name(13)} `)), [...lines, ...moves.map(() => `${name(14)} is now In Progress.`)]);
 
     assert.deepEqual(didFor(checkout, name(13)).slice(-2), [`${name(13)}: plan is done, and breaks the card down`, `${name(13)}: Broken down into 2 sub-issues. Its worktree and branch are gone.`]);

@@ -20,6 +20,7 @@ import { parse } from "yaml";
 import { HiveError } from "../error.ts";
 import { parseDesigns } from "../repo/design.ts";
 import type { Designs } from "../repo/design.ts";
+import { expanded } from "../factory/expand.ts";
 import { FactoryError, graphOf, readFactory } from "../factory/factory.ts";
 import type { FactoryGraph } from "../factory/factory.ts";
 import { checkoutOf } from "../git/git.ts";
@@ -276,7 +277,7 @@ export function factoryOf(checkout: string): string {
 export function factoryOfSpace(space: string): string {
   const { name, folder, own } = factoryIn(space);
   try {
-    readFactory(folder);
+    readFactory(expanded(folder));
   } catch (error) {
     if (own && error instanceof FactoryError) throw new HiveError(`The factory ${name} that the space names is the space's own, and hive uses none of its own in its place.\n${error.message}`);
     throw error;
@@ -350,7 +351,7 @@ export function listSpaces(): SpaceListing[] {
       const entry: FactoryListing = { name, whose, folder, called: whoseFactory(folder), used: uses?.folder === folder };
       if (whose === "space" && shipped.includes(name)) entry.hides = true;
       try {
-        entry.graph = graphOf(readFactory(folder));
+        entry.graph = graphOf(readFactory(expanded(folder)));
       } catch (error) {
         if (!(error instanceof FactoryError)) throw error;
         entry.problems = error.problems;

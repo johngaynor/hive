@@ -1,33 +1,20 @@
 // Starts hive: imports
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, cpSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { FactoryError, readFactory, readRoutine } from "../../src/factory/factory.ts";
+import { expanded } from "../../src/factory/expand.ts";
+import { FactoryError, readRoutine } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import type { Import } from "../../src/factory/imports.ts";
-import { git } from "../../src/git/git.ts";
-import { copyOfDefault, setEnv } from "../fake-claude.ts";
+import { copyOfDefault } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
+import { sharedRepo, tempFolder, withImports } from "./imports-shared.ts";
 
 const SHA = "131a6e04ef01c287967a0470a55a9cf48b05b907";
 const RIGHT = `source: acme/parts@${SHA}\n`;
 const ONLY_A_COMMIT = "and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>";
-
-function tempFolder(t: TestContext): string {
-  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
-  t.after(() => rmSync(folder, { recursive: true }));
-  return folder;
-}
-
-/** Writes each of `files`, by its name in imports/, in `folder`, and gives back `folder`. */
-function withImports(folder: string, files: Record<string, string>): string {
-  mkdirSync(path.join(folder, "imports"));
-  for (const [name, text] of Object.entries(files)) writeFileSync(path.join(folder, "imports", name), text);
-  return folder;
-}
 
 /** Each row is the import files of a factory, and the problems that they give. */
 const WRONG: [what: string, files: Record<string, string>, problems: string[]][] = [
@@ -88,7 +75,7 @@ for (const [what, make, start] of UNREADABLE) {
       assert.deepEqual(imports, []);
       assert.deepEqual(problems.map((problem) => problem.slice(0, start.length)), [start]);
       // As hive factories needs it, to go on with the other factories.
-      assert.throws(() => readFactory(folder), (error) => error instanceof FactoryError && error.problems.includes(problems[0]!));
+      assert.throws(() => expanded(folder), (error) => error instanceof FactoryError && error.problems.includes(problems[0]!));
     } finally {
       if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
     }
@@ -98,14 +85,14 @@ for (const [what, make, start] of UNREADABLE) {
 test("each way to write a source gives its import, in the order of the aliases", (t) => {
   const folder = withImports(tempFolder(t), {
     "base-2.yaml": `source: { owner: acme, repo: parts, ref: ${SHA}, codeForge: null }\npath: shared/one\n`,
-    "base.yaml": `${RIGHT}blueprints: { include: [default] }\nworkers: { include: [foreman], exclude: [reviewer] }\n`,
+    "base.yaml": `${RIGHT}blueprints: { include: [default] }\nworkers: { include: [foreman, reviewer, foreman], exclude: [reviewer] }\n`,
     "with-host.yml": `source: "github.com : acme/parts.x@${SHA}"\n`,
     "notes.md": "Not an import.",
   });
-  const from = { host: "github.com", owner: "acme", repo: "parts", commit: SHA };
+  const from = { host: "github.com", owner: "acme", repo: "parts", commit: SHA, blueprints: [], workers: [] };
   assert.deepEqual(readImports(folder), {
     imports: [
-      { alias: "base", file: "imports/base.yaml", ...from },
+      { alias: "base", file: "imports/base.yaml", ...from, blueprints: ["default"], workers: ["foreman"] },
       { alias: "base-2", file: "imports/base-2.yaml", ...from, path: "shared/one" },
       { alias: "with-host", file: "imports/with-host.yml", ...from, repo: "parts.x" },
     ],
@@ -113,14 +100,13 @@ test("each way to write a source gives its import, in the order of the aliases",
   });
 });
 
-const NOT_USED = "imports/base.yaml: hive can't use what a factory imports yet";
+const NOT_USED = "imports/base.yaml: a routine can't use what it imports yet";
 const NO_COMMIT = `imports/base.yaml: its source names no commit, ${ONLY_A_COMMIT}`;
 
 /** Each row is a reader, what it reads a copy of, that copy's import file and what else is wrong with its spec, and the problems. */
 const REFUSED: [what: string, read: (folder: string) => unknown, from: "factory" | "routine", text: string, spec: string, problems: string[]][] = [
-  ["a factory with a right import", readFactory, "factory", RIGHT, "", [NOT_USED]],
-  ["a factory with a wrong import", readFactory, "factory", "source: acme/parts", "", [NO_COMMIT]],
-  ["a factory with an import and hooks", readFactory, "factory", RIGHT, "hooks: []\n", ["factory.yaml: it has hooks, which hive can't run yet", NOT_USED]],
+  ["a factory with a wrong import", expanded, "factory", "source: acme/parts", "", [NO_COMMIT]],
+  ["a factory with a wrong import and hooks", expanded, "factory", "source: acme/parts", "hooks: []\n", ["factory.yaml: it has hooks, which hive can't run yet", NO_COMMIT]],
   ["a routine with a right import", readRoutine, "routine", RIGHT, "", [NOT_USED]],
   ["a routine with a wrong import", readRoutine, "routine", "source: acme/parts", "", [NO_COMMIT]],
   ["a routine with an import and a key that the spec doesn't have", readRoutine, "routine", RIGHT, "more: true\n", ["factory.yaml: must NOT have additional properties: more", NOT_USED]],
@@ -145,41 +131,23 @@ for (const [what, read, from, text, spec, problems] of REFUSED) {
   });
 }
 
-/**
- * Has git take a folder on disk for github.com, with the repo acme/parts there,
- * and gives this test a home folder of its own. `old` is a commit of the repo
- * that is the tip of no branch, and `tip` is the one after it.
- */
+/** The repo of sharedRepo, with a few files. `old` is a commit of it that is the tip of no branch, and `tip` is the one after it. */
 function fakeGithub(t: TestContext) {
-  const folder = tempFolder(t);
-  const [home, hub, work] = ["home", "hub", "work"].map((name) => path.join(folder, name)) as [string, string, string];
-  for (const made of [home, hub]) mkdirSync(made);
-  setEnv(t, "HOME", home);
-  setEnv(t, "GIT_CONFIG_COUNT", "1");
-  setEnv(t, "GIT_CONFIG_KEY_0", `url.${hub}/.insteadOf`);
-  setEnv(t, "GIT_CONFIG_VALUE_0", "https://github.com/");
-  git(folder, "init", "--quiet", "--initial-branch=main", work);
-  const commit = (text: string) => {
-    writeFileSync(path.join(work, "README.md"), text);
-    git(work, "add", "--all");
-    git(work, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--message=A commit");
-    return git(work, "rev-parse", "HEAD");
-  };
-  mkdirSync(path.join(work, "shared"));
-  writeFileSync(path.join(work, "shared/one.md"), "One.");
-  symlinkSync("shared", path.join(work, "link"));
-  const old = commit("Old.");
-  writeFileSync(path.join(work, "new.md"), "New.");
-  const tip = commit("Tip.");
-  const repo = path.join(hub, "acme/parts.git");
-  git(folder, "clone", "--quiet", "--bare", work, repo);
-  const fetched = path.join(home, ".hive/sources/github.com/acme/parts");
-  /** What is in the folder that holds the repo's commits, a fetch's own folder too. */
-  const kept = () => (existsSync(fetched) ? readdirSync(fetched).sort() : []);
-  return { repo, old, tip, fetched, kept };
+  const shared = sharedRepo(t);
+  const old = shared.commit((work) => {
+    writeFileSync(path.join(work, "README.md"), "Old.");
+    mkdirSync(path.join(work, "shared"));
+    writeFileSync(path.join(work, "shared/one.md"), "One.");
+    symlinkSync("shared", path.join(work, "link"));
+  });
+  const tip = shared.commit((work) => {
+    writeFileSync(path.join(work, "README.md"), "Tip.");
+    writeFileSync(path.join(work, "new.md"), "New.");
+  });
+  return { ...shared, old, tip };
 }
 
-const importOf = (commit: string, folder?: string): Import => ({ alias: "base", file: "imports/base.yaml", host: "github.com", owner: "acme", repo: "parts", commit, ...(folder === undefined ? {} : { path: folder }) });
+const importOf = (commit: string, folder?: string): Import => ({ alias: "base", file: "imports/base.yaml", host: "github.com", owner: "acme", repo: "parts", commit, blueprints: [], workers: [],...(folder === undefined ? {} : { path: folder }) });
 
 test("a fetch keeps the files of its commit, which no branch ends at, and the next one needs no repo", (t) => {
   const { repo, old, fetched, kept } = fakeGithub(t);

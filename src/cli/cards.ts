@@ -26,6 +26,7 @@ import { plain } from "../plain.ts";
 import { runToReport } from "../routine/report-card.ts";
 import { routines } from "../routine/routine.ts";
 import { readRepo } from "../repo/commands.ts";
+import { expanded } from "../factory/expand.ts";
 import { readFactory, readRoutine } from "../factory/factory.ts";
 import { factoryOf, repoInSpace, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
 import { TRACKERS } from "../trackers/index.ts";
@@ -55,11 +56,12 @@ function tellApart(apart: Apart): number {
   return apart.code;
 }
 
-export async function start(folder: string, text: string): Promise<void> {
-  const factory = readFactory(folder);
+/** Runs a card through the factory in `folder`. `own` is that factory's own folder when `folder` is what it was expanded into, as the hive that starts a sub-issue says. */
+export async function start(folder: string, text: string, own?: string): Promise<void> {
+  readFactory(expanded(folder)); // As startCard does, but before the card is read, and so is the next line, so that what is said is the same whatever its tracker says.
   const from = checkout();
-  spaceOf(from); // As startCard does, but before the card is read, so that what is said is the same whatever its tracker says.
-  await begin(from, folder, await readCard(text), (run) => goOn(factory, run, tell), say);
+  spaceOf(from);
+  await begin(from, folder, await readCard(text), (run) => goOn(readFactory(run.factory), run, tell), say, own);
 }
 
 export async function answer(text: string): Promise<void> {

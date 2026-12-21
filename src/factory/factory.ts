@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
-import { importProblems } from "./imports.ts";
+import { routineImportProblems } from "./imports.ts";
 import { SCHEMA_VERSION, mapping, readYaml } from "./schema.ts";
 
 export interface Factory {
@@ -122,17 +122,16 @@ export class FactoryError extends HiveError {
   }
 }
 
-/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. */
+/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. */
 export function readFactory(folder: string): Factory {
   const spec = readSpec(folder);
   const workers = readWorkers(folder);
   const problems = [...spec.problems, ...workers.flatMap((worker) => worker.problems), ...notYet(spec.data, workers)];
-  const imported = importProblems(folder); // These keep none of the checks below from being made.
   // The checks below read the files as OFS shapes them, so they wait until that is so. A factory that OFS lets go without workerDefaults, or a blueprint without its worker, start and stages, has a problem above.
-  if (problems.length > 0) throw new FactoryError(folder, [...problems, ...imported]);
+  if (problems.length > 0) throw new FactoryError(folder, problems);
 
   const { name, repositories, workerDefaults = {}, blueprint } = spec.data as OfsFactory;
-  if (blueprint === undefined) throw new FactoryError(folder, [`${SPEC}: it has no blueprint, so there are no steps to run`, ...imported]);
+  if (blueprint === undefined) throw new FactoryError(folder, [`${SPEC}: it has no blueprint, so there are no steps to run`]);
 
   const agents: Record<string, Agent> = {};
   for (const { name: worker, settings, prompt } of workers) {
@@ -219,7 +218,6 @@ export function readFactory(folder: string): Factory {
     return [];
   });
 
-  problems.push(...imported);
   if (problems.length > 0) throw new FactoryError(folder, problems);
   return {
     name,
@@ -329,7 +327,8 @@ export interface Routine {
 /** Reads the routine in `folder`, or throws a FactoryError that lists every problem it has. */
 export function readRoutine(folder: string): Routine {
   const { data, problems } = readSpec(folder);
-  if (problems.length > 0) throw new FactoryError(folder, [...problems, ...importProblems(folder)]); // Past here, readFactory adds those of the imports.
+  const imported = routineImportProblems(folder);
+  if (problems.length > 0) throw new FactoryError(folder, [...problems, ...imported]);
   const spec = data as OfsFactory;
   if (Object.hasOwn(spec, TEST_RUNS)) problems.push(`${SPEC}: ${TEST_RUNS} is gone, and the prompt of its step says how many runs of the tests to make`);
   const pulls = (spec as { [PULLS]?: unknown })[PULLS] ?? 0;
@@ -341,6 +340,7 @@ export function readRoutine(folder: string): Routine {
     problems.push(`${SPEC}: its ${USES} must be a whole number from 1 to ${MOST_USES}`);
   }
   const work = readWork(folder, spec, problems);
+  problems.push(...imported);
   if (work === null || problems.length > 0) throw new FactoryError(folder, problems);
   return { name: path.basename(folder), description: spec.description?.trim() ?? "", ...work, pulls: pulls as number, uses: uses as number };
 }
@@ -352,7 +352,7 @@ function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Ro
     factory = readFactory(folder);
   } catch (error) {
     if (!(error instanceof FactoryError)) throw error;
-    problems.push(...error.problems);
+    problems.push(...error.problems.map((problem) => (problem === EXTENDS_BLUEPRINT ? `${SPEC} blueprint: it extends a shared blueprint, which a routine can't do yet` : problem)));
     return null;
   }
   const steps = Object.values(factory.steps);
@@ -380,11 +380,14 @@ export function gateLabels({ steps }: Factory, labels: string[]): string[] {
 
 // The files
 
-const SPEC = "factory.yaml";
+export const SPEC = "factory.yaml";
+const EXTENDS = "it extends a shared blueprint, which hive can't read yet";
+const EXTENDS_BLUEPRINT = `${SPEC} blueprint: ${EXTENDS}`;
 /** The one harness, OFS's word for the program an agent runs in, that the engine can start. */
 const HARNESS = "claude-code";
 
-function readSpec(folder: string): { data: unknown; problems: string[] } {
+/** The factory.yaml in `folder`, with what its schema and hive's version of it refuse. */
+export function readSpec(folder: string): { data: unknown; problems: string[] } {
   const file = path.join(folder, SPEC);
   if (!existsSync(file)) return { data: undefined, problems: [`${SPEC}: there isn't one in ${folder}`] };
   const read = readYaml(readFileSync(file, "utf8"), SPEC, "factory.schema.json");
@@ -396,8 +399,16 @@ function readSpec(folder: string): { data: unknown; problems: string[] } {
   return { data: read.data, problems: [problem, ...read.problems.filter((one) => !one.startsWith(at))] };
 }
 
+/** A worker of a factory, as its worker.md has it. */
+export interface Worker {
+  name: string;
+  settings: OfsWorker;
+  prompt: string;
+  problems: string[];
+}
+
 /** Each agent is a folder in workers/, whose worker.md has OFS's settings at the top and its prompt below them. */
-function readWorkers(folder: string): { name: string; settings: OfsWorker; prompt: string; problems: string[] }[] {
+export function readWorkers(folder: string): Worker[] {
   const workers = path.join(folder, "workers");
   if (!existsSync(workers)) return [];
   return readdirSync(workers)
@@ -435,7 +446,7 @@ interface OfsFactory {
   blueprint?: { worker: string; start: { to: OfsEdges }; stages: Record<string, OfsStage> };
 }
 
-interface OfsWorker extends OfsModel {
+export interface OfsWorker extends OfsModel {
   description?: string | null;
   workerRole?: string | null;
 }
@@ -510,9 +521,10 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * shared settings, blueprints and workers that `extends` names. Each is refused
  * rather than passed over, since a hook that went unread could be one that was
  * meant to refuse something. `agentDefaults` is refused too, since hive reads
- * only `workerDefaults`.
+ * only `workerDefaults`. With `follows`, the `extends` of the blueprint and of the
+ * workers are left out, for the one that follows them.
  */
-function notYet(spec: unknown, workers: { name: string; settings: unknown }[]): string[] {
+export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], follows = false): string[] {
   const problems: string[] = [];
   const has = (from: Record<string, unknown> | null, key: string) => from !== null && Object.hasOwn(from, key);
   const hooks = "it has hooks, which hive can't run yet";
@@ -522,14 +534,13 @@ function notYet(spec: unknown, workers: { name: string; settings: unknown }[]): 
   if (has(factory, "extends")) problems.push(`${SPEC}: it extends shared settings, which hive can't read yet`);
   if (has(factory, "agentDefaults")) problems.push(`${SPEC}: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults`);
   const blueprint = mapping(factory?.blueprint);
-  const shared = "it extends a shared blueprint, which hive can't read yet";
-  if (has(blueprint, "extends")) problems.push(`${SPEC} blueprint: ${shared}`);
+  if (!follows && has(blueprint, "extends")) problems.push(EXTENDS_BLUEPRINT);
   for (const [stageName, stage] of Object.entries(mapping(blueprint?.stages) ?? {})) {
-    if (has(mapping(stage), "extends")) problems.push(`${SPEC} ${stageName}: ${shared}`);
+    if (has(mapping(stage), "extends")) problems.push(`${SPEC} ${stageName}: ${EXTENDS}`);
   }
   for (const { name, settings } of workers) {
     if (has(mapping(settings), "hooks")) problems.push(`workers/${name}: ${hooks}`);
-    if (has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
+    if (!follows && has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
   }
   return problems;
 }

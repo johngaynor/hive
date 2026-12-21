@@ -6,13 +6,14 @@
 import { inspect } from "node:util";
 import { CARRY_ON } from "./card/detach.ts";
 import { HiveError } from "./error.ts";
+import { expanded } from "./factory/expand.ts";
 import { graphOf, mermaid, readFactory } from "./factory/factory.ts";
 import { pair, sendTest, unpair } from "./notify/run.ts";
 import { factoryOf, listSpaces } from "./space/space.ts";
 import { wrongWith } from "./git/worktree.ts";
 import { answer, carryOn, doRoutine, log, outliving, resume, start, stop, watch, watching } from "./cli/cards.ts";
 import { design, designCard, designSaved } from "./cli/design.ts";
-import { factoriesText, fetchImports, show } from "./cli/factories.ts";
+import { expandedText, factoriesText, fetchImports, show } from "./cli/factories.ts";
 import { checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
 import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherPurge, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, unpaired, worker } from "./cli/install.ts";
 import { services } from "./cli/services.ts";
@@ -32,8 +33,9 @@ process.on("uncaughtException", crash); // Such as one thrown in a callback, whi
 const [command, ...args] = process.argv.slice(2);
 try {
   if (command !== "space" && args.some((arg) => arg.trim() === "")) fail(USAGE, 2); // hive space says itself what is wrong with an empty name.
-  else if (command === "show" && args.length === 1) say(show(readFactory(args[0]!)));
-  else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(args[0]!))));
+  else if (command === "show" && args.length === 1) say(show(readFactory(expanded(args[0]!))));
+  else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(expanded(args[0]!)))));
+  else if (command === "expand" && args.length === 1) say(expandedText(args[0]!));
   else if (command === "factories" && args.length === 0) say(factoriesText(listSpaces()));
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
   else if (command === "imports" && args.length === 1) fetchImports(args[0]!);
@@ -45,6 +47,7 @@ try {
   else if (command === "space" && args[0] === "remove") spaceRemove(args.slice(1));
   else if (command === "run" && args.length === 1) await outliving(() => start(factoryOf(checkout()), args[0]!));
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
+  else if (command === "run" && args.length === 4 && args[2] === "--from") await outliving(() => start(args[0]!, args[1]!, args[3]!));
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
   else if (command === "resume" && args.length === 0) await outliving(resume);
   else if (command === "stop" && args.length === 0) await stop();

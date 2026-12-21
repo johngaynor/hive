@@ -13,6 +13,7 @@ import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { clonedRepo, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import "../leftovers.ts";
 
 const SPACES = path.join(homedir(), ".hive/spaces");
@@ -358,6 +359,28 @@ for (const [what, make, says] of BROKEN) {
     for (const part of [`acme, in ${space}\n`, `good, in ${good}\n  Uses hive's factory default\n  Has no CLAUDE.md\n`]) assert.ok(text.stdout.includes(part), `${part} is in ${text.stdout}`);
   });
 }
+
+test("hive factories --json gives a factory that imports its graph, and one whose commit can't be fetched its problems, with the other spaces still listed", (t) => {
+  const { sha } = sharedDefault(t, () => {}, { ownHome: false });
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "factory: gone\n" });
+  inSpace(t, checkout, { name: "good" });
+  const own = strict(path.join(space, "factories/small"), sha);
+  const none = "131a6e04ef01c287967a0470a55a9cf48b05b907";
+  strict(path.join(space, "factories/gone"), none);
+  const { status, stdout, stderr } = listed(t, "--json");
+  assert.equal(status, 0, stderr);
+  const [acme, good] = JSON.parse(stdout).spaces;
+  const [gone, small, shipped] = acme.factories;
+  assert.deepEqual(small, { ...usable(own, "space", false), graph: { ...graphOf(readFactory(FACTORY)), name: "Strict" } });
+  assert.equal(gone.graph, undefined);
+  assert.equal(gone.problems.length, 1);
+  const why = `imports/base.yaml: git couldn't fetch ${none} of acme/parts: `; // What git says after that can differ from one fetch to the next, and each of the two here makes its own.
+  assert.ok(gone.problems[0].startsWith(why), gone.problems[0]);
+  assert.ok(acme.problem.includes(`${space}/factories/gone can't be used:\n- ${why}`), acme.problem);
+  assert.deepEqual(shipped, usable(FACTORY, "hive", false));
+  assert.deepEqual(good.factories, [usable(FACTORY, "hive", true)]);
+});
 
 test("hive factories says for a person which factory each space uses, which of its own hide hive's, and what is wrong with any", (t) => {
   const { checkout } = clonedRepo(t, { space: false });

@@ -9,9 +9,11 @@ import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
 import { git } from "../src/git/git.ts";
 import { readRun } from "../src/card/run-file.ts";
+import { readFactory } from "../src/factory/factory.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
 import { KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeGhIssue, ghIssue, inSpace, linearIssue, linkSecondRepo, setEnv, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
+import { sharedDefault, strict } from "./factory/imports-shared.ts";
 import "./leftovers.ts";
 
 test("show prints where a card starts, by its label, the gate that asks only a card with its label, the model of each step that has one, its own or its agent's, which can use the web, which may only read or not push, the services that each brings up, and which keeps them up while its pull request is open", (t) => {
@@ -110,6 +112,36 @@ test("a card goes through the factory that is given, also when the repo's space 
   assert.equal(status, 0, stderr);
   assert.ok(stdout.startsWith(`The card runs in ${checkout}-worktrees/a-card, on the branch card/a-card, through the factory in ${factory}.\n`), stdout);
   assert.equal(readRun(`${checkout}-worktrees/a-card`)!.factory, factory);
+});
+
+test("a card through a factory that imports stays with what that expanded to, says whose factory it is, and moving the import counts for the next card", (t) => {
+  fakeClaude(t, [asks]);
+  const { sha, commit } = sharedDefault(t, () => {}, { ownHome: false });
+  const { checkout } = clonedRepo(t, { space: false });
+  const own = strict(path.join(inSpace(t, checkout, { file: "factory: small\n" }), "factories/small"), sha);
+  const start = (card: string, ...factory: string[]) => {
+    const { status, stdout, stderr } = hive(checkout, "run", ...factory, card);
+    assert.equal(status, 0, stderr);
+    const folder = `${checkout}-worktrees/${card}`;
+    assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/${card}, through the space acme's factory small.\nRunning plan`), stdout);
+    return readRun(folder)!;
+  };
+  const first = start("one");
+  assert.match(first.factory, /\/\.hive\/expanded\/[0-9a-f]{64}$/);
+  assert.equal(first.from, own);
+  const began = readFactory(first.factory);
+  assert.equal(began.name, "Strict");
+
+  strict(own, commit((work) => writeFileSync(path.join(work, "factories/default/stages/plan.md"), "Plan it.")));
+  const second = start("two", path.relative(checkout, own));
+  assert.equal(second.from, own);
+  assert.equal(readFactory(second.factory).steps.plan!.prompt, "Plan it.");
+  assert.deepEqual(readFactory(first.factory), began);
+  assert.equal(hive(first.folder, "answer", "yes").status, 0, "the first goes on");
+
+  rmSync(first.factory, { recursive: true });
+  const gone = hive(first.folder, "answer", "yes");
+  assert.deepEqual([gone.status, gone.stderr], [1, `${first.factory} can't be used:\n- factory.yaml: there isn't one in ${first.factory}\n`]);
 });
 
 test("a Linear issue with the label starts at research, and goes on from there with the issue not read again", (t) => {

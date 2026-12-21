@@ -8,6 +8,7 @@ export const USAGE = `Usage:
   hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, its own factories and hive's,
                               and what is wrong with any that can't be used. With --json, for a program, with each usable factory's graph
   hive imports <factory>      Fetch what a factory imports and print where it is
+  hive expand <factory>       Print the factory that a card gets from one that imports
   hive space new <name> --repo <main folder> [--factory <factory>] [--dry-run] [--json]
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
                               the factory, hive:default when none is given. Each check is made first, and a refusal writes nothing.
@@ -36,6 +37,9 @@ export const USAGE = `Usage:
   hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
                               The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
+  hive run <factory> <card> --from <folder>
+                              The same, for a factory in ~/.hive/expanded, with the folder of the factory that it was expanded from,
+                              which hive then names as the card's. hive prints this for the sub-issues of a card
   hive answer <text>          In a card's worktree, answer what its run asks you,
                               or tell a step that failed or stopped what to do differently
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed

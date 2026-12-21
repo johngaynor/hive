@@ -411,9 +411,10 @@ const NOT_RUN = "it has hooks, which hive can't run yet";
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
  * factory.yaml and the top of its worker one's worker.md, and the one problem
  * that hive gives for it, since it reads only that version and carries out none
- * of what the version adds.
+ * of what the version adds. The last is a routine's own problem, where it isn't
+ * the same.
  */
-const NOT_YET: [what: string, spec: string, worker: string, problem: string][] = [
+const NOT_YET: [what: string, spec: string, worker: string, problem: string, routines?: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
   ["schemaVersion 0.1, a number", `${SPEC_HEAD.replace('"0.2.0"', "0.1")}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is 0.1, and hive reads only "0.2.0", so change it to "0.2.0"'],
   ...[HOOKS, "[]"].flatMap((hooks): [string, string, string, string][] => [
@@ -423,12 +424,12 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
   ]),
   ["extends and no workerDefaults", `${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
   ["agentDefaults and no workerDefaults", `${SPEC_HEAD}agentDefaults: { model: opus }\n${blueprint("to: end")}`, "", "factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults"],
-  ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet"],
+  ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet", "factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet"],
   ["a step that extends", `${SPEC_HEAD}${DEFAULTS}blueprint: { worker: one, start: { to: look }, stages: { look: { extends: shared/flow, to: end } } }`, "", "factory.yaml look: it extends a shared blueprint, which hive can't read yet"],
   ["a worker that extends", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "extends: shared/one\n", "workers/one: it extends a shared worker, which hive can't read yet"],
 ];
 
-for (const [what, spec, worker, problem] of NOT_YET) {
+for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
   test(`a factory or a routine with ${what} is refused`, (t) => {
     const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
     t.after(() => rmSync(folder, { recursive: true }));
@@ -438,7 +439,7 @@ for (const [what, spec, worker, problem] of NOT_YET) {
     for (const read of [readFactory, readRoutine]) {
       assert.throws(() => read(folder), (error) => {
         assert.ok(error instanceof FactoryError, String(error));
-        assert.deepEqual(error.problems, [problem]);
+        assert.deepEqual(error.problems, [read === readFactory ? problem : routines]);
         return true;
       });
     }

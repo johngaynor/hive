@@ -6,6 +6,8 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { expanded } from "../../src/factory/expand.ts";
+import { readFactory } from "../../src/factory/factory.ts";
 import { factoryOf } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
@@ -13,6 +15,7 @@ import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { clonedHive, clonedRepo, inSpace, linearInTurn, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import "../leftovers.ts";
 
 const SPACES = path.join(homedir(), ".hive/spaces");
@@ -228,6 +231,14 @@ const REFUSED_FACTORY: [what: string, ask: (t: TestContext, checkout: string) =>
       return ["acme", "space:broken"];
     },
     ["the space acme's factory broken, which it names, can't be used:\n- factory.yaml: "],
+  ],
+  [
+    "the space's own factory has an import with a problem",
+    (t, checkout) => {
+      strict(path.join(inSpace(t, checkout), "factories/broken"), "main");
+      return ["acme", "space:broken"];
+    },
+    ["the space acme's factory broken, which it names, can't be used:\n- imports/base.yaml: its source names \"main\", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>"],
   ],
   ["hive.yaml isn't YAML", (t, checkout) => (inSpace(t, checkout, { file: "factory: [default\n" }), ["acme", "default"]), ["hive.yaml isn't YAML", "Put it right by hand"]],
   ["hive.yaml is a list", (t, checkout) => (inSpace(t, checkout, { file: "- a list\n" }), ["acme", "default"]), ["hive.yaml isn't a mapping of keys to values", "Put it right by hand"]],
@@ -638,6 +649,19 @@ test("hive space remove deletes the space, its links and its own factories, and 
   assert.equal(readRun(folder)?.factory, FACTORY);
   const listed = JSON.parse(hive(checkout, "factories", "--json").stdout) as { spaces: { name: string }[] };
   assert.equal(listed.spaces.find((one) => one.name === name), undefined);
+});
+
+test("hive space remove isn't held back by a card under way whose factory was expanded from one of the space's own, which goes on", (t) => {
+  const { sha } = sharedDefault(t, () => {}, { ownHome: false });
+  const { checkout, space, name } = spaced(t);
+  const from = strict(path.join(space, "factories/small"), sha);
+  const card = "Goes through what small expanded to";
+  const { folder } = makeWorktree(checkout, card);
+  saveRun({ ...newRun(card, folder), factory: expanded(from), from });
+  const { status, stderr } = hive(checkout, "space", "remove", name);
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.equal(existsSync(space), false);
+  assert.equal(readFactory(readRun(folder)!.factory).name, "Strict");
 });
 
 test("hive space remove says that a watch of the repo starts no card until the repo is in a space again, only when one runs", (t) => {

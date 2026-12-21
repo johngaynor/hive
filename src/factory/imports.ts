@@ -1,12 +1,12 @@
 // Reads the import files of a factory, or of a routine, which each name shared
 // parts in a git repo, and fetches the repo of one at its commit into ~/.hive,
-// where no agent can write. Nothing uses what is fetched yet.
+// where no agent can write. expand.ts makes a plain factory of what is fetched.
 
 import { lstatSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { saidBy } from "../error.ts";
 import { hiveFolder } from "../files.ts";
-import { git } from "../git/git.ts";
+import { git, gitUnasked } from "../git/git.ts";
 import { mapping, readYaml } from "./schema.ts";
 
 /** What one import file names. */
@@ -22,6 +22,10 @@ export interface Import {
   commit: string;
   /** The folder in the repo that it is about, from the repo's root. It is the whole repo when this isn't there. */
   path?: string;
+  /** The names of the blueprints that it selects, those that `exclude` takes out left out. */
+  blueprints: string[];
+  /** The same for workers. */
+  workers: string[];
 }
 
 const FOLDER = "imports";
@@ -63,10 +67,10 @@ export function readImports(folder: string): { imports: Import[]; problems: stri
   return { imports, problems };
 }
 
-/** What is wrong with a factory, or a routine, for its import files: their problems, and that hive can't use any of the others yet. */
-export function importProblems(folder: string): string[] {
+/** What is wrong with a routine for its import files: their problems, and that it can't use any of the others yet. */
+export function routineImportProblems(folder: string): string[] {
   const { imports, problems } = readImports(folder);
-  return [...problems, ...imports.map(({ file }) => `${file}: hive can't use what a factory imports yet`)];
+  return [...problems, ...imports.map(({ file }) => `${file}: a routine can't use what it imports yet`)];
 }
 
 /** Reads one import file. `found` is there when there are no problems. */
@@ -101,7 +105,14 @@ function readImport(folder: string, file: string, alias: string): { found?: Impo
   for (const kind of UNREAD) if (Object.hasOwn(spec, kind)) problems.push(`${file}: it selects ${kind}, which hive can't read yet`);
   if (source === null || problems.length > 0) return { problems };
   const { host, owner, repo, ref } = source;
-  return { found: { alias, file, host, owner, repo, commit: ref!, ...(spec.path === undefined ? {} : { path: spec.path as string }) }, problems };
+  const [blueprints, workers] = [selected(spec.blueprints), selected(spec.workers)];
+  return { found: { alias, file, host, owner, repo, commit: ref!, ...(spec.path === undefined ? {} : { path: spec.path as string }), blueprints, workers }, problems };
+}
+
+/** The names that one kind of part's selector, once its schema has passed it, includes and doesn't exclude, each once. */
+function selected(selector: unknown): string[] {
+  const { include = [], exclude = [] } = (selector ?? {}) as { include?: string[]; exclude?: string[] };
+  return [...new Set(include)].filter((name) => !exclude.includes(name));
 }
 
 /** The source of an import file, once its schema has passed it. */
@@ -147,7 +158,7 @@ function fetchInto(all: string, commit: string, url: string): string | null {
   try {
     try {
       git(partial, "init", "--quiet", "--template=");
-      git(partial, ...noHooks, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", url, commit);
+      gitUnasked(partial, ...noHooks, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", url, commit);
       git(partial, ...noHooks, "checkout", "--quiet", "--detach", "--no-recurse-submodules", "FETCH_HEAD");
     } catch (error) {
       return saidBy(error).split("\n").at(-1)!.trim();

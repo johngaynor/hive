@@ -79,6 +79,11 @@ export function gitIndexed(folder: string, index: string, ...args: string[]): st
   return gitWith(folder, { GIT_INDEX_FILE: index }, args);
 }
 
+/** Runs git as git does, and has it fail rather than ask for a sign-in in the terminal, for what the watch may run with no one there to answer. */
+export function gitUnasked(folder: string, ...args: string[]): string {
+  return gitWith(folder, { GIT_TERMINAL_PROMPT: "0" }, args);
+}
+
 function gitWith(folder: string, env: Record<string, string>, args: string[]): string {
   return execFileSync("git", ["--no-replace-objects", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } }).trim();
 }

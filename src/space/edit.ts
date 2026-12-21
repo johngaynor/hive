@@ -17,6 +17,7 @@ import { isMap, parseDocument } from "yaml";
 import { readRepo } from "../repo/commands.ts";
 import { DESIGN_KINDS, parseDesigns } from "../repo/design.ts";
 import { HiveError } from "../error.ts";
+import { expanded } from "../factory/expand.ts";
 import { FactoryError, readFactory } from "../factory/factory.ts";
 import { checkoutOf } from "../git/git.ts";
 import { readRun } from "../card/run-file.ts";
@@ -481,7 +482,7 @@ function checkFactory(space: string, factory: string, refuse: (why: string) => H
   const found = resolveFactory(space, factory);
   if ("why" in found) throw refuse(`${given === null ? "" : `${given} `}${factory} is no factory that it can name: a hive.yaml that says factory: ${factory} ${found.why}.\n${list}`);
   try {
-    readFactory(found.folder);
+    readFactory(expanded(found.folder));
   } catch (error) {
     if (!(error instanceof FactoryError)) throw error;
     throw refuse(`${whoseFactory(found.folder)}, which ${given ?? "it"} names, can't be used:\n${error.problems.map((problem) => `- ${problem}`).join("\n")}`);
