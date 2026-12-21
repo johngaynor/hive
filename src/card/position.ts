@@ -12,6 +12,9 @@ import type { IssueName } from "../trackers/tracker.ts";
 /** How often one step may run, or the watch may send a card back, without getting anywhere, so that a card that keeps going round stops by itself. */
 export const MOST_TIMES = 5;
 
+/** How often one step may send a card back to the same earlier step with no word from the human in between, before it asks them. */
+const MOST_SEND_BACKS = 3;
+
 /** What a step that needs the human waits at, as if the spec had a gate there. */
 export const QUESTION: Gate = { name: "needs-human", prompt: "Answer it, or say yes to what it recommends.", outputs: "An answer." };
 
@@ -36,7 +39,7 @@ export function position(factory: Factory, run: Run): { next: string; gate?: Gat
   if (last.note !== undefined) return { next: sentBackTo(factory, { handoffs }) };
   // A step that failed runs again, and so does one the human has answered or wants changed.
   if (last.next === null || !last.answers.every(approves)) return { next: last.step };
-  return { next: last.next, gate: gatesOf(factory.steps[last.step]!, run)[last.answers.length], slices: last.slices };
+  return { next: last.next, gate: gatesOf(factory.steps[last.step]!, run)[last.answers.length] ?? sendBackGate(factory, run), slices: last.slices };
 }
 
 /** The gates of `step` that ask in `run`: those with no label, and those whose label its card had as it began. */
@@ -56,10 +59,38 @@ export function approves(answer: string): boolean {
 }
 
 /** Whether a step has run as often as it may since a human last answered or had the run go on, or the watch last sent the card back. The watch keeps its own count of that. */
-export function ranTooOften({ handoffs, told = [] }: Run, step: string): boolean {
+export function ranTooOften(run: Run, step: string): boolean {
+  return run.handoffs.slice(lastWord(run)).filter((handoff) => handoff.step === step).length >= MOST_TIMES;
+}
+
+/** The index of the first hand-off since a human last answered or had the run go on, or the watch last sent the card back. It is how many there are when none came since. */
+function lastWord({ handoffs, told = [] }: Run): number {
   const last = handoffs.findLastIndex(({ answers, resumed, note }) => answers.length > 0 || resumed || note !== undefined);
-  const since = handoffs.slice(Math.max(last + 1, told.at(-1)?.after ?? 0));
-  return since.filter((handoff) => handoff.step === step).length >= MOST_TIMES;
+  return Math.max(last + 1, told.at(-1)?.after ?? 0);
+}
+
+/**
+ * The gate that the run waits at when its last hand-off sends the card back to
+ * a step that the same step has sent it back to as often as it may since the
+ * last word on it, or undefined. A step sends the card back when it hands on to
+ * one that the factory lists before it and that had run by then, so the way
+ * forward again, as from build to review, doesn't count.
+ */
+function sendBackGate(factory: Factory, run: Run): Gate | undefined {
+  const { handoffs } = run;
+  const { step, next } = handoffs.at(-1)!;
+  const names = Object.keys(factory.steps);
+  if (next === null || names.indexOf(next) >= names.indexOf(step)) return undefined;
+  const ranFirst = handoffs.findIndex((handoff) => handoff.step === next);
+  if (ranFirst === -1) return undefined;
+  const from = Math.max(lastWord(run), ranFirst + 1);
+  const times = handoffs.slice(from).filter((handoff) => handoff.step === step && handoff.next === next).length;
+  if (times <= MOST_SEND_BACKS) return undefined;
+  return {
+    name: "send-back",
+    prompt: `${step} has sent this card back to ${next} ${MOST_SEND_BACKS} times with no word from you in between, and sends it back again. Approve to have ${next} go on with it, or say what to do instead.`,
+    outputs: "Approved, or what to do instead.",
+  };
 }
 
 /** What the watch last sent the card back for, if it ever did. */
