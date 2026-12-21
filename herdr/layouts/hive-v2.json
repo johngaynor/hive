@@ -540,6 +540,17 @@
                       }
                     },
                     {
+                      "id": "all-spaces",
+                      "type": "block",
+                      "background": "background",
+                      "content": {
+                        "mod": "hive",
+                        "props": {
+                          "part": "all-spaces"
+                        }
+                      }
+                    },
+                    {
                       "id": "routines",
                       "type": "block",
                       "background": "background",
