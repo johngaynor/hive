@@ -22,6 +22,13 @@
 # stdin stays open for as long as the worker wants the run, so the run stops when
 # stdin ends, which it also does when the worker is killed.
 #
+# At every end of a run, whether its tests passed, failed, were overdue or were
+# stopped, it stops what they left running, before it removes the run's folders:
+# their own process group, and what of theirs left for a group of its own, with
+# TERM, and KILL for what is still there 10 seconds later. It looks for the
+# latter once a second, and once more at the end, so one that left less than a
+# second before the end, and whose parent had ended by then, may be missed.
+#
 # It exits as the tests did. 255 says they didn't run, and 254 that it ended them
 # itself, as above. Tests that exit with either have failed, and it exits with 1.
 #
@@ -119,17 +126,18 @@ finish() {
   [ -z "$counter" ] || kill -KILL -- "-$counter"
   ours=
   if [ -n "$testing" ]; then
-    # When hive ends the run, what has left for a group of its own goes too. The counter has seen it, or its parent is still there.
-    if [ -n "$stopped" ]; then
-      shell=$job
-      group=$job
-      ours=$(cat "$book/ours")
-      look
-    fi
+    # At every end of the run, whether the tests passed, failed, were overdue or
+    # were stopped, what has left for a group of its own goes too. The counter
+    # has seen it, or its parent is still there, and this one more look finds
+    # what came since, and drops what has ended, whose id may be used again.
+    shell=$job
+    group=$job
+    ours=$(cat "$book/ours" 2> /dev/null)
+    look
     # Tests get 10 seconds to stop. What they left running goes too, since their folder does.
     kill -TERM -- "-$job" $(elsewhere)
     for _ in {1..100}; do
-      [ -z "$stopped" ] || look
+      look
       kill -0 -- "-$job" || [ -n "$ours" ] || break
       sleep 0.1
     done
