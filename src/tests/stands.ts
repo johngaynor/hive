@@ -52,7 +52,7 @@ export async function standsHere(limit = LIMIT): Promise<Stands | null> {
 
 /** The machines of the dispatcher on the computer whose hostname is `host`, and which is shown as `name`. A worker that was started there too has that hostname, and is no other machine: it only counts when it alone has a run. */
 export function standsIn({ workers, waiting }: State, host = hostname(), name = ownNameOrOwn()): Stands {
-  const own: Stand = { state: "idle", why: null, isOff: false, since: null, checkout: null, ...workers.find((worker) => worker.name === OWN), name, isOwn: true };
+  const own: Stand = { state: "idle", why: null, isOff: false, tier: 1, since: null, checkout: null, ...workers.find((worker) => worker.name === OWN), name, isOwn: true };
   const isHere = ({ name }: WorkerState) => bare(name) === bare(host);
   const beside = workers.find((worker) => isHere(worker) && worker.state === "busy");
   const here = own.state !== "busy" && beside !== undefined ? { ...beside, name, isOwn: false } : own;
