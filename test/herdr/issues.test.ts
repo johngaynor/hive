@@ -304,6 +304,56 @@ test("pointing at a card in Dependencies lights it, its lines and the cards at t
   assert.deepEqual(colours(), expected());
 });
 
+/** A card of the repo, for the issue `id`, on the step `at` of `steps`. */
+const CARD = (id: string, status: string, at: number, steps = ["plan", "build", "review", "pr"]) => ({ id, title: `About ${id}`, folder: `/code/api-worktrees/${id}`, status, steps, at, since: 0, cost: null });
+/** LAB-5 waits for LAB-4, which waits for another space's LAB-3. LAB-2 and LAB-1 have no relations. */
+const DEPENDS = LISTS(LABELLED(ISSUE("LAB-5", "LAB-4"), "Space/api"), LABELLED(ISSUE("LAB-4", "LAB-3"), "Space/api"), LABELLED(ISSUE("LAB-3"), "Space/web"), LABELLED(ISSUE("LAB-2"), "Space/api"), LABELLED(ISSUE("LAB-1"), "Space/api"));
+
+test("a Dependencies card of an issue with a card shows a rectangle for each of its steps under its status, and names the step in its tooltip, and one with no card or no steps shows none", async () => {
+  const cards = [CARD("LAB-4", "Working", 1), CARD("LAB-5", "Stuck", 4), CARD("LAB-3", "Asking", 0), CARD("LAB-2", "Working", 0, [])];
+  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards } } });
+  const { pick, answer, draw } = await panel();
+  pick("Dependencies");
+  await answer(DEPENDS);
+  const { ids } = draw();
+
+  const steps = ids.get("dep-steps-LAB-4");
+  assert.ok(steps !== undefined, "LAB-4 has a row of steps");
+  assert.deepEqual(read(steps).fills, ["dim", "working", "border", "border"]);
+  assert.deepEqual(steps.kids.map(({ wide, high }: { wide: number; high: number }) => [wide, high]), [[10, 4], [10, 4], [10, 4], [10, 4]]);
+  const card = ids.get("dep-LAB-4");
+  assert.deepEqual(read(card).texts, [{ text: "LAB-4", color: "foreground" }, { text: "Todo", color: "muted" }]);
+  assert.equal(card.kids.indexOf(steps), 2, "the steps are under the status");
+  assert.deepEqual(read(ids.get("dep-steps-LAB-3")).fills, ["blocked", "border", "border", "border"], "the step it is on has the colour of its status");
+
+  for (const [name, tip] of [
+    ["LAB-4", "About LAB-4\nOn build, step 2 of 4"],
+    ["LAB-5", "About LAB-5\nPast all 4 steps"],
+    ["LAB-3", "About LAB-3\nOn plan, step 1 of 4\nOf the space web, not this one"],
+    ["LAB-2", "About LAB-2"],
+    ["LAB-1", "About LAB-1"],
+  ]) assert.equal(ids.get(`dep-${name}`).tip, tip, name);
+  assert.deepEqual([...ids.keys()].filter((id) => String(id).startsWith("dep-steps-")), ["dep-steps-LAB-5", "dep-steps-LAB-4", "dep-steps-LAB-3"], "an issue with no card, or whose card has no steps, has none");
+});
+
+test("the Dependencies cards keep their places and sizes when they show their steps", async () => {
+  const places = async (cards: object[]) => {
+    newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards } } });
+    const { pick, answer, draw } = await panel();
+    pick("Dependencies");
+    await answer(DEPENDS);
+    const { ids } = draw();
+    return ["LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"].map((name) => {
+      const { atLeft, atTop, wide, high } = ids.get(`dep-${name}`);
+      return { name, atLeft, atTop, wide, high };
+    });
+  };
+  const without = await places([]);
+  const withSteps = await places(["LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"].map((name) => CARD(name, "Working", 1, ["plan", "build", "review", "pr", "one", "two", "three", "four", "five", "six"])));
+  assert.deepEqual(withSteps, without);
+  assert.ok(without.every(({ atLeft, atTop, wide, high }) => typeof atLeft === "number" && typeof atTop === "number" && wide === 112 && high === 48), "each is 112 wide and 48 high, at a place of its own");
+});
+
 test("both tabs tag each issue with no Space label, and say that the watch won't start it from Todo until it has the space's", async () => {
   const { pick, draw } = await spacesPanel({ ...SEEN, label: "Space/api" }, "Issues");
   const TIP = "The watch won't start it from Todo until it has the label Space/api";
