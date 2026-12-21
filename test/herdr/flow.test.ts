@@ -21,12 +21,14 @@ const SHAPES: [what: string, graph: any, columns: Record<string, number>, edges:
   [
     "hive's default",
     graphOf(readFactory("factories/default")),
-    { research: 1, plan: 2, build: 3, review: 4, qa: 5, pr: 6, [END]: 7 },
+    { research: 1, fast: 1, plan: 2, build: 3, review: 4, qa: 5, pr: 6, [END]: 7 },
     [
       "start>research straight 0 [Flow/research]",
+      "start>fast straight 0 [Flow/fast]",
       "start>plan over 0",
       "research>plan straight 0: The human approved something.",
       "research>end over 1: The human approved nothing.",
+      "fast>pr over 2",
       "plan>build straight 0",
       "build>review straight 0",
       "review>qa straight 0: Nothing must be fixed.",

@@ -8,7 +8,7 @@ The human merges, or, where the repo has asked hive's watch for that, GitHub doe
 
 ## Before you push anything
 
-1. Open nothing unless the Review passed the work. If an item in it is **Not met.**, or a finding it sent back is not fixed, the work has not passed: push nothing, and hand off as failed, saying which. An item **For the human.** does not hold the pull request back. It goes in the description, as what is left to the human.
+1. Open nothing unless the Review passed the work. If an item in it is **Not met.**, or a finding it sent back is not fixed, the work has not passed: push nothing, and hand off as failed, saying which. An item **For the human.** does not hold the pull request back. It goes in the description, as what is left to the human. A card that came from the fast step has no review hand-off and no run of all the tests to name, so open its pull request all the same, and its description says so: that no review step and no qa step saw the change, so that it waits for the human to merge it, and that the pull request's checks are the run of all the tests, with each Done when item as the fast step showed it.
 2. Run `git branch --show-current`. If you are on the repo's default branch, push nothing and hand off as failed, saying where you are.
 3. Run `git status`. The review step leaves nothing uncommitted, and nothing uncommitted goes into a pull request. If the worktree has changes, push nothing, and hand off as failed, naming its changed files.
 4. Run `git fetch origin`, then `git log --oneline origin/main..HEAD`, with the repo's own default branch in place of `main`. If it shows nothing, there is nothing to open. Hand off as failed, saying so.
