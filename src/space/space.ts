@@ -9,9 +9,10 @@
 // whose files a chat saves into the space's design/. The space is outside
 // every worktree, so no card's agent has it in its checkout, and it is read
 // again each time. A space's folder is also the place to run hive from: when the
-// space has one repo, hive there acts on that repo. A CLAUDE.md in the space's
-// folder says how its repos relate. Every step of its repos' cards is given its
-// text, with the space's name and folder and each repo's, read as each step starts.
+// space has one repo, hive there acts on that repo, and when it has several, hive
+// watching there answers for each. A CLAUDE.md in the space's folder says how its
+// repos relate. Every step of its repos' cards is given its text, with the
+// space's name and folder and each repo's, read as each step starts.
 
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
