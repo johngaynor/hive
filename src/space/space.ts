@@ -211,17 +211,6 @@ export interface LinkedRepo extends OtherRepo {
   links: string[];
 }
 
-/** Each repo of the space in `space` once, in the order of the first link to each. Links that lead to no git checkout don't count, and a second link to a repo makes no second repo. */
-export function linkedRepos(space: string): LinkedRepo[] {
-  const repos = new Map<string, LinkedRepo>();
-  for (const { link, main } of checkoutsOf(linksOf(space))) {
-    const known = repos.get(main!);
-    if (known === undefined) repos.set(main!, { name: link, folder: main!, links: [link] });
-    else known.links.push(link);
-  }
-  return [...repos.values()];
-}
-
 /** A repo in its space, as repoInSpace gives it. */
 export interface RepoInSpace {
   /** The space's name. */
@@ -233,7 +222,18 @@ export interface RepoInSpace {
   label: string | null;
 }
 
-/** The repo that `checkout` is of, in its space, with the space's other repos. Links that lead to no git checkout don't count, and a second link to a repo makes no second repo. It throws as spaceOf does. */
+/** The repos of the space in `space`, by name. Links that lead to no git checkout don't count, and a second link to a repo makes no second repo. */
+export function linkedRepos(space: string): LinkedRepo[] {
+  const repos = new Map<string, LinkedRepo>();
+  for (const { link, main } of checkoutsOf(linksOf(space))) {
+    const known = repos.get(main!);
+    if (known === undefined) repos.set(main!, { name: link, folder: main!, links: [link] });
+    else known.links.push(link);
+  }
+  return [...repos.values()];
+}
+
+/** The repo that `checkout` is of, in its space, with the space's other repos, as linkedRepos gives them. It throws as spaceOf does. */
 export function repoInSpace(checkout: string): RepoInSpace {
   const space = spaceOf(checkout);
   const { repo } = worktreesOf(checkout);
