@@ -10,10 +10,13 @@
 // Work is on. The sections that Work hides read nothing while it is on.
 //
 // The layout hive-v2 is another layout file, which Herdr switches to by its name.
-// The buttons of the row of tabs offer it as a third choice, V2. For now it is a
-// copy of the layout hive, with one hidden empty row more in its sidebar, whose
-// id is hive-v2, by which hive tells the two apart. It always shows as Vibe does,
-// whichever choice is kept, since it is the start of a new layout.
+// The buttons of the row of tabs offer it as a third choice, V2. It is the start
+// of a new layout: Work's body with Vibe's sidebar. Its file is that of hive, with
+// one hidden empty row more in its sidebar, whose id is hive-v2, by which hive
+// tells the two apart, and with the middle hidden and the terminals showing. Its
+// sidebar shows and reads as Vibe's does, with the Work block hidden, whichever
+// choice is kept. Its body is Work's: the row of tabs is Work's, the terminals are
+// the only view, and the tab of four shells is opened in each space, as in Work.
 // It isn't kept with Vibe or Work: going to V2 keeps whichever of those was on,
 // and going back to Vibe or Work from V2 has Herdr switch to the layout hive, then
 // applies that choice there.
@@ -44,12 +47,13 @@ export function layoutOn() {
   return isV2() ? "v2" : layoutChoice();
 }
 
-/** Switches to `choice` of CHOICES, unless it is on. V2 has Herdr switch to hive-v2, keeps the choice of Vibe or Work, and shows Vibe's blocks there. From V2, Vibe or Work is kept, Herdr switches to hive, and the choice is applied there, since the word's view, which is in both layouts, may not start again. */
+/** Switches to `choice` of CHOICES, unless it is on. V2 has Herdr switch to hive-v2, keeps the choice of Vibe or Work, shows Vibe's sidebar and Work's body there, and opens the terminals. From V2, Vibe or Work is kept, Herdr switches to hive, and the choice is applied there, since the word's view, which is in both layouts, may not start again. */
 export async function switchLayout(choice) {
   if (!(choice in CHOICES) || choice === layoutOn()) return;
   if (choice === "v2") {
     await run("layout.switch", { name: "hive-v2" });
-    apply("vibe");
+    apply("v2");
+    openTerminals();
     return;
   }
   if (!isV2()) {
@@ -67,9 +71,14 @@ export function layoutChoice() {
   return shared(KEY) === "work" ? "work" : "vibe";
 }
 
-/** Whether Work is on: it is kept, and the layout isn't hive-v2, which shows as Vibe does. */
+/** Whether Work is on, with its sidebar: it is kept, and the layout isn't hive-v2, whose sidebar is Vibe's. */
 export function isWork() {
   return layoutChoice() === "work" && !isV2();
+}
+
+/** Whether the body is Work's, with only the terminals: in Work, and in hive-v2. */
+export function isWorkBody() {
+  return isWork() || isV2();
 }
 
 /** Keeps `choice` for this computer, and applies it at once. */
@@ -80,15 +89,18 @@ export function setLayout(choice) {
   openTerminals(); // Only in Work, and at once rather than at the next look.
 }
 
-/** Has Herdr hide the blocks of the other choice and show those of this one, which is Vibe in hive-v2. Work then shows the terminals. Vibe leaves the view that shows as it is. */
+/** Has Herdr hide the blocks of the other choice and show those of this one, or in hive-v2 those of V2. Work and V2 then show the terminals. Vibe leaves the view that shows as it is. */
 export function applyLayout() {
-  apply(isWork() ? "work" : "vibe");
+  apply(isV2() ? "v2" : isWork() ? "work" : "vibe");
 }
 
-/** Has Herdr show the blocks of `on`, vibe or work, and hide those of the other. */
+/** Has Herdr show the blocks of `on`, vibe or work, and hide those of the other. V2 shows Vibe's sidebar, with the middle hidden as in Work. */
 function apply(on) {
   for (const [choice, ids] of Object.entries(BLOCKS)) {
-    for (const id of ids) run(choice === on ? "layout.show" : "layout.hide", { id });
+    for (const id of ids) {
+      const shows = on === "v2" ? choice === "vibe" && id !== "middle" : choice === on;
+      run(shows ? "layout.show" : "layout.hide", { id });
+    }
   }
-  if (on === "work") run("layout.select", { stack: "right-body", child: "work" });
+  if (on !== "vibe") run("layout.select", { stack: "right-body", child: "work" });
 }

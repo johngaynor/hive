@@ -22,7 +22,7 @@ import { parseDesigns } from "./design.ts";
 import type { Designs } from "./design.ts";
 import { FactoryError, graphOf, readFactory } from "./factory.ts";
 import type { FactoryGraph } from "./factory.ts";
-import { checkoutOf } from "../git.ts";
+import { checkoutOf } from "../git/git.ts";
 import { worktreesOf } from "../git/worktree.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../../factories");

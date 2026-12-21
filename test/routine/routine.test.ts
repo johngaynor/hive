@@ -14,7 +14,7 @@ import { readEnded } from "../../src/routine/ended.ts";
 import { readLines, readLog } from "../../src/log.ts";
 import { plain } from "../../src/plain.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
-import { git } from "../../src/git.ts";
+import { git } from "../../src/git/git.ts";
 import { isLocked, lockStart, outputOf, readRun, runnerOf } from "../../src/card/run-file.ts";
 import { cardName, makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { LIMIT, isGoing, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "../dispatching.ts";

@@ -8,7 +8,7 @@ import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { END } from "../../src/spec/factory.ts";
 import { MOST_TIMES } from "../../src/card/run.ts";
 import type { Handoff } from "../../src/card/step.ts";
-import { git } from "../../src/git.ts";
+import { git } from "../../src/git/git.ts";
 import { holdOf, isLocked, lockRun, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import type { StoppedBy } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/watch-file.ts";

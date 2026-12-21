@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { read } from "./files.ts";
+import { read } from "../files.ts";
 
 /** The checkout that `folder` is in, or null when it isn't in one. */
 export function checkoutOf(folder: string): string | null {

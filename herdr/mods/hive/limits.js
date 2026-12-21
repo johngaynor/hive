@@ -1,5 +1,5 @@
-// The Usage section: how much of the Claude subscription's five-hour and
-// weekly limits is used, and when each starts again. A bar turns orange, then
+// The Usage section: how much of the Claude subscription's weekly limit is
+// used, and when the week starts again. The bar turns orange, then
 // red, as little is left. It is one section high whatever the number of
 // accounts, and shows the one picked in the settings, or else the first, the one
 // `claude` is signed in to. Every account is in the settings, under Claude, which
@@ -28,7 +28,7 @@ const READ_MS = 2 * MINUTE;
 /** How often the API spend is read. Anthropic's figures are typically 4 hours behind. */
 const SPEND_MS = 15 * MINUTE;
 /** How high the section is, as the layout has it. */
-const HEIGHT = 64;
+const HEIGHT = 48;
 /** Figures older than this say how old they are. With no connection, Claude Code gives the last ones it got. */
 const OLD_MS = 15 * MINUTE;
 
@@ -66,20 +66,20 @@ const limit = (used, resets, resetsAt = Infinity) => ({ used, resets, resetsAt }
 const account = (limits, problem = null, name = "you@example.com") => ({ name, folders: [null], limits, problem });
 const SAMPLES = [
   [account(null, null, null), null],
-  [account({ asOf: Infinity, fiveHour: null, weekly: limit(56, "Mon 6am") }), "api"],
-  [account({ asOf: Infinity, fiveHour: limit(76, "3:40pm"), weekly: limit(100, "Dec 21 12:30pm") }, null, "someone.with.a.long.name@a-long-company-name.example.com"), "subscription"],
+  [account({ asOf: Infinity, weekly: limit(56, "Mon 6am") }), "api"],
+  [account({ asOf: Infinity, weekly: limit(100, "Dec 21 12:30pm") }, null, "someone.with.a.long.name@a-long-company-name.example.com"), "subscription"],
   [account(null, "claude isn't installed, or isn't on your PATH", "second")],
-  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" }, key: "default" }],
-  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z" }, key: "work" }, OWN, { name: "work", missing: false }],
+  [account({ asOf: Infinity, weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 123456.5, refreshedAt: "2026-12-18T04:02:11Z" }, key: "default" }],
+  [account({ asOf: Infinity, weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 1234, refreshedAt: "2026-12-18T04:02:11Z" }, key: "work" }, OWN, { name: "work", missing: false }],
 ];
 /** Those that a narrow section draws as it does one of the others. The check stops a drawing that takes too long, so they are only drawn wide. */
 const WIDE_SAMPLES = [
   [undefined],
-  [account({ asOf: 0, fiveHour: limit(40, "3pm", 0), weekly: limit(2, "Sun 9am") }), "subscription", null, { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }],
+  [account({ asOf: 0, weekly: limit(2, "Sun 9am", 0) }), "subscription", null, { folder: "second", signIn: "CLAUDE_CONFIG_DIR=~/.hive/accounts/second claude auth login" }],
   [account(null), "subscription", null, null],
-  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 1234, refreshedAt: null }, key: "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures" }, OWN, { name: "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures", missing: false }],
+  [account({ asOf: Infinity, weekly: limit(30, "Sun 9am") }), "api", { spend: { cents: 1234, refreshedAt: null }, key: "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures" }, OWN, { name: "a-key-with-a-name-that-is-far-too-long-to-fit-beside-the-figures", missing: false }],
   [account(null), "api", null, OWN, null],
-  [account({ asOf: Infinity, fiveHour: limit(12, "4pm"), weekly: limit(30, "Sun 9am") }), "api", null, OWN, { name: "work", missing: true }],
+  [account({ asOf: Infinity, weekly: limit(30, "Sun 9am") }), "api", null, OWN, { name: "work", missing: true }],
 ];
 
 export class LimitsSection {
@@ -178,11 +178,11 @@ export class LimitsSection {
   }
 }
 
-/** Folded, only one with no figures and one with both are drawn: the check stops a drawing that takes too long. */
+/** Folded, only one with no figures and one with a figure are drawn: the check stops a drawing that takes too long. */
 export function samples(t) {
   const draw = (narrow, id, [account, mode, spent = null, chosen = OWN, apiKey = { name: "default", missing: false }]) => section(t, narrow, account, id, mode, spent, billedTo(mode, [account], chosen, apiKey));
   const wide = [...SAMPLES, ...WIDE_SAMPLES].map((sample, i) => draw(false, `sample-${i}`, sample));
-  // One with both figures and the billing, and one with no figures and a problem.
+  // One with a figure and the billing, and one with no figures and a problem.
   const narrow = [2, 3].map((i) => draw(true, `sample-narrow-${i}`, SAMPLES[i]));
   return [...wide, ...narrow];
 }
@@ -191,7 +191,7 @@ export function samples(t) {
 function section(t, narrow, account, id, mode, spent, billed) {
   const figure = mode === "api" && spent?.spend && billed?.key !== undefined && spent.key === billed.key ? { short: money(spent.spend.cents), line: spendLine(spent).text } : null;
   const { name = null, limits, problem = null } = account ?? {};
-  const rows = [row(t, "5-hour", limits?.fiveHour), row(t, "Weekly", limits?.weekly)];
+  const rows = [row(t, "Weekly", limits?.weekly)];
   const note = noteOf({ limits, problem });
   const box = v_flex().id(`limits-${id}`).flex_none().w_full().h(HEIGHT).overflow_hidden().justify_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11).line_height(1.25).text_color(t.muted);
   if (narrow) {
@@ -209,10 +209,10 @@ function section(t, narrow, account, id, mode, spent, billed) {
       .child(h_flex().flex_1().min_w(0).justify_end().text_color(t.dim)
         .when(name !== null, (el) => el.child(div().id(`limits-name-${id}`).min_w(0).truncate().tooltip(name).child(name))))
       .when(age > OLD_MS, (el) => el.child(div().flex_none().text_color(t.dim).child(`${ago(age)} ago`))))
-    .child(note === null ? meters(t, rows) : div().id(`limits-note-${id}`).h(32).truncate().text_color(problem === null ? t.dim : t.ansi1).tooltip(note).child(note));
+    .child(note === null ? meters(t, rows) : div().id(`limits-note-${id}`).h(15).truncate().text_color(problem === null ? t.dim : t.ansi1).tooltip(note).child(note));
 }
 
-/** In columns, so that the two bars start and end at the same place. */
+/** In columns: the name, the figure, the bar and when it starts again, one line for each row. */
 function meters(t, rows) {
   const column = (cell) => v_flex().flex_none().gap(2).children(rows.map((row) => h_flex().h(15).items_center().child(cell(row))));
   return h_flex().flex_none().gap(8)

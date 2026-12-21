@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { graphOf, readFactory } from "../../src/spec/factory.ts";
 import { factoryOf, reposOfSpaces } from "../../src/spec/space.ts";
-import { git } from "../../src/git.ts";
+import { git } from "../../src/git/git.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/watch-file.ts";
 import { clonedRepo, fakeClaude, inSpace, ownSpaceFolder, setEnv } from "../fake-claude.ts";
