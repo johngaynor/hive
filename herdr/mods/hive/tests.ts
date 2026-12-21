@@ -35,6 +35,8 @@ export interface Row {
   id?: string;
   /** Whether it is switched off for test runs, also while it still has a run. Only a row of the dispatcher's has it, so the Machines tab has a switch only while one runs. */
   isOff?: boolean;
+  /** Its tier, from 1 up, which the Machines tab shows. Only a row of the dispatcher's has it, as with `isOff`. */
+  tier?: number;
 }
 
 export interface Line {
@@ -51,9 +53,9 @@ export async function lineNow(): Promise<Line> {
   return { waiting: stands.waiting, rows: stands.machines.map(rowIn), dispatcher: true };
 }
 
-/** The row of a machine that the dispatcher has, with whether it is switched off. */
+/** The row of a machine that the dispatcher has, with whether it is switched off and its tier. A dispatcher of an older hive says neither, and has every machine in tier 1. */
 function rowIn(stand: Stand): Row {
-  return { ...stateIn(stand), isOff: stand.isOff === true }; // A dispatcher of an older hive doesn't say.
+  return { ...stateIn(stand), isOff: stand.isOff === true, tier: stand.tier ?? 1 };
 }
 
 /** What a machine that the dispatcher has does. */
