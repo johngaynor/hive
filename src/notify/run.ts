@@ -21,13 +21,16 @@ import { lock } from "../lock.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { reposOfSpaces } from "../spec/space.ts";
 import { briefOf, cardsOfRepos, isBrief, neededOf } from "./brief.ts";
-import { MERGING, buttonsOf, cardDataOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
-import type { Asked, Letter, Sent } from "./cards.ts";
+import { HELPING, MERGING, buttonsOf, cardDataOf, helpingOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
+import type { Asked, Letter, Listed, Sent } from "./cards.ts";
 import { NOTIFIERS } from "./index.ts";
 import { mergeOffered, offerOf } from "./merge.ts";
 import { Refused, findToken } from "./notifier.ts";
 import type { Button, Notifier, Update } from "./notifier.ts";
 import { readSwitches } from "./switches.ts";
+
+/** The letters of the brief's Help all, of the Help all under its question, and of its Cancel. */
+const HELPS: Letter[] = ["h", "d", "x"];
 
 /** What pairs a chat, and what its sender is told then. */
 export const PAIRED = "Paired with hive";
@@ -276,6 +279,7 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
     if (press === null) return;
     sent = all.find(({ n }) => n === press.n);
     if ("card" in press) return sent === undefined ? undefined : sendListed(service, token, chat, sent, press.card, on);
+    if (sent?.cards !== undefined && HELPS.includes(press.letter)) return helpAll(service, token, sent, press.letter, on);
     if (sent !== undefined && MERGING.includes(press.letter)) return seeToMerge(service, token, sent, press.letter, on);
     asked = { letter: press.letter };
   } else if (update.replyTo !== null && update.text.trim() !== "") {
@@ -283,15 +287,63 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
     asked = { reply: update.text.trim() };
   } else return;
   if (sent === undefined || sent.cards !== undefined) return; // A message from before what is kept, or of no event, or the brief.
-  const way = wayOf(sent, asked, sent.worktree === null ? null : await standOf(sent.worktree));
-  let outcome: string;
-  if ("not" in way) outcome = way.not;
-  else {
-    const { ok, said } = await runIn(sent.worktree!, way.command);
-    outcome = ok ? `Sent: ${way.shown}` : `Not sent: ${way.shown} failed: ${said}`;
-    on.says(`${ok ? "Ran" : "Couldn't run"} ${way.shown.split(" ").slice(0, 2).join(" ")} in ${sent.worktree}.`);
-  }
+  const outcome = await doneBy(sent, asked, on);
   await editSent(service, token, sent, `${sent.text}\n\n${outcome}`, [sent.links], on);
+}
+
+/** Runs what was asked of `sent` in its card's worktree, as `wayOf` says, and gives back what was sent, or why not. The notifier's output notes the command that it ran or couldn't run. */
+async function doneBy(sent: Pick<Sent, "worktree" | "keys">, asked: Asked, on: Told): Promise<string> {
+  const way = wayOf(sent, asked, sent.worktree === null ? null : await standOf(sent.worktree));
+  if ("not" in way) return way.not;
+  const { ok, said } = await runIn(sent.worktree!, way.command);
+  on.says(`${ok ? "Ran" : "Couldn't run"} ${way.shown.split(" ").slice(0, 2).join(" ")} in ${sent.worktree}.`);
+  return ok ? `Sent: ${way.shown}` : `Not sent: ${way.shown} failed: ${said}`;
+}
+
+/** What the brief keeps of `card`, which it lists as the message with number `n`: its keys, and the one safe action that Help all takes on it, from the message that its button would send now. A See PR card has none, and nor does one whose message can't be made. */
+function listedOf(card: Card, n: number): Listed {
+  const listed: Listed = { worktree: card.folder, name: card.name, label: card.id ?? card.name };
+  if (card.status === "See PR") return listed;
+  try {
+    const { keys, actions } = messageOf(eventOf(card), card, n);
+    const action = HELPING.find((letter) => actions.includes(letter));
+    return { ...listed, keys, ...(action !== undefined && { action }) };
+  } catch {
+    return listed; // Any error, as one from git that reads the repo: the card is still listed, with nothing for Help all to do.
+  }
+}
+
+/** The buttons of the brief with number `n` that lists `cards`: one on its own row for each card, and Help all on a row of its own after them when `help` and any card has an action for it. */
+function briefRows(n: number, cards: Listed[], help = true): Button[][] {
+  const rows = cards.map((card, index) => [{ text: card.label ?? card.name, data: cardDataOf(n, index) }]);
+  return help && cards.some(({ action }) => action !== undefined) ? [...rows, buttonsOf(n, ["h"])] : rows;
+}
+
+/**
+ * Does what the brief's Help all asks. Its first tap runs nothing, and asks
+ * whether to do each safe action that the brief keeps, with Cancel and Help all
+ * under it. Cancel puts the brief back as it was sent. Help all runs each, one
+ * card after another, only while its card still stands as it did when the
+ * brief was sent, and the brief then says what was sent of each, or why not,
+ * with only its cards' buttons. Once it has run, another tap is passed over.
+ */
+async function helpAll(service: Notifier, token: string, sent: Sent, letter: Letter, on: Told): Promise<void> {
+  const cards = sent.cards ?? [];
+  const helping = cards.flatMap((card) => (card.action === undefined ? [] : [{ card, action: card.action }]));
+  if (helping.length === 0) return; // A brief that offered no Help all.
+  // Read again, since the taps are taken in turn, and one before this may have run it.
+  if (readSent().sent.find(({ n }) => n === sent.n)?.helped === true) return void on.says("Passed over another tap on Help all of the brief, which ran already.");
+  if (letter === "x") return editSent(service, token, sent, sent.text, briefRows(sent.n, cards), on);
+  const label = (card: Listed) => card.label ?? card.name;
+  if (letter === "h") {
+    const asks = helping.length === 1 ? "Do this 1 thing?" : `Do these ${helping.length} things?`;
+    return editSent(service, token, sent, `${sent.text}\n\n${asks}\n${helping.map(({ card, action }) => helpingOf(action, label(card))).join("\n")}`, [buttonsOf(sent.n, ["x", "d"])], on);
+  }
+  const all = readSent();
+  saveSent({ ...all, sent: all.sent.map((kept) => (kept.n === sent.n ? { ...kept, helped: true } : kept)) });
+  const lines: string[] = [];
+  for (const { card, action } of helping) lines.push(`${label(card)}: ${await doneBy({ worktree: card.worktree, keys: card.keys ?? {} }, { letter: action }, on)}`);
+  await editSent(service, token, sent, `${sent.text}\n\n${lines.join("\n")}`, briefRows(sent.n, cards, false), on);
 }
 
 /** Sends the paired chat the brief of the cards of every repo of every space, with a button on its own row for each card that it lists, which sends that card's message again. It is kept with the messages of events, with the cards it lists, but a reply to it does nothing. When the spaces can't be read, the chat and the notifier's output are told why in its place, and nothing is kept. When it can't be sent, the notifier says why, and goes on. */
@@ -309,9 +361,9 @@ async function sendBrief(service: Notifier, token: string, chat: string, on: Tol
   }
   try {
     const n = listed.length > 0 ? reserve() : 0; // A brief that lists no card has no buttons, and isn't kept.
-    const buttons = listed.map((card, index) => [{ text: card.id ?? card.name, data: cardDataOf(n, index) }]);
-    const message = await service.send(token, chat, text, { buttons });
-    if (listed.length > 0) keep({ n, chat, message, at: Date.now(), text, links: [], worktree: null, keys: {}, cards: listed.map(({ folder, name }) => ({ worktree: folder, name })) });
+    const cards = listed.map((card) => listedOf(card, n));
+    const message = await service.send(token, chat, text, { buttons: briefRows(n, cards) });
+    if (listed.length > 0) keep({ n, chat, message, at: Date.now(), text, links: [], worktree: null, keys: {}, cards });
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     on.says(error.message);
