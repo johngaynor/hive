@@ -10,8 +10,8 @@
 import { createHash } from "node:crypto";
 import { HiveError } from "../error.ts";
 import type { Gate } from "../spec/factory.ts";
-import type { ReportCard } from "../routine/routine.ts";
-import type { Run } from "./run-types.ts";
+import type { Closing, Run, Slice } from "./run-types.ts";
+import { sourceOf } from "./source.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import type { ClosedAs, Issue, IssueName, Mover, PutThere, Tracker } from "../trackers/tracker.ts";
 import { wrongWith } from "../git/worktree.ts";
@@ -31,29 +31,16 @@ export interface Card {
   begin?: () => Promise<string>;
 }
 
-/** A part of a card that is broken down, to be made a sub-issue and then a card of its own. */
-export interface Slice {
+/** A card that a routine's agent wrote, for whoever runs the routine to make. */
+export interface ReportCard {
   title: string;
   text: string;
-  /** The slices that have to be merged before it, by their numbers, where the first is 1. */
-  needs: number[];
-  /** The sub-issue it was made, once it is. */
-  made?: IssueName;
-  /** Whether that is marked as blocked by those it needs too, so that nothing is left to do. */
-  linked?: boolean;
-  /** What came of its start, once the breakdown has seen to that: it has a card, or it was left, to the human or to a merge. Neither is tried again. */
-  start?: "started" | "left";
-}
-
-/** What became of the issue that a card came from, or of one above that, once the card had merged. */
-export interface Closing {
-  /** What its tracker calls it, such as `#12`. */
-  name: string;
-  link: string;
-  /** Whether hive closed it just then, or it was closed before that. Null when it is still open. */
-  closed: "now" | "before" | null;
-  /** Why hive couldn't close it, when it couldn't. */
-  why?: string;
+  /** The label to give it. */
+  label: string;
+  /** Where the repo's hive.yaml says to make it an issue, or null when it doesn't. */
+  place: string | null;
+  /** The line that says which routine it came from, and of which repo, for its issue to have. It is plain text, since a tracker may rewrite Markdown. */
+  from: string;
 }
 
 /** Why an issue isn't a card to start. Its message says what to do, to whoever tried to start it. */
@@ -375,28 +362,6 @@ export function evenCase(testCase: string): string {
 export function headOf(card: string): { id: string | null; title: string } {
   const issue = /^(\S+) (.+)\n\nLink: /.exec(card);
   return issue === null ? { id: null, title: card.trim().split("\n")[0]!.replace(/^#+ /, "") } : { id: issue[1]!, title: issue[2]! };
-}
-
-/**
- * The issue that a card came from, or null when it came from none. That goes by
- * the card's text, as cardOf writes it, since a run keeps the issue's link only
- * when that can be broken down.
- */
-export function sourceOf(card: string): { name: string; link: string } | null {
-  const [, name, link] = /^(\S+) .*\n\nLink: (\S+)(?:\n\n|$)/.exec(card) ?? [];
-  // Someone can write such a line in a card of their own, about an issue that isn't the card.
-  return name === undefined || link === undefined || !link.split("/").includes(name.replace("#", "")) ? null : { name, link };
-}
-
-/**
- * The issue that a card is one part of, or null when it is a part of none. That
- * goes by the line that cardOf writes of the parent, as sourceOf goes by the
- * card's own.
- */
-export function partOf(card: string): { name: string; link: string } | null {
-  const [, name, link] = /^This card is one part of (\S+) .*?, (\S+?)\. Do only what the card asks\./m.exec(card) ?? [];
-  // Someone can write such a line in a card of their own, about an issue that isn't the card's parent.
-  return name === undefined || link === undefined || !link.split("/").includes(name.replace("#", "")) ? null : { name, link };
 }
 
 /**

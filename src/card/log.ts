@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { SessionError } from "../agent/claude.ts";
 import { dispatcherFile, ownName } from "../tests/reach.ts";
-import type { Handoff } from "./step.ts";
+import type { Handoff } from "./run-types.ts";
 import { whenKilled } from "./stop.ts";
 import { save, writeOwn } from "../files.ts";
 import { git, sharedFile } from "../git/git.ts";

@@ -12,7 +12,8 @@
 import { lstatSync, lutimesSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { headOf, sourceOf } from "../../../src/card/card.ts";
+import { headOf } from "../../../src/card/card.ts";
+import { sourceOf } from "../../../src/card/source.ts";
 import { COMMANDS_FILE, parseHiveFile } from "../../../src/spec/commands.ts";
 import { readEnded } from "../../../src/routine/ended.ts";
 import type { EndedRoutine } from "../../../src/routine/ended.ts";
@@ -22,7 +23,7 @@ import type { Did, Entry } from "../../../src/card/log.ts";
 import { readAt } from "../../../src/git/origin.ts";
 import { progressOf } from "../../../src/tests/progress.ts";
 import { dispatcherOf, notifierOf } from "../../../src/tests/reach.ts";
-import { MOST_TIMES, isFinished, issuesShown, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/run.ts";
+import { MOST_TIMES, isFinished, issuesShown, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/position.ts";
 import { routines } from "../../../src/routine/routine.ts";
 import { readRuns } from "../../../src/tests/runs.ts";
 import { standsHere } from "../../../src/tests/stands.ts";
@@ -33,6 +34,7 @@ import { routineRunning } from "../../../src/routine/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
 import type { Run } from "../../../src/card/run-types.ts";
 import { readServicesWait } from "../../../src/spec/services-wait.ts";
+import { limitWaitText, readLimitWait } from "../../../src/agent/limit-wait.ts";
 import { readApp } from "../../../src/spec/services-app.ts";
 import type { AppUrl } from "../../../src/spec/services-app.ts";
 import { isTesting, readTests, testersIn } from "../../../src/tests/tests-report.ts";
@@ -386,7 +388,9 @@ function doing(run: Run, step: string, slicing: boolean): string {
   const tests = readTests(run.folder);
   if (tests === null) {
     const wait = readServicesWait(run.folder);
-    return wait === null ? `${step}${why}` : `${step}, ${wait.doing}${why}`;
+    if (wait !== null) return `${step}, ${wait.doing}${why}`;
+    const limit = readLimitWait(run.folder);
+    return limit === null ? `${step}${why}` : `${step}, waits for ${limitWaitText(limit)}${why}`;
   }
   const progress = progressOf(run.folder);
   return `${step}, ${tests.doing}${why}${progress === null ? "" : `: ${progress}`}`;

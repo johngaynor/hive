@@ -8,7 +8,8 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync, readSync } from "node:fs";
 import path from "node:path";
-import { headOf, sourceOf } from "./card.ts";
+import { headOf } from "./card.ts";
+import { sourceOf } from "./source.ts";
 import { readLines } from "./log.ts";
 import { hiveFolder, save, writeOwn } from "../files.ts";
 import { lock } from "../lock.ts";
@@ -17,7 +18,7 @@ import { readSeen } from "../watch/watch-file.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 
 /** Each moment that an event is written at. */
-export type EventName = "started" | "needs-human" | "failed" | "pr-opened" | "waiting-on-you" | "merged" | "routine-ended";
+export type EventName = "started" | "needs-human" | "failed" | "pr-opened" | "waiting-on-you" | "limit-wait" | "merged" | "routine-ended";
 
 /** One line of the events file. */
 export interface Event {

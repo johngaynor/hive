@@ -2,12 +2,15 @@
 # no dispatcher in the checkout too. These are only functions, in bash. worker.ts
 # puts this file before worker.sh, and tests.ts before what runs just test. It
 # keeps from the tests the user's keys and sign-ins, what would run later outside
-# the sandbox, and Docker's sockets, through which a container could do all that.
+# the sandbox, Docker's sockets, through which a container could do all that, and
+# the ssh-agent's, through which they could use the user's keys.
 #
 # They go by these:
 # - $sandbox: sandbox-exec.
 # - $sandbox_profile: the text of sandbox.sb.
 # - $hive_checkout: the checkout of hive that runs the tests, which they can't write.
+# - ${agent_socket-}: the ssh-agent's socket, as SSH_AUTH_SOCK named it for hive, which the tests can't connect to or
+#   open. A worker takes SSH_AUTH_SOCK out of what worker.sh gets, so it can't come from there.
 # - $sealed: a file that the sandbox hides, which HIVE_SANDBOX names inside it.
 # - ${git_rules-}: what of git's folders the tests can't write, as tests.ts has
 #   it, one rule to a line: a word, a space and a full path. With deny, nothing in
@@ -83,14 +86,24 @@ git_lines() {
   done <<< "${git_rules-}"
 }
 
-# Docker's sockets, which would let the tests start a container that has the home folder, as sandbox.sb takes them
-# in SOCKETS: a regular expression for each real path of ~/.docker/run and of /var/run/docker.sock, which matches it
-# and all in it.
+# The sockets that the tests can't connect to or open, as sandbox.sb takes them in SOCKETS, each as a regular
+# expression of real paths. Docker's would let them start a container that has the home folder: one for each real
+# path of ~/.docker/run and of /var/run/docker.sock, which matches it and all in it. The ssh-agent's would let them
+# use the user's keys: each real path of $agent_socket, where that is a full path, and launchd's Listeners, where
+# a test could find the agent's socket itself.
 socket_lines() {
   local place
   places "$HOME/.docker/run" /var/run/docker.sock | while IFS= read -r place; do
     echo "^$(plain_regex "$place")(/|$)"
   done
+  case ${agent_socket-} in
+    /*)
+      places "$agent_socket" | while IFS= read -r place; do
+        echo "^$(plain_regex "$place")$"
+      done
+      ;;
+  esac
+  echo '^/private/var/run/com\.apple\.launchd\.[^/]+/Listeners$'
 }
 
 # Puts in args what sandbox-exec is to be given before the command, for the sandbox of sandbox.sb.

@@ -1,6 +1,6 @@
 // What the parts of the watch share: how long it waits, whether it was told to
-// stop, how a card stands and what it is called, how its run is taken and
-// changed, and what the repo asks for on origin's default branch.
+// stop, how a card stands, where it stopped and what it is called, how its run
+// is taken and changed, and what the repo asks for on origin's default branch.
 
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -8,24 +8,27 @@ import { isDeepStrictEqual } from "node:util";
 import { headOf } from "../card/card.ts";
 import { COMMANDS_FILE, parseHiveFile, readAutomerge } from "../spec/commands.ts";
 import type { Automerge } from "../spec/commands.ts";
-import { readFactory } from "../spec/factory.ts";
+import { END, readFactory } from "../spec/factory.ts";
 import type { Pull } from "../git/pulls.ts";
 import { hasOrigin, latestOf, readAt } from "../git/origin.ts";
 import type { Latest } from "../git/origin.ts";
 import { progressOf } from "../tests/progress.ts";
-import { position, sentFor } from "../card/run.ts";
+import { linesOf, stepsLogged } from "../card/log.ts";
+import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../card/position.ts";
 import { holdOf, lockRun, readRun, savedAt, saveRun } from "../card/run-file.ts";
 import type { StoppedBy } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
 import { readServicesWait } from "../spec/services-wait.ts";
+import { limitWaitText, readLimitWait } from "../agent/limit-wait.ts";
 import { readTests } from "../tests/tests-report.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import type { Tracker } from "../trackers/tracker.ts";
-import type { Status, Watch } from "./watch.ts";
+import type { Status, Watch } from "./watch-types.ts";
 import { wrongWith } from "../git/worktree.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
+import { stoppedText } from "../agent/resets.ts";
 
-export { CHECKS_START, JUST_STOPPED, MINUTE, changeRun, firstLine, isStopped, issueOf, nameOf, numberOf, placeOf, readAsks, running, standsOf, takeRun };
+export { CHECKS_START, JUST_STOPPED, MINUTE, changeRun, firstLine, isStopped, issueOf, nameOf, numberOf, placeOf, readAsks, running, standsOf, stopOf, takeRun };
 export type { Asks };
 
 const MINUTE = 60_000;
@@ -99,13 +102,19 @@ function placeOf({ repo }: Watch, asks: () => Asks, can: "todo" | "closedLongAgo
   return place === null || tracker === undefined ? null : { place, tracker };
 }
 
+/** What the card in `folder` does while its session waits for a usage limit, and since when, or null when it doesn't wait. */
+function limitWaitIn(folder: string): { doing: string; since: Date } | null {
+  const wait = readLimitWait(folder);
+  return wait === null ? null : { doing: `waiting for ${limitWaitText(wait)}`, since: wait.since };
+}
+
 function running({ folder }: Worktree | OffBranch): string {
   const run = readRun(folder)!;
   const { next, slices } = position(readFactory(run.factory), run);
   if (slices !== undefined) return "its sub-issues are being made";
   const note = sentFor(run);
   const tests = readTests(folder);
-  const { doing, since } = tests ?? readServicesWait(folder) ?? { doing: "running", since: savedAt(folder) };
+  const { doing, since } = tests ?? readServicesWait(folder) ?? limitWaitIn(folder) ?? { doing: "running", since: savedAt(folder) };
   const progress = tests === null ? null : progressOf(folder);
   return `${next} is ${doing}, since ${since.toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}${progress === null ? "" : `: ${progress}`}`;
 }
@@ -126,4 +135,30 @@ function numberOf({ url }: Pull): string {
 
 function firstLine(text: string): string {
   return text.split("\n")[0]!;
+}
+
+/** Where a card that isn't running has stopped. `waits` is how it stands when it waits for the human whatever its pull request says, `held` whether that is since it was stopped, here or from Linear, `breaks` whether that is only for its breakdown to be finished, `killed` says so when its hive was killed during the step it is at, and `failed` is what its last step said when that failed, which may be before that. */
+function stopOf(watch: Watch, card: Worktree | OffBranch, run: Run) {
+  const { needsResume, stuck } = standsOf(card);
+  const { next, gate, slices } = position(readFactory(run.factory), run);
+  const last = run.handoffs.at(-1);
+  const by = holdOf(card.folder).by();
+  const held = by !== null;
+  const waits = () => {
+    const stopped = by === "Linear" ? "stopped from Linear" : "stopped by you";
+    if (held) return next === END ? needsResume(`${stopped} after ${last!.step} was done`) : stuck(`${stopped} before ${next} was done`);
+    if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
+    if (slices !== undefined) {
+      const why = watch.stuck.get(card.folder);
+      if (isFinished(slices)) return needsResume(`broken down, but its worktree is still there${why === undefined ? "" : `, since ${why}`}`);
+      return needsResume(`its breakdown into sub-issues isn't finished${why === undefined ? "" : `: ${why}`}`);
+    }
+    return ranTooOften(run, next) ? stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`) : null;
+  };
+  const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
+  const logged = linesOf(run, stepsLogged(card.folder)).at(-1);
+  const killed = logged?.event === "killed" ? `hive was killed during ${next}` : null;
+  /** How the watch says that its step stopped, once it has the step's ending. */
+  const stopped = (why: string) => (logged?.event === "crashed" && logged.limit !== undefined ? stoppedText(next, logged.why!) : `${next} stopped: ${why}`);
+  return { waits: waits(), held, gate, breaks: !held && gate === undefined && slices !== undefined, next, last, killed, failed, stopped };
 }

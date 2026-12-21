@@ -6,13 +6,13 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fromOfCase } from "../../src/card/card.ts";
 import { END, readFactory } from "../../src/spec/factory.ts";
-import { MOST_TIMES, answerGate, approves, position, runCard } from "../../src/card/run.ts";
+import { answerGate, runCard } from "../../src/card/run.ts";
+import { MOST_TIMES, approves, position } from "../../src/card/position.ts";
 import type { StartCard } from "../../src/card/run.ts";
 import { cardsShown } from "../../src/card/step.ts";
-import type { CardStart, CaseCard, Handoff } from "../../src/card/step.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
-import type { Run } from "../../src/card/run-types.ts";
+import type { CardStart, CaseCard, Handoff, Run } from "../../src/card/run-types.ts";
 import type { Factory, StepServices } from "../../src/spec/factory.ts";
 import { KEY, SERVICES_YAML, STATES, answered, clonedRepo, fakeClaude, fakeDocker, fakeGhIssues, fakeLinear, ghLink, linearIssue, modeOf, newRun } from "../fake-claude.ts";
 
@@ -177,6 +177,25 @@ test("what the watch saw sends a finished card back to its last step, which has 
 });
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.`, next, session: "main", answers: [], ...more });
+
+/** The default factory with a step after pr that only the reviewer runs, and that can't push. */
+const checked: Factory = {
+  ...factory,
+  steps: { ...factory.steps, pr: { ...factory.steps.pr!, next: [{ step: "check", when: "" }] }, check: { ...factory.steps.review!, name: "check", push: false, next: [{ step: END, when: "" }] } },
+};
+const NOTE = { note: { problem: "conflicts with main", commit: "c1", text: "The pull request conflicts." } };
+
+/** Each row is a factory, the hand-offs of a card that the watch sent back with a note on the last, and the step it goes on at. */
+const SENT_BACK: [what: string, factory: Factory, handoffs: Handoff[], step: string][] = [
+  ["the default factory, which ends at pr", factory, [handoff("build", "review"), handoff("review", "pr"), handoff("pr", END, NOTE)], "pr"],
+  ["a factory whose last step is the reviewer's", checked, [handoff("review", "pr"), handoff("pr", "check"), handoff("check", END, NOTE)], "pr"],
+  ["a factory where no step of the main agent that pushes ran", checked, [handoff("review", END, NOTE)], "review"],
+];
+for (const [what, from, handoffs, step] of SENT_BACK) {
+  test(`what the watch saw sends a card back to the last step of the main agent that pushes, in ${what}`, () => {
+    assert.equal(position(from, { ...newRun("A card", "."), handoffs }).next, step);
+  });
+}
 
 /** Each row is how a card got stuck, its hand-offs, the step it is stuck at, and whether that one crashes first. */
 const STUCK: [what: string, handoffs: Handoff[], step: string, crashes: boolean][] = [
