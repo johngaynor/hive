@@ -4,7 +4,11 @@ import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { userInfo } from "node:os";
 import { fromOfCase } from "../../src/card/card.ts";
+import { fileFlaky } from "../../src/card/flaky.ts";
+import { logTests } from "../../src/card/log.ts";
+import { git } from "../../src/git/git.ts";
 import { END, readFactory } from "../../src/spec/factory.ts";
 import { answerGate, runCard } from "../../src/card/run.ts";
 import { MOST_TIMES, approves, position } from "../../src/card/position.ts";
@@ -600,6 +604,100 @@ test("the issue that hive makes of a pr step's card has the card's text, and end
   await runCard(factory, { ...newRun(LINEAR_CARD, checkout), start: "pr" });
   const made = changes().filter(([name]) => name === "issueCreate");
   assert.deepEqual(made.map(([, { title, text }]) => [title, text]), [[TIMER.title, `${TIMER.text}\n\n${fromOfCase(path.basename(checkout), TIMER.case)}`]]);
+});
+
+/** A run of the tests that a step makes: its exit code, what their report says, the areas it ran when not all, and whether the checkout's code changed just before it. */
+interface Ran {
+  code: number;
+  report?: string;
+  areas?: string[];
+  edit?: true;
+}
+
+const FAILED_A = "passed one\nfailed a test\n  test/a.test.ts:12:3\n  it broke\n";
+const FAILED_AB = `${FAILED_A}failed b test\n  test/b.test.ts:4\n  it timed out\n`;
+const PASS: Ran = { code: 0 };
+const made = (letter: string) => `issueCreate Fix the flaky test: ${letter} test`;
+const MADE = (number: number) => new RegExp(`is flaky, and hive made it an issue: LAB-${number} .*, ${linearLink(number)}$`);
+
+/**
+ * Each row is a repo's hive.yaml, the open issues of Linear's team LAB, its key,
+ * the runs of the tests of a card's build step, after each of which the step's
+ * flaky tests are filed, what LAB was asked to change, and each line said on stderr.
+ */
+const FLAKY: [what: string, file: string | null, open: Open[], key: string | null, runs: Ran[], changed: string[], said: RegExp[]][] = [
+  ["a failed run, and a pass on the same code, and another", "issues: LAB\n", [], KEY, [{ code: 1, report: FAILED_A }, PASS, PASS], [made("a")], [MADE(21)]],
+  ["a failed run of two tests, and a pass", "issues: LAB\n", [], KEY, [{ code: 1, report: FAILED_AB }, PASS], [made("a"), made("b")], [MADE(21), MADE(22)]],
+  ["two failed runs before one pass, with a test that failed in both", "issues: LAB\n", [], KEY, [{ code: 1, report: FAILED_A }, { code: 1, report: FAILED_AB }, PASS], [made("a"), made("b")], [MADE(21), MADE(22)]],
+  [
+    "a failed run and a pass, where the test has an open issue that hive made, with its case's spaces made otherwise",
+    "issues: LAB\n",
+    [{ number: 7, text: `It failed before.\n\n${fromOfCase("repo", "test/a.test.ts  >  a test")}` }],
+    KEY,
+    [{ code: 1, report: FAILED_A }, PASS],
+    ["commentCreate id-7"],
+    [new RegExp(`is flaky, and hive added it as a comment to the open issue for its case: LAB-7 .*, ${linearLink(7)}$`)],
+  ],
+  [
+    "a failed run of a test whose name has control characters, and a pass",
+    "issues: LAB\n",
+    [],
+    KEY,
+    [{ code: 1, report: "failed an \x1b[2J\x07 test\n  test/a.test.ts:12:3\n" }, PASS],
+    ["issueCreate Fix the flaky test: an \x1b[2J\x07 test"],
+    [/^The tests failed on this same code in an earlier run, so test\/a\.test\.ts > an ␛\[2J␇ test is flaky, and hive made it an issue: LAB-21 /],
+  ],
+  ["no issues", null, [], KEY, [{ code: 1, report: FAILED_A }, PASS], [], []],
+  ["a failed run that named no test, and a pass", "issues: LAB\n", [], KEY, [{ code: 1, report: "passed one\n" }, PASS], [], []],
+  ["a failed run of some areas, and a pass of all", "issues: LAB\n", [], KEY, [{ code: 1, report: FAILED_A, areas: ["card"] }, PASS], [], []],
+  ["a failed run, and a pass of some areas", "issues: LAB\n", [], KEY, [{ code: 1, report: FAILED_A }, { code: 0, areas: ["card"] }], [], []],
+  ["a failed run, and a pass on other code", "issues: LAB\n", [], KEY, [{ code: 1, report: FAILED_A }, { code: 0, edit: true }], [], []],
+  ["a pass, and a failed run after it", "issues: LAB\n", [], KEY, [PASS, { code: 1, report: FAILED_A }], [], []],
+  ["a failed run of two tests and a pass, with no key for Linear", "issues: LAB\n", [], null, [{ code: 1, report: FAILED_AB }, PASS], [], [/^hive couldn't file the tests that failed on this same code in an earlier run as cards: .+/]],
+];
+
+for (const [what, file, open, key, runs, changed, said] of FLAKY) {
+  test(`with ${what}, the tests of a flaky run of a card's tests are filed where hive.yaml says, once each, and filing never throws`, async (t) => {
+    const checkout = repoWith(t, file);
+    const changes = trackerLinear(t, open, key);
+    const run = newRun(LINEAR_CARD, checkout);
+    const errors = t.mock.method(console, "error", () => {});
+    for (const [i, { code, report, areas, edit }] of runs.entries()) {
+      if (edit) writeFileSync(path.join(checkout, `code-${i}.txt`), "Changed\n");
+      await logTests(checkout, run, "build", async () => ({ code, stopped: false, seconds: 1, tests: 1, ...(report === undefined ? {} : { report }) }), areas);
+      await fileFlaky(checkout, run);
+    }
+    assert.deepEqual(ownOrNot(changes())[1].map(([name, { title, issue }]) => `${name} ${title ?? issue}`), changed);
+    const lines = errors.mock.calls.map(({ arguments: [line] }) => String(line));
+    assert.equal(lines.length, said.length, lines.join("\n"));
+    for (const [i, line] of lines.entries()) assert.match(line, said[i]!);
+  });
+}
+
+test("the issue that hive makes of a flaky test names its case, the step and the card, the commit, and that the same code passed next, with the line for its case, and no folder or machine", async (t) => {
+  const checkout = repoWith(t, "issues: LAB\n");
+  const changes = trackerLinear(t);
+  const run = newRun(LINEAR_CARD, checkout);
+  t.mock.method(console, "error", () => {});
+  for (const code of [1, 0]) {
+    await logTests(checkout, run, "build", async () => ({ code, stopped: false, seconds: 1, tests: 1, on: "johns-mac-mini", report: FAILED_A }));
+  }
+  await fileFlaky(checkout, run);
+  const [[, { title, text, labels }]] = changes().filter(([name]) => name === "issueCreate") as [Change];
+  assert.equal(title, "Fix the flaky test: a test");
+  assert.equal(String(labels), "research");
+  const commit = git(checkout, "rev-parse", "HEAD");
+  assert.equal(
+    text,
+    [
+      "A run of all the tests failed in the build step of the card LAB-12, and the next run of all of them passed on the same code.",
+      "The case:\n\n```\ntest/a.test.ts > a test\n```",
+      `It ran on the commit ${commit}.`,
+      "The same code passed in the next run, with nothing changed in between, so the card's change doesn't explain the failure.",
+      fromOfCase("repo", "test/a.test.ts > a test"),
+    ].join("\n\n"),
+  );
+  for (const private_ of [path.dirname(checkout), "johns-mac-mini", userInfo().username]) assert.ok(!text!.includes(private_), `it doesn't have ${private_}`);
 });
 
 /** Each row is what came between two runs of the pr step that both give a card for the timer's case, and whether the second is added to its issue as a comment. */
