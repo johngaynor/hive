@@ -597,8 +597,11 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
  * it: those that start at a word that could start one, so that the one after
  * its own options and their values is among them, as in `timeout 10 git …` or
  * `env -i git …`, and each word alone, as for `sh -c '…'`. A word could start
- * one when it names a program that the guard has a word on, or when the shell
- * would read it again as more than a plain word. A plain word of any other
+ * one when it names a program that the guard has a word on, when the shell
+ * would read it again as more than a plain word, when it sets a variable for
+ * the command after it, as `GIT_DIR=…` does for git, or when it names a
+ * program that the guard reads on its own account, one that gives git words
+ * from elsewhere or one that moves to another folder. A plain word of any other
  * name starts nothing that a later word doesn't, so it is passed over: taking
  * each word as a start would make the work grow with the square of the words
  * at each wrapper. Each is made only as it is read, so that once the guard has
@@ -608,7 +611,8 @@ function* runBy(words: Word[]): Generator<string> {
   const texts = words.map((word) => word.text);
   for (let at = 0; at < texts.length; at++) {
     const text = texts[at]!;
-    if (GUARDED.includes(path.basename(text)) || !/^[\w@%+=:,./-]+$/.test(text)) yield texts.slice(at).join(" ");
+    const name = path.basename(text);
+    if (GUARDED.includes(name) || !/^[\w@%+=:,./-]+$/.test(text) || isAssignment(words[at]!) || WORDS_FROM_ELSEWHERE.has(name) || MOVES.has(name)) yield texts.slice(at).join(" ");
   }
   yield* texts;
 }

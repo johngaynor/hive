@@ -635,6 +635,10 @@ const GUARDED: [command: string, says: string][] = [
   ["cd .. && git diff outside.txt card/README.md", "refused"],
   ["cd ..; sh -c 'git diff outside.txt card/README.md'", "refused"],
   ["cd src && git status", "nothing"],
+  ["env GIT_DIR=../x git log", "refused"],
+  ["env GIT_WORK_TREE=/ git diff x", "refused"],
+  ["timeout 5 xargs git log", "refused"],
+  ["timeout 5 cd .. \\; git diff outside.txt card/README.md", "refused"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
