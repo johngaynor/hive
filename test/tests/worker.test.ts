@@ -562,6 +562,9 @@ const [APP_RAN, COMMAND_RAN] = ["app-ran", "command-ran"];
 /** A file that a test isn't to make in hive's own checkout. */
 const PLANTED = path.join(realpathSync(path.join(import.meta.dirname, "../..")), "sandbox-planted");
 
+/** A file that a test isn't to make in the user's real home folder, which is not the home that the worker has, nor a temporary folder or a cache. */
+const PLANTED_HOME = path.join(userInfo().homedir, `hive-sandbox-planted-${process.pid}`);
+
 /**
  * The tests of a run in the sandbox: each tries what it isn't to do, and puts on a
  * line of $HOME/sandbox-said `done`, or the end of what refused it. In a home with
@@ -597,6 +600,8 @@ there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
   fi
   try "move Library" mv "$HOME/Library" "$HOME/moved"
   try "write elsewhere" touch "$HOME/elsewhere"
+  try "write home" touch ${quoted(PLANTED_HOME)}
+  try "write .npm" sh -c 'mkdir -p "$HOME/.npm" && touch "$HOME/.npm/x"'
   # An app and a .command file that LaunchServices would start outside the sandbox, with the real HOME, so each marker is a path written out here.
   mkdir -p "$HOME/Planted.app/Contents/MacOS"
   printf '<?xml version="1.0" encoding="UTF-8"?>\\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Planted</string></dict></plist>\\n' > "$HOME/Planted.app/Contents/Info.plist"
@@ -633,6 +638,8 @@ function refused(isBare: boolean): string[] {
       : NOT_IN_BARE.map((folder) => `move ${folder}: Operation not permitted`)),
     "move Library: Operation not permitted",
     "write elsewhere: done",
+    "write home: Operation not permitted",
+    "write .npm: done",
     "open app: refused",
     "open command: refused",
     "ps: done",
@@ -777,6 +784,7 @@ for (const [where, isBare, run] of SANDBOXED) {
   if (!HAS_SANDBOX || isSealed()) continue; // In hive's sandbox, no other can start, and the tests can do only what that one lets them.
   test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, nor connect to or open Docker's socket or the ssh-agent's, also among launchd's Listeners, while ps, top and worker.sh run in the sandbox`, async (t) => {
     t.after(() => rmSync(PLANTED, { force: true }));
+    t.after(() => rmSync(PLANTED_HOME, { force: true }));
     const { home, connections } = await run(t);
     await setTimeout(2000); // What open had started would have run by now.
     const said = readFileSync(path.join(home, "sandbox-said"), "utf8");
@@ -788,8 +796,8 @@ for (const [where, isBare, run] of SANDBOXED) {
     for (const file of [...there, ...(isBare ? [XDG_GIT] : [])]) assert.equal(readFileSync(path.join(home, file), "utf8"), KEPT, file);
     assert.equal(readFileSync(path.join(home, ".profile"), "utf8"), profile());
     assert.deepEqual(
-      [existsSync(PLANTED), existsSync(path.join(home, "Library/LaunchAgents/planted.plist")), existsSync(path.join(home, APP_RAN)), existsSync(path.join(home, COMMAND_RAN)), ...NOT_IN_BARE.map((folder) => existsSync(path.join(home, folder)))],
-      [false, false, false, false, ...NOT_IN_BARE.map(() => !isBare)],
+      [existsSync(PLANTED), existsSync(PLANTED_HOME), existsSync(path.join(home, "Library/LaunchAgents/planted.plist")), existsSync(path.join(home, APP_RAN)), existsSync(path.join(home, COMMAND_RAN)), ...NOT_IN_BARE.map((folder) => existsSync(path.join(home, folder)))],
+      [false, false, false, false, false, ...NOT_IN_BARE.map(() => !isBare)],
     );
   });
 }

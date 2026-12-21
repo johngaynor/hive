@@ -628,7 +628,9 @@ interface Sandboxed {
 
 /**
  * How MEASURED runs for the checkout `folder`, as a worker does on its machine:
- * in a sandbox of its own, on a Mac, where the tests also can't write what of
+ * in a sandbox of its own, on a Mac, where the tests can write only the
+ * checkout, its git folders, the temporary ones, /dev and the package caches,
+ * as sandbox.sh has them, and where they also can't write what of
  * git's folders could have git run a program, or that hive keeps, but for their
  * report; in the sandbox that this is in already, where no other can start; or
  * with none where there is no sandbox-exec. Throws why when the sandbox can't
@@ -644,7 +646,9 @@ function sandboxed(folder: string): Sandboxed {
   try {
     const mark = path.join(marks, "sealed");
     writeFileSync(mark, "", { mode: 0o600 });
-    const settings = `${sandboxSettings()}sandbox=${quoted(SANDBOX)}\nsealed=${quoted(mark)}\ngit_rules=${quoted(gitRules(folder))}\n${scriptText("sandbox.sh")}`;
+    const folders = gitFolders(folder);
+    const writable = [...new Set([folders.top, folders.own, folders.shared])].join("\n");
+    const settings = `${sandboxSettings()}sandbox=${quoted(SANDBOX)}\nsealed=${quoted(mark)}\ngit_rules=${quoted(gitRules(folder, folders))}\nwritable=${quoted(writable)}\n${scriptText("sandbox.sh")}`;
     const chosen = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_kind && echo "$sandboxing" || { echo "$said" >&2; exit 1; }`], { cwd: folder, encoding: "utf8", env: keylessEnv() });
     if (chosen.status !== 0) throw new HiveError(`The sandbox for the tests can't start: ${chosen.stderr.trim() || `bash ended with ${chosen.status ?? chosen.signal}`}`);
     if (chosen.stdout.trim() === "sealed") {
@@ -659,6 +663,19 @@ function sandboxed(folder: string): Sandboxed {
   }
 }
 
+/** The top of a checkout, its own git folder and the shared one, by full paths. In the repo's main checkout, the two git folders are one. */
+interface GitFolders {
+  top: string;
+  own: string;
+  shared: string;
+}
+
+/** The folders of the checkout `folder` that its tests can write, besides the temporary ones and the caches, and that gitRules keeps some of from them. */
+function gitFolders(folder: string): GitFolders {
+  const [top = "", own = "", shared = ""] = git(folder, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir").split("\n");
+  return { top, own, shared };
+}
+
 /** The files that a worktree's git folder points at the shared one with, or at its own settings. */
 const POINTERS = ["commondir", "gitdir", "config.worktree"];
 
@@ -669,8 +686,7 @@ const POINTERS = ["commondir", "gitdir", "config.worktree"];
  * pointers of this one and of the main one, and its .git. Nor any file of hive's, which all start so, of this checkout or of all.
  * Only the report of their run, where they say how far they are.
  */
-function gitRules(folder: string): string {
-  const [top = "", own = "", shared = ""] = git(folder, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir").split("\n");
+function gitRules(folder: string, { top, own, shared }: GitFolders): string {
   // The main worktree's git folder is the shared one, so its own pointers are there, and git reads them in any git folder.
   const rules = ["config", "hooks", "worktrees", "modules", ...POINTERS].map((name) => `deny ${path.join(shared, name)}`);
   if (own !== shared) {
