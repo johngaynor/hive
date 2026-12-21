@@ -7,7 +7,7 @@ It has two parts:
 - **The spec** says what the steps are, in plain [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec).
   Each one is a folder in `factories/`.
 - **The engine** reads a spec, runs cards through it, and watches their pull requests.
-  It knows nothing about any one spec, so it can run others later.
+  It knows nothing about any one spec, so it runs others too, such as [the docs factory](docs/the-docs-factory.md#the-docs-factory).
 
 It also does [routines](docs/routines.md#routines), which end in a report and not in a pull request. Each one is a folder in `routines/`.
 
@@ -219,6 +219,7 @@ Each subject has a doc of its own in `docs/`:
 - [Designs on claude.ai](docs/designs-on-claude-ai.md): designs that a card, a repo or a space names.
 - [Local services](docs/local-services.md): the services that a repo's cards need, such as a database or its app.
 - [The factory spec](docs/the-factory-spec.md): the version of the Open Factory Spec that hive reads, its schemas, what of it hive refuses, and how hive fetches what a factory imports.
+- [The docs factory](docs/the-docs-factory.md): hive's factory for a card that changes only docs, its steps and how to use it.
 - [A step's keys](docs/step-keys.md): the keys of a step or a gate in `factory.yaml`: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-findings`, `x-services` and `x-label`.
 - [The code](docs/the-code.md): how hive's own code is laid out.
 

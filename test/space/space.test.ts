@@ -11,7 +11,7 @@ import { factoryOf, hasSeveralRepos, reposOfSpaces } from "../../src/space/space
 import { git } from "../../src/git/git.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { clonedRepo, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { DOCS, clonedRepo, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import "../leftovers.ts";
 
@@ -22,7 +22,7 @@ const noSpace = (checkout: string) => [
   `${checkout} is in no space`,
   `\n  hive space new <name> --repo "${checkout}"\n`,
   "\nIts cards then go through hive's factory default. To have them go through another, add --factory <factory>.\n",
-  "\nThe factories that hive ships: default\n",
+  "\nThe factories that hive ships: default, docs\n",
   `\n  ln -s "${checkout}" "${SPACES}/<name>/repos/"\n`,
   "\nThe space gets the label Space/<name> in the Linear team that the repo's hive.yaml names in issues, as the watch makes it. A card in Todo needs that label to start.",
 ];
@@ -30,7 +30,7 @@ const noSpace = (checkout: string) => [
 /** What hive says of the hive.yaml of the space acme, with what is wrong with it, and the space's own factories, `own`. */
 const unusable =
   (why: string, own = "none") =>
-  () => [`${SPACES}/acme/hive.yaml`, why, `\nThe space's own factories, in ${SPACES}/acme/factories: ${own}\nThe factories that hive ships: default`];
+  () => [`${SPACES}/acme/hive.yaml`, why, `\nThe space's own factories, in ${SPACES}/acme/factories: ${own}\nThe factories that hive ships: default, docs`];
 
 /** Makes the space acme, whose hive.yaml says `file`, with a factory of its own by each name in `factories`. */
 const acme = (file: string, factories: string[]) => (t: TestContext, checkout: string) => void inSpace(t, checkout, { file, factories });
@@ -131,6 +131,7 @@ const LOOKUP: [what: string, factories: string[], named: Named, then?: Named][] 
   ["only hive has it, and then names one that only the space has", ["small"], ["default", false], ["small", true]],
   ["both have it, and hive: takes hive's", ["default"], ["hive:default", false]],
   ["space: takes the space's own, and then hive: takes hive's", ["small"], ["space:small", true], ["hive:default", false]],
+  ["it is hive's other one, docs", [], ["docs", false]],
 ];
 
 for (const [what, factories, ...named] of LOOKUP) {
@@ -254,15 +255,18 @@ const usable = (folder: string, whose: "space" | "hive", used: boolean, hides = 
   called: whose === "hive" ? `hive's factory ${path.basename(folder)}` : `the space acme's factory ${path.basename(folder)}`,
   used,
   ...(hides ? { hides: true } : {}),
-  graph: graphOf(readFactory(FACTORY)),
+  graph: graphOf(readFactory(folder)),
 });
+
+/** What it says of the factories that hive ships, when the space uses the one in the folder `used`, if any. */
+const shipped = (used: string | null) => [FACTORY, DOCS].map((folder) => usable(folder, "hive", folder === used));
 
 for (const [what, factories, [written, own]] of LOOKUP) {
   test(`hive factories --json lists each space, its own factories and hive's, and the one that it uses, when ${what.split(", and then")[0]}`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const space = inSpace(t, checkout, { file: `factory: ${written}\n`, factories });
     const name = written.slice(written.indexOf(":") + 1);
-    const folder = own ? path.join(space, "factories", name) : FACTORY;
+    const folder = own ? path.join(space, "factories", name) : path.join(path.dirname(FACTORY), name);
     const { status, stdout, stderr } = listed(t, "--json");
     assert.equal(status, 0, stderr);
     assert.deepEqual(JSON.parse(stdout), {
@@ -274,7 +278,7 @@ for (const [what, factories, [written, own]] of LOOKUP) {
           uses: { written, name, whose: own ? "space" : "hive", folder, called: own ? `the space acme's factory ${name}` : `hive's factory ${name}` },
           factories: [
             ...factories.map((one) => usable(path.join(space, "factories", one), "space", own && one === name, one === "default")),
-            usable(FACTORY, "hive", !own),
+            ...shipped(folder),
           ],
         },
       ],
@@ -336,22 +340,22 @@ for (const [what, make, says] of BROKEN) {
     if (ownUnusable) {
       const ownFolder = path.join(space, "factories/default");
       assert.deepEqual(acme.uses, { written: "default", name: "default", whose: "space", folder: ownFolder, called: "the space acme's factory default" });
-      const [own, shipped] = acme.factories;
+      const [own, ...others] = acme.factories;
       assert.equal(own.hides, true);
       assert.equal(own.used, true);
       assert.equal(own.graph, undefined);
       assert.ok(own.problems.length > 0 && own.problems[0].startsWith("factory.yaml: "), JSON.stringify(own.problems));
-      assert.deepEqual(shipped, usable(FACTORY, "hive", false));
+      assert.deepEqual(others, shipped(null));
     } else {
       assert.equal(acme.uses, undefined);
-      assert.deepEqual(acme.factories, [usable(FACTORY, "hive", false)]);
+      assert.deepEqual(acme.factories, shipped(null));
     }
     assert.deepEqual(healthy, {
       name: "good",
       folder: good,
       claudeMd: false,
       uses: { written: "default", name: "default", whose: "hive", folder: FACTORY, called: "hive's factory default" },
-      factories: [usable(FACTORY, "hive", true)],
+      factories: shipped(FACTORY),
     });
     const text = listed(t);
     assert.equal(text.status, 0, text.stderr);
@@ -368,7 +372,7 @@ test("hive factories says for a person which factory each space uses, which of i
   const { status, stdout, stderr } = listed(t);
   assert.equal(status, 0, stderr);
   for (const part of [
-    `acme, in ${space}\n  Uses the space acme's factory default\n  Has a CLAUDE.md, which each step of its cards is given\n  Its own factories:\n    default, which hides hive's factory default\n    small\n  hive's factories:\n    default\n`,
+    `acme, in ${space}\n  Uses the space acme's factory default\n  Has a CLAUDE.md, which each step of its cards is given\n  Its own factories:\n    default, which hides hive's factory default\n    small\n  hive's factories:\n    default\n    docs\n`,
     `broken, in ${broken}\n  Uses hive's factory default\n  Has no CLAUDE.md\n  Its own factories:\n    small, which can't be used:\n      - factory.yaml: `,
   ])
     assert.ok(stdout.includes(part), `${part} is in ${stdout}`);
