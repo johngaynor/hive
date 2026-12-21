@@ -85,7 +85,8 @@ export const USAGE = `Usage:
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
   hive log                    Sum up the log of the repo you are in: for each step its runs, minutes and dollars, then how often
                               review sent a card back to build, a step asked you and a run of the tests failed, each with on how many cards
-  hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
+  hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it.
+                              In the folder of a space with several repos, watch each of them, with its name before each line
   hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
                               of the Linear team that the repo's hive.yaml names
   hive design                 List the designs on claude.ai that the hive.yaml of the repo's space or the repo's own names, each with

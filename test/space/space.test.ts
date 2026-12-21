@@ -222,12 +222,13 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
 ];
 
 for (const [what, make, says] of NO_ONE_REPO) {
-  test(`from the folder of a space with ${what}, hive run, watching, watch and do say what to do and make nothing`, (t) => {
+  const watch = what === "two repos" ? [] : [["watch"]]; // There it watches each of them.
+  test(`from the folder of a space with ${what}, hive run, watching, ${watch.length > 0 ? "watch " : ""}and do say what to do and make nothing`, (t) => {
     const claude = fakeClaude(t, [asks]);
     const { checkout } = clonedRepo(t);
     const space = ownSpaceFolder(checkout);
     make(t, space, checkout);
-    for (const args of [["run", "A card"], ["watching"], ["watch"], ["do", "flaky-tests"]]) {
+    for (const args of [["run", "A card"], ["watching"], ...watch, ["do", "flaky-tests"]]) {
       const { status, stdout, stderr } = hive(space, ...args);
       assert.equal(status, 1, `${args.join(" ")}: ${stderr}`);
       assert.equal(stdout, "");
