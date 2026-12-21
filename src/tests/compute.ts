@@ -169,6 +169,15 @@ export function usage(now = new Date()): Usage {
   return { since: uses[0]?.time ?? null, hours: hours(uses), runs: uses.length, waited: uses.filter(waitedLong).length, rent: hours(uses) * RENT, name, machines, last, ran };
 }
 
+/** The runs of the tests of the repo whose main folder is called `repo` that ended in the last `days` × 24 hours, the oldest first, each without its card, with the machine as in Use. A line that isn't a run is left out. It throws when they can't be read, so that this isn't taken for no runs. */
+export function usesOf(repo: string, days: number, now = new Date()): Omit<Use, "card">[] {
+  const name = ownName();
+  return readUses()
+    .filter((use) => use.repo === repo && now.getTime() - Date.parse(use.time) < days * 24 * HOUR * 1000)
+    .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
+    .map(({ card: _card, ...use }) => ({ ...use, on: otherThan(name, use.on) }));
+}
+
 /** The machine that a run was on, as in Use, or nothing when that is this computer, also when the run is stored under the name that it has now, which is `own`. */
 function otherThan(own: string | null, on: string | undefined): string | undefined {
   return on === undefined || isOwnName(on, own) ? undefined : on;

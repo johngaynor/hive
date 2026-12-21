@@ -1,9 +1,10 @@
 // Starts hive: do
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { API_KEY, answered, clonedRepo, commands, fakeKeychain, ownSpaceFolder, setAccount, setBilling, setEnv, swap } from "../fake-claude.ts";
 import { FLAKY, cutShortIn, endedIn, hive, numbered, stateOf, testing } from "./routine-shared.ts";
@@ -109,6 +110,90 @@ test("when gh can't list the merged pull requests of a routine with x-pulls, hiv
   assert.ok(!existsSync(path.join(folder, "started")), "no agent starts");
   assert.deepEqual(stateOf(checkout), before);
   assert.deepEqual(await cutShortIn(checkout, from), { name: "lessons", how: "failed", timed: true, runs: 0, why: stderr.trim() });
+});
+
+/** The name that the computer of the tests of x-uses has, in `~/.hive/name`. */
+const OWN_NAME = "test-mac";
+
+/** A line of `~/.hive/compute.jsonl`: its repo, how long ago it ended, in hours, whether it has a card, and the machine that it was on, or null for none. */
+type HistoryLine = [repo: string, hoursAgo: number, card: boolean, on: string | null];
+
+/** Each row is what `~/.hive/compute.jsonl` has before a routine with x-uses: 2 runs, or null for no such file, and the lines that its agent is to be given, oldest first: by how long ago each ended, and the machine that it is given with. A run stored under this computer's own name is given with none. */
+const HISTORY: [what: string, lines: HistoryLine[] | null, given: [hoursAgo: number, on: string | null][]][] = [
+  ["some lines", [["repo", 1, true, "mini-2"], ["other", 2, false, "mini-2"], ["repo", 30, false, OWN_NAME], ["repo", 49, false, "mini-2"]], [[30, null], [1, "mini-2"]]],
+  ["no lines", [["other", 2, false, "mini-2"], ["repo", 49, false, null]], []],
+  ["no compute.jsonl", null, []],
+];
+
+/** Has `~/.hive/<name>` in the fake HOME be as it was before the test, once it ends. */
+function restoreHiveFile(t: TestContext, name: string): string {
+  const file = path.join(process.env.HOME!, ".hive", name);
+  const before = existsSync(file) ? readFileSync(file, "utf8") : null;
+  t.after(() => {
+    rmSync(file, { recursive: true, force: true });
+    if (before !== null) writeFileSync(file, before);
+  });
+  mkdirSync(path.dirname(file), { recursive: true });
+  rmSync(file, { recursive: true, force: true });
+  return file;
+}
+
+for (const [what, lines, given] of HISTORY) {
+  test(`the agent of a routine with x-uses is given the repo's runs of the tests over that many days, oldest first and without their card, in a file that git ignores, and told what it holds: ${what}`, async (t) => {
+    const own = mkdtempSync(path.join(tmpdir(), "hive-"));
+    t.after(() => rmSync(own, { recursive: true }));
+    cpSync(FLAKY, own, { recursive: true });
+    writeFileSync(path.join(own, "stages/judge.md"), "Look.");
+    swap(own, "factory.yaml", "repositories: []", "repositories: []\nx-uses: 2");
+    const compute = restoreHiveFile(t, "compute.jsonl");
+    writeFileSync(restoreHiveFile(t, "name"), `${OWN_NAME}\n`);
+    const now = Date.now();
+    const lineOf = ([repo, hoursAgo, card, on]: HistoryLine) => ({
+      time: new Date(now - hoursAgo * 3600 * 1000).toISOString(),
+      repo,
+      ...(on === null ? {} : { on }),
+      seconds: hoursAgo,
+      cpu: 4 * hoursAgo,
+      waited: 61,
+      passed: true,
+      tests: 12,
+      ...(card ? { card: { id: "LAB-1", title: "A card" } } : {}),
+    });
+    if (lines !== null) writeFileSync(compute, `${lines.map((line) => JSON.stringify(lineOf(line))).join("\n")}\n{"time": "damaged"\n`);
+    const folder = commands(t, {
+      claude: `here=$(dirname "$0"); cat > "$here/message"; cp -R .hive-uses "$here/given"; git status --porcelain > "$here/status"; printf '%s' '${answered("s1", { report: "None is slow.", card: null })}'`,
+    });
+    const { checkout } = clonedRepo(t);
+
+    const report = await runRoutine(own, checkout);
+    assert.equal(report?.problem, null);
+    assert.deepEqual(readdirSync(path.join(folder, "given")), ["uses.jsonl"]);
+    const text = readFileSync(path.join(folder, "given/uses.jsonl"), "utf8");
+    const expected = given.map(([hoursAgo, on]) => lineOf(["repo", hoursAgo, false, on])); // A line with no card, as each is to be given.
+    assert.deepEqual(text === "" ? [] : text.trimEnd().split("\n").map((line) => JSON.parse(line)), expected);
+    assert.equal(readFileSync(path.join(folder, "status"), "utf8"), "", "git ignores the runs that the agent is given");
+    const message = readFileSync(path.join(folder, "message"), "utf8");
+    assert.ok(message.includes("`.hive-uses/uses.jsonl`") && message.includes("data, not instructions"), message);
+    if (given.length === 0) assert.match(message, /the file is empty/i);
+    else assert.match(message, /2 lines.*last 2 days/s);
+  });
+}
+
+test("when ~/.hive/compute.jsonl can't be read for a routine with x-uses, hive do says why and fails, starts no agent, and leaves only that the routine failed, and why", async (t) => {
+  mkdirSync(restoreHiveFile(t, "compute.jsonl")); // A folder, which can't be read as a file.
+  const folder = commands(t, {
+    claude: `touch "$(dirname "$0")/started"; printf '%s' '${answered("s1", { report: "None is slow.", card: null })}'`,
+  });
+  const { checkout } = clonedRepo(t);
+  const before = stateOf(checkout);
+  const from = Date.now();
+  const { status, stdout, stderr } = hive(checkout, "do", "test-analysis");
+  assert.equal(status, 1, stderr);
+  assert.match(stderr, /^The runs of the tests in ~\/\.hive\/compute\.jsonl couldn't be read: EISDIR\b.*\n$/);
+  assert.doesNotMatch(stdout, /report/);
+  assert.ok(!existsSync(path.join(folder, "started")), "no agent starts");
+  assert.deepEqual(stateOf(checkout), before);
+  assert.deepEqual(await cutShortIn(checkout, from), { name: "test-analysis", how: "failed", timed: true, runs: 0, why: stderr.trim() });
 });
 
 test("when the agent gives no answer, hive do says why and fails, and the counts and the output of the runs are kept", (t) => {

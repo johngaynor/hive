@@ -41,6 +41,8 @@ import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
 import { SERVICES_FILE, servicesEnv } from "../spec/services.ts";
 import { readTestShards } from "../spec/commands.ts";
+import { standsHere } from "./stands.ts";
+import type { Stands } from "./stands.ts";
 import { countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -76,8 +78,9 @@ exit $code`;
  * have ended when an agent runs them, and gives back the exit code. After a run
  * that failed, the tests that did come last. While a dispatcher runs on this
  * computer, they go through that, and as shards, as testInShards says, when the
- * repo's hive.yaml on origin's default branch has test-shards and the run is of
- * all of them. Otherwise they run here at once, on a Mac in
+ * repo's hive.yaml on origin's default branch has test-shards, the run is of
+ * all of them and the dispatcher's machines are free for them, as shardsNow
+ * says. Otherwise they run here at once, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
  * not at all. At a step whose services are up, they always run here, outside
  * the dispatcher's queue, with where the services are in their environment, since
@@ -123,9 +126,10 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     else if (dispatcher === null) sayNone();
     const test = async () => {
       const queue = `${inStep ? "card" : "checkout"} ${checkout}`;
-      const shards = dispatcher !== null && areas.length === 0 ? shardsOf(checkout) : null;
-      if (dispatcher !== null && shards !== null) {
-        const joined = await testInShards(dispatcher, checkout, queue, shards, first, { card });
+      const most = dispatcher !== null && areas.length === 0 ? shardsOf(checkout) : null;
+      const shards = most === null ? null : await shardsNow(most);
+      if (dispatcher !== null && most !== null && shards !== null) {
+        const joined = await testInShards(dispatcher, checkout, queue, shards, most, first, { card });
         if (joined !== null) return joined; // Each shard was counted by itself.
         sayNone(); // It has just ended.
         return counted(checkout, await testNoted(checkout, {}), { card });
@@ -155,19 +159,50 @@ function shardsOf(checkout: string): number | null {
 }
 
 /**
+ * Into how many shards a run of all the tests goes now, when the repo's hive.yaml
+ * splits it into at most `most`, or null for one run. It asks the dispatcher how
+ * its machines stand, just before the run is handed in. The run goes as one, and
+ * it says why, when a run waits for a machine, when fewer than 2 machines are
+ * idle, or when the dispatcher can't say. Otherwise it goes as one shard for each
+ * idle machine, and no more than `most`. When the dispatcher has just ended, it
+ * goes as one, and says nothing, since handing it in says that none runs.
+ */
+async function shardsNow(most: number): Promise<number | null> {
+  let stands: Stands | null;
+  try {
+    stands = await standsHere();
+  } catch (error) {
+    console.error(`The tests run as one, since the dispatcher can't say which machines are free: ${saidBy(error)}`);
+    return null;
+  }
+  if (stands === null) return null;
+  if (stands.waiting > 0) {
+    console.error(`The tests run as one, since ${stands.waiting === 1 ? "1 run waits" : `${stands.waiting} runs wait`} for a machine.`);
+    return null;
+  }
+  const free = stands.machines.filter(({ state }) => state === "idle").length;
+  if (free < 2) {
+    console.error("The tests run as one, since fewer than 2 machines are free.");
+    return null;
+  }
+  return Math.min(most, free);
+}
+
+/**
  * Runs all the tests of `folder` through the dispatcher as `n` shards, each a run
  * of its own in `queue`, with TEST_SHARD=i/n, so that free workers run them side
- * by side, and gives back how they went as one run: it passed when each shard
- * did, it ran from the start of the first to the end of the last, and its tests
- * are those of all of them. Each shard is counted in hive compute by itself, with
- * what `of` says. What each prints is kept apart until all have ended, and then
- * printed in their order, followed by the tests that failed in any of them.
- * A shard that the dispatcher's hour or the silence of its tests ended ends the
- * run as failed, and cancels the others. So does one that throws, and stopping
+ * by side, where the repo's hive.yaml says `most` at most, and gives back how
+ * they went as one run: it passed when each shard did, it ran from the start of
+ * the first to the end of the last, and its tests are those of all of them.
+ * Each shard is counted in hive compute by itself, with what `of` says. What
+ * each prints is kept apart until all have ended, and then printed in their
+ * order, followed by the tests that failed in any of them. A shard that the
+ * dispatcher's hour or the silence of its tests ended ends the run as failed,
+ * and cancels the others. So does one that throws, and stopping
  * hive test stops them all. Gives back null when the dispatcher ended before it
  * had said that it has a shard, and the others are cancelled then.
  */
-async function testInShards(dispatcher: Dispatcher, folder: string, queue: string, n: number, first: boolean, of: Pick<Use, "card">): Promise<Tested | null> {
+async function testInShards(dispatcher: Dispatcher, folder: string, queue: string, n: number, most: number, first: boolean, of: Pick<Use, "card">): Promise<Tested | null> {
   const began = Date.now();
   const names = Array.from({ length: n }, (_, i) => `${i + 1}/${n}`);
   const shown = (name: string) => `Shard ${name.replace("/", " of ")}`;
@@ -201,7 +236,7 @@ async function testInShards(dispatcher: Dispatcher, folder: string, queue: strin
       rmSync(output, { force: true }); // A hive that was killed may have left it.
       files.push(openOwn(output, "a"));
     }
-    console.error(`The tests run as ${n} shards, as the repo's hive.yaml says, and what they print shows once all have ended.`);
+    console.error(`The tests run as ${n} shards, ${n === most ? "as the repo's hive.yaml says" : "one for each machine that is free"}, and what they print shows once all have ended.`);
     note();
     const joint = (i: number): Joint => ({
       files: packedFiles,
