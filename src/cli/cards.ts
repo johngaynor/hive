@@ -28,13 +28,13 @@ import { routines } from "../routine/routine.ts";
 import { readRepo } from "../repo/commands.ts";
 import { expanded } from "../factory/expand.ts";
 import { readFactory, readRoutine } from "../factory/factory.ts";
-import { factoryOf, repoInSpace, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
+import { factoryOf, linkedRepos, repoInSpace, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import { leftOpen } from "../watch/close.ts";
 import { lockWatch, watchOf } from "../watch/file.ts";
 import type { Status } from "../watch/types.ts";
 import { keepWatch, newWatch } from "../watch/watch.ts";
-import { HIVE, checkout, commands, complain, fail, pickedRepo, say, setTellWatch, tellWatch } from "./out.ts";
+import { HIVE, checkout, commands, complain, fail, pickedRepo, say, setTellWatch, severalHere, tellWatch } from "./out.ts";
 
 /** How what runs a card's steps prints. */
 const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };
@@ -156,9 +156,25 @@ export function log(): string {
   return logSummary(checkout());
 }
 
-/** Says whether a watch runs for the repo of the checkout this is in, and whether it starts the issues in Todo of a team and through whose factory, as the watch decides that. It reads hive.yaml, and then the repo's space, only when one runs. */
+/** Says how the watch stands of the repo of the checkout this is in, or, in the folder of a space with several repos, of each of them, as a paragraph each. There, a repo for which that fails has the reason as its paragraph, and hive exits with 1. */
 export function watching(): string {
-  const { repo } = worktreesOf(checkout());
+  const several = severalHere();
+  const repos = several === null ? [] : linkedRepos(several.space);
+  if (repos.length < 2) return watchingOf(checkout()); // One repo that is linked twice is refused there.
+  const paragraphs = repos.map(({ folder }) => {
+    try {
+      return watchingOf(folder);
+    } catch (error) {
+      process.exitCode = 1;
+      return wrongWith(error);
+    }
+  });
+  return paragraphs.join("\n\n");
+}
+
+/** Says whether a watch runs for the repo that `checkout` is of, and whether it starts the issues in Todo of a team and through whose factory, as the watch decides that. It reads hive.yaml, and then the repo's space, only when one runs. */
+function watchingOf(checkout: string): string {
+  const { repo } = worktreesOf(checkout);
   if (watchOf(repo) === null) return `No hive watch runs for ${repo}, so nothing starts an issue in Todo. Start a card with hive run.`;
   const { issues } = readRepo(repo);
   const tracker = issues === null ? undefined : TRACKERS.find((one) => one.todo !== undefined && one.isPlace(issues));
