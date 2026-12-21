@@ -309,10 +309,22 @@ function refused(error: string, text: string, more: object = {}): string {
 
 const WEEKLY = "You've hit your weekly limit · resets Mon 12:00am";
 
+/** A session that answers, and then has one more turn, as when a wakeup fires, that ends with only prose and the session's total cost. */
+const ANSWERED_THEN_PROSE = `${answered("s1", { status: "done", handoff: "Built." }, 0.25)}\n${JSON.stringify({ type: "result", session_id: "s1", total_cost_usd: 0.5, result: "The wakeup fired." })}`;
+
+test("a session that answers and then ends a later turn with only prose hands off its answer, with the cost at its end", async (t) => {
+  const claude = fakeClaude(t, [ANSWERED_THEN_PROSE], 0);
+  const handoff = await runStep(factory, factory.steps.build!, newRun("A card", claude.folder));
+  assert.equal(handoff.text, "Built.");
+  assert.equal(handoff.session, "s1");
+  assert.equal(handoff.sessionCost, 0.5);
+});
+
 /** Each row is a session that gives no answer: what it prints, how it exits, the reason given, and the limit that it stopped at, if any. */
 const NO_ANSWER: [what: string, output: string, code: number, reason: RegExp, limit?: object][] = [
   ["fails with a reason", JSON.stringify({ type: "result", session_id: "s1", is_error: true, result: "Not logged in" }), 1, /no answer: Not logged in$/],
   ["ends without the answer it was asked for", JSON.stringify({ type: "result", session_id: "s1", result: "Hello" }), 0, /no answer: Hello$/],
+  ["answers, then ends a later turn with only prose, and exits with 1", ANSWERED_THEN_PROSE, 1, /no answer: The wakeup fired\.$/],
   ["prints nothing", "", 3, /no answer: claude exited with 3$/],
   ["is cut off", `${event("assistant", { type: "text", text: "I'll start." })}{"type":"resu`, 1, /no answer: claude exited with 1$/],
   [
