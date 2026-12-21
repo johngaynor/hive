@@ -374,7 +374,7 @@ const FACTORIES: [what: string, label: string | null, said: object, texts: strin
       "hive's default",
       "start",
       "end",
-      ...["research", "foreman", "main session", "opus", "web", "may: edit"],
+      ...["research", "foreman", "main session", "fable", "web", "may: edit"],
       ...["fast", "foreman", "main session", "opus"],
       ...["plan", "foreman", "main session", "opus"],
       ...["build", "foreman", "main session", "opus"],
