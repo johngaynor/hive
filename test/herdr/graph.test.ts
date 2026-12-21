@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { graphOf } from "../../herdr/mods/hive/graph.js";
+import { graphOf, subIssueCounts } from "../../herdr/mods/hive/graph.js";
 
 const API = ["Space/api"];
 const WEB = ["Space/web"];
@@ -185,3 +185,29 @@ test("the cards are 112 by 48, in columns 160 apart and rows 64 apart, under hea
   assert.deepEqual(free.map(box), [["4", 16, freeTop + 28, 112, 48]]);
   assert.deepEqual([width, height], [176 + 112 + 16, freeTop + 28 + 48 + 8]);
 });
+
+/** Sub-issues of the status types `types`, none of them trashed. */
+const subs = (...types: string[]) => types.map((type) => ({ type, trashed: false }));
+const TRASHED = { type: "started", trashed: true };
+
+/** Each row is an issue's sub-issues, or undefined when it has no such field, and how many are done, in progress, not started and all together, or null when it is no parent. */
+const COUNTS: [what: string, subIssues: { type: string; trashed: boolean }[] | undefined, counts: [done: number, inProgress: number, notStarted: number, total: number] | null][] = [
+  ["one in triage", subs("triage"), [0, 0, 1, 1]],
+  ["one in the backlog", subs("backlog"), [0, 0, 1, 1]],
+  ["one to do", subs("unstarted"), [0, 0, 1, 1]],
+  ["one that is started", subs("started"), [0, 1, 0, 1]],
+  ["one that is completed", subs("completed"), [1, 0, 0, 1]],
+  ["one that is cancelled", subs("canceled"), null],
+  ["one that is a duplicate", subs("duplicate"), null],
+  ["one that is trashed", [TRASHED], null],
+  ["some of each", [...subs("completed", "canceled", "started", "backlog", "duplicate", "unstarted"), TRASHED], [1, 1, 2, 4]],
+  ["only some that don't count", [...subs("canceled", "duplicate"), TRASHED], null],
+  ["none", [], null],
+  ["no list of them", undefined, null],
+];
+for (const [what, subIssues, counts] of COUNTS) {
+  test(`the sub-issues of an issue with ${what} are counted`, () => {
+    const [done, inProgress, notStarted, total] = counts ?? [];
+    assert.deepEqual(subIssueCounts({ ...issue("1"), ...(subIssues === undefined ? {} : { subIssues }) }), counts === null ? null : { done, inProgress, notStarted, total });
+  });
+}

@@ -21,9 +21,11 @@
 // places them, with another space's issue that blocks one of them, and those with
 // no relations at all in rows below. One that has a card in the repo with steps
 // has a rectangle for each step under its status, as its row in the Agents tab
-// has. A line in the dim colour, behind the cards, joins each blocker to what it
-// blocks. Pointing at a card shows its title, and the step its card is on, and a
-// click opens it in Linear.
+// has. A parent, which has sub-issues that hive builds in its place, says how many
+// of them are done where its status would be, and has no steps. A line in the dim
+// colour, behind the cards, joins each blocker to what it blocks. Pointing at a
+// card shows its title, and the step its card is on, or a parent's status and how
+// far its sub-issues are, and a click opens it in Linear.
 //
 // Each row of Ready to start has Start at its end, which agents.js runs. The row
 // says under its title that the issue is starting, or why it couldn't be started.
@@ -41,7 +43,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
 import { COLORS, stepBars, stepsTip } from "./agents.js";
 import { foundIssues } from "./find.js";
-import { graphOf } from "./graph.js";
+import { graphOf, subIssueCounts } from "./graph.js";
 import { chainsOf, groupsOf, ownIssues } from "./groups.js";
 import { startOf } from "./starting.js";
 import { small } from "./switch.js";
@@ -86,7 +88,7 @@ export function setTeam(key, id) {
   if (id !== undefined) setShared(TEAMS, withTeam(shared(TEAMS), id, key));
 }
 
-/** The issues that `herdr-app check` draws. i2 has sub-issues, and blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5, i6 and i7 are ready to start: i6 is starting, and i7 couldn't be started. All but i8 are the space's own, api's: i6 and i7 have no label of a space, so each has the tag no space. i8 is of the space web, and blocks i9, so Block Chains shows it over i9 with its space's tag. */
+/** The issues that `herdr-app check` draws. i2 is the only one with sub-issues, which are one that is done, i1 in progress, i3 not started, a cancelled one and a trashed one, and it blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5, i6 and i7 are ready to start: i6 is starting, and i7 couldn't be started. All but i8 are the space's own, api's: i6 and i7 have no label of a space, so each has the tag no space. i8 is of the space web, and blocks i9, so Block Chains shows it over i9 with its space's tag. */
 const ISSUES = [
   { id: "i9", identifier: "LAB-1240", title: "Email the receipts", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/api"], blockers: [{ id: "i8" }] },
   { id: "i8", identifier: "LAB-1239", title: "Send mail from the shop", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/web"], blockers: [] },
@@ -96,8 +98,8 @@ const ISSUES = [
   { id: "i4", identifier: "LAB-1235", title: "The login link is broken", state: { name: "Triage", type: "triage", position: 0 }, parent: null, labels: ["Space/api", "Bug"], blockers: [{ id: "closed" }] },
   { id: "i3", identifier: "LAB-1234", title: "Export orders as CSV", state: { name: "Backlog", type: "backlog", position: 0 }, parent: { id: "i2" }, labels: ["Space/api"], blockers: [{ id: "i4" }, { id: "i1" }] },
   { id: "i1", identifier: "LAB-131", title: "Sort the orders by date", state: { name: "In Progress", type: "started", position: 1.5 }, parent: { id: "i2" }, labels: ["Space/api"], blockers: [{ id: "i2" }] },
-  { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/api"], blockers: [] },
-].map((issue) => ({ url: `https://linear.app/acme/issue/${issue.identifier}`, ...issue }));
+  { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/api"], blockers: [], subIssues: [{ type: "completed", trashed: false }, { type: "started", trashed: false }, { type: "backlog", trashed: false }, { type: "canceled", trashed: false }, { type: "backlog", trashed: true }] },
+].map((issue) => ({ url: `https://linear.app/acme/issue/${issue.identifier}`, subIssues: [], ...issue }));
 /** A team's issues as they were read, in the space api, and the same when a later read failed. */
 export const READ = { team: "LAB", list: ownIssues(ISSUES, "Space/api"), all: ISSUES, label: "Space/api", problem: null };
 const STALE = { ...READ, problem: "Couldn't reach Linear. Check your connection, and try again." };
@@ -236,10 +238,19 @@ const END = 6;
  * rectangle for each of them is under the status, as in the card's row of the Agents tab, cut off at the edge when
  * they don't fit. Pointing at it shows its title, the step that card is on, and names the space of another space's
  * issue, and makes it the issue that `pointed`, as dependenciesBody has it, lights. A click opens it in Linear.
+ *
+ * A parent, as subIssueCounts in graph.js tells it, has how many of its sub-issues are done in place of its status, and
+ * no steps, also when it has a card, since hive builds its sub-issues and not the issue itself. Pointing at it shows its
+ * status and all the counts in place of the step.
  */
-function depCard(t, { issue: { id, identifier, title, url, state }, space, left, top, width, height }, card, lit, pointed) {
-  const steps = card?.steps ?? [];
-  const lines = [title, ...(steps.length > 0 ? [stepsTip(steps, card.at)] : []), ...(space === null ? [] : [`Of the space ${space}, not this one`])];
+function depCard(t, { issue, space, left, top, width, height }, card, lit, pointed) {
+  const { id, identifier, title, url, state } = issue;
+  const counts = subIssueCounts(issue);
+  const steps = counts === null ? (card?.steps ?? []) : [];
+  const lines = [title];
+  if (counts !== null) lines.push(state.name, `hive builds its sub-issues, not this issue: ${counts.done} done, ${counts.inProgress} in progress, ${counts.notStarted} not started`);
+  if (steps.length > 0) lines.push(stepsTip(steps, card.at));
+  if (space !== null) lines.push(`Of the space ${space}, not this one`);
   const tip = lines.join("\n");
   return v_flex().id(`dep-${id}`).absolute().left(left).top(top).w(width).h(height).px(10).justify_center().rounded(6).border_1().border_color(lit ? t.accent : t.border).bg(t.surface).cursor_pointer().text_size(12)
     .tooltip(tip)
@@ -250,7 +261,7 @@ function depCard(t, { issue: { id, identifier, title, url, state }, space, left,
       cx.notify();
     })
     .child(div().truncate().font_family(MONO).text_color(lit ? t.accent : t.foreground).child(identifier))
-    .child(div().truncate().text_size(11).text_color(t.muted).child(state.name))
+    .child(div().truncate().text_size(11).text_color(t.muted).child(counts === null ? state.name : `${counts.done}/${counts.total} sub-issues`))
     .when(steps.length > 0, (el) => el.child(h_flex().id(`dep-steps-${id}`).flex_none().w_full().min_w(0).mt(4).gap(3).items_center().overflow_hidden()
       .children(stepBars(t, steps, card.at, t[COLORS[card.status]]))));
 }

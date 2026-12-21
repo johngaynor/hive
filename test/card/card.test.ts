@@ -985,18 +985,18 @@ for (const [what, link, spoil, reason] of UNREADABLE) {
   });
 }
 
-const LISTED = (id: string, createdAt: string): OpenIssue => ({ id, identifier: `LAB-${id}`, title: `Issue ${id}`, url: `https://linear.app/acme/issue/LAB-${id}`, createdAt, state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: [], blockers: [] });
+const LISTED = (id: string, createdAt: string): OpenIssue => ({ id, identifier: `LAB-${id}`, title: `Issue ${id}`, url: `https://linear.app/acme/issue/LAB-${id}`, createdAt, state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: [], blockers: [], subIssues: [] });
 /** A label as Linear gives it, from its name as hive gives it, which has its group in front when it has one. */
 const labelIn = (full: string) => {
   const [group, name] = full.includes("/") ? full.split("/") as [string, string] : [null, full];
   return { name, parent: group === null ? null : { name: group } };
 };
-/** An open issue as Linear gives it, with relations of the types and from the issues in `relations`. `more` says that it has others too. */
-const inLinear = ({ blockers: _ours, labels, ...issue }: OpenIssue, relations: [type: string, id: string][] = [], more = false) =>
-  ({ ...issue, labels: { nodes: labels.map(labelIn) }, inverseRelations: { nodes: relations.map(([type, id]) => ({ type, issue: { id } })), pageInfo: { hasNextPage: more } } });
+/** An open issue as Linear gives it, with relations of the types and from the issues in `relations`. `more` says that it has others too. Linear gives null for a sub-issue that isn't trashed. */
+const inLinear = ({ blockers: _ours, labels, subIssues, ...issue }: OpenIssue, relations: [type: string, id: string][] = [], more = false) =>
+  ({ ...issue, labels: { nodes: labels.map(labelIn) }, children: { nodes: subIssues.map(({ type, trashed }) => ({ trashed: trashed || null, state: { type } })) }, inverseRelations: { nodes: relations.map(([type, id]) => ({ type, issue: { id } })), pageInfo: { hasNextPage: more } } });
 
-test("the open issues of a team are asked for by its key and the types of state in hand, and come newest first with their blockers and labels", async (t) => {
-  const older = LISTED("1", "2026-01-01T10:00:00.000Z");
+test("the open issues of a team are asked for by its key and the types of state in hand, and come newest first with their blockers, labels and sub-issues", async (t) => {
+  const older = { ...LISTED("1", "2026-01-01T10:00:00.000Z"), subIssues: [{ type: "completed", trashed: false }, { type: "started", trashed: true }, { type: "backlog", trashed: false }] };
   const newest = { ...LISTED("3", "2026-03-01T10:00:00.000Z"), parent: { id: "id-1" }, labels: ["Space/api", "Bug"], blockers: [{ id: "2" }, { id: "1" }] };
   const middle = { ...LISTED("2", "2026-02-01T10:00:00.000Z"), blockers: [{ id: "1" }] };
   const answered = [
@@ -1010,8 +1010,9 @@ test("the open issues of a team are asked for by its key and the types of state 
   assert.deepEqual(variables, { team: "LAB" });
   assert.match(query, /team: \{ key: \{ eq: \$team \} \}/);
   assert.match(query, /type: \{ in: \["triage", "backlog", "unstarted", "started"\] \}/);
-  assert.match(query, /issues\(first: 50,/, "a page at a time");
-  assert.doesNotMatch(query, /includeArchived/, "what is archived is left out");
+  assert.match(query, /issues\(first: 25,/, "a page at a time");
+  assert.doesNotMatch(query, /\bissues\([^)]*includeArchived/, "an issue that is archived is left out");
+  assert.match(query, /children\(first: 50, includeArchived: true\) \{ nodes \{ trashed state \{ type \} \} \}/, "but not an archived sub-issue, as the watch archives those that are closed");
   assert.match(query, /id identifier title url createdAt state \{ name type position \} parent \{ id \}/);
   assert.match(query, /inverseRelations\(first: 20\) \{ nodes \{ type issue \{ id \} \} \}/);
   assert.match(query, /labels\(first: 20\) \{ nodes \{ name parent \{ name \} \} \}/, "each label with its group");
@@ -1028,7 +1029,7 @@ test("a team with more open issues than a page has them all listed, the newest f
   const asked = requests.map(({ init }) => JSON.parse(init.body as string) as { query: string; variables: object });
   assert.deepEqual(asked.map(({ variables }) => variables), [{ team: "LAB" }, { team: "LAB", after: "c1" }, { team: "LAB", after: "c2" }], "each page is asked for once, and none after the last");
   assert.match(asked[0]!.query, /^query \(\$team: String!, \$after: String\)/);
-  assert.match(asked[0]!.query, /issues\(first: 50, after: \$after,/);
+  assert.match(asked[0]!.query, /issues\(first: 25, after: \$after,/);
   assert.match(asked[0]!.query, /pageInfo \{ hasNextPage endCursor \}/);
 });
 

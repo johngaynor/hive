@@ -836,6 +836,7 @@ function openIssue(number: number, spaces: string[]): object {
     state: { name: "Todo", type: "unstarted", position: 1 },
     parent: null,
     labels: { nodes: spaces.map((name) => ({ name, parent: { name: "Space" } })) },
+    children: { nodes: [] },
     inverseRelations: { nodes: [] },
   };
 }
