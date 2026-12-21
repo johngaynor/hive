@@ -1,7 +1,7 @@
 // Starts hive: space, factories, watching
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -883,8 +883,8 @@ function renames(checkout: string, old: string, now: string): string {
   return stdout;
 }
 
-/** Each row is what is wrong, the space and new name that hive space rename is given, from those of a space that can be renamed, and what hive says of it. */
-const RENAME_REFUSED: [what: string, ask: (t: TestContext, old: string, now: string) => [string, string], says: string][] = [
+/** Each row is what is wrong, the space and new name that hive space rename is given, from those of a space that can be renamed, with a folder that no one may read meanwhile, if any, and what hive says of it. */
+const RENAME_REFUSED: [what: string, ask: (t: TestContext, old: string, now: string) => [space: string, to: string, locked?: string], says: string][] = [
   ["the space isn't there", (_, old, now) => [`${old}-nosuch`, now], "-nosuch in "],
   ["the space's name starts with a dot", (_, __, now) => [".acme", now], `there is no space .acme in ${SPACES}`],
   ["the space's name is empty", (_, __, now) => ["", now], "there is no space with no name"],
@@ -893,26 +893,43 @@ const RENAME_REFUSED: [what: string, ask: (t: TestContext, old: string, now: str
   ["the new name starts with a dot", (_, old) => [old, ".shop"], "whose names start with a dot"],
   ["the new name is ..", (_, old) => [old, ".."], "whose names start with a dot"],
   ["the new name has a /", (_, old) => [old, "a/b"], "the name of one folder"],
+  ["the space's repos can't be read", (_, old, now) => [old, now, path.join(SPACES, old, "repos")], "/repos can't be read, so hive can't tell which repos the space has: EACCES"],
+  ["a repo of the space is in a folder that can't be searched", (t, old, now) => [old, now, path.dirname(lockedRepo(t, old))], "/repos/locked can't be read, so hive can't tell which repo it leads to: EACCES"],
+  ["a repo of the space can't be read", (t, old, now) => [old, now, lockedRepo(t, old)], "/repos/locked can't be read, so hive can't tell which repo it leads to: EACCES"],
+  ["the .git of a repo of the space can't be read", (t, old, now) => [old, now, path.join(lockedRepo(t, old), ".git")], "/repos/locked can't be read, so hive can't tell which repo it leads to: EACCES"],
 ];
+
+/** Links a second repo into the space `name`, as locked, for a test to take the permissions of, and gives its main folder. */
+function lockedRepo(t: TestContext, name: string): string {
+  const { checkout } = clonedRepo(t, { space: false });
+  symlinkSync(checkout, path.join(SPACES, name, "repos/locked"));
+  return checkout;
+}
 
 for (const [what, ask, says] of RENAME_REFUSED) {
   test(`when ${what}, hive space rename says why, with exit 1, and changes nothing, also with --json`, (t) => {
     const { checkout, old, now } = toRename(t);
-    const [space, to] = ask(t, old, now);
+    const [space, to, locked] = ask(t, old, now);
     const before = spaces();
-    for (const more of [[], ["--dry-run"]]) {
-      const plain = hive(checkout, "space", "rename", space, to, ...more);
-      assert.equal(plain.status, 1, plain.stderr);
-      assert.equal(plain.stdout, "");
-      assert.ok(plain.stderr.includes(says), `${says} is in ${plain.stderr}`);
-      assert.ok(plain.stderr.startsWith(`The space ${space === "" ? "with no name" : space} can't be renamed`), plain.stderr);
+    if (locked !== undefined) chmodSync(locked, 0o000);
+    try {
+      for (const more of [[], ["--dry-run"]]) {
+        const plain = hive(checkout, "space", "rename", space, to, ...more);
+        assert.equal(plain.status, 1, plain.stderr);
+        assert.equal(plain.stdout, "");
+        assert.ok(plain.stderr.includes(says), `${says} is in ${plain.stderr}`);
+        assert.ok(plain.stderr.startsWith(`The space ${space === "" ? "with no name" : space} can't be renamed`), plain.stderr);
+      }
+      const json = hive(checkout, "space", "rename", space, to, "--json");
+      assert.equal(json.status, 1, json.stderr);
+      assert.equal(json.stderr, "");
+      const { refused } = JSON.parse(json.stdout) as { refused: string };
+      assert.ok(refused.includes(says), `${says} is in ${refused}`);
+      assert.deepEqual(spaces(), before);
+    } finally {
+      // So that it can be cleared away, also from a space that was renamed after all.
+      for (const one of locked === undefined ? [] : [locked, locked.replace(path.join(SPACES, old), path.join(SPACES, now))]) if (existsSync(one)) chmodSync(one, 0o755);
     }
-    const json = hive(checkout, "space", "rename", space, to, "--json");
-    assert.equal(json.status, 1, json.stderr);
-    assert.equal(json.stderr, "");
-    const { refused } = JSON.parse(json.stdout) as { refused: string };
-    assert.ok(refused.includes(says), `${says} is in ${refused}`);
-    assert.deepEqual(spaces(), before);
   });
 }
 

@@ -9,7 +9,7 @@
 // person may expect it to have changed. With dryRun, it checks the same and
 // writes nothing.
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -93,8 +93,9 @@ export function newSpace({ name, repo, factory = NEW_FACTORY, dryRun = false }: 
 
 /**
  * Renames the space `space` in ~/.hive/spaces to `to`. It refuses a space that
- * isn't there, a new name that is taken or that is no folder's name, and a
- * space with cards under way through its own factories, which would lose them.
+ * isn't there, a new name that is taken or that is no folder's name, a space
+ * with a repo that it may not read, and a space with cards under way through
+ * its own factories, which would lose them.
  * It says what it leaves as it was: the open issues that still have the old
  * label in Linear, and a watch to start again. With `label`, it renames the
  * label Space/<space> to Space/<to> first, in each Linear team that a repo of
@@ -110,12 +111,12 @@ export async function renameSpace({ space, to, dryRun = false, label = false }: 
   const refuse = (why: string) => new HiveError(`The space ${space === "" ? "with no name" : space} can't be renamed${to === "" ? "" : ` to ${to}`}, since ${why}`);
   if (space === "" || space.includes("/") || space.includes("\0") || space.startsWith(".") || !isFolder(from)) throw refuse(`there is no space ${space === "" ? "with no name" : space} in ${all}.\n${spacesList(all)}`);
   checkName(to, all, refuse);
-  const cards = cardsUnderWay(from);
+  const repos = reposOf(from, refuse);
+  const cards = cardsUnderWay(from, repos);
   if (cards.length > 0) {
     throw refuse(`these cards are under way through the space's own factories, and would lose them:\n${cards.map((one) => `  ${one}`).join("\n")}\nFinish or stop those cards first.`);
   }
 
-  const repos = reposOf(from);
   const teams = label ? teamsToRename(repos, refuse) : [];
   const [old, now] = [`Space/${space}`, `Space/${to}`];
 
@@ -200,13 +201,13 @@ async function linearOrRefuse<T>(asked: () => Promise<T>, refuse: (why: string) 
 
 /**
  * The worktree of each card under way through one of the factories of the
- * space whose folder is `space`, in any of its repos: those whose run names a
+ * space whose folder is `space`, in any of its `repos`: those whose run names a
  * factory in the space's `factories/`, whatever step it is at, since the watch
  * may send back a card that has reached the end.
  */
-export function cardsUnderWay(space: string): string[] {
+function cardsUnderWay(space: string, repos: string[]): string[] {
   const factories = real(path.join(real(space), "factories"));
-  return reposOf(space).flatMap((repo) =>
+  return repos.flatMap((repo) =>
     worktreesOf(repo).worktrees.flatMap(({ folder }) => {
       const run = readRun(folder);
       if (run === null) return [];
@@ -232,18 +233,30 @@ function spacesList(all: string): string {
   return names.length === 0 ? "There are no spaces." : `The spaces are: ${names.join(", ")}`;
 }
 
-/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, once each, in order, also when it has none or more than one. What leads to no git checkout is left out, such as a stray .DS_Store or a link that can't be followed, as one that leads to itself, but not a repo whose link starts with a dot, as .dotfiles. */
-function reposOf(space: string): string[] {
+/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, once each, in order, also when it has none or more than one. What leads to no git checkout is left out, such as a stray .DS_Store or a link that leads nowhere or to itself, but not a repo whose link starts with a dot, as .dotfiles. It refuses, as `refuse` makes it, when it may not read the `repos` or what a link leads to, since a repo may be there. */
+function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
   const repos = path.join(space, "repos");
-  const links = isFolder(repos) ? readdirSync(repos) : [];
+  const unread = (file: string, what: string, error: unknown) => refuse(`${file} can't be read, so hive can't tell ${what}: ${error instanceof Error ? error.message : String(error)}`);
+  let links: string[];
+  try {
+    links = isFolder(repos) ? readdirSync(repos) : [];
+  } catch (error) {
+    throw unread(repos, "which repos the space has", error);
+  }
   const mains = links.flatMap((link) => {
     let main: string;
     try {
       main = realpathSync.native(path.join(repos, link));
-    } catch {
-      return []; // It leads nowhere, or can't be followed.
+      if (!isFolder(main)) return [];
+      // Of a folder or a .git that it may not read, git says only that it is no checkout.
+      accessSync(main, constants.X_OK);
+      const own = path.join(main, ".git");
+      if (existsSync(own)) accessSync(own, constants.R_OK);
+    } catch (error) {
+      if (["ENOENT", "ENOTDIR", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) return []; // It leads nowhere, or to itself.
+      throw unread(path.join(repos, link), "which repo it leads to", error);
     }
-    return isFolder(main) && checkoutOf(main) !== null ? [real(worktreesOf(main).repo)] : [];
+    return checkoutOf(main) !== null ? [real(worktreesOf(main).repo)] : [];
   });
   return [...new Set(mains)].sort();
 }
