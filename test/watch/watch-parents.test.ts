@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
-import { keptDesignFolder } from "../../src/spec/design.ts";
+import { keptDesignFolder } from "../../src/repo/design.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { didOf } from "../fake-claude.ts";
 import { AFTER, CLOSES_PARENT, DONE, ENDS_PARENT, NOTES_PARENT, family } from "../fake-watch.ts";

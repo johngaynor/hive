@@ -25,7 +25,7 @@ import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { plain } from "../plain.ts";
 import { runToReport } from "../routine/report-card.ts";
 import { routines } from "../routine/routine.ts";
-import { readRepo } from "../spec/commands.ts";
+import { readRepo } from "../repo/commands.ts";
 import { readFactory, readRoutine } from "../factory/factory.ts";
 import { factoryOf, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
 import { TRACKERS } from "../trackers/index.ts";

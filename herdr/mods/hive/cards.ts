@@ -14,7 +14,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { headOf } from "../../../src/card/card.ts";
 import { sourceOf } from "../../../src/card/source.ts";
-import { COMMANDS_FILE, parseHiveFile } from "../../../src/spec/commands.ts";
+import { COMMANDS_FILE, parseHiveFile } from "../../../src/repo/commands.ts";
 import { readEnded } from "../../../src/routine/ended.ts";
 import type { EndedRoutine } from "../../../src/routine/ended.ts";
 import { END, readFactory, readRoutine } from "../../../src/factory/factory.ts";

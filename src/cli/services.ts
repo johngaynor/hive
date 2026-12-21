@@ -2,7 +2,7 @@
 // and the Compose file that would run them.
 
 import { worktreesOf } from "../git/worktree.ts";
-import { readRepo } from "../spec/commands.ts";
+import { readRepo } from "../repo/commands.ts";
 import { RECIPES, composeFile, serviceAddresses, serviceLines } from "../services/services.ts";
 import { checkout } from "./out.ts";
 

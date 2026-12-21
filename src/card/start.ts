@@ -7,7 +7,7 @@ import { hasCard } from "./breakdown.ts";
 import type { Card } from "./card.ts";
 import { HiveError } from "../error.ts";
 import { noteCardEvent } from "./events.ts";
-import { designsOf } from "../spec/designs-of.ts";
+import { designsOf } from "../repo/designs-of.ts";
 import { firstStep, gateLabels, readFactory } from "../factory/factory.ts";
 import { spaceOf } from "../space/space.ts";
 import { agentLeft } from "./stop.ts";

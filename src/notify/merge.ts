@@ -5,7 +5,7 @@
 // squash with the human's gh sign-in, as the watch merges.
 
 import type { Card } from "../../herdr/mods/hive/cards.ts";
-import { heldBackOf, readAutomerge } from "../spec/commands.ts";
+import { heldBackOf, readAutomerge } from "../repo/commands.ts";
 import type { Event } from "../card/events.ts";
 import { git } from "../git/git.ts";
 import { mergePull, readPull } from "../git/pulls.ts";

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { keepDesign, keptDesignFolder, ownDesignFolder } from "../../src/spec/design.ts";
+import { keepDesign, keptDesignFolder, ownDesignFolder } from "../../src/repo/design.ts";
 import { HiveError } from "../../src/error.ts";
 import { git, ignoreFolder } from "../../src/git/git.ts";
 import { cardName, dropWorktree, makeWorktree, pullDefaultBranch } from "../../src/git/worktree.ts";

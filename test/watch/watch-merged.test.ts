@@ -10,7 +10,7 @@ import { fileOf, git } from "../../src/git/git.ts";
 import { holdOf, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { ownDesignFolder } from "../../src/spec/design.ts";
+import { ownDesignFolder } from "../../src/repo/design.ts";
 import { besidesStatuses, clonedRepo, closing, closingLinear, didOf, fakeGh, fakeLinear, ghPull, linearWith, newRun } from "../fake-claude.ts";
 import { BRANCH, CLOSES_PARENT, ENDS_PARENT, LAB, commitOn, fromIssue, opened, watched } from "../fake-watch.ts";
 
