@@ -45,7 +45,7 @@ These need all the tests, and `hive test --changed` runs them all for these by i
 - `src/git/git.ts`, which runs git, `src/git/worktree.ts`, `src/git/code.ts`, which tells which commit hive's checkout is at, and `src/card/log.ts`, the log of the steps that cards run. Nearly all of hive uses them too.
 - `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and every other helper at the root of `test/` whose name doesn't end in `.test.ts`.
 - `package.json`, `package-lock.json` and `justfile`.
-- Any file whose areas you can't tell, such as one that isn't here.
+- Any other file that `hive test --changed` can't place by its path.
 
 ## Checks that only the human can run
 
