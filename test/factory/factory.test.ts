@@ -381,6 +381,11 @@ for (const [what, rule] of UNREAD) {
   });
 }
 
+test("the promises routine is told to open no file of the code that leads out of the repo, and that a promise that rests on one, or on one that can't be read, is not settled", () => {
+  const { prompt } = readFactory(path.join(import.meta.dirname, "../../routines/promises")).steps.verify!;
+  assert.match(prompt, /don't open a file of the code or the tests that is a link that leads out of it\. When a promise rests on one, or on a file that can't be read, it is not settled/);
+});
+
 /** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
 const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["x-test-runs", `x-test-runs: 2\n${blueprint("to: end")}`, "factory.yaml: x-test-runs is gone, and the prompt of its step says how many runs of the tests to make"],
