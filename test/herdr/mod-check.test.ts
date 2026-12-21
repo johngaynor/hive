@@ -3,10 +3,11 @@
 // herdr-app is on the PATH. It hangs in the agents' sandbox, and runs here since
 // hive test runs outside that one. herdr/CLAUDE.md says so to the agents.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /** The checkout, whose herdr/mods/hive the check reads. */
 const ROOT = path.join(import.meta.dirname, "../..");
@@ -55,6 +56,26 @@ async function check(command: string, args: string[], ms: number): Promise<{ pid
   return { pid: child.pid!, said };
 }
 
+/** The processes of the group `pgid` that run, with their states. A zombie, which only waits to be reaped, isn't one. */
+function alive(pgid: number): string[] {
+  return execFileSync("ps", ["-A", "-o", "pgid=,stat=,pid="], { encoding: "utf8" })
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([group, state]) => Number(group) === pgid && !state?.startsWith("Z"))
+    .map((fields) => fields.join(" "));
+}
+
+/** What `look` gives once `done` says so of it, or the last of it after 5 seconds. */
+async function until<T>(look: () => T, done: (found: T) => boolean): Promise<T> {
+  const end = Date.now() + 5_000;
+  let found = look();
+  while (!done(found) && Date.now() < end) {
+    await sleep(50);
+    found = look();
+  }
+  return found;
+}
+
 test("the Herdr mod check passes", { skip: !onPath("herdr-app") && "herdr-app isn't on the PATH, so the Herdr mod check was skipped" }, async (t) => {
   const { said } = await check("herdr-app", ["check", "herdr/mods/hive"], LIMIT);
   t.diagnostic(`herdr-app check herdr/mods/hive passed:\n${said.trim()}`);
@@ -76,7 +97,9 @@ test("a mod check that fails or never ends fails the test", async (t) => {
           return true;
         },
       );
-      assert.throws(() => process.kill(-pid, 0), { code: "ESRCH" }, "its process group is gone"); // The sleep too, which sh started.
+      // The sleep too, which sh started. It may be a zombie for a moment, until whatever it was given to reaps it, and that is gone.
+      const left = await until(() => alive(pid), (found) => found.length === 0);
+      assert.deepEqual(left, [], "its process group is gone");
     });
   }
 });
