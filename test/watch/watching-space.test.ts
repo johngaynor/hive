@@ -1,10 +1,10 @@
 // Starts hive: watching
 import assert from "node:assert/strict";
-import { symlinkSync } from "node:fs";
+import { chmodSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { lockWatch } from "../../src/watch/file.ts";
-import { clonedRepo, inSpace } from "../fake-claude.ts";
+import { clonedRepo, inSpace, linkSecondRepo } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import "../leftovers.ts";
 
@@ -13,14 +13,16 @@ const RUNS = "A hive watch runs for <repo>, and starts each issue in Todo of the
 const NONE = "No hive watch runs for <repo>, ";
 const UNUSABLE = "hive.yaml on origin's default branch can't be used:\n";
 
-/** Each row is a space of two repos: what its first repo by name, api, and its second have, as whether a watch runs for it and what its hive.yaml says, whether the second has another link, how each one's paragraph starts, and the exit code. */
-const SPACES: [what: string, api: [runs: boolean, yaml: string], own: [runs: boolean, yaml: string], twice: boolean, says: [string, string], code: number][] = [
-  ["a watch runs for both", [true, "issues: LAB\n"], [true, "issues: LAB\n"], false, [RUNS, RUNS], 0],
-  ["a watch runs for only one", [false, "issues: LAB\n"], [true, "issues: LAB\n"], false, [NONE, RUNS], 0],
-  ["a watch runs for both and one is linked twice", [true, "issues: LAB\n"], [true, "issues: LAB\n"], true, [RUNS, RUNS], 0],
-  ["the hive.yaml of the first can't be used", [true, "issues: [\n"], [true, "issues: LAB\n"], false, [UNUSABLE, RUNS], 1],
+/** Each row is a space of two repos: what its first repo by name, api, and its second have, as whether a watch runs for it and what its hive.yaml says, where a third link, web, leads, given the first's main folder, or null when there is none, how each one's paragraph starts, and the exit code. */
+const SPACES: [what: string, api: [runs: boolean, yaml: string], own: [runs: boolean, yaml: string], web: ((first: string) => string) | null, says: [string, string], code: number][] = [
+  ["a watch runs for both", [true, "issues: LAB\n"], [true, "issues: LAB\n"], null, [RUNS, RUNS], 0],
+  ["a watch runs for only one", [false, "issues: LAB\n"], [true, "issues: LAB\n"], null, [NONE, RUNS], 0],
+  ["a watch runs for both and the first is linked again after the second", [true, "issues: LAB\n"], [true, "issues: LAB\n"], (first) => first, [RUNS, RUNS], 0],
+  ["a third link leads to a folder that is gone", [true, "issues: LAB\n"], [false, "issues: LAB\n"], (first) => path.join(first, "gone"), [RUNS, NONE], 0],
+  ["a third link leads to a folder that is no checkout", [true, "issues: LAB\n"], [false, "issues: LAB\n"], (first) => path.dirname(first), [RUNS, NONE], 0],
+  ["the hive.yaml of the first can't be used", [true, "issues: [\n"], [true, "issues: LAB\n"], null, [UNUSABLE, RUNS], 1],
 ];
-for (const [what, api, own, twice, says, code] of SPACES) {
+for (const [what, api, own, web, says, code] of SPACES) {
   test(`hive watching in the folder of a space with two repos says of each, by name, what it says in its main folder, when ${what}`, (t) => {
     const [first, second] = [api, own].map(([runs, yaml]) => {
       const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
@@ -28,9 +30,9 @@ for (const [what, api, own, twice, says, code] of SPACES) {
       if (runs) t.after(lockWatch(checkout)!);
       return checkout;
     }) as [string, string];
-    const space = inSpace(t, second); // Its link is called hive-…, so api comes before it, though it is linked after it.
+    const space = inSpace(t, second); // Its link is called hive-…, so api comes before it, though it is linked after it, and web comes last.
     symlinkSync(first, path.join(space, "repos/api"));
-    if (twice) symlinkSync(second, path.join(space, "repos/web"));
+    if (web !== null) symlinkSync(web(first), path.join(space, "repos/web"));
 
     const paragraphs = [first, second].map((checkout, i) => {
       const { stdout, stderr } = hive(checkout, "watching");
@@ -42,5 +44,29 @@ for (const [what, api, own, twice, says, code] of SPACES) {
     assert.equal(stderr, "");
     assert.equal(stdout, paragraphs.join("\n"));
     assert.equal(status, code);
+  });
+}
+
+/** Each row is a way that the links of a space can't be read, how its repos folder comes to that, and why hive then says that it can't. */
+const UNREAD: [what: string, make: (repos: string) => void, why: RegExp][] = [
+  ["a link leads to itself", (repos) => symlinkSync(path.join(repos, "loop"), path.join(repos, "loop")), /: ELOOP: .*\/repos\/loop'\n$/],
+  ["its repos folder can't be read", (repos) => chmodSync(repos, 0o000), /: EACCES: .*\/repos'\n$/],
+];
+for (const [what, make, why] of UNREAD) {
+  test(`hive watching in the folder of a space with two repos says why it can't tell which they are, and nothing of any, when ${what}`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout);
+    linkSecondRepo(t, space, checkout);
+    const repos = path.join(space, "repos");
+    try {
+      make(repos);
+      const { status, stdout, stderr } = hive(space, "watching");
+      assert.equal(stdout, "");
+      assert.ok(stderr.startsWith("hive can't read your spaces, "), stderr);
+      assert.match(stderr, why);
+      assert.equal(status, 1);
+    } finally {
+      chmodSync(repos, 0o755); // So that the space can be cleared away.
+    }
   });
 }
