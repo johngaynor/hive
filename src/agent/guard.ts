@@ -432,7 +432,10 @@ function kindOf(words: Word[]): Kind | null {
   if (program.expands) return couldBe(program.raw, GUARDED) ? "hidden" : null;
   const name = path.basename(program.text);
   const rest = words.slice(first + 1);
-  if (RUNS_ANOTHER.has(name)) return runBy(rest).some(isGuarded) ? "hidden" : null;
+  if (RUNS_ANOTHER.has(name)) {
+    for (const text of runBy(rest)) if (isGuarded(text)) return "hidden";
+    return null;
+  }
   if (name === "security") return "security";
   if (name === "gh") return "gh";
   if (name === "hive") return rest[0]?.text === "test" ? "test" : null;
@@ -445,6 +448,21 @@ function kindOf(words: Word[]): Kind | null {
   if (sub.expands) return couldBe(sub.raw, ["fetch", "push"]) ? "git" : null;
   return sub.text === "fetch" || sub.text === "push" ? sub.text : null;
 }
+
+/** What `isGuarded` said of each command, so that each is judged once. A command that runs another has every run of its words judged, and each of those has its own judged again, which without this grows twice as long with each word, as in `nice nice … nice`, and the guard would answer too late to refuse anything. */
+const judged = new Map<string, boolean>();
+
+/** What `gitReadsOf` said of each command, by whether a command before it may have moved, so that each is read once. */
+const readsSaid = new Map<string, string | null>();
+
+/** How many characters `isGuarded` and `gitReadsOf` may still be given for the command that `judge()` is given, which it sets. A command can name commands within commands, as a wrapper of quoted words, which the guard reads again at each level, so no shape of its words could take more of the guard's time than this. Past it, `isGuarded` says yes to all, `gitReadsOf` refuses, and `judge()` refuses the command, since a guard that answers too late refuses nothing. */
+let budget = Infinity;
+
+/** What `judge()` lets the guard read again of a command of this length: a few times the command itself, and enough for every command that an agent writes. */
+const budgetFor = (length: number) => 1_000_000 + 20 * length;
+
+/** Why a command that spent the budget is refused. */
+const TOO_MANY = "This command names too many commands within others for hive to read in time. Write it plainly, with fewer wrappers and quoted commands.";
 
 /**
  * The options of git that read a file's content, by the commands that take
@@ -574,10 +592,30 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
   return null;
 }
 
-/** The commands that a program in RUNS_ANOTHER could run, from the words after it: those that start at each of the words, so that the one after its own options and their values is among them, as in `timeout 10 git …` or `env -i git …`, and each word alone, as for `sh -c '…'`. */
-function runBy(words: Word[]): string[] {
+/**
+ * The commands that a program in RUNS_ANOTHER could run, from the words after
+ * it: those that start at a word that could start one, so that the one after
+ * its own options and their values is among them, as in `timeout 10 git …` or
+ * `env -i git …`, and each word alone, as for `sh -c '…'`. A word could start
+ * one when it names a program that the guard has a word on, when the shell
+ * would read it again as more than a plain word, when it sets a variable for
+ * the command after it, as `GIT_DIR=…` does for git, quoted or not, since the
+ * suffix is joined from the words' texts and so read again unquoted, or when it names a
+ * program that the guard reads on its own account, one that gives git words
+ * from elsewhere or one that moves to another folder. A plain word of any other
+ * name starts nothing that a later word doesn't, so it is passed over: taking
+ * each word as a start would make the work grow with the square of the words
+ * at each wrapper. Each is made only as it is read, so that once the guard has
+ * spent its budget on the command, no more are made.
+ */
+function* runBy(words: Word[]): Generator<string> {
   const texts = words.map((word) => word.text);
-  return [...texts.map((_, at) => texts.slice(at).join(" ")), ...texts];
+  for (let at = 0; at < texts.length; at++) {
+    const text = texts[at]!;
+    const name = path.basename(text);
+    if (GUARDED.includes(name) || !/^[\w@%+=:,./-]+$/.test(text) || isAssignment(words[at]!) || /^[A-Za-z_]\w*\+?=/.test(text) || WORDS_FROM_ELSEWHERE.has(name) || MOVES.has(name)) yield texts.slice(at).join(" ");
+  }
+  yield* texts;
 }
 
 /** The programs that change the folder that the commands after them run in. */
@@ -620,15 +658,34 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): st
 
 /** gitReads of a command given as text, as one that a substitution or another program runs. */
 function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean): string | null {
+  budget -= command.length;
+  if (budget < 0) return TOO_MANY;
+  const key = `${moved ? "moved" : "here"}\n${command}`;
+  if (readsSaid.has(key)) return readsSaid.get(key)!;
+  let said: string | null;
   try {
-    return gitReads(lex(command), place, cwd, moved);
+    said = gitReads(lex(command), place, cwd, moved);
   } catch {
-    return /(^|[^\w.-])git([^\w.-]|$)/.test(command) ? "hive can't read this command. Write it plainly, with each quote closed." : null;
+    said = /(^|[^\w.-])git([^\w.-]|$)/.test(command) ? "hive can't read this command. Write it plainly, with each quote closed." : null;
   }
+  readsSaid.set(key, said);
+  return said;
 }
 
 /** Whether the command, or one that it runs, is one that the guard has a word on. */
 function isGuarded(command: string): boolean {
+  budget -= command.length;
+  if (budget < 0) return true;
+  let said = judged.get(command);
+  if (said === undefined) {
+    said = guards(command);
+    judged.set(command, said);
+  }
+  return said;
+}
+
+/** What `isGuarded` says of a command that it hasn't judged yet. */
+function guards(command: string): boolean {
   let tokens: Token[];
   try {
     tokens = lex(command);
@@ -753,6 +810,9 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
   const { command } = input;
   if (typeof command !== "string") return null;
+  judged.clear();
+  readsSaid.clear();
+  budget = budgetFor(command.length);
   let tokens: Token[];
   try {
     tokens = lex(command);
@@ -764,6 +824,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   const parts = commandsIn(tokens);
   const nested = wordsOf(tokens).some((word) => word.inner.some(isGuarded));
   const found = parts.map((part) => kindOf(wordsOf(part))).find((kind) => kind !== null);
+  if (budget < 0) return { deny: TOO_MANY };
   if (found === undefined && !nested) return null;
   if (found === "security") return { deny: "The keychain is out of an agent's reach." };
   const forms = `These run outside the sandbox only ${ON_ITS_OWN}: ${TEST_FORM}; ${FETCH_FORM}; ${pushForm(place.push)}; and ${GH_FORM}.`;

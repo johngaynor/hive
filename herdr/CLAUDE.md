@@ -9,3 +9,8 @@ Herdr's own check of the mod, `herdr-app check herdr/mods/hive`, runs as a test:
 - **A run that says "herdr-app isn't on the PATH, so the Herdr mod check was skipped"** ran on a machine without Herdr, such as CI's Linux, or a worker of the dispatcher whose PATH lacks it. The check wasn't shown there.
 
 When the check can't run even under `hive test`, as when it is skipped on every machine that the tests run on, or fails or times out for a reason outside the mod, such as a machine with no window server, the build step asks the human before going on. Once they agree to go on without it, the plan writes the item as `Shown by: nobody`, naming `hive test herdr` and saying that the human agreed, so that no later card asks again.
+
+## What only real Herdr or a live chat shows
+
+- What only real Herdr shows, such as a click, how a block looks or fits on screen next to its design, or that a Herdr command (`pane.split`, `tab.new`, a hidden block) does what the fake does, is named at the plan step as `Shown by: nobody`, with the Try it step and the human's agreement. Any assumption about Herdr that a fake stands in for is said in the pull request.
+- A change to `mods/hive/chat.md` can be shown only by a live chat, since the tests show only that the chat is given the file. The plan writes its behaviour as `Shown by: nobody`, with the Try it steps and the human's agreement.
