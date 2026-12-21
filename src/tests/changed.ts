@@ -179,7 +179,8 @@ export function headerOf(text: string): string[] | null {
  * or reach it through imports, each with why, and all those that start any
  * command when `cli` says that src/cli.ts has changed, or a file under
  * src/cli/ that no command names. A group's file there that commands: names is
- * a module like any other, so it brings only the tests of its commands. A test file that names a
+ * a module like any other, so it brings only the tests of its commands, but
+ * only when it has changed itself, not through what it imports. A test file that names a
  * command the map lacks, or names none and imports a helper of starts-cli:,
  * counts as starting every command. A changed test file runs already.
  */
@@ -188,10 +189,12 @@ function startersOf(checkout: string, sources: Change[], changed: Set<string>, l
   const covers = (name: string) => keys.filter((key) => key === name || key.startsWith(`${name} `));
   const helperOf = new Map<string, string>();
   for (const helper of listed.startsCli) for (const file of reaching(importers, helper)) if (!helperOf.has(file)) helperOf.set(file, helper);
-  // For each command, the changed source files that its modules are or reach.
+  // For each command, the changed source files that its modules are or reach. A group's file under src/cli/ counts
+  // only when it has changed itself: it imports what all of its group's commands call, and the other modules that
+  // commands: lists give what each one reaches.
   const reachedBy = new Map<string, string[]>();
   for (const { file } of sources) {
-    const up = new Set([file, ...reaching(importers, file)]);
+    const up = new Set([file, ...reaching(importers, file).filter((importer) => !importer.startsWith(CLI_FOLDER))]);
     for (const key of keys) if (listed.commands[key]!.some((module) => up.has(module))) reachedBy.set(key, [...(reachedBy.get(key) ?? []), file]);
   }
   const found: [string, string][] = [];
