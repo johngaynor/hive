@@ -3,34 +3,27 @@
 // group's file in src/cli/ or of its own here, which calls the engine and
 // prints what it gives back.
 
-import { isIPv6 } from "node:net";
-import { homedir, hostname } from "node:os";
+import { homedir } from "node:os";
 import path from "node:path";
 import { inspect, styleText } from "node:util";
 import { readCard, settleQuestion } from "./card/card.ts";
 import { STUCK, afterwards, goOn, runSteps, runsOn } from "./card/go-on.ts";
 import type { Tell } from "./card/go-on.ts";
 import { begin } from "./card/issue-start.ts";
-import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./git/code.ts";
+import { startAgain } from "./git/code.ts";
 import { readRepo } from "./spec/commands.ts";
 import { changedAreas } from "./tests/changed.ts";
 import { compute } from "./tests/compute.ts";
-import { switchMachine } from "./tests/off.ts";
-import { setTier } from "./tests/tiers.ts";
 import { logSummary } from "./card/log-summary.ts";
 import { CARRY_ON, isInChat, startApart, takeHanded } from "./card/detach.ts";
 import type { Apart } from "./card/detach.ts";
-import { AlreadyRuns, dispatch, portIn } from "./tests/dispatcher.ts";
 import { runToReport } from "./routine/report-card.ts";
 import { HiveError } from "./error.ts";
 import { graphOf, mermaid, readFactory, readRoutine } from "./spec/factory.ts";
 import type { Factory } from "./spec/factory.ts";
 import { stopCard } from "./card/hold.ts";
-import { FROM_LAUNCHD, installKind, installWatches, uninstallKind, uninstallWatches } from "./launchd.ts";
-import type { Kind } from "./launchd.ts";
 import { plain } from "./plain.ts";
-import { notify, pair, sendTest, unpair } from "./notify/run.ts";
-import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "./tests/reach.ts";
+import { pair, sendTest, unpair } from "./notify/run.ts";
 import { routines } from "./routine/routine.ts";
 import { answerGate, resumeRun } from "./card/run.ts";
 import { position } from "./card/position.ts";
@@ -48,10 +41,10 @@ import type { Status } from "./watch/watch-types.ts";
 import { leftOpen } from "./watch/watch-close.ts";
 import { runTests } from "./tests/tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
-import { keepAwake, sandboxNote, work } from "./tests/worker.ts";
 import { worktreesOf, wrongWith } from "./git/worktree.ts";
 import { design, designCard, designSaved } from "./cli/design.ts";
 import { HIVE, checkout, checkoutHere, commands, complain, fail, say } from "./cli/out.ts";
+import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, unpaired, worker } from "./cli/install.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
 import { USAGE } from "./cli/usage.ts";
 
@@ -90,8 +83,8 @@ try {
   else if (command === "install" && args[0] === "dispatcher" && args.length === 1) await addDispatcher();
   else if (command === "install" && args[0] === "notifier" && args.length === 1) await addNotifier();
   else if (command === "uninstall" && (args[0] === "worker" || args[0] === "dispatcher" || args[0] === "notifier") && args.length === 1) await removeKind(args[0]);
-  else if (command === "machine" && (args[0] === "off" || args[0] === "on") && args.length === 2) say(await switchMachine(args[1]!, args[0] === "off"));
-  else if (command === "machine" && args[0] === "tier" && args.length === 3) say(await setTier(args[1]!, args[2]!));
+  else if (command === "machine" && (args[0] === "off" || args[0] === "on") && args.length === 2) await machineSwitch(args[1]!, args[0] === "off");
+  else if (command === "machine" && args[0] === "tier" && args.length === 3) await machineTier(args[1]!, args[2]!);
   else if (command === "notifier" && args.length === 0) await runNotifier();
   else if (command === "notifier" && args.length === 1 && args[0] === "pair") say(paired(await pair()));
   else if (command === "notifier" && args.length === 1 && args[0] === "unpair") say(unpaired(await unpair()));
@@ -341,202 +334,6 @@ async function watch(): Promise<void> {
   }
   if (again) startAgain();
   process.exit(130);
-}
-
-/** Runs the dispatcher until it is stopped or its own code has changed, and then until its tests have stopped. With new code it then starts again. One that launchd started ends with 0 after a stop, and also when another one runs already, since launchd would start it again after any other code. */
-async function dispatcher(): Promise<void> {
-  const port = portIn(process.env);
-  const isFromLaunchd = process.env[FROM_LAUNCHD] !== undefined; // It stays in this process's environment, also when the new code takes its place.
-  try {
-    await untilStopped((stop) => untilChanged("the dispatcher", stop, (ending) => dispatch(
-      port,
-      {
-        listening: (own, address) => {
-          say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.${sandboxNote()}`);
-          if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
-        },
-        says: complain,
-      },
-      ending,
-    )), isFromLaunchd ? 0 : 130);
-  } catch (error) {
-    if (!isFromLaunchd || !(error instanceof AlreadyRuns)) throw error;
-    fail(error.message, 0);
-  }
-}
-
-/** Does `work`, which is to end on its signal: on `stop`, or once hive's own code has changed, which it says that `what` starts again for. Gives back whether that is why it ended. */
-async function untilChanged(what: string, stop: AbortSignal, work: (ending: AbortSignal) => Promise<void>): Promise<boolean> {
-  let changed = false;
-  const ending = new AbortController();
-  stop.addEventListener("abort", () => ending.abort());
-  const looking = whenChanged(() => {
-    say(`\nhive itself has changed, so ${what} starts again.`);
-    changed = true;
-    ending.abort();
-  }, ending.signal);
-  try {
-    await work(ending.signal);
-  } finally {
-    ending.abort(); // It may have failed, and then nothing else ends the looking.
-    await looking;
-  }
-  return changed;
-}
-
-/** Reads what is sent to hive's bot until it is stopped. With new code of its own it starts again. One that launchd started ends as the dispatcher does. */
-async function runNotifier(): Promise<void> {
-  const isFromLaunchd = process.env[FROM_LAUNCHD] !== undefined;
-  try {
-    await untilStopped((stop) => untilChanged("the notifier", stop, (ending) => notify(
-      {
-        listening: (bot) => say(`Reading what is sent to the bot ${bot}. Pair a chat with it with ${HIVE} notifier pair. Stop it with Ctrl-C.`),
-        says: say,
-      },
-      ending,
-    )), isFromLaunchd ? 0 : 130);
-  } catch (error) {
-    if (!isFromLaunchd || !(error instanceof AlreadyRuns)) throw error;
-    fail(error.message, 0);
-  }
-}
-
-/** What hive notifier pair says of the code it made. */
-function paired(code: string): string {
-  const runs = notifierOf() !== null ? "" : `\nNo notifier runs on this computer, so the bot reads it only once one does. Start one with:\n  ${HIVE} notifier`;
-  return `Send this code to the bot in Telegram, from the chat that is to be paired:\n  ${code}\nThe first chat that sends it is paired, and it works only once. A new ${HIVE} notifier pair replaces it.${runs}`;
-}
-
-/** What hive notifier unpair says of the chat it forgot, or of none. */
-function unpaired(chat: string | null): string {
-  return chat === null ? "No chat is paired, so none was forgotten." : `The chat ${chat} is no longer paired. To pair one again:\n  ${HIVE} notifier pair`;
-}
-
-/** Has the notifier start by itself from now on. */
-async function addNotifier(): Promise<void> {
-  const before = notifierOf();
-  const { starts, log } = await installKind("notifier", [], "after an error");
-  const goesOn = before !== null && notifierOf()?.pid === before.pid; // As with the dispatcher.
-  const again = "again each time that it crashes or ends with an error";
-  const how =
-    goesOn ? `A notifier runs already on this computer, so that one goes on. From the next login, the notifier starts by itself, and ${again}.`
-    : starts === "now" ? `The notifier has started, and starts again at each login and each time that it crashes or ends with an error.`
-    : `Nobody is signed in on this computer's screen, so the notifier starts at the next login, and ${again}.`;
-  say(`${how} It reads the bot's token from the keychain item hive-telegram. ${afterInstall("notifier", log)}`);
-}
-
-/** How other computers can take runs from the dispatcher at `port`, which listens only on `address`, and on HOST alone when that is null. */
-function othersAt(port: number, address: string | null): string {
-  if (address === HOST) return `. It listens on ${HOST} alone, so no other computer can take any.`;
-  if (address === null) return `. It listens on ${HOST} alone, so no other computer can reach it. For other computers to take runs too, put an IP address of this one, such as its Tailscale address, in ${addressFile()}, and start the dispatcher again.`;
-  const and = ", and as many on each computer that runs hive worker";
-  return `${and} ${isIPv6(address) ? `[${address}]` : address}:${port}. It listens on that address alone, and on ${HOST} for this computer.`;
-}
-
-/** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. Once it has updated its hive, it starts again with that. */
-async function worker(address: string, given?: string): Promise<void> {
-  const { at, name } = workerIn(address, given);
-  const hive = ownCode();
-  await untilStopped((stop) => {
-    keepAwake();
-    return work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop, hive });
-  });
-}
-
-/** The code that this worker runs, or null when its hive isn't in a checkout of its own, or git can't say, so that it can't update it. */
-function ownCode(): ReturnType<typeof codeIn> | null {
-  try {
-    return checkoutOf(THIS_HIVE) === THIS_HIVE ? codeIn(THIS_HIVE) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The dispatcher and the name that a worker is given, which is its hostname when that is none. It throws when either can't be. */
-function workerIn(address: string, name = hostname()): { at: ReturnType<typeof addressIn>; name: string } {
-  const at = addressIn(address);
-  if (!isName(name)) throw new HiveError(`A worker can't be called ${name}. Give it a name with no spaces, such as the one that ssh knows this computer by, after the address.`);
-  return { at, name };
-}
-
-/** Has the worker start by itself from now on. With no name given, it looks up its hostname at each start. */
-async function addWorker(address: string, given?: string): Promise<void> {
-  const { name } = workerIn(address, given);
-  const { starts, log } = await installKind("worker", [address, ...(given === undefined ? [] : [given])], "always");
-  const how =
-    starts === "now" ? `The worker ${name} has started, and starts again at each login and each time that it ends.`
-    : `Nobody is signed in on this computer's screen, so the worker ${name} starts at the next login, and again each time that it ends.`;
-  say(`${how} ${afterInstall("worker", log)}`);
-}
-
-/** Has the dispatcher start by itself from now on. */
-async function addDispatcher(): Promise<void> {
-  const before = dispatcherOf();
-  const { starts, log } = await installKind("dispatcher", [], "after an error");
-  const goesOn = before !== null && dispatcherOf()?.pid === before.pid; // The install stops one that launchd started, so this is another.
-  const again = "again each time that it crashes or ends with an error";
-  const how =
-    goesOn ? `A dispatcher runs already on this computer, so that one goes on. From the next login, the dispatcher starts by itself, and ${again}.`
-    : starts === "now" ? `The dispatcher has started, and starts again at each login and each time that it crashes or ends with an error.`
-    : `Nobody is signed in on this computer's screen, so the dispatcher starts at the next login, and ${again}.`;
-  say(`${how} ${afterInstall("dispatcher", log)}`);
-}
-
-/** Where the output of what was installed goes, and how to remove it. */
-function afterInstall(kind: Kind, log: string): string {
-  return `What it says goes to ${log}. To stop it and have it start no more:\n  ${HIVE} uninstall ${kind}`;
-}
-
-async function removeKind(kind: Kind): Promise<void> {
-  await uninstallKind(kind);
-  const goesOn = (kind === "dispatcher" && dispatcherOf() !== null) || (kind === "notifier" && notifierOf() !== null);
-  say(goesOn ? `The ${kind} doesn't start by itself any more. One that launchd didn't start still runs, and goes on.` : `The ${kind} has stopped, and doesn't start by itself any more.`);
-}
-
-/** Has a watch start at login for the repo of each folder, or for none when one of them can't have it. */
-function addWatches(folders: string[]): void {
-  const repos = reposOf(folders, "Nothing is installed", "the watch runs there");
-  const logs = installWatches(repos);
-  say(`From the next login on, a watch starts at each login for each of these repos. What it says goes to the file after it:\n${repos.map((repo, i) => `  ${repo}: ${logs[i]}`).join("\n")}\nNone was started now. To start one before that, run ${HIVE} watch in the repo. To have them start at login no more:\n  ${HIVE} uninstall watch ${repos.map((repo) => `"${repo}"`).join(" ")}`);
-}
-
-/** Has no watch start at login any more for the repo of each folder, or for any when there is none. */
-function removeWatches(folders: string[]): void {
-  const repos = [...new Set(folders.map((folder) => mainFolderOf(folder) ?? path.resolve(folder)))]; // The folder may have gone since.
-  uninstallWatches(repos);
-  say(`${repos.length === 0 ? "No watch starts at login any more." : `No watch starts at login any more for:\n${repos.map((repo) => `  ${repo}`).join("\n")}`}\nOne that runs now goes on until you stop it.`);
-}
-
-/** The main folder of the repo of each folder, each once. When one has none that is a checkout, it throws with `so`, which is what comes of that, and `needs`, which is why it has to be one. */
-function reposOf(folders: string[], so: string, needs: string): string[] {
-  return [...new Set(folders.map((folder) => {
-    const repo = mainFolderOf(folder);
-    if (repo === null) throw new HiveError(`${so}, since ${path.resolve(folder)} is in no git checkout.`);
-    if (checkoutOf(repo) === null) throw new HiveError(`${so}, since the main folder of the repo of ${path.resolve(folder)}, ${repo}, is no checkout, and ${needs}.`);
-    return repo;
-  }))];
-}
-
-/** The main folder of the repo that `folder` is in, or null when it is in no checkout. */
-function mainFolderOf(folder: string): string | null {
-  const its = checkoutOf(folder);
-  return its === null ? null : worktreesOf(its).repo;
-}
-
-/** Does `work` until it ends after a stop, such as Ctrl-C, and ends hive with `code` then. A second stop doesn't wait for that. When `work` gives back true, hive starts again, unless it was stopped meanwhile. */
-async function untilStopped(work: (stop: AbortSignal) => Promise<boolean | void>, code = 130): Promise<never> {
-  const stop = new AbortController();
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    process.on(signal, () => {
-      if (stop.signal.aborted) process.exit(code);
-      stop.abort();
-    });
-  }
-  process.chdir(homedir()); // The folder it was started in may be a card's, which goes once the card has merged.
-  const again = await work(stop.signal);
-  if (again) await hearInterrupt(); // Nothing may come between this and the new code, which wouldn't know of a stop.
-  if (again && !stop.signal.aborted) startAgain();
-  process.exit(code);
 }
 
 /** How the cards stand, with those that wait for the human first. */
