@@ -724,6 +724,7 @@ In the sidebar, below your spaces, **Tests** has a row for your own computer, as
 - **At the top** it says how many are busy, and how many runs are in the queue.
 - **A machine that runs tests** shows the card and its step, or the folder when you ran `hive test` yourself, with a bar for how many tests have ended. The bar is striped while hive doesn't know [how many there are](#how-far-the-tests-are). When a [routine](#routines) has runs on several machines at once, each has its own count.
 - **One that can't be reached** has a dulled bar. Point at it to see why. So does a worker that can't take runs, such as when `just` isn't installed there. A worker that has vanished stays in the list until it is back or the dispatcher is stopped.
+- **One that is [switched off](#running-the-tests-on-other-machines)** for test runs says `off` in place of `idle`, in dim text, with the hollow light and the empty bar of an idle one. Point at it to see `switched off for test runs`. It isn't counted as out of reach, also while its worker has gone. One that is off and still has a run shows that run until it ends. The Machines section, the Machines tab and the bottom bar show it as idle for now.
 - **The time** is how long the run has gone on, or how long the machine has been idle or out of reach.
 
 When the dispatcher can't say how its machines stand, the section says why in place of the rows. A machine that the dispatcher refuses, since its token is missing or wrong, shows only in the dispatcher's own terminal.
@@ -1041,6 +1042,7 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 
 There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on `127.0.0.1` alone, so that only this computer reaches it, unless you [name one more address](#listening-on-one-address) in `~/.hive/address` for other machines. Set `HIVE_DISPATCHER_PORT` in its terminal for another port, or in your login shell's profile for one that [starts by itself](#a-dispatcher-that-starts-by-itself).
 The file `did.jsonl` there has what it did, for [the Services tab in Herdr](#your-cards-in-herdr).
+The file `off` there names the machines that are [switched off](#running-the-tests-on-other-machines) for test runs, which `hive machine off` and `hive machine on` write. The dispatcher reads it every second.
 It also makes two tokens there on its first start, which only you can read, and refuses every request without the one that it takes. hive reads them from there by itself, and never prints them:
 
 - **`token` is for the workers.** It can only take runs and say how they went. It is the one that you [copy to each of the other machines](#running-the-tests-on-other-machines).
@@ -1110,6 +1112,14 @@ Add the port when it isn't 4483, as in `100.101.102.103:5000`. Each machine runs
 - **When a machine is lost, its run goes back in its queue,** before the others there, and starts from the beginning on the next machine to be free. `hive test` says so. That is at once when its connection breaks, and otherwise when nothing was heard from it for 30 seconds. A machine that was only cut off goes on with its tests, since to it that looks the same as [a dispatcher that starts again](#when-the-dispatcher-stops). Once it is back, it stops those of a run that it has lost, and how they ended doesn't count. It also stops them by itself after 1 hour.
 - **When a machine can't start a run,** such as when its disk is full, the run goes back too, and to another machine. When no machine that is there can run it, `hive test` says why and fails.
 - **Ctrl-C stops a worker and its tests,** and its run goes back at once. One that [starts by itself](#a-worker-that-starts-by-itself) is stopped with `hive uninstall worker`.
+- **To take a machine out of the test runs without stopping its worker,** switch it off, by the name that Tests in [Herdr](#your-cards-in-herdr) shows, on the dispatcher's computer:
+
+  ```sh
+  hive machine off mini-1
+  hive machine on mini-1
+  ```
+
+  While it is off, the dispatcher gives it no new runs, and its worker stays up. A run that it has goes on to its end, and passes or fails as its tests do. This Mac can be switched off too, as `hive machine off "this Mac"` or by the name in `~/.hive/name`, and a worker by its name with or without the user in front. The command says what it did, also when the machine was so already, and refuses a name that the dispatcher doesn't list, with those that it does. Once a machine is on again, a run that waits goes to it within about 2 seconds. The mark is kept in `~/.hive/dispatcher/off`, one name on each line, so only this computer can set it, and it holds when the dispatcher or the worker starts again. With no dispatcher running, only this computer can be named, and the mark counts once one runs. While every machine is off, `hive test` fails at once with `The tests couldn't be run.` and a line for each machine saying how to switch it on, and so does a run that waits when the last one is switched off. Tests shows a machine that is off as `off`, and the watch doesn't list it under what needs you.
 - **A worker that can't take runs says why,** in its own terminal and in the dispatcher's, and tries again every 5 seconds. So does one that can't reach the dispatcher, in its own.
 - **A worker whose hive doesn't match the dispatcher's updates itself.** It gets no runs until it does. It pulls the default branch of hive's origin in its checkout, runs `npm install --ignore-scripts` there, says so, and starts itself again in the same terminal with the new code. After that it takes runs at once. This goes for a worker that you started with `hive worker`, and only for that reason: one that is refused for its token or its name updates nothing.
   - When it can't update, it says why, also in the dispatcher's terminal, and tries again about once a minute until it works. That is so when a change of your own in the checkout is in the way, the checkout is on another branch, origin can't be reached or `npm install` fails. Your own work in the checkout stays as it is.

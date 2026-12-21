@@ -14,6 +14,7 @@ import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
 import { readRepo } from "./spec/commands.ts";
 import { changedAreas } from "./tests/changed.ts";
 import { compute } from "./tests/compute.ts";
+import { switchMachine } from "./tests/off.ts";
 import { DESIGN_KINDS, isSaved, recordSaved, savedDesign, spaceNamed, whenSaved } from "./spec/design.ts";
 import { designsOf } from "./spec/designs-of.ts";
 import type { DesignKind, NamedDesign, NamedDesigns } from "./spec/design.ts";
@@ -116,7 +117,10 @@ const USAGE = `Usage:
   hive install dispatcher     On a Mac, have the dispatcher start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
   hive uninstall dispatcher   Stop the dispatcher that was installed, and have it start no more
-  hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
+  hive machine off <name>     Have the dispatcher give that machine no new runs, by the name that Tests in Herdr shows, such as "this Mac".
+                              Its worker stays up, and a run that it has goes on to its end. It stays so until hive machine on
+  hive machine on <name>      Have the dispatcher give that machine runs again
+  hive notifier             Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
                               The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
   hive notifier unpair        Forget the chat that is paired
@@ -181,6 +185,7 @@ try {
   else if (command === "install" && args[0] === "dispatcher" && args.length === 1) await addDispatcher();
   else if (command === "install" && args[0] === "notifier" && args.length === 1) await addNotifier();
   else if (command === "uninstall" && (args[0] === "worker" || args[0] === "dispatcher" || args[0] === "notifier") && args.length === 1) await removeKind(args[0]);
+  else if (command === "machine" && (args[0] === "off" || args[0] === "on") && args.length === 2) say(await switchMachine(args[1]!, args[0] === "off"));
   else if (command === "notifier" && args.length === 0) await runNotifier();
   else if (command === "notifier" && args.length === 1 && args[0] === "pair") say(paired(await pair()));
   else if (command === "notifier" && args.length === 1 && args[0] === "unpair") say(unpaired(await unpair()));

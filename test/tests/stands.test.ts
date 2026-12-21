@@ -23,6 +23,7 @@ import { fakeDispatcher } from "../fake-dispatcher.ts";
 const idle = (name: string): WorkerState => ({ name, state: "idle", why: null, since: 5, checkout: null });
 const busy = (name: string): WorkerState => ({ ...idle(name), state: "busy", checkout: `/code/${name}` });
 const gone = (name: string): WorkerState => ({ ...idle(name), state: "unreachable", why: "it has gone" });
+const off = (name: string): WorkerState => ({ ...idle(name), state: "off", isOff: true });
 
 /** Each row is the workers as the dispatcher has them, on a computer whose hostname is Studio.local, and how the machines stand then, each with the checkout that it runs the tests of. */
 const MACHINES: [what: string, workers: WorkerState[], machines: [name: string, state: string, checkout: string | null][], name?: string][] = [
@@ -34,6 +35,7 @@ const MACHINES: [what: string, workers: WorkerState[], machines: [name: string, 
   ["it has a name, and none has asked yet", [], [["john", "idle", null]], "john"],
   ["it has a name, and its own worker can't run the tests", [busy("a-mini"), gone(OWN)], [["john", "unreachable", null], ["a-mini", "busy", "/code/a-mini"]], "john"],
   ["it has a name, and another worker on it has a run", [idle(OWN), busy("studio.local")], [["john", "busy", "/code/studio.local"]], "john"],
+  ["it and another are switched off", [off("mini"), off(OWN)], [[OWN, "off", null], ["mini", "off", null]]],
 ];
 
 for (const [what, workers, machines, name = OWN] of MACHINES) {
@@ -54,6 +56,15 @@ test("the watch has the name of this computer when it can't run the tests, also 
   const { checkout } = clonedRepo(t);
   assert.deepEqual((await pass(newWatch(checkout))).map(({ card, text }) => [card, text]), [["john-ms-m5m", "can't run the tests: it has gone"]]);
   assert.deepEqual(readLook(checkout)!.needs, [{ kind: "machine", name: "john-ms-m5m", text: "it has gone" }]);
+});
+
+test("the watch puts no machine that is switched off under what needs you, and the panel shows it as off", async (t) => {
+  await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [off(OWN), off("mini")], waiting: [] })));
+  fakeGh(t);
+  const { checkout } = clonedRepo(t);
+  assert.deepEqual(await pass(newWatch(checkout)), []);
+  assert.deepEqual(readLook(checkout)!.needs, []);
+  assert.deepEqual((await lineNow()).rows.map(({ name, state, text, more }) => [name, state, text, more]), [[OWN, "off", "off", "switched off for test runs"], ["mini", "off", "off", "switched off for test runs"]]);
 });
 
 test("the panel gets the name of this computer also when the dispatcher can't say how its machines stand", async (t) => {
