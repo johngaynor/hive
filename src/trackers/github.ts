@@ -22,7 +22,7 @@ export const github: Tracker = {
     const [, number] = /^#(\d+)$/.exec(name) ?? [];
     return number === undefined ? null : readIssue(number, ...HERE);
   },
-  /** It gets no space's label, since hive reads none on GitHub. */
+  /** It gets no label of a space or a repo, since hive reads none on GitHub. */
   async addSubIssue({ id, home }, title, text) {
     const answer = gh(`make the sub-issue ${title}`, CAN_CHANGE, ...graphql(ADD, { home, parent: id, title, text }));
     return nameOf((JSON.parse(answer) as { data: { createIssue: { issue: Name } } }).data.createIssue.issue);
@@ -31,7 +31,7 @@ export const github: Tracker = {
   isPlace(name) {
     return name === "github";
   },
-  /** It gets no space's label, since hive reads none on GitHub. */
+  /** It gets no label of a space or a repo, since hive reads none on GitHub. */
   async addIssue(_, title, text, label) {
     const home = repoIn<{ id: string; label: { id: string; name: string } | null }>(gh(`look for the label ${label}`, CAN_SEE_REPO, ...graphql(HOME, { label }), ...HERE));
     // GitHub may find a label whatever its capitals are.

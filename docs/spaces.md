@@ -65,7 +65,7 @@ That makes `~/.hive/spaces/acme/hive.yaml`, which says `factory: hive:default`, 
   - **One with no `Repo/` label starts from Todo only where the space has one repo.** There the watch makes no `Repo/` label, and an issue needs none.
   - **Links that lead to no git checkout don't count,** while one that does counts whatever its name, as `.dotfiles`. A second link to the same repo makes no second repo. That repo is then named by the first of its links in order, and a `Repo/` label with the name of any of them means it.
 
-  For now only the start from Todo goes by it, and hive puts the label on no issue.
+  For now only the start from Todo goes by it. Where the space has several repos, hive puts the label on the Linear issues that it makes from [a breakdown](breaking-a-card-down.md#breaking-a-card-down) and from [a routine's card](routines.md#where-a-routines-card-goes), after the repo that they are made in, beside `Space/<name>`. On any other issue, it is yours to put.
 - **The file and the space's `factories/` are read each time a card starts,** from your disk, so a change to them counts for the next card. A card that has started stays with its factory's folder, and so do its sub-issues and the issues that it frees.
 - **Each link goes to a repo's main folder,** not to a worktree. One whose folder is gone changes nothing.
 - **A card's agents can read the space's other repos,** each by the name of its link, and change nothing in them. [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says what they read there, and what they can't.
