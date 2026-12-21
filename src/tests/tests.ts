@@ -167,14 +167,14 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
     const dispatcher = dispatcherHere();
     const free = dispatcher === null ? await whenFree(() => lockTests(checkout), LOOK) : null;
     try {
-      const { tested, run } = await keepRun(checkout, kept, (out) =>
+      const { tested, run } = await keepRun(checkout, kept, (out, load) =>
         logTests(checkout, null, name, async () => {
-          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out });
+          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out, load });
           if (through !== null) return counted(checkout, through);
           // With no dispatcher, or when it ended before it had the run.
           const own = free ?? (await whenFree(() => lockTests(checkout), LOOK));
           try {
-            return counted(checkout, await testNoted(checkout, { out }));
+            return counted(checkout, await testNoted(checkout, { out, load }));
           } finally {
             if (free === null) own?.();
           }
@@ -215,7 +215,7 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
 }
 
 /** Does what testThrough says, with what the tests print going to `output`. */
-async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [] }: Own, output: Output): Promise<Ran | null> {
+async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], load }: Own, output: Output): Promise<Ran | null> {
   const since = Date.now();
   if (out === undefined) noteTests(folder, TO_RUN);
   let files: Buffer;
@@ -232,6 +232,8 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   let cpu: number | undefined;
   let tests = 0;
   let report = "";
+  /** The load of the run, from a worker that notes it. */
+  let loaded = undefined as string | undefined; // As code is below.
   let on: string | undefined;
   let counts: Counts = { passed: 0, failed: 0, total: 0 };
   const count = (now: Counts) => {
@@ -242,7 +244,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   /** Shows what is written to what it gives back. Each start of the tests has its own, since a mark of the one before may have come only in part. */
   const shown = () => {
     const written = new PassThrough();
-    show(written, { took: (times) => (cpu = cpuIn(times)), count, failed: (lines) => (report = lines) }, output);
+    show(written, { took: (times) => (cpu = cpuIn(times)), count, failed: (lines) => (report = lines), load: (lines) => (loaded = lines) }, output);
     return written;
   };
   let printed = shown();
@@ -276,7 +278,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
       await finished(printed, { signal });
       output.startAnew();
       printed = shown();
-      [cpu, tests, report] = [undefined, 0, ""]; // Of the run that was lost.
+      [cpu, tests, report, loaded] = [undefined, 0, "", undefined]; // Of the run that was lost.
       doing = TO_RUN;
       if (out === undefined) noteTests(folder, doing);
       say(line.back);
@@ -345,6 +347,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     if (!signal.aborted || output.file !== undefined) await finished(printed); // A file holds nothing up, as whoever reads the output may, and is closed after this.
   }
   if (code === NOT_RUN) throw new HiveError("The tests couldn't be run."); // Why is printed already.
+  if (loaded !== undefined) load?.(loaded);
   return tested(code);
 }
 
@@ -412,6 +415,8 @@ interface Own {
   env?: Record<string, string>;
   /** For once the tests have ended by themselves, here: keeps what they left, and gives back what to say of it, which is printed before the tests that failed. */
   keep?: (() => string) | undefined;
+  /** For a routine's run, which keeps its load: is told that, as markReader gives it, once the run has ended, wherever it ran. A worker from before hive noted it gives none. */
+  load?: ((lines: string) => void) | undefined;
 }
 
 /** Runs them here at once, with no dispatcher to wait for. */
@@ -498,9 +503,9 @@ async function printing<R extends Ran | null>(folder: string, out: number | unde
 }
 
 /** Runs them here. `out` is as in printing, and `areas` as in Own. */
-async function testHere(folder: string, { out, areas = [], env = {}, keep }: Own): Promise<Tested> {
+async function testHere(folder: string, { out, areas = [], env = {}, keep, load }: Own): Promise<Tested> {
   return printing(folder, out, async ({ file }) => {
-    const tested = await testInto(folder, file ?? "inherit", areas, env);
+    const tested = await testInto(folder, file ?? "inherit", areas, env, load);
     const kept = tested.stopped || keep === undefined ? "" : keep();
     if (kept !== "") {
       if (file === undefined) process.stdout.write(kept);
@@ -553,13 +558,15 @@ function localTime(date: Date): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}-${two(date.getMinutes())}-${two(date.getSeconds())}`;
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. They get none of hive's keys, since they could print them. On a Mac, they run in hive's sandbox, as sandboxed says. `env` has more variables for them, which can't take the place of hive's own. */
-async function testInto(folder: string, out: number | "inherit", areas: string[], env: Record<string, string>): Promise<Tested> {
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. They get none of hive's keys, since they could print them. On a Mac, they run in hive's sandbox, as sandboxed says. `env` has more variables for them, which can't take the place of hive's own. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. */
+async function testInto(folder: string, out: number | "inherit", areas: string[], env: Record<string, string>, load?: (lines: string) => void): Promise<Tested> {
   const { shell, script, done } = sandboxed(folder);
+  const loadFile = load === undefined ? undefined : fileOf(folder, `hive-routine-load-${process.pid}.txt`);
   try {
     noteTests(folder, "running the tests", areas);
     const report = testsReport(folder);
-    const watch = await watchRun(report, out);
+    if (loadFile !== undefined) rmSync(loadFile, { force: true }); // A hive that was killed may have left it.
+    const watch = await watchRun(report, out, loadFile);
     const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...keylessEnv(), ...env, HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
     watch.begin(tests);
     let times = "";
@@ -567,8 +574,10 @@ async function testInto(folder: string, out: number | "inherit", areas: string[]
     const tested = await end(tests, (signal) => stopUnder(tests, signal));
     const overdue = await watch.end();
     if (tested.code === 127 && times === "") throw new HiveError(NO_JUST);
+    if (loadFile !== undefined && !tested.stopped && existsSync(loadFile)) markReader({ count: () => {}, load }).read(readFileSync(loadFile));
     return { ...tested, code: overdue ? tested.code || 1 : tested.code, cpu: cpuIn(times) };
   } finally {
+    if (loadFile !== undefined) rmSync(loadFile, { force: true });
     done();
   }
 }
@@ -578,10 +587,11 @@ async function testInto(folder: string, out: number | "inherit", areas: string[]
  * `report`, from a process group of its own, so that Ctrl-C doesn't reach it.
  * `begin` tells it the run's shell. `end` is for when the run has ended, and
  * says whether overdue.sh ended it, once that has stopped all that was left.
- * What it says goes to `out`, beside what the tests print.
+ * What it says goes to `out`, beside what the tests print. With `loadFile`, it
+ * notes the load of the run too, and has written its mark there once it ends.
  */
-async function watchRun(report: string, out: number | "inherit"): Promise<{ begin: (shell: ChildProcess) => void; end: () => Promise<boolean> }> {
-  const watcher = spawn("/bin/sh", ["-c", `${scriptText("overdue.sh")}\nwatch_run "$1"`, "hive", report], { stdio: ["pipe", "pipe", out], detached: true });
+async function watchRun(report: string, out: number | "inherit", loadFile = ""): Promise<{ begin: (shell: ChildProcess) => void; end: () => Promise<boolean> }> {
+  const watcher = spawn("/bin/sh", ["-c", `${scriptText("overdue.sh")}\nwatch_run "$1" "$2"`, "hive", report, loadFile], { stdio: ["pipe", "pipe", out], detached: true });
   const exited = once(watcher, "exit") as Promise<[number | null]>;
   const [stdin, stdout] = [watcher.stdin!, watcher.stdout!]; // Both are pipes.
   stdin.on("error", () => {}); // It may have failed. The tests run all the same.
