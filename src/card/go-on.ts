@@ -7,7 +7,7 @@ import { SessionError } from "../agent/claude.ts";
 import { HiveError } from "../error.ts";
 import { dropWorktree, worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { Factory } from "../spec/factory.ts";
-import { servicesDown } from "../spec/services.ts";
+import { servicesDown } from "../services/services.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown.ts";
 import { headOf } from "./card.ts";

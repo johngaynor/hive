@@ -18,7 +18,7 @@ import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../card/
 import { holdOf, lockRun, readRun, savedAt, saveRun } from "../card/run-file.ts";
 import type { StoppedBy } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
-import { readServicesWait } from "../spec/services-wait.ts";
+import { readServicesWait } from "../services/wait.ts";
 import { limitWaitText, readLimitWait } from "../agent/limit-wait.ts";
 import { readTests } from "../tests/tests-report.ts";
 import { TRACKERS } from "../trackers/index.ts";
