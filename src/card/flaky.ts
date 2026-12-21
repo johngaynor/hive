@@ -60,7 +60,7 @@ function caseOf({ name, file }: FailedTest): string {
   return file === undefined ? name : `${file} > ${name}`;
 }
 
-/** The text of the card for a test of a flaky run, in the form of factories/default/stages/pr.md for a case that the change doesn't explain. It names no folder or machine, since the issue can be public. */
+/** The text of the card for a test of a flaky run, in the form that a factory's step with `x-card` gives for a case that the change doesn't explain, such as the pr step of hive's factory default. It is the same for a factory with no such step. It names no folder or machine, since the issue can be public. */
 function cardText({ step, card, testCase, commit, uncommitted }: { step: string; card: string | null; testCase: string; commit: string | undefined; uncommitted: boolean }): string {
   const where = card === null ? `the ${step} step of a card` : `the ${step} step of the card ${card}`;
   const on = commit === undefined ? "" : `It ran on the commit ${commit}${uncommitted ? ", with changes that weren't committed yet" : ""}.\n\n`;

@@ -11,6 +11,7 @@ hive do security
 hive do guard
 hive do lessons
 hive do test-analysis
+hive do doc-promises
 ```
 
 The agent of `flaky-tests` runs the tests 10 times, and starts all 10 runs at once. [With a dispatcher](tests.md#taking-turns-with-the-tests), they take turns with the runs of your cards. Without one, they go one after another. The report starts with what hive itself counted, and how each run ended and on which machine:
@@ -69,6 +70,16 @@ The agent of `test-analysis` finds where the repo's test runs lose time. It runs
 - **Waiting in line.** From the 30 days of runs, the share that waited 60 seconds or more for a machine, and the median and the 90th percentile of the wait. A finding when that share is 10% or more.
 
 Where the facts for a heading are missing, such as when the tests report no files, or the 30 days have no run, it says so there, and that heading is no finding. Last comes one card for all the findings, with how many runs there were and on which commit, how many runs of the 30 days there were and from which days, and each finding with its numbers, the one that costs the most seconds first. Its title says that the test runs lose time. Its run starts at research, which looks for the causes and asks you which to make faster. With no finding, there is no card. The card calls the machines `machine A`, `machine B` and on, though the report names them.
+
+The agent of `doc-promises` maps every promise in the repo's docs to the test that shows it. The docs are `README.md` at the repo's root and every `.md` file under `docs/`, and a promise is a sentence that says what the repo's code does, prints, refuses, writes or shows, or when. It is told to split the docs into parts, a doc of up to 3,000 words as one and a longer one as several of about 3,000 words each, and to have one [subagent](step-keys.md#letting-a-step-start-subagents) read each part, up to 8 at once. Each subagent looks for the test of each promise, and reads the code where no test shows all of it. The agent then checks each place where the doc is said to say more than the code itself. There is no limit on how many subagents a run starts in all, so on a repo with long docs it can use much of your usage limit. It runs no tests, so its report starts with `No runs of the tests on abc1234.` Below that come, in this order:
+
+- **The counts,** in one line, as `2799 promises: 2361 shown by a test, 236 in part, 202 by none. 13 where the doc says more than the code.`
+- **A table** with a row for each doc: its promises, those shown in part and those shown by none.
+- **Each place where the doc says more than the code,** or other than it, with what each of them says and where.
+- **Each promise that no test shows,** a line each, with whether the code does it, the doc says more than the code, or no code was found.
+- **Each promise that a test shows in part,** a line each, with what is missing.
+
+The promises that a test shows in full are only counted. Last comes one card, with the commit that was read, the counts, each place where the doc says more than the code and each promise that no test shows. It says that the findings come from reading and that no test was run, so one can be wrong. Its run starts at research, which checks them and asks you which to fix. There is no card when a test shows at least part of every promise and no doc says more than the code, or when the repo has no such docs.
 
 ## Where a routine's card goes
 
@@ -195,10 +206,11 @@ blueprint:
       to: end
 ```
 
-- **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate, `x-web`, `x-may` or `x-subagents`.
+- **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate, `x-web` or `x-may`.
 - **`workers/judge/worker.md`** says who the agent is, as in a factory.
 - **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change each 10 there, also in the command that waits for the last run. Runs in the background can go on at once, and those in the foreground go one after another. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
 - **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. A step of a factory can have it too, as the default factory's [pr step](../README.md#the-default-factory) does. Its agent can then give up to 20 cards beside what it asks you, each for a test that failed, and hive puts each [in an issue](#where-the-pr-steps-cards-go) where `issues` in `hive.yaml` says, or else adds them to the end of the hand-off with the label to give them.
+- **`x-subagents: true`** on the step lets the agent start [subagents](step-keys.md#letting-a-step-start-subagents), as it does on a factory's step, and as [`doc-promises`](#routines) has it. They can do no more than the agent: only read, and run `hive test`. With `false`, or without the key, the agent can start none, and hive refuses a routine where it is anything else.
 - **`x-pulls`** is hive's own key too, at the top of `factory.yaml`, beside `name`, as in `x-pulls: 100`. hive then gives the agent the descriptions of that many of the repo's last merged pull requests, as files, as [`lessons`](#routines) has them, and tells it where they are. It is a whole number from 1 to 1000. Leave it out for a routine that reads none.
 - **`x-uses`** is hive's own key too, beside `x-pulls`, as in `x-uses: 30`. hive then gives the agent the repo's runs of the tests that ended in that many days, as [`test-analysis`](#routines) has them, and tells it where they are. It is a whole number of days from 1 to 365. Leave it out for a routine that reads none.
 
