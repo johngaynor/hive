@@ -166,6 +166,11 @@ hive answer "Leave the old export alone, and add a new one beside it"
 
 Either way, each step then has its five runs again. The steps after that one see what you wrote too.
 This is also how to go on when a step's session gave no answer, or hive was stopped in the middle of one.
+
+A session that stopped at a usage limit of the Claude account, or since the account or API key has no credit left, isn't shown as a crash like any other. The Dashboard, the watch and the `failed` event that the notifier sends say why, in place of `build stopped: …` or `build crashed: …`:
+
+- `build stopped at the weekly limit, which resets Mon 6am`, or the 5-hour limit, when Claude Code said which limit and when it starts again. Without the time, it is `build stopped at a usage limit:` with Claude Code's own words, which tell it. `hive resume` works once the limit has started again.
+- `build stopped, since the account or API key has no credit left to pay for it:` with Claude Code's own words. `hive resume` works once there is credit again.
 `hive answer` is refused, with the reason, for a card that is running, has been through all its steps, or was broken down.
 
 To stop a card that is running, run this in the card's worktree, from any terminal:
@@ -468,7 +473,7 @@ The panel is for one repo: that of the terminal you are in, or else of another t
 
 **Agents** lists the cards of the repo that your terminal is in, and looks again every five seconds. Those that need you come first:
 
-- **Stuck:** it failed, or stopped before its step was done. So is one whose start was cut off, and one that has been through all its steps and whose worktree is on no branch. The line under its title says why, and a click shows all of it.
+- **Stuck:** it failed, or stopped before its step was done. So is one whose start was cut off, and one that has been through all its steps and whose worktree is on no branch. The line under its title says why, and a click shows all of it. A step that stopped at a usage limit, or for want of credit, says so, such as `build stopped at the weekly limit, which resets Mon 6am`, or `build stopped, since the account or API key has no credit left …`.
 - **Approve?** and **Asking:** it waits for what you say.
 - **See PR:** it has been through all its steps, and its pull request needs you, such as to merge it, or since it was closed without merging.
 - **No PR:** it has been through all its steps, but there is no pull request.
@@ -1380,7 +1385,7 @@ Each line has the time, the card, when its run began, the step and what happened
 | `done` | It handed off, and `next` is where the card went |
 | `needs-human` | It asked you something |
 | `failed` | It said it couldn't be done |
-| `crashed` | Its session gave no answer, and `why` says what Claude Code said |
+| `crashed` | Its session gave no answer, and `why` says what Claude Code said. When that was since the session stopped at a usage limit, `limit` is `"usage"`, with `resets`, the time in UTC when the limit starts again, where Claude Code said it. When it was since the account or API key had no credit left, `limit` is `"credits"` |
 | `killed` | hive was killed during the step, such as when its terminal was closed. The line has no session and no cost |
 
 Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too. When they report how far they are, `tests` says how many there were.

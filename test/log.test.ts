@@ -56,6 +56,42 @@ test("every step is logged as it starts and as it ends, with its own cost, and t
   );
 });
 
+const RESETS = "2026-12-21T06:00:00.000Z";
+
+/** Each row is what a session prints that stops at a limit, and what the crashed line says of the limit. */
+const LIMITED: [what: string, output: string, limit: Partial<Entry>][] = [
+  [
+    "a usage limit, which resets at a time it gives",
+    [
+      { type: "system", subtype: "api_retry", attempt: 1, usage_limit: { resets_at: Date.parse(RESETS) / 1000, rate_limit_type: "five_hour" } },
+      { type: "assistant", message: { content: [{ type: "text", text: "You've hit your limit" }] }, error: "rate_limit" },
+      { type: "result", session_id: "main", total_cost_usd: 0.5, is_error: true, result: "You've hit your limit" },
+    ].map((line) => JSON.stringify(line)).join("\n"),
+    { limit: "usage", resets: RESETS },
+  ],
+  [
+    "no credit left",
+    [
+      { type: "assistant", message: { content: [{ type: "text", text: "Credit balance is too low" }] }, error: "billing_error" },
+      { type: "result", session_id: "main", total_cost_usd: 0, is_error: true, result: "Credit balance is too low" },
+    ].map((line) => JSON.stringify(line)).join("\n"),
+    { limit: "credits" },
+  ],
+];
+
+for (const [what, output, limit] of LIMITED) {
+  test(`a step whose session stops at ${what} is logged as crashed, with the limit`, async (t) => {
+    fakeClaude(t, [output], 1);
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    await assert.rejects(runCard(factory, newRun("A card", folder)), SessionError);
+    const lines = readFileSync(path.join(checkout, ".git/hive-log.jsonl"), "utf8").trim().split("\n");
+    const { event, limit: kind, resets, why } = JSON.parse(lines.at(-1)!) as Entry;
+    assert.deepEqual({ event, limit: kind, resets }, { event: "crashed", resets: undefined, ...limit });
+    assert.match(why!, /^the session stopped/);
+  });
+}
+
 /** Each row is the log before a step, which an older hive has written so that all can read it. */
 const BEFORE: [what: string, text: string | null][] = [
   ["that hive makes", null],

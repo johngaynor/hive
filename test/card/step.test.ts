@@ -8,6 +8,7 @@ import type { TestContext } from "node:test";
 import { parse } from "yaml";
 import { readCard } from "../../src/card/card.ts";
 import { SessionError } from "../../src/agent/claude.ts";
+import { clock as resetClock } from "../../src/agent/resets.ts";
 import { HiveError } from "../../src/error.ts";
 import { END, readFactory } from "../../src/spec/factory.ts";
 import type { StepServices } from "../../src/spec/factory.ts";
@@ -1503,20 +1504,63 @@ test("an agent that hive can't note, since ps fails, is stopped before it is tol
   assert.equal(claude.calls().length, 0);
 });
 
-/** Each row is a session that gives no answer: what it prints, how it exits, and the reason given. */
-const NO_ANSWER: [what: string, output: string, code: number, reason: RegExp][] = [
+/** When a usage limit starts again in the rows below, to the second, as Claude Code says it, and as hive says it. */
+const RESETS = new Date(Math.floor(Date.now() / 3_600_000 + 75) * 3_600_000);
+const RESETS_AT = RESETS.getTime() / 1000;
+const RESET = resetClock(RESETS, new Date());
+
+/** What claude prints when the agent's request is refused with `error`, as Claude Code says it, and the session ends there, with `more` in its result. */
+function refused(error: string, text: string, more: object = {}): string {
+  const said = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] }, error });
+  return `${said}\n${JSON.stringify({ type: "result", subtype: "success", session_id: "s1", is_error: true, result: text, ...more })}`;
+}
+
+const WEEKLY = "You've hit your weekly limit · resets Mon 12:00am";
+
+/** Each row is a session that gives no answer: what it prints, how it exits, the reason given, and the limit that it stopped at, if any. */
+const NO_ANSWER: [what: string, output: string, code: number, reason: RegExp, limit?: object][] = [
   ["fails with a reason", JSON.stringify({ type: "result", session_id: "s1", is_error: true, result: "Not logged in" }), 1, /no answer: Not logged in$/],
   ["ends without the answer it was asked for", JSON.stringify({ type: "result", session_id: "s1", result: "Hello" }), 0, /no answer: Hello$/],
   ["prints nothing", "", 3, /no answer: claude exited with 3$/],
   ["is cut off", `${event("assistant", { type: "text", text: "I'll start." })}{"type":"resu`, 1, /no answer: claude exited with 1$/],
+  [
+    "stops at the weekly limit, which its retries said resets when",
+    `${JSON.stringify({ type: "system", subtype: "api_retry", attempt: 1, error: "rate_limit", usage_limit: { resets_at: RESETS_AT, rate_limit_type: "seven_day" } })}\n${refused("rate_limit", WEEKLY, { api_error_status: 429 })}`,
+    1,
+    new RegExp(`^the session stopped at the weekly limit, which resets ${RESET}\nthe session ended with no answer: ${WEEKLY}$`),
+    { kind: "usage", resets: RESETS, name: "weekly" },
+  ],
+  [
+    "stops at a usage limit, which a refused request said resets when",
+    `${JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", resetsAt: RESETS_AT - 3600 } })}\n${JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: RESETS_AT } })}\n${refused("rate_limit", WEEKLY)}`,
+    1,
+    new RegExp(`^the session stopped at a usage limit, which resets ${RESET}\n`),
+    { kind: "usage", resets: RESETS },
+  ],
+  ["stops at a usage limit, with no word of when it resets but its own", refused("rate_limit", WEEKLY), 1, new RegExp(`^the session stopped at a usage limit: ${WEEKLY}\nthe session ended with no answer: ${WEEKLY}$`), { kind: "usage" }],
+  [
+    "ends with a 429 alone",
+    JSON.stringify({ type: "result", subtype: "success", session_id: "s1", is_error: true, api_error_status: 429, result: "API Error: Rate limit reached" }),
+    1,
+    /^the session stopped at a usage limit: API Error: Rate limit reached\n/,
+    { kind: "usage" },
+  ],
+  [
+    "has no credit left to pay for it",
+    refused("billing_error", "Credit balance is too low"),
+    1,
+    /^the session stopped, since the account or API key has no credit left to pay for it: Credit balance is too low\nthe session ended with no answer: Credit balance is too low$/,
+    { kind: "credits" },
+  ],
 ];
 
-for (const [what, output, code, reason] of NO_ANSWER) {
+for (const [what, output, code, reason, limit] of NO_ANSWER) {
   test(`a session that ${what} is an error, not a hand-off`, async (t) => {
     const claude = fakeClaude(t, [output], code);
     await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", claude.folder)), (error) => {
       assert.ok(error instanceof SessionError);
       assert.match(error.message, reason);
+      assert.deepEqual(error.limit, limit);
       return true;
     });
   });
