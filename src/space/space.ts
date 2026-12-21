@@ -71,6 +71,13 @@ export function spaceOfRepos(folder: string): SpaceOfRepos | null {
   return repos.length > 1 ? { space, repos } : null;
 }
 
+/** The folder of the space whose folder is `folder`, and the main folder of each of its repos, however many it has, or null when `folder` is no space's folder or isn't there. Links that lead to no git checkout don't count. It throws a SpacesUnread when it can't read one of these, for the caller to say in words of its own. */
+export function allReposOfSpace(folder: string): { space: string; repos: string[] } | null {
+  const space = spaceAt(folder);
+  if (space === null || ifThere(() => statSync(space).isDirectory()) !== true) return null;
+  return { space, repos: checkoutsOf(linksOf(space)).map(({ main }) => main!) };
+}
+
 /** The folder of the space whose folder is `folder`, as it is in ~/.hive/spaces, or null when `folder` is no space's folder. */
 function spaceAt(folder: string): string | null {
   const all = ifThere(() => realpathSync.native(path.join(homedir(), ".hive/spaces")));
@@ -360,7 +367,7 @@ export function spacesWith(repo: string, all: string): string[] {
 }
 
 /** That the spaces can't be read, with why the file system gave, as `why`. */
-class SpacesUnread extends HiveError {
+export class SpacesUnread extends HiveError {
   readonly why: string;
   constructor(why: string) {
     super(`hive can't read your spaces, so it can't tell which factory this repo's cards go through: ${why}`);
