@@ -18,7 +18,7 @@ import { standsHere } from "../tests/stands.ts";
 import type { Status, Watch } from "./watch.ts";
 import { mergeItself, seeToAutoMerge, turnOffUnchecked, whyHeld } from "./watch-automerge.ts";
 import type { AsksRequired } from "./watch-automerge.ts";
-import { noteUpdated, problemOf, sayUpdated, seeToUpdate, seeToWait, sendBack, settle, triedTooOften } from "./watch-back.ts";
+import { REVIEW_OPEN, noteUpdated, problemOf, sayUpdated, seeToReview, seeToUpdate, seeToWait, sendBack, settle, triedTooOften } from "./watch-back.ts";
 import { pickUp } from "./watch-carry.ts";
 import { clearAway } from "./watch-close.ts";
 import { CHECKS_START, firstLine, running, standsOf } from "./watch-common.ts";
@@ -218,6 +218,9 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   const issues = waitsFor(run);
   const waiting = issues === null ? null : await seeToWait(watch, card, run, pull, issues, stop);
   if (waiting !== null) return waiting;
+  // The human's word comes before what the watch sees, and only a card at its end has its pull request to change.
+  const review = failed === null ? await seeToReview(watch, card, run, pull, stop) : { open: false };
+  if (review.stands !== undefined) return review.stands;
   noteUpdated(card, run, pull);
   if (pull.checks !== "none") watch.uncheckedSaid.delete(card.folder);
   const updated = sayUpdated(run, pull);
@@ -249,7 +252,9 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
     return inHand(sendBack(watch, card, run, stop, { note, pull, also }));
   }
 
-  const auto = await seeToAutoMerge(watch, card, run, pull, failed, asks(), required);
+  // Nothing merges it while the human's review asks for changes, as nothing does while the last step has failed.
+  const holds = failed ?? (review.open ? REVIEW_OPEN : null);
+  const auto = await seeToAutoMerge(watch, card, run, pull, holds, asks(), required);
   if (auto.stays) return needsYou(`${auto.why}, ${pull.url}`);
   const soon = Date.now() - savedAt(card.folder).getTime() < CHECKS_START;
   const starting = pull.checks === "none" && soon;
@@ -267,6 +272,6 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   if (checking) return inHand(`waits for ${starting ? "checks to start" : "the checks"} on ${pull.url}${updated}`);
   if (auto.merges) return mergeItself(watch, card, run, pull, soon);
   const heldBack = pull.held === null ? "" : whyHeld(pull);
-  const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? "", auto.why, heldBack].filter((text) => text !== "").join(", and ");
+  const but = [pull.checks === "none" ? "no check has run on it" : "", holds ?? "", auto.why, heldBack].filter((text) => text !== "").join(", and ");
   return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
 }

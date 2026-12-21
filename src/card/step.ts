@@ -108,7 +108,7 @@ export interface Question {
   settled?: boolean;
 }
 
-/** Something wrong with a card's pull request. */
+/** Something wrong with a card's pull request, or a review of it by the human that asks for changes. */
 export interface Note {
   /** What it is, in a word or two. Together with the commit, it says whether the card was sent back for it before. */
   problem: string;
@@ -116,6 +116,8 @@ export interface Note {
   commit: string;
   /** What the step's agent is told. */
   text: string;
+  /** GitHub's id of the human's review, when that is what it is, so that no review sends the card back twice. */
+  review?: string;
 }
 
 /** Runs `step` next in `run`, and tells `doing` what its agent does. The main agent carries on the session of its last step, unless that was another step and had the web. Any other agent starts a fresh one. */
@@ -452,14 +454,16 @@ ${card}`,
       for (const told of toldAt(i)) parts.push(`**The human had said what to do differently:** ${told.text}`);
       parts.push(text);
       for (const answer of answers) parts.push(`**The human answered:** ${answer}`);
-      if (note !== undefined) parts.push(`**The watch saw:** ${note.text}`);
+      if (note !== undefined) parts.push(`${note.review === undefined ? "**The watch saw:**" : "**The human reviewed the pull request and asked for changes:**"} ${note.text}`);
     }
   }
   parts.push(`# The ${step.name} step`);
   const times = handoffs.filter((handoff) => handoff.step === step.name).length;
   if (times > 0) parts.push(`This step has run ${times === 1 ? "once" : `${times} times`} on this card already.`);
   const last = handoffs.at(-1);
-  if (last?.note !== undefined) {
+  if (last?.note?.review !== undefined) {
+    parts.push("The human reviewed the card's pull request on GitHub and asked for changes, and hive sent the card back to this step with what their review says. Make the changes that it asks for, and hand off the whole of the step again, not only what changed.");
+  } else if (last?.note !== undefined) {
     parts.push("hive watches the card's pull request, and sent the card back to this step for what it saw. Put right what the watch saw, and hand off the whole of the step again, not only what changed.");
   } else if (last?.step === step.name && last.answers.length > 0) {
     parts.push(

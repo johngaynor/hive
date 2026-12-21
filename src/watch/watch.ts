@@ -110,6 +110,12 @@ export interface Watch {
   othersPut: Map<string, string>;
   /** Why the service stacks that no card needs couldn't be looked for or brought down last, so that it isn't said again on every pass, or null once they can be. */
   servicesSaid: string | null;
+  /** The login of the account that gh is signed in as, once GitHub has said it, since only a review by that account sends a card back. */
+  login: string | null;
+  /** Each review that asks for changes by another account, by GitHub's id of it, once it is said that it sends nothing back, so that it isn't said again on every pass. */
+  reviewsSaid: Set<string>;
+  /** Why a review on the pull request of each card couldn't be read last, by its folder, so that it isn't said again on every pass. It goes once it can be. */
+  reviewReadSaid: Map<string, string>;
   on: {
     handoff?: (card: string, handoff: Handoff) => void;
     /** `closing` is what became of the card's issue, or null when it came from none, or when how the card stood has said already that the issue couldn't be closed. */
@@ -131,7 +137,7 @@ export interface Watch {
 export function newWatch(checkout: string, on: Watch["on"] = {}, hive = HIVE): Watch {
   const { repo } = worktreesOf(checkout);
   const code = checkoutOf(hive) === repo ? codeIn(hive) : null;
-  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), archiveTried: null, archiveSaid: null, repliesSaid: new Map(), statusesSaid: null, waitsSaid: new Map(), requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), othersPut: new Map(), servicesSaid: null, on };
+  return { repo, code, working: new Map(), apart: new Set(), stuck: new Map(), ending: false, parents: Promise.resolve(), foundParents: new Map(), todoSaid: new Map(), archiveTried: null, archiveSaid: null, repliesSaid: new Map(), statusesSaid: null, waitsSaid: new Map(), requiredSaid: null, uncheckedSaid: new Set(), stopsSaid: new Map(), movesSaid: new Map(), othersPut: new Map(), servicesSaid: null, login: null, reviewsSaid: new Set(), reviewReadSaid: new Map(), on };
 }
 
 /** Whether the repo's main folder has moved to a commit with other code than the watch runs, whoever moved it. When git can't say, it hasn't: the next pass asks again. */

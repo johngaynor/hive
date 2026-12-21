@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { graphOf, readFactory } from "../../src/spec/factory.ts";
-import { factoryOf } from "../../src/spec/space.ts";
+import { factoryOf, reposOfSpaces } from "../../src/spec/space.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/watch-file.ts";
@@ -401,4 +401,16 @@ test("a space's other keys, a second link to the repo, and what else is among th
   mkdirSync(empty);
   writeFileSync(stray, "");
   assert.equal(factoryOf(checkout), FACTORY);
+});
+
+test("reposOfSpaces gives the main folder of each repo that any space links to, once each, and leaves out a link that leads to no checkout and a repo in no space", (t) => {
+  const [first, second] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
+  clonedRepo(t, { space: false });
+  const shared = inSpace(t, first, { name: "shared" });
+  symlinkSync(second, path.join(shared, "repos/second"));
+  symlinkSync(path.join(first, "gone"), path.join(shared, "repos/gone"));
+  const stray = path.join(SPACES, ".DS_Store");
+  t.after(() => rmSync(stray, { force: true }));
+  writeFileSync(stray, "");
+  assert.deepEqual(reposOfSpaces(), [first, second].sort());
 });

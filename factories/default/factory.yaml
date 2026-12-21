@@ -55,4 +55,4 @@ blueprint:
       outputs: The link to the pull request, or a fix for the reviewer to check.
       to:
         - { stage: end, when: The pull request is open and has all of the work. }
-        - { stage: review, when: You settled a conflict or fixed a failed check and have not pushed it. }
+        - { stage: review, when: "You settled a conflict, fixed a failed check or made the changes of the human's review, and have not pushed it." }
