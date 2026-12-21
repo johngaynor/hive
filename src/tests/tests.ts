@@ -15,6 +15,7 @@ import type { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { setTimeout } from "node:timers/promises";
 import { headOf } from "../card/card.ts";
+import { fileFlaky } from "../card/flaky.ts";
 import { HIVE } from "../git/code.ts";
 import { countUse } from "./compute.ts";
 import type { Use } from "./compute.ts";
@@ -88,8 +89,9 @@ exit $code`;
  * minutes, or when it hasn't ended a minute after its last test did. The
  * dispatcher also ends one, as failed, once its worker has had it for 1 hour.
  * With no dispatcher, one that reports nothing goes on until someone stops it.
- * While a step of a card is running there, the run is logged as that step's.
- * Every run counts in hive compute, with the card when it was a step's, but for
+ * While a step of a card is running there, the run is logged as that step's,
+ * and when all of them pass on code that they failed on earlier in the card's
+ * run, the tests that failed are filed as cards, as fileFlaky says. Every run counts in hive compute, with the card when it was a step's, but for
  * one that someone stopped or that the dispatcher ended. The checkout of a
  * routine is for testForRoutine. With `areas`, it runs only those, wherever that
  * is, or throws why it can't, before it runs anything.
@@ -110,6 +112,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   if (services !== null || dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, before it notes or logs a run.
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
+  let tested: Tested;
   try {
     const card = inStep ? headOf(run.card) : undefined;
     const some = areas.length > 0 ? areas : undefined;
@@ -131,11 +134,13 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
       const keep = services === null ? undefined : () => keepResults(checkout, step!);
       return counted(checkout, through ?? (await testNoted(checkout, { areas, env: services ?? {}, keep })), { card, areas: some });
     };
-    const { code } = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
-    return code;
+    tested = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
   } finally {
     free();
   }
+  // Once the tests are free again, since the trackers can take a while. It never throws.
+  if (step !== undefined && tested.code === 0 && !tested.stopped && areas.length === 0) await fileFlaky(checkout, run!);
+  return tested.code;
 }
 
 /** Into how many shards the repo's hive.yaml on origin's default branch splits a run of all the tests of `checkout`, or null for none. When that can't be read, they run as one, and it says why. */
