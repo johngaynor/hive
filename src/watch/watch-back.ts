@@ -1,5 +1,5 @@
 // What the watch does of an open pull request that something is wrong with: it
-// sends the card back to its last step for a conflict or a failed check, or
+// sends the card back to the last step that could push for a conflict or a failed check, or
 // first has GitHub update its branch when a check failed and that is behind,
 // and has it update the branch too when its checks passed and GitHub holds it
 // back only for being behind, while auto-merge is on. A card whose failed check
@@ -10,7 +10,8 @@ import { askOnIssue, endsOf } from "../card/card.ts";
 import { isBehind, reviewComments, signedInAs, turnOffAutoMerge, updateBranch } from "../git/pulls.ts";
 import type { Pull, Review, ReviewComment } from "../git/pulls.ts";
 import { noteDid } from "../card/log.ts";
-import { MOST_TIMES, QUESTION, fixedAt, issuesShown, sentFor } from "../card/position.ts";
+import { MOST_TIMES, QUESTION, fixedAt, issuesShown, sentBackTo, sentFor } from "../card/position.ts";
+import { readFactory } from "../spec/factory.ts";
 import { savedAt, saveRun } from "../card/run-file.ts";
 import type { Note, Run, Updated } from "../card/run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -275,15 +276,14 @@ function problemOf({ url, base, commit, conflicts, checks, failed }: Pull): Note
   return null;
 }
 
-/** Runs the card on, from its last step with the note of `back` for it when there is a new one, which is on that pull request. `also` is what to add to why. Gives back how the card stands then, and doesn't wait for it. */
+/** Runs the card on, with the note of `back` on its last hand-off when there is a new one, which is on that pull request. A note sends it back to the last step that could push a fix, as sentBackTo says. `also` is what to add to why. Gives back how the card stands then, and doesn't wait for it. */
 function sendBack(watch: Watch, card: Worktree, run: Run, stop?: AbortSignal, back?: { note: Note; pull: Pull; also: string }): string {
   const free = takeRun(card, run);
   if (typeof free === "string") return free;
   if (back !== undefined) {
-    const last = run.handoffs.at(-1)!;
-    last.note = back.note;
+    run.handoffs.at(-1)!.note = back.note;
     saveRun(run);
-    noteDid(watch.repo, { name: issueOf(run), text: `Sent back to ${last.step}, since ${whyBack(back.pull, back.note)}${back.also}`, pull: numberOf(back.pull) });
+    noteDid(watch.repo, { name: issueOf(run), text: `Sent back to ${sentBackTo(readFactory(run.factory), run)}, since ${whyBack(back.pull, back.note)}${back.also}`, pull: numberOf(back.pull) });
   }
   carryOn(watch, run, free, stop);
   return `${running(card)}${back?.also ?? ""}`;

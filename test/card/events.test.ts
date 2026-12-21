@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { SessionError } from "../../src/agent/claude.ts";
+import { clock } from "../../src/agent/resets.ts";
 import { noteEvent } from "../../src/card/events.ts";
 import type { Event } from "../../src/card/events.ts";
 import { END, readFactory } from "../../src/spec/factory.ts";
@@ -110,6 +111,22 @@ for (const [what, outputs, stop, summary, again] of FAILS) {
     assert.equal(lines[0]!.card, path.basename(claude.folder));
   });
 }
+
+test("a step writes one limit-wait event for each wait for a usage limit, and none for a retry within one", async (t) => {
+  fresh(t);
+  const limit = { resets_at: Math.floor(Date.now() / 1000) + 3 * 3600, rate_limit_type: "five_hour" };
+  const retry = (usage?: object) => JSON.stringify({ type: "system", subtype: "api_retry", attempt: 1, ...(usage === undefined ? {} : { usage_limit: usage }) });
+  const said = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Going on." }] } });
+  const printed = [retry(limit), retry(limit), retry(), said, retry(), retry(limit), asks({ recommends: false })].join("\n");
+  const claude = fakeClaude(t, [printed]);
+  const doing: string[] = [];
+  assert.equal(await runCard(factory, newRun("A card", claude.folder), { doing: (text) => doing.push(text) }), "gate");
+  const resets = new Date(Math.round(limit.resets_at / 60) * 60_000);
+  const line = `waits for the 5-hour limit, until ${clock(resets, new Date())}`;
+  const lines = named("limit-wait");
+  assert.deepEqual(lines.map(({ summary, card }) => [summary, card]), [[`plan ${line}`, path.basename(claude.folder)], [`plan ${line}`, path.basename(claude.folder)]]);
+  assert.deepEqual(doing, [line, "Going on.", line], "the terminal is told once for each wait");
+});
 
 test("a pr step that hands off its pull request writes one pr-opened event, and none when the watch sends it back and it hands off the same one", async (t) => {
   fresh(t);
