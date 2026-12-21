@@ -360,10 +360,9 @@ function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Ro
   const step = steps[0]!; // The start leads to one, so there is one.
   if (step.gates.length > 0) problems.push(`${SPEC} ${step.name}: it has a gate, and no one is asked anything in a routine`);
   if (step.web) problems.push(`${SPEC} ${step.name}: it has x-web, and a routine's agent can't use the web`);
-  // The step's own may is that of a card's step, and its subagents is false without the key too, so the spec says whether each key is there.
+  // The step's own may is that of a card's step, also without the key, so the spec says whether the key is there.
   const stage = spec.blueprint!.stages[step.name]!;
   if (Object.hasOwn(stage, "x-may")) problems.push(`${SPEC} ${step.name}: it has x-may, and what a routine's agent may do is fixed`);
-  if (Object.hasOwn(stage, "x-subagents")) problems.push(`${SPEC} ${step.name}: it has x-subagents, and a routine's agent can start no subagents`);
   return { step, agent: factory.agents[step.agent]! };
 }
 
