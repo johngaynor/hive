@@ -38,7 +38,7 @@ Only an agent at a step with [`x-subagents: true`](step-keys.md#letting-a-step-s
 
 Only the commands that need your sign-in run outside the sandbox, and only in these forms, each on its own, with nothing before or after it in the command:
 
-- **`hive test`**, with plain names of areas or none.
+- **`hive test`**, with names of areas or none. A name can have a `/`, as in `watch/watch-main`.
 - **`git fetch origin`**, exactly.
 - **`git push origin <the card's branch>`**, also with `-u` or `--set-upstream`. It is never forced and goes to no other branch, and it isn't allowed at all when the worktree is on the default branch.
 - **`gh`** with one of the commands above, and only the flags that name no file, open no editor or browser, and pick no other repo. The one word that isn't a flag, as in `gh pr view 12`, is only a number, or for a `pr` command a branch, and never a URL or `owner:branch`, which would pick another repo. A body is given as text with `--body`, or on stdin, as in `gh pr create --body-file - <<'EOF'`. hive gives a body on stdin, or one of many lines, to gh in a file of its own in `~/.hive/bodies`, with `--body-file <that file>`, so that the command is one line. Claude Code keeps a command of many lines in the sandbox, where gh can't sign in, and asks before it runs one with a line that starts with `#` inside quotes, which nobody can answer in a run. Nothing in the sandbox can read or write `~/.hive`, and hive deletes the files after a day.
