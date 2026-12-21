@@ -1868,11 +1868,11 @@ for (const [what, yaml, step] of NO_DOCKER) {
 const retry = (usage?: object) => JSON.stringify({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, retry_delay_ms: 60_000, error: "rate_limit", ...(usage === undefined ? {} : { usage_limit: usage }) });
 /** When the weekly limit resets in LIMIT_RETRIES, in Unix seconds: in three days. */
 const WEEKLY_RESETS = Math.floor(Date.now() / 1000) + 3 * 24 * 3600;
-const WEEKLY = { resets_at: WEEKLY_RESETS, rate_limit_type: "seven_day" };
+const WEEK_LIMIT = { resets_at: WEEKLY_RESETS, rate_limit_type: "seven_day" };
 /** Each row is what the session prints before it waits for the test, and whether that is a wait for a usage limit. */
 const LIMIT_RETRIES: [what: string, retries: string[], waits: boolean][] = [
-  ["an api_retry with a usage_limit", [retry(WEEKLY)], true],
-  ["the same api_retry twice", [retry(WEEKLY), retry(WEEKLY)], true],
+  ["an api_retry with a usage_limit", [retry(WEEK_LIMIT)], true],
+  ["the same api_retry twice", [retry(WEEK_LIMIT), retry(WEEK_LIMIT)], true],
   ["an api_retry with no usage_limit", [retry()], false],
 ];
 
