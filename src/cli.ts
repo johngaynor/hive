@@ -9,9 +9,9 @@ import { HiveError } from "./error.ts";
 import { expanded } from "./factory/expand.ts";
 import { graphOf, mermaid, readFactory } from "./factory/factory.ts";
 import { pair, sendTest, unpair } from "./notify/run.ts";
-import { factoryOf, listSpaces } from "./space/space.ts";
+import { listSpaces } from "./space/space.ts";
 import { wrongWith } from "./git/worktree.ts";
-import { answer, carryOn, doRoutine, log, outliving, resume, start, stop, watch, watching } from "./cli/cards.ts";
+import { answer, carryOn, doRoutine, log, outliving, resume, run, start, stop, watch, watching } from "./cli/cards.ts";
 import { design, designCard, designSaved } from "./cli/design.ts";
 import { expandedText, factoriesText, fetchImports, show } from "./cli/factories.ts";
 import { checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
@@ -45,9 +45,10 @@ try {
   else if (command === "space" && args[0] === "repo") spaceRepo(args.slice(1));
   else if (command === "space" && args[0] === "rename") await spaceRename(args.slice(1));
   else if (command === "space" && args[0] === "remove") spaceRemove(args.slice(1));
-  else if (command === "run" && args.length === 1) await outliving(() => start(factoryOf(checkout()), args[0]!));
+  else if (command === "run" && args[0] === "--repo") await (args.length === 3 ? run(args[2]!, args[1]!) : fail(USAGE, 2)); // Before the next two, which would take --repo for a card or a factory.
+  else if (command === "run" && args.length === 1) await run(args[0]!);
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
-  else if (command === "run" && args.length === 4 && args[2] === "--from") await outliving(() => start(args[0]!, args[1]!, args[3]!));
+  else if (command === "run" && args.length === 4 && args[2] === "--from") await outliving(() => start(args[0]!, args[1]!, undefined, args[3]!));
   else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
   else if (command === "resume" && args.length === 0) await outliving(resume);
   else if (command === "stop" && args.length === 0) await stop();
