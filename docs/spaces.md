@@ -6,7 +6,7 @@ A space is a folder in `~/.hive/spaces` for repos that belong together. It names
 hive space new acme --repo ~/code/api
 ```
 
-That makes `~/.hive/spaces/acme/hive.yaml`, which says `factory: hive:default`, and the link `~/.hive/spaces/acme/repos/api` to `~/code/api`. To point it at another repo, run `hive space repo acme ~/code/web`.
+That makes `~/.hive/spaces/acme/hive.yaml`, which says `factory: hive:default`, and the link `~/.hive/spaces/acme/repos/api` to `~/code/api`. To add a second repo and keep the first, run `hive space repo acme ~/code/web --add`. To put another repo in place of all that it has, leave out `--add`.
 
 - **`hive space new <name> --repo <main folder> [--factory <factory>]` checks all of it first,** and writes nothing when one check fails. It then says why and exits with 1:
   - **The name** has to be free in `~/.hive/spaces`, and the name of one folder there: not empty, with no `/`, and not starting with `.`, as `..` does.
@@ -28,9 +28,13 @@ That makes `~/.hive/spaces/acme/hive.yaml`, which says `factory: hive:default`, 
   - **The space** has to be a folder in `~/.hive/spaces`.
   - **The folder** has to be the main folder of a git checkout, as `--repo` of `hive space new` has to, and no other space may have the repo already.
   - **Everything in `repos`** has to be a link, since hive removes only links. It names each that isn't, such as a folder or a `.DS_Store`, to move out of the way.
-  - **`hive space repo <space> --remove`** removes the links and makes none. It says that no card starts in the space until it has a repo again, and gives the `hive space repo` line that adds one.
-  - **A `hive watch` that runs for the old repo or the new one** is named, with its pid, since it has to be stopped and started again.
-  - **`--dry-run` and `--json`** work as they do for `hive space new`. `hiveYaml` is then empty, `links` has what was made and removed, and `untouched` has the notes on the watches and on a space left with no repo.
+  - **`hive space repo <space> <main folder> --add`** adds the repo and keeps the links that are there, also one that leads nowhere. It prints the link that it made, named after the repo's folder. It makes the same checks, and also refuses:
+    - **a repo that the space has already,** as in `The repo of the space acme can't be changed, since the space acme has the repo /Users/you/code/web already, as repos/web`.
+    - **a name that a link in `repos` has already,** as in `The repo of the space acme can't be changed, since the space acme has a repo named web already, which is /Users/you/old/web. A repo is named after its folder, so rename one of the two folders.` For a link that leads to no git checkout, it gives where the link points.
+  - **When `--add` leaves the space with several repos,** it says, under `Left as it is:`, which [`Repo/<name>` label](#spaces) the issues of each now need, as in `The space acme now has several repos, so each of its issues needs the label of its repo to start: Repo/api for /Users/you/code/api, Repo/web for /Users/you/code/web`. It counts and names the repos as the part on that label below does.
+  - **`hive space repo <space> --remove`** removes the links and makes none. It says that no card starts in the space until it has a repo again, and gives the `hive space repo` line that adds one. It can't be given with `--add`.
+  - **A `hive watch` that runs for the old repo or the new one,** or with `--add` for any repo of the space, is named, with its pid, since it has to be stopped and started again.
+  - **`--dry-run` and `--json`** work as they do for `hive space new`. `hiveYaml` is then empty, `links` has what was made and removed, with nothing removed for `--add`, and `untouched` has the notes on the labels, on the watches and on a space left with no repo.
 
 - **`hive space factory <space> <factory>` sets the factory that the space's `hive.yaml` names,** as a bare name, `hive:<name>` or `space:<name>`, as below. The file's comments and other keys stay as they were, and a space with no `hive.yaml` gets one. It prints the lines of `hive.yaml` that changed, and that cards under way keep the factory that they started with. It refuses, with exit 1 and nothing written, a space that isn't there, a factory that neither the space nor hive has, with those that they have, one that can't be used, with what is wrong with it as `hive factories` gives it, and a `hive.yaml` that isn't YAML, which you then put right by hand. `--dry-run` and `--json` work as for `hive space new`, with no links.
 
