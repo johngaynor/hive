@@ -8,7 +8,7 @@
 
 import path from "node:path";
 import { heldBackOf } from "../spec/commands.ts";
-import { readFactory } from "../spec/factory.ts";
+import { REVIEW_ROLE, readFactory } from "../spec/factory.ts";
 import { mergePull, requiresCheck, turnOffAutoMerge, turnOnAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import { noteDid } from "../card/log.ts";
@@ -181,15 +181,15 @@ function whyYours(repo: string, run: Run, { base, commit }: Pull, latest: Latest
 
 /**
  * Why a pull request whose newest commit is `commit` has something that no
- * reviewer saw, or an empty text when it hasn't. A reviewer is any agent but the
- * factory's main one, and what the last of them to be done had before it is what
- * was seen. Clean merges of the default branch since then change nothing of the
- * card's. In a factory with no such agent, nothing is ever reviewed, so there
- * this keeps nothing from merging.
+ * reviewer saw, or an empty text when it hasn't. A review is a step whose
+ * worker has OFS's `workerRole: review`, and what the last of them to be done had
+ * before it is what was seen. Clean merges of the default branch since then
+ * change nothing of the card's. In a factory with no such worker, nothing is
+ * ever reviewed, so there this keeps nothing from merging.
  */
 function whyUnreviewed(repo: string, { factory, handoffs }: Run, commit: string, latest: Latest): string {
-  const { steps, mainAgent } = readFactory(factory);
-  const isReview = (step: string) => steps[step]!.agent !== mainAgent;
+  const { steps, agents } = readFactory(factory);
+  const isReview = (step: string) => agents[steps[step]!.agent]!.role === REVIEW_ROLE;
   if (!Object.keys(steps).some(isReview)) return "";
   const seen = handoffs.findLast(({ step, next }) => next !== null && isReview(step))?.commit;
   if (seen === undefined) return "hive has no record of which commit was reviewed, so it waits for you to merge it";
