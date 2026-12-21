@@ -122,6 +122,15 @@ Several test runners can add to the same file, each with a total of its own, whi
 
 Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](../test/report.ts), which [`test/run.sh`](../test/run.sh) gives to Node's. It also gives each test 2 minutes, so that one that hangs fails by its name and the others go on. Node's can't say how many tests there are before it runs them, so [`test/count.ts`](../test/count.ts) counts them first.
 
+## How hive's own tests are dealt out to shards
+
+With `TEST_SHARD`, such as `2/6`, hive's own tests run only that shard of the test files. [The checks on a pull request](what-a-repo-needs.md#what-a-repo-needs) run them that way, and so can [the dispatcher](#taking-turns-with-the-tests). [`test/shards.ts`](../test/shards.ts) deals the files out by how long each takes, so that the shards end at about the same time:
+
+- **[`test/times.txt`](../test/times.txt) lists how long each test file takes.** Each line has the seconds, a space and the path of a file, as in `165.4 test/space/space-commands.test.ts`, in the order of the paths. The seconds are the sum of the times of the file's tests, on GitHub's runners. Nothing measures them again by itself, so change a line by hand when a file has become much slower or faster.
+- **The longest file is dealt first.** Each file goes to the shard whose files so far take the least time, or the lowest-numbered of them when several do. Files with the same time go in the order of their paths.
+- **A file that isn't listed counts as the median of the listed times,** so a new test file needs no line. A line for a file that isn't there, or isn't in the areas that run, deals out nothing.
+- **A shard runs its longest files first,** so that none of them runs by itself at the end. A run without `TEST_SHARD` does that with all of its files.
+
 ## Taking turns with the tests
 
 Run a dispatcher in a terminal of its own, from any folder, and your computer runs one run of the tests at a time, whichever repo it is of:
