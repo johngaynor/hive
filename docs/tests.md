@@ -174,6 +174,7 @@ There is one dispatcher for the computer, and it keeps its files in `~/.hive/dis
 The file `did.jsonl` there has what it did, for [the Services tab in Herdr](your-cards-in-herdr.md#your-cards-in-herdr).
 The file `off` there names the machines that are [switched off](#running-the-tests-on-other-machines) for test runs, which `hive machine off` and `hive machine on` write. The dispatcher reads it every second.
 The file `tiers` there gives the [tier](#running-the-tests-on-other-machines) of each machine that isn't in tier 1, which `hive machine tier` writes. The dispatcher reads it every second too.
+The file `prices` there gives [what each rented machine costs](#what-rented-machines-cost) for an hour, which `hive machine price` writes.
 It also makes two tokens there on its first start, which only you can read, and refuses every request without the one that it takes. hive reads them from there by itself, and never prints them:
 
 - **`token` is for the workers.** It can only take runs and say how they went. It is the one that you [copy to each of the other machines](#running-the-tests-on-other-machines).
@@ -258,6 +259,7 @@ Add the port when it isn't 4483, as in `100.101.102.103:5000`. Each machine runs
   ```
 
   A tier is a whole number from 1 up, and every machine is in tier 1 until it is set. The dispatcher gives a waiting run to a free machine of the lowest tier that has one, so mini-1 then gets a run only while every machine of tier 1 is busy or off. This Mac can be named as `"this Mac"` or by the name in `~/.hive/name`, and a worker by its name with or without the user in front. A machine that isn't connected can be named too, whether or not a dispatcher runs, and the command then says that its tier counts once a machine by that name connects. The command says what it did, also when the machine was in that tier already, and refuses a tier that isn't a whole number from 1 up, such as `0` or `1.5`, and a name that no worker can have. The tier counts within about 2 seconds while the dispatcher runs. It is kept in `~/.hive/dispatcher/tiers`, a `<tier> <name>` line for each machine that isn't in tier 1, so only this computer can set it, and it holds when the dispatcher or the worker starts again. `hive machine tier mini-1 1` puts it back. What the dispatcher says of how its machines stand gives each one's tier.
+- **To mark a machine as rented,** give it its price for an hour with `hive machine price`, as in [What rented machines cost](#what-rented-machines-cost).
 - **A worker that can't take runs says why,** in its own terminal and in the dispatcher's, and tries again every 5 seconds. So does one that can't reach the dispatcher, in its own.
 - **A worker whose hive doesn't match the dispatcher's updates itself.** It gets no runs until it does. It pulls the default branch of hive's origin in its checkout, runs `npm install --ignore-scripts` there, says so, and starts itself again in the same terminal with the new code. After that it takes runs at once. This goes for a worker that you started with `hive worker`, and only for that reason: one that is refused for its token or its name updates nothing.
   - When it can't update, it says why, also in the dispatcher's terminal, and tries again about once a minute until it works. That is so when a change of your own in the checkout is in the way, the checkout is on another branch, origin can't be reached or `npm install` fails. Your own work in the checkout stays as it is.
@@ -351,3 +353,27 @@ Rent        $0.20     $1.22     $4.48
 Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It also has how many whole seconds it waited, from when it was started until it had the machine that ran it to its end. That counts the time on a machine that couldn't, and the wait for [the dispatcher](#taking-turns-with-the-tests) to have its turn come. It is 0 with no dispatcher. It has whether the tests passed, how many ended when they [report it](#how-far-the-tests-are), and, when a step of a card ran them, the card's title, and its ID when it came from an issue. Lines from before hive kept these don't have them. A run of only [some areas](#the-tests) has their names as `areas`. The file stays on the computer that started the run, and only you can read it, as all in `~/.hive`.
 
 The **Tests** view [in Herdr](your-cards-in-herdr.md#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, charts of when each machine ran them, and how the last runs went.
+
+## What rented machines cost
+
+A machine that you rent for test runs costs money for as long as it runs. Give it its price for an hour, by the name that Tests in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr) shows, on the dispatcher's computer:
+
+```sh
+hive machine price mini-1 0.357
+```
+
+It then says `mini-1 costs $0.357 an hour while it is connected.` A machine with a price is a rented one, and `hive machine price` with nothing after it lists them:
+
+```
+mini-1  $0.357 an hour  connected
+mini-2  $2 an hour      not connected
+```
+
+- **A price is in dollars,** as a number above 0 with at most 4 places after the point, such as `0.357` or `2`, with no `$`. The command refuses any other.
+- **`hive machine price mini-1 0` takes the price away.** It says `mini-1 has no price any more, so it doesn't count as rented.`
+- **You can name a worker with or without the user in front,** and one that isn't connected too, whether or not a dispatcher runs. The command then also says `No machine called mini-1 is connected, so its price counts once one by that name connects.` It refuses a name that no worker can have.
+- **The dispatcher's own computer can't have a price,** whether you name it as `"this Mac"`, by the name in `~/.hive/name` or by its hostname. The command says so.
+- **A machine is `connected` while its worker is there,** also when it is [switched off](#running-the-tests-on-other-machines) or can't take runs. With no dispatcher running, every machine is `not connected`.
+- **With no rented machine,** the list is `No machine has a price, so none counts as rented. Set one with hive machine price <name> <dollars>.`
+
+The prices are kept in `~/.hive/dispatcher/prices`, a `<price> <name>` line for each rented machine, so only this computer can set them. A line that starts with `#` or can't be read stays there and counts for nothing. When the command refuses something, it exits with 1 and leaves the file as it was.

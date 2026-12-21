@@ -76,6 +76,10 @@ export const USAGE = `Usage:
   hive machine tier <name> <n>
                               Have the dispatcher give that machine a run only when no machine of a lower tier is free.
                               Every machine is in tier 1 until it is set, also one that isn't connected yet
+  hive machine price <name> <dollars>
+                              Mark that machine as rented, at that price for each hour that it is connected, such as 0.357.
+                              It can be one that isn't connected yet. With 0, it has no price any more and doesn't count as rented
+  hive machine price          List the rented machines, each with its price and whether it is connected
   hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
                               The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
