@@ -2,7 +2,7 @@
 // own, which the watch starts and follows, and whose hand-offs it tells of. A
 // card that ends in a breakdown has its sub-issues made by the watch, which
 // starts those that nothing blocks, and clears the card away. Starting the card
-// of an issue is here too, for watch-starts.ts, since it carries the card on.
+// of an issue is here too, for starts.ts, since it carries the card on.
 
 import { setTimeout } from "node:timers/promises";
 import { cardsFrom, hasCard, howStand, makeSlices, startFree } from "../card/breakdown.ts";
@@ -14,9 +14,9 @@ import { isFinished, position, waitsFor } from "../card/position.ts";
 import { carriedIn, handRun, holdOf, lockRun, readRun } from "../card/run-file.ts";
 import type { Run, Slice } from "../card/run-types.ts";
 import { isSeenTo } from "../card/step.ts";
-import type { Watch } from "./watch-types.ts";
-import { firstLine, isStopped, issueOf, nameOf } from "./watch-common.ts";
-import { readSeen } from "./watch-file.ts";
+import type { Watch } from "./types.ts";
+import { firstLine, isStopped, issueOf, nameOf } from "./common.ts";
+import { readSeen } from "./file.ts";
 import { NotACard, readCard, whoPutThere } from "../card/card.ts";
 import { isStartedElsewhere, startCard } from "../card/start.ts";
 import { whoseFactory } from "../space/space.ts";

@@ -8,7 +8,7 @@ import { readFactory } from "../factory/factory.ts";
 import { hiveStacks, stackDown } from "../services/services.ts";
 import type { Stack } from "../services/services.ts";
 import { isWorktree } from "../git/worktree.ts";
-import { issueOf } from "../watch/watch-common.ts";
+import { issueOf } from "../watch/common.ts";
 import { readRun, runnerOf, savedAt } from "./run-file.ts";
 import { keepsServices } from "./position.ts";
 import type { Run } from "./run-types.ts";

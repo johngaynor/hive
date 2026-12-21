@@ -11,11 +11,11 @@ import { noteDid } from "../card/log.ts";
 import type { Merged } from "../card/run-types.ts";
 import { factoryOf, spaceLabel } from "../space/space.ts";
 import type { Todo } from "../trackers/tracker.ts";
-import type { Watch } from "./watch-types.ts";
-import { leaveIssue, startIssue, stillBlocks, tell } from "./watch-carry.ts";
-import type { Cause } from "./watch-carry.ts";
-import { firstLine, isStopped, placeOf } from "./watch-common.ts";
-import type { Asks } from "./watch-common.ts";
+import type { Watch } from "./types.ts";
+import { leaveIssue, startIssue, stillBlocks, tell } from "./carry.ts";
+import type { Cause } from "./carry.ts";
+import { firstLine, isStopped, placeOf } from "./common.ts";
+import type { Asks } from "./common.ts";
 import { wrongWith } from "../git/worktree.ts";
 
 export { asMerged, asParent, startNext, startTodo };

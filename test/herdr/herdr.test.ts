@@ -27,7 +27,7 @@ import { lock } from "../../src/lock.ts";
 import { agentNote, lockRun, saveRun } from "../../src/card/run-file.ts";
 import { lockTests, noteTests, reportTests } from "../../src/tests/tests-report.ts";
 import { lockRoutine, noteRoutine } from "../../src/routine/routine-note.ts";
-import { lockWatch, saveSeen } from "../../src/watch/watch-file.ts";
+import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
 import { PLAN_GATE, all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";

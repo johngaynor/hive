@@ -23,7 +23,7 @@ import { limitWaitText, readLimitWait } from "../agent/limit-wait.ts";
 import { readTests } from "../tests/tests-report.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import type { Tracker } from "../trackers/tracker.ts";
-import type { Status, Watch } from "./watch-types.ts";
+import type { Status, Watch } from "./types.ts";
 import { wrongWith } from "../git/worktree.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
 import { stoppedText } from "../agent/resets.ts";

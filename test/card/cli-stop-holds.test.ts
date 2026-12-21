@@ -12,7 +12,7 @@ import { END } from "../../src/factory/factory.ts";
 import { readLog } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
-import { lockWatch } from "../../src/watch/watch-file.ts";
+import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { clonedRepo, commands, fakeClaude, fakeGh, fromChat, ghPull, newRun, until } from "../fake-claude.ts";
 import { CLI, FACTORY, STOP, asks, hive, workingClaude } from "../fake-cli.ts";

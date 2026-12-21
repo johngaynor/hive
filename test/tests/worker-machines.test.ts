@@ -9,7 +9,7 @@ import { setTimeout } from "node:timers/promises";
 import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { addressIn } from "../../src/tests/reach.ts";
-import { lockWatch } from "../../src/watch/watch-file.ts";
+import { lockWatch } from "../../src/watch/file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { HERE, NAMED, TAKES, WAITS, dispatchHere, finish, hasBegun, logOf, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startWorker, statuses, test, tokenOf, until, uses } from "../dispatching.ts";
 import type { Computer } from "../dispatching.ts";
