@@ -15,6 +15,7 @@ blueprint:
       worker: foreman
       x-model: opus
       x-web: true               # the only step that can search the web and read pages
+      x-subagents: true         # the only step whose agent may start subagents, since it reads pages through the subagent web-fetch
       x-may: edit               # it may change files, but not commit, push or open a pull request, so a page that steers it can't have it push: read, edit or change
       x-services: none          # the repo's services that are up while it runs: none, data, all, or a list of their names
       prompt: { file: stages/research.md }

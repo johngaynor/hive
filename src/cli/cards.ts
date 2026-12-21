@@ -27,7 +27,7 @@ import { runToReport } from "../routine/report-card.ts";
 import { routines } from "../routine/routine.ts";
 import { readRepo } from "../repo/commands.ts";
 import { readFactory, readRoutine } from "../factory/factory.ts";
-import { factoryOf, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
+import { factoryOf, repoInSpace, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import { leftOpen } from "../watch/close.ts";
 import { lockWatch, watchOf } from "../watch/file.ts";
@@ -152,14 +152,15 @@ export function watching(): string {
   const tracker = issues === null ? undefined : TRACKERS.find((one) => one.todo !== undefined && one.isPlace(issues));
   if (issues === null || tracker === undefined) return `A hive watch runs for ${repo}, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run.`;
   let factory: string;
-  let label: string;
+  let labels: string;
   try {
     factory = factoryOf(repo);
-    label = spaceLabel(repo);
+    const { label } = repoInSpace(repo);
+    labels = label === null ? `label ${spaceLabel(repo)}` : `labels ${spaceLabel(repo)} and ${label}`;
   } catch (error) {
     return `A hive watch runs for ${repo}, but starts none of the issues in Todo of the Linear team ${issues}:\n${wrongWith(error)}`; // hive run would be refused for the same reason, so this doesn't send anyone there.
   }
-  return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the label ${label} and that nothing blocks, through ${whoseFactory(factory)}.`;
+  return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the ${labels} and that nothing blocks, through ${whoseFactory(factory)}.`;
 }
 
 export async function watch(): Promise<void> {
