@@ -16,11 +16,13 @@
 // One that is ready to start is an unblocked one in the backlog with no card, and
 // is with the unblocked ones too. An unblocked one that blocks others is also with
 // the blocked ones.
-// The Dependencies tab has the same issues as small cards, each with only its
+// The Dependencies tab has the same issues as small cards, each with its
 // identifier and status, in columns by how many steps they wait for, as graph.js
 // places them, with another space's issue that blocks one of them, and those with
-// no relations at all in rows below. A line in the dim colour, behind the cards,
-// joins each blocker to what it blocks. Pointing at a card shows its title, and a
+// no relations at all in rows below. One that has a card in the repo with steps
+// has a rectangle for each step under its status, as its row in the Agents tab
+// has. A line in the dim colour, behind the cards, joins each blocker to what it
+// blocks. Pointing at a card shows its title, and the step its card is on, and a
 // click opens it in Linear.
 //
 // Each row of Ready to start has Start at its end, which agents.js runs. The row
@@ -37,6 +39,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
+import { COLORS, stepBars, stepsTip } from "./agents.js";
 import { foundIssues } from "./find.js";
 import { graphOf } from "./graph.js";
 import { chainsOf, groupsOf, ownIssues } from "./groups.js";
@@ -198,13 +201,15 @@ export function chainsBody(t, state, search, cards, starts) {
  * null, as `id`, and what the pointer coming onto a card and leaving it do with the card's id, as `enter` and `leave`.
  * That card, its lines and the cards at their other ends are in the accent colour.
  */
-export function dependenciesBody(t, state, search, _cards, _starts, width, lit = { id: null, enter() {}, leave() {} }) {
+export function dependenciesBody(t, state, search, cards, _starts, width, lit = { id: null, enter() {}, leave() {} }) {
   const { shown, el } = noted(t, state, search);
   const graph = graphOf(shown, state.all ?? [], state.label ?? null, width - 12);
   const litLinks = new Set(graph.links.filter(({ from, to }) => lit.id !== null && (from === lit.id || to === lit.id)));
   const litCards = new Set([...litLinks].flatMap(({ from, to }) => [from, to]));
   if (graph.cards.some(({ issue }) => issue.id === lit.id) || graph.free.some(({ issue }) => issue.id === lit.id)) litCards.add(lit.id);
-  const card = (one) => depCard(t, one, litCards.has(one.issue.id), lit);
+  // The repo's card of each issue, by its identifier, as cardedBy in groups.js tells it. One with no number is of no issue.
+  const byIdentifier = new Map(cards.filter(({ id }) => id != null).map((one) => [one.id, one]));
+  const card = (one) => depCard(t, one, byIdentifier.get(one.issue.identifier) ?? null, litCards.has(one.issue.id), lit);
   const heading = (text, { left, width: wide }, top) => div().absolute().left(left).top(top).w(wide).text_size(11).font_semibold().text_color(t.muted).truncate().child(text);
   return el.child(div().id("deps").flex_1().min_h(0).w_full().p(6).overflow_scroll()
     .child(div().relative().flex_none().w(graph.width).h(graph.height)
@@ -227,11 +232,15 @@ const END = 6;
 
 /**
  * A card of the Dependencies tab, at its place: the issue's identifier, and its status under it, with its border and
- * identifier in the accent colour when it is `lit`. Pointing at it shows its title, names the space of another space's
+ * identifier in the accent colour when it is `lit`. When the issue has a card of the repo, `card`, with steps, a
+ * rectangle for each of them is under the status, as in the card's row of the Agents tab, cut off at the edge when
+ * they don't fit. Pointing at it shows its title, the step that card is on, and names the space of another space's
  * issue, and makes it the issue that `pointed`, as dependenciesBody has it, lights. A click opens it in Linear.
  */
-function depCard(t, { issue: { id, identifier, title, url, state }, space, left, top, width, height }, lit, pointed) {
-  const tip = space === null ? title : `${title}\nOf the space ${space}, not this one`;
+function depCard(t, { issue: { id, identifier, title, url, state }, space, left, top, width, height }, card, lit, pointed) {
+  const steps = card?.steps ?? [];
+  const lines = [title, ...(steps.length > 0 ? [stepsTip(steps, card.at)] : []), ...(space === null ? [] : [`Of the space ${space}, not this one`])];
+  const tip = lines.join("\n");
   return v_flex().id(`dep-${id}`).absolute().left(left).top(top).w(width).h(height).px(10).justify_center().rounded(6).border_1().border_color(lit ? t.accent : t.border).bg(t.surface).cursor_pointer().text_size(12)
     .tooltip(tip)
     .on_click((_event, cx) => cx.open_url(url))
@@ -241,7 +250,9 @@ function depCard(t, { issue: { id, identifier, title, url, state }, space, left,
       cx.notify();
     })
     .child(div().truncate().font_family(MONO).text_color(lit ? t.accent : t.foreground).child(identifier))
-    .child(div().truncate().text_size(11).text_color(t.muted).child(state.name));
+    .child(div().truncate().text_size(11).text_color(t.muted).child(state.name))
+    .when(steps.length > 0, (el) => el.child(h_flex().id(`dep-steps-${id}`).flex_none().w_full().min_w(0).mt(4).gap(3).items_center().overflow_hidden()
+      .children(stepBars(t, steps, card.at, t[COLORS[card.status]]))));
 }
 
 /** What the search finds of the space's own issues, as `shown`, and an element with the note above them, when there is one, and the line that the search found none, which is for the tab to add its list to. */
