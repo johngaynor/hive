@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -14,7 +14,11 @@ import { readServicesWait } from "../../src/spec/services-wait.ts";
 import { lockRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { SERVICES_YAML, answered, clonedRepo, fakeClaude, fakeDocker, fakeGh, newRun, until } from "../fake-claude.ts";
+import { fileOf } from "../../src/git/git.ts";
+import { END } from "../../src/spec/factory.ts";
+import type { Handoff } from "../../src/card/step.ts";
+import { SERVICES_YAML, answered, clonedRepo, didOf, fakeClaude, fakeDocker, fakeGh, newRun, until } from "../fake-claude.ts";
+import { handoff } from "../fake-watch.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));
 
@@ -75,22 +79,55 @@ function cardWithServices(t: TestContext, wanted: StepServices = "data") {
 
 const isUp = (calls: string[]) => calls.some((call) => call.includes(" up --wait "));
 
-/** Each row is why a card with no stack up waits, how the test sets that, where it stands meanwhile, and how the test ends it. */
-const WAITS: [why: string, set: (t: TestContext, docker: ReturnType<typeof fakeDocker>) => void, doing: string, end: (docker: ReturnType<typeof fakeDocker>) => void][] = [
+/** A card of the repo in `checkout`, in a worktree of its own, whose run has got as far as `handoffs` and was last saved `minutesAgo`. By default it ended after pr, which keeps its stack up. */
+function endedCard(checkout: string, title: string, { minutesAgo = 0, handoffs = [handoff("pr", END)] }: { minutesAgo?: number; handoffs?: Handoff[] } = {}): string {
+  const { folder } = makeWorktree(checkout, title);
+  saveRun({ ...newRun(title, folder), handoffs });
+  const at = new Date(Date.now() - minutesAgo * 60_000);
+  utimesSync(fileOf(folder), at, at);
+  return folder;
+}
+
+/** Each row is why a card with no stack up waits, how the test sets that, where it stands meanwhile, and how the test ends it. Nothing is brought down while it waits. */
+const WAITS: [why: string, set: (t: TestContext, docker: ReturnType<typeof fakeDocker>, checkout: string) => void, doing: string, end: (docker: ReturnType<typeof fakeDocker>) => void][] = [
   ["every slot is taken by another card's stack", (t, docker) => (setSlots(t, "1"), docker.stacks(["/elsewhere/other-card"])), "waiting for services, next in line", (docker) => docker.stacks([])],
+  [
+    "every slot is taken by the stack of a card that a hive runs, whose run ended after a step that keeps it",
+    (t, docker, checkout) => {
+      setSlots(t, "1");
+      const running = endedCard(checkout, "Running card");
+      t.after(lockRun(running)!);
+      docker.stacks([running]);
+    },
+    "waiting for services, next in line",
+    (docker) => docker.stacks([]),
+  ],
+  [
+    "every slot is taken by the stack of a card whose run asked something after a step that keeps it",
+    (t, docker, checkout) => (setSlots(t, "1"), docker.stacks([endedCard(checkout, "Asking card", { handoffs: [handoff("pr", null, { needsHuman: true })] })])),
+    "waiting for services, next in line",
+    (docker) => docker.stacks([]),
+  ],
   ["memory pressure is at warning", (t, docker) => (setSlots(t, null), docker.memory({ pressure: 2 })), "waiting for services, memory pressure is high", (docker) => docker.memory({ pressure: 1 })],
   ["memory pressure is critical", (t, docker) => (setSlots(t, null), docker.memory({ pressure: 4 })), "waiting for services, memory pressure is high", (docker) => docker.memory({ pressure: 1 })],
+  [
+    "memory pressure is at warning, with a slot free and the other held by a kept stack",
+    (t, docker, checkout) => (setSlots(t, "2"), docker.stacks([endedCard(checkout, "Kept card")]), docker.memory({ pressure: 2 })),
+    "waiting for services, memory pressure is high",
+    (docker) => docker.memory({ pressure: 1 }),
+  ],
 ];
 
 for (const [why, set, doing, end] of WAITS) {
   test(`a step that needs services waits before its stack comes up while ${why}, and starts once that is over`, async (t) => {
     const docker = fakeDocker(t);
-    set(t, docker);
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Planned." })]);
     const { checkout, run } = cardWithServices(t);
+    set(t, docker, checkout);
     const ran = run();
     await until("it notes that it waits", () => readServicesWait(checkout)?.doing === doing);
     assert.equal(isUp(docker.calls()), false, "nothing comes up");
+    assert.equal(docker.calls().some((call) => call.endsWith(" down -v")), false, "nothing is brought down");
     assert.equal(claude.calls().length, 0, "no agent starts");
     end(docker);
     await ran;
@@ -99,6 +136,41 @@ for (const [why, set, doing, end] of WAITS) {
     assert.equal(readServicesWait(checkout), null);
   });
 }
+
+test("with every slot taken, kept stacks among them, a card that needs services doesn't wait: hive brings down the kept stack whose run ended longest ago, with its volumes, and the Services tab says for which card", async (t) => {
+  const docker = fakeDocker(t);
+  setSlots(t, "2");
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Planned." })]);
+  const { checkout, run } = cardWithServices(t);
+  const older = endedCard(checkout, "Older card", { minutesAgo: 60 });
+  const newer = endedCard(checkout, "Newer card", { minutesAgo: 5 });
+  writeFileSync(path.join(older, ".hive-services.env"), "DB_HOST=127.0.0.1\nDB_PORT=55001\n");
+  docker.stacks([newer, older]);
+  let done = false;
+  let waited = false;
+  let up: string[] = [];
+  const ran = run().finally(() => (done = true));
+  try {
+    await until("it has run", () => {
+      waited ||= readServicesWait(checkout) !== null;
+      return done;
+    });
+    up = docker.up();
+  } finally {
+    docker.stacks([]); // So that a card that waits after all ends.
+    await ran;
+  }
+  assert.equal(waited, false, "it never noted that it waits");
+  const calls = docker.calls().filter((call) => call.endsWith(" down -v") || call.includes(" up --wait "));
+  assert.deepEqual(
+    calls.map((call) => (call.endsWith(" down -v") ? call : `up ${call.split(" up --wait ")[1]}`)),
+    ["compose -p hive-older-card down -v", "up db cache"],
+  );
+  assert.deepEqual(up, [newer, checkout], "the newer kept stack stays up beside the card's own");
+  assert.equal(existsSync(path.join(older, ".hive-services.env")), false, "the file goes with its stack");
+  assert.equal(claude.calls().length, 1);
+  assert.deepEqual(didOf(checkout), [`older-card: Brought down its services, hive-older-card, so that ${path.basename(checkout)} could have its slot`]);
+});
 
 /** Each row is how a card's stack is up already, and takes the one slot that there is. */
 const ALREADY_UP: [how: string, before: (docker: ReturnType<typeof fakeDocker>, checkout: string, step: () => Promise<unknown>) => Promise<void>][] = [

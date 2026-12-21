@@ -526,8 +526,13 @@ function lineIn(folder: string): InLine[] {
  * While it waits, it notes where the card stands, for the watch and the Herdr
  * panel. It waits for nothing when Docker can't say what is up, since bringing
  * the services up then fails with why.
+ *
+ * Before the card first in line waits for a slot while every slot is taken and
+ * pressure is normal, `free` is given the worktrees whose stacks are up, and
+ * may bring one of them down. When it says that it did, the card looks again at
+ * once, and so goes on without waiting.
  */
-export async function takeSlot(folder: string): Promise<() => void> {
+export async function takeSlot(folder: string, free?: (up: string[]) => boolean): Promise<() => void> {
   const stacks = upIn.has(folder) ? [folder] : stacksUp(folder);
   if (stacks === null) return () => {};
   const line = hiveFolder(LINE);
@@ -556,6 +561,7 @@ export async function takeSlot(folder: string): Promise<() => void> {
       taken.delete(folder);
       const full = taken.size >= slots;
       if (ahead === 0 && !full && pressure === "normal") break;
+      if (ahead === 0 && full && pressure === "normal" && free?.(up.filter((one) => one !== folder)) === true) continue;
       const doing = ahead > 0 || full ? `waiting for services, ${ahead === 0 ? "next" : nth(ahead + 1)} in line` : "waiting for services, memory pressure is high";
       if (doing !== noted) noteServicesWait(folder, doing);
       noted = doing;
