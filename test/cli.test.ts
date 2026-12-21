@@ -245,16 +245,29 @@ function standInForLinear(t: TestContext, checkout: string, issue: object): () =
   return () => (existsSync(asked) ? readFileSync(asked, "utf8").trim().split("\n") : []);
 }
 
-/** Where hive is run in the cases on --repo: in the folder of the space acme or in the repo's checkout, and whether the space has the repo api too. */
-type RunFrom = "the folder of a space with two repos" | "a checkout in a space with two repos" | "the folder of a space with one repo";
+/** Where hive is run in the cases on --repo: in the folder of the space acme, in the repo's main folder, in a worktree of it or in none of these, and whether the space has the repo api too. */
+type RunFrom = "the folder of a space with two repos" | "a checkout in a space with two repos" | "a worktree in a space with two repos" | "the folder of a space with one repo" | "a folder that is neither a checkout nor a space's";
 
-/** The space acme, with a factory of its own, for a repo that is linked by its `own` name and again as web, but only once where the space has one repo. `other` is the main folder of the repo api, where the space has it, and `from` where to run hive. */
+/** The space acme, with a factory of its own, for a repo that is linked by its `own` name. Unless the space has one repo, that is linked again as web, and gone is a link that leads nowhere. `other` is the main folder of the repo api, where the space has it, and `from` where to run hive. */
 function acme(t: TestContext, where: RunFrom) {
   const { checkout } = clonedRepo(t, { space: false });
+  const folder = path.dirname(checkout);
   const space = inSpace(t, checkout, { factories: ["default"] });
   const other = where === "the folder of a space with one repo" ? null : linkSecondRepo(t, space, checkout)[0]!;
-  if (other !== null) symlinkSync(checkout, path.join(space, "repos/web"));
-  return { checkout, other, own: path.basename(path.dirname(checkout)), from: where === "a checkout in a space with two repos" ? checkout : space };
+  if (other !== null) {
+    symlinkSync(checkout, path.join(space, "repos/web"));
+    symlinkSync(path.join(folder, "gone"), path.join(space, "repos/gone"));
+  }
+  const worktree = path.join(folder, "by-hand");
+  if (where === "a worktree in a space with two repos") git(checkout, "worktree", "add", "--quiet", "-b", "by-hand", worktree);
+  const from = {
+    "the folder of a space with two repos": space,
+    "a checkout in a space with two repos": checkout,
+    "a worktree in a space with two repos": worktree,
+    "the folder of a space with one repo": space,
+    "a folder that is neither a checkout nor a space's": folder,
+  }[where];
+  return { checkout, other, own: path.basename(folder), from };
 }
 
 /** Each row is where hive run --repo is run, the name that it is given, by the name of the repo's first link, the card, and the name of its worktree. */
@@ -263,6 +276,7 @@ const WITH_REPO: [what: string, where: RunFrom, name: (own: string) => string, c
   ["text and the repo's second link", "the folder of a space with two repos", () => "web", "A card", "a-card"],
   ["the number of a GitHub issue", "the folder of a space with two repos", (own) => own, "#12", "12-export-orders"],
   ["text", "a checkout in a space with two repos", (own) => own, "A card", "a-card"],
+  ["text", "a worktree in a space with two repos", (own) => own, "A card", "a-card"],
   ["text", "the folder of a space with one repo", (own) => own, "A card", "a-card"],
 ];
 
@@ -277,7 +291,7 @@ for (const [what, where, name, card, worktree] of WITH_REPO) {
     assert.equal(status, 0, stderr);
     assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/${worktree}, through the space acme's factory default.\n`), stdout);
     assert.ok(stdout.includes(`\n  cd "${folder}"\n`), stdout);
-    assert.deepEqual(worktreesOf(checkout).worktrees, [{ folder, branch: `card/${worktree}` }]);
+    assert.deepEqual(worktreesOf(checkout).worktrees.filter((one) => one.folder !== from), [{ folder, branch: `card/${worktree}` }]);
     if (other !== null) assert.deepEqual([worktreesOf(other).worktrees, git(other, "branch", "--format=%(refname:short)")], [[], "main"]);
     assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
     assert.deepEqual(gh.calls().map(({ cwd }) => cwd), card === "#12" ? [checkout] : [], "gh reads the issue of the repo that it is run in");
@@ -289,6 +303,8 @@ const REPO_REFUSED: [what: string, where: RunFrom, args: (own: string) => string
   ["text and no --repo", "the folder of a space with two repos", () => ["A card"], 0, (own, checkout, api) => `The space acme has several repos, so hive can't tell which one this card is for:\n  repos/api → ${api}\n  repos/${own} → ${checkout}\nName the repo: hive run --repo <name> "<card>"`],
   ["an issue and no --repo", "the folder of a space with two repos", () => ["LAB-12"], 0, (own, checkout, api) => `The space acme has several repos, so hive can't tell which one this card is for:\n  repos/api → ${api}\n  repos/${own} → ${checkout}\nName the repo: hive run --repo <name> "<card>"`],
   ["a name that no repo has", "the folder of a space with two repos", () => ["--repo", "shop", "A card"], 0, (own, checkout, api) => `The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/${own} → ${checkout}`],
+  ["the name of a link that leads nowhere", "the folder of a space with two repos", () => ["--repo", "gone", "A card"], 0, (own, checkout, api) => `The space acme has no repo named gone:\n  repos/api → ${api}\n  repos/${own} → ${checkout}`],
+  ["a repo's name", "a folder that is neither a checkout nor a space's", (own) => ["--repo", own, "A card"], 0, () => "Run this from a checkout of the card's repo. This folder isn't in one."],
   ["an issue for another repo", "the folder of a space with two repos", (own) => ["--repo", own, "LAB-12"], 1, (_, __, api) => `LAB-12 has the label Repo/api, so it is for the repo api of the space acme, and not for this one. Run this from ${api}.`],
   ["another repo's name", "a checkout in a space with two repos", () => ["--repo", "api", "A card"], 0, (own, _, api) => `This is the repo ${own}, and not api. Run this from ${api}, or from the space's folder.`],
   ["a name that no repo has", "a checkout in a space with two repos", () => ["--repo", "shop", "A card"], 0, (own, checkout, api) => `This is the repo ${own}, and not shop. The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/${own} → ${checkout}`],

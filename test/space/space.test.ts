@@ -35,7 +35,7 @@ const unusable =
 /** Makes the space acme, whose hive.yaml says `file`, with a factory of its own by each name in `factories`. */
 const acme = (file: string, factories: string[]) => (t: TestContext, checkout: string) => void inSpace(t, checkout, { file, factories });
 
-/** Each row is a way that a repo has no space that can be used, how it comes to that, what hive then says, and whether no card starts with a factory that is given either. */
+/** Each row is a way that a repo has no space that can be used, how it comes to that, what hive then says, and whether no card starts with a factory or a --repo that is given either. */
 const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void, says: (checkout: string) => string[], givenToo?: true][] = [
   ["there are no spaces", () => {}, noSpace, true],
   ["the only space is another repo's", (t) => void clonedRepo(t), noSpace, true],
@@ -104,13 +104,13 @@ const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void,
 ];
 
 for (const [what, make, says, givenToo] of UNUSABLE) {
-  test(`when ${what}, hive run with no factory${givenToo ? ", or with one," : ""} says what to do, reads no card and makes nothing`, (t) => {
+  test(`when ${what}, hive run with no factory${givenToo ? ", or with one, or with --repo," : ""} says what to do, reads no card and makes nothing`, (t) => {
     setEnv(t, "LINEAR_API_KEY", undefined); // With no key, a card that is read before the space gives another error.
     const claude = fakeClaude(t, [asks]);
     const { checkout } = clonedRepo(t, { space: false });
     make(t, checkout);
-    for (const factory of givenToo ? [[], [FACTORY]] : [[]]) {
-      const { status, stdout, stderr } = hive(checkout, "run", ...factory, "LAB-123");
+    for (const given of givenToo ? [[], [FACTORY], ["--repo", path.basename(path.dirname(checkout))]] : [[]]) {
+      const { status, stdout, stderr } = hive(checkout, "run", ...given, "LAB-123");
       assert.equal(status, 1, stderr);
       assert.equal(stdout, "");
       for (const part of says(checkout)) assert.ok(stderr.includes(part), `${part} is in ${stderr}`);
@@ -225,15 +225,21 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
       `\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`,
     ],
   ],
+  [
+    "a link that can't be followed, since it leads to itself",
+    (_, space) => symlinkSync(path.join(space, "repos/again"), path.join(space, "repos/again")),
+    () => ["hive can't read your spaces, so it can't tell which factory this repo's cards go through: ELOOP"],
+  ],
 ];
 
-for (const [what, make, says, run = ["A card"]] of NO_ONE_REPO) {
-  test(`from the folder of a space with ${what}, hive run${run.length > 1 ? " with a factory" : ""}, watching, watch and do say what to do and make nothing`, (t) => {
+for (const [what, make, says, run] of NO_ONE_REPO) {
+  test(`from the folder of a space with ${what}, hive run${run === undefined ? ", also with --repo" : " with a factory"}, watching, watch and do say what to do and make nothing`, (t) => {
     const claude = fakeClaude(t, [asks]);
     const { checkout } = clonedRepo(t);
     const space = ownSpaceFolder(checkout);
     make(t, space, checkout);
-    for (const args of [["run", ...run], ["watching"], ["watch"], ["do", "flaky-tests"]]) {
+    const runs = run === undefined ? [["run", "A card"], ["run", "--repo", "again", "A card"]] : [["run", ...run]];
+    for (const args of [...runs, ["watching"], ["watch"], ["do", "flaky-tests"]]) {
       const { status, stdout, stderr } = hive(space, ...args);
       assert.equal(status, 1, `${args.join(" ")}: ${stderr}`);
       assert.equal(stdout, "");
