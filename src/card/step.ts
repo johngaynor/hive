@@ -15,6 +15,7 @@ import type { Agent, Factory, Step } from "../spec/factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
 import type { Run, Told } from "./run-types.ts";
+import { freeKeptSlot } from "./kept.ts";
 import { servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
 import { otherReposOf, spaceGuidance } from "../spec/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../spec/space.ts";
@@ -121,7 +122,8 @@ export interface Note {
 }
 
 /** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web. Any other agent starts a fresh one. */
-export async function runStep(factory: Factory, step: Step, { card, issue, folder, handoffs, told }: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
+export async function runStep(factory: Factory, step: Step, run: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
+  const { card, issue, folder, handoffs, told } = run;
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
   // Once a later step has begun on the card, there is work that breaking it down would leave behind. A step that only a label leads to comes before that.
@@ -155,8 +157,8 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const designReview = agent.role === "review" ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
   // Last before the session, since what is up stays so until the run stops or a step needs others.
   const wanted = wantedServices(services, step.services);
-  // A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead.
-  const leave = wanted.length === 0 ? () => {} : await takeSlot(folder);
+  // A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead. A stack kept for a pull request gives up its slot instead.
+  const leave = wanted.length === 0 ? () => {} : await takeSlot(folder, (up) => freeKeptSlot(run, up));
   let up: ReturnType<typeof servicesFor>;
   try {
     up = servicesFor(folder, services, wanted);
