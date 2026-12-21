@@ -3,7 +3,8 @@
 // prints of every space in ~/.hive/spaces, and the line of Agents over them all.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { rmSync, symlinkSync, writeFileSync } from "node:fs";
+import type { TestContext } from "node:test";
 import path from "node:path";
 import { test } from "node:test";
 import { allSpaces } from "../../herdr/mods/hive/all-spaces.ts";
@@ -60,6 +61,56 @@ test("all-spaces.ts prints each space by name, with its factory, its watch and i
   assert.ok(unread.why?.startsWith(`The space ${ownSpaceFolder(broken!)} has no repo`), unread.why);
   assert.equal(after.agents, "Agents: 0 working, 0 wait for you, 3 stuck or failed");
   for (const checkout of [one, two, empty]) assert.deepEqual(find(after, checkout!), find(before, checkout!), "the others are as they were");
+});
+
+/** Each row is how a space comes to be as it is, given its folder and its repo's main folder, and what all-spaces.ts then says of it, beside another space that it leaves as it was. */
+const SPACES: [what: string, make: (t: TestContext, space: string) => void, says: (space: string) => Partial<SpaceCards> & { whyStarts?: string; problemHas?: string }][] = [
+  [
+    "has two repos, so its cards can't be read",
+    (t, space) => symlinkSync(clonedRepo(t, { space: false }).checkout, path.join(space, "repos/api")),
+    (space) => ({ factory: "hive's factory default", watch: null, cards: null, whyStarts: `The space ${space} has more than one repo` }),
+  ],
+  [
+    "names a factory that neither it nor hive has, which leaves its cards to be read",
+    (_, space) => writeFileSync(path.join(space, "hive.yaml"), "factory: nosuch\n"),
+    () => ({ factory: null, watch: false, problemHas: "names the factory nosuch, which neither the space nor hive has" }),
+  ],
+];
+for (const [what, make, says] of SPACES) {
+  test(`all-spaces.ts says so of a space that ${what}, and leaves the other as it was`, (t) => {
+    const [mine, other] = [clonedRepo(t), clonedRepo(t)].map(({ checkout }) => checkout);
+    cardAt(mine!, "Sort the orders");
+    cardAt(other!, "Page through the orders");
+    const find = (read: { spaces: SpaceCards[] }, checkout: string) => read.spaces.find(({ name }) => name === path.basename(ownSpaceFolder(checkout)))!;
+    const before = printed();
+    make(t, ownSpaceFolder(mine!));
+    const after = printed();
+    const { whyStarts, problemHas, ...expected } = says(ownSpaceFolder(mine!));
+    const space = find(after, mine!);
+    for (const [key, value] of Object.entries(expected)) assert.deepEqual(space[key as keyof SpaceCards], value, key);
+    if (whyStarts !== undefined) assert.ok(space.why?.startsWith(whyStarts), space.why);
+    if (problemHas !== undefined) {
+      assert.ok(space.factoryProblem?.includes(problemHas), space.factoryProblem);
+      assert.deepEqual(space.cards!.map(({ title, status }) => [title, status]), [["Sort the orders", "Stuck"]], "its cards are read all the same");
+    }
+    assert.deepEqual(find(after, other!), find(before, other!), "the other is as it was");
+  });
+}
+
+test("a space whose cards can't be read for any other reason, such as one from git, says why, and the others are counted as they were", () => {
+  const card = { id: null, name: "sort", title: "Sort the orders", status: "Working", steps: ["plan"], at: 0, factory: "/f/default", model: "", since: 0, link: null } as unknown as Card;
+  const read = ([folder]: string[]) => {
+    if (folder === "/spaces/broken") throw new Error("fatal: not a git repository (or any of the parent directories): .git\n");
+    return { repo: "/code/api", noRepo: null, watch: null, cards: [card] };
+  };
+  const list = () => ["api", "broken"].map((name) => ({ name, folder: `/spaces/${name}` }));
+  assert.deepEqual(allSpaces(read, list), {
+    agents: "Agents: 1 working, 0 wait for you, 0 stuck or failed",
+    spaces: [
+      { name: "api", factory: null, watch: false, cards: [{ id: null, name: "sort", title: "Sort the orders", status: "Working", steps: ["plan"], at: 0, factory: "default", model: "", since: 0, link: null }] },
+      { name: "broken", factory: null, watch: null, cards: null, why: "fatal: not a git repository (or any of the parent directories): .git" },
+    ],
+  });
 });
 
 test("all-spaces.ts says why, in place of the spaces, when they can't be read", () => {

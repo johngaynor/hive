@@ -32,8 +32,17 @@ const PART = "all-spaces";
 const READ_MS = 10_000;
 const NO_SPACES = "No spaces yet.";
 const NO_CARDS = "No cards.";
-/** The column of a card's issue, or its own name, as wide as the Dashboard's names need. */
-const ID_WIDTH = 96;
+// A card's row, as the design system's CardRow has it: `row-height` high at least, with `radius-control` corners and
+// `space-2_5` between its parts, its ID in a column `id-width` wide, its word in one `word-width` wide, so that the words of
+// a list line up, and its end, here Open PR or nothing, in one `end-width` wide.
+const ROW_HEIGHT = 36;
+const RADIUS_CONTROL = 6;
+const ROW_GAP = 10;
+const ID_WIDTH = 60;
+const WORD_WIDTH = 84;
+const END_WIDTH = 60;
+/** A Tag, as the design system has it: 18px high. */
+const TAG_HEIGHT = 18;
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const NOW = new Date(2026, 0, 5, 14, 31).getTime();
@@ -133,7 +142,7 @@ function group(t, id, { name, factory, factoryProblem, watch, cards, why }, now)
       .child(factoryProblem !== undefined
         ? div().id(`${id}-factory`).min_w(0).text_size(12).text_color(t.ansi1).child(factoryProblem)
         : div().id(`${id}-factory`).min_w(0).truncate().text_size(12).text_color(t.muted).child(factory === null ? "Uses no factory" : `Uses ${factory}`))
-      .when(watch !== null, (el) => el.child(div().id(`${id}-watch`).flex_none().px(6).rounded(3).border_1().border_color(t.border).text_size(11).text_color(watch ? t.foreground : t.dim).child(watch ? "watch on" : "watch off"))))
+      .when(watch !== null, (el) => el.child(tag(t, `${id}-watch`, watch ? "watch on" : "watch off"))))
     .child(cards === null ? div().id(`${id}-why`).text_size(12).text_color(t.ansi1).child(why)
       : cards.length === 0 ? div().id(`${id}-none`).text_size(12).text_color(t.muted).child(NO_CARDS)
       : v_flex().w_full().gap(2).children(cards.map((card, i) => row(t, `${id}-card-${i}`, card, now))));
@@ -150,11 +159,18 @@ function row(t, id, card, now) {
   const { id: issue, name, title, status, factory, model, since, link } = card;
   const ran = factory !== null;
   const under = ran ? [stepOf(card), factory, model === "" ? null : model, age(since, now)].filter((part) => part !== null).join(" · ") : null;
-  return h_flex().id(id).w_full().min_h(32).px(8).py(4).gap(10).items_center().rounded(4).text_size(12)
-    .child(div().flex_none().w(ID_WIDTH).truncate().text_color(t.dim).child(ran ? issue ?? name : name))
+  const shown = ran ? issue ?? name : name;
+  return h_flex().id(id).w_full().min_h(ROW_HEIGHT).px(8).py(4).gap(ROW_GAP).items_center().rounded(RADIUS_CONTROL).text_size(12)
+    .child(div().id(`${id}-id`).flex_none().w(ID_WIDTH).truncate().text_color(t.dim).tooltip(shown).child(shown))
     .child(v_flex().flex_1().min_w(0)
       .when(ran, (el) => el.child(div().id(`${id}-title`).truncate().text_size(13).text_color(t.muted).tooltip(title).child(title)))
       .when(under !== null, (el) => el.child(div().id(`${id}-under`).truncate().text_size(11).text_color(t.dim).child(under))))
-    .child(div().flex_none().font_semibold().text_color(t[COLORS[status]] ?? t.muted).child(status))
-    .when(Boolean(link), (el) => el.child(small(t, `${id}-open`, "Open PR", "Open its pull request in the browser", (_event, cx) => cx.open_url(link))));
+    .child(div().id(`${id}-word`).flex_none().w(WORD_WIDTH).font_semibold().text_color(t[COLORS[status]] ?? t.muted).child(status))
+    .child(h_flex().id(`${id}-end`).flex_none().w(END_WIDTH).justify_end().text_size(11)
+      .when(Boolean(link), (el) => el.child(small(t, `${id}-open`, "Open PR", "Open its pull request in the browser", (_event, cx) => cx.open_url(link)))));
+}
+
+/** A Tag, as the design system has it: one fact, `ui-xs` in `fg-2` on `surface`, with a `border` hairline and square corners. It is no control. */
+function tag(t, id, text) {
+  return h_flex().id(id).flex_none().h(TAG_HEIGHT).px(6).items_center().border_1().border_color(t.border).bg(t.surface).text_size(11).text_color(t.muted).child(text);
 }
