@@ -22,6 +22,17 @@ Many tests start `src/cli.ts` as a process of its own, so what a test imports do
 - A command that you add to `src/cli.ts` gets its modules in `commands:`. `test/tests/changed.test.ts` fails when one is missing, or when a module there isn't.
 - A helper in `test/` that starts the CLI goes in the `starts-cli:` list of `test/changed.yaml`.
 
+`src/cli.ts` only parses the command and dispatches it. A command that you add goes in four places:
+
+- Its code goes in its group's file in `src/cli/`, as the `hive space` commands are in `src/cli/space.ts`, or in a new file there for a new group. What the group files share, such as `say`, `fail` and `checkout`, is in `src/cli/out.ts`.
+- Its dispatch line goes in `src/cli.ts`, in the form `command === "x"`, with `args[0] === "y"` for a two-word command, since `test/tests/changed.test.ts` reads them there.
+- Its usage goes in `src/cli/usage.ts`.
+- In `commands:`, it gets its group's file first, and then the modules that it calls.
+
+The code that decides what a card or a routine does next goes in `src/card/` or `src/routine/`, not in `src/cli/`. A command only reads its arguments, calls that code and prints what it gives back.
+
+`hive test --changed` gives a file under `src/cli/` no area of its own. A change to one that `commands:` names runs the tests that start its commands. A change to any other, such as `src/cli/out.ts`, runs every test that starts a command, as a change to `src/cli.ts` does.
+
 These need all the tests, so run `hive test` with no areas:
 
 - Every file at the root of `src/` but `src/cli.ts`, which are `src/error.ts`, `src/files.ts`, `src/launchd.ts`, `src/lock.ts` and `src/plain.ts`. Nearly all of hive uses them. They import only each other, and `test/imports.test.ts` fails when one imports from a folder of `src/`.
