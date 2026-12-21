@@ -176,8 +176,10 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const result = events.findLast((event) => event?.type === "result") as Result | undefined;
   if (result === undefined) throw new SessionError(noAnswer(stderr.trim() || `claude exited with ${code}`), undefined, limit);
   const session = { id: result.session_id, cost: result.total_cost_usd };
-  if (code !== 0 || result.structured_output === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason"), session, limit);
-  return { ...session, answer: result.structured_output };
+  // A later turn, as when a wakeup fires after the hand-off, may end with only prose. The answer is still the one given before it, and the cost the total at the end.
+  const answered = events.findLast((event) => event?.type === "result" && (event as Result).structured_output !== undefined) as Result | undefined;
+  if (code !== 0 || answered === undefined) throw new SessionError(noAnswer(result.result || "claude gave no reason"), session, limit);
+  return { ...session, answer: answered.structured_output };
 }
 
 /** The limit that a session was stopped at, if any: a usage limit, when the API refused it for that or answered 429, or no credit left. When it was a usage limit, also when it resets and which it is, from the last event that says. */
@@ -492,6 +494,9 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
     "--permission-prompts=none",
     ...(allowed.length === 0 ? [] : [`--allowedTools=${allowed.join(",")}`]),
-    ...(may === "change" || may === "edit" ? ["--permission-mode=acceptEdits"] : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
+    // No agent may schedule a wakeup: its session would stay open after it hands off, and a later turn would come after its answer.
+    ...(may === "change" || may === "edit"
+      ? ["--permission-mode=acceptEdits", "--disallowedTools=ScheduleWakeup"]
+      : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup"]),
   ];
 }
