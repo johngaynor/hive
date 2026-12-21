@@ -1,11 +1,12 @@
 // What src/cli.ts and the files of its command groups share: how hive prints,
-// how it fails, and the checkout that it is run in.
+// how it fails, and the checkout or the space that it is run in.
 
 import path from "node:path";
 import { HiveError } from "../error.ts";
 import { checkoutOf } from "../git/git.ts";
 import { plain } from "../plain.ts";
-import { pickRepo, repoOfSpace } from "../space/space.ts";
+import { pickRepo, repoOfSpace, spaceOfRepos } from "../space/space.ts";
+import type { SpaceOfRepos } from "../space/space.ts";
 
 /** How to call this hive, for commands the person can copy. */
 export const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
@@ -60,6 +61,11 @@ export function checkoutHere(): string | null {
     if (error instanceof HiveError) return null;
     throw error;
   }
+}
+
+/** The space whose folder hive is run in, when it has more than one repo, or null where hive is in a checkout or anywhere else. */
+export function severalHere(): SpaceOfRepos | null {
+  return checkoutOf(process.cwd()) === null ? spaceOfRepos(process.cwd()) : null;
 }
 
 /** The commands that carry on the run in `folder`, to copy. They work only in the card's worktree, so from elsewhere they start by going there. */
