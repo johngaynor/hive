@@ -46,8 +46,8 @@ export interface Step {
   model: string;
   /** Whether its agent can search the web and read pages. */
   web: boolean;
-  /** Whether the main agent may commit, push and open a pull request in it. Only the blueprint's worker writes and pushes: any other agent can only read, and hive refuses `x-push: true` on its step. */
-  push: boolean;
+  /** What its agent may do: only read, change files but not commit or push, or change files, commit, push and open a pull request. Only the blueprint's worker may change files, so a step of any other is `read`. */
+  may: May;
   /** The label of the card that its agent gives beside its report, in a routine, or of those it can give beside what it asks the human, in a factory. Empty when it gives none. */
   card: string;
   /** The repo's local services that are up while it runs. */
@@ -66,6 +66,12 @@ export interface Step {
   /** Where a card can go from here, in order. */
   next: Next[];
 }
+
+/** What a step's agent may do, as its `x-may` says. */
+export type May = "read" | "edit" | "change";
+
+/** What `x-may` can be, in the order that a refusal names them. */
+const MAYS: May[] = ["read", "edit", "change"];
 
 /** Which of the repo's services a step needs: none, those that hold data, all of them, or those it names. */
 export type StepServices = "none" | "data" | "all" | string[];
@@ -149,13 +155,17 @@ export function readFactory(folder: string): Factory {
     const model = stage["x-model"] ?? agents[stage.worker]?.model ?? "";
     // OFS's schema lets a tool's own keys hold anything. An agent's model has passed it, and may be empty.
     if (stage["x-model"] != null && (typeof model !== "string" || model.trim() === "")) problems.push(`${where}: its x-model must be the name of a model`);
-    const { "x-web": web = false, "x-push": push = true, "x-keep-services": keepServices = false, "x-findings": findings = false } = stage;
+    const { "x-web": web = false, "x-keep-services": keepServices = false, "x-findings": findings = false } = stage;
     if (typeof web !== "boolean") problems.push(`${where}: its x-web must be true or false`);
     if (typeof findings !== "boolean") problems.push(`${where}: its x-findings must be true or false`);
-    if (typeof push !== "boolean") problems.push(`${where}: its x-push must be true or false`);
-    // Only the main agent may write. A step of any other can only read, so an x-push: true there would ask what can't be given.
-    if (stage["x-push"] === true && stage.worker !== blueprint.worker) {
-      problems.push(`${where}: its x-push can only be true for a step of ${blueprint.worker}, the blueprint's worker, since any other agent can only read`);
+    // Refused rather than ignored, since an x-push: false that went unread would let the step push.
+    if (Object.hasOwn(stage, "x-push")) problems.push(`${where}: x-push is gone: write x-may: edit in place of x-push: false, and take out x-push: true`);
+    const isMain = stage.worker === blueprint.worker;
+    const may = Object.hasOwn(stage, "x-may") ? stage["x-may"] : isMain ? "change" : "read";
+    if (!MAYS.includes(may as May)) problems.push(`${where}: its x-may must be read, edit or change`);
+    // Only the main agent may change files. A step of any other can only read, so more there would ask what can't be given.
+    else if (!isMain && may !== "read") {
+      problems.push(`${where}: its x-may can only be read for a step of ${stage.worker}, since only ${blueprint.worker}, the blueprint's worker, may change files`);
     }
     if (typeof keepServices !== "boolean") problems.push(`${where}: its x-keep-services must be true or false`);
     const card = "x-card" in stage ? stage["x-card"] : "";
@@ -168,7 +178,7 @@ export function readFactory(folder: string): Factory {
       agent: stage.worker,
       model: String(model),
       web: web === true,
-      push: push === true,
+      may: MAYS.includes(may as May) ? (may as May) : "read",
       card: String(card),
       services: services ?? "none",
       keepServices: keepServices === true,
@@ -234,7 +244,7 @@ export interface GraphStep {
   main: boolean;
   model: string;
   web: boolean;
-  push: boolean;
+  may: May;
   /** The label of the cards it gives, or empty for none. */
   card: string;
   /** The repo's services that are up while it runs. */
@@ -247,13 +257,13 @@ export function graphOf(factory: Factory): FactoryGraph {
   const steps = Object.values(factory.steps);
   return {
     name: factory.name,
-    steps: steps.map(({ name, agent, model, web, push, card, services, gates }) => ({
+    steps: steps.map(({ name, agent, model, web, may, card, services, gates }) => ({
       name,
       agent,
       main: agent === factory.mainAgent,
       model,
       web,
-      push,
+      may,
       card,
       services,
       gates: gates.map(({ name: gate, prompt, outputs, when, label }) => ({ name: gate, prompt, outputs, ...(when === undefined ? {} : { when }), ...(label === undefined ? {} : { label }) })),
@@ -324,13 +334,13 @@ export function readRoutine(folder: string): Routine {
   if (Object.hasOwn(spec, USES) && !(Number.isInteger(uses) && (uses as number) >= 1 && (uses as number) <= MOST_USES)) {
     problems.push(`${SPEC}: its ${USES} must be a whole number from 1 to ${MOST_USES}`);
   }
-  const work = readWork(folder, problems);
+  const work = readWork(folder, spec, problems);
   if (work === null || problems.length > 0) throw new FactoryError(folder, problems);
   return { name: path.basename(folder), description: spec.description?.trim() ?? "", ...work, pulls: pulls as number, uses: uses as number };
 }
 
 /** The one step of the routine in `folder` and its agent, or null when its spec can't be read as a factory's. Why hive can't run it is added to `problems`. */
-function readWork(folder: string, problems: string[]): Pick<Routine, "step" | "agent"> | null {
+function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Routine, "step" | "agent"> | null {
   let factory: Factory;
   try {
     factory = readFactory(folder);
@@ -344,6 +354,8 @@ function readWork(folder: string, problems: string[]): Pick<Routine, "step" | "a
   const step = steps[0]!; // The start leads to one, so there is one.
   if (step.gates.length > 0) problems.push(`${SPEC} ${step.name}: it has a gate, and no one is asked anything in a routine`);
   if (step.web) problems.push(`${SPEC} ${step.name}: it has x-web, and a routine's agent can't use the web`);
+  // The step's own may is that of a card's step, so the spec says whether the key is there.
+  if (Object.hasOwn(spec.blueprint!.stages[step.name]!, "x-may")) problems.push(`${SPEC} ${step.name}: it has x-may, and what a routine's agent may do is fixed`);
   return { step, agent: factory.agents[step.agent]! };
 }
 
@@ -431,7 +443,9 @@ interface OfsStage {
   "x-model"?: unknown;
   /** hive's own key too: whether the stage's agent can use the web. */
   "x-web"?: unknown;
-  /** And this one: whether the stage's agent may commit, push and open a pull request. It may when the key isn't there. Only the blueprint's worker writes and pushes, so hive refuses `true` on a stage of any other worker, which can only read. */
+  /** And this one: what the stage's agent may do, `read`, `edit` or `change`. Without the key, it is `change` for the blueprint's worker and `read` for any other, which can only read, so hive refuses more on a stage of any other worker. */
+  "x-may"?: unknown;
+  /** A key that a stage once had for whether its agent may push, which `x-may` took the place of. hive refuses it. */
   "x-push"?: unknown;
   /** And this one: the label of the cards that the stage's agent gives. */
   "x-card"?: unknown;

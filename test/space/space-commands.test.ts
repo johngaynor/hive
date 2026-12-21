@@ -48,8 +48,10 @@ for (const [given, line] of MAKES) {
     assert.equal(readFileSync(path.join(folder, "hive.yaml"), "utf8"), `${line}\n`);
     assert.equal(readlinkSync(path.join(folder, "repos/repo")), checkout);
     assert.deepEqual(readdirSync(SPACES).filter((one) => one.startsWith(".")), [], "no half-made space is left");
-    const listed = JSON.parse(hive(checkout, "factories", "--json").stdout) as { spaces: { name: string; uses?: { called: string } }[] };
+    const listed = JSON.parse(hive(checkout, "factories", "--json").stdout) as { spaces: { name: string; uses?: { called: string }; factories: { graph?: { steps: object[] } }[] }[] };
     assert.equal(listed.spaces.find((space) => space.name === name)?.uses?.called, "hive's factory default");
+    const steps = listed.spaces.flatMap((space) => space.factories.flatMap((factory) => factory.graph?.steps ?? []));
+    assert.ok(steps.length > 0 && steps.every((step) => "may" in step && !("push" in step)), "each step of a graph says what its agent may do, and none whether it may push");
     assert.equal(factoryOf(checkout), FACTORY);
   });
 }

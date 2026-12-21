@@ -4,7 +4,7 @@ import { CARD_H, cardsOnSteps, layoutOf } from "../../herdr/mods/hive/flow.js";
 import { END, graphOf, readFactory } from "../../src/factory/factory.ts";
 
 /** A step of a made-up graph, with nothing but its name that the layout reads. */
-const step = (name: string) => ({ name, agent: "foreman", main: true, model: "", web: false, push: true, card: "", gates: [] });
+const step = (name: string) => ({ name, agent: "foreman", main: true, model: "", web: false, may: "change", card: "", gates: [] });
 /** A graph of `names`, that starts at the first, and has `edges` as `from>to`. */
 const graph = (names: string[], edges: string[]) => ({
   name: "made",

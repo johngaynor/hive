@@ -39,8 +39,8 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const canSlice = issue !== undefined && step.name === factory.first && handoffs.every((handoff) => starts.includes(handoff.step));
   const latest = hasOrigin(folder) ? latestOf(folder) : undefined;
   const { commands, settings, services } = readRepo(folder, latest);
-  // The main agent may push the card's branch at a step that pushes, and never the default one.
-  const branch = isMain && step.push && latest !== undefined ? git(folder, "branch", "--show-current") : "";
+  // The main agent may push the card's branch at a step that may change, and never the default one. Only the main agent's step can be one.
+  const branch = step.may === "change" && latest !== undefined ? git(folder, "branch", "--show-current") : "";
   const push = branch === "" || branch === latest?.branch ? undefined : branch;
   const last = isMain ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent) : undefined;
   // What a web page said stays in the session that read it, and out of the one that writes and pushes code.
@@ -80,7 +80,8 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   // Read before its session, so that a commit made meanwhile doesn't count as seen. A repo with no commit yet has none.
   const commit = !isMain && works(folder, "rev-parse", "--verify", "--quiet", "HEAD") ? { commit: git(folder, "rev-parse", "HEAD") } : {};
   const others = otherReposOf(folder);
-  const rights = isMain ? mainAgent(step.push) : OTHER_AGENTS;
+  // A step that may only read is told what any other agent's is, though the main agent's carries its session on.
+  const rights = step.may === "read" ? OTHER_AGENTS : mainAgent(step.may === "change");
   const reads = others.length === 0 ? rights : rights.replace(READ_OUTSIDE[0], READ_OUTSIDE[1]);
   const otherRepos = otherReposPrompt(others);
   const { id, cost, answer } = await runSession({
@@ -90,7 +91,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
     prompt: `${agent.prompt}\n\n${reads} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${space === null ? "" : `\n\n${spacePrompt(space)}`}${otherRepos === "" ? "" : `\n\n${otherRepos}`}${designs.length === 0 ? "" : `\n\n${designPrompt(designs, sourceOf(card)?.name)}`}${keptDesign === "" ? "" : `\n\n${keptDesign}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}${servicesUp === "" ? "" : `\n\n${servicesUp}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
-    may: !isMain ? "read" : step.push ? "change" : "edit",
+    may: step.may,
     web: step.web,
     commands,
     push,

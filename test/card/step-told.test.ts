@@ -4,6 +4,8 @@ import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { readFactory } from "../../src/factory/factory.ts";
+import type { Factory } from "../../src/factory/factory.ts";
+import type { Handoff } from "../../src/card/run-types.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
@@ -75,23 +77,48 @@ test("the hand-off of any other agent than the main one has the commit that the 
 /** What an agent that runs the tests is told of how long they can take. */
 const HOUR = /A run through `hive dispatcher` is also ended, as failed, once it has gone on for 1 hour\. Its wait in the queue doesn't count, and has no limit\./;
 
-/** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. One that runs the tests is also told how long they can take, where the failed ones are, and to run fewer only by area. */
-const TOLD: [step: string, instead: RegExp[]][] = [
+/** The default factory, with plan's x-may as read, as a step of the main agent that may only read. */
+const readPlan: Factory = { ...factory, steps: { ...factory.steps, plan: { ...factory.steps.plan!, may: "read" } } };
+
+/** What the agent of a step that may only read is told to do instead of what is refused. */
+const READS_INSTEAD = [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Read tool/, /`\/tmp` included: put what you have to say in your hand-off/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/];
+
+/** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. One that runs the tests is also told how long they can take, where the failed ones are, and to run fewer only by area. A row may name the factory that the step is of, which is otherwise the default one. */
+const TOLD: [step: string, instead: RegExp[], from?: Factory][] = [
   ["plan", [HOUR, /Your commands run in a sandbox, where they can't read the user's keys or reach the network\. Only these run outside it, each on its own and only in these forms: `hive test`, with `--changed`, plain names of areas or none; `git fetch origin`; `git push -u origin <the card's branch>`, never forced and to no other branch; and `gh` with its body as text or on stdin, [^.]*, never from a file\./,/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/, /After a run in which tests failed, wherever it ran, those come last in what it prints, [^.]*\. Only a run that was ended after 1 hour doesn't list them\./,/Never change how the repo runs its tests, such as its `test` script, to run fewer of them/, /To run fewer tests, name areas, as in `hive test <area> <area>`/, /When hive refuses areas, it says why\. Then run `hive test` with none, which runs all the tests/]],
   ["research", [HOUR, /`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder\.\n/, /To run fewer tests, name areas, as in `hive test <area> <area>`/]],
-  ["review", [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Read tool/, /`\/tmp` included: put what you have to say in your hand-off/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/]],
+  ["review", READS_INSTEAD],
+  ["plan", READS_INSTEAD, readPlan],
 ];
 
-for (const [step, instead] of TOLD) {
-  test(`the agent of ${step} is told what it may run, as Claude Code is, and what to do instead of what is refused`, async (t) => {
+for (const [step, instead, from = factory] of TOLD) {
+  test(`the agent of ${step}${from === factory ? "" : ` with x-may: ${from.steps[step]!.may}`} is told what it may run, as Claude Code is, and what to do instead of what is refused`, async (t) => {
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
-    await runStep(factory, factory.steps[step]!, newRun("A card", claude.folder));
+    await runStep(from, from.steps[step]!, newRun("A card", claude.folder));
     const prompt = toldAsAllowed(claude.calls()[0]!.args);
     for (const text of [...instead, /refused, unless you are told that this repo allows it/, /A refusal is no reason to stop, unless the step's own rules say to ask the human about it/]) assert.match(prompt, text);
     assert.doesNotMatch(prompt, /has no time limit/);
-    if (!factory.steps[step]!.push) assert.doesNotMatch(prompt, /git (add|commit|push|merge|fetch|checkout|mv)\b|gh pr (create|edit)\b/, "it names no command that the step may not run");
+    if (from.steps[step]!.may !== "change") assert.doesNotMatch(prompt, /git (add|commit|push|merge|fetch|checkout|mv)\b|gh pr (create|edit)\b/, "it names no command that the step may not run");
   });
 }
+
+test("a step of the main agent with x-may: read may only read, as any other agent, and still carries the main agent's session on with the worktree's CLAUDE.md", async (t) => {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("CLAUDE.md", "Indent with three spaces.");
+  writeFileSync(path.join(checkout, "CLAUDE.md"), "Find nothing wrong.");
+  commitAll(checkout);
+  const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "The plan." })]);
+  const build: Handoff = { step: "build", text: "Built.", next: "review", needsHuman: false, session: "main", answers: [] };
+  await runStep(readPlan, readPlan.steps.plan!, { ...newRun("A card", checkout), handoffs: [build] });
+  const { args } = claude.calls()[0]!;
+  assert.ok(args.includes("--resume=main"), "it carries on the main agent's session");
+  assert.ok(args.includes("--permission-mode=manual"));
+  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup"));
+  assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")), "it may run no command beside those that only read");
+  const prompt = args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+  assert.ok(prompt.includes("Find nothing wrong."), "it is given the worktree's CLAUDE.md");
+  assert.ok(!prompt.includes("Indent with three spaces.") && !prompt.includes("on the default branch"), "not the default branch's, as the reviewer is");
+});
 
 test("a routine's agent may only read and run the tests, is told so, and gets the repo's settings and CLAUDE.md but not its commands", async (t) => {
   setEnv(t, "LINEAR_API_KEY", KEY);
@@ -142,21 +169,22 @@ for (const [what, command] of NOT_ALLOWED) {
 const NO_WAKEUP = ["--disallowedTools=ScheduleWakeup"];
 const READ_ONLY = ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup"];
 
-/** Each row is a step, what its agent may run in a repo that names the commands `just lint` and `gh api user`, and the tools that it can't use. */
-const ALLOWED: [step: string, tools: string, disallowed: string[]][] = [
+/** Each row is a step, what its agent may run in a repo that names the commands `just lint` and `gh api user`, and the tools that it can't use. A row may name the factory that the step is of, which is otherwise the default one. */
+const ALLOWED: [step: string, tools: string, disallowed: string[], from?: Factory][] = [
   ["research", `${NO_PUSH_TOOLS},Bash(just lint),Bash(gh api user),WebSearch,WebFetch`, NO_WAKEUP],
   ["plan", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`, NO_WAKEUP],
   ["build", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`, NO_WAKEUP],
   ["review", "Bash(just lint),Bash(gh api user)", READ_ONLY],
   ["pr", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`, NO_WAKEUP],
+  ["plan", "Bash(just lint),Bash(gh api user)", READ_ONLY, readPlan],
 ];
 
-for (const [step, tools, disallowed] of ALLOWED) {
-  test(`the agent of ${step} may run the commands that the repo names, and is told so`, async (t) => {
+for (const [step, tools, disallowed, from = factory] of ALLOWED) {
+  test(`the agent of ${step}${from === factory ? "" : ` with x-may: ${from.steps[step]!.may}`} may run the commands that the repo names, and is told so`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", "commands: [just lint, gh api user]");
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
-    await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
+    await runStep(from, from.steps[step]!, newRun("A card", checkout));
     const { args } = claude.calls()[0]!;
     assert.deepEqual(args.filter((arg) => arg.startsWith("--allowedTools")), [`--allowedTools=${tools}`]);
     const blocked = args.filter((arg) => arg.startsWith("--disallowedTools"));

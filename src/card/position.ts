@@ -44,9 +44,9 @@ export function gatesOf({ gates }: Pick<Step, "gates">, { labels = [] }: Pick<Ru
   return gates.filter(({ label }) => label === undefined || labels.includes(label));
 }
 
-/** The step that the watch sends a card back to for what it saw on its pull request: the last that ran with the main agent and may push, or else the card's last step. */
+/** The step that the watch sends a card back to for what it saw on its pull request: the last that ran with the main agent and has `change`, so may push, or else the card's last step. */
 export function sentBackTo(factory: Factory, { handoffs }: Pick<Run, "handoffs">): string {
-  const pushes = handoffs.findLast(({ step }) => factory.steps[step]?.agent === factory.mainAgent && factory.steps[step]?.push === true);
+  const pushes = handoffs.findLast(({ step }) => factory.steps[step]?.agent === factory.mainAgent && factory.steps[step]?.may === "change");
   return (pushes ?? handoffs.at(-1)!).step;
 }
 

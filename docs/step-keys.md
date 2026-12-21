@@ -35,23 +35,34 @@ research:
 Its agent is told so, and nobody is asked. With `false`, or without the key, a search is refused. hive refuses a factory where it is anything else, and `hive show` says which steps have it.
 
 - **It holds for that step alone,** and what it read stays in its session. The main agent's next step starts a fresh one, and gets only the hand-off. When the same step runs again, such as after your answer, it goes on in its own session.
-- **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, [hold it to that with `x-push: false`](#keeping-a-step-from-pushing), and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
+- **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, [hold it to that with `x-may: edit` or `read`](#what-a-steps-agent-may-do), and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
 - **The repo can still stop it.** `WebSearch` or `WebFetch` under `deny` or `ask` in [its `.claude/settings.json`](what-an-agent-can-do.md#what-an-agent-can-do) is refused, since there is no one to ask.
 
-## Keeping a step from pushing
+## What a step's agent may do
 
-The main agent can't commit, push or open a pull request at a step that has `x-push: false` in `factory.yaml`, hive's own key as `x-model` is:
+A step in `factory.yaml` says what its agent may do with `x-may`, hive's own key as `x-model` is, since the Open Factory Spec has no field for it:
 
 ```yaml
 research:
   worker: foreman
-  x-push: false
+  x-may: edit
 ```
 
-It can still change files, run `hive test`, run `git restore` and `git rm`, and read with `git` and `gh`. It is told only of [the commands that it can run](what-an-agent-can-do.md#what-an-agent-can-do). With `true`, or without the key, it can run all of them. hive refuses a factory where it is anything else, or where it is `true` on a step of another agent, and `hive show` says which steps have it as `false`.
+It takes one of three values:
 
-- **It holds for that step alone.** The step after one that can use the web starts a fresh session, and any other step carries on the main agent's session with its own commands.
-- **Only the main agent writes and pushes.** Only the blueprint's worker may change files, commit, push or open a pull request, and any other agent can only read. So hive refuses a factory with `x-push: true` on a step of any other worker, and says which step, as `factory.yaml review: its x-push can only be true for a step of foreman, the blueprint's worker, since any other agent can only read`. `x-push: false` there, or no key, is taken.
+- **`change`:** the agent may change files, commit, push and open a pull request. It can run all of [the commands that the main agent can](what-an-agent-can-do.md#what-an-agent-can-do).
+- **`edit`:** it may change files, run `hive test`, run `git restore` and `git rm`, and read with `git` and `gh`, but not commit, push or open a pull request. It is told only of the commands that it can run.
+- **`read`:** it may change nothing, and run only commands that only read, as [any agent but the main one](what-an-agent-can-do.md#what-an-agent-can-do).
+
+Without the key, a step of the blueprint's worker is `change`, and a step of any other is `read`. [The default factory](../README.md#the-default-factory) names it on every step: `edit` on research, `read` on review, and `change` on the rest. `hive show` prints `may change files, but not commit, push or open a pull request` under a step with `edit`, and `may only read` under one with `read`.
+
+hive refuses a factory where it is anything else, and says which step, as `factory.yaml plan: its x-may must be read, edit or change`.
+
+- **It holds for that step alone.** The step after one that can use the web starts a fresh session, and any other step of the main agent carries on its session with its own commands.
+- **Only the main agent changes files.** Only the blueprint's worker may change files, commit, push or open a pull request, so a step of any other worker takes only `read`. hive refuses a factory otherwise, with the step's and the workers' names, as `factory.yaml review: its x-may can only be read for a step of reviewer, since only foreman, the blueprint's worker, may change files`.
+- **A step of the main agent can be `read`.** It gets what any other agent's step gets, and still carries on the main agent's session, with the worktree's `CLAUDE.md`, as its other steps have.
+- **The watch sends a pull request's trouble to a step with `change`.** It goes back to [the last step that ran with the main agent and has `change`](watching-the-cards.md#watching-the-cards).
+- **A routine's step can't have it.** What a routine's agent may do is fixed, so hive refuses one whose step has the key, as `factory.yaml look: it has x-may, and what a routine's agent may do is fixed`.
 - **The repo can still allow such a command.** One that [its `hive.yaml` names](more-commands-for-the-agents.md#more-commands-for-the-agents), such as a `git push`, runs in every step.
 - **It doesn't hold the tests.** The agent can write a test and run it, and [a test can do anything that you can](what-an-agent-can-do.md#what-an-agent-can-do).
 
