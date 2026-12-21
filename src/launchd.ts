@@ -17,7 +17,7 @@ import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { HiveError } from "./error.ts";
 import { hiveFolder, writeOwn } from "./files.ts";
-import { quoted } from "./tests/tests.ts";
+import { quoted } from "./plain.ts";
 
 /** Which process of hive an agent runs, of which there is one at most: the worker, the dispatcher or the notifier. */
 export type Kind = "worker" | "dispatcher" | "notifier";

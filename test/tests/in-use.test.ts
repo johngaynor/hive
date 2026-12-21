@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { noteInUse } from "../../src/tests/in-use.ts";
-import { logTests } from "../../src/log.ts";
+import { logTests } from "../../src/card/log.ts";
 import { lock } from "../../src/lock.ts";
 import { lockRun, saveRun } from "../../src/card/run-file.ts";
 import { noteTests, reportTests } from "../../src/tests/tests-report.ts";

@@ -4,8 +4,8 @@
 // the tests failed. It reads the log and changes nothing.
 
 import { readFileSync } from "node:fs";
-import type { Entry } from "../log.ts";
-import { logOf } from "../log.ts";
+import type { Entry } from "./log.ts";
+import { logOf } from "./log.ts";
 
 /** What hive log says when the log has no line yet. */
 export const NOTHING_LOGGED = "Nothing is logged yet. Each step of a card adds to the log as it starts and ends.";

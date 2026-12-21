@@ -8,7 +8,7 @@
 import { cardsFrom, hasCard } from "../card/breakdown.ts";
 import { NotACard, readCard, whoPutThere } from "../card/card.ts";
 import type { Closed, Dependent } from "../card/card.ts";
-import { noteDid } from "../log.ts";
+import { noteDid } from "../card/log.ts";
 import { holdOf } from "../card/run-file.ts";
 import type { Merged } from "../card/run-types.ts";
 import { factoryOf, spaceLabel, whoseFactory } from "../spec/space.ts";

@@ -14,7 +14,7 @@ import { EVENTS } from "../card/events.ts";
 import type { Event, EventName } from "../card/events.ts";
 import { readRun } from "../card/run-file.ts";
 import type { Card } from "../../herdr/mods/hive/cards.ts";
-import { readLines } from "../log.ts";
+import { readLines } from "../card/log.ts";
 import { NOTIFYING, notifierFile } from "../tests/reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";

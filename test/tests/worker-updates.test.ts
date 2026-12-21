@@ -6,7 +6,7 @@ import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
-import { codeIn } from "../../src/code.ts";
+import { codeIn } from "../../src/git/code.ts";
 import { HOST } from "../../src/tests/reach.ts";
 import { git } from "../../src/git/git.ts";
 import { work } from "../../src/tests/worker.ts";

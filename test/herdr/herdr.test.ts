@@ -13,7 +13,7 @@ import type { Dispatcher, Notifier, Routines } from "../../herdr/mods/hive/cards
 import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
 import { SessionError } from "../../src/agent/claude.ts";
 import { END, readRoutine } from "../../src/spec/factory.ts";
-import { appendLine, logStep, logTests } from "../../src/log.ts";
+import { appendLine, logStep, logTests } from "../../src/card/log.ts";
 import { DISPATCHING, NOTIFYING, OWN, dispatcherFile, notifierFile } from "../../src/tests/reach.ts";
 import type { WorkerState } from "../../src/tests/reach.ts";
 import { routines } from "../../src/routine/routine.ts";

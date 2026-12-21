@@ -17,7 +17,7 @@ import type { TestContext } from "node:test";
 import { lineNow } from "../herdr/mods/hive/tests.ts";
 import type { Use } from "../src/tests/compute.ts";
 import { dispatch } from "../src/tests/dispatcher.ts";
-import type { Did, Entry } from "../src/log.ts";
+import type { Did, Entry } from "../src/card/log.ts";
 import { ask } from "../src/tests/reach.ts";
 import { git } from "../src/git/git.ts";
 import { lockRun, saveRun } from "../src/card/run-file.ts";
