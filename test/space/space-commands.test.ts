@@ -1,7 +1,7 @@
 // Starts hive: space, factories, watching
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -744,6 +744,69 @@ for (const [what, ask, saying] of REPO_REFUSED) {
     const { refused } = JSON.parse(json.stdout) as { refused: string };
     assert.ok(refused.includes(says), `${says} is in ${refused}`);
     assert.deepEqual(spacesAndRepos(), before);
+  });
+}
+
+/** A folder in no checkout with the folder inside in it, which the space's repos has a link to as `web`, beside A. */
+function linkedOutside(t: TestContext, space: string): { folder: string; inside: string } {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-plain-")));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const inside = path.join(folder, "inside");
+  mkdirSync(inside);
+  symlinkSync(inside, path.join(space, "repos/web"));
+  return { folder, inside };
+}
+
+/** Each row is what can't be read, which folder is shut for it and with what mode, for the space `name` in `space` with repo A, and repo B in none, what follows the space in hive space repo, and what hive says of it. */
+const REPO_UNREAD: [what: string, shut: (t: TestContext, space: string) => string, mode: number, args: (it: { b: string; old: string }) => string[], says: (space: string) => string][] = [
+  ["the space's repos can't be read, with a name to remove", (_, space) => path.join(space, "repos"), 0o000, () => ["--remove", "web"], (space) => `can't be taken out, since hive can't read ${space}/repos: EACCES: permission denied, `],
+  ["the space's repos can't be read, with --remove", (_, space) => path.join(space, "repos"), 0o000, () => ["--remove"], (space) => `can't be taken out, since hive can't read ${space}/repos: EACCES: permission denied, `],
+  ["the space's repos can't be read, with a new repo", (_, space) => path.join(space, "repos"), 0o000, ({ b }) => [b], (space) => `can't be changed, since hive can't read ${space}/repos: EACCES: permission denied, `],
+  ["the space's repos can be listed, but not what is in it read", (_, space) => path.join(space, "repos"), 0o444, () => ["--remove", "web"], (space) => `can't be taken out, since hive can't read ${space}/repos: EACCES: permission denied, `],
+  ["the space's folder can't be read", (_, space) => space, 0o000, () => ["--remove", "web"], (space) => `can't be taken out, since hive can't read ${space}/repos: EACCES: permission denied, `],
+  ["the folder of all the spaces can't be read", () => SPACES, 0o000, () => ["--remove", "web"], (space) => `can't be taken out, since hive can't read ${space}: EACCES: permission denied, `],
+  ["a link that is left leads into a folder that can't be read", (t, space) => linkedOutside(t, space).folder, 0o000, ({ old }) => ["--remove", path.basename(old)], () => "can't be taken out, since hive can't read where repos/web leads, so it can't tell which repos the space would still have: EACCES: permission denied, "],
+  ["a link that is left leads to a folder that can't be read", (t, space) => linkedOutside(t, space).inside, 0o000, ({ old }) => ["--remove", path.basename(old)], () => "can't be taken out, since hive can't read where repos/web leads, so it can't tell which repos the space would still have: EACCES: permission denied, "],
+];
+
+for (const [what, shut, mode, argsOf, saysOf] of REPO_UNREAD) {
+  test(`when ${what}, hive space repo says why, with exit 1, and changes nothing, also with --json`, (t) => {
+    const it = twoRepos(t);
+    const folder = shut(t, it.space);
+    const [args, says] = [["space", "repo", it.name, ...argsOf(it)], saysOf(it.space)];
+    const before = spacesAndRepos();
+    chmodSync(folder, mode);
+    try {
+      const plain = hive(it.b, ...args);
+      assert.deepEqual([plain.status, plain.stdout], [1, ""], plain.stderr);
+      assert.ok(plain.stderr.startsWith(`The repo of the space ${it.name} ${says}`), `${says} is in ${plain.stderr}`);
+      const json = hive(it.b, ...args, "--json");
+      assert.deepEqual([json.status, json.stderr], [1, ""]);
+      const { refused } = JSON.parse(json.stdout) as { refused: string };
+      assert.ok(refused.startsWith(`The repo of the space ${it.name} ${says}`), `${says} is in ${refused}`);
+    } finally {
+      chmodSync(folder, 0o755); // So that it can be cleared away.
+    }
+    assert.deepEqual(spacesAndRepos(), before);
+  });
+}
+
+for (const args of [["--remove", "web"], ["--remove"]]) {
+  test(`hive space repo ${args.join(" ")} takes out a link that leads into a folder that can't be read, and says that it can't tell whether a watch runs there`, (t) => {
+    const { a, space, name, old } = twoRepos(t);
+    const { folder, inside } = linkedOutside(t, space);
+    chmodSync(folder, 0o000);
+    try {
+      const { status, stdout, stderr } = hive(a, "space", "repo", name, ...args, "--json");
+      assert.equal(status, 0, stderr);
+      const { links, untouched } = JSON.parse(stdout) as { links: { removed: { link: string; to: string }[] }; untouched: string[] };
+      assert.deepEqual(links.removed.filter(({ link }) => link === "repos/web"), [{ link: "repos/web", to: inside }]);
+      assert.ok(untouched[0]!.startsWith("hive can't read where repos/web led, so it can't tell whether a hive watch runs there that has to be started again: EACCES: permission denied, "), untouched[0]);
+      assert.equal(untouched.length, args.length === 2 ? 1 : 2, "only --remove with no name leaves the space with no repo");
+    } finally {
+      chmodSync(folder, 0o755); // So that it can be cleared away.
+    }
+    assert.deepEqual(readdirSync(path.join(space, "repos")), args.length === 2 ? [path.basename(old)] : []);
   });
 }
 

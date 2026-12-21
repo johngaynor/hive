@@ -9,7 +9,7 @@
 // person may expect it to have changed. With dryRun, it checks the same and
 // writes nothing.
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -341,21 +341,45 @@ function lstatIn(file: string): Stats | null {
   }
 }
 
-/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out, or only the one named `only` when that is given, also when it is empty. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has. With `only`, it refuses a name that is no link in its repos, and leaves everything else there alone, link or not. It notes each watch that runs for a repo that the space had or that it puts in, since that watch has to be started again. */
+/** What `read` gives, or when the file system won't let it, it throws what `refuse` makes of why. */
+function readOr<T>(read: () => T, refuse: (why: string) => HiveError): T {
+  try {
+    return read();
+  } catch (error) {
+    throw refuse((error as Error).message);
+  }
+}
+
+/** The real path of the git checkout that `link` leads to, or null when it leads nowhere, or to something else. It throws what the file system said when that can't be read, since a folder that can't be read may be a checkout. */
+function checkoutAt(link: string): string | null {
+  try {
+    const real = realpathSync.native(link);
+    if (!statSync(real).isDirectory()) return null;
+    if (checkoutOf(real) !== null) return real;
+    accessSync(real, constants.R_OK | constants.X_OK); // git finds no checkout in a folder that it can't read either.
+    return null;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return null;
+    throw error;
+  }
+}
+
+/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out, or only the one named `only` when that is given, also when it is empty. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has. With `only`, it refuses a name that is no link in its repos, and leaves everything else there alone, link or not. It refuses too when it can't read the space, its repos or where a link that would stay leads, and only notes that of a link that it takes out. It notes each watch that runs for a repo that the space had or that it puts in, since that watch has to be started again. */
 export function changeRepo({ space: name, repo: given, only, dryRun = false }: { space: string; repo: string; only?: undefined; dryRun?: boolean } | { space: string; repo: null; only?: string; dryRun?: boolean }): SpaceChange {
   const all = path.join(homedir(), ".hive/spaces");
   const folder = path.join(all, name);
   const refuse = (why: string) => new HiveError(`The repo of the space ${name === "" ? "with no name" : name} can't be ${given === null ? "taken out" : "changed"}, since ${why}`);
-  const isSpace = name !== "" && !name.includes("/") && !name.includes("\0") && !name.startsWith(".") && statSync(folder, { throwIfNoEntry: false })?.isDirectory() === true;
+  const isSpace = name !== "" && !name.includes("/") && !name.includes("\0") && !name.startsWith(".") && readOr(() => statSync(folder, { throwIfNoEntry: false }), (why) => refuse(`hive can't read ${folder}: ${why}`))?.isDirectory() === true;
   if (!isSpace) throw refuse(`there is no such space in ${all}. hive factories lists the spaces there are.`);
 
   const repos = path.join(folder, "repos");
-  const there = lstatSync(repos, { throwIfNoEntry: false });
+  const unread = (why: string) => refuse(`hive can't read ${repos}: ${why}`);
+  const there = readOr(() => lstatSync(repos, { throwIfNoEntry: false }), unread);
   if (there !== undefined && !there.isDirectory()) throw refuse(`${repos} is no folder. Move it out of the way, and run this again.`);
-  const entries = there === undefined ? [] : readdirSync(repos).sort();
-  const isLink = (one: string) => lstatSync(path.join(repos, one)).isSymbolicLink();
-  const links = entries.filter(isLink);
-  const linkTo = (one: string) => ({ link: path.join("repos", one), to: readlinkSync(path.join(repos, one)) });
+  const entries = there === undefined ? [] : readOr(() => readdirSync(repos).sort(), unread);
+  const links = readOr(() => entries.filter((one) => lstatSync(path.join(repos, one)).isSymbolicLink()), unread);
+  const linkTo = (one: string) => ({ link: path.join("repos", one), to: readOr(() => readlinkSync(path.join(repos, one)), unread) });
   if (only === undefined) {
     const notLinks = entries.filter((one) => !links.includes(one));
     if (notLinks.length > 0) throw refuse(`these in ${repos} are no links, and hive removes only links:\n${notLinks.map((one) => `  ${path.join(repos, one)}`).join("\n")}\nMove them out of repos, and run this again.`);
@@ -380,15 +404,19 @@ export function changeRepo({ space: name, repo: given, only, dryRun = false }: {
   const touched = new Set<string>();
   let hasRepo = made !== null;
   for (const one of links) {
-    let real: string;
+    const goes = going.includes(one);
+    let real: string | null;
     try {
-      real = realpathSync.native(path.join(repos, one));
-    } catch {
-      continue; // It leads nowhere, so no watch runs for it.
+      real = checkoutAt(path.join(repos, one));
+    } catch (error) {
+      const why = (error as Error).message;
+      if (!goes) throw refuse(`hive can't read where repos/${one} leads, so it can't tell which repos the space would still have: ${why}\nLet hive read it, or take that link out first: hive space repo "${name}" --remove "${one}"`);
+      untouched.push(`hive can't read where repos/${one} led, so it can't tell whether a hive watch runs there that has to be started again: ${why}`);
+      continue;
     }
-    if (!statSync(real).isDirectory() || checkoutOf(real) === null) continue;
+    if (real === null) continue; // It leads to no repo, so no watch runs for it.
     touched.add(real);
-    if (!going.includes(one)) hasRepo = true;
+    if (!goes) hasRepo = true;
   }
   if (made !== null) touched.add(made.to);
   for (const checkout of touched) {
