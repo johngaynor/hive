@@ -953,10 +953,10 @@ It also works from a git hook or `git rebase --exec`: the tests run on the check
 To run only some of the tests, name their areas, as a card's agent does. With none, they all run:
 
 ```sh
-hive test tests card/step
+hive test tests card/run
 ```
 
-hive hands the names to `just test`, each once, and the repo says what an area is. In hive's own repo it is a path under `test/`, either a folder or a file without `.test.ts`. So this runs every test file under `test/tests/` and `test/card/step.test.ts`, `hive test watch` runs every test file under `test/watch/`, and `hive test watch/watch-main` runs only `test/watch/watch-main.test.ts`. An area with no such folder and no such file fails the run there, with a line that names both, before any test runs.
+hive hands the names to `just test`, each once, and the repo says what an area is. In hive's own repo it is a path under `test/`, either a folder or a file without `.test.ts`. So this runs every test file under `test/tests/` and `test/card/run.test.ts`, `hive test watch` runs every test file under `test/watch/`, and `hive test watch/watch-main` runs only `test/watch/watch-main.test.ts`. An area with no such folder and no such file fails the run there, with a line that names both, before any test runs.
 
 That is so wherever hive runs the tests: in the checkout, through [the dispatcher](#taking-turns-with-the-tests), and on [other machines](#running-the-tests-on-other-machines).
 
@@ -984,7 +984,7 @@ A file area inside a folder area that it picked too, such as `watch/watch-main` 
 
 ```
 hive test --changed runs these areas:
-  card/step, for test/card/step.test.ts
+  card/run, for test/card/run.test.ts
   install, for test/install.test.ts, which starts hive notifier, whose modules reach src/notify/run.ts
   routine, for src/routine/routine.ts, whose imports reach src/card/events.ts
   watch, for src/watch/watch-main.ts
