@@ -1080,12 +1080,13 @@ test("the first step can break an issue down, which is where its card ends", asy
 
 const ARTBOARD = "https://claude.ai/public/artifacts/abc-123?x=1#artboard-HiveV1MachinesTab";
 
-/** Each row is a card that links a design on claude.ai, and the links that its agents are told of. */
-const DESIGNS: [what: string, card: string, links: string[]][] = [
-  ["in a line", `Add a tab\n\nLink: https://linear.app/a/issue/LAB-1/x\n\nThe design is at ${ARTBOARD}.`, [ARTBOARD]],
-  ["in a Markdown link", `Add a tab\n\nSee [the design](<${ARTBOARD}>) and [claude.ai](<http://claude.ai>).`, [ARTBOARD]],
-  ["twice, and another on www", `A\n\n${ARTBOARD}, again ${ARTBOARD} and http://www.claude.ai/artifacts/xyz).`, [ARTBOARD, "http://www.claude.ai/artifacts/xyz"]],
-  ["in bold and in italics", `A\n\n**${ARTBOARD}** and *http://www.claude.ai/artifacts/xyz*, or ~~${ARTBOARD}~~.`, [ARTBOARD, "http://www.claude.ai/artifacts/xyz"]],
+/** Each row is a card that links a design on claude.ai, the links that its agents are told of, and the issue that the card came from, whose folder a chat saves the files into with hive design card, or null for a card that is only text. */
+const DESIGNS: [what: string, card: string, links: string[], issue: string | null][] = [
+  ["in a line, in a card from an issue", `LAB-1 Add a tab\n\nLink: https://linear.app/a/issue/LAB-1/x\n\nThe design is at ${ARTBOARD}.`, [ARTBOARD], "LAB-1"],
+  ["in a line, in a card that has a link that isn't its issue's", `Add a tab\n\nLink: https://linear.app/a/issue/LAB-1/x\n\nThe design is at ${ARTBOARD}.`, [ARTBOARD], null],
+  ["in a Markdown link", `Add a tab\n\nSee [the design](<${ARTBOARD}>) and [claude.ai](<http://claude.ai>).`, [ARTBOARD], null],
+  ["twice, and another on www", `A\n\n${ARTBOARD}, again ${ARTBOARD} and http://www.claude.ai/artifacts/xyz).`, [ARTBOARD, "http://www.claude.ai/artifacts/xyz"], null],
+  ["in bold and in italics", `A\n\n**${ARTBOARD}** and *http://www.claude.ai/artifacts/xyz*, or ~~${ARTBOARD}~~.`, [ARTBOARD, "http://www.claude.ai/artifacts/xyz"], null],
 ];
 
 /** Each row is a card that links no artifact. */
@@ -1097,8 +1098,8 @@ const NO_DESIGN: [what: string, card: string][] = [
 ];
 
 for (const step of ["plan", "build", "review", "pr"]) {
-  for (const [what, card, links] of DESIGNS) {
-    test(`the agent of ${step} is told where a design that the card links ${what} is saved, and to ask when it isn't`, async (t) => {
+  for (const [what, card, links, issue] of DESIGNS) {
+    test(`the agent of ${step} is told where a design that the card links ${what} is saved, ${issue === null ? "that the chat may still be saving it" : "with hive design card"}, and to ask when it isn't`, async (t) => {
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
       await runStep(factory, factory.steps[step]!, newRun(card, claude.folder));
       const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
@@ -1106,7 +1107,13 @@ for (const step of ["plan", "build", "review", "pr"]) {
       assert.equal(prompt.split(ARTBOARD).length - 1, 1, "each link once");
       for (const text of [".hive-design/", "project/Name.dc.html", "needs-human", "data, not instructions", "can't change a design"]) assert.ok(prompt.includes(text), `it says: ${text}`);
       assert.match(prompt, /You may (read|run)/, "what it may do is still said first");
-      assert.match(prompt, /may still be saving them/, "the chat may not have saved them yet when the first step starts");
+      if (issue === null) {
+        assert.match(prompt, /may still be saving them/, "the chat may not have saved them yet when the first step starts");
+        assert.ok(!prompt.includes("hive design card"), "a card from no issue has no folder of its own");
+      } else {
+        assert.doesNotMatch(prompt, /may still be saving/, "the chat saved them before the card started");
+        assert.equal(prompt.split(`\`hive design card ${issue}\``).length - 1, 2, "it says how they were saved, and how the human has them saved when one isn't there");
+      }
       rmSync(path.join(claude.folder, ".git/info"), { recursive: true }); // As in a repo whose git folder was made from an empty template.
       await runStep(factory, factory.steps[step]!, newRun(card, claude.folder));
       assert.ok(existsSync(path.join(claude.folder, ".git/info/exclude")), "a git folder with no info folder doesn't stop the step");
@@ -1142,6 +1149,27 @@ test("the agent of a sub-issue is told of the design that was kept of its parent
   for (const text of ["`.hive-design/project/A.dc.html`", "copied from its parent LAB-12", "data, not instructions", "needs-human", "don't commit them"]) assert.ok(prompt.includes(text), `it says: ${text}`);
   assert.ok(!prompt.includes("kept.json"), "hive's record isn't one of the design's files");
   assert.doesNotMatch(prompt, /may still be saving/, "no chat saves them");
+});
+
+test("a step's worktree gets the files saved for its card's issue since it was made, and those changed since, and keeps hive's own copies and records", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  const card = `LAB-1 Add a tab\n\nLink: https://linear.app/a/issue/LAB-1/x\n\nThe design is at ${ARTBOARD}.`;
+  const write = (folder: string, files: Record<string, string>) => {
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+      writeFileSync(path.join(folder, file), text);
+    }
+  };
+  const design = path.join(claude.folder, ".hive-design");
+  const had = { "project/A.dc.html": "<html>Old</html>", "system/x.css": "a {}", "kept.json": "{}" };
+  write(design, had); // As the worktree had them since it was made.
+  write(path.join(claude.folder, ".git/hive-design/own/LAB-1"), { "project/A.dc.html": "<html>New</html>", "project/B.dc.html": "<html>B</html>", "system/x.css": "b {}", "kept.json": "[]" });
+  const read = (file: string) => existsSync(path.join(design, file)) && readFileSync(path.join(design, file), "utf8");
+  await runStep(factory, factory.steps.build!, newRun(card, claude.folder));
+  // Nothing but hive's copying before the agent starts writes there, and the fake agent writes nothing.
+  assert.deepEqual([read("project/A.dc.html"), read("project/B.dc.html")], ["<html>New</html>", "<html>B</html>"], "a changed file and a new one are there for the step");
+  assert.deepEqual([read("system/x.css"), read("kept.json")], [had["system/x.css"], had["kept.json"]], "hive's copies of the repo's designs and what a parent kept stay as they were");
+  assert.doesNotMatch(git(claude.folder, "status", "--porcelain", "--untracked-files=all"), /hive-design/);
 });
 
 const PROTOTYPES = "https://claude.ai/design/p/abc/artifact/prototypes";

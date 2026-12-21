@@ -10,6 +10,7 @@ import { fileOf, git } from "../../src/git/git.ts";
 import { holdOf, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
+import { ownDesignFolder } from "../../src/spec/design.ts";
 import { besidesStatuses, clonedRepo, closing, closingLinear, didOf, fakeGh, fakeLinear, ghPull, linearWith, newRun } from "../fake-claude.ts";
 import { BRANCH, CLOSES_PARENT, ENDS_PARENT, LAB, commitOn, fromIssue, opened, watched } from "../fake-watch.ts";
 
@@ -40,16 +41,26 @@ test("a card that merged is cleared away, with its branch and the runs of its te
 
 const ISSUE = { number: 12, title: "A card", parent: { number: 10, title: "Export orders" } };
 
+/** Saves a file of LAB-12's own design, as a chat does with hive design card, and gives back its folder. */
+function saveOwnDesign(checkout: string): string {
+  const own = ownDesignFolder(checkout, "LAB-12");
+  mkdirSync(path.join(own, "project"), { recursive: true });
+  writeFileSync(path.join(own, "project/A.dc.html"), "<html>A</html>");
+  return own;
+}
+
 for (const held of [false, true]) {
   test(`the issue of a card that merged${held ? " while the human had it stopped" : ""} is closed, and no other`, async (t) => {
     const { checkout, folder, watch, told } = fromIssue(t, "MERGED");
     const { changes } = linearWith(t, [ISSUE, { ...ISSUE.parent, subIssues: [ISSUE, { number: 11, title: "Other card" }] }]);
     if (held) holdOf(folder).put();
+    const own = saveOwnDesign(checkout);
     assert.deepEqual(await pass(watch), []);
     assert.deepEqual(didOf(checkout), ["LAB-12: Merged, #1. Its worktree and branch are gone."], "the card goes by its issue's name");
     assert.deepEqual(changes(), [{ issue: "id-12", state: "done" }]);
     assert.deepEqual(told, [{ ...LAB, closed: "now" }]);
     assert.equal(existsSync(folder), false);
+    assert.equal(existsSync(own), false, "the files that a chat saved for the issue go with its worktree");
   });
 }
 
@@ -101,11 +112,14 @@ for (const [what, fails, text, last, parent] of WHILE_KEPT) {
     next.on.parent = watch.on.parent = (line) => lines.push(line);
     const notes = path.join(folder, "notes.txt");
     writeFileSync(notes, "Mine");
+    const own = saveOwnDesign(checkout);
     assert.match((await pass(watch))[0]!.text, text);
     const asked = requests.length;
     assert.match((await pass(next))[0]!.text, text, "a watch that was started since knows too");
+    assert.ok(existsSync(own), "the files that a chat saved for the issue stay while its worktree does");
     rmSync(notes);
     assert.deepEqual(await pass(watch), []);
+    assert.equal(existsSync(own), false, "and go with it");
     assert.equal(requests.length, asked);
     assert.deepEqual(told, [last]);
     assert.equal(lines.length, parent === null ? 0 : 1, lines.join("\n"));

@@ -1,0 +1,18 @@
+schemaVersion: "0.1"
+name: Lessons
+description: Reads the repo's last 100 merged pull requests for the faults that keep coming back, and gives one card that proposes a line for REVIEW.md or a CLAUDE.md for each one seen on 3 or more
+repositories: []                # none, since it works in any repo
+x-pulls: 100                    # hive gives the agent the bodies of the last 100 merged pull requests, as files
+workerDefaults:
+  harness: { type: claude-code, model: "" }
+blueprint:
+  worker: reader
+  start: { to: read }
+  stages:
+    read:
+      worker: reader
+      x-model: opus
+      x-card: Flow/research      # its research step checks the proposals and asks which to keep, so the routine doesn't
+      prompt: { file: stages/read.md }
+      outputs: How many pull requests were read, then each kind of fault that recurs, with what it is, how many pull requests had it and which, and whether it is listed already.
+      to: end
