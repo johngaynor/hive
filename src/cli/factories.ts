@@ -1,0 +1,49 @@
+// The hive show and hive factories commands: each says what a factory, or each
+// space with its factories, holds, for a person.
+
+import { homedir } from "node:os";
+import path from "node:path";
+import type { Factory } from "../spec/factory.ts";
+import type { SpaceListing } from "../spec/space.ts";
+
+export function show(factory: Factory): string {
+  const lines = [`${factory.name}, for ${factory.repos.join(", ") || "any repo"}`, `Starts at ${factory.first}`];
+  for (const { label, step } of factory.labelled) lines.push(`Starts at ${step}, for a card with the label ${label}`);
+  for (const step of Object.values(factory.steps)) {
+    const own = step.agent === factory.mainAgent ? "the main agent" : "a fresh session";
+    lines.push("", `${step.name} (${step.agent}, ${own})`);
+    if (step.model !== "") lines.push(`  runs on ${step.model}`);
+    if (step.web) lines.push("  can search the web and read pages");
+    if (!step.push) lines.push("  may not commit, push or open a pull request");
+    if (step.services !== "none") lines.push(`  brings up services: ${typeof step.services === "string" ? step.services : step.services.join(", ")}`);
+    if (step.keepServices) lines.push("  keeps its services up while its pull request is open");
+    for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}${gate.label === undefined ? "" : ` Only for a card with the label ${gate.label}`}`);
+    for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
+  }
+  return lines.join("\n");
+}
+
+/** Each space, for a person: which factory it uses or why none, whether it has a CLAUDE.md that its cards' steps are given, then its own factories and hive's, with what is wrong with each that can't be used. */
+export function factoriesText(spaces: SpaceListing[]): string {
+  if (spaces.length === 0) return `There are no spaces in ${path.join(homedir(), ".hive/spaces")}.`;
+  const indent = (text: string, by: string) => text.split("\n").map((line) => `${by}${line}`).join("\n");
+  return spaces
+    .map(({ name, folder, claudeMd, uses, problem, factories }) => {
+      const lines = [`${name}, in ${folder}`];
+      if (uses !== undefined) lines.push(`  Uses ${uses.called}`);
+      lines.push(claudeMd ? "  Has a CLAUDE.md, which each step of its cards is given" : "  Has no CLAUDE.md");
+      if (problem !== undefined) lines.push(`  No card of it starts:`, indent(problem, "    "));
+      for (const [whose, title] of [["space", "Its own factories:"], ["hive", "hive's factories:"]] as const) {
+        const listed = factories.filter((factory) => factory.whose === whose);
+        if (listed.length === 0) continue;
+        lines.push(`  ${title}`);
+        for (const factory of listed) {
+          const hides = factory.hides ? `, which hides hive's factory ${factory.name}` : "";
+          if (factory.problems === undefined) lines.push(`    ${factory.name}${hides}`);
+          else lines.push(`    ${factory.name}${hides}, ${hides === "" ? "which" : "and"} can't be used:`, ...factory.problems.map((one) => indent(`- ${one}`, "      ")));
+        }
+      }
+      return lines.join("\n");
+    })
+    .join("\n\n");
+}
