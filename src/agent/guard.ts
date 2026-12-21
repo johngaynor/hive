@@ -3,7 +3,9 @@
 // and the git and gh commands that need a sign-in. Those run with the user's
 // full rights, so this takes each of them only in a form that it knows to be
 // safe, and refuses any other spelling of them. It also refuses what reaches
-// the keychain, and a command that asks to run outside the sandbox.
+// the keychain, and a command that asks to run outside the sandbox. And it
+// refuses a git command, in or out of the sandbox, that could read a file
+// outside the card's folder, such as by `--pathspec-from-file` or `-F`.
 //
 // It is given the session's folder, the git folder that the folder had as the
 // session began, and the card's branch when it may push one, as `--folder=`,
@@ -17,7 +19,7 @@
 // file for a body that the agent names, so only the guard's own reaches gh.
 
 import { randomUUID } from "node:crypto";
-import { readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { hiveFolder } from "../files.ts";
 
@@ -462,6 +464,187 @@ let budget = Infinity;
 /** What `judge()` lets `isGuarded` read of a command of this length: a few times the command itself, and enough for every command that an agent writes. */
 const budgetFor = (length: number) => 1_000_000 + 20 * length;
 
+/**
+ * The options of git that read a file's content, by the commands that take
+ * them: the long ones, each with whether it takes a value, which may only be
+ * `-` for stdin, and the short ones. Beside them, the options that take a
+ * value that isn't a file, so that it isn't taken for an option or a path:
+ * the short ones that take the rest of their word or else the next word, the
+ * short ones that take only the rest of their word, as in `-Skey`, and the
+ * long ones that take the next word when they have no `=`.
+ */
+const READS: Record<string, { long: [name: string, value: boolean][]; short: string; next: string; attached: string; longValues: string[] }> = {
+  add: { long: [["pathspec-from-file", true]], short: "", next: "", attached: "", longValues: [] },
+  checkout: { long: [["pathspec-from-file", true]], short: "", next: "bB", attached: "", longValues: [] },
+  restore: { long: [["pathspec-from-file", true]], short: "", next: "s", attached: "", longValues: ["source"] },
+  rm: { long: [["pathspec-from-file", true]], short: "", next: "", attached: "", longValues: [] },
+  commit: {
+    long: [
+      ["pathspec-from-file", true],
+      ["file", true],
+      ["template", true],
+    ],
+    short: "Ft",
+    next: "mcCU",
+    attached: "Su",
+    longValues: ["message", "author", "date", "reuse-message", "reedit-message", "fixup", "squash", "trailer", "cleanup"],
+  },
+  merge: { long: [["file", true]], short: "F", next: "sXm", attached: "S", longValues: ["message", "strategy", "strategy-option"] },
+  diff: { long: [["no-index", false]], short: "", next: "", attached: "", longValues: [] },
+};
+
+/** git's options before its command that point it at other folders or settings, or at other programs: each refused as a word of its own, with `=`, or attached. */
+const ELSEWHERE = ["-C", "-c", "--git-dir", "--work-tree", "--config-env", "--exec-path"];
+
+/** Those of git's options before its command that take the next word as their value. */
+const TAKES_NEXT = ["--namespace", "--super-prefix"];
+
+/** Programs that run a command with words that they take from stdin or from files, which the guard can't see. */
+const WORDS_FROM_ELSEWHERE = new Set(["xargs", "parallel", "find"]);
+
+const NO_FILE = "git reads no message from a file here: give it with `-m 'a message'`, or on stdin, as in `-F - <<'EOF'`";
+const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
+const IN_WORKTREE = "git diff compares only what is in the card's folder: name paths inside it, as in `git diff HEAD~1 -- src`";
+const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
+
+/** The real path of a file, following each link along it, as far as the path is there, and the rest of it as it is written. Null for a path through a link that leads nowhere, which could lead anywhere once its target is made. */
+function realPath(from: string, written: string): string | null {
+  let at = realpathSync(from);
+  for (const part of written.split("/")) {
+    if (part === "" || part === ".") continue;
+    const next = path.join(at, part);
+    try {
+      at = realpathSync(next);
+    } catch {
+      if (lstatSync(next, { throwIfNoEntry: false }) !== undefined) return null;
+      at = next;
+    }
+  }
+  return at;
+}
+
+/** Whether a word that git diff takes as a path names something outside the card's folder, or could. */
+function outside(word: Word, place: Place, cwd: string): boolean {
+  if (/[$`]/.test(word.raw) || word.inner.length > 0 || /[*?[]/.test(word.raw) || /\{[^}]*(,|\.\.)[^}]*\}/.test(word.raw)) return true;
+  if (word.text.startsWith("/") || word.text.startsWith("~")) return true;
+  try {
+    const root = realpathSync(place.folder);
+    const real = realPath(cwd, word.text);
+    return real === null || (real !== root && !real.startsWith(`${root}${path.sep}`));
+  } catch {
+    return true;
+  }
+}
+
+/** Why a git command, in its words after `git` and its redirections, could read a file outside the card's folder, or null when it can't. */
+function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, moved: boolean): string | null {
+  if (redirs.some((redir) => redir.text.startsWith("<") && !redir.text.startsWith("<<"))) return "git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
+  let at = 0;
+  while (at < rest.length && rest[at]!.text.startsWith("-")) {
+    const text = rest[at]!.text;
+    if (ELSEWHERE.some((option) => text.startsWith(option))) return `${PLAIN_GIT}.`;
+    at += TAKES_NEXT.includes(text) ? 2 : 1;
+  }
+  const sub = rest[at];
+  if (sub === undefined) return null;
+  if (sub.expands) return couldBe(sub.raw, Object.keys(READS)) ? `${PLAIN_GIT}, with its command by its plain name.` : null;
+  const reads = READS[sub.text];
+  if (reads === undefined) return null;
+  const why = (long: string) => (long === "pathspec-from-file" ? `${NO_PATHSPEC_FILE}.` : long === "no-index" ? `${IN_WORKTREE}, without \`--no-index\`.` : `${NO_FILE}.`);
+  const args = rest.slice(at + 1);
+  for (let i = 0; i < args.length; i++) {
+    const { text, expands } = args[i]!;
+    // A word that the shell could make into an option, as a glob that a file named `-F…` matches.
+    if (expands && /^[*?[{$`<>]/.test(text)) return "Start each path with a folder or a name, as in `./*.ts` or `src/*.ts`, and give no variable or substitution where git could take it as an option.";
+    if (text.startsWith("--") && text.length > 2) {
+      const eq = text.indexOf("=");
+      const name = eq < 0 ? text.slice(2) : text.slice(2, eq);
+      const option = reads.long.find(([long]) => long.startsWith(name));
+      if (option === undefined) {
+        if (eq < 0 && reads.longValues.some((long) => long.startsWith(name))) i++; // Its value, which is no option or path.
+        continue;
+      }
+      const [long, value] = option;
+      if (value && (eq < 0 ? args[i + 1]?.text : text.slice(eq + 1)) === "-") continue;
+      return why(long);
+    }
+    if (/^-[^-]/.test(text)) {
+      for (let j = 1; j < text.length; j++) {
+        const letter = text[j]!;
+        if (reads.short.includes(letter)) {
+          const value = text.slice(j + 1) === "" ? args[i + 1]?.text : text.slice(j + 1);
+          if (value === "-") break;
+          return why(letter === "t" ? "template" : "file");
+        }
+        if (reads.next.includes(letter)) {
+          if (j === text.length - 1) i++; // Its value is the next word, which is no option or path.
+          break;
+        }
+        if (reads.attached.includes(letter)) break;
+      }
+      continue;
+    }
+    if (sub.text === "diff" && text !== "--") {
+      if (moved) return `${IN_WORKTREE}, from the card's folder, with no \`cd\` before it in the command.`;
+      if (outside(args[i]!, place, cwd)) return `${IN_WORKTREE}.`;
+    }
+  }
+  return null;
+}
+
+/** The commands that a program in RUNS_ANOTHER could run, from the words after it: those that start at each of the words, so that the one after its own options and their values is among them, as in `timeout 10 git …` or `env -i git …`, and each word alone, as for `sh -c '…'`. */
+function runBy(words: Word[]): string[] {
+  const texts = words.map((word) => word.text);
+  return [...texts.map((_, at) => texts.slice(at).join(" ")), ...texts];
+}
+
+/** The programs that change the folder that the commands after them run in. */
+const MOVES = new Set(["cd", "pushd", "popd"]);
+
+/**
+ * Why the command, or one that it runs, has git read a file outside the
+ * card's folder, or could, or null when nothing in it can. `moved` is whether
+ * a command before it may have left the folder that the hook was told of, so
+ * that a path of git diff can't be judged from there.
+ */
+function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): string | null {
+  for (const part of commandsIn(tokens)) {
+    const words = wordsOf(part);
+    for (const word of words) {
+      for (const inner of word.inner) {
+        const why = gitReadsOf(inner, place, cwd, moved);
+        if (why !== null) return why;
+      }
+    }
+    const first = words.findIndex((word) => !isAssignment(word));
+    if (first < 0) continue;
+    const name = path.basename(words[first]!.text);
+    const rest = words.slice(first + 1);
+    if (name === "git") {
+      if (first > 0) return `${PLAIN_GIT}.`;
+      const why = gitReadsIn(rest, part.filter((token): token is Redir => token.kind === "redir"), place, cwd, moved);
+      if (why !== null) return why;
+    } else if (RUNS_ANOTHER.has(name)) {
+      if (WORDS_FROM_ELSEWHERE.has(name) && rest.some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${name}, which gives it words that hive can't see.`;
+      for (const text of runBy(rest)) {
+        const why = gitReadsOf(text, place, cwd, moved);
+        if (why !== null) return why;
+      }
+    }
+    if (MOVES.has(name) || (RUNS_ANOTHER.has(name) && rest.some((word) => MOVES.has(path.basename(word.text))))) moved = true;
+  }
+  return null;
+}
+
+/** gitReads of a command given as text, as one that a substitution or another program runs. */
+function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean): string | null {
+  try {
+    return gitReads(lex(command), place, cwd, moved);
+  } catch {
+    return /(^|[^\w.-])git([^\w.-]|$)/.test(command) ? "hive can't read this command. Write it plainly, with each quote closed." : null;
+  }
+}
+
 /** Whether the command, or one that it runs, is one that the guard has a word on. */
 function isGuarded(command: string): boolean {
   budget -= command.length;
@@ -584,7 +767,18 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
   return [...gh, "--body-file", file].map(quote).join(" ");
 }
 
-/** What the guard says of a Bash command, in the session at `place`, run from `cwd`. */
+/**
+ * What the guard says of a Bash command, in the session at `place`, run from
+ * `cwd`. First, wherever git sits in the command, after `&&`, `;` or `|`, or in
+ * `sh -c`, `env` or a substitution, it refuses a git that could read a file
+ * outside the card's folder: by `--pathspec-from-file`, `-F`/`--file`,
+ * `-t`/`--template` or `--no-index`, in any spelling but with `-` for stdin; by
+ * a `git diff` of a path outside the folder; with stdin from a file; or with
+ * `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env`, `--exec-path` or a
+ * variable before it. Every other git runs in the sandbox as it is. Then it
+ * takes the commands that run outside the sandbox only on their own, in the
+ * forms that it knows.
+ */
 export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
   const { command } = input;
@@ -597,6 +791,8 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   } catch {
     return isGuarded(command) ? { deny: "hive can't read this command. Write it plainly, with each quote closed." } : null;
   }
+  const reads = gitReads(tokens, place, cwd);
+  if (reads !== null) return { deny: reads };
   const parts = commandsIn(tokens);
   const nested = wordsOf(tokens).some((word) => word.inner.some(isGuarded));
   const found = parts.map((part) => kindOf(wordsOf(part))).find((kind) => kind !== null);
