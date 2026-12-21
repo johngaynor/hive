@@ -141,6 +141,12 @@ test("hive watch in a space's folder starts none when a watch runs already for o
 /** The lock that the watch of a repo holds. */
 const lockOf = ({ checkout }: Repo) => path.join(checkout, ".git/hive-watch.lock");
 
+/** Has git do `instead` when it is asked for the checkout in the main folder of `repo`. */
+function gitIn(t: TestContext, { checkout }: Repo, instead: string): void {
+  const { PATH } = process.env;
+  commands(t, { git: `case "$(pwd -P) $*" in "${checkout} "*--show-toplevel*) ${instead} ;; esac\nPATH="${PATH}" exec git "$@"` });
+}
+
 /** Each row is what keeps hive from telling whether it may start a watch for each repo, what makes it so, which may give back a function that undoes it, what hive says, and its exit code. */
 const UNTOLD: [why: string, set: (t: TestContext, space: string, repos: Repo[]) => (() => void) | void, says: (space: string, repos: Repo[]) => string, code: number][] = [
   [
@@ -180,6 +186,27 @@ const UNTOLD: [why: string, set: (t: TestContext, space: string, repos: Repo[]) 
     1,
   ],
   [
+    "the main folder of one repo can't be opened",
+    (_, __, [, one]) => {
+      chmodSync(one!.checkout, 0o000);
+      return () => chmodSync(one!.checkout, 0o755);
+    },
+    (_, [, one]) => `hive can't open these repos of the space acme, so it starts a watch for none:\n  ${one!.name}: EACCES: permission denied, lstat '${one!.checkout}/.git'\n`,
+    1,
+  ],
+  [
+    "git refuses one repo, as for its owner",
+    (t, _, [, one]) => gitIn(t, one!, "echo 'fatal: detected dubious ownership' >&2; exit 128"),
+    (_, [, one]) => `hive can't open these repos of the space acme, so it starts a watch for none:\n  ${one!.name}: fatal: detected dubious ownership\n`,
+    1,
+  ],
+  [
+    "Ctrl-C ends the git that looks at one repo",
+    (t, _, [, one]) => gitIn(t, one!, "kill -INT 0; exit 1"),
+    () => "",
+    130,
+  ],
+  [
     "a third link of the space leads to itself",
     (_, space) => symlinkSync("loop", path.join(space, "repos/loop")),
     (space) => `hive can't read your spaces, so it can't tell which factory this repo's cards go through: ELOOP: too many symbolic links encountered, realpath '${space}/repos/loop'\n`,
@@ -199,11 +226,12 @@ for (const [why, set, says, code] of UNTOLD) {
   test(`hive watch in a space's folder starts none, and exits with ${code}, when ${why}`, async (t) => {
     const { space, repos } = twoRepos(t);
     const undo = set(t, space, repos);
+    const { pid, printed, ended, isGoing } = watchIn(space);
     try {
-      const { printed, ended } = watchIn(space);
       assert.deepEqual(await ended(), [code, null]);
       assert.deepEqual(printed, { stdout: "", stderr: says(space, repos) });
     } finally {
+      if (isGoing()) process.kill(pid, "SIGINT"); // It started a watch after all, which is not to outlive the test.
       undo?.();
     }
   });
