@@ -35,22 +35,28 @@ for (const [what, shards, areas, routine, dispatcher] of AS_ONE) {
   });
 }
 
-/** Each row is a run: how many shards its repo's hive.yaml splits the tests into, the areas that it runs, and the areas and shard that the dispatcher says of the machine that runs it. */
-const SAYS_OF_RUN: [what: string, shards: number | undefined, areas: string[], says: [areas: string[], shard: string]][] = [
-  ["a shard", 2, [], [[], "1/2"]],
-  ["a run of some areas", 2, ["tests"], [["tests"], ""]],
-  ["a run of all the tests as one", undefined, [], [[], ""]],
+/** Each row is a run: how many shards its repo's hive.yaml splits the tests into, the areas that it runs, the names of the free workers beside the dispatcher's own, and the areas and shard that the dispatcher says of each machine that runs it. */
+const SAYS_OF_RUN: [what: string, shards: number | undefined, areas: string[], others: string[], says: [areas: string[], shard: string][]][] = [
+  ["a shard", 2, [], ["mini"], [[[], "1/2"], [[], "2/2"]]],
+  ["a run of some areas", 2, ["tests"], [], [[["tests"], ""]]],
+  ["a run of all the tests as one", undefined, [], [], [[[], ""]]],
 ];
 
-for (const [what, shards, areas, says] of SAYS_OF_RUN) {
+for (const [what, shards, areas, others, says] of SAYS_OF_RUN) {
   test(`the dispatcher says the areas and the shard of ${what} on the machine that runs it`, async (t) => {
-    const { home } = await startDispatcher(t, NAMED);
+    const { home, said } = await startDispatcher(t, NAMED);
+    const homes = [home, ...others.map((name) => {
+      const computer = otherComputer(t, tokenOf(home));
+      startWorker(computer, portOf(home), name);
+      return computer.home;
+    })];
+    for (const name of others) await until(`${name} takes runs`, () => said().includes(`${name}: takes runs.\n`));
     const { folder } = cardAt(t, "a", shards);
     const run = startTest(t, folder, ...areas);
-    await until("a runs", () => hasBegun(home, "a"));
-    const busy = (await standsHere())!.machines.find(({ state }) => state === "busy")!;
-    assert.deepEqual([busy.areas, busy.shard], says);
-    letEnd(home, "a");
+    await until("a runs on each machine", () => homes.every((one) => hasBegun(one, "a")));
+    const busy = (await standsHere())!.machines.filter(({ state }) => state === "busy");
+    assert.deepEqual(busy.map(({ areas, shard }) => [areas, shard]).sort((a, b) => String(a[1]).localeCompare(String(b[1]))), says);
+    for (const one of homes) letEnd(one, "a");
     assert.equal(await run.ended, 0, run.said());
   });
 }
