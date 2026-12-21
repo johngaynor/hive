@@ -1,0 +1,132 @@
+// Starts hive: do
+import assert from "node:assert/strict";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { runRoutine } from "../../src/routine/routine.ts";
+import { API_KEY, answered, clonedRepo, commands, fakeKeychain, ownSpaceFolder, setAccount, setBilling, setEnv, swap } from "../fake-claude.ts";
+import { FLAKY, cutShortIn, endedIn, hive, numbered, stateOf, testing } from "./routine-shared.ts";
+
+test("hive do from the folder of a space with one repo does the routine on that repo, as from its main folder", (t) => {
+  commands(t, { just: "exit 0", claude: `${testing(1)}; printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });
+  const { checkout } = clonedRepo(t);
+  const { status, stdout, stderr } = hive(ownSpaceFolder(checkout), "do", "flaky-tests");
+  assert.deepEqual([status, stderr], [0, ""]);
+  const file = /^The report is kept in (.*)$/m.exec(stdout)![1]!;
+  assert.equal(path.dirname(path.dirname(file)), path.join(checkout, ".git/hive-reports"));
+  assert.deepEqual(endedIn(checkout), { name: "flaky-tests", passed: 1, failed: 0, problem: null, card: { what: "none" } });
+});
+
+test("a routine's agent gets the keychain's Anthropic key when ~/.hive/billing says api", (t) => {
+  const folder = commands(t, { claude: `echo "$ANTHROPIC_API_KEY" > "$(dirname "$0")/billed"; printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });
+  fakeKeychain(t, API_KEY);
+  setBilling(t, "api");
+  const { status, stderr } = hive(clonedRepo(t).checkout, "do", "flaky-tests");
+  assert.equal(status, 0, stderr);
+  assert.equal(readFileSync(path.join(folder, "billed"), "utf8"), `${API_KEY}\n`);
+});
+
+test("a routine's agent runs on the account that ~/.hive/account names", (t) => {
+  const folder = commands(t, { claude: `echo "$CLAUDE_CONFIG_DIR" > "$(dirname "$0")/ran-on"; printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });
+  setEnv(t, "CLAUDE_CONFIG_DIR", undefined);
+  const accounts = setAccount(t, "second\n", "second");
+  const { status, stderr } = hive(clonedRepo(t).checkout, "do", "flaky-tests");
+  assert.equal(status, 0, stderr);
+  assert.equal(readFileSync(path.join(folder, "ran-on"), "utf8"), `${path.join(accounts, "second")}\n`);
+});
+
+test("only the agent of a routine with x-card is asked for a card, and told of it", async (t) => {
+  const own = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(own, { recursive: true }));
+  cpSync(FLAKY, own, { recursive: true });
+  writeFileSync(path.join(own, "stages/judge.md"), "Look."); // The routine's own prompt has much to say of its card.
+  const { checkout } = clonedRepo(t);
+  const card = { title: "A title", text: "A text" };
+  /** Does the routine as it is now, with an agent that answers with `answer`. */
+  const ask = async (answer: Parameters<typeof answered>[1]) => {
+    const folder = commands(t, { claude: `here=$(dirname "$0"); printf '%s\\n' "$@" > "$here/args"; cat > "$here/message"; printf '%s' '${answered("s1", answer)}'` });
+    const report = await runRoutine(own, checkout);
+    const schema = /^--json-schema=(.*)$/m.exec(readFileSync(path.join(folder, "args"), "utf8"))![1]!;
+    return { report: report!, schema: JSON.parse(schema), message: readFileSync(path.join(folder, "message"), "utf8") };
+  };
+
+  const labelled = await ask({ report: "Found.", card });
+  assert.deepEqual(labelled.schema.required, ["report", "card"]);
+  const title = new RegExp(labelled.schema.properties.card.anyOf[0].properties.title.pattern);
+  assert.deepEqual(["A title", " ", "Two\nlines"].map((text) => title.test(text)), [true, false, false], "a title is one line");
+  assert.deepEqual([labelled.report.card?.title, labelled.report.card?.label], ["A title", "Flow/research"]);
+
+  swap(own, "factory.yaml", "x-card: Flow/research", "");
+  const without = await ask({ report: "Found." });
+  assert.deepEqual([without.schema.required, Object.keys(without.schema.properties)], [["report"], ["report"]]);
+  assert.equal(without.report.card, undefined);
+  assert.doesNotMatch(without.message, /card/i);
+  assert.ok(labelled.message.startsWith(without.message) && /card/.test(labelled.message.slice(without.message.length)), labelled.message);
+});
+
+test("the agent of a routine with x-pulls is given that many merged pull requests, which hive reads with gh before it starts, a file each that git ignores, and told where they are", async (t) => {
+  const own = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(own, { recursive: true }));
+  cpSync(FLAKY, own, { recursive: true });
+  writeFileSync(path.join(own, "stages/judge.md"), "Look.");
+  swap(own, "factory.yaml", "repositories: []", "repositories: []\nx-pulls: 3");
+  const merged = [
+    { number: 12, title: "Fix the timer", mergedAt: "2026-12-13T10:00:00Z", body: "Left to the human: run `herdr-app check`.\n" },
+    { number: 9, title: "Add a 'list'", mergedAt: "2026-12-12T10:00:00Z", body: "Fixed after a failed check: tests." },
+  ];
+  const folder = commands(t, {
+    gh: `here=$(dirname "$0"); printf '%s\\n' "$@" > "$here/gh-args"; [ ! -e "$here/started" ] || touch "$here/late"; cat "$here/merged.json"`,
+    claude: `here=$(dirname "$0"); touch "$here/started"; cat > "$here/message"; cp -R .hive-pulls "$here/given"; git status --porcelain > "$here/status"; printf '%s' '${answered("s1", { report: "None recurs.", card: null })}'`,
+  });
+  writeFileSync(path.join(folder, "merged.json"), JSON.stringify(merged));
+  const { checkout } = clonedRepo(t);
+
+  const report = await runRoutine(own, checkout);
+  assert.equal(report?.problem, null);
+  assert.equal(readFileSync(path.join(folder, "gh-args"), "utf8"), "pr\nlist\n--state\nmerged\n--limit\n3\n--json\nnumber,title,mergedAt,body\n");
+  assert.ok(!existsSync(path.join(folder, "late")), "gh is asked before the agent starts");
+  const given = path.join(folder, "given");
+  assert.deepEqual(readdirSync(given).sort(), ["pull-12.md", "pull-9.md"]);
+  assert.equal(readFileSync(path.join(given, "pull-12.md"), "utf8"), "# #12 Fix the timer\n\nMerged 2026-12-13T10:00:00Z.\n\nLeft to the human: run `herdr-app check`.\n");
+  assert.equal(readFileSync(path.join(given, "pull-9.md"), "utf8"), "# #9 Add a 'list'\n\nMerged 2026-12-12T10:00:00Z.\n\nFixed after a failed check: tests.\n");
+  assert.equal(readFileSync(path.join(folder, "status"), "utf8"), "", "git ignores the pull requests that the agent is given");
+  const message = readFileSync(path.join(folder, "message"), "utf8");
+  assert.ok(message.includes("the last 2 merged pull requests") && message.includes("`.hive-pulls/`"), message);
+});
+
+test("when gh can't list the merged pull requests of a routine with x-pulls, hive do says why and fails, starts no agent, and leaves only that the routine failed, and why", async (t) => {
+  const folder = commands(t, {
+    gh: 'echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4',
+    claude: `touch "$(dirname "$0")/started"; printf '%s' '${answered("s1", { report: "None recurs.", card: null })}'`,
+  });
+  const { checkout } = clonedRepo(t);
+  const before = stateOf(checkout);
+  const from = Date.now();
+  const { status, stdout, stderr } = hive(checkout, "do", "lessons");
+  assert.deepEqual([status, stderr], [1, "The merged pull requests couldn't be read: To get started with GitHub CLI, please run:  gh auth login\n"]);
+  assert.doesNotMatch(stdout, /report/);
+  assert.ok(!existsSync(path.join(folder, "started")), "no agent starts");
+  assert.deepEqual(stateOf(checkout), before);
+  assert.deepEqual(await cutShortIn(checkout, from), { name: "lessons", how: "failed", timed: true, runs: 0, why: stderr.trim() });
+});
+
+test("when the agent gives no answer, hive do says why and fails, and the counts and the output of the runs are kept", (t) => {
+  const failure = JSON.stringify({ type: "result", session_id: "s1", is_error: true, result: "Not logged in" });
+  const fails = 'printf "failed two\\n  test/two.test.ts:3\\n  no\\n" >> "$HIVE_TESTS_REPORT"; exit 1';
+  commands(t, { just: numbered(`echo "test $n"; [ "$n" != 2 ] || { ${fails}; }`), claude: `${testing(3)}; printf '%s' '${failure}'; exit 1` });
+  const { checkout } = clonedRepo(t);
+  const before = stateOf(checkout);
+  const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
+  const why = "The agent gave no report: the session ended with no answer: Not logged in\n";
+  assert.deepEqual([status, stderr], [1, why]);
+  assert.deepEqual(endedIn(checkout), { name: "flaky-tests", passed: 2, failed: 1, problem: why.trim(), card: null });
+  const file = /^The report is kept in (.*)$/m.exec(stdout)![1]!;
+  const report = readFileSync(file, "utf8");
+  assert.doesNotMatch(stdout, /card/, "no one knows whether there is one to make");
+  assert.match(report, /: 2 passed, 1 failed\.\n/);
+  assert.ok(report.endsWith(`: run-3.txt\n\n${why}`), report);
+  const part = "\nThe tests that failed:\n  two\n    test/two.test.ts:3\n    no\n";
+  for (let n = 1; n <= 3; n++) assert.equal(readFileSync(path.join(path.dirname(file), `run-${n}.txt`), "utf8"), `test ${n}\n${n === 2 ? part : ""}`);
+  assert.deepEqual(stateOf(checkout), before);
+});
