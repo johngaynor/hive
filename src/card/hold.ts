@@ -6,7 +6,7 @@
 
 import { existsSync } from "node:fs";
 import { HiveError } from "../error.ts";
-import { END, readFactory } from "../spec/factory.ts";
+import { END, readFactory } from "../factory/factory.ts";
 import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import { position } from "./position.ts";

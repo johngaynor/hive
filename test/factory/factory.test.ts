@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine } from "../../src/spec/factory.ts";
+import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine } from "../../src/factory/factory.ts";
 import { copyOfDefault, copyWithNoModels, swap } from "../fake-claude.ts";
 
 const DEFAULT = path.join(import.meta.dirname, "../../factories/default");

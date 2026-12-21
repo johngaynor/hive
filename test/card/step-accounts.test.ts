@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { readCard } from "../../src/card/card.ts";
 import { SessionError } from "../../src/agent/claude.ts";
 import { clock as resetClock } from "../../src/agent/resets.ts";
-import { readFactory } from "../../src/spec/factory.ts";
+import { readFactory } from "../../src/factory/factory.ts";
 import { runStep } from "../../src/card/step.ts";
 import { API_KEY, KEY, answered, breakPs, clonedRepo, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setAccount, setApiKey, setBilling, setEnv, swap } from "../fake-claude.ts";
 import { factory } from "./step-shared.ts";

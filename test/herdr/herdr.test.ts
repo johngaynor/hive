@@ -14,7 +14,7 @@ import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
 import { SessionError } from "../../src/agent/claude.ts";
 import { clearLimitWait, limitWaitOf, noteLimitWait } from "../../src/agent/limit-wait.ts";
 import { clock } from "../../src/agent/resets.ts";
-import { END, readRoutine } from "../../src/spec/factory.ts";
+import { END, readRoutine } from "../../src/factory/factory.ts";
 import { appendLine, logStep, logTests } from "../../src/card/log.ts";
 import { DISPATCHING, NOTIFYING, OWN, dispatcherFile, notifierFile } from "../../src/tests/reach.ts";
 import type { WorkerState } from "../../src/tests/reach.ts";
