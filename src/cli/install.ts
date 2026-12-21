@@ -1,5 +1,5 @@
 // The commands that run hive in the background, or install it to run there:
-// hive dispatcher, hive worker, hive notifier, hive machine, and hive install
+// hive dispatcher, hive dispatcher purge, hive worker, hive notifier, hive machine, and hive install
 // and hive uninstall for each of them and for the watch.
 
 import { isIPv6 } from "node:net";
@@ -15,6 +15,7 @@ import type { Kind } from "../launchd.ts";
 import { notify } from "../notify/run.ts";
 import { AlreadyRuns, dispatch, portIn } from "../tests/dispatcher.ts";
 import { switchMachine } from "../tests/off.ts";
+import { purgeRuns } from "../tests/purge.ts";
 import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "../tests/reach.ts";
 import { setTier } from "../tests/tiers.ts";
 import { keepAwake, sandboxNote, work } from "../tests/worker.ts";
@@ -28,6 +29,11 @@ export async function machineSwitch(name: string, off: boolean): Promise<void> {
 /** hive machine tier: gives the machine `name` the tier `tier`, and says what came of it. */
 export async function machineTier(name: string, tier: string): Promise<void> {
   say(await setTier(name, tier));
+}
+
+/** hive dispatcher purge: has the dispatcher cancel every run that it has, and says how many of each name. */
+export async function dispatcherPurge(): Promise<void> {
+  say(await purgeRuns());
 }
 
 /** Runs the dispatcher until it is stopped or its own code has changed, and then until its tests have stopped. With new code it then starts again. One that launchd started ends with 0 after a stop, and also when another one runs already, since launchd would start it again after any other code. */

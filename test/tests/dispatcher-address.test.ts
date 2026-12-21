@@ -82,6 +82,7 @@ type Heard = "own" | "either" | "workers";
 const ROUTES: [method: string, route: string, heard: Heard, harmless: string, status: number, body?: string][] = [
   ["POST", "/runs?queue=mine&checkout=/tmp", "own", "/runs?queue=mine", 400, "files"],
   ["GET", "/state", "own", "/state", 200],
+  ["POST", "/purge", "own", "/purge?then=no", 400],
   ["GET", "/runs/none", "own", "/runs/none", 404],
   ["PUT", "/runs/1", "own", "/runs/1", 404],
   ["GET", "/runs/1?from=0", "either", "/runs/1?from=none", 400],
