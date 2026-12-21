@@ -40,6 +40,7 @@
 # can't start otherwise, the machine can't take runs, and says why. A computer
 # without sandbox-exec, such as one with Linux, runs the tests with no sandbox.
 # They never get GH_TOKEN, GITHUB_TOKEN or SSH_AUTH_SOCK, not even from a profile.
+# Nor, in the sandbox, can they connect to the ssh-agent's socket, though they find it.
 
 set -u
 exec 3<&0 < /dev/null
