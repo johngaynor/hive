@@ -9,7 +9,7 @@ import type { Tell } from "../card/go-on.ts";
 import { startIssueCard } from "../card/issue-start.ts";
 import type { IssueStart } from "../card/issue-start.ts";
 import { wrongWith } from "../git/worktree.ts";
-import { spaceLabel } from "../space/space.ts";
+import { issueLabels } from "../space/space.ts";
 import { noteCard } from "./ended.ts";
 import { runRoutine } from "./routine.ts";
 
@@ -35,22 +35,22 @@ export async function runToReport(folder: string, name: string, from: string, te
   }
 }
 
-/** Puts a routine's card in an issue where the repo says to: a new one, with the label of the repo's space where there is one, which hive then starts, or a comment on the routine's open one, which it doesn't. Where the repo says nothing, or that can't be done, the card is printed, for the human to make. What became of it is noted for the Dashboard, with the routine whose report is in `file`. */
+/** Puts a routine's card in an issue where the repo says to: a new one, with the label of the repo's space where there is one, and the repo's own where that has several, which hive then starts, or a comment on the routine's open one, which it doesn't. Where the repo says nothing, or that can't be done, the card is printed, for the human to make. What became of it is noted for the Dashboard, with the routine whose report is in `file`. */
 async function giveCard({ place, ...card }: ReportCard, file: string, from: string, tell: Tell): Promise<void> {
   const printed = `\nThe card to make, with the label ${card.label}:\n\n${card.title}\n\n${card.text}`;
   if (place === null) {
     noteCard(file, { what: "printed" });
     return tell.say(printed);
   }
-  let space: string | null;
+  let labels: string[];
   try {
-    space = spaceLabel(from);
+    labels = issueLabels(from);
   } catch {
-    space = null; // The repo is in no space, or in more than one, which startMade says once the issue is made.
+    labels = []; // The repo is in no space, or in more than one, which startMade says once the issue is made.
   }
   let put: Awaited<ReturnType<typeof putInIssue>>;
   try {
-    put = await putInIssue(place, card, space);
+    put = await putInIssue(place, card, labels);
   } catch (error) {
     noteCard(file, { what: "failed", why: wrongWith(error) });
     tell.say(printed);

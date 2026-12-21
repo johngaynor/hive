@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
-import { answered, clonedRepo, fakeClaude, inSpace, newRun } from "../fake-claude.ts";
+import { answered, clonedRepo, fakeClaude, inSpace, linkSecondRepo, newRun } from "../fake-claude.ts";
 import { ARTBOARD, CARD, factory } from "./step-shared.ts";
 
 const PROTOTYPES = "https://claude.ai/design/p/abc/artifact/prototypes";
@@ -86,33 +86,43 @@ function saveDesign(folder: string, kind: string, link: string, text: string): v
 
 const OLD_SYSTEM = "https://claude.ai/design/p/abc/artifact/old-system";
 
-/** Each row is what the repo's hive.yaml names, what the hive.yaml of its space names, each saved in its own folder with its own text, and, for each kind, whose design the agent is told and gets a copy of. */
-const SPACE_DESIGNS: [what: string, repo: string, space: string, got: Record<string, "repo" | "space" | null>, opens: string][] = [
+/** Each row is what the repo's hive.yaml names, what the hive.yaml of its space names, each saved in its own folder with its own text, and, for each kind, whose design the agent is told and gets a copy of, and whether the space has a second repo. OLD_SYSTEM is the link that loses, whoever names it. */
+const SPACE_DESIGNS: [what: string, repo: string, space: string, got: Record<string, "repo" | "space" | null>, opens: string, twoRepos?: true][] = [
   ["the space names both", "commands: []\n", WITH_SYSTEM, { system: "space", prototypes: "space" }, "This repo's space names designs"],
   ["the space names a system design that the repo names another link for", `design:\n  system: ${OLD_SYSTEM}\n`, `design:\n  system: ${SYSTEM}\n`, { system: "space", prototypes: null }, "This repo's space names designs"],
   ["the space names prototypes and the repo names system", `design:\n  system: ${SYSTEM}\n`, ONLY_PROTOTYPES, { system: "repo", prototypes: "space" }, "This repo and its space name designs"],
+  [
+    "the space has two repos and names prototypes, and another link for the system design that the repo names",
+    `design:\n  system: ${SYSTEM}\n`,
+    `design:\n  system: ${OLD_SYSTEM}\n  prototypes: ${PROTOTYPES}\n`,
+    { system: "repo", prototypes: "space" },
+    "This repo and its space name designs",
+    true,
+  ],
 ];
 
 for (const step of ["plan", "build", "review", "pr"]) {
-  for (const [what, repoYaml, spaceYaml, got, opens] of SPACE_DESIGNS) {
-    test(`the agent of ${step} is told of and gets a copy of the space's designs over the repo's, when ${what}`, async (t) => {
+  for (const [what, repoYaml, spaceYaml, got, opens, twoRepos] of SPACE_DESIGNS) {
+    test(`the agent of ${step} is told of and gets a copy of the ${twoRepos ? "repo's designs over the space's" : "space's designs over the repo's"}, when ${what}`, async (t) => {
       const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
       const space = inSpace(t, checkout, { file: `factory: default\n${spaceYaml}` });
+      if (twoRepos) linkSecondRepo(t, space, checkout);
       commitToOrigin("hive.yaml", repoYaml);
       const folder = path.join(path.dirname(checkout), "card");
       git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
       const links: Record<string, string> = { system: SYSTEM, prototypes: PROTOTYPES };
       // Each folder has a saved copy of each kind, so that only which one is named decides which is copied.
+      const linkIn = (yaml: string, kind: string) => (kind === "system" && yaml.includes(OLD_SYSTEM) ? OLD_SYSTEM : links[kind]!);
       for (const kind of ["system", "prototypes"]) {
-        saveDesign(path.join(space, "design"), kind, links[kind]!, `<html>space ${kind}</html>`);
-        saveDesign(path.join(checkout, ".git/hive-design"), kind, repoYaml.includes(OLD_SYSTEM) && kind === "system" ? OLD_SYSTEM : links[kind]!, `<html>repo ${kind}</html>`);
+        saveDesign(path.join(space, "design"), kind, linkIn(spaceYaml, kind), `<html>space ${kind}</html>`);
+        saveDesign(path.join(checkout, ".git/hive-design"), kind, linkIn(repoYaml, kind), `<html>repo ${kind}</html>`);
       }
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
       await runStep(factory, factory.steps[step]!, newRun("Add a tab", folder));
       const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
       assert.ok(prompt.includes(opens), `it says who names them: ${opens}`);
       const told = prompt.slice(prompt.indexOf(opens)).split("\n\n")[0]!;
-      assert.ok(!prompt.includes(OLD_SYSTEM), "the link that the space's overrides is told nowhere");
+      assert.ok(!prompt.includes(OLD_SYSTEM), "the link that the other wins over is told nowhere");
       for (const [kind, whose] of Object.entries(got)) {
         const copy = path.join(folder, ".hive-design", kind, "project/A.dc.html");
         assert.equal(existsSync(copy) && readFileSync(copy, "utf8"), whose !== null && `<html>${whose} ${kind}</html>`, `the ${kind} copy comes from the ${whose}'s folder`);

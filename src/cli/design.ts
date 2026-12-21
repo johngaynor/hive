@@ -14,7 +14,7 @@ import { spaceDesigns, spaceOfRepos } from "../space/space.ts";
 import type { SpaceOfRepos } from "../space/space.ts";
 import { checkout } from "./out.ts";
 
-/** Lists the designs that the hive.yaml of the repo this is in or that of its space names, the space's winning, each with its link, the folder to save its files into, when they were saved there from that link, and which file names it. In the folder of a space with more than one repo, it lists only the space's, since no repo is meant. */
+/** Lists the designs that the hive.yaml of the repo this is in or that of its space names, the space's winning where it has one repo and the repo's where it has several, each with its link, the folder to save its files into, when they were saved there from that link, and which file names it. In the folder of a space with more than one repo, it lists only the space's, since no repo is meant. */
 export function design(): string {
   const several = severalHere();
   if (several !== null) return spaceDesign(several);
@@ -31,9 +31,9 @@ function spaceDesign({ space, repos }: SpaceOfRepos): string {
   const designs = spaceNamed(space, spaceDesigns(space), {});
   const each = repos.map(({ name, main }) => `  ${name}: ${main}`).join("\n");
   if (DESIGN_KINDS.every((kind) => designs[kind] === undefined)) {
-    return `The hive.yaml of the space ${space}, ${file}, names no design. Name one under design there, as system or prototypes, with its link on claude.ai, for all of the space's repos. A repo can also name its own in its hive.yaml. To list those, run hive design in its repo:\n${each}`;
+    return `The hive.yaml of the space ${space}, ${file}, names no design. Name one under design there, as system or prototypes, with its link on claude.ai, for all of the space's repos. A repo can also name its own in its hive.yaml, which wins there over the space's. To list those, run hive design in its repo:\n${each}`;
   }
-  const others = `A design that a repo names for itself in its own hive.yaml isn't listed here. To list those, run hive design in its repo:\n${each}`;
+  const others = `A design that a repo names for itself in its own hive.yaml wins there over the space's, and isn't listed here. To list those, run hive design in its repo:\n${each}`;
   return [`The designs named in the hive.yaml of the space ${space}, for all of its repos:`, ...designLines(designs), designNote(), others].join("\n");
 }
 

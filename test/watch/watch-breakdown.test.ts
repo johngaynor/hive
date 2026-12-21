@@ -8,7 +8,7 @@ import { git, ignoreFolder } from "../../src/git/git.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName, worktreesOf } from "../../src/git/worktree.ts";
-import { SOMEONE, all, besidesStatuses, leaveSpace } from "../fake-claude.ts";
+import { SOMEONE, all, besidesStatuses, clonedRepo, inSpace, leaveSpace, ownSpaceFolder } from "../fake-claude.ts";
 import { FIRST, GITHUB, LINEAR, LOGIN, NEXT, asks, chain, didFor, folderOf, idle, madeOf, sliced, slicedIn, slicing, slicingApart } from "../fake-watch.ts";
 import type { Chained } from "../fake-watch.ts";
 
@@ -68,6 +68,16 @@ for (const [what, tracker, blocked] of BREAKS) {
     assert.equal(calls().length, blocked ? 1 : 2);
   });
 }
+
+test("in a space with two repos, each sub-issue that a card's breakdown makes has the Repo label of the card's repo beside the space's", async (t) => {
+  const { checkout, watch, changes, go } = chain(t, [NEXT], { claude: [slicing, asks] });
+  const name = path.basename(ownSpaceFolder(checkout)); // Its link in the space has this name too.
+  inSpace(t, clonedRepo(t, { space: false }).checkout, { name, file: null });
+  await pass(watch);
+  await go();
+  const labels = madeOf(changes()).flatMap((change) => ("labels" in change ? [change.labels] : []));
+  assert.deepEqual(labels, Array(2).fill([`label-${name}`, `repo-${name}`]));
+});
 
 test("when a sub-issue can't be started, the watch says why, starts the others, and no watch tries that one again", async (t) => {
   const { checkout, watch, said, calls, requests, go } = chain(t, [NEXT], { claude: [slicingApart, asks] });

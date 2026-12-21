@@ -40,7 +40,7 @@ export async function fileFlaky(checkout: string, run: Run): Promise<void> {
     for (const [testCase, { name }] of tests) {
       const title = `Fix the flaky test: ${name}`;
       const text = cardText({ step, card: id, testCase, commit: last.commit, uncommitted: last.uncommitted === true });
-      const put = await putInIssue(place, { title, text, label, from: fromOfCase(repo, testCase) }, null);
+      const put = await putInIssue(place, { title, text, label, from: fromOfCase(repo, testCase) }, []);
       const { name: issue, title: its, link } = put.issue;
       const how = put.isNew ? "hive made it an issue" : "hive added it as a comment to the open issue for its case";
       say(`The tests failed on this same code in an earlier run, so ${testCase} is flaky, and ${how}: ${issue} ${its}, ${link}`);

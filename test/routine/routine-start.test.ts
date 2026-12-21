@@ -1,7 +1,8 @@
 // Starts hive: do
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -9,7 +10,7 @@ import { git } from "../../src/git/git.ts";
 import { isLocked, lockStart, outputOf, readRun, runnerOf } from "../../src/card/run-file.ts";
 import { makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { isGoing } from "../dispatching.ts";
-import { KEY, setEnv, until } from "../fake-claude.ts";
+import { KEY, clonedRepo, inSpace, setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { CLI, FIX, FROM, ISSUES, LINK, ON_GITHUB, afterReport, doneApart, endedIn, hive, issueWith, withPlace } from "./routine-shared.ts";
 import type { Place } from "./routine-shared.ts";
@@ -25,16 +26,22 @@ const UNLABELLED = { "issueLabels(": { data: { issueLabels: { nodes: [] } } }, "
 /** `state` is the status that the issue is made in: in Linear, the team's first to do, and on GitHub none. */
 const IN_LINEAR = { made: MADE, makes: "issueCreate(", state: "todo" as string | undefined, moved: "LAB-12 is now In Progress.\n", moves: [{ issue: "id-12", state: "progress" }] };
 const IN_GITHUB = { made: `\nhive made the card an issue: #12 ${FIX.title}, ${ON_GITHUB}\n`, makes: "createIssue(", state: undefined, moved: "", moves: [] };
-/** Each row is the place in hive.yaml, the answers of its own that it gives, what hive says of the label, and how it goes there. */
-const STARTED: [what: string, place: Place, has: Record<string, object>, says: string, how: typeof IN_LINEAR | typeof IN_GITHUB][] = [
-  ["a team in hive.yaml that has the label", "LAB", {}, "", IN_LINEAR],
-  ["a team in hive.yaml that has no such label", "LAB", UNLABELLED, NO_LABEL, IN_LINEAR],
-  ["github in hive.yaml, whose issues hive reads no labels of", "github", {}, "", IN_GITHUB],
+/** What Linear says when it has the routine's label, the space's and the repo's. */
+const ALL_LABELS = { "issueLabels(": { data: { issueLabels: { nodes: [["flow", "Flow", "research"], ["space", "Space", "acme"], ["repo", "Repo", "api"]].map(([id, group, name]) => ({ id, name, parent: { name: group }, team: null })) } } } };
+/** Each row is the place in hive.yaml, the answers of its own that it gives, what hive says of the label, how it goes there, the labels that the issue is made with, and whether the repo's space, where its link is called api, has a second repo. */
+const STARTED: [what: string, place: Place, has: Record<string, object>, says: string, how: typeof IN_LINEAR | typeof IN_GITHUB, labels: string | string[], two?: true][] = [
+  ["a team in hive.yaml that has the label", "LAB", ALL_LABELS, "", IN_LINEAR, ["flow", "space"]],
+  ["a team in hive.yaml that has the label, and a space of two repos", "LAB", ALL_LABELS, "", IN_LINEAR, ["flow", "space", "repo"], true],
+  ["a team in hive.yaml that has no such label", "LAB", UNLABELLED, NO_LABEL, IN_LINEAR, []],
+  ["github in hive.yaml, whose issues hive reads no labels of", "github", {}, "", IN_GITHUB, "label"],
 ];
 
-for (const [what, place, has, says, { made: printedOf, makes, state, moved, moves }] of STARTED) {
+for (const [what, place, has, says, { made: printedOf, makes, state, moved, moves }, labels, two] of STARTED) {
   test(`with ${what}, hive do makes the card an issue there and starts it at research, also when the chat that it was run in is killed before the routine's agent is done`, async (t) => {
     const { checkout, folder, hold, finish, asked } = withPlace(t, has, KEY, FIX, place);
+    const repos = path.join(homedir(), ".hive/spaces/acme/repos");
+    renameSync(path.join(repos, path.basename(path.dirname(checkout))), path.join(repos, "api"));
+    if (two) inSpace(t, clonedRepo(t, { space: false }).checkout);
     const letGo = hold();
     const { chat, file, pid } = await doneApart(checkout);
     const own = path.join(`${checkout}-worktrees`, `flaky-tests-${pid}`);
@@ -58,6 +65,7 @@ for (const [what, place, has, says, { made: printedOf, makes, state, moved, move
     assert.ok(text.startsWith(`${FIX.text}\n\n`) && text.includes(kept), text);
     assert.ok(text.endsWith(`\n\n${FROM}`), text);
     assert.equal(made.variables.state, state);
+    assert.deepEqual(made.variables.labels, labels);
     assert.deepEqual(asked().filter(({ query }) => query.includes("issueUpdate(")).map(({ variables }) => variables), moves);
     const { start, factory, handoffs } = readRun(folder)!;
     assert.deepEqual([start, factory, handoffs], ["research", DEFAULT, []]);

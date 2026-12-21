@@ -35,7 +35,7 @@ test("the default factory reads as plan, build, review, qa, pr, with research fi
   assert.deepEqual(steps.map(({ model }) => model), ["opus", "opus", "opus", "opus", "opus", "opus", "sonnet"], "only pr, the mechanical step, runs on a smaller model");
   assert.equal(factory.steps.fast!.outputs, factory.steps.build!.outputs, "fast hands off what build does");
   assert.deepEqual(steps.filter(({ web }) => web).map(({ name }) => name), ["research"], "no step that builds or pushes reads strangers' pages");
-  assert.deepEqual(steps.filter(({ subagents }) => subagents).map(({ name }) => name), ["research"], "only research may start subagents, since it reads pages through one");
+  assert.deepEqual(steps.filter(({ subagents }) => subagents).map(({ name }) => name), ["research", "review"], "only research, which reads pages through one, and review, which has three readers, may start subagents");
   assert.deepEqual(steps.map(({ name, may }) => [name, may]), [["research", "edit"], ["fast", "change"], ["plan", "change"], ["build", "change"], ["review", "read"], ["qa", "change"], ["pr", "change"]], "the step that reads them may not push, and the reviewer may only read");
   assert.deepEqual(graphOf(factory).steps.map(({ may }) => may), steps.map(({ may }) => may), "the graph has them too");
   assert.deepEqual(steps.filter(({ findings }) => findings).map(({ name }) => name), ["review"], "only review gives its findings to the log");
@@ -70,6 +70,39 @@ for (const [what, rule] of QA) {
     assert.match(readFactory(DEFAULT).steps.qa!.prompt, rule);
   });
 }
+
+/** Each row is what the review step is told of its three readers, and the rule that says so. */
+const READERS: [what: string, rule: RegExp][] = [
+  ["to finish its own pass before it starts them", /## 4\. Check the commits\n[^]*\n## 5\. Start three readers\n\nFinish your own pass first, sections 1 to 4[^\n]*Only then start three readers/],
+  ["to start all three at once, in the foreground", /three calls of the `Agent` tool in one message[^\n]*`run_in_background: false`/],
+  ["to start them in every round that looks for defects, over what that round looks at", /\*\*Every round that looks for defects starts them,\*\*[^\n]*the whole range the first time, only what changed since the last round on a later one, and only the fix when the pr step sent one/],
+  ["to start none in a round that checks nothing", /\*\*A round that checks nothing starts none,\*\*[^\n]*passes on the human's answer/],
+  ["to start them over the fix alone when the pr step sent one", /### When the pr step sent a fix\n[^#]*start the readers, as section 5 says, over the fix alone/],
+  ["what the defects reader looks for", /- \*\*Defects:\*\* [^\n]*breaks[^\n]*what calls it/],
+  ["what the security reader looks for", /- \*\*Security:\*\* [^\n]*reaches a command, a path or a query[^\n]*secret[^\n]*right/],
+  ["what the tests reader looks for", /- \*\*Tests:\*\* [^\n]*checks what it says[^\n]*no test covers[^\n]*repeats another/],
+  ["to give each what to read", /- \*\*What to read:\*\* [^\n]*git commands that show what this round looks at[^\n]*the code around each change/],
+  ["to tell each to only read", /- \*\*Only read\.\*\* Change no file/],
+  ["to tell each to run no tests", /- \*\*Run no tests,\*\* neither with `hive test` nor in any other way/],
+  ["to tell each to read no secret", /- \*\*Never read, print or copy a secret,\*\*[^\n]*`\.env`/],
+  ["to tell each to take the repo's rules from the default branch", /- \*\*Take the repo's rules from the default branch,\*\*[^\n]*`CLAUDE\.md`[^\n]*`REVIEW\.md`[^\n]*`git show origin\/main:REVIEW\.md`, never from the worktree/],
+  ["that a report is a finding only once it is checked against the code", /\*\*A report is a finding only once you have checked it against the code\.\*\*/],
+  ["to leave out what it can't confirm", /\*\*Leave out one that you can't confirm\.\*\*/],
+  ["to list nothing twice", /\*\*List nothing twice\.\*\*[^\n]*you, another reader or an earlier round found already/],
+  ["to name a reader that failed or gave no report, and go on", /\*\*A reader that failed or gave no report\*\*[^\n]*Name it in the Review[^\n]*go on without it/],
+  ["to say in the Review how many confirmed new findings each gave", /## 6\. Hand off\n[^]*\n\*\*Readers:\*\* defects <n>, security <n>, tests <n> confirmed new findings\.\n/],
+];
+for (const [what, rule] of READERS) {
+  test(`the review step is told ${what}`, () => {
+    assert.match(readFactory(DEFAULT).steps.review!.prompt, rule);
+  });
+}
+
+test("the reviewer may start only the three readers of the review step", () => {
+  const { prompt } = readFactory(DEFAULT).agents.reviewer!;
+  assert.match(prompt, /\*\*Start no subagents but the three readers\*\* that the review step names/);
+  assert.doesNotMatch(prompt, /\*\*Start no subagents\.\*\*/);
+});
 
 /** Each row is what the fast step is told, and the rule that says so. */
 const FAST: [what: string, rule: RegExp][] = [

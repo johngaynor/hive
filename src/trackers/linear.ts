@@ -119,28 +119,27 @@ export const linear: Tracker = {
       throw error instanceof HiveError ? new HiveError(`${error.message}\nIf ${name} isn't an issue but what you want done, say it in a few more words.`) : error;
     });
   },
-  /** It is made in the team's to do, so that the board shows it as about to start, with the label of the repo's space when the team has one, as addIssue gives it. */
-  async addSubIssue({ id, home }, title, text, space) {
+  /** It is made in the team's to do, so that the board shows it as about to start, with those of `labels` that the team has, as addIssue gives them. */
+  async addSubIssue({ id, home }, title, text, labels) {
     const what = `make the sub-issue ${title}`;
     const state = (await firstState(home, "unstarted", what))?.id;
-    const labels = space === null ? [] : await labelsOf(home, space);
-    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(what, canChange, ADD, { home, parent: id, state, title, text, labels });
+    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(what, canChange, ADD, { home, parent: id, state, title, text, labels: await allLabelsOf(home, labels) });
     return nameOf(issueCreate.issue);
   },
   /** A team's key, such as LAB. */
   isPlace(name) {
     return /^[A-Z][A-Z\d]*$/.test(name);
   },
-  /** It is made in the team's to do, as a sub-issue is, with the label of the repo's space when there is one, so that the watch can start it from there too. */
-  async addIssue(place, title, text, label, space) {
+  /** It is made in the team's to do, as a sub-issue is, with those of `labels` that there are, so that the watch can start it from there too. */
+  async addIssue(place, title, text, label, labels) {
     const team = await teamOf(place);
     if (team === null) throw new HiveError(`Linear has no team with the key ${place}, or the account that hive's key belongs to can't see it.`);
     const what = `make the issue ${title}`;
     const state = (await firstState(team.id, "unstarted", what))?.id;
-    const labels = await labelsOf(team.id, label);
-    const spaces = space === null ? [] : await labelsOf(team.id, space);
-    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(what, canChange, ADD_ALONE, { home: team.id, state, title, text, labels: [...labels, ...spaces] });
-    return { issue: nameOf(issueCreate.issue), labelled: labels.length > 0 };
+    const own = await labelsOf(team.id, label);
+    const others = await allLabelsOf(team.id, labels);
+    const { issueCreate } = await ask<{ issueCreate: { issue: Name } }>(what, canChange, ADD_ALONE, { home: team.id, state, title, text, labels: [...own, ...others] });
+    return { issue: nameOf(issueCreate.issue), labelled: own.length > 0 };
   },
   /** A label that the team or the whole workspace has will do. Its group is the team's when both have one, and the label is the workspace's only when its group is, as Linear has a group's labels share its owner. */
   async makeLabel(place, label) {
@@ -551,6 +550,13 @@ async function labelsOf(team: string, label: string): Promise<string[]> {
   const name = label.slice(label.indexOf("/") + 1); // Without its group, if it has one.
   const found = (await labelsNamed(team, name, `look for the label ${label}`)).find((one) => fullName(one) === label);
   return found === undefined ? [] : [found.id];
+}
+
+/** The ids of those of `labels` that labelsOf finds, in order. */
+async function allLabelsOf(team: string, labels: string[]): Promise<string[]> {
+  const found: string[] = [];
+  for (const label of labels) found.push(...(await labelsOf(team, label)));
+  return found;
 }
 
 /** Makes a label with `variables` as MAKE_LABEL takes them, and gives back its id. `what` says what is made, for when that fails. */
