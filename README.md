@@ -1404,11 +1404,20 @@ When only [some areas](#the-tests) of the tests ran, both lines have their names
 A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars.
 The cost is Claude Code's own estimate, which isn't what you pay on a subscription. After a watch is stopped in the middle of a step, the next cost can come out too low.
 
-To see how often each step ran, how long it took and what it cost, run this from any checkout of the repo:
+To see how often each step ran, how long it took and what it cost, run `hive log` from any checkout of the repo, a card's worktree too. It prints a line for each step that has ended, the tests of a step such as `build/tests` among them, sorted by name, with every line of it that has a time:
 
-```sh
-jq -rs 'map(select(.seconds)) | group_by(.step)[] | "\(.[0].step): \(length) runs, \(map(.seconds) | add / 60 | round) minutes, $\(map(.cost // 0) | add * 100 | round / 100)"' "$(git rev-parse --git-common-dir)/hive-log.jsonl"
 ```
+build: 41 runs, 512 minutes, $63.10
+build/tests: 77 runs, 230 minutes, $0.00
+plan: 40 runs, 118 minutes, $21.45
+review: 44 runs, 96 minutes, $18.02
+
+Sent back from review to build: 6 times, on 5 cards
+Asked the human: 9 times, on 7 cards
+Test runs that failed: 14, on 8 cards
+```
+
+The last three lines count the reviews that handed off with `next` back to build, the steps that ended `needs-human`, and the runs of the tests that ended `failed`, each with how many cards they were on. Two runs of a card count as two cards, and a routine's runs of the tests count as runs but are on no card. With no log yet, it says that nothing is logged. A line that it can't read, such as one cut off when the power went, is skipped, and a note at the end says how many were.
 
 To list the commits whose tests both failed and passed, with no uncommitted changes either time, run this. Some of their tests may be flaky. It leaves out the runs of only some areas, since two of those may have run other tests:
 
