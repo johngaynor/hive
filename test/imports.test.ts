@@ -21,3 +21,76 @@ test("no file at the root of src/ but src/cli.ts imports from a folder of src/",
   }
   assert.deepEqual(upward.sort(), [], `The root of src/ imports only from itself, but:\n${upward.join("\n")}`);
 });
+
+test("no import cycle is left between the files of src/", () => {
+  const { importers } = importersIn(path.join(import.meta.dirname, ".."));
+  const cycles = cyclesIn(importers).map((cycle) => cycle.join(" → "));
+  assert.deepEqual(cycles, [], `Each file of src/ imports only what doesn't import it back, directly or through other files, but:\n${cycles.join("\n")}`);
+});
+
+/**
+ * One cycle of imports for each group of files that import each other, through
+ * src/, herdr/ and test/, that holds a file of src/. Each is the paths in the
+ * order that they import, from the group's first path by sort order, back to it.
+ */
+function cyclesIn(importers: Map<string, Set<string>>): string[][] {
+  const imports = new Map<string, string[]>();
+  for (const [imported, by] of importers) {
+    for (const file of by) imports.set(file, [...(imports.get(file) ?? []), imported]);
+  }
+  for (const list of imports.values()) list.sort();
+  return groupsOf(imports)
+    .filter((group) => group.some((file) => file.startsWith("src/")))
+    .map((group) => cycleThrough(imports, new Set(group), group.sort()[0]!))
+    .sort((one, other) => one[0]!.localeCompare(other[0]!));
+}
+
+/** The groups of more than one file in which each reaches each other by `imports`, by Tarjan's algorithm. */
+function groupsOf(imports: Map<string, string[]>): string[][] {
+  const order = new Map<string, number>();
+  const lowest = new Map<string, number>();
+  const stack: string[] = [];
+  const stacked = new Set<string>();
+  const groups: string[][] = [];
+  const visit = (file: string): void => {
+    order.set(file, order.size);
+    lowest.set(file, order.get(file)!);
+    stack.push(file);
+    stacked.add(file);
+    for (const next of imports.get(file) ?? []) {
+      if (!order.has(next)) {
+        visit(next);
+        lowest.set(file, Math.min(lowest.get(file)!, lowest.get(next)!));
+      } else if (stacked.has(next)) lowest.set(file, Math.min(lowest.get(file)!, order.get(next)!));
+    }
+    if (lowest.get(file) !== order.get(file)) return;
+    const group: string[] = [];
+    for (let top = stack.pop()!; ; top = stack.pop()!) {
+      stacked.delete(top);
+      group.push(top);
+      if (top === file) break;
+    }
+    if (group.length > 1) groups.push(group);
+  };
+  for (const file of [...imports.keys()].sort()) if (!order.has(file)) visit(file);
+  return groups;
+}
+
+/** The shortest cycle from `start` back to it through the files of `group`, as `start`, what it imports, and so on, ending with `start`. */
+function cycleThrough(imports: Map<string, string[]>, group: Set<string>, start: string): string[] {
+  const from = new Map<string, string>();
+  for (let at = 0, next = [start]; at < next.length; at++) {
+    for (const imported of imports.get(next[at]!) ?? []) {
+      if (!group.has(imported)) continue;
+      if (imported === start) {
+        const cycle = [start];
+        for (let file: string | undefined = next[at]; file !== undefined && file !== start; file = from.get(file)) cycle.splice(1, 0, file);
+        return [...cycle, start];
+      }
+      if (from.has(imported)) continue;
+      from.set(imported, next[at]!);
+      next.push(imported);
+    }
+  }
+  return [start, start];
+}

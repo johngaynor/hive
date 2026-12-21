@@ -9,7 +9,7 @@ import { HiveError } from "../error.ts";
 import { END, readFactory } from "../spec/factory.ts";
 import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
-import { position } from "./run.ts";
+import { position } from "./position.ts";
 import { stopRun } from "./stop.ts";
 import { cancellationOf, holdOf, isLocked, readRun } from "./run-file.ts";
 import { offBranch, worktreesOf, wrongWith } from "../git/worktree.ts";

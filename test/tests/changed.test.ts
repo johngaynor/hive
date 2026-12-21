@@ -151,7 +151,7 @@ for (const [what, change, areas, says] of PICKED) {
  * command of hive notifier, and herdr/chats neither imports nor starts it.
  */
 const HIVES_OWN: [file: string, areas: string[]][] = [
-  ["src/card/events.ts", ["card", "cli", "git/pulls", "herdr/ended", "herdr/herdr", "herdr/settings", "log", "routine", "spec/services-cap", "spec/space", "tests/stands", "tests/tests", "tests/tests-panel", "watch"]],
+  ["src/card/events.ts", ["card", "cli", "herdr/ended", "herdr/herdr", "herdr/settings", "log", "routine", "spec/services-cap", "spec/space", "tests/stands", "tests/tests", "tests/tests-panel", "watch"]],
   ["src/spec/services-wait.ts", ["spec", "watch", "card/cli-breakdown", "card/cli-chat", "card/cli-killed", "card/cli-locks", "card/cli-picks-up", "card/cli-starts", "card/cli-stop-holds", "card/cli-watch", "card/events", "card/run", "card/step", "cli", "git/pulls", "git/worktree", "herdr/herdr", "log", "routine", "tests/stands", "tests/tests", "tests/tests-panel", "tests/worker-updates"]],
   ["src/notify/run.ts", ["notify", "install"]],
 ];
