@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
 import { parseHiveFile } from "../../src/repo/commands.ts";
-import { RECIPES, composeFile, isData, publishedPorts, serviceAddresses, serviceLines } from "../../src/spec/services.ts";
+import { RECIPES, composeFile, isData, publishedPorts, serviceAddresses, serviceLines } from "../../src/services/services.ts";
 import "../fake-claude.ts"; // For a home folder of its own, with a ~/.hive/address of its own.
 
 /** The card's example: a database, and an app that waits for it. */

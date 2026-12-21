@@ -12,7 +12,7 @@ import { firstLine, newPull, noteCardEvent } from "./events.ts";
 import { END } from "../factory/factory.ts";
 import type { Factory, Gate, Step } from "../factory/factory.ts";
 import { logStep } from "./log.ts";
-import { servicesDown, splitAppLine } from "../spec/services.ts";
+import { servicesDown, splitAppLine } from "../services/services.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
 import { MOST_TIMES, QUESTION, isFinished, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";

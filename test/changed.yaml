@@ -73,7 +73,7 @@ commands:
   design: [src/cli/design.ts, src/repo/design.ts, src/repo/commands.ts]
   design saved: [src/cli/design.ts, src/repo/design.ts, src/repo/commands.ts]
   design card: [src/cli/design.ts, src/repo/design.ts, src/repo/commands.ts]
-  services: [src/cli/services.ts, src/spec/services.ts, src/repo/commands.ts]
+  services: [src/cli/services.ts, src/services/services.ts, src/repo/commands.ts]
   carry-on: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/detach.ts, src/card/run.ts, src/card/run-file.ts, src/card/breakdown.ts, src/factory/factory.ts]
 
 # starts-cli: lists the helpers in test/ that start src/cli.ts. A test file

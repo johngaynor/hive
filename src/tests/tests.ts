@@ -39,7 +39,7 @@ import { fileOf, git } from "../git/git.ts";
 import { routineIn } from "../routine/routine-note.ts";
 import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
-import { SERVICES_FILE, servicesEnv } from "../spec/services.ts";
+import { SERVICES_FILE, servicesEnv } from "../services/services.ts";
 import { readTestShards } from "../repo/commands.ts";
 import { standsHere } from "./stands.ts";
 import type { Stands } from "./stands.ts";

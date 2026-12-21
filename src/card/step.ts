@@ -17,7 +17,7 @@ import { git, ignoreFolder, works } from "../git/git.ts";
 import type { CardStart, CaseCard, Finding, Handoff, Run, Slice, Told } from "./run-types.ts";
 import { freeKeptSlot } from "./kept.ts";
 import { gatesOf } from "./position.ts";
-import { appLine, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
+import { appLine, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../services/services.ts";
 import { otherReposOf, spaceGuidance } from "../spec/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../spec/space.ts";
 import type { IssueName } from "../trackers/tracker.ts";
