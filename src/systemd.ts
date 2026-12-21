@@ -28,9 +28,11 @@ const PATH_IS_SET = "for bash is set in ~/.profile, or in ~/.bash_profile or ~/.
 /**
  * Installs the worker, with `args` after its command, in place of the one before, if
  * any, and starts it. Gives back the file that gets its output. When it throws, this
- * one isn't installed. The one before is stopped only once all is written that this
- * one needs, so it stays unless it is systemd that then can't start this one, or the
- * unit that can't be put in place.
+ * one isn't installed. The one before is stopped only once the log and `.new` are
+ * written, so it stays as it was when something fails before that. When systemd can't
+ * stop it, it is still there, but may not start at login or at boot any more. When the
+ * unit can't be put in place after that, or systemd can't start this one, the one
+ * before has been stopped, and its unit is removed too.
  */
 export function installWorker(args: string[]): string {
   const shell = loginShell(PATH_IS_SET, BARE_PATH);
@@ -90,7 +92,8 @@ function installed(so: string): Installed {
 function stop({ hasUnit, runs }: Installed): void {
   if (!hasUnit && !runs) return;
   const { failed } = hasUnit ? systemctl("disable", "--now", UNIT) : systemctl("stop", UNIT); // It disables no unit whose file is gone.
-  if (failed !== null) throw new HiveError(`systemd couldn't stop the worker that is installed, so that one is still there: ${failed}`);
+  const later = hasUnit ? ", though it may not start at login or at boot any more" : ""; // disable takes that away before it stops the worker.
+  if (failed !== null) throw new HiveError(`systemd couldn't stop the worker that is installed, so that one is still there${later}: ${failed}`);
 }
 
 /** Whether the file is there. When that can't be told, such as in a folder that the user can't enter, it throws a HiveError that says why after `so`. */

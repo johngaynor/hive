@@ -106,16 +106,18 @@ const [ASKS, RELOAD, ENABLE, DISABLE, STOPS_IT] = ["show --property=ActiveState 
 
 /**
  * A systemctl that notes its calls. The worker runs while the file `loaded` is
- * there. Its disable, which needs the unit's file, and its stop, which doesn't,
- * send SIGINT to the process that `loaded` names, if any, and return once that is
- * gone, as the real one does for a unit with that KillSignal. With the file `shuts`
- * there, an enable that fails leaves a folder of the unit that can't be written.
+ * there, and is in the state that the file `state` names, if that is there, until
+ * it is stopped. Its disable, which needs the unit's file, and its stop, which
+ * doesn't, send SIGINT to the process that `loaded` names, if any, and return once
+ * that is gone, as the real one does for a unit with that KillSignal. With the file
+ * `shuts` there, an enable that fails leaves a folder of the unit that can't be
+ * written.
  */
 const SYSTEMCTL = `cd "$HOME/systemd" || exit
 echo "$*" >> calls
 [ ! -e nobus ] || { echo "Failed to connect to bus: No medium found" >&2; exit 1; }
 case "$*" in
-  "--user ${ASKS}") if [ -e loaded ]; then echo ActiveState=active; else echo ActiveState=inactive; fi ;;
+  "--user ${ASKS}") if [ -e state ]; then echo "ActiveState=$(cat state)"; elif [ -e loaded ]; then echo ActiveState=active; else echo ActiveState=inactive; fi ;;
   "--user ${RELOAD}") [ ! -e unread ] || { echo "Failed to reload daemon: Connection timed out" >&2; exit 1; } ;;
   "--user ${ENABLE}")
     [ -e broken ] || exit 0
@@ -125,6 +127,7 @@ case "$*" in
   "--user ${DISABLE}" | "--user ${STOPS_IT}")
     [ "$2" = stop ] || [ -e ../.config/systemd/user/hive.worker.service ] || { echo "Failed to disable unit: Unit file hive.worker.service does not exist." >&2; exit 1; }
     [ ! -e stuck ] || { echo "Failed to stop hive.worker.service: Access denied" >&2; exit 1; }
+    rm -f state
     [ -e loaded ] || exit 0
     pid=$(cat loaded)
     [ -z "$pid" ] || kill -INT "$pid"
@@ -137,7 +140,7 @@ interface Linux extends Computer {
   kind: "worker";
   hive: Mac["hive"];
   /** Makes a file that the stand-in for systemctl goes by. */
-  note: (name: "nobus" | "unread" | "broken" | "shuts" | "stuck" | "loaded", text?: string) => void;
+  note: (name: "nobus" | "unread" | "broken" | "shuts" | "stuck" | "loaded" | "state", text?: string) => void;
   /** What systemctl was called with so far, after `--user`. */
   calls: () => string[];
   unit: string;
@@ -778,19 +781,33 @@ test("on Linux, hive install worker has systemd start the worker now and each ti
   assert.deepEqual([leftOn(box), readFileSync(box.log, "utf8")], [["worker.log"], "from before\n"]);
 });
 
-test("on Linux, a worker that runs though its unit is gone is stopped by another hive install worker, which takes its place, and by hive uninstall worker", async (t) => {
-  const box = linux(t);
-  assert.equal(box.hive("install", "worker", "mac.local", "box").status, 0);
-  const isLoaded = () => existsSync(path.join(box.home, "systemd/loaded"));
-  for (const [args, changes] of [[["install", "worker", "mac.local", "other"], [RELOAD, ENABLE]], [["uninstall", "worker"], [RELOAD]]] as const) {
-    rmSync(box.unit);
-    box.note("loaded");
-    const before = box.calls().length;
-    const { status, stderr } = box.hive(...args);
-    assert.deepEqual([status, stderr, isLoaded()], [0, "", false]);
-    assert.deepEqual(box.calls().slice(before), [ASKS, STOPS_IT, ...changes]);
-  }
-});
+/** The states in which systemd runs a worker or is about to, such as activating for the 10 seconds before it starts one again that crashed. */
+for (const state of ["active", "activating", "deactivating", "reloading"]) {
+  test(`on Linux, a worker that systemd has as ${state} though its unit is gone is stopped by another hive install worker, which takes its place, and by hive uninstall worker`, async (t) => {
+    const box = linux(t);
+    assert.equal(box.hive("install", "worker", "mac.local", "box").status, 0);
+    for (const [args, changes] of [[["install", "worker", "mac.local", "other"], [RELOAD, ENABLE]], [["uninstall", "worker"], [RELOAD]]] as const) {
+      rmSync(box.unit);
+      box.note("state", state);
+      const before = box.calls().length;
+      const { status, stderr } = box.hive(...args);
+      assert.deepEqual([status, stderr], [0, ""]);
+      assert.deepEqual(box.calls().slice(before), [ASKS, STOPS_IT, ...changes]);
+    }
+  });
+}
+
+for (const state of ["inactive", "failed"]) {
+  test(`on Linux, a worker that systemd has as ${state} and whose unit is gone is none for hive uninstall worker to remove, nor for hive install worker to stop`, async (t) => {
+    const box = linux(t);
+    box.note("state", state);
+    const removed = box.hive("uninstall", "worker");
+    assert.deepEqual([removed.status, removed.stdout, removed.stderr], [1, "", "No worker is installed on this computer, so there is none to remove.\n"]);
+    const { status, stderr } = box.hive("install", "worker", "mac.local", "box");
+    assert.deepEqual([status, stderr], [0, ""]);
+    assert.deepEqual(box.calls(), [ASKS, ASKS, RELOAD, ENABLE]);
+  });
+}
 
 /**
  * Each row is why a worker that is installed on Linux stays as it is, what makes it
@@ -925,8 +942,7 @@ test("on Linux, a worker that systemctl can't stop stays installed after hive un
   box.note("stuck");
   for (const args of [["uninstall", "worker"], ["install", "worker", "mac.local", "other"]]) {
     const { status, stdout, stderr } = box.hive(...args);
-    assert.deepEqual([status, stdout], [1, ""]);
-    assert.ok(stderr.includes("Failed to stop hive.worker.service: Access denied") && !stderr.includes("    at "), stderr);
+    assert.deepEqual([status, stdout, stderr], [1, "", "systemd couldn't stop the worker that is installed, so that one is still there, though it may not start at login or at boot any more: Failed to stop hive.worker.service: Access denied\n"]);
     assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'mac.local' 'box'"));
     assert.deepEqual(leftOn(box), ["hive.worker.service", "worker.log"]);
   }
