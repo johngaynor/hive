@@ -74,6 +74,11 @@ test("the panel gets the name of this computer also when the dispatcher can't sa
   assert.deepEqual(JSON.parse(stdout), { name: "john-ms-m5m", problem: "The dispatcher didn't say how its machines stand. It answered with 401." });
 });
 
+test("the panel gets each machine's tier from the dispatcher, and tier 1 for one that a dispatcher of an older hive gives none", async (t) => {
+  await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...idle(OWN), tier: 1 }, { ...busy("mini-1"), tier: 2 }, { ...off("mini-2"), tier: 3 }, idle("mini-3")], waiting: [] })));
+  assert.deepEqual((await lineNow()).rows.map(({ name, tier }) => [name, tier]), [[OWN, 1], ["mini-1", 2], ["mini-2", 3], ["mini-3", 1]]);
+});
+
 /** Each row is how what listens on the dispatcher's port answers, or null when it doesn't, and what is said then. */
 const ANSWERS: [what: string, answer: { status: number; body?: string } | null, says: RegExp][] = [
   ["is of an older hive", { status: 404 }, /^The dispatcher is of an older hive, so it can't say which machines run the tests\. Stop it, then start it again\.$/],

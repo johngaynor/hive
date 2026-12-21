@@ -240,12 +240,12 @@ function isAmong(address: string, those: string[]): boolean {
   return list.check(address, family(address));
 }
 
-/** The Compose file that runs the services, with the command services in `checkout`. Each port is published on each of `hosts`, with the host's port left to Docker. */
+/** The Compose file that runs the services, with the command services in `checkout`. A command service's port is published on each of `hosts`, and a data service's, such as Postgres with its known password, on `LOOPBACK` alone, so that no other device can reach it. Each host port is left to Docker. */
 export function composeFile(services: Services, checkout: string, hosts: string[]): string {
   // So that hive can tell which checkout a stack is for, also once the run that brought it up is gone.
   const labels = { [WORKTREE_LABEL]: literal(checkout) };
   // Compose's long form, since its short one can't hold an IPv6 address.
-  const ports = (target: number) => hosts.map((host) => ({ target, host_ip: host }));
+  const ports = (target: number, on: string[]) => on.map((host) => ({ target, host_ip: host }));
   const all = Object.fromEntries(
     Object.entries(services).map(([name, service]) => {
       if (service.recipe !== "command") {
@@ -256,7 +256,7 @@ export function composeFile(services: Services, checkout: string, hosts: string[
           {
             image: `${recipe.image}:${service.version ?? recipe.version}`,
             ...(Object.keys(env).length === 0 ? {} : { environment: env }),
-            ports: ports(recipe.port),
+            ports: ports(recipe.port, [LOOPBACK]),
             healthcheck: { test: [...recipe.test], ...HEALTH },
             labels: { ...labels }, // A copy each, which the file shows in full, not as an alias of the first.
           },
@@ -273,7 +273,7 @@ export function composeFile(services: Services, checkout: string, hosts: string[
           volumes: [{ type: "bind", source: literal(checkout), target: "/app" }],
           command: ["sh", "-c", literal(run)],
           ...(Object.keys(service.env).length === 0 ? {} : { environment: literalEnv(service.env) }),
-          ports: ports(service.port),
+          ports: ports(service.port, hosts),
           ...(service.depends_on.length === 0 ? {} : { depends_on: Object.fromEntries(service.depends_on.map((other) => [other, { condition: "service_healthy" }])) }),
           healthcheck: { test: ["CMD", "node", "-e", check], ...HEALTH, start_period: COMMAND_START },
           labels: { ...labels },

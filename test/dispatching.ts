@@ -71,13 +71,20 @@ export const uses = () => {
   return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Use) : [];
 };
 
-/** A clone with a file in it, as there is in any repo with tests. */
-export function repoWithFile(t: TestContext): { checkout: string } {
+/** A clone with a file in it, as there is in any repo with tests, and with a hive.yaml on origin that splits a run of all of them into that many shards, when it is given a number. */
+export function repoWithFile(t: TestContext, shards?: number): { checkout: string } {
   const { checkout, commitToOrigin } = clonedRepo(t);
   commitToOrigin("justfile");
+  if (shards !== undefined) commitToOrigin("hive.yaml", `test-shards: ${shards}\n`);
   git(checkout, "pull", "--quiet");
   return { checkout };
 }
+
+/** What tests do that say which shard they are, by TEST_SHARD, in the file shards in the home folder, or none when they are no shard. */
+export const SAYS_SHARD = 'echo "${TEST_SHARD-none}" >> "$HOME/shards"';
+
+/** The shards that the tests have said that they were on the computer with that home folder, in the order they began. */
+export const shardsIn = (home: string) => (existsSync(path.join(home, "shards")) ? readFileSync(path.join(home, "shards"), "utf8").trim().split("\n") : []);
 
 export const hiveTest = (checkout: string, ...areas: string[]) => {
   const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "test", ...areas], { cwd: checkout, encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" }); // No test's own limit can end a wait that blocks its process.
@@ -186,9 +193,9 @@ until [ -e "$HOME/go-$n" ]; do sleep 0.05; done
 kill $started
 echo "$n is done"`;
 
-/** A card's worktree where a step is running, with a file that has `name`, which isn't committed. */
-export function cardAt(t: TestContext, name: string): { repo: string; folder: string } {
-  const { checkout: repo } = repoWithFile(t);
+/** A card's worktree where a step is running, with a file that has `name`, which isn't committed, in a repo whose tests run in that many shards, when it is given a number. */
+export function cardAt(t: TestContext, name: string, shards?: number): { repo: string; folder: string } {
+  const { checkout: repo } = repoWithFile(t, shards);
   const { folder } = makeWorktree(repo, "A card");
   saveRun(newRun("A card", folder));
   t.after(lockRun(folder)!);

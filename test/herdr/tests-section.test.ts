@@ -55,12 +55,12 @@ test("the Tests section has the dispatcher's machines though SSH reads none, and
   assert.equal(panel.waiting(), 0, "none waits while the dispatcher can't say");
 
   const HOW = "Run hive dispatcher here and hive worker on other machines, and they show here.";
-  // One that is switched off is so for the Machines section, the tab and the bar too, and whether it is off goes on to them, for the tab's switch.
-  for (const [state, text, heading, isOff] of [["idle", "idle", "0 of 1 busy, 0 in queue", undefined], ["busy", "a-card · build", "1 of 1 busy, 0 in queue", true], ["off", "off", "0 of 1 busy, 0 in queue", true]] as const) {
+  // One that is switched off is so for the Machines section, the tab and the bar too, and whether it is off and its tier go on to them, for the tab's switch and tag.
+  for (const [state, text, heading, isOff, tier] of [["idle", "idle", "0 of 1 busy, 0 in queue", undefined, undefined], ["busy", "a-card · build", "1 of 1 busy, 0 in queue", true, 2], ["off", "off", "0 of 1 busy, 0 in queue", true, 1]] as const) {
     tick("tests.ts");
-    await answer("tests.ts", says({ dispatcher: false, waiting: 0, rows: [row("this Mac", state, text, isOff === undefined ? {} : { isOff })] }));
+    await answer("tests.ts", says({ dispatcher: false, waiting: 0, rows: [row("this Mac", state, text, isOff === undefined ? {} : { isOff, tier })] }));
     assert.deepEqual(words(), ["Tests", heading, "this Mac", text, "", "", HOW]);
-    assert.deepEqual(panel.machines().map(({ name, state, isOff }: any) => [name, state, isOff]), [["this Mac", state, isOff]]);
+    assert.deepEqual(panel.machines().map(({ name, state, isOff, tier }: any) => [name, state, isOff, tier]), [["this Mac", state, isOff, tier]]);
     assert.deepEqual(panel.otherNames(), []);
   }
 });

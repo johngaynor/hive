@@ -388,10 +388,10 @@ const PLACES: [what: string, handoffs: Handoff[], at: number, start?: string][] 
   ["that went back from its review", [handoff("build", "review"), handoff("review", "build")], 1],
   ["whose build asks something", [handoff("build", null, { needsHuman: true })], 1],
   ["that was broken down", [handoff("plan", END, { slices: [SLICE] })], 0],
-  ["that has ended", [handoff("pr", END)], 4],
+  ["that has ended", [handoff("pr", END)], 5],
   ["that is to be researched", [], 0, "research"],
   ["whose research is done", [handoff("research", "plan")], 1, "research"],
-  ["that ended with its research", [handoff("research", END)], 5, "research"],
+  ["that ended with its research", [handoff("research", END)], 6, "research"],
 ];
 for (const [what, handoffs, at, start] of PLACES) {
   test(`the panel has a card ${what} past ${at} of its steps`, (t) => {
@@ -399,7 +399,7 @@ for (const [what, handoffs, at, start] of PLACES) {
     const { run } = cardAt(checkout, "A card", handoffs);
     if (start !== undefined) saveRun({ ...run, start });
     const [card] = cardsOf([checkout]).cards;
-    assert.deepEqual([card!.steps, card!.at], [[...(start === "research" ? ["research"] : []), "plan", "build", "review", "pr"], at]);
+    assert.deepEqual([card!.steps, card!.at], [[...(start === "research" ? ["research"] : []), "plan", "build", "review", "qa", "pr"], at]);
   });
 }
 

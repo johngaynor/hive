@@ -14,7 +14,7 @@ import { keep, keptOf } from "../../src/tests/kept.ts";
 import { HOST, PROTOCOL, ask, dispatcherFile, dispatcherOf } from "../../src/tests/reach.ts";
 import type { Line } from "../../src/tests/reach.ts";
 import { git } from "../../src/git/git.ts";
-import { AGAIN, HERE, LIMIT, LOST, NAMED, RESTARTED, WAITS, didIn, dispatchHere, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, ownHome, ownTokenOf, portOf, rowsIn, runsOn, startDispatcher, startNamed, startWorker, startedBy, tableIn, tokenOf, uses } from "../dispatching.ts";
+import { AGAIN, HERE, LIMIT, LOST, NAMED, RESTARTED, SAYS_SHARD, WAITS, cardAt, didIn, dispatchHere, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, ownHome, ownTokenOf, portOf, rowsIn, runsOn, shardsIn, startDispatcher, startNamed, startTest, startWorker, startedBy, tableIn, tokenOf, uses } from "../dispatching.ts";
 import type { Computer, Named, Working } from "../dispatching.ts";
 import { clonedHive, until as untilIn } from "../fake-claude.ts";
 import { STOPS } from "../fake-cli.ts";
@@ -122,6 +122,25 @@ for (const [how, end] of ENDS) {
     await until("nothing of the runs is kept", () => readdirSync(path.join(home, ".hive/dispatcher/runs")).length === 0);
   });
 }
+
+test("when the dispatcher is started again, a shard that ran starts again as the same shard, and one that waited keeps its own", async (t) => {
+  const { home, process: dispatcher } = await startDispatcher(t, `${SAYS_SHARD}\n${NAMED}`);
+  const port = portOf(home);
+  const { folder } = cardAt(t, "a", 2);
+  const run = startTest(t, folder);
+  await until("a shard runs, and the other waits", () => hasBegun(home, "a") && statuses(home).length === 2);
+  remember();
+  const ended = once(dispatcher, "exit");
+  process.kill(-dispatcher.pid!, "SIGINT");
+  await ended;
+  rmSync(path.join(home, "a"));
+  await dispatcherIn(home, port);
+  await until("the shard that ran starts again", () => hasBegun(home, "a"));
+  letEnd(home, "a");
+  assert.equal(await run.ended, 0, run.said());
+  assert.deepEqual(shardsIn(home), ["1/2", "1/2", "2/2"]);
+  assert.deepEqual(statuses(home), ["passed", "passed"]);
+});
 
 const CHANGED = "\nhive itself has changed, so the dispatcher starts again.\n";
 

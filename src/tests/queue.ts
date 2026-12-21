@@ -19,13 +19,15 @@ export interface Left {
   checkout: string | null;
   /** The areas of the tests that it is of, or none when it is of them all. */
   areas: string[];
+  /** The shard of all the tests that it is, such as 2/4, or "" when it is no shard. */
+  shard: string;
   /** The worker that has it, or null while it waits: its name, which of its processes that is, and the id of this time that the run was given out. */
   by: { worker: string; process: string; take: string } | null;
 }
 
 export interface Queue {
-  /** Puts a run at the end of the agent's queue, of all the tests or only of `areas`, and gives back its id. */
-  add: (agent: string, checkout?: string, areas?: string[]) => number;
+  /** Puts a run at the end of the agent's queue, of all the tests or only of `areas`, or of the `shard` of all of them, and gives back its id. Each shard is a run of its own. */
+  add: (agent: string, checkout?: string, areas?: string[], shard?: string) => number;
   /** Gives `worker` the oldest run of the queue whose turn it is, by its id, or null when none waits but for those in `except`. It is running from then on. `process` and `take` are as in Left. */
   next: (worker: string, except?: number[], process?: string, take?: string) => number | null;
   /** The runs that wait, by their ids, in the order in which `next` would give them out if none came or went. */
@@ -61,8 +63,8 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE INDEX IF NOT EXISTS runs_by_agent ON runs (agent_id, started_at);
 CREATE INDEX IF NOT EXISTS runs_by_status ON runs (status);`;
 
-/** The columns that a table of an older hive may not have. `areas` has their names with a space between them, and is empty for all the tests. */
-const ADDED = ["checkout", "worker_process", "take_id", "areas"];
+/** The columns that a table of an older hive may not have. `areas` has their names with a space between them, and is empty for all the tests. `shard` is empty for a run that is no shard. */
+const ADDED = ["checkout", "worker_process", "take_id", "areas", "shard"];
 
 /** The run of the queue that was served longest ago. One that never was goes first, since SQLite sorts null so, and then the oldest run does. */
 const NEXT = `
@@ -92,18 +94,18 @@ export function openQueue(file: string): Queue {
   table.exec(TABLE);
   const there = new Set(table.prepare("SELECT name FROM pragma_table_info('runs')").all().map(({ name }) => name));
   for (const column of ADDED) if (!there.has(column)) table.exec(`ALTER TABLE runs ADD COLUMN ${column} TEXT`);
-  const insert = table.prepare("INSERT INTO runs (agent_id, checkout, areas, status, created_at) VALUES (?, ?, ?, 'waiting', ?)");
+  const insert = table.prepare("INSERT INTO runs (agent_id, checkout, areas, shard, status, created_at) VALUES (?, ?, ?, ?, 'waiting', ?)");
   const find = table.prepare(NEXT);
   const start = table.prepare(START);
   const order = table.prepare(ORDER);
-  const left = table.prepare("SELECT id, checkout, areas, status, worker_id, worker_process, take_id FROM runs WHERE status IN ('waiting', 'running') ORDER BY id");
+  const left = table.prepare("SELECT id, checkout, areas, shard, status, worker_id, worker_process, take_id FROM runs WHERE status IN ('waiting', 'running') ORDER BY id");
   const since = table.prepare("SELECT id FROM runs WHERE status = 'running' AND started_at <= ?");
   const renew = table.prepare("UPDATE runs SET lease_expires_at = ? WHERE id = ?");
   const lapsed = table.prepare("SELECT id FROM runs WHERE status = 'running' AND lease_expires_at < ?");
   const putBack = table.prepare(PUT_BACK);
   const finish = table.prepare("UPDATE runs SET status = ? WHERE id = ?");
   return {
-    add: (agent, checkout = "", areas = []) => Number(insert.run(agent, checkout, areas.join(" "), Date.now()).lastInsertRowid),
+    add: (agent, checkout = "", areas = [], shard = "") => Number(insert.run(agent, checkout, areas.join(" "), shard, Date.now()).lastInsertRowid),
     next: (worker, except = [], process = "", take = "") => {
       const found = find.get(JSON.stringify(except)) as { id: number } | undefined;
       if (found === undefined) return null;
@@ -112,8 +114,14 @@ export function openQueue(file: string): Queue {
     },
     order: () => (order.all() as { id: number }[]).map(({ id }) => id),
     left: () =>
-      (left.all() as { id: number; checkout: string | null; areas: string | null; status: string; worker_id: string | null; worker_process: string | null; take_id: string | null }[]).map(
-        ({ id, checkout, areas, status, worker_id: worker, worker_process: process, take_id: take }) => ({ id, checkout, areas: areasIn(areas), by: status === "waiting" ? null : { worker: worker ?? "", process: process ?? "", take: take ?? "" } }),
+      (left.all() as { id: number; checkout: string | null; areas: string | null; shard: string | null; status: string; worker_id: string | null; worker_process: string | null; take_id: string | null }[]).map(
+        ({ id, checkout, areas, shard, status, worker_id: worker, worker_process: process, take_id: take }) => ({
+          id,
+          checkout,
+          areas: areasIn(areas),
+          shard: shard ?? "",
+          by: status === "waiting" ? null : { worker: worker ?? "", process: process ?? "", take: take ?? "" },
+        }),
       ),
     runningSince: (time) => (since.all(time) as { id: number }[]).map(({ id }) => id),
     renew: (id, until) => void renew.run(until, id),

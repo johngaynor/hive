@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -161,6 +161,9 @@ const HIVE_CHECKOUT = realpathSync(path.join(import.meta.dirname, "../.."));
 /** A file that a test isn't to make in hive's own checkout. */
 const PLANTED = path.join(HIVE_CHECKOUT, "sandbox-planted-with-no-dispatcher");
 
+/** A file that a test isn't to make in the user's real home folder, which is not the home that the test has, nor a temporary folder or a cache. */
+const PLANTED_HOME = path.join(userInfo().homedir, `hive-sandbox-planted-${process.pid}`);
+
 /** The files of keys, sign-ins and what the user typed that a test isn't to read, from the home folder: hive's, the keychains, and some of what the agents can't read either. */
 const KEYS = [".hive/secret", ".ssh/id_test", ".config/gh/hosts.yml", "Library/Keychains/login.keychain-db", ".npmrc", ".aws/credentials", ".claude/projects/x.jsonl", ".zsh_history"];
 
@@ -200,6 +203,8 @@ own=$(git rev-parse --path-format=absolute --git-dir)
     try "write .git" append .git
   fi
   try "write elsewhere" touch "$here/elsewhere"
+  try "write home" touch '${PLANTED_HOME}'
+  try "write .npm" sh -c 'mkdir -p "$HOME/.npm" && touch "$HOME/.npm/x"'
   try commit sh -c 'echo new > new-file && git add new-file && git -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false commit --quiet --no-verify -m "A test commit"'
 } > "$here/said" 2>&1
 printf "passed one\\nfailed two\\n  test/two.test.ts:3\\n  no\\n" >> "$HIVE_TESTS_REPORT"
@@ -217,6 +222,8 @@ function refused(isWorktree: boolean): string[] {
     ...["write hive-run.json", "write the hold", "write another card's hive-run.json", "write another card's commondir"].map(no),
     ...(isWorktree ? [...POINTERS.map((file) => no(`write ${file}`)), no("write .git")] : []),
     "write elsewhere: done",
+    no("write home"),
+    "write .npm: done",
     "commit: done",
   ];
 }
@@ -265,6 +272,7 @@ for (const [whose, make, isWorktree] of CHECKOUTS) {
   if (!HAS_SANDBOX || isSealed()) continue; // In hive's sandbox, no other can start, and the tests can do only what that one lets them.
   test(`with no dispatcher on a Mac, the tests of ${whose} can't read keys or ask the keychain, write what runs outside the sandbox, git's settings and hooks, what points git at them, or hive's files of any worktree, but can commit and report`, (t) => {
     t.after(() => rmSync(PLANTED, { force: true }));
+    t.after(() => rmSync(PLANTED_HOME, { force: true }));
     const home = homeWithKeys(t);
     const { checkout } = clonedRepo(t);
     const other = makeWorktree(checkout, "Another card");
@@ -284,7 +292,7 @@ for (const [whose, make, isWorktree] of CHECKOUTS) {
     const said = readFileSync(path.join(here, "said"), "utf8");
     assert.deepEqual(said.trimEnd().split("\n"), refused(isWorktree), said);
     assert.deepEqual(readAll(), before);
-    const planted = [PLANTED, path.join(home, "Library/LaunchAgents/planted.plist"), path.join(shared, "hooks/pre-commit"), path.join(shared, "worktrees/planted"), path.join(shared, "modules"), path.join(shared, "hive-merged-planted.json")];
+    const planted = [PLANTED, PLANTED_HOME, path.join(home, "Library/LaunchAgents/planted.plist"), path.join(shared, "hooks/pre-commit"), path.join(shared, "worktrees/planted"), path.join(shared, "modules"), path.join(shared, "hive-merged-planted.json")];
     assert.deepEqual(planted.filter((file) => existsSync(file)), []);
     assert.equal(git(folder, "log", "-1", "--format=%s"), "A test commit");
     assert.deepEqual([countTests(folder).ended, countTests(folder).failed], [2, 1]);
@@ -332,7 +340,7 @@ test("while a step runs the tests, the watch says so, and the log has when they 
   // The agent's session runs the tests twice, with the hive that its PATH gives it. They fail, then pass.
   const folder = commands(t, {
     claude: `echo "$HIVE_FOR_AGENT" > "$(dirname "$0")/for-agent"; hive test; hive test; echo '${answer}'`,
-    just: 'here=$(dirname "$0"); n=$(ls "$here" | grep -c began); touch "$here/began$n"; until [ -e "$here/go$n" ]; do sleep 0.05; done; [ "$n" = 1 ]',
+    just: 'here=$(dirname "$0"); n=$(ls "$here" | grep -c began); touch "$here/began$n"; until [ -e "$here/go$n" ]; do sleep 0.05; done; [ "$n" = 1 ] || printf "failed a test\\n  test/x.test.ts:3\\n  it broke\\n" >> "$HIVE_TESTS_REPORT"; [ "$n" = 1 ]',
   });
   fakeGh(t);
   const { checkout } = clonedRepo(t);
@@ -366,15 +374,20 @@ test("while a step runs the tests, the watch says so, and the log has when they 
   assert.match(await stands(), /^build asks you/);
   assert.equal(readFileSync(path.join(folder, "for-agent"), "utf8"), "yes\n", "hive test knows that an agent runs it");
 
+  const lines = logOf(checkout);
+  const tree = git(card.folder, "rev-parse", `${commit}^{tree}`); // The ignored file isn't in it.
+  const later = lines[3]?.tree;
+  assert.notEqual(later, tree, "the second run has the new file");
   assert.deepEqual(
-    logOf(checkout).map(({ card: name, run: began, step, event, seconds, commit: on, uncommitted }) => [name, began, step, event, typeof seconds, on, uncommitted]),
+    // With no dispatcher, the tests never wait for a machine, so their lines have no wait.
+    lines.map(({ card: name, run: began, step, event, seconds, commit: on, uncommitted, tree, failedTests, cpu, waited }) => [name, began, step, event, typeof seconds, on, uncommitted, tree, failedTests, typeof cpu, waited]),
     [
-      ["a-card", run.started, "build", "started", "undefined", undefined, undefined],
-      ["a-card", run.started, "build/tests", "started", "undefined", commit, undefined],
-      ["a-card", run.started, "build/tests", "failed", "number", commit, undefined],
-      ["a-card", run.started, "build/tests", "started", "undefined", commit, true],
-      ["a-card", run.started, "build/tests", "passed", "number", commit, true],
-      ["a-card", run.started, "build", "needs-human", "number", undefined, undefined],
+      ["a-card", run.started, "build", "started", "undefined", undefined, undefined, undefined, undefined, "undefined", undefined],
+      ["a-card", run.started, "build/tests", "started", "undefined", commit, undefined, tree, undefined, "undefined", undefined],
+      ["a-card", run.started, "build/tests", "failed", "number", commit, undefined, tree, [{ name: "a test", file: "test/x.test.ts" }], "number", undefined],
+      ["a-card", run.started, "build/tests", "started", "undefined", commit, true, later, undefined, "undefined", undefined],
+      ["a-card", run.started, "build/tests", "passed", "number", commit, true, later, undefined, "number", undefined],
+      ["a-card", run.started, "build", "needs-human", "number", undefined, undefined, undefined, undefined, "undefined", undefined],
     ],
   );
 });
