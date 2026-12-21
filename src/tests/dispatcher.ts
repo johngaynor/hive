@@ -675,7 +675,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const files = Buffer.concat((await request.toArray()) as Buffer[]);
       if (to.destroyed || closed) return void to.destroy();
       const areas = areasIn(query.get("areas"));
-      const id = queue.add(agent, checkout, areas, shard);
+      const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes"); // A hive test of an older hive marks none.
       let kept: Kept;
       try {
         kept = keep(id, files);
