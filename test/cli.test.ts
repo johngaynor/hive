@@ -288,13 +288,8 @@ for (const [what, label, inWorktree, refusal] of REPO_LABELS) {
 
     const name = label(path.basename(path.dirname(checkout)));
     const issue = linearIssue({ number: 12, title: "Export orders", state: "unstarted", labels: name === null ? [] : [{ name, group: "Repo" }] });
-    // It stands in for Linear in hive's own process, where the test can't, and notes what it is asked. One answer has what a read, and a move to In Progress, each look for.
-    const [linear, asked] = ["linear.mjs", "asked"].map((file) => path.join(path.dirname(checkout), file)) as [string, string];
-    const answer = JSON.stringify({ data: { issue, team: { states: { nodes: [{ id: "progress", name: "In Progress", position: 1 }] } }, issueUpdate: { success: true } } });
-    writeFileSync(linear, `import { appendFileSync } from "node:fs";\nglobalThis.fetch = async (url, { body }) => {\n  appendFileSync(${JSON.stringify(asked)}, body + "\\n");\n  return new Response(${JSON.stringify(answer)});\n};\n`);
-    setEnv(t, "NODE_OPTIONS", `--import=${pathToFileURL(linear)}`);
-    setEnv(t, "LINEAR_API_KEY", KEY);
-    const moves = () => readFileSync(asked, "utf8").trim().split("\n").filter((body) => body.includes("issueUpdate")).length;
+    const asked = standInForLinear(t, checkout, issue);
+    const moves = () => asked().filter((body) => body.includes("issueUpdate")).length;
     const stands = () => [checkout, other].map((repo) => [git(repo, "for-each-ref"), git(repo, "worktree", "list")]);
     const before = stands();
 
@@ -310,6 +305,107 @@ for (const [what, label, inWorktree, refusal] of REPO_LABELS) {
     assert.deepEqual(worktreesOf(checkout).worktrees, [{ folder: path.join(`${checkout}-worktrees`, "lab-12-export-orders"), branch: "card/lab-12-export-orders" }]);
     assert.deepEqual(worktreesOf(other).worktrees, []);
     assert.deepEqual([moves(), claude.calls().length], [1, 1]);
+  });
+}
+
+/** Has something stand in for Linear in hive's own process, where the test can't, which answers with `issue`, and gives back what it was asked. One answer has what a read, and a move to In Progress, each look for. */
+function standInForLinear(t: TestContext, checkout: string, issue: object): () => string[] {
+  const [linear, asked] = ["linear.mjs", "asked"].map((file) => path.join(path.dirname(checkout), file)) as [string, string];
+  const answer = JSON.stringify({ data: { issue, team: { states: { nodes: [{ id: "progress", name: "In Progress", position: 1 }] } }, issueUpdate: { success: true } } });
+  writeFileSync(linear, `import { appendFileSync } from "node:fs";\nglobalThis.fetch = async (url, { body }) => {\n  appendFileSync(${JSON.stringify(asked)}, body + "\\n");\n  return new Response(${JSON.stringify(answer)});\n};\n`);
+  setEnv(t, "NODE_OPTIONS", `--import=${pathToFileURL(linear)}`);
+  setEnv(t, "LINEAR_API_KEY", KEY);
+  return () => (existsSync(asked) ? readFileSync(asked, "utf8").trim().split("\n") : []);
+}
+
+/** Where hive is run in the cases on --repo: in the folder of the space acme, in the repo's main folder, in a worktree of it or in none of these, and whether the space has the repo api too. */
+type RunFrom = "the folder of a space with two repos" | "a checkout in a space with two repos" | "a worktree in a space with two repos" | "the folder of a space with one repo" | "a folder that is neither a checkout nor a space's";
+
+/** The space acme, with a factory of its own, for a repo that is linked by its `own` name. Unless the space has one repo, that is linked again as web, and gone is a link that leads nowhere. `other` is the main folder of the repo api, where the space has it, and `from` where to run hive. */
+function acme(t: TestContext, where: RunFrom) {
+  const { checkout } = clonedRepo(t, { space: false });
+  const folder = path.dirname(checkout);
+  const space = inSpace(t, checkout, { factories: ["default"] });
+  const other = where === "the folder of a space with one repo" ? null : linkSecondRepo(t, space, checkout)[0]!;
+  if (other !== null) {
+    symlinkSync(checkout, path.join(space, "repos/web"));
+    symlinkSync(path.join(folder, "gone"), path.join(space, "repos/gone"));
+  }
+  const worktree = path.join(folder, "by-hand");
+  if (where === "a worktree in a space with two repos") git(checkout, "worktree", "add", "--quiet", "-b", "by-hand", worktree);
+  const from = {
+    "the folder of a space with two repos": space,
+    "a checkout in a space with two repos": checkout,
+    "a worktree in a space with two repos": worktree,
+    "the folder of a space with one repo": space,
+    "a folder that is neither a checkout nor a space's": folder,
+  }[where];
+  return { checkout, other, own: path.basename(folder), from };
+}
+
+/** Each row is where hive run --repo is run, the name that it is given, by the name of the repo's first link, the card, and the name of its worktree. */
+const WITH_REPO: [what: string, where: RunFrom, name: (own: string) => string, card: string, worktree: string][] = [
+  ["text", "the folder of a space with two repos", (own) => own, "A card", "a-card"],
+  ["text and the repo's second link", "the folder of a space with two repos", () => "web", "A card", "a-card"],
+  ["the number of a GitHub issue", "the folder of a space with two repos", (own) => own, "#12", "12-export-orders"],
+  ["text", "a checkout in a space with two repos", (own) => own, "A card", "a-card"],
+  ["text", "a worktree in a space with two repos", (own) => own, "A card", "a-card"],
+  ["text", "the folder of a space with one repo", (own) => own, "A card", "a-card"],
+];
+
+for (const [what, where, name, card, worktree] of WITH_REPO) {
+  test(`hive run --repo with ${what}, from ${where}, starts the card in the repo of that name`, (t) => {
+    const gh = fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders" }));
+    const claude = fakeClaude(t, [asks]);
+    const { checkout, other, own, from } = acme(t, where);
+    const folder = path.join(`${checkout}-worktrees`, worktree);
+
+    const { status, stdout, stderr } = hive(from, "run", "--repo", name(own), card);
+    assert.equal(status, 0, stderr);
+    assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/${worktree}, through the space acme's factory default.\n`), stdout);
+    assert.ok(stdout.includes(`\n  cd "${folder}"\n`), stdout);
+    assert.deepEqual(worktreesOf(checkout).worktrees.filter((one) => one.folder !== from), [{ folder, branch: `card/${worktree}` }]);
+    if (other !== null) assert.deepEqual([worktreesOf(other).worktrees, git(other, "branch", "--format=%(refname:short)")], [[], "main"]);
+    assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
+    assert.deepEqual(gh.calls().map(({ cwd }) => cwd), card === "#12" ? [checkout] : [], "gh reads the issue of the repo that it is run in");
+  });
+}
+
+/** Each row is where hive run is refused, its arguments, by the name of the repo's first link, how often Linear is asked, and what hive says, by that name and the main folders of the repo and of api. LAB-12 has the label Repo/api. */
+const REPO_REFUSED: [what: string, where: RunFrom, args: (own: string) => string[], reads: number, says: (own: string, checkout: string, api: string) => string][] = [
+  ["text and no --repo", "the folder of a space with two repos", () => ["A card"], 0, (own, checkout, api) => `The space acme has several repos, so hive can't tell which one this card is for:\n  repos/api → ${api}\n  repos/${own} → ${checkout}\nName the repo: hive run --repo <name> "<card>"`],
+  ["an issue and no --repo", "the folder of a space with two repos", () => ["LAB-12"], 0, (own, checkout, api) => `The space acme has several repos, so hive can't tell which one this card is for:\n  repos/api → ${api}\n  repos/${own} → ${checkout}\nName the repo: hive run --repo <name> "<card>"`],
+  ["a name that no repo has", "the folder of a space with two repos", () => ["--repo", "shop", "A card"], 0, (own, checkout, api) => `The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/${own} → ${checkout}`],
+  ["the name of a link that leads nowhere", "the folder of a space with two repos", () => ["--repo", "gone", "A card"], 0, (own, checkout, api) => `The space acme has no repo named gone:\n  repos/api → ${api}\n  repos/${own} → ${checkout}`],
+  ["a repo's name", "a folder that is neither a checkout nor a space's", (own) => ["--repo", own, "A card"], 0, () => "Run this from a checkout of the card's repo. This folder isn't in one."],
+  ["an issue for another repo", "the folder of a space with two repos", (own) => ["--repo", own, "LAB-12"], 1, (_, __, api) => `LAB-12 has the label Repo/api, so it is for the repo api of the space acme, and not for this one. Run this from ${api}.`],
+  ["another repo's name", "a checkout in a space with two repos", () => ["--repo", "api", "A card"], 0, (own, _, api) => `This is the repo ${own}, and not api. Run this from ${api}, or from the space's folder.`],
+  ["a name that no repo has", "a checkout in a space with two repos", () => ["--repo", "shop", "A card"], 0, (own, checkout, api) => `This is the repo ${own}, and not shop. The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/${own} → ${checkout}`],
+  ["a name that no repo has", "the folder of a space with one repo", () => ["--repo", "web", "A card"], 0, (own, checkout) => `This is the repo ${own}, and not web. The space acme has no repo named web:\n  repos/${own} → ${checkout}`],
+];
+
+for (const [what, where, args, reads, says] of REPO_REFUSED) {
+  test(`hive run with ${what}, from ${where}, is refused, and nothing is made`, (t) => {
+    const claude = fakeClaude(t, [asks]);
+    const { checkout, other, own, from } = acme(t, where);
+    const asked = standInForLinear(t, checkout, linearIssue({ number: 12, title: "Export orders", state: "unstarted", labels: [{ name: "api", group: "Repo" }] }));
+    const stands = () => [checkout, ...(other === null ? [] : [other])].map((repo) => [git(repo, "for-each-ref"), git(repo, "worktree", "list")]);
+    const before = stands();
+
+    const { status, stdout, stderr } = hive(from, "run", ...args(own));
+    assert.deepEqual([status, stdout, stderr], [1, "", `${says(own, checkout, other ?? "")}\n`]);
+    assert.deepEqual(stands(), before);
+    assert.deepEqual([asked().length, claude.calls()], [reads, []]);
+  });
+}
+
+for (const args of [["--repo"], ["--repo", "web"], ["--repo", "web", "A card", "more"]]) {
+  test(`hive run ${args.join(" ")} prints the usage, with exit 2, and makes nothing`, (t) => {
+    const { checkout, from } = acme(t, "a checkout in a space with two repos");
+    const { status, stdout, stderr } = hive(from, "run", ...args);
+    assert.deepEqual([status, stdout], [2, ""]);
+    assert.match(stderr, /^Usage:\n/);
+    assert.deepEqual(worktreesOf(checkout).worktrees, []);
   });
 }
 
@@ -351,10 +447,10 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
-test("hive with no command lists hive stop, hive run with and without a factory, hive design, hive design saved, hive design card and hive services", () => {
+test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive design, hive design saved, hive design card and hive services", () => {
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
-  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive services +\S/]) assert.match(stderr, form);
+  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/,/\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive services +\S/]) assert.match(stderr, form);
 });
 
 for (const command of [["web"], ["install", "web"], ["uninstall", "web"]]) {

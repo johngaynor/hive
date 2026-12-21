@@ -5,7 +5,7 @@ import path from "node:path";
 import { HiveError } from "../error.ts";
 import { checkoutOf } from "../git/git.ts";
 import { plain } from "../plain.ts";
-import { repoOfSpace } from "../space/space.ts";
+import { pickRepo, repoOfSpace } from "../space/space.ts";
 
 /** How to call this hive, for commands the person can copy. */
 export const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
@@ -39,7 +39,15 @@ export function setTellWatch(tell: (why: string) => void): void {
 
 /** The checkout that hive is run in, or the main folder of the one repo of the space whose folder it is run in. */
 export function checkout(): string {
-  const folder = checkoutOf(process.cwd()) ?? repoOfSpace(process.cwd());
+  return found(checkoutOf(process.cwd()) ?? repoOfSpace(process.cwd()));
+}
+
+/** What checkout gives, but also in the folder of a space with several repos, where `name` says which one, by its link in the space's repos/. Anywhere else, `name` has to be that of the repo that hive is run in. */
+export function pickedRepo(name?: string): string {
+  return found(pickRepo(process.cwd(), name));
+}
+
+function found(folder: string | null): string {
   if (folder === null) throw new HiveError("Run this from a checkout of the card's repo. This folder isn't in one.");
   return folder;
 }
