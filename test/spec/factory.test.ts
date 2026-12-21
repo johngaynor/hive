@@ -35,6 +35,7 @@ test("the default factory reads as plan, build, review, qa, pr, with research fi
   assert.equal(factory.steps.fast!.outputs, factory.steps.build!.outputs, "fast hands off what build does");
   assert.deepEqual(steps.filter(({ web }) => web).map(({ name }) => name), ["research"], "no step that builds or pushes reads strangers' pages");
   assert.deepEqual(steps.filter(({ push }) => !push).map(({ name }) => name), ["research"], "the step that reads them may not push");
+  assert.deepEqual(steps.filter(({ findings }) => findings).map(({ name }) => name), ["review"], "only review gives its findings to the log");
   assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/research"]], "only pr gives cards, which start at research");
   assert.deepEqual(steps.map(({ services }) => services), ["none", "data", "none", "data", "all", "all", "all"], "fast and build have the data, and review, qa and pr the whole stack, which stays up across them");
   assert.deepEqual(graphOf(factory).steps.map(({ services }) => services), ["none", "data", "none", "data", "all", "all", "all"], "the graph has them too");
@@ -243,6 +244,8 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["an empty name for a step's model", "factory.yaml", "worker: foreman\n      x-model: opus", 'worker: foreman\n      x-model: ""', "factory.yaml research: its x-model must be the name of a model"],
   ["text for whether a step has the web", "factory.yaml", "to: build\n", 'to: build\n      x-web: "true"\n', "factory.yaml plan: its x-web must be true or false"],
   ["nothing for whether a step has the web", "factory.yaml", "to: build\n", "to: build\n      x-web: null\n", "factory.yaml plan: its x-web must be true or false"],
+  ["text for whether a step gives its findings", "factory.yaml", "to: build\n", 'to: build\n      x-findings: "true"\n', "factory.yaml plan: its x-findings must be true or false"],
+  ["nothing for whether a step gives its findings", "factory.yaml", "to: build\n", "to: build\n      x-findings: null\n", "factory.yaml plan: its x-findings must be true or false"],
   ["text for whether a step may push", "factory.yaml", "to: build\n", 'to: build\n      x-push: "false"\n', "factory.yaml plan: its x-push must be true or false"],
   ["nothing for whether a step may push", "factory.yaml", "to: build\n", "to: build\n      x-push: null\n", "factory.yaml plan: its x-push must be true or false"],
   ["x-push: true on a step of an agent that isn't the main one", "factory.yaml", "worker: reviewer ", "x-push: true\n      worker: reviewer ", "factory.yaml review: its x-push can only be true for a step of foreman, the blueprint's worker, since any other agent can only read"],
