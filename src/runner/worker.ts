@@ -38,7 +38,7 @@ const SILENT = 2000;
 /** How long until a worker that can't do runs, or can't reach the dispatcher, tries again, in milliseconds. */
 const AGAIN = 5000;
 
-/** How long until a worker that couldn't update its hive tries that again, in milliseconds. The README, and what the worker says, name it too. */
+/** How long until a worker that couldn't update its hive tries that again, in milliseconds. docs/tests.md, and what the worker says, name it too. */
 const UPDATE_AGAIN = 60_000;
 
 /** How long npm install has, in milliseconds. */

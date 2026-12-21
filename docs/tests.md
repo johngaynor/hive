@@ -1,0 +1,344 @@
+# The tests
+
+Agents run a repo's tests with `hive test`, which runs the repo's `just test` and nothing else. Any other way to run them is refused, unless [the repo's `hive.yaml`](more-commands-for-the-agents.md#more-commands-for-the-agents) names it, which it shouldn't. So hive always knows when tests are running:
+
+- **The watch says so,** such as `build is running the tests, since 14:05`, and so does the Herdr panel.
+- **The log has each run,** with how long it took and whether the tests passed.
+- **A run through [the dispatcher](#taking-turns-with-the-tests) can take 1 hour.** Then it is ended with all that it started, `hive test` says so, and the run has failed. Its wait in the queue doesn't count, and has no limit.
+- **Any other run can take as long as it needs while its tests [report](#how-far-the-tests-are),** since a busy machine can make any run a long one. Claude Code's own limit holds for other commands, and not for `hive test`.
+- **hive also ends any run in two cases,** with the dispatcher or without. It then stops all that the run started, prints why and which processes those were, and the run has failed, even if every test that reported passed:
+  - **No test has reported for 5 minutes,** such as when one hangs. hive then also names the test files that were still running, when the tests [report their files](#how-far-the-tests-are).
+  - **Every test has reported, and the run still hasn't ended a minute later,** such as when a test left a process running.
+- **With no dispatcher, hive never ends a run that reports nothing.** When its tests hang, they are yours to stop, with Ctrl-C in the terminal that the card runs in, or `hive stop` in its worktree.
+
+After a run in which tests failed, wherever it ran, the last thing that `hive test` prints is which ones, each with its file and its error when [the repo reports them](#how-far-the-tests-are):
+
+```
+The tests that failed:
+  a card that asks something shows as Asking
+    test/card/card.test.ts:12
+    Expected values to be strictly equal:
+
+    'Working' !== 'Asking'
+And 3 more failed.
+```
+
+It has about 5,000 characters at most, and cuts a long error short. So when many failed, it has the first of them and says how many more there are. A run that passed, or that names no failed test, gets nothing more. Neither does one that was ended after 1 hour, since its tests never got to their end.
+
+**An agent always sees that part whole.** Claude Code shows an agent only some of a long output when a command fails. So when an agent's run fails, `hive test` prints 10,000 characters at most: the start and the end of what the tests printed, with a line that says how much was left out between them, and then the failed tests. It prints that once the run has ended. When a machine was lost and the tests started again elsewhere, it has only what the last start printed. An agent's run that passed, and any run of yours, has all that the tests printed.
+
+**A card's agent runs only some areas of the tests while it builds,** with `hive test --changed`, and all of them once, as its last run before the commit. When that run fails, it runs the areas of the tests that failed after its fix, and then all of them again. hive tells it to run `hive test --changed`, or to name [areas](#test-areas), to run fewer tests, and never to change how the repo runs them, such as the `test` script. Where hive refuses areas, it runs all the tests each time.
+
+You can run `hive test` yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
+It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
+
+**The tests get none of hive's keys.** hive takes `LINEAR_API_KEY` and `ANTHROPIC_API_KEY` out of their environment, so that a test that prints it doesn't put a key in a log or a report. That holds wherever they run and whoever runs them, also when you set the variable yourself, in a terminal or in your shell's profile. A repo whose tests need such a key has to give it to them in another way, such as in a variable with another name.
+
+## Test areas
+
+To run only some of the tests, name their areas, as a card's agent does. With none, they all run:
+
+```sh
+hive test runner card/run
+```
+
+hive hands the names to `just test`, each once, and the repo says what an area is. In hive's own repo it is a path under `test/`, either a folder or a file without `.test.ts`. So this runs every test file under `test/runner/` and `test/card/run.test.ts`, `hive test watch` runs every test file under `test/watch/`, and `hive test watch/watch-main` runs only `test/watch/watch-main.test.ts`. An area with no such folder and no such file fails the run there, with a line that names both, before any test runs.
+
+That is so wherever hive runs the tests: in the checkout, through [the dispatcher](#taking-turns-with-the-tests), and on [other machines](#running-the-tests-on-other-machines).
+
+A repo takes areas when the `test` recipe in its `justfile` has a parameter for any number of them, as in `test *areas:`, and hands them on with `{{areas}}`. Its tests should then [report the total](#how-far-the-tests-are) of those areas only.
+
+**Say in the repo's `CLAUDE.md` which areas a change needs,** since [hive gives its text to each agent](what-an-agent-can-do.md#what-an-agent-can-do), or give the repo a `test/changed.yaml`, so that `hive test --changed` picks them, as below. An agent that can't tell runs all the tests. hive's own is in [`CLAUDE.md`](../CLAUDE.md#which-test-areas-a-change-needs), which has its agents run `hive test --changed`, and lists the files that need them all.
+
+hive refuses areas before it runs anything, and says why, in these cases:
+
+- **The repo's `just test` takes none.**
+- **A name has something in it other than letters, digits, `_`, `-`, `.` and `/`,** or starts with `-`.
+- **The checkout is a [routine](routines.md#routines)'s.**
+
+**To have hive pick the areas,** run `hive test --changed`. It takes the files changed from where HEAD left origin's default branch, committed or not, and those that git doesn't follow yet but doesn't ignore. It places each by its path:
+
+- a test file, `test/<x>.test.ts` at any depth, is the area `<x>`, its path under `test/` without `.test.ts`, and runs nothing once it is deleted;
+- a file under `src/<folder>/` runs the area `<folder>`, when `test/<folder>/` is there, but for `src/cli/`, as below;
+- a file under `herdr/` runs `herdr`.
+
+A changed file under `src/` or `herdr/` also runs the areas of the files whose imports reach it, directly or through other files, each placed by the same rules. It reads the relative paths in `import … from`, `export … from`, `import "…"` and `import("…")` of the `.ts` and `.js` files under `src/`, `herdr/` and `test/`, and never runs them. A file that these rules give no area, such as a helper in `test/` or a file at the root of `src/`, adds none of its own, but the tests that import it through that file still run. So a change to `src/card/events.ts` also runs `routine`, since `src/routine/routine.ts` imports it, and `watch`, since `src/watch/stands.ts` does.
+
+Imports don't show which tests start `src/cli.ts` as a process of their own, so each such test file names the commands it starts in a line among the comments at its top, as in `// Starts hive: run, resume, test`, or says `// Starts hive: none`. A one-word name stands for every command that starts with it, so `install` stands for `install worker`, `install notifier` and the rest. The `commands:` of `test/changed.yaml` gives the modules that `src/cli.ts` calls for each command it handles, and a changed source file also runs each test that starts a command whose modules are that file or reach it through imports. So a change to `src/notify/run.ts` runs `install`, since `test/install.test.ts` starts `hive notifier`, though its imports don't reach that file. A change to `src/cli.ts` runs every test that starts a command, in place of all the tests. The commands of a group are in its own file in `src/cli/`, such as `src/cli/space.ts` for `hive space`, which `commands:` names first for each of them. Such a file has no area of its own: a change to it runs the tests that start its commands, so one to `src/cli/space.ts` runs `space/space-commands`. A change to a file under `src/cli/` that `commands:` doesn't name, such as `src/cli/out.ts`, which the groups share, runs every test that starts a command, as one to `src/cli.ts` does. A test file that names a command that `commands:` lacks counts as starting every command, and so does one with no such line whose imports reach a helper in the `starts-cli:` list of `test/changed.yaml`, such as `test/fake-cli.ts`, so that neither is missed.
+
+A file area inside a folder area that it picked too, such as `watch/watch-main` beside `watch`, runs with that one. Before anything runs, it prints each area with the files that brought it, for an area that imports brought, the file that imports what changed, and for one that a command brought, the command:
+
+```
+hive test --changed runs these areas:
+  card/run, for test/card/run.test.ts
+  install, for test/install.test.ts, which starts hive notifier, whose modules reach src/notify/run.ts
+  routine, for src/routine/routine.ts, whose imports reach src/card/events.ts
+  watch, for src/watch/watch-main.ts
+```
+
+It never refuses. It runs all the tests instead, and says why, when a file can't be placed, such as `package.json`, a helper in `test/` or a file at the root of `src/` other than `src/cli.ts`, when a file is in the `all:` list of `test/changed.yaml`, when nothing has changed, when git can't tell what has, and in a repo with no `test/changed.yaml`, a repo whose `just test` takes no areas, or a routine's checkout. `test/changed.yaml` lists the files that need all the tests though their path would place them, such as `src/git/git.ts` and `src/git/worktree.ts`, which nearly all of hive uses. An entry that ends in `/` stands for a folder. A changed file that its path can't place runs all the tests, whatever imports it.
+
+When several cards test at once, [have them take turns](#taking-turns-with-the-tests). With no dispatcher running for that, `hive test` says so, and runs the tests in the checkout itself, at once.
+
+## How far the tests are
+
+A repo's tests can report each one as it ends, and then the watch and the Herdr panel count them, wherever they run:
+
+```
+build is running the tests, since 14:05: 143 of 185, 1 failed, none since 14:12
+```
+
+- **The total is what the tests report as they start.** When they don't, it says `143 of about 185`, which is how many the last run that passed had, for any of the repo's cards. Until one has, it says `143 so far`. A run of only [some areas](#the-tests) says that too when it reports no total, and never counts as the last run for another.
+- **`none since` shows once no test has ended for a minute.** It may be a slow test, or one that hangs. When the tests report their files, as below, a file that starts or ends on your own machine also moves that time, but not yet in a run [through the dispatcher](#taking-turns-with-the-tests). After 5 minutes with no test, [hive ends the run as failed](#the-tests).
+
+To report them, `just test` adds lines to the file that `HIVE_TESTS_REPORT` names:
+
+- **Before the first test ends,** `total 185`, with how many there are. It can be left out.
+- **As each test ends,** a line that starts with `passed` or `failed`.
+- **For each test that failed,** its name after `failed`, and below that its file and its error, with two spaces before each line. `hive test` [prints these last](#the-tests). All of it can be left out: with only names, it prints those, and with none, it prints nothing more.
+
+```
+passed a card that has ended shows as Finished
+failed a card that asks something shows as Asking
+  test/card/card.test.ts:12
+  Expected values to be strictly equal:
+  
+  'Working' !== 'Asking'
+```
+
+Add a failed test's lines in one write, so that those of another test don't come in between.
+
+- **As each test file starts, and as it ends,** `started test/orders.test.ts` and `ended test/orders.test.ts`, with the file written the same way in both. When a test hangs, hive then names the files that started and haven't ended, so that you know where to look. Both can be left out, and then hive names no files.
+
+hive reads nothing else in the file.
+
+Several test runners can add to the same file, each with a total of its own, which hive adds up, as long as none of them empties it first. Without `HIVE_TESTS_REPORT`, hive isn't running the tests.
+
+**Once a `total`, `passed` or `failed` line is in the file, no more than 5 minutes may go by without a new one.** After that, [hive ends the run as failed](#the-tests). The lines on files don't count for this. **With a total, `just test` also has only a minute to end** once that many tests have reported. Both times are fixed, so see to these:
+
+- **A single test that takes longer than 5 minutes** gets the run ended, when no other test reports meanwhile. Split it up, or have the run report nothing. Through [the dispatcher](#taking-turns-with-the-tests), such a run also has 1 hour at most.
+- **Work after the last test,** such as a coverage report, may take longer than a minute. Count it as one more test in the total, and add its `passed` or `failed` line when it is done. Or leave the total out. Either way, it has 5 minutes.
+- **Runners that go one after another** should all have their totals in the file before the first test ends. Otherwise, the first one's tests look like all there are while the next one starts.
+
+Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](../test/report.ts), which [`test/run.sh`](../test/run.sh) gives to Node's. It also gives each test 2 minutes, so that one that hangs fails by its name and the others go on. Node's can't say how many tests there are before it runs them, so [`test/count.ts`](../test/count.ts) counts them first.
+
+## Taking turns with the tests
+
+Run a dispatcher in a terminal of its own, from any folder, and your computer runs one run of the tests at a time, whichever repo it is of:
+
+```sh
+hive dispatcher
+```
+
+[In Herdr](your-cards-in-herdr.md#your-cards-in-herdr), Start in the Dispatcher row of the Services tab does the same, and so does Start in the sidebar's Services, which also starts the watch if that is off. [Other machines](#running-the-tests-on-other-machines) can take runs from it too, one at a time each.
+
+Every `hive test` then hands its run to it, whether an agent or you started it. It says which machine runs the tests, prints the output as it comes, or [once the run has ended](#the-tests) for an agent, and ends as the tests did.
+
+- **But not at a step whose [services are up](step-keys.md#bringing-up-a-steps-services).** Its `hive test` runs the tests on this Mac, in the card's worktree, in the same sandbox as with no dispatcher, since the stack is here and not on another machine. They get each `<NAME>_HOST` and `<NAME>_PORT` from `.hive-services.env` in their environment, so a test can connect to the services as the agent does, and only those, so the file can't set `PATH` or such. It says `The card's services are up, so the tests run here.` Once such a run has ended, passed or failed, hive keeps a copy of the `test-results` folder that the repo's Playwright tests leave in the worktree, with their traces, screenshots and videos, in `hive-test-results/<step>-<time>/` in git's own folder for the worktree, so no commit takes it and it goes when the worktree does. It prints `Kept Playwright's output of this run in <folder>: 1 trace, 3 screenshots, 0 videos.` before the tests that failed. A run that leaves no `test-results`, or that was stopped, keeps nothing and says nothing. The build, review and qa agents name the folder in their hand-offs, and the pull request lists each one, with the Done when items that qa saw work. The review agent runs `hive test` once at a step whose services are up, for that proof, and otherwise runs no tests. The qa agent runs `hive test` with Playwright checks of its own, one for each Done when item that shows in the app, each with a screenshot, and removes them once the run has ended. These runs don't wait in the dispatcher's queue, so two such cards can run their tests at once. A step whose stage has `x-services: none` goes through the dispatcher, whatever file is in the worktree, and so does a `hive test` that you run yourself.
+
+- **Each card has a queue of its own,** and so has each [routine](routines.md#routines), and each checkout where you run `hive test` yourself. The queues take turns, so no card's or routine's runs make the others wait for all of them. When a run ends, the next one starts at once.
+- **A step can have its runs go first.** The runs that `hive test` hands in at a step whose stage has `x-tests: first`, as [the default factory's fast step](../README.md#the-default-factory) has, go out before every other run that waits, whichever queue's turn it is: a run of all the tests, a run of some areas, and each shard. When the runs of several queues are first, those queues take turns among themselves in the same way, and the others take theirs again once no first run waits. A first run gets the next worker that is free, by the tiers as any run does. No run that is running is stopped or put back for it. One that goes back in its queue, or waits while the dispatcher starts again, is still first. hive refuses any other value of `x-tests`, and a step without it takes its turn as any other. The runs of any other step, of a routine and of a `hive test` that you run yourself are never first, and neither is a run that a `hive test` of an older hive hands in.
+- **The watch and the Herdr panel say where a card's tests run,** such as `build is running the tests on this Mac`, or their place in line, such as `build is waiting to run the tests, 2nd in line`. Once your computer [has a name](#running-the-tests-on-other-machines), that is there in place of `this Mac`. The place goes by the order in which the runs would go out now, so a place can also move back when a run of another queue comes in.
+- **A run of only [some areas](#the-tests) keeps them,** also when it goes back in its queue or [the dispatcher starts again](#when-the-dispatcher-stops). A dispatcher that still runs an older hive would run all the tests instead. So `hive test` with areas then cancels its run, and says to start the dispatcher again.
+- **A run of all the tests can go as shards on several machines at once,** when the repo's `hive.yaml` on the default branch on GitHub says `test-shards: 4`, or another whole number of 2 or more. hive's own says 4. Each shard is a run of its own in the card's queue, and its `just test` gets `TEST_SHARD=1/4`, `2/4` and so on, as CI gives it, so the repo's tests have to run only that shard of their files then, as hive's `test/run.sh` does. A run is split only for the machines that are free to take its shards at once: just before it hands the run in, `hive test` asks the dispatcher how its machines stand. When no run waits and 2 or more machines are idle, the run goes as one shard for each idle machine, and no more than `test-shards` says. So with 4 in `hive.yaml` and 3 machines free, it goes as 3 shards, `TEST_SHARD=1/3` to `3/3`, and `hive test` says `The tests run as 3 shards, one for each machine that is free`. Otherwise it goes as one, and its tests get no `TEST_SHARD`. `hive test` then says why: `The tests run as one, since 1 run waits for a machine.`, or with the number of runs that wait, `The tests run as one, since fewer than 2 machines are free.`, or `The tests run as one, since the dispatcher can't say which machines are free:` with why. Once the shards are handed in, free workers take them side by side, and a shard whose machine another run took in the meantime waits its turn. The Dispatcher tab says which shard started where, as in `Started on mini (shard 2 of 4)`. The watch and the Herdr panel say so too, as in `build is running the tests in 4 shards, on mini, this Mac, with 2 waiting`, with the tests of all the shards in its count. The sidebar's [Tests](your-cards-in-herdr.md#your-cards-in-herdr) section tags the row of each machine that runs a shard with it, such as `2/4`, and the row of one that runs some areas with them, such as `herdr`, and pointing at the row says it in full. `hive test` says that the tests run as shards, and when each ends, and once all have ended, it prints what each printed, in their order, under `Shard 1 of 4:` and so on, then the tests that failed in any of them. It passes only when each shard passed, its count of tests is the sum of theirs, and its line in the log has the time from its start to the end of the last. Each shard is counted in [hive compute](#what-the-tests-use) by itself, on its own machine. A shard that [the hour](#taking-turns-with-the-tests) ends, or that no test reported in for 5 minutes, ends the run as failed, and the others are cancelled. A test that failed doesn't cancel them. Stopping `hive test` cancels them all. A run of some areas, a [routine's](routines.md#routines), one at a step whose [services are up](step-keys.md#bringing-up-a-steps-services) and one with no dispatcher go as one, and their tests get no `TEST_SHARD`. So do the runs of a repo with no `test-shards`, and those when hive can't read `hive.yaml` on GitHub, which it then says. A dispatcher that still runs an older hive would run all the tests in each shard. So `hive test` then cancels its shards, and says to start the dispatcher again.
+- **The tests run in a fresh folder,** in `~/hive-tests`, which goes when they end, and not in the checkout. Only you can open `~/hive-tests`. The run's folder there holds only the checkout and the tests' report. What hive keeps of the run itself, such as which process holds it, is in `~/.hive/test-runs`, which the tests can't read or write in [their sandbox](#taking-turns-with-the-tests) on a Mac, so nothing that they put in their folder is written through or holds up a later run. They get the checkout as it stood when the run was handed in, with what isn't committed and without what git ignores, such as a `.env` or `node_modules`. It is a git repo with one commit, which hive makes with none of your git config or the system's, so that a config that tests wrote runs nothing then. So `just test` has to set up all that it needs, and `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`.
+- **They get the environment of the dispatcher's terminal,** or of a login shell for a dispatcher that [starts by itself](#a-dispatcher-that-starts-by-itself), and not that of `hive test`, without [hive's keys](#the-tests), and without `GH_TOKEN`, `GITHUB_TOKEN` and `SSH_AUTH_SOCK`, also when your shell's profile sets them.
+- **On a Mac, they run in a sandbox that keeps your keys and sign-ins from them,** with macOS's `sandbox-exec`, on the dispatcher's computer and on [each other machine](#running-the-tests-on-other-machines):
+  - They can't read or change what [an agent's commands](what-an-agent-can-do.md#what-an-agent-can-do) can't read either: `~/.hive`, `~/.ssh`, `~/.config/gh`, `~/.netrc`, `~/.git-credentials`, `~/.config/git/credentials`, `~/.npmrc`, `~/.docker/config.json`, `~/.kube/config`, `~/.aws`, `~/.config/gcloud`, `~/.azure`, `~/.claude.json`, `~/.claude/history.jsonl`, `~/.claude/projects`, `~/.zsh_history`, `~/.bash_history` and `~/.zsh_sessions`. Nor can they where the environment of the machine that runs them has moved those: gh's folder at `GH_CONFIG_DIR`, or else at `$XDG_CONFIG_HOME/gh`, git's `$XDG_CONFIG_HOME/git/credentials`, and the `.credentials.json`, `.claude.json`, `history.jsonl` and `projects` in your own `CLAUDE_CONFIG_DIR`. Both sandboxes go by one list. Nor can they make or remove the folders that these are in, such as `~/.docker`, `~/.kube` or `~/.config` where it isn't there yet, nor make `~/.aws`, `~/.azure` or `~/.config/gcloud`. Nor can they read or change `~/Library/Keychains`, or ask the keychain for a key, such as with `security`.
+  - They can write only their own folders, the temporary ones, `/dev` and the package caches. Their own folders are the run's folder in `~/hive-tests` or, with no dispatcher, the checkout and its git folders. The temporary ones are `$TMPDIR`, `/private/tmp`, `/private/var/tmp` and `/private/var/folders`. The package caches are `~/.npm`, `~/.cache` and `~/Library/Caches`. Any other write fails with `Operation not permitted`. So they can't replace a program that runs later outside the sandbox, such as `node`, `gh`, `just` or `claude`, wherever it is installed, nor a mod of Herdr's in `~/.config/herdr-app/mods`. The caches stay writable, so a tool that later runs code from them outside the sandbox, such as `npx` from `~/.npm/_npx` or corepack from `~/.cache`, isn't covered.
+  - Nor, even in those folders, can they change what would run later outside the sandbox: the checkout of hive that runs them, your shell's profiles, such as `~/.zshrc`, `~/.zprofile` and `~/.profile`, `~/.config/fish`, git's own config, which is `~/.gitconfig` and the folder `~/.config/git`, and `$XDG_CONFIG_HOME/git` too where that is set, Claude Code's `~/.claude`, with its settings and their hooks, Claude Code's `~/.claude.json`, with the MCP servers that it starts, and `~/Library/LaunchAgents`. Nor can they move away the folders that these are in, or make one of those that isn't there, such as `~/.config` or `~/.claude` as a link to a folder that they can write.
+  - They can't connect to or open Docker's socket, in `~/.docker/run` or at `/var/run/docker.sock`, through which they could start a container that has your home folder. So a repo whose tests need Docker itself, such as with testcontainers, can't use it in the sandbox. [A step's services](step-keys.md#bringing-up-a-steps-services) still work, since the tests reach them over TCP.
+  - They can't connect to or open the ssh-agent's socket, through which they could use your ssh keys, even when they find it themselves: not the one that `SSH_AUTH_SOCK` names where hive runs, nor any of launchd's `Listeners` in `/private/var/run/com.apple.launchd.*`.
+  - Where one of these is a link, both the link and where it leads are kept from them.
+  - They can't start an app or a `.command` file with `open`, which LaunchServices would run outside the sandbox with all your rights, nor have launchd make a job, nor send another app an Apple event, for the same reason.
+  - All else is as it was: they can reach the network, and read the files in your home folder that aren't kept from them above, though they can't write them. So a key or sign-in that you keep anywhere else in it, such as one that a tool of your own writes, is theirs to read. `ps` and `top`, which macOS has run as root, start outside the sandbox, since nothing inside it may start such a program. Neither runs anything else. Any other such program, such as `sudo`, can't start there.
+  - When the sandbox can't start, the machine takes no runs, and says why. A test that starts a sandbox of its own can't have it start inside hive's. One that runs `hive worker` or `hive dispatcher` itself, as hive's own tests do, goes on in hive's sandbox, by a mark that it puts in `HIVE_SANDBOX`. So a test that starts one with an environment of its own has to pass that variable on. The mark counts only inside hive's sandbox.
+  - A computer without `sandbox-exec`, such as one with Linux, runs them with no sandbox, as before. The dispatcher and `hive worker` say so when they start.
+  - Tests that run with no dispatcher, in the checkout, run in the same sandbox, whether you, a card's agent or a routine's runs `hive test`. Where it can't start, `hive test` fails and says why, and the tests don't run. In the checkout, they also can't write what of git's folders could have git run a program, or what hive keeps there: the shared git folder's `config` and `hooks`, the git folders of the repo's submodules, in its `modules`, and of its other worktrees, those that are made while they run too, the checkout's `.git`, and the `commondir`, `gitdir` and `config.worktree` of the checkout and of the repo's main one, and every file of hive's in git's folders, whose names start with `hive-`, such as a card's `hive-run.json` and its hold, but for the report of their run. Commits and other git in the checkout work as ever, but `git worktree add` and `git worktree remove` don't. With no dispatcher, `hive test` doesn't run the tests of the checkout of hive that runs it, since they would write its `node_modules`, which hive runs outside the sandbox. Start the dispatcher, or run `just test` yourself there.
+- **A run has 1 hour,** from when its tests get their turn, and nothing changes that. Then the dispatcher stops them with all that they started, its `hive test` says so and fails, and the next run starts. The wait in the queue doesn't count, and has no limit. The hour goes by the clock, so time that your computer sleeps meanwhile counts.
+- **Stopping `hive test`** takes its run out of the queue, or stops its tests, at once. So does killing it, about 30 seconds later.
+- **`hive dispatcher purge` cancels every run that the dispatcher has,** waiting or running, such as when the rules for test runs have changed while many wait. The tests of each run that a machine has stop there. `hive dispatcher purge --waiting` cancels only the runs that wait, and each run that a machine has goes on to its end, so that the queue is cleared without throwing away tests that are partway through. It prints a line for each card, routine or checkout that had runs cancelled, by the name that the Dispatcher tab uses, as in `LAB-1228: 4 runs cancelled`, then `7 runs cancelled. Each hive test has ended as failed, and says to run the tests again.`, and ends with 0. Each of those `hive test` prints `The dispatcher's runs were purged, so this run was cancelled. Run the tests again.` and ends as failed, once also for a run in shards, with no list of failed tests. The Dispatcher tab says `Cancelled, since the dispatcher's runs were purged` for each run. The dispatcher goes on, and takes the next `hive test` as ever. With no runs, it prints `The dispatcher has no runs to cancel.` and ends with 0, and with no dispatcher running, it says so and ends with 1.
+- **Ctrl-C stops the dispatcher,** and you can [start it again at any moment](#when-the-dispatcher-stops). While none runs, a new `hive test` runs the tests in the checkout.
+- **It starts itself again after a change to hive's own code,** once the checkout of hive that it runs from has the commit, [with no run lost](#when-the-dispatcher-stops).
+
+There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on `127.0.0.1` alone, so that only this computer reaches it, unless you [name one more address](#listening-on-one-address) in `~/.hive/address` for other machines. Set `HIVE_DISPATCHER_PORT` in its terminal for another port, or in your login shell's profile for one that [starts by itself](#a-dispatcher-that-starts-by-itself).
+The file `did.jsonl` there has what it did, for [the Services tab in Herdr](your-cards-in-herdr.md#your-cards-in-herdr).
+The file `off` there names the machines that are [switched off](#running-the-tests-on-other-machines) for test runs, which `hive machine off` and `hive machine on` write. The dispatcher reads it every second.
+The file `tiers` there gives the [tier](#running-the-tests-on-other-machines) of each machine that isn't in tier 1, which `hive machine tier` writes. The dispatcher reads it every second too.
+It also makes two tokens there on its first start, which only you can read, and refuses every request without the one that it takes. hive reads them from there by itself, and never prints them:
+
+- **`token` is for the workers.** It can only take runs and say how they went. It is the one that you [copy to each of the other machines](#running-the-tests-on-other-machines).
+- **`own-token` is for this computer alone,** where `hive test`, the watch and the Herdr panel use it. Whoever has it here can run any command as you, on each machine that takes runs. So never copy it. The dispatcher takes it from no other computer.
+
+For a new one of either, stop the dispatcher, remove the file and start the dispatcher again. After a new `token`, copy that to each of the other machines again.
+
+### A dispatcher that starts by itself
+
+On a Mac, one command has launchd start the dispatcher at once, at each login, and again about 10 seconds after it crashes, is killed or ends with an error:
+
+```sh
+hive install dispatcher
+```
+
+Another command stops that one, [with no run lost](#when-the-dispatcher-stops), and has it start no more:
+
+```sh
+hive uninstall dispatcher
+```
+
+- **Once you stop it, it stays off** until the next login, or until you start it, such as with Start in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr). To have launchd start it at once, run `hive install dispatcher` again.
+- **One that runs already goes on,** such as one in a terminal, and the install says so. Once that one ends, launchd starts none before the next login or another install.
+- **What it says goes to `~/.hive/dispatcher.log`,** which only you can read. When it doesn't run, such as when something else listens on its port, the reason is there.
+- **Set `HIVE_DISPATCHER_PORT` in the profile of your login shell,** which on a Mac is `~/.zprofile`, as in `export HIVE_DISPATCHER_PORT=5000`, and then install it again. It gets nothing that you set only in a terminal or in `~/.zshrc`.
+- **`node` has to be on the `PATH` of a login shell,** as `just` has to be. The install says so when it isn't there.
+- **The checkout of hive has to stay where it is,** since that is the one that starts. Once you have moved it, install the dispatcher again.
+
+When nobody is signed in on the Mac's screen, as when you install it over SSH, it starts at the next login there, and hive says so.
+
+### When the dispatcher stops
+
+The dispatcher starts itself again when the checkout of hive that it runs from comes to a commit with other code, whoever pulled it, such as [a watch on hive's own repo](watching-the-cards.md#watching-the-cards). It sees that within a few seconds, says so, stops its tests and goes on in the same terminal with the new code. A commit that changes only other files, such as this README, or an edit that you haven't committed, doesn't do that. When the new code can't start, such as when it needs a package that isn't installed, the dispatcher ends with the reason, and is yours to start again. Ctrl-C ends it as ever, also while it starts again.
+
+You can also stop it whenever you like, and start it again. No run is lost in either case, also when it was killed. Each `hive test` that had handed in its run says that it waits for the dispatcher, and goes on by itself once one runs again:
+
+- **A run that waited** is still in its queue, with the same turn.
+- **A run on [another machine](#running-the-tests-on-other-machines)** goes on there meanwhile. `hive test` then prints what it missed, with nothing lost or twice, and ends as the tests did. When that machine doesn't come back within 30 seconds of the start, the run goes back in its queue. It also does when the new dispatcher's hive doesn't match the machine's any more.
+- **A run on the dispatcher's own computer** stops with the dispatcher, and starts from the beginning. `hive test` says so.
+- **A run whose `hive test` is gone** is cancelled about 30 seconds after the start, and never begins if it hadn't. So a restart of the computer, which ends each `hive test`, leaves no runs.
+
+The wait for the dispatcher has no limit. Ctrl-C in `hive test` ends it, and cancels the run.
+
+For this, the dispatcher keeps each run's files and output in the folder `runs` in `~/.hive/dispatcher`, which only you can read. They go once the run has ended and `hive test` has read its output. When they can't be written, such as when the disk is full, the run fails and `hive test` says why.
+
+## Running the tests on other machines
+
+First [name the address](#listening-on-one-address) that [the dispatcher](#taking-turns-with-the-tests) is to listen on for other machines, on its computer, such as that computer's Tailscale address. Until you do, it listens on `127.0.0.1` alone, and no other machine can reach it.
+
+Then run a worker on another machine, with that address, and that machine takes runs from the same queues:
+
+```sh
+hive worker 100.101.102.103
+```
+
+Add the port when it isn't 4483, as in `100.101.102.103:5000`. Each machine runs one run at a time. A waiting run goes to a free machine of the lowest [tier](#running-the-tests-on-other-machines) that has one, and within a tier to the one that asked for work first. Every machine is in tier 1 until you set another, that computer too, so none of them goes first until you do. When every machine of tier 1 is busy or off, the run goes at once to a free one of tier 2, and so on: it never waits for a better one to be free, and a run that has started stays on its machine until it ends.
+
+- **The worker goes by its machine's hostname.** Give it another name after the address, as in `hive worker 100.101.102.103 you@mini-1`. Use one that `ssh` on the dispatcher's computer accepts, since the Herdr panel reads by that name how busy the machine is. For that, `ssh` has to get in without asking for anything, so use a key, and connect once by hand first so that it knows the machine. One that `ssh` can't read still shows its run there. Two workers can't have the same name.
+- **You can name the dispatcher's computer too,** so that `hive test`, the dispatcher's terminal, the report of a [routine](routines.md#routines), [the log](the-log.md#the-log), [`hive compute`](#what-the-tests-use), the watch and [the Herdr panel](your-cards-in-herdr.md#your-cards-in-herdr), with its Tests view, name every machine in one way. Put the name in the file `~/.hive/name` on that computer:
+
+  ```sh
+  echo john-ms-m5m > ~/.hive/name
+  ```
+
+  It counts at once, also while the dispatcher runs. No worker can have the same name, nor that name with a user in front, with `.local` after it or in other capitals. One that does gets no runs and says so. That goes for a worker that had the name before too, once it has ended the run it has. `hive dispatcher` doesn't start with a name that a worker couldn't have either, such as one with a space. Remove the file to have no name again.
+- **`hive test` says where its tests run,** such as `Running the tests on mini-1.` For the dispatcher's computer that is its name too, or `here` when it has none. The log has the machine as `on` in the line for how they ended, and [`hive compute`](#what-the-tests-use) counts them under it. The line of a run on your own computer has no `on` while that has no name, and lines from before it got one stay as they are.
+- **When a machine is lost, its run goes back in its queue,** before the others there, and starts from the beginning on the next machine to be free. `hive test` says so. That is at once when its connection breaks, and otherwise when nothing was heard from it for 30 seconds. A machine that was only cut off goes on with its tests, since to it that looks the same as [a dispatcher that starts again](#when-the-dispatcher-stops). Once it is back, it stops those of a run that it has lost, and how they ended doesn't count. It also stops them by itself after 1 hour.
+- **When a machine can't start a run,** such as when its disk is full, the run goes back too, and to another machine. When no machine that is there can run it, `hive test` says why and fails.
+- **Ctrl-C stops a worker and its tests,** and its run goes back at once. One that [starts by itself](#a-worker-that-starts-by-itself) is stopped with `hive uninstall worker`.
+- **To take a machine out of the test runs without stopping its worker,** switch it off, by the name that Tests in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr) shows, on the dispatcher's computer:
+
+  ```sh
+  hive machine off mini-1
+  hive machine on mini-1
+  ```
+
+  While it is off, the dispatcher gives it no new runs, and its worker stays up. A run that it has goes on to its end, and passes or fails as its tests do. This Mac can be switched off too, as `hive machine off "this Mac"` or by the name in `~/.hive/name`, and a worker by its name with or without the user in front. The command says what it did, also when the machine was so already, and refuses a name that the dispatcher doesn't list, with those that it does. Once a machine is on again, a run that waits goes to it within about 2 seconds. The mark is kept in `~/.hive/dispatcher/off`, one name on each line, so only this computer can set it, and it holds when the dispatcher or the worker starts again. With no dispatcher running, only this computer can be named, and the mark counts once one runs. While every machine is off, `hive test` fails at once with `The tests couldn't be run.` and a line for each machine saying how to switch it on, and so does a run that waits when the last one is switched off. Tests, the Machines section, the [Machines tab](your-cards-in-herdr.md#your-cards-in-herdr) and the bottom bar show a machine that is off as `off`, and the watch doesn't list it under what needs you. The On / Off switch on each card of the Machines tab does what the command does, while a dispatcher runs.
+- **To have a slow machine take only the runs that are left over,** put it in a higher tier, by the name that Tests shows, on the dispatcher's computer:
+
+  ```sh
+  hive machine tier mini-1 2
+  ```
+
+  A tier is a whole number from 1 up, and every machine is in tier 1 until it is set. The dispatcher gives a waiting run to a free machine of the lowest tier that has one, so mini-1 then gets a run only while every machine of tier 1 is busy or off. This Mac can be named as `"this Mac"` or by the name in `~/.hive/name`, and a worker by its name with or without the user in front. A machine that isn't connected can be named too, whether or not a dispatcher runs, and the command then says that its tier counts once a machine by that name connects. The command says what it did, also when the machine was in that tier already, and refuses a tier that isn't a whole number from 1 up, such as `0` or `1.5`, and a name that no worker can have. The tier counts within about 2 seconds while the dispatcher runs. It is kept in `~/.hive/dispatcher/tiers`, a `<tier> <name>` line for each machine that isn't in tier 1, so only this computer can set it, and it holds when the dispatcher or the worker starts again. `hive machine tier mini-1 1` puts it back. What the dispatcher says of how its machines stand gives each one's tier.
+- **A worker that can't take runs says why,** in its own terminal and in the dispatcher's, and tries again every 5 seconds. So does one that can't reach the dispatcher, in its own.
+- **A worker whose hive doesn't match the dispatcher's updates itself.** It gets no runs until it does. It pulls the default branch of hive's origin in its checkout, runs `npm install --ignore-scripts` there, says so, and starts itself again in the same terminal with the new code. After that it takes runs at once. This goes for a worker that you started with `hive worker`, and only for that reason: one that is refused for its token or its name updates nothing.
+  - When it can't update, it says why, also in the dispatcher's terminal, and tries again about once a minute until it works. That is so when a change of your own in the checkout is in the way, the checkout is on another branch, origin can't be reached or `npm install` fails. Your own work in the checkout stays as it is.
+  - When the latest hive doesn't match either, it says that too, and doesn't start again. The dispatcher's hive may be the older one then. Update hive on its computer, and it starts itself again.
+  - When the new code can't start, the worker ends with the reason, and is yours to start again.
+- **The watch tells you when a machine has vanished or can't take runs,** and why, under what needs you, such as `mini-1: can't run the tests: its worker hasn't been heard from for 30 seconds`. [The Herdr panel](your-cards-in-herdr.md#your-cards-in-herdr) shows it as unreachable. Both see it when it is back. One that you took away without Ctrl-C in its worker's terminal stays listed until you start the dispatcher again. When the dispatcher itself can't say how its machines stand, such as one that still runs an older hive after an update, the watch tells you that instead.
+
+Each machine needs:
+
+- **Node 24.3 or newer, and hive,** with `npm install --ignore-scripts` run in it once. Have it be a git checkout on its default branch, with no changes of your own, so that the worker can update it as above. The worker's hive has to match the dispatcher's, or it gets no runs. So a worker whose hive is older than the [sandbox](#taking-turns-with-the-tests) gets none until it has updated itself. To update hive everywhere, update it on the dispatcher's computer. [The dispatcher starts itself again](#when-the-dispatcher-stops) then, which loses no run, and each worker that no longer matches updates itself. After a reboot, a worker starts only when you [installed it](#a-worker-that-starts-by-itself).
+- **`git`, `tar`, `bash` and `just`,** and whatever else the repo's `just test` doesn't install by itself. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
+- **The workers' token,** once. Copy it from the dispatcher's computer after its first start, and not `own-token`, which is beside it:
+
+  ```sh
+  ssh mini-1 'mkdir -p ~/.hive/dispatcher && chmod 700 ~/.hive/dispatcher'
+  scp -p ~/.hive/dispatcher/token mini-1:.hive/dispatcher/token
+  ```
+
+- **To stay awake,** since a machine that sleeps takes no runs. `hive worker` keeps its Mac from falling asleep by idling for as long as it runs, with no change to the energy settings. The Mac still sleeps when you have it sleep or close its lid. A computer without `caffeinate`, such as one with Linux, has to be kept awake by its own settings. The dispatcher's own computer is kept awake only while it runs tests.
+
+When macOS on the dispatcher's computer asks whether `node` may accept incoming connections, allow it, or no other machine can reach it.
+
+**Name an address of a network that encrypts what crosses it,** such as its computer's Tailscale address, as [below](#listening-on-one-address). All of it goes over plain HTTP, so the workers' token and your code cross the network unencrypted. Whoever reads that token there can pass for a worker: they can't hand in a run, but they get your code and can say how its tests ended. Whoever can change what crosses the network can also run any command as you on each of these machines.
+
+The tests run there as they do [on the dispatcher's computer](#taking-turns-with-the-tests), in a fresh folder in `~/hive-tests`, with the environment of the worker's terminal, or of a login shell for a worker that [starts by itself](#a-worker-that-starts-by-itself), and without [hive's keys](#the-tests) there too. On a Mac, they run in [the same sandbox](#taking-turns-with-the-tests), which keeps the keys and sign-ins of your account there from them. Otherwise, a test can do anything on each machine that your account there can.
+
+### A worker that starts by itself
+
+On a Mac, one command has launchd start the worker at once, at each login, and again about 10 seconds after it ends, such as when it crashed or was killed:
+
+```sh
+hive install worker 100.101.102.103 mini-1
+```
+
+It takes the same address and name as `hive worker`. Run it again with others to have those instead. Another command stops the worker, whose run goes back at once, and has it start no more:
+
+```sh
+hive uninstall worker
+```
+
+Both work over SSH too. When nobody is signed in on the Mac's screen, the worker starts at the next login there, and hive says so. Besides [what each machine needs](#running-the-tests-on-other-machines), this takes:
+
+- **Automatic login,** for the worker to be back after a reboot with nobody there. Turn it on in System Settings, under Users & Groups. macOS doesn't offer it while FileVault is on.
+- **No other worker with that name.** Stop one that you started by hand first, such as in a `screen` session, since two can't have the same name.
+- **The Tailscale address of the dispatcher's computer,** or its address in another VPN. An address on the local network, when that is the one [named for the dispatcher](#listening-on-one-address), works only once `node` is allowed under Privacy & Security, Local Network, in System Settings on the worker's Mac. macOS wants that for what launchd starts at login, though not for what you start in Terminal. Without it, the worker says that the dispatcher can't be reached, with `EHOSTUNREACH`.
+- **`node` on the `PATH` of a login shell,** as `just` has to be. The install says so when it isn't there.
+- **The checkout of hive to stay where it is,** since that is the one that starts. Once you have moved it, install the worker again.
+
+What the worker says goes to `~/.hive/worker.log`, which only you can read. To start it again, such as after an update of hive, run the same `hive install worker` again.
+
+### Listening on one address
+
+Put an IP address of the dispatcher's computer in the file `~/.hive/address` there, and start the dispatcher again:
+
+```sh
+echo 100.101.102.103 > ~/.hive/address
+```
+
+Until you do, it listens on `127.0.0.1` alone, so no other machine can reach it, and it says so at its start, with how to name an address. Other machines then reach it only by that address, and it refuses a connection to any other one of the computer. It says at its start which address that is. Name an address of a network that encrypts what crosses it, as Tailscale does. An address on a network that you don't trust doesn't help, since the token and your code would still cross that as plain HTTP.
+
+- **Start each worker with that address,** as in `hive worker 100.101.102.103`. A name such as `mac.local` may lead to another address of the computer, which refuses it.
+- **Nothing changes on the computer itself.** The dispatcher also listens on `127.0.0.1`, which no other machine can reach, for `hive test`, its own worker, the watch and the Herdr panel there.
+- **The dispatcher doesn't start without the address.** When the computer doesn't have it just then, such as while Tailscale is off, or when the file has something that isn't an IP address, such as a name, it says so and ends. It never listens on every network instead.
+
+Remove the file, or empty it, and start the dispatcher again, to have it listen on `127.0.0.1` alone, where no other machine reaches it.
+
+## What the tests use
+
+`hive compute` says how much processor time the tests took, and what as much would cost on rented machines:
+
+```
+vCPU-hours that the tests used
+
+            today    7 days   30 days
+here         3.10     21.40     80.25
+mini-1       1.85      9.02     31.70
+
+api          4.10     24.22     90.45
+web          0.85      6.20     21.50
+
+All          4.95     30.42    111.95
+Runs           31       212       840
+Rent        $0.20     $1.22     $4.48
+```
+
+- **`here` is your own computer.** Once you [name it](#running-the-tests-on-other-machines) in `~/.hive/name`, its row has that name, with all its runs, also those from before. Nothing in the file of the runs changes for that.
+- **A vCPU-hour is one processor kept busy for an hour.** A run that keeps four busy for 15 minutes is one too. It is what the system measured for `just test` and all that it started, and not how long the run took.
+- **It counts every `hive test` that ran to its end,** whether an agent or you started it, in any repo and on any machine. It also counts one that [hive ended](#the-tests) since its tests had stopped reporting, or since it went on after the last one. A run that the dispatcher ended after 1 hour isn't counted, nor is one that you or an agent stopped, and neither is what the agents themselves use.
+- **Rent is the least it could be.** It is the price of Linux on AWS, which is `RENT` in [`src/runner/compute.ts`](../src/runner/compute.ts), for VMs that are never idle. You also pay for one while it starts and while its tests wait. A vCPU isn't as fast as a Mac's processor for everything either, so take it as a rough figure.
+
+Each run is a line in `~/.hive/compute.jsonl`, with its repo, its machine, how many seconds it took and how many of processor time. It also has how many whole seconds it waited, from when it was started until it had the machine that ran it to its end. That counts the time on a machine that couldn't, and the wait for [the dispatcher](#taking-turns-with-the-tests) to have its turn come. It is 0 with no dispatcher. It has whether the tests passed, how many ended when they [report it](#how-far-the-tests-are), and, when a step of a card ran them, the card's title, and its ID when it came from an issue. Lines from before hive kept these don't have them. A run of only [some areas](#the-tests) has their names as `areas`. The file stays on the computer that started the run, and only you can read it, as all in `~/.hive`.
+
+The **Tests** view [in Herdr](your-cards-in-herdr.md#your-cards-in-herdr) has the same by machine, for all the runs since the first one and for the last 24 hours, charts of when each machine ran them, and how the last runs went.

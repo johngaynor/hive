@@ -6,7 +6,8 @@
 // tests, and it never refuses. A file under src/cli/, where the command
 // groups are, has no area of its own: one that test/changed.yaml names for a
 // command runs the tests that start that command, and any other counts as
-// src/cli.ts.
+// src/cli.ts. A doc in docs/ runs the area docs, which checks the docs' links,
+// and each test file that names the doc by its path.
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -25,6 +26,12 @@ const CLI = "src/cli.ts";
 
 /** The folder of the command groups, whose files src/cli.ts dispatches to. One that commands: names is a module of those commands, and any other counts as src/cli.ts. */
 const CLI_FOLDER = "src/cli/";
+
+/** The folder of the docs, one for each subject. A change to one runs the area docs, which is DOCS_TEST, and the test files that name it by its path. */
+const DOCS = "docs/";
+
+/** The test of the docs' links, which is the area docs. */
+const DOCS_TEST = "test/docs.test.ts";
 
 /** What begins the line near the top of a test file that names the hive commands it starts, after which they come with commas between. */
 export const HEADER = "// Starts hive:";
@@ -118,6 +125,14 @@ export function pickedFor(checkout: string, changes: Change[], listed: Listed, {
     for (const [importer, reached] of reaches) {
       const area = placed(checkout, { file: importer, deleted: false });
       if (typeof area === "string") bring(area, `${importer}, whose imports reach ${listing(reached)}`);
+    }
+  }
+  // A test file that names a changed doc by its path, such as docs/tests.md, reads it, so it runs too.
+  const docs = changes.filter(({ file, deleted }) => !deleted && file.startsWith(DOCS)).map(({ file }) => file);
+  if (docs.length > 0) {
+    for (const [test, named] of namersOf(checkout, docs, changed, walked().files)) {
+      const area = placed(checkout, { file: test, deleted: false });
+      if (typeof area === "string") bring(area, `${test}, which names ${listing(named)}`);
     }
   }
   // The tests that start the CLI, which their imports don't show, run too for what the commands they start reach.
@@ -233,6 +248,23 @@ function startersOf(checkout: string, sources: Change[], changed: Set<string>, l
   return found;
 }
 
+/** The test files of `files` that name any of `docs` by its path in their text, each with those it names. A changed test file runs already, and one that can't be read names none. */
+function namersOf(checkout: string, docs: string[], changed: Set<string>, files: string[]): [test: string, named: string[]][] {
+  const found: [string, string[]][] = [];
+  for (const test of files.filter(isTest)) {
+    if (changed.has(test)) continue;
+    let text: string;
+    try {
+      text = readFileSync(path.join(checkout, test), "utf8");
+    } catch {
+      continue;
+    }
+    const named = docs.filter((doc) => text.includes(doc));
+    if (named.length > 0) found.push([test, named]);
+  }
+  return found;
+}
+
 function isTest(file: string): boolean {
   return file.startsWith("test/") && file.endsWith(".test.ts");
 }
@@ -258,6 +290,7 @@ function placed(checkout: string, { file, deleted }: Change): string | null | un
   if (file.startsWith(CLI_FOLDER)) return null; // Its tests are those that start the commands it handles, which startersOf brings, and never test/cli/.
   if (parts[0] === "src" && parts.length > 2) return isFolder(path.join(checkout, "test", parts[1]!)) && AREA.test(parts[1]!) ? parts[1]! : undefined;
   if (parts[0] === "herdr" && parts.length > 1) return "herdr";
+  if (file.startsWith(DOCS) && parts.length > 1) return isFile(path.join(checkout, DOCS_TEST)) ? "docs" : undefined;
   return undefined;
 }
 
@@ -310,6 +343,10 @@ function reaching(importers: Map<string, Set<string>>, file: string): string[] {
 
 function isFolder(folder: string): boolean {
   return existsSync(folder) && statSync(folder).isDirectory();
+}
+
+function isFile(file: string): boolean {
+  return existsSync(file) && statSync(file).isFile();
 }
 
 /** The paths, as one runs in a sentence. */

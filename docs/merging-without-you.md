@@ -1,0 +1,71 @@
+# Merging without you
+
+A repo can have its cards' pull requests merge by themselves, once tested, with this in `hive.yaml` at its root:
+
+```yaml
+automerge: true
+```
+
+`automerge` is `true` or `false`, and `false` when it isn't there. As with [`commands`](more-commands-for-the-agents.md#more-commands-for-the-agents), only the file on the default branch on GitHub counts, so a card's agent can't set it for itself.
+
+With no required check, GitHub's own auto-merge could merge a pull request before its checks have run. So `hive watch` asks GitHub whether the default branch requires a check, in a branch protection rule or a ruleset, and goes by the answer:
+
+| The default branch | What the watch does |
+|---|---|
+| Requires a check | Turns on GitHub's auto-merge, as a squash, for each card's open pull request, and GitHub merges it once its required checks pass |
+| Requires none, such as in a private repo on GitHub's free plan, which can't have such a rule | Keeps GitHub's auto-merge off, and turns it off where it is on. It waits until every check on the pull request has passed, and at least 3 minutes since the card's last step, so that a slower check has had time to show, and then merges it itself, as a squash, only if its newest commit is still the one whose checks it saw. The next pass clears the card away as after any merge |
+| Can't be told, since GitHub can't say | Keeps auto-merge off, and turns it off where it is on, and merges nothing itself. It says why once, until the reason changes, and asks again on the next pass |
+
+Where no check is required, a pull request with no check at all isn't merged, since nothing counts as passed when nothing ran. The watch lists it as ready for you to merge, and says why once. When its own merge fails, such as when the branch got a new commit meanwhile, the watch lists the pull request as ready to merge, with why, and tries again on the next pass.
+
+While your newest review of a pull request asks for changes, neither GitHub nor the watch merges it: the watch turns auto-merge off and leaves it off, and merges nothing itself, until you approve the pull request or dismiss that review, as [Reviewing a pull request on GitHub](watching-the-cards.md#reviewing-a-pull-request-on-github) says.
+
+Where a check is required, GitHub has to allow auto-merge and squash merges in the repo too. With admin rights on it, run this once from a checkout of it. Where none is required, only squash merges need to be allowed:
+
+```sh
+gh repo edit --enable-auto-merge --enable-squash-merge
+```
+
+**Then list the files that only you should merge,** under `automerge-except`. With no list, only `hive.yaml` is protected. So a repo with `automerge: true` should list the files that check its agents' work and that say what they may do. Otherwise a pull request can weaken the check that it has to pass, or widen what agents may do, and merge with nobody looking. These are the kinds to list:
+
+| Kind | Such as | Why |
+|---|---|---|
+| What runs the tests | The CI workflows, the `justfile`, and scripts that the tests are run with | A change can skip tests, or have them pass whatever they find |
+| Packages | `package.json`, its lock file and `.npmrc` | A change can bring in someone else's code, which runs with the tests, and can change what a test command does |
+| What instructs agents | `CLAUDE.md`, `REVIEW.md`, `.claude/` and `.mcp.json` | A change tells every later agent what to do, and can give it more tools and permissions |
+| What agents may run | The scripts that [`commands`](more-commands-for-the-agents.md#more-commands-for-the-agents) names | The command stays the same, but a change to its script has it do something else |
+| Code that runs by itself once merged | In hive's own repo, all of `src/`, `herdr/` and `schemas/` | A change can take a limit away for all that comes after it, or run any command with your rights |
+
+In a repo whose merged code runs by itself, as hive's own does once the watch pulls it and restarts into it, list the whole of that code, not only the files that seem to decide what agents may do. Any file there can run a command with your rights, outside any sandbox, and so can weaken every limit at once.
+
+List a file before it is there, such as `.mcp.json`, when adding it would matter as much. Add any others that matter, such as the repo's migrations:
+
+```yaml
+automerge: true
+automerge-except:
+  - .github/workflows/
+  - justfile
+  - package.json
+  - package-lock.json
+  - .npmrc
+  - CLAUDE.md
+  - REVIEW.md
+  - .claude/
+  - .mcp.json
+  - db/migrations/
+```
+
+Each entry is the path of a file or a folder from the repo's root, and a folder covers everything in it. A `/` at the end of a folder is fine, but not one at the start, and an entry can't have a `*`, or an empty, `.` or `..` part. Capitals make no difference, and neither do letters that a Mac's disk takes for the same, so `.claude/` covers `.Claude/settings.json` too. For this list too, only the file on the default branch on GitHub counts.
+
+**`REVIEW.md` holds the kinds of fault that recur in the repo,** so that one found on one card is graded as a failure on every later card. The default factory's review step reads it from the default branch, with `git show origin/main:REVIEW.md`, never from the card's worktree, so a card's change can't loosen it. A finding of a kind listed under its `## Failures` is graded at least Important, even where it harms nothing yet. Its `## Ignore` lists paths whose files the review reports nothing in, and its `## Don't nitpick` the kinds of finding that it leaves out. Keep `## Failures` to at most 20 lines, one kind of fault on each, with the cards or pull requests it came from, so that the review reads it whole on every card. List it in `automerge-except`, as hive's own `hive.yaml` does, so that a pull request that changes it waits for you, and an agent can't loosen it by itself.
+
+- **Some pull requests wait for you, whether a check is required or not:** those that change `hive.yaml`, or anything that `automerge-except` lists. `hive.yaml` is protected in every repo, whether the list names it or not, since it holds the list. The watch lists such a pull request as ready to merge, with the file. It does the same for one that goes into another branch than the default one, or whose card's last step failed. Where no check is required, it merges none either that GitHub says is blocked, such as by a review that it needs, or behind its base.
+- **So does one with a commit that wasn't reviewed.** hive keeps which commit the card's worktree was at when the review began, where a review is a step whose worker has OFS's `workerRole: review`, as the default factory's `reviewer` has, and the last one that was done counts. On top of that commit, only merges of the default branch may follow, by the pr step or by the watch, with just what git makes of them by itself. After anything else, such as a later fix, an edit in such a merge or a conflict settled in it, the watch says `its newest commit wasn't reviewed, so it waits for you to merge it`. A card with no record of a reviewed commit, such as one whose review ran on an older hive, or one that went [the fast track](../README.md#the-default-factory) with no review step, waits for you too, as `hive has no record of which commit was reviewed, so it waits for you to merge it`. In a factory with no worker of `workerRole: review`, nothing is reviewed, so this keeps nothing from merging, whatever its other workers do. It takes git 2.38 or newer, and with an older one, a pull request with such a merge waits for you.
+- **It is off while a card is sent back.** The watch turns auto-merge off before it sends a card back for a conflict or a failed check, also when you turned it on yourself. It looks at the pull request's files again before it turns it back on, so a fix that changes one of those files waits for you, and so does one that wasn't reviewed. When it can't turn it off, it doesn't send the card back, and says why.
+- **It stays as it is when the watch updates a branch** [for a failed check, or for being behind](watching-the-cards.md#watching-the-cards), since the card's own changes are the same after that. Where the pull request has to wait for you, no check is required, or GitHub can't say, the watch turns it off first. Where it is on, GitHub merges the pull request once the new checks pass.
+- **It is off for a card that you stopped,** here or [from Linear](watching-the-cards.md#stopping-a-card-from-linear). `hive stop` turns it off, and so does the watch when it finds it on, also when you turned it on yourself. The watch doesn't merge such a card itself either. After `hive resume`, the watch turns it on again where `automerge` is `true` and the default branch requires a check, and merges the pull request itself again where none is required.
+- **The watch decides, not you, while `automerge` is `true`.** It turns auto-merge off for a pull request that has to wait for you, also when you turned it on. Merge that one yourself.
+- **The watch lists what won't merge by itself,** with why, such as when GitHub doesn't allow auto-merge in the repo, when the pull request needs a review, when it is behind its base and the update of its branch failed, or when the watch's own merge failed. A pull request that waits for you says too when GitHub holds it back for being behind its base.
+- **It updates a branch for a failed check in either case.** Where no check is required, that starts the 3 minutes again, so the watch merges the pull request no sooner than 3 minutes after the update, and once the new checks have passed.
+- **A branch can be required to be up to date before it merges,** so that checks that passed on an older base don't let a change through that breaks with a newer one. That is "Require branches to be up to date before merging" in the default branch's ruleset or branch protection rule, beside its required checks. Only the repo's owner, or someone with admin rights on it, can turn it on: hive doesn't. With it on, a pull request with auto-merge on, whose checks passed, falls behind each time another one merges, and the watch brings it up to date with its base, so that its checks run again and GitHub merges it once they pass. It updates only one that is otherwise ready to merge, so a pull request whose checks run or failed, that is blocked for something else, or that waits for you, gets no update and no extra checks after each merge. One that waits for you is yours to update, with GitHub's Update branch button. Where no check is required, there is no such rule, so the watch merges the pull request itself as before.
+- **Taking the key out turns nothing off.** A pull request that has auto-merge on already keeps it, until you turn it off on GitHub.
