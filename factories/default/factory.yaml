@@ -50,6 +50,7 @@ blueprint:
       x-model: sonnet
       x-card: Flow/research     # for a failed check that the change doesn't explain, since research looks for the cause
       x-services: all           # as review has, so that the stack stays up between the two
+      x-keep-services: true     # the stack stays up while the pull request waits, and gives up its slot to a card that needs one
       prompt: { file: stages/pr.md }
       outputs: The link to the pull request, or a fix for the reviewer to check.
       to:

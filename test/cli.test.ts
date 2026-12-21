@@ -19,7 +19,6 @@ test("show prints where a card starts, by its label, the model of each step that
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n      x-web: true\n");
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-web: false\n");
   swap(folder, "factory.yaml", "x-services: none\n", "x-services: [db, cache]\n");
-  swap(folder, "factory.yaml", "prompt: { file: stages/pr.md }", "x-keep-services: true\n      prompt: { file: stages/pr.md }");
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   const { status, stdout, stderr } = hive(folder, "show", folder);
   assert.equal(status, 0, stderr);
