@@ -9,16 +9,20 @@ import { copyOfDefault, copyWithNoModels, swap } from "../fake-claude.ts";
 
 const DEFAULT = path.join(import.meta.dirname, "../../factories/default");
 
-test("the default factory reads as plan, build, review, qa, pr, with research first for a card with its label", () => {
+test("the default factory reads as plan, build, review, qa, pr, with research first for a card with its label, and fast straight to pr for a card with its own", () => {
   const factory = readFactory(DEFAULT);
   assert.equal(factory.first, "plan");
-  assert.deepEqual(factory.labelled, [{ label: "Flow/research", step: "research" }]);
+  assert.deepEqual(factory.labelled, [
+    { label: "Flow/research", step: "research" },
+    { label: "Flow/fast", step: "fast" },
+  ]);
   assert.equal(factory.mainAgent, "foreman");
   const steps = Object.values(factory.steps);
   assert.deepEqual(
     steps.map((step) => [step.name, step.agent, step.gates.map((gate) => gate.name), step.next.map((next) => next.step)]),
     [
       ["research", "foreman", [], ["plan", "end"]],
+      ["fast", "foreman", [], ["pr"]],
       ["plan", "foreman", ["approve-plan"], ["build"]],
       ["build", "foreman", [], ["review"]],
       ["review", "reviewer", [], ["qa", "build"]],
@@ -27,12 +31,13 @@ test("the default factory reads as plan, build, review, qa, pr, with research fi
     ],
   );
   for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);
-  assert.deepEqual(steps.map(({ model }) => model), ["opus", "opus", "opus", "opus", "opus", "sonnet"], "only pr, the mechanical step, runs on a smaller model");
+  assert.deepEqual(steps.map(({ model }) => model), ["opus", "opus", "opus", "opus", "opus", "opus", "sonnet"], "only pr, the mechanical step, runs on a smaller model");
+  assert.equal(factory.steps.fast!.outputs, factory.steps.build!.outputs, "fast hands off what build does");
   assert.deepEqual(steps.filter(({ web }) => web).map(({ name }) => name), ["research"], "no step that builds or pushes reads strangers' pages");
   assert.deepEqual(steps.filter(({ push }) => !push).map(({ name }) => name), ["research"], "the step that reads them may not push");
   assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/research"]], "only pr gives cards, which start at research");
-  assert.deepEqual(steps.map(({ services }) => services), ["none", "none", "data", "all", "all", "all"], "build has the data, and review, qa and pr the whole stack, which stays up across them");
-  assert.deepEqual(graphOf(factory).steps.map(({ services }) => services), ["none", "none", "data", "all", "all", "all"], "the graph has them too");
+  assert.deepEqual(steps.map(({ services }) => services), ["none", "data", "none", "data", "all", "all", "all"], "fast and build have the data, and review, qa and pr the whole stack, which stays up across them");
+  assert.deepEqual(graphOf(factory).steps.map(({ services }) => services), ["none", "data", "none", "data", "all", "all", "all"], "the graph has them too");
   const gate = { name: "approve-plan", prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: "The card has the label approve-plan of the group Flow.", label: "Flow/approve-plan" };
   assert.deepEqual(factory.steps.plan!.gates, [gate], "plan asks only a card with the label Flow/approve-plan");
   assert.deepEqual(graphOf(factory).steps.find(({ name }) => name === "plan")!.gates, [gate], "the graph gives the gate its label");
@@ -60,6 +65,28 @@ for (const [what, rule] of QA) {
     assert.match(readFactory(DEFAULT).steps.qa!.prompt, rule);
   });
 }
+
+/** Each row is what the fast step is told, and the rule that says so. */
+const FAST: [what: string, rule: RegExp][] = [
+  ["to write a short Plan first, of what changes, in which files and how each Done when item is shown", /\*\*Write a short Plan first\*\*[^\n]*what changes, in which files, and how each Done when item is shown/],
+  ["to open its hand-off with that Plan", /hand-off opens with the Plan/],
+  ["to ask the human only when the card can't be built as it is written", /Ask the human only when the card can't be built as it is written/],
+  ["to make the change with its tests, and commit it, by the rules of the build step", /Make the change with its tests, and commit it, by the same rules for commits and tests that the build step has/],
+  ["to bring the branch up to date with origin's default branch by a merge, then run hive test --changed", /bring the card's branch up to date with origin's default branch[^\n]*then run `hive test --changed`/],
+  ["to be done only when hive test --changed passes", /done only when `hive test --changed` passes/],
+  ["not to run hive test with no areas", /Don't run `hive test` with no areas/],
+  ["to say that the run of all the tests is left to the pull request's checks", /run of all the tests is left to the pull request's checks/],
+  ["to say that no review step and no qa step saw the change", /no review step and no qa step saw the change/],
+];
+for (const [what, rule] of FAST) {
+  test(`the fast step is told ${what}`, () => {
+    assert.match(readFactory(DEFAULT).steps.fast!.prompt, rule);
+  });
+}
+
+test("the pr step opens the pull request of a card that came from the fast step, and its description says what was left out", () => {
+  assert.match(readFactory(DEFAULT).steps.pr!.prompt, /A card that came from the fast step has no review hand-off and no run of all the tests to name[^\n]*description says so/);
+});
 
 test("the pr step lists under Proof the folder that qa kept and the items that qa saw work", () => {
   const { prompt } = readFactory(DEFAULT).steps.pr!;
@@ -109,6 +136,12 @@ const FIRST: [labels: string[], step: string][] = [
   [["research"], "plan"],
   [["Type/research"], "plan"],
   [["Flow/quick"], "plan"],
+  [["Flow/fast"], "fast"],
+  [["Bug", "Flow/fast"], "fast"],
+  [["fast"], "plan"],
+  [["Type/fast"], "plan"],
+  [["Flow/research", "Flow/fast"], "research"],
+  [["Flow/fast", "Flow/research"], "research"],
 ];
 for (const [labels, step] of FIRST) {
   test(`a card with ${labels.length === 0 ? "no labels" : `the labels ${labels.join(" and ")}`} starts at ${step}`, () => {
@@ -122,11 +155,11 @@ test("a step runs on its own model, or else its agent's, or else the factory's",
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: null\n");
   const models = () => Object.values(readFactory(folder).steps).map(({ model }) => model);
-  assert.deepEqual(models(), ["opus", "opus", "opus", "sonnet", "opus", "opus"]);
+  assert.deepEqual(models(), ["opus", "opus", "opus", "opus", "sonnet", "opus", "opus"]);
 
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-model: haiku\n");
   swap(folder, "factory.yaml", "worker: reviewer ", "x-model: fable\n      worker: reviewer ");
-  assert.deepEqual(models(), ["opus", "opus", "haiku", "fable", "opus", "opus"]);
+  assert.deepEqual(models(), ["opus", "opus", "opus", "haiku", "fable", "opus", "opus"]);
 });
 
 test("a step of an agent that isn't the main one can have x-push: false", (t) => {
@@ -161,10 +194,10 @@ const UNSAFE: [what: string, swaps: [from: string, to: string][], lines: string[
   [
     "a step whose name has a space and a quote",
     renamed("build", `'my "big" build'`),
-    ['  plan --> step3["my #quot;big#quot; build"]', '  step3["my #quot;big#quot; build"] --> review', '  review -->|"Something must be fixed."| step3["my #quot;big#quot; build"]'],
+    ['  plan --> step4["my #quot;big#quot; build"]', '  step4["my #quot;big#quot; build"] --> review', '  review -->|"Something must be fixed."| step4["my #quot;big#quot; build"]'],
   ],
-  ["a step named done", renamed("build", "done"), ['  plan --> step3["done"]', '  step3["done"] --> review', '  research -->|"The human approved nothing."| done((end))']],
-  ["a step named as a Mermaid keyword", renamed("build", "graph"), ['  plan --> step3["graph"]', '  step3["graph"] --> review']],
+  ["a step named done", renamed("build", "done"), ['  plan --> step4["done"]', '  step4["done"] --> review', '  research -->|"The human approved nothing."| done((end))']],
+  ["a step named as a Mermaid keyword", renamed("build", "graph"), ['  plan --> step4["graph"]', '  step4["graph"] --> review']],
   ["a when with a quote, a bar and a line break", [["when: Nothing must be fixed. }", String.raw`when: "Nothing \"must\" |\n  be fixed." }`]], ['  review -->|"Nothing #quot;must#quot; | be fixed."| qa']],
 ];
 

@@ -42,10 +42,10 @@ commands:
   space repo: [src/cli/space.ts, src/spec/space-edit.ts]
   space rename: [src/cli/space.ts, src/spec/space-edit.ts]
   space remove: [src/cli/space.ts, src/spec/space-edit.ts]
-  run: [src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/space.ts, src/spec/factory.ts]
-  answer: [src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/commands.ts, src/spec/factory.ts]
-  resume: [src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/commands.ts, src/spec/factory.ts]
-  stop: [src/card/hold.ts, src/card/run-file.ts, src/card/go-on.ts]
+  run: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/space.ts, src/spec/factory.ts]
+  answer: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/commands.ts, src/spec/factory.ts]
+  resume: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/commands.ts, src/spec/factory.ts]
+  stop: [src/cli/cards.ts, src/card/hold.ts, src/card/run-file.ts, src/card/go-on.ts]
   test: [src/tests/tests.ts, src/tests/changed.ts]
   dispatcher: [src/cli/install.ts, src/tests/dispatcher.ts, src/tests/worker.ts, src/launchd.ts]
   worker: [src/cli/install.ts, src/tests/worker.ts, src/tests/reach.ts, src/git/code.ts]
@@ -64,16 +64,16 @@ commands:
   notifier pair: [src/cli/install.ts, src/notify/run.ts, src/tests/reach.ts]
   notifier unpair: [src/cli/install.ts, src/notify/run.ts]
   notifier test: [src/cli/install.ts, src/notify/run.ts]
-  do: [src/routine/report-card.ts, src/card/issue-start.ts, src/routine/routine.ts, src/routine/ended.ts, src/card/card.ts, src/card/start.ts, src/card/detach.ts, src/spec/space.ts, src/spec/factory.ts]
+  do: [src/cli/cards.ts, src/routine/report-card.ts, src/card/issue-start.ts, src/routine/routine.ts, src/routine/ended.ts, src/card/card.ts, src/card/start.ts, src/card/detach.ts, src/spec/space.ts, src/spec/factory.ts]
   compute: [src/tests/compute.ts]
-  log: [src/card/log-summary.ts, src/card/log.ts]
-  watch: [src/watch/watch.ts, src/watch/watch-file.ts, src/watch/watch-close.ts, src/card/stop.ts, src/card/go-on.ts]
-  watching: [src/watch/watch-file.ts, src/spec/commands.ts, src/spec/space.ts, src/trackers/index.ts]
+  log: [src/cli/cards.ts, src/card/log-summary.ts, src/card/log.ts]
+  watch: [src/cli/cards.ts, src/watch/watch.ts, src/watch/watch-file.ts, src/watch/watch-close.ts, src/card/stop.ts, src/card/go-on.ts]
+  watching: [src/cli/cards.ts, src/watch/watch-file.ts, src/spec/commands.ts, src/spec/space.ts, src/trackers/index.ts]
   design: [src/cli/design.ts, src/spec/design.ts, src/spec/commands.ts]
   design saved: [src/cli/design.ts, src/spec/design.ts, src/spec/commands.ts]
   design card: [src/cli/design.ts, src/spec/design.ts, src/spec/commands.ts]
   services: [src/spec/services.ts, src/spec/commands.ts]
-  carry-on: [src/card/go-on.ts, src/card/issue-start.ts, src/card/detach.ts, src/card/run.ts, src/card/run-file.ts, src/card/breakdown.ts, src/spec/factory.ts]
+  carry-on: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/detach.ts, src/card/run.ts, src/card/run-file.ts, src/card/breakdown.ts, src/spec/factory.ts]
 
 # starts-cli: lists the helpers in test/ that start src/cli.ts. A test file
 # whose imports reach one and that has no // Starts hive: line counts as
@@ -85,3 +85,4 @@ starts-cli:
   - test/partway.ts
   - test/last-part.ts
   - test/routine/routine-shared.ts
+  - test/tests/dispatcher-shared.ts
