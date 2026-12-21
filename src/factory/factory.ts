@@ -4,9 +4,9 @@
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { Ajv2020 } from "ajv/dist/2020.js";
-import { parse } from "yaml";
 import { HiveError } from "../error.ts";
+import { importProblems } from "./imports.ts";
+import { SCHEMA_VERSION, mapping, readYaml } from "./schema.ts";
 
 export interface Factory {
   name: string;
@@ -127,11 +127,12 @@ export function readFactory(folder: string): Factory {
   const spec = readSpec(folder);
   const workers = readWorkers(folder);
   const problems = [...spec.problems, ...workers.flatMap((worker) => worker.problems), ...notYet(spec.data, workers)];
+  const imported = importProblems(folder); // These keep none of the checks below from being made.
   // The checks below read the files as OFS shapes them, so they wait until that is so. A factory that OFS lets go without workerDefaults, or a blueprint without its worker, start and stages, has a problem above.
-  if (problems.length > 0) throw new FactoryError(folder, problems);
+  if (problems.length > 0) throw new FactoryError(folder, [...problems, ...imported]);
 
   const { name, repositories, workerDefaults = {}, blueprint } = spec.data as OfsFactory;
-  if (blueprint === undefined) throw new FactoryError(folder, [`${SPEC}: it has no blueprint, so there are no steps to run`]);
+  if (blueprint === undefined) throw new FactoryError(folder, [`${SPEC}: it has no blueprint, so there are no steps to run`, ...imported]);
 
   const agents: Record<string, Agent> = {};
   for (const { name: worker, settings, prompt } of workers) {
@@ -218,6 +219,7 @@ export function readFactory(folder: string): Factory {
     return [];
   });
 
+  problems.push(...imported);
   if (problems.length > 0) throw new FactoryError(folder, problems);
   return {
     name,
@@ -327,7 +329,7 @@ export interface Routine {
 /** Reads the routine in `folder`, or throws a FactoryError that lists every problem it has. */
 export function readRoutine(folder: string): Routine {
   const { data, problems } = readSpec(folder);
-  if (problems.length > 0) throw new FactoryError(folder, problems);
+  if (problems.length > 0) throw new FactoryError(folder, [...problems, ...importProblems(folder)]); // Past here, readFactory adds those of the imports.
   const spec = data as OfsFactory;
   if (Object.hasOwn(spec, TEST_RUNS)) problems.push(`${SPEC}: ${TEST_RUNS} is gone, and the prompt of its step says how many runs of the tests to make`);
   const pulls = (spec as { [PULLS]?: unknown })[PULLS] ?? 0;
@@ -503,21 +505,6 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
   return Object.fromEntries(keys.filter((key) => key in from).map((key) => [key, from[key]])) as Pick<T, K>;
 }
 
-/** The version of OFS that hive reads, whose schemas are in schemas/ofs-<version>/. */
-export const SCHEMA_VERSION = "0.2.0";
-
-const SCHEMAS = ["common.schema.json", "factory.schema.json", "worker.schema.json", "import.schema.json"];
-
-const ajv = new Ajv2020({ allErrors: true, strict: false });
-for (const name of SCHEMAS) {
-  ajv.addSchema(JSON.parse(readFileSync(new URL(`../../schemas/ofs-${SCHEMA_VERSION}/${name}`, import.meta.url), "utf8")), name);
-}
-
-/** `value` as a mapping, or null when it is anything else, since a file that failed its schema may hold anything. */
-function mapping(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
-
 /**
  * What OFS lets a factory have and hive can't carry out yet: hooks, and the
  * shared settings, blueprints and workers that `extends` names. Each is refused
@@ -545,22 +532,4 @@ function notYet(spec: unknown, workers: { name: string; settings: unknown }[]): 
     if (has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
   }
   return problems;
-}
-
-/** Parses YAML and checks it against one of OFS's schemas. */
-function readYaml(text: string, file: string, schema: string): { data: unknown; problems: string[] } {
-  let data: unknown;
-  try {
-    data = parse(text) ?? {};
-  } catch (error) {
-    return { data: undefined, problems: [`${file}: ${(error as Error).message.split("\n")[0]}`] };
-  }
-  const check = ajv.getSchema(schema)!;
-  if (check(data)) return { data, problems: [] };
-  const problems = check.errors!.map(({ instancePath, message, params }) => {
-    const at = instancePath.split("/").slice(1).join(".");
-    const key = params.additionalProperty === undefined ? "" : `: ${params.additionalProperty}`;
-    return `${file}${at === "" ? "" : ` ${at}`}: ${message}${key}`;
-  });
-  return { data, problems: [...new Set(problems)] };
 }

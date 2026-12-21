@@ -7,6 +7,7 @@ export const USAGE = `Usage:
                               Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
   hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, its own factories and hive's,
                               and what is wrong with any that can't be used. With --json, for a program, with each usable factory's graph
+  hive imports <factory>      Fetch what a factory imports and print where it is
   hive space new <name> --repo <main folder> [--factory <factory>] [--dry-run] [--json]
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
                               the factory, hive:default when none is given. Each check is made first, and a refusal writes nothing.
