@@ -1,0 +1,169 @@
+// Runs a card's steps on from where it is, for `hive run`, answer, resume and
+// carry-on, says why they stopped, and breaks the card down into sub-issues and
+// starts them when its last step gave slices. It prints only through the Tell
+// that its caller gives it.
+
+import { SessionError } from "../agent/claude.ts";
+import { HiveError } from "../error.ts";
+import { dropWorktree, worktreesOf, wrongWith } from "../git/worktree.ts";
+import type { Factory } from "../spec/factory.ts";
+import { servicesDown } from "../spec/services.ts";
+import type { IssueName } from "../trackers/tracker.ts";
+import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown.ts";
+import { headOf } from "./card.ts";
+import { keepOutput, startApart, underWay } from "./detach.ts";
+import type { Kept } from "./detach.ts";
+import { startStepsCard } from "./issue-start.ts";
+import { MOST_TIMES, isFinished, issuesShown, position, waitsFor } from "./position.ts";
+import { runCard } from "./run.ts";
+import type { Stop } from "./run.ts";
+import type { Handoff, Run } from "./run-types.ts";
+import { hearInterrupt } from "./stop.ts";
+
+/** How what runs a card's steps prints, as the command line has it: each line made safe for the terminal, and the commands to copy as it writes them. */
+export type Tell = {
+  /** Prints it on stdout. */
+  say: (text: string) => void;
+  /** Prints it on stderr. */
+  complain: (text: string) => void;
+  /** Prints it on stderr, and has hive end with `code`, or 1. */
+  fail: (message: string, code?: number) => void;
+  /** The commands that carry on the run in `folder`, to copy. */
+  commands: (folder: string, ...own: string[]) => string;
+  /** Prints what an agent does. */
+  doing: (text: string) => void;
+  /** Prints a step's hand-off. */
+  handoff: (handoff: Handoff) => void;
+  /** How hive is run, to start a command to copy with. */
+  hive: string;
+};
+
+/** What carries on a run that is stuck at a step: as it was, or with what to do differently. */
+export const STUCK = ["resume", 'answer "<what to change>"'];
+
+/** Says that a card or a routine that was started apart goes on, and where to read how. */
+export function runsOn({ file, after, routine }: Kept): string {
+  if (routine !== undefined) return `The routine runs on by itself from here, also once this chat is closed. What it prints is kept in ${file}\nIt isn't done yet. To stop it before it is:\n  kill ${routine}`;
+  const moves = after === undefined ? "" : `\nIf the card is broken down, its worktree goes, and the file is then ${after}`;
+  return `The card runs on by itself from here, also once this chat or terminal is closed. What it prints is kept in ${file}${moves}`;
+}
+
+/** Runs the card's steps on from where it is, printing each hand-off, and gives back why they stopped. */
+export async function runSteps(factory: Factory, run: Run, tell: Tell): Promise<Stop> {
+  // Ctrl-C and hive stop reach the agent too, which ends by itself. The run is left as it was when its step began.
+  const interrupted = () => {
+    const { next, slices } = position(factory, run);
+    const before = slices === undefined ? `${next} was done. To run it again` : "its sub-issues were made. To go on with it";
+    tell.complain(`\nStopped before ${before}, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
+    servicesDown(run.folder); // runCard's own finally doesn't run, since hive ends here.
+    process.exit(130);
+  };
+  process.once("SIGINT", interrupted);
+  try {
+    const stop = await runCard(factory, run, {
+      start: ({ name, agent }) => {
+        tell.say(`Running ${name}, with ${agent}. This can take a few minutes.`);
+        underWay(run);
+      },
+      doing: tell.doing,
+      handoff: (handoff) => tell.handoff(handoff),
+      asked: (line) => tell.say(`\n${line}`),
+      startCard: (made, label) => startStepsCard(run.folder, made, label),
+    });
+    if (stop === "sliced" || stop === "stopped") await hearInterrupt(); // No sub-issue is to be made after it, and one that was stopped is about to hear it. Any other run ends here by itself.
+    return stop;
+  } catch (error) {
+    await hearInterrupt(); // It may be why this failed.
+    throw error;
+  } finally {
+    process.off("SIGINT", interrupted);
+  }
+}
+
+/** Runs the card on from where it is, as runSteps does, and says why it stopped. */
+export async function goOn(factory: Factory, run: Run, tell: Tell): Promise<void> {
+  let stop: Stop;
+  try {
+    stop = await runSteps(factory, run, tell);
+  } catch (error) {
+    if (!(error instanceof SessionError)) throw error;
+    return tell.fail(`${error.message}\nOnce that is put right, go on with resume. An answer also says what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
+  }
+
+  const { next, gate } = position(factory, run);
+  if (stop === "gate") {
+    tell.say(`\n${gate!.prompt}${gate!.when === undefined ? "" : `\nThis is asked when: ${gate!.when}`}`);
+    const replies = run.handoffs.at(-1)!.needsHuman ? ["answer yes", 'answer "<your answer>"'] : ["answer approve", 'answer "<what to change>"'];
+    tell.say(tell.commands(run.folder, ...replies));
+  } else if (stop === "end") {
+    const waits = waitsFor(run);
+    tell.say(
+      waits === null
+        ? `The run ended after ${run.handoffs.at(-1)!.step}. If it has a pull request, hive watch sees to it from here.`
+        : `The run ended after ${run.handoffs.at(-1)!.step}. It waits for ${issuesShown(waits)}, and hive watch goes on with it once ${waits.length === 1 ? "that is" : "those are"} closed as done, and asks you if ${waits.length === 1 ? "it" : "one"} is closed with nothing merged.`,
+    );
+  }
+  else if (stop === "sliced") await makeSubIssues(run, tell);
+  else if (stop === "looping") tell.fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no word from you in between. To have it go on all the same, or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
+  else tell.fail(`\nThe run stops here. To run ${next} again, as it was or with what to do differently:\n${tell.commands(run.folder, ...STUCK)}`);
+}
+
+/** Breaks the run's card down into the slices its last step gave, and starts each that nothing blocks. The card itself is then never built, so its worktree goes. That goes last, so that resume there does the rest when hive is stopped meanwhile. */
+async function makeSubIssues(run: Run, tell: Tell): Promise<void> {
+  const { folder } = run;
+  let sliced: Awaited<ReturnType<typeof makeSlices>>;
+  try {
+    sliced = await makeSlices(run);
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    const made = madeSoFar(run);
+    if (isFinished(run.handoffs.at(-1)!.slices!)) {
+      return tell.fail(`${error.message}\n\nThe sub-issues are made, but couldn't be read, so no more of them were started:${made}\n\nOnce that is put right, resume starts the rest:\n${tell.commands(folder, "resume")}`);
+    }
+    return tell.fail(`${error.message}
+
+The breakdown isn't finished.${made === "" ? "" : ` Made so far:${made}\n`}
+Once that is put right, resume makes the rest. An answer sends the card back to ${run.handoffs.at(-1)!.step} instead, and leaves what was made for you to close:
+${tell.commands(folder, "resume", 'answer "<what to do instead>"')}`);
+  }
+  const { repo } = worktreesOf(folder);
+  process.chdir(repo); // This may be in the folder that goes.
+  if (sliced !== null) await startFree(run, sliced, (issue) => startSubIssue(repo, run, issue, tell));
+  const { stands, yours } = howStand(run, sliced);
+  tell.say(`\n${stands}\n`);
+  keepOutput(folder);
+  tell.say(afterwards(run, repo, dropWorktree(folder), yours ? "what is yours" : null, tell.hive));
+}
+
+/** Starts a sub-issue of the run's card, in the same factory, with a hive of its own that goes on once this one has ended. Says what became of it, also when it can't be started, and gives back whether it has a card then. */
+async function startSubIssue(repo: string, run: Run, { name, link }: IssueName, tell: Tell): Promise<"started" | "left"> {
+  const parent = headOf(run.card).id;
+  const hadCard = `\nhive didn't start ${name} after ${parent} was broken down, since it has a card already: ${link}`;
+  let why: string;
+  try {
+    if (hasCard(repo, name)) {
+      tell.say(hadCard);
+      return "started";
+    }
+    const apart = await startApart(repo, ["run", run.factory, link]);
+    if ("kept" in apart) {
+      tell.say(`\n${name} has started, since ${parent} was broken down and nothing blocks it.\n${apart.said}\n${runsOn(apart.kept)}`);
+      return "started";
+    }
+    why = apart.said.trimEnd();
+    if (hasCard(repo, name)) {
+      tell.say(`${hadCard}\n${why}`); // Such as by a hive that one started which was stopped since.
+      return "started";
+    }
+  } catch (error) {
+    why = wrongWith(error);
+  }
+  tell.say(`\nhive couldn't start ${name} after ${parent} was broken down: ${link}\n${why}`);
+  return "left";
+}
+
+/** What became of the worktree of a card that was broken down, which is gone unless `kept` says why not, and how to start those of its sub-issues that `yours` says, or null when none is the human's to start, with `hive` as hive is run. */
+export function afterwards({ factory }: Run, repo: string, kept: string | null, yours: string | null, hive: string): string {
+  const own = `This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}.`;
+  return yours === null ? own : `${own} Start ${yours} from the repo:\n  cd "${repo}"\n  ${hive} run "${factory}" <link>`;
+}
