@@ -8,7 +8,7 @@
 // expanded once needs neither the repo nor the fetched copy again.
 
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
@@ -17,6 +17,8 @@ import { FactoryError, SPEC, notYet, readFactory, readSpec, readWorkers } from "
 import type { Worker } from "./factory.ts";
 import { fetchImport, readImports } from "./imports.ts";
 import type { Import } from "./imports.ts";
+import { isThere, readFile } from "./read.ts";
+import type { Reader } from "./read.ts";
 import { mapping } from "./schema.ts";
 
 /** The folder in ~/.hive that the expanded factories are in. */
@@ -36,7 +38,7 @@ interface Own {
   folder: string;
   spec: Record<string, unknown>;
   workers: Worker[];
-  /** Those of its files that settle what it expands to. Each is read once, so that the record is of what the expanded factory has. */
+  /** Each of its files that settles what it expands to, with the bytes that the rest here was made of. */
   files: Files;
 }
 
@@ -57,16 +59,25 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * fetched yet. It throws a FactoryError for `folder` that lists every problem.
  */
 export function expanded(folder: string): string {
-  const { data, problems: ofSpec } = readSpec(folder);
-  const { workers, problems: ofWorkers } = readWorkers(folder);
+  // Each file is read once, and the record goes by what that gave. With a second read for the record, a file that is saved in between would have what the old one expanded to on record as the new one's.
+  const files: Files = new Map();
+  const reader: Reader = (file) => {
+    const name = path.relative(folder, file);
+    const bytes = files.get(name) ?? readFile(file);
+    if (bytes !== null && !("why" in bytes)) files.set(name, bytes);
+    return bytes;
+  };
+  const { data, problems: ofSpec } = readSpec(folder, reader);
+  const { workers: found, problems: ofWorkers } = readWorkers(folder, reader);
+  const workers = found ?? [];
   const spec = mapping(data) ?? {};
   const blueprint = mapping(spec.blueprint);
   const extendsBlueprint = blueprint !== null && Object.hasOwn(blueprint, "extends");
   const extendsWorker = ({ settings }: Worker) => Object.hasOwn(mapping(settings) ?? {}, "extends");
-  const read = readImports(folder);
+  const read = readImports(folder, reader);
   if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && !workers.some(extendsWorker)) return folder;
 
-  const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}));
+  const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}), reader);
   const taken = extendsBlueprint ? follow(blueprint.extends, "blueprint", read) : null;
   const extending = new Map(workers.filter(extendsWorker).map((worker) => [worker.name, follow((worker.settings as { extends?: unknown }).extends, "worker", read)]));
   const problems = [
@@ -88,9 +99,8 @@ export function expanded(folder: string): string {
     ...takenTwice(read.imports, workers, extending),
   ];
 
-  const own: Own = { folder, spec, workers, files: prompts.files };
-  if (problems.length === 0) problems.push(...addOwnFiles(own));
-  const record = problems.length > 0 ? null : recordOf(own.files);
+  const own: Own = { folder, spec, workers, files };
+  const record = problems.length > 0 ? null : recordOf(files);
   const known = record === null ? null : folderIn(record);
   if (known !== null) return checked(known, folder);
 
@@ -103,9 +113,9 @@ export function expanded(folder: string): string {
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
   // With no problem, each `extends` names what an import selects, and each import is read.
-  const files = result(own, taken as Part | null, extending as Map<string, Part>, shared);
+  const plain = result(own, taken as Part | null, extending as Map<string, Part>, shared);
   try {
-    return keep(files, folder, record!);
+    return keep(plain, folder, record!);
   } catch (error) {
     if (!isOfFiles(error)) throw error;
     throw new FactoryError(folder, [`hive can't keep the expanded factory in ~/.hive/${EXPANDED}: ${error.message}`]);
@@ -142,20 +152,26 @@ function without(problems: string[], where: string, extended: Extended): string[
   return problems.filter((problem) => !problem.startsWith(`${where}:`) && !problem.startsWith(`${where}.`));
 }
 
-/** What is wrong with a worker that comes from two places: from two imports, or from an import and the factory itself, whose worker of that name doesn't extend it. The Mac's file system takes a name in other capitals for the same, so this does too, also elsewhere. */
+/** `name`, of a file or folder, as all the names that a Mac's file system takes for the same one come out: those in other capitals, with a letter that has the same capital, such as the long s, or with an accent written another way. hive goes by it everywhere, so that a factory is the same on any computer. */
+function folded(name: string): string {
+  return name.normalize("NFD").toUpperCase().toLowerCase().normalize("NFD");
+}
+
+/** What is wrong with a worker that comes from two places: from two imports, or from an import and the factory itself, whose worker of that name doesn't extend it. */
 function takenTwice(imports: Import[], workers: Worker[], extending: Map<string, Extended>): string[] {
   const problems: string[] = [];
-  const from = new Map<string, Import>();
+  const from = new Map<string, Part>();
   for (const one of imports) {
     for (const name of one.workers) {
-      const first = from.get(name.toLowerCase());
-      if (first === undefined) from.set(name.toLowerCase(), one);
-      else problems.push(`${one.file}: it selects the worker ${name}, which ${first.file} selects too`);
+      const first = from.get(folded(name));
+      if (first === undefined) from.set(folded(name), { from: one, name });
+      else if (first.from === one) problems.push(`${one.file}: it selects the workers ${first.name} and ${name}, which are one on a Mac`);
+      else problems.push(`${one.file}: it selects the worker ${name}, which ${first.from.file} selects too`);
     }
   }
-  for (const { name } of workers) {
-    const selects = from.get(name.toLowerCase());
-    if (selects === undefined) continue;
+  for (const { name, settings } of workers) {
+    const selects = from.get(folded(name))?.from;
+    if (selects === undefined || mapping(settings) === null) continue; // With no settings to read, whether it extends that one can't be told, and why is told already.
     const extended = extending.get(name);
     if (extended === null || (extended !== undefined && "problem" in extended)) continue; // What is wrong with its extends is told already.
     if (extended?.from !== selects || extended.name !== name) problems.push(`workers/${name}: ${selects.file} selects a worker of that name too`);
@@ -192,8 +208,8 @@ function readShared(one: Import): Shared | { problems: string[] } {
     if (workersLink !== undefined) links.add(workersLink);
     else {
       const there = isFolder(path.join(root, "workers")) ? readdirSync(path.join(root, "workers")) : [];
-      // A link that leads to no worker is nothing that is read, unless it is in the place of one that the import selects.
-      for (const name of new Set([...there.filter((name) => existsSync(path.join(root, "workers", name, "worker.md"))), ...one.workers])) {
+      // A link to something with no worker.md in it is nothing that is read, unless it is in the place of a worker that the import selects.
+      for (const name of new Set([...there.filter((name) => isThere(path.join(root, "workers", name, "worker.md"))), ...one.workers])) {
         const { link } = look(root, `workers/${name}/worker.md`);
         if (link !== undefined) links.add(link);
       }
@@ -204,7 +220,8 @@ function readShared(one: Import): Shared | { problems: string[] } {
     }
     if (links.size > 0) return areLinks(links);
 
-    const { workers } = readWorkers(root);
+    const { workers: found } = readWorkers(root);
+    const workers = found ?? [];
     if (lstatSync(path.join(root, "imports"), { throwIfNoEntry: false }) !== undefined || [spec, blueprint, ...stagesOf(blueprint), ...workers.map(({ settings }) => mapping(settings) ?? {})].some((part) => Object.hasOwn(part, "extends"))) {
       return wrong(`the factory in ${where} imports something itself, which hive can't follow yet`);
     }
@@ -213,7 +230,7 @@ function readShared(one: Import): Shared | { problems: string[] } {
     const why = [
       ...problemsOf(root, `the factory in ${where} of ${repo} can't be used:`),
       ...blueprints.filter((name) => name !== named).map((name) => `it selects the blueprint ${name}, and ${where} gives only ${named}`),
-      ...one.workers.filter((name) => !workers.some((worker) => worker.name === name)).map((name) => `it selects the worker ${name}, and ${where} has no workers/${name}/worker.md`),
+      ...one.workers.filter((name) => found !== null && !workers.some((worker) => worker.name === name)).map((name) => `it selects the worker ${name}, and ${where} has no workers/${name}/worker.md`),
     ];
     if (why.length > 0) return wrong(...why);
     return { root, blueprint, workers: new Map(workers.map((worker) => [worker.name, worker])) };
@@ -265,45 +282,23 @@ function promptsOf(root: string, blueprint: Record<string, unknown>): { stage: s
   });
 }
 
-/** Reads the files that the prompts of `blueprint` are in, for the expanded factory to have at the same paths from its folder as they have from `root`. One that isn't there is left out, for readFactory to refuse. */
-function readPrompts(root: string, blueprint: Record<string, unknown>): { files: Files; problems: string[] } {
+/** Reads the files that the prompts of `blueprint` are in, with `reader`, for the expanded factory to have at the same paths from its folder as they have from `root`. One that isn't there is left out, for readFactory to refuse. */
+function readPrompts(root: string, blueprint: Record<string, unknown>, reader: Reader = readFile): { files: Files; problems: string[] } {
   const files: Files = new Map();
   const problems: string[] = [];
   for (const { stage, written, file } of promptsOf(root, blueprint)) {
     const its = `${SPEC} ${stage}: its prompt ${written}`;
-    // Or it would be a worker that no one selected, or an import. The Mac's file system takes names in any capitals for the same.
-    if (/^(factory\.yaml|imports\/.*|workers\/[^/]+\/worker\.md)$/is.test(file)) problems.push(`${its} is where the expanded factory keeps a file of its own`);
-    else if (existsSync(path.join(root, file))) {
-      const read = readBytes(path.join(root, file));
-      if ("why" in read) problems.push(`${its} can't be read: ${read.why}`);
-      else files.set(file, read.bytes);
+    // Or it would be a worker that no one selected, or an import.
+    if (/^(factory\.yaml|imports\/.*|workers\/[^/]+\/worker\.md)$/s.test(folded(file))) {
+      problems.push(`${its} is where the expanded factory keeps a file of its own`);
+      continue;
     }
+    const bytes = reader(path.join(root, file));
+    if (bytes === null) continue;
+    if ("why" in bytes) problems.push(`${its} can't be read: ${bytes.why}`);
+    else files.set(file, bytes);
   }
   return { files, problems };
-}
-
-/** Adds to the factory's files, beside those of its prompts, its factory.yaml, import files and workers. Gives what is wrong with any that can't be read, though it could be just before. */
-function addOwnFiles({ folder, workers, files }: Own): string[] {
-  const imports = path.join(folder, "imports");
-  const names = [
-    SPEC,
-    ...(isFolder(imports) ? readdirSync(imports).filter((name) => /\.ya?ml$/.test(name)).map((name) => `imports/${name}`) : []),
-    ...workers.map(({ name }) => `workers/${name}/worker.md`),
-  ];
-  return names.flatMap((name) => {
-    const read = readBytes(path.join(folder, name));
-    if ("why" in read) return [`${name}: it can't be read: ${read.why}`];
-    files.set(name, read.bytes);
-    return [];
-  });
-}
-
-function readBytes(file: string): { bytes: Buffer } | { why: string } {
-  try {
-    return { bytes: readFileSync(file) };
-  } catch (error) {
-    return { why: (error as Error).message };
-  }
 }
 
 /** The files of the plain factory that `own` expands to, with `taken` as the blueprint that it extends, if it does, and `extending` the shared worker of each of its own that extends one. */
@@ -320,9 +315,9 @@ function result(own: Own, taken: Part | null, extending: Map<string, Part>, shar
   const local = new Set(own.workers.map(({ name }) => name));
   for (const [{ file, workers }, { root }] of shared) {
     for (const name of workers.filter((one) => !local.has(one))) {
-      const read = readBytes(path.join(root, "workers", name, "worker.md"));
-      if ("why" in read) throw new FactoryError(own.folder, [`${file}: workers/${name}/worker.md: it can't be read: ${read.why}`]);
-      files.set(`workers/${name}/worker.md`, read.bytes);
+      const bytes = readFile(path.join(root, "workers", name, "worker.md"));
+      if (bytes === null || "why" in bytes) throw new FactoryError(own.folder, [`${file}: workers/${name}/worker.md: it can't be read: ${bytes?.why ?? "it was just deleted"}`]);
+      files.set(`workers/${name}/worker.md`, bytes);
     }
   }
   for (const worker of own.workers) {

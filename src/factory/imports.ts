@@ -2,12 +2,14 @@
 // parts in a git repo, and fetches the repo of one at its commit into ~/.hive,
 // where no agent can write. expand.ts makes a plain factory of what is fetched.
 
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { saidBy } from "../error.ts";
 import { hiveFolder } from "../files.ts";
 import { git, gitUnasked } from "../git/git.ts";
 import { patiently } from "../git/origin.ts";
+import { isMissing, readFile } from "./read.ts";
+import type { Reader } from "./read.ts";
 import { mapping, readYaml } from "./schema.ts";
 
 /** What one import file names. */
@@ -40,15 +42,13 @@ const KEPT = ["warp", "team"];
 /** The kinds of part that an import can select, and that hive can't read yet. */
 const UNREAD = ["settings", "runners", "automations", "scorers", "routers", "skills"];
 
-/** Reads the import files of the factory or routine in `folder`, by alias. `imports` has each with nothing wrong, and `problems` all that is wrong with the others. */
-export function readImports(folder: string): { imports: Import[]; problems: string[] } {
+/** Reads the import files of the factory or routine in `folder`, by alias, each once, with `read`. `imports` has each with nothing wrong, and `problems` all that is wrong with the others. */
+export function readImports(folder: string, read: Reader = readFile): { imports: Import[]; problems: string[] } {
   let names: string[];
   try {
     names = readdirSync(path.join(folder, FOLDER));
   } catch (error) {
-    // A link that leads nowhere is ENOENT too, but the factory does mean to import something. After any other error, such as in a folder that the user can't open, lstat could fail as well.
-    const isGone = (error as NodeJS.ErrnoException).code === "ENOENT" && lstatSync(path.join(folder, FOLDER), { throwIfNoEntry: false }) === undefined;
-    if (isGone) return { imports: [], problems: [] };
+    if (isMissing(path.join(folder, FOLDER), error)) return { imports: [], problems: [] };
     return { imports: [], problems: [`${FOLDER}: it can't be read: ${(error as Error).message}`] };
   }
   const files = names
@@ -60,10 +60,10 @@ export function readImports(folder: string): { imports: Import[]; problems: stri
   const imports: Import[] = [];
   const problems: string[] = [];
   for (const { name, alias } of files) {
-    const read = readImport(folder, `${FOLDER}/${name}`, alias);
-    if (name.endsWith(".yml") && names.includes(`${alias}.yaml`)) read.problems.unshift(`${FOLDER}/${name}: ${FOLDER}/${alias}.yaml is the same import`);
-    if (read.problems.length === 0) imports.push(read.found!);
-    problems.push(...read.problems);
+    const one = readImport(folder, `${FOLDER}/${name}`, alias, read);
+    if (name.endsWith(".yml") && names.includes(`${alias}.yaml`)) one.problems.unshift(`${FOLDER}/${name}: ${FOLDER}/${alias}.yaml is the same import`);
+    if (one.problems.length === 0) imports.push(one.found!);
+    problems.push(...one.problems);
   }
   return { imports, problems };
 }
@@ -75,17 +75,14 @@ export function routineImportProblems(folder: string): string[] {
 }
 
 /** Reads one import file. `found` is there when there are no problems. */
-function readImport(folder: string, file: string, alias: string): { found?: Import; problems: string[] } {
+function readImport(folder: string, file: string, alias: string, reader: Reader): { found?: Import; problems: string[] } {
   const problems: string[] = [];
   if (KEPT.includes(alias)) problems.push(`${file}: an import can't be named ${KEPT.join(" or ")}`);
   if (/\s/.test(alias)) problems.push(`${file}: the name of an import can't have a space in it`);
-  let text: string;
-  try {
-    text = readFileSync(path.join(folder, file), "utf8");
-  } catch (error) {
-    return { problems: [...problems, `${file}: it can't be read: ${(error as Error).message}`] };
-  }
-  const read = readYaml(text, file, "import.schema.json");
+  const bytes = reader(path.join(folder, file));
+  if (bytes === null) return { problems: [...problems, `${file}: it can't be read: it was just deleted`] };
+  if ("why" in bytes) return { problems: [...problems, `${file}: it can't be read: ${bytes.why}`] };
+  const read = readYaml(bytes.toString(), file, "import.schema.json");
   problems.push(...read.problems);
   const spec = mapping(read.data) ?? {};
   // Only a source that the schema has passed can be taken apart.
@@ -161,9 +158,9 @@ function fetchInto(all: string, commit: string, url: string): string | null {
       git(partial, "init", "--quiet", "--template=");
       const fetched = patiently((timeout) => gitUnasked(partial, timeout, ...noHooks, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", url, commit));
       if ("why" in fetched) return lastLine(fetched.why);
-      // The repo's .gitattributes can name a filter that the user has, such as git-lfs, which then asks whatever host the repo names. This file counts before those.
+      // The repo's .gitattributes can name a filter that the user has, such as git-lfs, which then asks whatever host the repo names. They and the user's settings can also have the checkout change line ends, $Id$ and the encoding. This file counts before those. git takes no "-" for the last, only that it is unset.
       mkdirSync(path.join(partial, ".git/info"), { recursive: true });
-      writeFileSync(path.join(partial, ".git/info/attributes"), "* -filter\n");
+      writeFileSync(path.join(partial, ".git/info/attributes"), "* -filter -text -ident !working-tree-encoding\n");
       git(partial, ...noHooks, "checkout", "--quiet", "--detach", "--no-recurse-submodules", "FETCH_HEAD");
     } catch (error) {
       return lastLine(saidBy(error));

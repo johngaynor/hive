@@ -218,28 +218,40 @@ for (const [what, env, config] of ASKS) {
   test(`a fetch asks for no sign-in, not with ${what} set and not in the terminal`, (t) => {
     fakeGithub(t);
     const folder = tempFolder(t);
-    const [asker, asked, said] = ["asker.sh", "asked", "said"].map((name) => path.join(folder, name)) as [string, string, string];
+    const [asker, asked, said, told] = ["asker.sh", "asked", "said", "told"].map((name) => path.join(folder, name)) as [string, string, string, string];
     writeFileSync(asker, `#!/bin/sh\ntouch '${asked}'\necho someone\n`);
     chmodSync(asker, 0o755);
     for (const name of ["GIT_ASKPASS", "SSH_ASKPASS"]) setEnv(t, name, env(asker)[name]);
     // What git does itself when a repo needs a sign-in, but for a host that no one has one for.
-    answering(t, [`printf 'protocol=https\\nhost=example.test\\n\\n' | git credential fill >/dev/null 2>'${said}'`, "exit 1"], { "credential.helper": "", ...config(asker) });
+    answering(t, [`echo "GCM_INTERACTIVE=$GCM_INTERACTIVE" >'${told}'`, `printf 'protocol=https\\nhost=example.test\\n\\n' | git credential fill >/dev/null 2>'${said}'`, "exit 1"], { "credential.helper": "", ...config(asker) });
     assert.ok("problem" in fetchImport(importOf(SHA)));
     assert.equal(existsSync(asked), false);
     assert.match(readFileSync(said, "utf8"), /terminal prompts disabled/);
+    assert.equal(readFileSync(told, "utf8"), "GCM_INTERACTIVE=never\n", "the credential helper that goes by it opens no window either");
   });
 }
 
-test("a fetch gives the files as the commit has them, and runs no filter of the user's for them, such as git-lfs, which can ask another host", (t) => {
-  const { repo, commit, fetched } = sharedRepo(t);
-  const sha = commit((work) => {
-    writeFileSync(path.join(work, ".gitattributes"), "*.md filter=lfs\n");
-    writeFileSync(path.join(work, "README.md"), "As it is.");
+/** Each row is a way that a checkout changes the bytes of a file: what the repo's .gitattributes says of the file, the user's settings, and the file as the commit has it, with how it is in the worktree that it is committed from when that differs. */
+const CHANGED: [what: string, attributes: string, config: Record<string, string>, text: string, work?: Buffer][] = [
+  ["a filter of the user's, such as git-lfs, which can ask another host", "filter=lfs", { "filter.lfs.smudge": "echo Filtered", "filter.lfs.required": "true" }, "As it is.\n"],
+  ["core.autocrlf", "", { "core.autocrlf": "true" }, "As it is.\n"],
+  ["eol", "text eol=crlf", {}, "As it is.\n"],
+  ["the old crlf", "crlf=input", { "core.autocrlf": "true" }, "As it is.\n"],
+  ["ident", "ident", {}, "$Id$\n"],
+  ["working-tree-encoding", "text working-tree-encoding=UTF-16LE", {}, "As it is.\n", Buffer.from("As it is.\n", "utf16le")],
+];
+for (const [what, attributes, config, text, work] of CHANGED) {
+  test(`a fetch gives a file as the commit has it, whatever ${what} would make of it`, (t) => {
+    const { repo, commit, fetched } = sharedRepo(t);
+    const sha = commit((folder) => {
+      writeFileSync(path.join(folder, ".gitattributes"), `one.md ${attributes}\n`);
+      writeFileSync(path.join(folder, "one.md"), work ?? text);
+    });
+    settings(t, { [`url.${path.dirname(path.dirname(repo))}/.insteadOf`]: "https://github.com/", ...config });
+    assert.deepEqual(fetchImport(importOf(sha)), { folder: path.join(fetched, sha) });
+    assert.equal(readFileSync(path.join(fetched, sha, "one.md"), "utf8"), text);
   });
-  settings(t, { [`url.${path.dirname(path.dirname(repo))}/.insteadOf`]: "https://github.com/", "filter.lfs.smudge": "echo Filtered", "filter.lfs.required": "true" });
-  assert.deepEqual(fetchImport(importOf(sha)), { folder: path.join(fetched, sha) });
-  assert.equal(readFileSync(path.join(fetched, sha, "README.md"), "utf8"), "As it is.");
-});
+}
 
 for (const [what, where] of [["~/.hive/sources", () => ""], ["the repo's folder", () => "github.com/acme/parts"], ["the commit's folder", (commit: string) => `github.com/acme/parts/${commit}`]] as const) {
   test(`a file in the place of ${what} is a problem of its own, not one of git's`, (t) => {

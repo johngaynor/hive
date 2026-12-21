@@ -2,10 +2,12 @@
 // its own. Does the same for a routine, whose spec has the same format. Nothing
 // here knows what any one factory's steps, or any one routine, are for.
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
 import { routineImportProblems } from "./imports.ts";
+import { isMissing, readFile } from "./read.ts";
+import type { Reader } from "./read.ts";
 import { SCHEMA_VERSION, mapping, readYaml } from "./schema.ts";
 
 export interface Factory {
@@ -125,7 +127,8 @@ export class FactoryError extends HiveError {
 /** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. */
 export function readFactory(folder: string): Factory {
   const spec = readSpec(folder);
-  const { workers, problems: ofWorkers } = readWorkers(folder);
+  const { workers: read, problems: ofWorkers } = readWorkers(folder);
+  const workers = read ?? [];
   const problems = [...spec.problems, ...ofWorkers, ...notYet(spec.data, workers)];
   // The checks below read the files as OFS shapes them, so they wait until that is so. A factory that OFS lets go without workerDefaults, or a blueprint without its worker, start and stages, has a problem above.
   if (problems.length > 0) throw new FactoryError(folder, problems);
@@ -134,7 +137,8 @@ export function readFactory(folder: string): Factory {
   if (blueprint === undefined) throw new FactoryError(folder, [`${SPEC}: it has no blueprint, so there are no steps to run`]);
 
   const agents: Record<string, Agent> = {};
-  for (const { name: worker, settings, prompt } of workers) {
+  for (const { name: worker, settings: passed, prompt } of workers) {
+    const settings = passed as OfsWorker;
     const harness = settings.harness?.type ?? workerDefaults.harness?.type ?? HARNESS;
     if (harness !== HARNESS) problems.push(`workers/${worker}: it runs on ${harness}, and hive can only run ${HARNESS}`);
     const model = settings.harness?.model ?? settings.model ?? workerDefaults.harness?.model ?? workerDefaults.model ?? "";
@@ -385,13 +389,12 @@ const EXTENDS_BLUEPRINT = `${SPEC} blueprint: ${EXTENDS}`;
 /** The one harness, OFS's word for the program an agent runs in, that the engine can start. */
 const HARNESS = "claude-code";
 
-/** The factory.yaml in `folder`, with what its schema and hive's version of it refuse. */
-export function readSpec(folder: string): { data: unknown; problems: string[] } {
-  const file = path.join(folder, SPEC);
-  if (!existsSync(file)) return { data: undefined, problems: [`${SPEC}: there isn't one in ${folder}`] };
-  const text = readText(file);
-  if (typeof text !== "string") return { data: undefined, problems: [`${SPEC}: it can't be read: ${text.why}`] };
-  const read = readYaml(text, SPEC, "factory.schema.json");
+/** The factory.yaml in `folder`, read once, with `reader`, and what its schema and hive's version of it refuse. */
+export function readSpec(folder: string, reader: Reader = readFile): { data: unknown; problems: string[] } {
+  const bytes = reader(path.join(folder, SPEC));
+  if (bytes === null) return { data: undefined, problems: [`${SPEC}: there isn't one in ${folder}`] };
+  if ("why" in bytes) return { data: undefined, problems: [`${SPEC}: it can't be read: ${bytes.why}`] };
+  const read = readYaml(bytes.toString(), SPEC, "factory.schema.json");
   const version = mapping(read.data);
   if (version === null || !Object.hasOwn(version, "schemaVersion") || version.schemaVersion === SCHEMA_VERSION) return read;
   // One problem that says what to do, in place of what the schema says of the version.
@@ -403,41 +406,32 @@ export function readSpec(folder: string): { data: unknown; problems: string[] } 
 /** A worker of a factory, as its worker.md has it. */
 export interface Worker {
   name: string;
-  settings: OfsWorker;
+  /** An OfsWorker when there are no problems, and undefined when the file can't be read or its settings aren't YAML. */
+  settings: unknown;
   prompt: string;
   problems: string[];
 }
 
-/** Each agent is a folder in workers/, whose worker.md has OFS's settings at the top and its prompt below them. `problems` has those of every worker, and why workers/ itself can't be read. */
-export function readWorkers(folder: string): { workers: Worker[]; problems: string[] } {
+/** Each agent is a folder in workers/, whose worker.md, read once, with `reader`, has OFS's settings at the top and its prompt below them. `workers` is null when workers/ itself can't be read. `problems` says why, or has those of every worker. */
+export function readWorkers(folder: string, reader: Reader = readFile): { workers: Worker[] | null; problems: string[] } {
   const all = path.join(folder, "workers");
-  if (!existsSync(all)) return { workers: [], problems: [] };
   let names: string[];
   try {
     names = readdirSync(all);
   } catch (error) {
-    return { workers: [], problems: [`workers: it can't be read: ${(error as Error).message}`] };
+    return isMissing(all, error) ? { workers: [], problems: [] } : { workers: null, problems: [`workers: it can't be read: ${(error as Error).message}`] };
   }
-  const workers = names
-    .filter((name) => existsSync(path.join(all, name, "worker.md")))
-    .map((name): Worker => {
-      const file = `workers/${name}/worker.md`;
-      const text = readText(path.join(folder, file));
-      if (typeof text !== "string") return { name, settings: {}, prompt: "", problems: [`${file}: it can't be read: ${text.why}`] };
-      const [, top = "", prompt = text] = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text) ?? [];
-      const { data, problems } = readYaml(top, file, "worker.schema.json");
-      return { name, settings: data as OfsWorker, prompt: prompt.trim(), problems };
-    });
+  const workers = names.flatMap((name): Worker[] => {
+    const file = `workers/${name}/worker.md`;
+    const bytes = reader(path.join(folder, file));
+    if (bytes === null) return [];
+    if ("why" in bytes) return [{ name, settings: undefined, prompt: "", problems: [`${file}: it can't be read: ${bytes.why}`] }];
+    const text = bytes.toString();
+    const [, top = "", prompt = text] = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text) ?? [];
+    const { data, problems } = readYaml(top, file, "worker.schema.json");
+    return [{ name, settings: data, prompt: prompt.trim(), problems }];
+  });
   return { workers, problems: workers.flatMap(({ problems }) => problems) };
-}
-
-/** The text of a file that is there, or why it can't be read, such as that it is a folder or closed. */
-function readText(file: string): string | { why: string } {
-  try {
-    return readFileSync(file, "utf8");
-  } catch (error) {
-    return { why: (error as Error).message };
-  }
 }
 
 /** A step's prompt is either written in the spec or in a file of the factory's. */
@@ -447,11 +441,11 @@ function readPrompt(folder: string, prompt: OfsStage["prompt"], where: string, p
   const root = path.resolve(folder);
   const file = path.resolve(root, prompt.file);
   if (!file.startsWith(root + path.sep)) problems.push(`${where}: its prompt ${prompt.file} is outside the factory`);
-  else if (!existsSync(file)) problems.push(`${where}: its prompt ${prompt.file} doesn't exist`);
   else {
-    const text = readText(file);
-    if (typeof text === "string") return text.trim();
-    problems.push(`${where}: its prompt ${prompt.file} can't be read: ${text.why}`);
+    const bytes = readFile(file);
+    if (bytes === null) problems.push(`${where}: its prompt ${prompt.file} doesn't exist`);
+    else if ("why" in bytes) problems.push(`${where}: its prompt ${prompt.file} can't be read: ${bytes.why}`);
+    else return bytes.toString().trim();
   }
   return "";
 }
@@ -468,7 +462,7 @@ interface OfsFactory {
   blueprint?: { worker: string; start: { to: OfsEdges }; stages: Record<string, OfsStage> };
 }
 
-export interface OfsWorker extends OfsModel {
+interface OfsWorker extends OfsModel {
   description?: string | null;
   workerRole?: string | null;
 }

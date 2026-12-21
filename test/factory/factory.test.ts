@@ -1,7 +1,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -632,8 +632,30 @@ const asFolder = (file: string) => (folder: string) => {
 };
 const IS_FOLDER = "EISDIR: illegal operation on a directory, read";
 
-/** Each row is something of a factory that is there and can't be read, how it is made so in a copy of the default one, and the start of the one problem it gives. */
-const UNREADABLE: [what: string, make: (folder: string) => void, start: string][] = [
+/** Closes the folder at `at` in a factory, and gives it back, for the test to open again. */
+const closing = (at: string) => (folder: string) => {
+  mkdirSync(path.join(folder, at), { recursive: true });
+  chmodSync(path.join(folder, at), 0o000);
+  return path.join(folder, at);
+};
+/** Puts a link to nothing in the place of `file`. */
+const asLink = (file: string) => (folder: string) => {
+  rmSync(path.join(folder, file), { recursive: true });
+  symlinkSync("nowhere", path.join(folder, file));
+};
+const NO_ENTRY = "ENOENT: no such file or directory";
+
+/** Each row is something of a factory that is there and can't be read, how it is made so in a copy of the default one, which gives the folder that it closed, and the start of each problem it gives. */
+const UNREADABLE: [what: string, make: (folder: string) => string | void, ...starts: string[]][] = [
+  ["its own folder closed", closing("."), "factory.yaml: it can't be read: EACCES", "workers: it can't be read: EACCES"],
+  ["a factory.yaml that is a link to nothing", asLink("factory.yaml"), `factory.yaml: it can't be read: ${NO_ENTRY}`],
+  ["a workers that is closed", closing("workers"), "workers: it can't be read: EACCES"],
+  ["a workers that is a link to nothing", asLink("workers"), `workers: it can't be read: ${NO_ENTRY}`],
+  ["a worker whose folder is closed", closing("workers/reviewer"), "workers/reviewer/worker.md: it can't be read: EACCES"],
+  ["a worker whose folder is a link to nothing", asLink("workers/reviewer"), `workers/reviewer/worker.md: it can't be read: ${NO_ENTRY}`],
+  ["a worker.md that is a link to nothing", asLink("workers/reviewer/worker.md"), `workers/reviewer/worker.md: it can't be read: ${NO_ENTRY}`],
+  ["a prompt in a folder that is closed", (folder) => { swap(folder, "factory.yaml", "{ file: stages/pr.md }", "{ file: more/pr.md }"); return closing("more")(folder); }, "factory.yaml pr: its prompt more/pr.md can't be read: EACCES"],
+  ["a prompt that is a link to nothing", asLink("stages/pr.md"), `factory.yaml pr: its prompt stages/pr.md can't be read: ${NO_ENTRY}`],
   ["a factory.yaml that is a folder", asFolder("factory.yaml"), `factory.yaml: it can't be read: ${IS_FOLDER}`],
   ["a factory.yaml that is closed", (folder) => chmodSync(path.join(folder, "factory.yaml"), 0o000), "factory.yaml: it can't be read: EACCES"],
   ["a worker.md that is a folder", asFolder("workers/reviewer/worker.md"), `workers/reviewer/worker.md: it can't be read: ${IS_FOLDER}`],
@@ -641,17 +663,29 @@ const UNREADABLE: [what: string, make: (folder: string) => void, start: string][
   ["a prompt that is a folder", asFolder("stages/pr.md"), `factory.yaml pr: its prompt stages/pr.md can't be read: ${IS_FOLDER}`],
   ["a prompt that is closed", (folder) => chmodSync(path.join(folder, "stages/pr.md"), 0o000), "factory.yaml pr: its prompt stages/pr.md can't be read: EACCES"],
 ];
-for (const [what, make, start] of UNREADABLE) {
+for (const [what, make, ...starts] of UNREADABLE) {
   test(`a factory with ${what} is refused, with why`, (t) => {
     const folder = copyOfDefault(t);
-    make(folder);
-    assert.throws(() => readFactory(folder), (error) => {
-      assert.ok(error instanceof FactoryError, String(error));
-      assert.deepEqual(error.problems.map((problem) => problem.slice(0, start.length)), [start]);
-      return true;
-    });
+    const shut = make(folder);
+    try {
+      assert.throws(() => readFactory(folder), (error) => {
+        assert.ok(error instanceof FactoryError, String(error));
+        assert.deepEqual(error.problems.map((problem, index) => problem.slice(0, starts[index]?.length)), starts);
+        return true;
+      });
+    } finally {
+      if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
+    }
   });
 }
+
+test("what is in workers/ with no worker.md, such as a stray file or a link to a folder, is no worker", (t) => {
+  const folder = copyOfDefault(t);
+  writeFileSync(path.join(folder, "workers/notes.md"), "Notes.");
+  mkdirSync(path.join(folder, "workers/empty"));
+  symlinkSync("../stages", path.join(folder, "workers/linked"));
+  assert.deepEqual(readFactory(folder), readFactory(DEFAULT));
+});
 
 for (const [what, file, from, to, problem] of BROKEN) {
   test(`a factory with ${what} is refused`, (t) => {

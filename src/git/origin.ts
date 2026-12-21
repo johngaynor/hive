@@ -21,7 +21,7 @@ export interface Latest {
  * could otherwise keep hive waiting for good. A stalled call gives no answer
  * however long it is given, and a sound one takes well under a second, so the
  * first tries are short. The last has the whole minute, for a fetch that is
- * slow but works. So a pass of the watch waits for a stall at most about 94
+ * slow but works. So one stall holds what asked for at most about 94
  * seconds, not three whole minutes. Tests change it.
  */
 export const PATIENCE = { limits: [15, 15, 60], pause: 2 };

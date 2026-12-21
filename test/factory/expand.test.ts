@@ -1,6 +1,7 @@
 // Starts hive: expand, show
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -72,7 +73,7 @@ test("a link among the shared workers that leads to no worker is nothing that hi
 const DAMAGED: [what: string, damage: (record: string) => void][] = [
   ["is cut short", (record) => writeFileSync(record, readFileSync(record, "utf8").slice(0, 20))],
   ["is empty", (record) => writeFileSync(record, "")],
-  ["holds no hash", (record) => writeFileSync(record, '"../../elsewhere"')],
+  ["names another folder that is there", (record) => writeFileSync(record, '"../sources"')],
   ["holds no text", (record) => writeFileSync(record, "{}")],
   ["is closed", (record) => chmodSync(record, 0o000)],
   ["is a folder", (record) => { rmSync(record); mkdirSync(record); }],
@@ -107,6 +108,41 @@ test("a factory expands to the same folder again with neither the repo nor its f
   rmSync(plain, { recursive: true });
   assert.throws(() => expanded(folder), /imports\/base\.yaml: git couldn't fetch /, "with its folder gone too, it is made anew or not at all");
 });
+
+/** Each row is a file of a factory that is saved anew just after hive has read it, given the SHA of a commit whose plan is "Plan it.", and what the factory has once that counts. */
+const SAVED: [file: string, text: (sha: string) => string, has: (folder: string) => unknown, gives: unknown][] = [
+  ["factory.yaml", () => extending().replace("Strict", "Stricter"), (folder) => readFactory(folder).name, "Stricter"],
+  ["imports/base.yaml", (sha) => importing(sha), (folder) => readFactory(folder).steps.plan!.prompt, "Plan it."],
+  ["workers/auditor/worker.md", () => "Audit it twice.", (folder) => readFactory(folder).agents.auditor!.prompt, "Audit it twice."],
+];
+for (const [file, text, has, gives] of SAVED) {
+  test(`a factory whose ${file} is saved while hive expands it is expanded with that the next time`, (t) => {
+    const { folder, commit } = strictOf(t);
+    writeWorker(folder, "auditor", "description: Audits.", "Audit it.");
+    const sha = commit((work) => writeFileSync(path.join(work, IN, "stages/plan.md"), "Plan it."));
+    const read = fs.readFileSync;
+    let saved = false;
+    const mocked = t.mock.method(fs, "readFileSync", (...args: Parameters<typeof read>) => {
+      const was = read(...args);
+      if (!saved && args[0] === path.join(folder, file)) {
+        saved = true;
+        writeFileSync(args[0], text(sha));
+      }
+      return was;
+    });
+    syncBuiltinESMExports(); // Or what imports it by its name keeps the real one.
+    let before: string;
+    try {
+      before = expanded(folder);
+    } finally {
+      mocked.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.ok(saved);
+    assert.notDeepEqual(has(before), gives);
+    assert.deepEqual(has(expanded(folder)), gives);
+  });
+}
 
 test("a factory with no import file and no extends isn't expanded, and nothing is made in ~/.hive", (t) => {
   setEnv(t, "HOME", tempFolder(t));
@@ -177,11 +213,11 @@ test("a stage's own keys of hive's come as the import has them", (t) => {
   assert.deepEqual([readFactory(plain).steps.plan!.model, readFactory(plain).steps.plan!.gates[0]!.label], ["sonnet", "Flow/approve-plan"]);
 });
 
-/** What is wrong with a factory: `shared` changes the folder that it imports, and `local` its own, given the commit. */
+/** What is wrong with a factory: `shared` changes the folder that it imports, and `local` its own, given the commit. `local` gives back a folder that it closed, for the test to open again. */
 interface Wrong {
   shared?: (factory: string) => void;
-  local?: (folder: string, sha: string) => void;
-  problems: (sha: string) => string[];
+  local?: (folder: string, sha: string) => string | void;
+  problems: (sha: string, folder: string) => string[];
 }
 
 const BASE = "imports/base.yaml";
@@ -215,6 +251,20 @@ const ownBlueprint = (change: (folder: string) => void) => (folder: string, sha:
   withImports(folder, { "base.yaml": `source: acme/parts@${sha}\npath: ${IN}\nworkers: { include: [foreman, reviewer] }\n` });
   change(folder);
 };
+/** Gives the factory a reviewer of its own that extends the shared one, and then has `change` change that worker's folder. */
+const ownReviewer = (change: (worker: string) => string | void) => (folder: string) => {
+  reviewer("extends: base/reviewer")(folder);
+  return change(path.join(folder, "workers/reviewer"));
+};
+/** Puts a file in the place of the factory's workers, if it has any. */
+const workersIsFile = (folder: string) => {
+  rmSync(path.join(folder, "workers"), { recursive: true, force: true });
+  writeFileSync(path.join(folder, "workers"), "");
+};
+const NOT_A_FOLDER = "workers: it can't be read: ENOTDIR: not a directory, scandir";
+const UNREAD = "workers/reviewer/worker.md: it can't be read:";
+/** The folder that the import of `sha` is fetched into. */
+const importedAt = (sha: string) => path.join(homedir(), ".hive/sources/github.com/acme/parts", sha, IN);
 const inPlace = (prompt: string) => [`factory.yaml plan: its prompt ${prompt} is where the expanded factory keeps a file of its own`];
 const planIs = (prompt: string) => swapped("prompt: { file: stages/plan.md }", `prompt: { file: ${prompt} }`);
 
@@ -243,6 +293,15 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["selects a worker that is a link to nothing", { shared: (factory) => symlinkSync("nowhere", path.join(factory, "workers/auditor")), local: imports("default", "foreman, reviewer, auditor"), problems: () => isLink("workers/auditor") }],
   ["imports a factory with a folder in the place of a prompt", { shared: asFolder("stages/plan.md"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: factory.yaml plan: its prompt stages/plan.md ${IS_FOLDER}`] }],
   ["imports a factory with a folder in the place of a worker.md", { shared: asFolder("workers/reviewer/worker.md"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: workers/reviewer/worker.md: it ${IS_FOLDER}`] }],
+  ["imports a factory with a file in the place of workers", { shared: workersIsFile, problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: ${NOT_A_FOLDER} '${importedAt(sha)}/workers'`] }],
+  ["imports a factory with a link to nothing in its workers", { shared: (factory) => symlinkSync("nowhere", path.join(factory, "workers/other")), problems: () => isLink("workers/other") }],
+  // Its own files, none of which is passed over for the shared one.
+  ["has a file in the place of workers", { local: workersIsFile, problems: (_, folder) => [`${NOT_A_FOLDER} '${folder}/workers'`] }],
+  ["has a worker in a folder that is closed", { local: ownReviewer((worker) => { chmodSync(worker, 0o000); return worker; }), problems: (_, folder) => [`${UNREAD} EACCES: permission denied, open '${folder}/workers/reviewer/worker.md'`] }],
+  ["has a worker.md that is closed", { local: ownReviewer((worker) => chmodSync(path.join(worker, "worker.md"), 0o000)), problems: (_, folder) => [`${UNREAD} EACCES: permission denied, open '${folder}/workers/reviewer/worker.md'`] }],
+  ["has a worker.md that is a folder", { local: ownReviewer(asFolder("worker.md")), problems: () => [`workers/reviewer/worker.md: it ${IS_FOLDER}`] }],
+  ["has a worker.md that is a link to nothing", { local: ownReviewer((worker) => { rmSync(path.join(worker, "worker.md")); symlinkSync("nowhere", path.join(worker, "worker.md")); }), problems: (_, folder) => [`${UNREAD} ENOENT: no such file or directory, open '${folder}/workers/reviewer/worker.md'`] }],
+  ["has a worker.md whose settings aren't YAML", { local: reviewer("extends: 'base/reviewer"), problems: () => ["workers/reviewer/worker.md: Missing closing 'quote at line 2, column 1:"] }],
   ["selects a worker from two imports", { local: (folder, sha) => void withImports(folder, { "other.yaml": importing(sha, "default", "reviewer") }), problems: () => [`imports/other.yaml: it selects the worker reviewer, which ${BASE} selects too`] }],
   [
     "selects a worker from two imports, once in other capitals",
@@ -251,7 +310,19 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: () => [`imports/other.yaml: it selects the worker Reviewer, which ${BASE} selects too`, `imports/other.yaml: it selects the worker Reviewer, and ${IN} has no workers/Reviewer/worker.md`],
     },
   ],
-  ["has a worker of a selected one's name in other capitals", { local: (folder) => writeWorker(folder, "Reviewer", "description: Ours.", "Ours."), problems: () => [`workers/Reviewer: ${BASE} selects a worker of that name too`] }],
+  [
+    "selects a worker from one import twice, once in other capitals",
+    {
+      local: imports("default", "foreman, reviewer, Reviewer"),
+      problems: () => [`${BASE}: it selects the workers reviewer and Reviewer, which are one on a Mac`, `${BASE}: it selects the worker Reviewer, and ${IN} has no workers/Reviewer/worker.md`],
+    },
+  ],
+  // The last has U+017F, a long s, which a Mac takes for an s.
+  ...["Reviewer", "REVIEWER", "reviewer\u{17F}"].map((name): [string, Wrong] => [
+    `has a worker ${name} beside a selected one of that name but for its letters' case`,
+    { local: (folder, sha) => { if (name.endsWith("\u{17F}")) imports("default", "foreman, reviewer, reviewers")(folder, sha); writeWorker(folder, name, "description: Ours.", "Ours."); }, problems: () => [`workers/${name}: ${BASE} selects a worker of that name too`, ...(name.endsWith("\u{17F}") ? [`${BASE}: it selects the worker reviewers, and ${IN} has no workers/reviewers/worker.md`] : [])] },
+  ]),
+  ["has a worker of a selected one's name in other capitals that extends it", { local: (folder) => writeWorker(folder, "Reviewer", "extends: base/reviewer", "Ours."), problems: () => [`workers/Reviewer: ${BASE} selects a worker of that name too`] }],
   ["has a worker of a selected one's name", { local: reviewer("description: Ours."), problems: () => [`workers/reviewer: ${BASE} selects a worker of that name too`] }],
   ["has a worker of a selected one's name that extends another", { local: reviewer("extends: base/foreman"), problems: () => [`workers/reviewer: ${BASE} selects a worker of that name too`] }],
   // What it extends.
@@ -285,17 +356,17 @@ const WRONG: [what: string, wrong: Wrong][] = [
   // The result, which hive's own rules are checked on.
   ["doesn't select a worker that a step needs", { local: imports("default", "foreman"), problems: () => ["factory.yaml review: there is no agent reviewer in workers/"] }],
   ...["workers/reviewer/worker.md", "factory.yaml"].map((file): [string, Wrong] => [`imports a prompt that is ${file}`, { shared: planIs(file), problems: () => inPlace(file) }]),
-  [
-    "imports a prompt that is a worker.md in other capitals",
+  ...["Workers/other/worker.md", "worker\u{17F}/other/worker.md"].map((file): [string, Wrong] => [
+    `imports a prompt that is ${file}, which a Mac takes for a worker.md`,
     {
       shared: (factory) => {
-        mkdirSync(path.join(factory, "Workers/other"), { recursive: true }); // On a Mac, that is a folder in workers.
-        writeFileSync(path.join(factory, "Workers/other/worker.md"), "---\ndescription: Theirs.\n---\nTheirs.\n");
-        planIs("Workers/other/worker.md")(factory);
+        mkdirSync(path.join(factory, path.dirname(file)), { recursive: true }); // On a Mac, that is a folder in workers.
+        writeFileSync(path.join(factory, file), "---\ndescription: Theirs.\n---\nTheirs.\n");
+        planIs(file)(factory);
       },
-      problems: () => inPlace("Workers/other/worker.md"),
+      problems: () => inPlace(file),
     },
-  ],
+  ]),
   ["has a prompt of its own that is an import file", { local: ownBlueprint(planIs(BASE)), problems: () => inPlace(BASE) }],
   ["has a prompt of its own that is a folder", { local: ownBlueprint(asFolder("stages/plan.md")), problems: () => [`factory.yaml plan: its prompt stages/plan.md ${IS_FOLDER}`] }],
   ["has a prompt of its own that isn't there", { local: ownBlueprint((folder) => rmSync(path.join(folder, "stages/plan.md"))), problems: () => ["factory.yaml plan: its prompt stages/plan.md doesn't exist"] }],
@@ -306,13 +377,17 @@ const WRONG: [what: string, wrong: Wrong][] = [
 for (const [what, { shared, local, problems }] of WRONG) {
   test(`a factory that ${what} can't be used, and says so for its own folder`, (t) => {
     const { folder, sha } = strictOf(t, shared);
-    local?.(folder, sha);
-    assert.throws(() => expanded(folder), (error) => {
-      assert.ok(error instanceof FactoryError, String(error));
-      assert.deepEqual(error.problems, problems(sha));
-      assert.ok(error.message.startsWith(`${folder} can't be used:\n- `), error.message);
-      return true;
-    });
+    const shut = local?.(folder, sha);
+    try {
+      assert.throws(() => expanded(folder), (error) => {
+        assert.ok(error instanceof FactoryError, String(error));
+        assert.deepEqual(error.problems, problems(sha, folder));
+        assert.ok(error.message.startsWith(`${folder} can't be used:\n- `), error.message);
+        return true;
+      });
+    } finally {
+      if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
+    }
     assert.deepEqual(kept(), []);
   });
 }
