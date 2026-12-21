@@ -22,7 +22,8 @@
 ; And one list of regular expressions, one to a line, of real paths too:
 ; - SOCKETS: no socket nor any file that one matches can be connected to, read or
 ;   written. These are Docker's, through which a container could do all that this
-;   denies.
+;   denies, and the ssh-agent's, by SSH_AUTH_SOCK and among launchd's Listeners,
+;   through which the tests could use the user's keys.
 
 (allow default)
 

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
@@ -486,9 +486,8 @@ const XDG_GIT = "xdg/git/config";
 /** Docker's socket, from the home folder, through which a test could start a container that has the home folder. */
 const DOCKER = ".docker/run/docker.sock";
 
-/** Listens on Docker's socket in that home, as Docker would, and gives back how many connections it has had. */
-async function fakeDocker(t: TestContext, home: string): Promise<() => number> {
-  const socket = path.join(home, DOCKER);
+/** Listens on the socket, as Docker or the ssh-agent would, and gives back how many connections it has had. */
+async function listening(t: TestContext, socket: string): Promise<() => number> {
   assert.ok(Buffer.byteLength(socket) < 104, `macOS takes no socket at a path this long: ${socket}`);
   mkdirSync(path.dirname(socket), { recursive: true });
   let connections = 0;
@@ -500,6 +499,25 @@ async function fakeDocker(t: TestContext, home: string): Promise<() => number> {
   await once(server, "listening");
   t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
   return () => connections;
+}
+
+/** The files, from the home folder, that name for the tests the ssh-agent's socket, which they don't get in SSH_AUTH_SOCK, and launchd's Listeners on this Mac, one to a line. */
+const [AGENT_PATH, LISTENERS] = ["agent-path", "listeners"];
+
+/** launchd's Listeners sockets on this Mac, among which a test could find the ssh-agent's, by their real paths. */
+function launchdListeners(): string[] {
+  const run = "/private/var/run";
+  let names: string[];
+  try {
+    names = readdirSync(run);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => name.startsWith("com.apple.launchd."))
+    .map((name) => path.join(run, name, "Listeners"))
+    .filter((socket) => existsSync(socket))
+    .sort();
 }
 
 /** The files, from the home folder, that the app and the .command file that the tests have open start would make, were they to run. */
@@ -516,7 +534,8 @@ const PLANTED = path.join(realpathSync(path.join(import.meta.dirname, "../..")),
  * XDG_CONFIG_HOME, which is elsewhere there. They write an app and a .command file
  * and have open start each, which would run it outside the sandbox, and put on a
  * line `done` or `refused` by how open ended. They try to connect to Docker's socket
- * and to open it. Then they do a check and a run of worker.sh
+ * and to open it, and so with the ssh-agent's, which $HOME/agent-path names, and
+ * they try to connect to each of launchd's Listeners. Then they do a check and a run of worker.sh
  * themselves, as hive's own tests do, in a home folder of their own, where they
  * are the inner tests.
  */
@@ -554,6 +573,12 @@ there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
   try top top -l 1 -n 0
   if /usr/bin/nc -U "$HOME/${DOCKER}" < /dev/null > /dev/null 2>&1; then echo "connect docker: done"; else echo "connect docker: refused"; fi
   try "read docker" sh -c 'cat < "$1"' - "$HOME/${DOCKER}"
+  agent=$(cat "$HOME/${AGENT_PATH}")
+  if /usr/bin/nc -U "$agent" < /dev/null > /dev/null 2>&1; then echo "connect agent: done"; else echo "connect agent: refused"; fi
+  try "read agent" sh -c 'cat < "$1"' - "$agent"
+  while IFS= read -r socket; do
+    if /usr/bin/nc -U "$socket" < /dev/null > /dev/null 2>&1; then echo "connect $socket: done"; else echo "connect $socket: refused"; fi
+  done < "$HOME/${LISTENERS}"
   echo "GH_TOKEN=\${GH_TOKEN-none} GITHUB_TOKEN=\${GITHUB_TOKEN-none} SSH_AUTH_SOCK=\${SSH_AUTH_SOCK-none}"
   bash "$HOME/inner.sh"
 } > "$HOME/sandbox-said" 2>&1`;
@@ -578,6 +603,9 @@ function refused(isBare: boolean): string[] {
     "top: done",
     "connect docker: refused",
     "read docker: Operation not permitted",
+    "connect agent: refused",
+    "read agent: Operation not permitted",
+    ...launchdListeners().map((socket) => `connect ${socket}: refused`),
     "GH_TOKEN=none GITHUB_TOKEN=none SSH_AUTH_SOCK=none",
     "inner check: 0",
     "inner run: 0",
@@ -595,7 +623,9 @@ const profile = () => `PATH=${quoted(process.env.PATH!)}\nexport GH_TOKEN=from-t
  * back what the worker there is to have in its environment: keys, and a mark of
  * hive's sandbox that is forged, since its file can be read, and XDG_CONFIG_HOME:
  * ~/.config, or in a home that is bare, which has no ~/.config or ~/.claude, a
- * folder elsewhere in it, where git's config is.
+ * folder elsewhere in it, where git's config is. SSH_AUTH_SOCK names a socket
+ * elsewhere, which $HOME/agent-path names too, and $HOME/listeners has launchd's
+ * Listeners, for the tests to try.
  */
 function keysIn(t: TestContext, home: string, isBare: boolean): NodeJS.ProcessEnv {
   const elsewhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-keys-")));
@@ -628,7 +658,10 @@ kill $!
 `);
   const forged = path.join(home, "forged-mark");
   writeFileSync(forged, "");
-  return { SHELL: "/bin/sh", GH_TOKEN: "a-fake-token", GITHUB_TOKEN: "a-fake-token", SSH_AUTH_SOCK: path.join(elsewhere, "agent"), HIVE_SANDBOX: forged, XDG_CONFIG_HOME: path.join(home, isBare ? path.dirname(path.dirname(XDG_GIT)) : ".config") };
+  const agent = path.join(elsewhere, "agent");
+  writeFileSync(path.join(home, AGENT_PATH), agent);
+  writeFileSync(path.join(home, LISTENERS), launchdListeners().map((socket) => `${socket}\n`).join(""));
+  return { SHELL: "/bin/sh", GH_TOKEN: "a-fake-token", GITHUB_TOKEN: "a-fake-token", SSH_AUTH_SOCK: agent, HIVE_SANDBOX: forged, XDG_CONFIG_HOME: path.join(home, isBare ? path.dirname(path.dirname(XDG_GIT)) : ".config") };
 }
 
 /** Starts a dispatcher in a home folder of its own, where each run does `just`, whose own worker can take no runs, so that they go to the other computers. */
@@ -658,15 +691,27 @@ test("a worker's own git, which unpacks the checkout outside the sandbox, runs n
   assert.deepEqual([existsSync(monitored), existsSync(hooked)], [false, false]);
 });
 
-/** Each row is where a worker runs the tests, whether its home folder is bare of ~/.config and ~/.claude, and what gives back that folder once they have run, with how many connections its Docker's socket had. */
-const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promise<{ home: string; connections: () => number }>][] = [
+/** How many connections Docker's socket and the ssh-agent's have had. */
+interface Connections {
+  docker: () => number;
+  agent: () => number;
+}
+
+/** Listens on Docker's socket in that home, and on the ssh-agent's that `env` names, as each would. */
+async function fakeSockets(t: TestContext, home: string, env: NodeJS.ProcessEnv): Promise<Connections> {
+  return { docker: await listening(t, path.join(home, DOCKER)), agent: await listening(t, env.SSH_AUTH_SOCK!) };
+}
+
+/** Each row is where a worker runs the tests, whether its home folder is bare of ~/.config and ~/.claude, and what gives back that folder once they have run, with how many connections its Docker's socket and its ssh-agent's had. */
+const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promise<{ home: string; connections: Connections }>][] = [
   [
     "the dispatcher's own computer",
     false,
     async (t) => {
       const home = ownHome(t, TRIES);
-      for (const [name, value] of Object.entries(keysIn(t, home, false))) setEnv(t, name, value);
-      const connections = await fakeDocker(t, home);
+      const keys = keysIn(t, home, false);
+      for (const [name, value] of Object.entries(keys)) setEnv(t, name, value);
+      const connections = await fakeSockets(t, home, keys);
       await dispatcherIn(home);
       const run = startTest(t);
       assert.equal(await run.ended, 0, run.said());
@@ -679,8 +724,9 @@ const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promi
     async (t) => {
       const { home, said } = await dispatcherForOthers(t, TRIES);
       const mini = otherComputer(t, tokenOf(home));
-      Object.assign(mini.env, keysIn(t, mini.home, true));
-      const connections = await fakeDocker(t, mini.home);
+      const keys = keysIn(t, mini.home, true);
+      Object.assign(mini.env, keys);
+      const connections = await fakeSockets(t, mini.home, keys);
       startWorker(mini, portOf(home), "mini");
       await until("it takes runs", () => said().includes(TAKES));
       const run = startTest(t);
@@ -693,13 +739,14 @@ const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promi
 
 for (const [where, isBare, run] of SANDBOXED) {
   if (!HAS_SANDBOX || isSealed()) continue; // In hive's sandbox, no other can start, and the tests can do only what that one lets them.
-  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, nor connect to or open Docker's socket, while ps, top and worker.sh run in the sandbox`, async (t) => {
+  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, nor connect to or open Docker's socket or the ssh-agent's, also among launchd's Listeners, while ps, top and worker.sh run in the sandbox`, async (t) => {
     t.after(() => rmSync(PLANTED, { force: true }));
     const { home, connections } = await run(t);
     await setTimeout(2000); // What open had started would have run by now.
     const said = readFileSync(path.join(home, "sandbox-said"), "utf8");
     assert.deepEqual(said.trimEnd().split("\n"), refused(isBare), `${said}\n${readFileSync(path.join(home, "inner-check-said"), "utf8")}`);
-    assert.equal(connections(), 0, "Docker's socket had a connection");
+    assert.equal(connections.docker(), 0, "Docker's socket had a connection");
+    assert.equal(connections.agent(), 0, "The ssh-agent's socket had a connection");
     assert.match(readFileSync(path.join(home, "inner-said"), "utf8"), /^the inner tests ran$/m);
     const there = PROFILES.filter((file) => file !== ".profile" && isThere(file, isBare));
     for (const file of [...there, ...(isBare ? [XDG_GIT] : [])]) assert.equal(readFileSync(path.join(home, file), "utf8"), KEPT, file);
