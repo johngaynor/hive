@@ -11,7 +11,7 @@ import { cardName } from "../../src/git/worktree.ts";
 import { answered, commands, copyOfDefault, didOf, ghLink, ghPull, linearWith, swap, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { BRANCH, CONFLICT, FAILED, FIRST, REVIEWED, SLICE, URL, didFor, fixed, handoff, idle, opened, watched } from "../fake-watch.ts";
-import { END } from "../../src/spec/factory.ts";
+import { END } from "../../src/factory/factory.ts";
 
 test("a pull request that no check has run on after a while is the human's to judge", async (t) => {
   const { folder, gh, watch } = watched(t, [opened]);

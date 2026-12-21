@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { END } from "../../src/spec/factory.ts";
+import { END } from "../../src/factory/factory.ts";
 import { appendLine } from "../../src/card/log.ts";
 import { MOST_TIMES } from "../../src/card/position.ts";
 import type { Handoff } from "../../src/card/run-types.ts";

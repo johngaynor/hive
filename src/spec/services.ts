@@ -15,7 +15,7 @@ import { setTimeout } from "node:timers/promises";
 import { stringify } from "yaml";
 import { HiveError } from "../error.ts";
 import { HOST, addressFile } from "../tests/reach.ts";
-import type { StepServices } from "./factory.ts";
+import type { StepServices } from "../factory/factory.ts";
 import { hiveFolder, save } from "../files.ts";
 import { ignoreFile } from "../git/git.ts";
 import { isGoing, thisProcess } from "../lock.ts";

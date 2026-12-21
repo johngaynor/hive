@@ -17,7 +17,7 @@ import { isMap, parseDocument } from "yaml";
 import { readRepo } from "./commands.ts";
 import { DESIGN_KINDS, parseDesigns } from "./design.ts";
 import { HiveError } from "../error.ts";
-import { FactoryError, readFactory } from "./factory.ts";
+import { FactoryError, readFactory } from "../factory/factory.ts";
 import { checkoutOf } from "../git/git.ts";
 import { readRun } from "../card/run-file.ts";
 import { listed, ownFactories, resolveFactory, spacesWith, whoseFactory } from "./space.ts";

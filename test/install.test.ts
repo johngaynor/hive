@@ -8,7 +8,7 @@ import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { text } from "node:stream/consumers";
-import { END } from "../src/spec/factory.ts";
+import { END } from "../src/factory/factory.ts";
 import { uninstallKind } from "../src/launchd.ts";
 import type { Kind } from "../src/launchd.ts";
 import { dispatcherOf } from "../src/tests/reach.ts";

@@ -8,13 +8,13 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
 import { cardsOf } from "../../herdr/mods/hive/cards.ts";
-import { END } from "../../src/spec/factory.ts";
+import { END } from "../../src/factory/factory.ts";
 import { readLog } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { clonedRepo, fakeClaude, fakeGh, fromChat, ghPull, newRun, until } from "../fake-claude.ts";
+import { clonedRepo, commands, fakeClaude, fakeGh, fromChat, ghPull, newRun, until } from "../fake-claude.ts";
 import { CLI, FACTORY, STOP, asks, hive, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
@@ -206,17 +206,42 @@ test("hive stop ends one card that the watch is running, and no watch runs it ag
   assert.equal(holdOf(one).isOn(), false);
 });
 
-test("hive stop says so when the watch clears the card away meanwhile", async (t) => {
-  const { checkout } = clonedRepo(t);
-  const { folder } = makeWorktree(checkout, "A card");
-  saveRun(newRun("A card", folder));
-  // These tests stand in for the watch, which has the card's run and no agent.
-  t.after(lockWatch(checkout)!);
-  t.after(lockRun(folder)!);
-  const { isOn } = holdOf(folder);
-  const stopping = promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: folder });
-  stopping.catch(() => {}); // What fails before it is awaited is what there is to say.
-  await until("it has begun to stop the card", isOn);
-  git(checkout, "worktree", "remove", "--force", folder);
-  await assert.rejects(stopping, { code: 1, stderr: "This card's worktree has gone meanwhile, as when its pull request has merged, so there is nothing left to stop.\n" });
-});
+/**
+ * Each row is when the watch clears the card's worktree away as hive stop stops
+ * the card, and how the test has that happen. A row either sets it up before the
+ * stop starts, or gives back what to do once the stop has put the hold on.
+ */
+const CLEARED: [when: string, clear: (t: TestContext, checkout: string, folder: string) => (() => void) | null][] = [
+  ["as it waits for the card to end", (_, checkout, folder) => () => git(checkout, "worktree", "remove", "--force", folder)],
+  [
+    // The git that looks for the agent right after the hold is put on removes the worktree first, once.
+    "as it stops the agent",
+    (t, checkout, folder) => {
+      const hold = git(folder, "rev-parse", "--path-format=absolute", "--git-path", "hive-stopped");
+      const real = `PATH="${process.env.PATH}"`;
+      commands(t, {
+        git: `case "$*" in *hive-agent.lock*) if [ -e "${hold}" ] && mkdir "$0-cleared" 2>/dev/null; then ${real} git -C "${checkout}" worktree remove --force "${folder}"; fi ;; esac\n${real} exec git "$@"`,
+      });
+      return null;
+    },
+  ],
+];
+for (const [when, clear] of CLEARED) {
+  test(`hive stop says so when the watch clears the card away meanwhile, ${when}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    saveRun(newRun("A card", folder));
+    // These tests stand in for the watch, which has the card's run and no agent.
+    t.after(lockWatch(checkout)!);
+    t.after(lockRun(folder)!);
+    const { isOn } = holdOf(folder);
+    const cleared = clear(t, checkout, folder);
+    const stopping = promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: folder });
+    stopping.catch(() => {}); // What fails before it is awaited is what there is to say.
+    if (cleared !== null) {
+      await until("it has begun to stop the card", isOn);
+      cleared();
+    }
+    await assert.rejects(stopping, { code: 1, stderr: "This card's worktree has gone meanwhile, as when its pull request has merged, so there is nothing left to stop.\n" });
+  });
+}

@@ -441,7 +441,9 @@ gh repo edit --enable-auto-merge --enable-squash-merge
 | Packages | `package.json`, its lock file and `.npmrc` | A change can bring in someone else's code, which runs with the tests, and can change what a test command does |
 | What instructs agents | `CLAUDE.md`, `REVIEW.md`, `.claude/` and `.mcp.json` | A change tells every later agent what to do, and can give it more tools and permissions |
 | What agents may run | The scripts that [`commands`](#more-commands-for-the-agents) names | The command stays the same, but a change to its script has it do something else |
-| Code that decides who may do what | In hive's own repo, the files in `src/` that decide what agents may do and what merges | A change can take a limit away for all that comes after it |
+| Code that runs by itself once merged | In hive's own repo, all of `src/`, `herdr/` and `schemas/` | A change can take a limit away for all that comes after it, or run any command with your rights |
+
+In a repo whose merged code runs by itself, as hive's own does once the watch pulls it and restarts into it, list the whole of that code, not only the files that seem to decide what agents may do. Any file there can run a command with your rights, outside any sandbox, and so can weaken every limit at once.
 
 List a file before it is there, such as `.mcp.json`, when adding it would matter as much. Add any others that matter, such as the repo's migrations:
 
@@ -1508,6 +1510,10 @@ plan: 40 runs, 118 minutes, $21.45
 review: 44 runs, 96 minutes, $18.02
 
 Sent back from review to build: 6 times, on 5 cards
+Findings: 7, on 4 cards
+  4 Important: missing error check
+  2 Not met: test not seen to fail
+  1 Minor: unclear name
 Asked the human: 9 times, on 7 cards
 Test runs that failed: 14, on 8 cards
 Flaky runs: 3, on 2 cards
@@ -1515,7 +1521,11 @@ Flaky runs: 3, on 2 cards
 
 The tests of a step say how many of their minutes they waited in line for a machine, from the `waited` of the lines that have it. With no `waited` on any of a step's lines, its line has no such part.
 
-The last four lines count the reviews that handed off with `next` back to build, the steps that ended `needs-human`, the runs of the tests that ended `failed`, and the flaky runs, each with how many cards they were on. Two runs of a card count as two cards, and a routine's runs of the tests count as runs but are on no card. With no flaky run, the last line is `Flaky runs: 0`. With no log yet, it says that nothing is logged. A line that it can't read, such as one cut off when the power went, is skipped, and a note at the end says how many were.
+The lines after the steps count the reviews that handed off with `next` back to build, the findings that the steps logged, the steps that ended `needs-human`, the runs of the tests that ended `failed`, and the flaky runs, each with how many cards they were on.
+
+`Findings` counts every item of every line's `findings`, whatever its step, and the cards of those lines. Under it is a line for each kind, a kind being a grade with a class, compared with no regard to case and shown as it was first logged, with how many there were. The kinds go by count, largest first, and those with the same count by grade and then class, in the order of the alphabet. At most 10 are shown, and a last line such as `  and 3 more kinds` says how many more there are. A line with no `findings`, as an older hive wrote, counts as none, as does an item without a string `grade` and `class`. With no finding, the line is `Findings: 0`, with no kinds under it.
+
+In all of these lines, two runs of a card count as two cards, and a routine's runs of the tests count as runs but are on no card. With no flaky run, the last line is `Flaky runs: 0`. With no log yet, it says that nothing is logged. A line that it can't read, such as one cut off when the power went, is skipped, and a note at the end says how many were.
 
 A flaky run is a run of all the tests that failed, and that a run of all of them that passed on the same `tree` followed, in the same run of the card, or by the same routine. So the code that failed passed unchanged, and the failure wasn't the card's own. Each such failure counts, so two failures and then a pass on the same tree are two. A run of only some areas doesn't count, on either side, since two of those may have run other tests. Nor does a run that was stopped, which has no line of how it ended, nor a line with no `tree`, as those from before hive kept it.
 

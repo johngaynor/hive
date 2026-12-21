@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import path from "node:path";
-import { readFactory } from "../../src/spec/factory.ts";
+import { readFactory } from "../../src/factory/factory.ts";
 
 export const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));
 
