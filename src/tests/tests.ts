@@ -30,7 +30,7 @@ import type { Counts, Marks } from "./marks.ts";
 import { nth, plain, quoted } from "../plain.ts";
 import { AREAS, NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
-import { position } from "../card/run.ts";
+import { position } from "../card/position.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
 import { openOwn } from "../files.ts";
 import { fileOf, git } from "../git/git.ts";

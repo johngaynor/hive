@@ -13,7 +13,7 @@ import { useNow } from "../../../src/tests/in-use.ts";
 import { countOf } from "../../../src/tests/progress.ts";
 import { ownName, ownNameOrOwn } from "../../../src/tests/reach.ts";
 import type { Tally } from "../../../src/tests/reach.ts";
-import { position } from "../../../src/card/run.ts";
+import { position } from "../../../src/card/position.ts";
 import { standsHere } from "../../../src/tests/stands.ts";
 import type { Stand } from "../../../src/tests/stands.ts";
 import { routineIn } from "../../../src/routine/routine-note.ts";

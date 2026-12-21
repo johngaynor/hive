@@ -6,14 +6,16 @@
 // repo's hive.yaml names that were closed more than a day ago.
 
 import { hasCard } from "../card/breakdown.ts";
-import { closeIssue, closedBefore, sourceOf } from "../card/card.ts";
-import type { Closed, Closing } from "../card/card.ts";
+import { closeIssue, closedBefore } from "../card/card.ts";
+import type { Closed } from "../card/card.ts";
+import type { Closing } from "../card/run-types.ts";
+import { sourceOf } from "../card/source.ts";
 import type { Pull } from "../git/pulls.ts";
 import { dropKeptDesign, dropOwnDesign } from "../spec/design.ts";
 import { noteDid } from "../card/log.ts";
 import { lockRun, readRun, saveRun } from "../card/run-file.ts";
 import type { IssueName } from "../trackers/tracker.ts";
-import type { Status, Watch } from "./watch.ts";
+import type { Status, Watch } from "./watch-types.ts";
 import { MINUTE, firstLine, isStopped, issueOf, nameOf, numberOf, placeOf } from "./watch-common.ts";
 import type { Asks } from "./watch-common.ts";
 import { mergedIn } from "./watch-file.ts";

@@ -16,7 +16,7 @@ import { filesChanged, onlyMergedSince } from "../git/origin.ts";
 import type { Latest } from "../git/origin.ts";
 import { holdOf } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
-import type { Status, Watch } from "./watch.ts";
+import type { Status, Watch } from "./watch-types.ts";
 import { CHECKS_START, JUST_STOPPED, MINUTE, firstLine, isStopped, issueOf, nameOf, numberOf, standsOf } from "./watch-common.ts";
 import type { Asks } from "./watch-common.ts";
 import { wrongWith } from "../git/worktree.ts";

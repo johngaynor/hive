@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { afterStarts, breakDown, closeIssue, endsOf, fromOfCase,putInIssue, readCard, statusTypesOf } from "../../src/card/card.ts";
-import type { Slice } from "../../src/card/card.ts";
+import type { Slice } from "../../src/card/run-types.ts";
 import { HiveError } from "../../src/error.ts";
 import { checkKey, openIssues, teamOf, type OpenIssue } from "../../src/trackers/linear.ts";
 import { cardName } from "../../src/git/worktree.ts";
