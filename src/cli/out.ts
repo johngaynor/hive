@@ -10,9 +10,6 @@ import { repoOfSpace } from "../spec/space.ts";
 /** How to call this hive, for commands the person can copy. */
 export const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
 
-/** What carries on a run that is stuck at a step: as it was, or with what to do differently. */
-export const STUCK = ["resume", 'answer "<what to change>"'];
-
 /** Prints it on stdout. All that hive says goes through this or complain, since it may hold what others wrote, which must not act on the terminal. */
 export function say(text: string): void {
   console.log(plain(text));
