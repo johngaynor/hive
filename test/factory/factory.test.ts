@@ -91,6 +91,8 @@ const READERS: [what: string, rule: RegExp][] = [
   ["to list nothing twice", /\*\*List nothing twice\.\*\*[^\n]*you, another reader or an earlier round found already/],
   ["to name a reader that failed or gave no report, and go on", /\*\*A reader that failed or gave no report\*\*[^\n]*Name it in the Review[^\n]*go on without it/],
   ["to say in the Review how many confirmed new findings each gave", /## 6\. Hand off\n[^]*\n\*\*Readers:\*\* defects <n>, security <n>, tests <n> confirmed new findings\.\n/],
+  ["to say of each item in findings who found it first", /\nGive in `findings` [^]*\nGive each item, of either kind, a `by`, which says who found it first: `reviewer`, `defects`, `security` or `tests`\./],
+  ["that what its own pass found is the reviewer's, even when a reader reports it too", /What you found in your own pass is the `reviewer`'s, even when a reader reports it too\./],
 ];
 for (const [what, rule] of READERS) {
   test(`the review step is told ${what}`, () => {

@@ -181,6 +181,8 @@ Give in `findings` what this round found, whatever the status, for hive's log. T
 - One item for each finding of this round, with its grade, `Critical`, `Important` or `Minor`, and its class of bug, as its line in the Review has them.
 - One item for each Done when item that this round found not met, with the grade `Not met`, and as its class the one of these that fits: `test missing`, `test checks less than the item`, `test not seen to fail` or `code doesn't do it`.
 
+Give each item, of either kind, a `by`, which says who found it first: `reviewer`, `defects`, `security` or `tests`. What you found in your own pass is the `reviewer`'s, even when a reader reports it too. The other three are the readers, and when two of them report the same one, "What to do with what they report" in section 5 says whose it is.
+
 Don't give again the findings carried over from an earlier round. When this round found none, and every item was met, leave `findings` out.
 
 Then choose what comes next. The first of these comes before the others, and **Not shown yet.** is only for a Review that asks it:
