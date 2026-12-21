@@ -1,12 +1,14 @@
 // Sums up the log of a repo's cards for hive log: how often each step ran, how
 // long it took and what it cost, as the jq line in the README did, and how
-// often review sent a card back to build, a step asked the human and a run of
-// the tests failed, and how many runs of the tests were flaky. It reads the log
-// and changes nothing.
+// often review sent a card back to build, how many findings the steps logged
+// and of which kinds, how often a step asked the human and a run of the tests
+// failed, and how many runs of the tests were flaky. It reads the log and
+// changes nothing.
 
 import { readFileSync } from "node:fs";
 import type { Entry } from "./log.ts";
 import { logOf } from "./log.ts";
+import type { Finding } from "./run-types.ts";
 
 /** What hive log says when the log has no line yet. */
 export const NOTHING_LOGGED = "Nothing is logged yet. Each step of a card adds to the log as it starts and ends.";
@@ -27,7 +29,8 @@ export function logSummary(checkout: string): string {
  * its name, with how many lines of it have seconds, the minutes and the
  * dollars, as the README's jq line gave them, but with the dollars always in
  * cents. A step with lines that say how long the tests waited for a machine
- * also has how many of its minutes that was. Then the times that review sent a card back to build, that a step
+ * also has how many of its minutes that was. Then the times that review sent a card back to build, the findings
+ * that any step logged with their kinds, as findingLines gives them, the times that a step
  * asked the human and that a run of the tests failed, each with how many cards
  * that was on, a card being its name and when its run began, and the flaky
  * runs, as flaky finds them, with how many cards they were on when there are
@@ -51,11 +54,62 @@ export function summary(text: string): string {
     ...stepLines(entries),
     "",
     `Sent back from review to build: ${times(sentBack.length)}, on ${cards(sentBack)}`,
+    ...findingLines(entries),
     `Asked the human: ${times(asked.length)}, on ${cards(asked)}`,
     `Test runs that failed: ${failedTests.length}, on ${cards(failedTests)}`,
     flakyLine(flaky(entries)),
     ...note,
   ].join("\n");
+}
+
+/** The most kinds of finding that findingLines shows. */
+const KINDS_SHOWN = 10;
+
+/**
+ * How many findings the lines of `entries` have, and on how many cards, then a
+ * line for each kind, at most KINDS_SHOWN of them, and how many more there
+ * are. A kind is a grade with a class, compared with no regard to case, and
+ * shown as it was first logged. Kinds go by count, largest first, and then by
+ * grade and class, lowercased. A line with no findings, as an older hive's,
+ * has none, and so does one whose findings are no array, and an item that is
+ * no object with a string grade and class is left out. It names no step, grade
+ * or class: it reads only what the lines have.
+ */
+function findingLines(entries: Entry[]): string[] {
+  const kinds = new Map<string, { grade: string; class: string; count: number }>();
+  const on: Entry[] = [];
+  let n = 0;
+  for (const entry of entries) {
+    const findings = validFindings(entry.findings);
+    if (findings.length === 0) continue;
+    on.push(entry);
+    n += findings.length;
+    for (const finding of findings) {
+      const key = `${finding.grade.toLowerCase()}\n${finding.class.toLowerCase()}`;
+      const kind = kinds.get(key);
+      if (kind === undefined) kinds.set(key, { grade: finding.grade, class: finding.class, count: 1 });
+      else kind.count++;
+    }
+  }
+  if (n === 0) return ["Findings: 0"];
+  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const sorted = [...kinds.values()].sort(
+    (a, b) => b.count - a.count || order(a.grade.toLowerCase(), b.grade.toLowerCase()) || order(a.class.toLowerCase(), b.class.toLowerCase()),
+  );
+  const more = sorted.length - KINDS_SHOWN;
+  return [
+    `Findings: ${n}, on ${cards(on)}`,
+    ...sorted.slice(0, KINDS_SHOWN).map(({ grade, class: kind, count }) => `  ${count} ${grade}: ${kind}`),
+    ...(more > 0 ? [`  and ${more} more ${more === 1 ? "kind" : "kinds"}`] : []),
+  ];
+}
+
+/** The items of `findings`, as a line of the log has it, that are objects with a string grade and class. Anything else is none. */
+function validFindings(findings: unknown): Finding[] {
+  if (!Array.isArray(findings)) return [];
+  return findings.filter(
+    (item): item is Finding => typeof item === "object" && item !== null && !Array.isArray(item) && typeof item.grade === "string" && typeof item.class === "string",
+  );
 }
 
 function flakyLine(runs: Entry[]): string {
