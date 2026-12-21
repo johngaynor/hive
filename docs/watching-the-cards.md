@@ -65,7 +65,15 @@ On a Mac, one command has launchd start a watch at each login for each repo that
 hive install watch ~/projects/api ~/projects/web
 ```
 
-Each watch runs in its repo's main folder. None starts until the next login, so start one now as above if you want it before that. Another command has them start no more, for the repos that you name, or for all when you name none:
+It takes the folder of a [space](spaces.md#spaces) too, which stands for every repo of that space. Folders of repos and of spaces can be mixed, and a repo that is named twice that way gets one watch:
+
+```sh
+hive install watch ~/.hive/spaces/acme ~/projects/web
+```
+
+A repo that is added to the space later gets no watch by this, so run it again then. For a space with no repo, it installs nothing, also for the other folders that you name, and says so.
+
+Each watch runs in its repo's main folder. None starts until the next login, so start one now as above if you want it before that. Another command has them start no more, for the repos that you name by their own folders, or for all when you name none:
 
 ```sh
 hive uninstall watch ~/projects/api
