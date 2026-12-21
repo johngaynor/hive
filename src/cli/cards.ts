@@ -33,16 +33,16 @@ import { leftOpen } from "../watch/close.ts";
 import { lockWatch, watchOf } from "../watch/file.ts";
 import type { Status } from "../watch/types.ts";
 import { keepWatch, newWatch } from "../watch/watch.ts";
-import { HIVE, checkout, commands, complain, fail, say, setTellWatch, severalHere, tellWatch } from "./out.ts";
+import { HIVE, checkout, commands, complain, fail, pickedRepo, say, setTellWatch, severalHere, tellWatch } from "./out.ts";
 
 /** How what runs a card's steps prints. */
 const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };
 
-/** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. */
-export async function outliving(work: () => Promise<void>): Promise<void> {
+/** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. That one is run in the repo that `repo` gives. */
+export async function outliving(work: () => Promise<void>, repo: () => string = checkout): Promise<void> {
   if (!isInChat()) return work();
   // Or it fails here, and says so. From a space's folder, the hive apart runs in its repo.
-  process.exitCode = tellApart(await startApart(checkout(), process.argv.slice(2)));
+  process.exitCode = tellApart(await startApart(repo(), process.argv.slice(2)));
 }
 
 /** Prints what a hive that was started apart has said, and gives back the exit code for this one. */
@@ -55,9 +55,20 @@ function tellApart(apart: Apart): number {
   return apart.code;
 }
 
-export async function start(folder: string, text: string): Promise<void> {
+/** Starts the card in the repo that hive is run in, or in the one called `name` from its space's folder, through the factory that the space names. */
+export async function run(text: string, name?: string): Promise<void> {
+  const repo = () => pickedRepo(name);
+  await outliving(async () => {
+    const from = repo();
+    if (name !== undefined) process.chdir(from); // gh reads an issue such as #12 of the repo that hive is in.
+    await start(factoryOf(from), text, from);
+  }, repo);
+}
+
+/** Starts the card in the repo that `from` is of, through the factory in `folder`. */
+export async function start(folder: string, text: string, from?: string): Promise<void> {
   const factory = readFactory(folder);
-  const from = checkout();
+  from ??= checkout();
   spaceOf(from); // As startCard does, but before the card is read, so that what is said is the same whatever its tracker says.
   await begin(from, folder, await readCard(text), (run) => goOn(factory, run, tell), say);
 }

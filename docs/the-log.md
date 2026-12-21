@@ -49,9 +49,13 @@ To see how often each step ran, how long it took and what it cost, run `hive log
 build: 41 runs, 512 minutes, $63.10
 build/tests: 77 runs, 230 minutes, 41 of them waiting, $0.00
 plan: 40 runs, 118 minutes, $21.45
+pr: 36 runs, 74 minutes, $9.30
+qa: 37 runs, 88 minutes, $14.76
 review: 44 runs, 96 minutes, $18.02
 
 Sent back from review to build: 6 times, on 5 cards
+Sent back from pr to review: 2 times, on 2 cards
+Sent back from qa to build: 1 time, on 1 card
 Findings: 7, on 4 cards
   4 Important: missing error check
   2 Not met: test not seen to fail
@@ -67,7 +71,9 @@ Flaky runs: 3, on 2 cards
 
 The tests of a step say how many of their minutes they waited in line for a machine, from the `waited` of the lines that have it. With no `waited` on any of a step's lines, its line has no such part.
 
-The lines after the steps count the reviews that handed off with `next` back to build, the findings that the steps logged, the steps that ended `needs-human`, the runs of the tests that ended `failed`, and the flaky runs, each with how many cards they were on.
+The lines after the steps count the times that a card was sent back to an earlier step, the findings that the steps logged, the steps that ended `needs-human`, the runs of the tests that ended `failed`, and the flaky runs, each with how many cards they were on.
+
+`Sent back from` has a line for each pair of steps where a card was sent back from the one to the other, whatever the factory calls its steps. A `done` line counts when the same run of the card first finished the step in `next` before it first finished the step that it leaves. So the way forward again after a send-back, such as from build to review, doesn't count. The largest count comes first, and those with the same count go by the names of the two steps, in the order of the alphabet. When no card was sent back, there is the one line `Sent back to an earlier step: 0 times, on 0 cards`. The log doesn't say which order a factory's steps have, so for a card that skipped steps at first and was sent to one of them later, as `Flow/fast` does in the default factory when pr sends a card to review, a later move forward can count too.
 
 `Findings` counts every item of every line's `findings`, whatever its step, and the cards of those lines. Under it is a line for each kind, a kind being a grade with a class, compared with no regard to case and shown as it was first logged, with how many there were. The kinds go by count, largest first, and those with the same count by grade and then class, in the order of the alphabet. At most 10 are shown, and a last line such as `  and 3 more kinds` says how many more there are. A line with no `findings`, as an older hive wrote, counts as none, as does an item without a string `grade` and `class`. With no finding, the line is `Findings: 0`, with no kinds under it.
 
