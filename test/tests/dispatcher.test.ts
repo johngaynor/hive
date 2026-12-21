@@ -68,7 +68,7 @@ test("with a dispatcher running, hive test has its worker run the tests in a fre
   assert.deepEqual(await ended, [3, null]);
   assert.equal(stdout, "The checkout as it stood\na new file\njustfile\nkept\nname\nkept, not committed\na new file, not committed\n\xff\n");
   assert.equal(stderr.replace(WAITS, ""), `${HERE}a warning\n`); // The worker may not have asked for a run yet.
-  assert.deepEqual(readdirSync(path.join(home, "hive-tests")), [], "it leaves nothing there");
+  for (const folder of ["hive-tests", ".hive/test-runs"]) assert.deepEqual(readdirSync(path.join(home, folder)), [], `it leaves nothing in ${folder}`);
   assert.deepEqual(logOf(repo).map(({ step, event, on, tests: count, uncommitted }) => [step, event, on, count, uncommitted]), [["plan/tests", "started", undefined, undefined, true], ["plan/tests", "failed", undefined, 1, true]]);
   const [use, ...more] = uses();
   assert.deepEqual([use!.on, use!.passed, use!.tests, use!.card, typeof use!.waited, typeof use!.cpu, more], [undefined, false, 1, { id: null, title: "A card" }, "number", "number", []]);
@@ -461,17 +461,36 @@ test("tests that exit with 255, with which the worker's script says that it coul
 test("a worker's run waits for an earlier one that still goes on in its folder, as after a worker that was killed, and one that was cut off there is cleared away", async (t) => {
   const { home, said: says } = await startDispatcher(t, "echo ran");
   await until("the worker has looked", () => says().includes("this Mac: takes runs.\n"));
-  const [cutOff, ahead] = ["1000000000-0", "1000000000-1"].map((name) => path.join(home, "hive-tests", name)) as [string, string];
-  for (const folder of [cutOff, ahead]) mkdirSync(folder, { recursive: true });
+  const [cutOff, ahead] = ["1000000000-0", "1000000000-1"].map((name) => path.join(home, ".hive/test-runs", name)) as [string, string];
+  const cutOffTests = path.join(home, "hive-tests/1000000000-0");
+  for (const folder of [cutOff, ahead, cutOffTests]) mkdirSync(folder, { recursive: true });
   writeFileSync(path.join(cutOff, "holder"), "1 at some other time\n");
-  spawnSync("sh", ["-c", `echo "$0 $(LC_ALL=C TZ=UTC ps -o lstart= -p "$0")" > holder`, String(process.pid)], { cwd: ahead });
+  holdIn(ahead);
   const { said, ended } = startTest(t);
   await until("it waits there", () => butTurns(said()) === "this Mac: waiting for the test runs ahead of this one: 1\n");
   assert.ok(!existsSync(cutOff));
+  assert.ok(!existsSync(cutOffTests), "the folder of its tests goes too");
   rmSync(ahead, { recursive: true });
   assert.equal(await ended, 0);
   assert.ok(said().endsWith("ran\n"), said());
 });
+
+test("a holder that tests put in the folder of an earlier run, where they can write, holds up no later run", async (t) => {
+  const { home, said: says } = await startDispatcher(t, "echo ran");
+  await until("the worker has looked", () => says().includes("this Mac: takes runs.\n"));
+  const planted = path.join(home, "hive-tests/1000000000-1");
+  mkdirSync(planted, { recursive: true });
+  holdIn(planted);
+  const { said, ended } = startTest(t);
+  assert.equal(await ended, 0, said());
+  assert.ok(!said().includes("waiting for the test runs ahead"), said());
+  assert.ok(said().endsWith("ran\n"), said());
+});
+
+/** Puts in `folder` a holder that names this process, which goes on while the test does. */
+function holdIn(folder: string): void {
+  spawnSync("sh", ["-c", `echo "$0 $(LC_ALL=C TZ=UTC ps -o lstart= -p "$0")" > holder`, String(process.pid)], { cwd: folder });
+}
 
 test("a run whose output can't be kept, as on a full disk, fails with why, and the dispatcher goes on", async (t) => {
   const { home } = await startDispatcher(t, `${NAMED}; echo more`);
@@ -675,9 +694,9 @@ test("with a name for the dispatcher's own computer, hive test, the dispatcher a
   const b = startNamed(t, "b");
   await until("b keeps mini busy", () => hasBegun(mini.home, "b"));
 
-  const ahead = path.join(home, "hive-tests/1000000000-1");
+  const ahead = path.join(home, ".hive/test-runs/1000000000-1");
   mkdirSync(ahead);
-  spawnSync("sh", ["-c", `echo "$0 $(LC_ALL=C TZ=UTC ps -o lstart= -p "$0")" > holder`, String(process.pid)], { cwd: ahead });
+  holdIn(ahead);
   remember();
   process.kill(worker(), "SIGKILL");
   const died = `The worker on ${name} has died: SIGKILL ended it`;

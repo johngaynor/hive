@@ -35,6 +35,7 @@ automerge-except:
   - .claude/
   - .mcp.json
   - CLAUDE.md
+  - REVIEW.md
   - factories/
   - routines/
   # What the agents may run.
@@ -57,7 +58,7 @@ automerge-except:
   - src/watch/watch-repo.ts
   - src/watch/watch-stands.ts
   - src/watch/watch-starts.ts
-  - src/git/github.ts
+  - src/git/pulls.ts
   - src/tests/tests.ts
   - src/tests/worker.ts
   - src/tests/worker.sh

@@ -1,24 +1,25 @@
 // Starts hive: show, run, answer, resume, design, services
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
-import { git } from "../src/git.ts";
+import { git } from "../src/git/git.ts";
 import { readRun } from "../src/card/run-file.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
 import { KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeGhIssue, ghIssue, inSpace, linearIssue, setEnv, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import "./leftovers.ts";
 
-test("show prints where a card starts, by its label, the model of each step that has one, its own or its agent's, which can use the web, which may not push, and the services that each brings up", (t) => {
+test("show prints where a card starts, by its label, the model of each step that has one, its own or its agent's, which can use the web, which may not push, the services that each brings up, and which keeps them up while its pull request is open", (t) => {
   const folder = copyWithNoModels(t);
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n      x-web: true\n");
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-web: false\n");
   swap(folder, "factory.yaml", "x-services: none\n", "x-services: [db, cache]\n");
+  swap(folder, "factory.yaml", "prompt: { file: stages/pr.md }", "x-keep-services: true\n      prompt: { file: stages/pr.md }");
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   const { status, stdout, stderr } = hive(folder, "show", folder);
   assert.equal(status, 0, stderr);
@@ -27,6 +28,8 @@ test("show prints where a card starts, by its label, the model of each step that
   assert.ok(stdout.includes("\nplan (foreman, the main agent)\n  runs on opus\n  can search the web and read pages\n  brings up services: db, cache\n  then build\n"), stdout);
   assert.ok(stdout.includes("\nbuild (foreman, the main agent)\n  brings up services: data\n  then review\n"), stdout);
   assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on sonnet\n  brings up services: all\n"), stdout);
+  assert.ok(stdout.includes("\npr (foreman, the main agent)\n  brings up services: all\n  keeps its services up while its pull request is open\n  then end: "), stdout);
+  assert.equal(stdout.match(/keeps its services up/g)?.length, 1, "only the step with the key says so");
 });
 
 test("show --mermaid prints every way in and every edge of the factory as a flowchart, and another flag is refused", () => {
@@ -238,21 +241,40 @@ for (const command of [["web"], ["install", "web"], ["uninstall", "web"]]) {
   });
 }
 
-/** Each row is the hive.yaml on origin's default branch, and the lines that hive services lists, with the ports in its Compose file by service, or null where it names no service. */
-const SERVICES: [what: string, yaml: string, listed: string[], ports: Record<string, string[]> | null][] = [
-  ["no services", "commands: []", [], null],
+const DB_AND_WEB = "services:\n  db: {recipe: postgres}\n  web: {recipe: command, command: npm run dev, port: 3000, health: /, depends_on: [db]}\n";
+
+/** Each row is the hive.yaml on origin's default branch, what ~/.hive/address holds, or null where there is none, and the lines that hive services lists, with the ports in its Compose file by service, or null where it names no service. */
+const SERVICES: [what: string, yaml: string, address: string | null, listed: string[], ports: Record<string, { target: number; host_ip: string }[]> | null][] = [
+  ["no services", "commands: []", null, [], null],
+  ["a database and an app that waits for it", DB_AND_WEB, null, ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"], { db: [{ target: 5432, host_ip: "127.0.0.1" }], web: [{ target: 3000, host_ip: "127.0.0.1" }] }],
   [
-    "a database and an app that waits for it",
-    "services:\n  db: {recipe: postgres}\n  web: {recipe: command, command: npm run dev, port: 3000, health: /, depends_on: [db]}\n",
-    ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"],
-    { db: ["5432"], web: ["3000"] },
+    "a database and an app that waits for it, with an address of this Mac's in ~/.hive/address",
+    DB_AND_WEB,
+    "::1\n",
+    ["db: postgres 17, port 5432"],
+    {
+      db: [
+        { target: 5432, host_ip: "127.0.0.1" },
+        { target: 5432, host_ip: "::1" },
+      ],
+      web: [
+        { target: 3000, host_ip: "127.0.0.1" },
+        { target: 3000, host_ip: "::1" },
+      ],
+    },
   ],
 ];
 
-for (const [what, yaml, listed, ports] of SERVICES) {
+for (const [what, yaml, address, listed, ports] of SERVICES) {
   test(`hive services goes by origin's hive.yaml, whatever the checkout's own says, when it names ${what}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", yaml);
+    const file = path.join(process.env.HOME!, ".hive", "address");
+    if (address !== null) {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, address);
+      t.after(() => rmSync(file, { force: true }));
+    }
     writeFileSync(path.join(checkout, "hive.yaml"), "services:\n  mine: {recipe: redis}\n"); // The checkout's own file doesn't count.
     const { status, stdout, stderr } = hive(checkout, "services");
     assert.equal(status, 0, stderr);
@@ -263,7 +285,8 @@ for (const [what, yaml, listed, ports] of SERVICES) {
     for (const line of listed) assert.ok(stdout.includes(`\n#   ${line}\n`), `${line} is listed: ${stdout}`);
     assert.ok(!stdout.includes("mine"), stdout);
     const { services } = parse(stdout); // All of it is the Compose file, with the list as comments.
-    assert.deepEqual(Object.fromEntries(Object.entries(services).map(([name, service]) => [name, (service as { ports: string[] }).ports])), ports);
+    assert.deepEqual(Object.fromEntries(Object.entries(services).map(([name, service]) => [name, (service as { ports: unknown }).ports])), ports);
+    assert.equal(stderr, "", "this Mac has the address, so nothing is said of it");
     assert.deepEqual(services.web.volumes, [{ type: "bind", source: checkout, target: "/app" }]);
   });
 }

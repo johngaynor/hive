@@ -35,8 +35,11 @@
 //
 // Wi-Fi is this Mac's, which wifi-reads.js reads with wifi.ts every five seconds,
 // only while the bar shows the widget and the window can be seen. Each time it
-// also reads the latency to the internet with a ping, which sends a few hundred
-// bytes per read: nothing else that the widget reads sends anything. At Thin it
+// also reads the latencies to the router and the internet with pings, which send
+// a few hundred bytes per read: nothing else that the widget reads sends anything.
+// The bar draws only the internet's. Its tooltip has both, such as
+// "Router 3 ms · Internet 18 ms", and on Wi-Fi the signal and the noise, such as
+// "−52 dBm · noise −94 dBm", and at Regular the measured test's whole line. At Thin it
 // is the Wi-Fi icon, "Wi-Fi" and the latency, such as "Wi-Fi · 18 ms". At
 // Regular the icon is bigger, beside the rate and the latency, such as
 // "866 Mbps · 18 ms", with the signal under it, and what a click does: one
@@ -54,12 +57,12 @@
 // or "–" while there are no figures. The upload is orange from 80% of the upload
 // of the last test that gave figures.
 //
-// At the right end, after a gap, is Usage: how much of the Claude 5-hour and
-// weekly limits is used, of the account that the sidebar's Usage section shows,
-// the one picked in the settings or else the first, as usage.js shares them. At
-// Thin it is "5-hour 40%" and "Weekly 56% · Mon 6am". At Regular each has a line
-// with a meter filled to it, and the weekly line ends with when the week starts
-// again. With no figures it says why, as the Usage section does. Where no Usage
+// At the right end, after a gap, is Usage: how much of the Claude weekly limit
+// is used, of the account that the sidebar's Usage section shows, the one
+// picked in the settings or else the first, as usage.js shares them. At Thin it
+// is "Weekly 56% · Mon 6am". At Regular it is a line with a meter filled to it,
+// which ends with when the week starts again. With no figures it says why, as
+// the Usage section does. Where no Usage
 // section reads the limits, as in Work, where it is hidden, and in a layout
 // that has none, the bar reads limits.ts itself while Usage shows, every 2
 // minutes as that section does, and at once when that becomes its job, and
@@ -76,7 +79,7 @@ import { ServicesSwitch } from "./services.js";
 import { askMacs, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
 import { noteOf, picked, readLimits, row, shown, tellUsage, usage } from "./usage.js";
 import { lookedAgo } from "./watching.js";
-import { WifiReads, latencyText, linkedOf, speedText, trafficText, wifiText } from "./wifi-reads.js";
+import { WifiReads, linkedOf, pingsText, speedText, trafficText, wifiText, wifiTip } from "./wifi-reads.js";
 
 /** How often the bar reads this computer, and asks the others, when no section does: as the grid and the Tests section do. */
 const HERE_MS = 2000;
@@ -98,8 +101,8 @@ const IDLE = "click to test";
 export const WIDGETS = {
   services: { name: "Services", says: "The watch, the dispatcher and the notifier. Regular adds when each last looked, and the Start or Stop button." },
   machines: { name: "Machines", says: "Each machine's CPU / memory. Regular adds the chart of its last readings and how far its test run has got, and how many runs wait." },
-  wifi: { name: "Wi-Fi", says: "Wi-Fi, or \"Ethernet\" while the Mac is on Ethernet, and the latency to the internet, from a ping that sends a few hundred bytes every 5 seconds. Nothing else it reads sends any. Regular adds the link's rate and the signal, the download and upload in use, and a click runs a measured test." },
-  usage: { name: "Usage", says: "The 5-hour and weekly limits. Regular adds a meter for each, and when the week starts again." },
+  wifi: { name: "Wi-Fi", says: "Wi-Fi, or \"Ethernet\" while the Mac is on Ethernet, and the latency to the internet, from pings to the internet and the router that send a few hundred bytes every 5 seconds. Nothing else it reads sends any. Its tooltip has both latencies, and the Wi-Fi's noise beside its signal. Regular adds the link's rate and the signal, the download and upload in use, and a click runs a measured test." },
+  usage: { name: "Usage", says: "The weekly limit. Regular adds a meter, and when the week starts again." },
 };
 /** How often the bar reads the limits while it is the one that does, as the Usage section does. */
 const READ_MS = 2 * 60_000;
@@ -280,7 +283,7 @@ export class BarSection {
     const size = barSize();
     const now = Date.now();
     const off = widgetsOff();
-    const wifi = { wifi: this.wifi.wifi, latency: latencyText(this.wifi.latency, this.wifi.history), line: speedText(this.wifi.speed, this.wifi.speedBusy, now, IDLE), traffic: trafficText(this.wifi.traffic, this.wifi.measured), test: (cx) => this.wifi.test(cx) };
+    const wifi = { wifi: this.wifi.wifi, pings: pingsText(this.wifi.latency, this.wifi.history, this.wifi.routerHistory), line: speedText(this.wifi.speed, this.wifi.speedBusy, now, IDLE), traffic: trafficText(this.wifi.traffic, this.wifi.measured), test: (cx) => this.wifi.test(cx) };
     const read = { seen: seen(), usage: shown(usage() ?? [], picked()), button: size === "regular" ? this.switch.button() : null, now, machines: off.includes("machines") ? null : machinesNow(now), wifi };
     return bar(t, read, off, size);
   }
@@ -404,13 +407,13 @@ const iconOf = (wifi) => (onEthernet(wifi) ? "mods/hive/ethernet.svg" : "mods/hi
 /** The latency's figure, in the colour of its level, or in `normal` while it is usual. */
 const latencyOf = (t, { text, level }, normal) => div().id("bar-wifi-latency").max_w(240).truncate().text_color(level === "normal" ? normal : ink(t, level)).child(text);
 
-/** The widget at Thin: the icon, "Wi-Fi" or "Ethernet", and the latency, or why there is no link. */
-function wifiThin(t, { wifi: { wifi, latency } }) {
+/** The widget at Thin: the icon, "Wi-Fi" or "Ethernet", and the latency to the internet, or why there is no link. Its tooltip has the latencies to the router and the internet, and on Wi-Fi the signal and the noise. */
+function wifiThin(t, { wifi: { wifi, pings } }) {
   const { name, note, problem } = wifiText(wifi);
-  const box = h_flex().id("bar-wifi").flex_none().gap(6).items_center().text_color(t.muted).tooltip(note)
+  const box = h_flex().id("bar-wifi").flex_none().gap(6).items_center().text_color(t.muted).tooltip(wifiTip(wifi, pings))
     .child(svg(iconOf(wifi)).flex_none().size(14));
   if (!linkedOf(wifi)) return box.child(div().max_w(240).truncate().text_color(problem ? t.ansi1 : t.muted).child(note));
-  return box.child(h_flex().flex_none().gap(4).items_center().child(div().flex_none().child(name)).child("·").child(latencyOf(t, latency, t.muted)));
+  return box.child(h_flex().flex_none().gap(4).items_center().child(div().flex_none().child(name)).child("·").child(latencyOf(t, pings.internet, t.muted)));
 }
 
 /** The traffic in use, as a column of the widget at Regular: "↓0.7 ↑0.4 Mbps" over "in use", with the upload orange near the last test's, or "–" over "in use" while there are no figures. */
@@ -423,15 +426,16 @@ function trafficColumn(t, traffic) {
     .child(div().text_color(t.muted).child("in use"));
 }
 
-/** The widget at Regular: a bigger icon beside the rate and the latency, or why there is no link, with the signal under it, or "Ethernet" on Ethernet, and the measured test's line, and after them the traffic in use. A click runs one test. */
-function wifiRegular(t, { wifi: { wifi, latency, line, traffic, test } }) {
+/** The widget at Regular: a bigger icon beside the rate and the latency to the internet, or why there is no link, with the signal under it, or "Ethernet" on Ethernet, and the measured test's line, and after them the traffic in use. A click runs one test. Its tooltip has what Thin's has, and the test's whole line. */
+function wifiRegular(t, { wifi: { wifi, pings, line, traffic, test } }) {
+  const latency = pings.internet;
   const { name, rate, signal, note, problem } = wifiText(wifi);
   const linked = linkedOf(wifi);
   const testLine = div().id("bar-wifi-test").max_w(240).truncate().text_color(line.problem ? t.ansi1 : t.muted).child(line.text);
   const first = linked
     ? h_flex().flex_none().gap(4).items_center().child(div().flex_none().text_color(t.foreground).child(rate)).child(div().flex_none().text_color(t.muted).child("·")).child(latencyOf(t, latency, t.foreground))
     : div().max_w(240).truncate().text_color(problem ? t.ansi1 : t.muted).child(note);
-  return h_flex().id("bar-wifi").flex_none().gap(8).items_center().cursor_pointer().tooltip(linked ? line.text : note).on_click((_event, cx) => test(cx))
+  return h_flex().id("bar-wifi").flex_none().gap(8).items_center().cursor_pointer().tooltip(wifiTip(wifi, pings, line)).on_click((_event, cx) => test(cx))
     .child(svg(iconOf(wifi)).flex_none().size(20).text_color(t.muted))
     .child(v_flex().flex_none().gap(2)
       .child(first)
@@ -493,10 +497,10 @@ function progress(t, { words, count, problem, done, time }, i) {
       .child(div().id(`bar-machine-${i}-done`).h_full().w(`${done}%`).bg(t.accent)));
 }
 
-/** What the Usage widget draws of `account`, as usage.js's `shown` gives it, undefined before the first read: a row for each limit, as usage.js's `row` gives it, with `id` for its own, and what is said in place of the figures, as `noteOf` gives it, with whether that is a problem. */
+/** What the Usage widget draws of `account`, as usage.js's `shown` gives it, undefined before the first read: the row of the weekly limit, as usage.js's `row` gives it, with `id` for its own, and what is said in place of the figures, as `noteOf` gives it, with whether that is a problem. */
 function limitsOf(t, account) {
   const { limits, problem = null } = account ?? {};
-  const rows = [{ ...row(t, "5-hour", limits?.fiveHour), id: "5-hour" }, { ...row(t, "Weekly", limits?.weekly), id: "weekly" }];
+  const rows = [{ ...row(t, "Weekly", limits?.weekly), id: "weekly" }];
   return { rows, note: noteOf({ limits, problem }), problem };
 }
 
@@ -505,7 +509,7 @@ function usageNote(t, note, problem) {
   return div().id("bar-usage-note").min_w(0).max_w(320).truncate().text_color(problem === null ? t.dim : t.ansi1).tooltip(note).child(note);
 }
 
-/** The Usage widget at Thin: "5-hour 40%" and "Weekly 56% · Mon 6am", with – for a limit with no figure, and no time for it. */
+/** The Usage widget at Thin: "Weekly 56% · Mon 6am", with – when there is no figure, and no time for it. */
 function usageThin(t, { usage: account }) {
   const { rows, note, problem } = limitsOf(t, account);
   const box = h_flex().id("bar-usage").flex_none().gap(14).items_center().text_color(t.muted);
@@ -516,7 +520,7 @@ function usageThin(t, { usage: account }) {
     .when(id === "weekly" && resets !== "", (el) => el.child(`· ${resets}`))));
 }
 
-/** The Usage widget at Regular: a line for each limit, with its name, its figure and a meter filled to it, and on the weekly line when the week starts again, as the design has them. */
+/** The Usage widget at Regular: a line for the weekly limit, with its name, its figure, a meter filled to it and when the week starts again, as the design has them. */
 function usageRegular(t, { usage: account }) {
   const { rows, note, problem } = limitsOf(t, account);
   const box = v_flex().id("bar-usage").flex_none().w(190).gap(4).text_color(t.muted);
@@ -533,15 +537,19 @@ function usageRegular(t, { usage: account }) {
 const RUNNING = { running: { pid: 7, since: 0 } };
 const NOW = 1_000_000;
 /** Each state of the Wi-Fi as wifi.ts says it, or null while it is first read. */
-const WIFI_SAMPLES = [null, { rate: 866, signal: -52 }, { ethernet: 2500 }, { off: true }, { none: true }, { problem: "Wi-Fi is on, but joined to no network" }, { problem: "macOS didn't say the Wi-Fi signal" }];
-/** Each state of the latency, with the answered latencies before it: usual, which every other sample has, not read yet, high, with loss, with no answer, and failed. */
+const WIFI_SAMPLES = [null, { rate: 866, signal: -52, noise: -94 }, { ethernet: 2500 }, { off: true }, { none: true }, { problem: "Wi-Fi is on, but joined to no network" }, { problem: "macOS didn't say the Wi-Fi signal" }];
+/** The router's usual latency, and the answered latencies to it before, which every sample with a latency has. */
+const ROUTER = { ms: 2.8, lost: 0 };
+const ROUTER_HISTORY = [2.7, 2.9, 2.8];
+/** Each state of the latencies to the router and the internet, with the answered latencies before each: usual, which every other sample has, not read yet, high, with loss, with no answer, and failed. The bar draws only the internet's, so the router's states, which are in its tooltip alone, draw nothing new, and Work's cell draws them. */
+const ping = (internet, history) => ({ latency: { router: ROUTER, internet }, history, routerHistory: ROUTER_HISTORY });
 const LATENCY_SAMPLES = [
-  { latency: { ms: 18.4, lost: 0 }, history: [17, 19, 18.4] },
-  { latency: null, history: [] },
-  { latency: { ms: 64, lost: 0 }, history: [18, 19, 17, 64] },
-  { latency: { ms: 18.2, lost: 33.3 }, history: [18, 19, 18.2] },
-  { latency: { ms: null, lost: 100 }, history: [18, 19] },
-  { latency: { problem: "ping gave no answer in 10 seconds" }, history: [18, 19] },
+  ping({ ms: 18.4, lost: 0 }, [17, 19, 18.4]),
+  { latency: null, history: [], routerHistory: [] },
+  ping({ ms: 64, lost: 0 }, [18, 19, 17, 64]),
+  ping({ ms: 18.2, lost: 33.3 }, [18, 19, 18.2]),
+  ping({ ms: null, lost: 100 }, [18, 19]),
+  { latency: { problem: "ping gave no answer in 10 seconds" }, history: [18, 19], routerHistory: ROUTER_HISTORY },
 ];
 /** Each state of the measured test: none yet, running, ended 2 minutes before the draw, and failed. */
 const TEST_SAMPLES = [
@@ -557,8 +565,8 @@ const TRAFFIC_SAMPLES = [
   { traffic: { down: 850, up: 2.1 }, measured: { down: 212.4, up: 2.4 } },
 ];
 const limit = (used, resets) => ({ used, resets, resetsAt: Infinity });
-const FIGURES = { name: "you@example.com", limits: { asOf: Infinity, fiveHour: limit(40, "3pm"), weekly: limit(56, "Mon 6am") }, problem: null };
-const HIGH = { name: "you@example.com", limits: { asOf: Infinity, fiveHour: null, weekly: limit(92, "Dec 21 12:30pm") }, problem: null };
+const FIGURES = { name: "you@example.com", limits: { asOf: Infinity, weekly: limit(56, "Mon 6am") }, problem: null };
+const HIGH = { name: "you@example.com", limits: { asOf: Infinity, weekly: limit(92, "Dec 21 12:30pm") }, problem: null };
 const SIGNED_OUT = { name: null, limits: null, problem: null };
 const BROKEN = { name: null, limits: null, problem: "claude isn't installed, or isn't on your PATH" };
 const reading = (cpu, memory = 40, pressure = null) => ({ cpu, memory, pressure });
@@ -592,8 +600,8 @@ const SAMPLES = [
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([{ usage: account, ...read }, off, size, button = null, wifi = WIFI_SAMPLES[1], { speed, busy } = TEST_SAMPLES[0], { traffic, measured } = TRAFFIC_SAMPLES[0], { latency, history } = LATENCY_SAMPLES[0]], i) => {
-    const asked = { wifi, latency: latencyText(latency, history), line: speedText(speed, busy, NOW, IDLE), traffic: trafficText(traffic, measured), test() {} };
+  return SAMPLES.map(([{ usage: account, ...read }, off, size, button = null, wifi = WIFI_SAMPLES[1], { speed, busy } = TEST_SAMPLES[0], { traffic, measured } = TRAFFIC_SAMPLES[0], { latency, history, routerHistory } = LATENCY_SAMPLES[0]], i) => {
+    const asked = { wifi, pings: pingsText(latency, history, routerHistory), line: speedText(speed, busy, NOW, IDLE), traffic: trafficText(traffic, measured), test() {} };
     return div().id(`bar-sample-${i}`).h(SIZES[size].px).flex_none().child(bar(t, { seen: read, usage: account, button, now: NOW, machines: MACHINES, wifi: asked }, off, size));
   });
 }

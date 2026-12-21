@@ -9,7 +9,7 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { noteEvent } from "../../src/card/events.ts";
 import type { Event, EventName } from "../../src/card/events.ts";
-import { readPull } from "../../src/git/github.ts";
+import { readPull } from "../../src/git/pulls.ts";
 import { messageOf } from "../../src/notify/cards.ts";
 import { heldLines, offerOf, whyUnmergeable } from "../../src/notify/merge.ts";
 import { saveRun } from "../../src/card/run-file.ts";
@@ -138,38 +138,58 @@ async function sent(t: TestContext) {
   return { telegram, notifier, card, message, press, edited };
 }
 
-test("a pull request that waits for you can be merged in two taps, with Cancel first, which puts the message back", async (t) => {
+/** Each row is the letter of a Merge button: the one that messages have, and the one under the question that older messages may still show. */
+const MERGES: [what: string, letter: string][] = [
+  ["Merge", "m"],
+  ["the Merge under an older message's question", "g"],
+];
+for (const [what, letter] of MERGES) {
+  test(`a pull request that waits for you is merged in one tap on ${what}`, async (t) => {
+    const { telegram, notifier, card, message, press, edited } = await sent(t);
+    const text = textOf(message);
+    assert.ok(text.endsWith(`\n\nChanges these held-back paths:\nhive.yaml\nDiff: ${URL}/files`), text);
+    assert.ok(!text.includes("README.md"), text);
+    assert.deepEqual(actionsOf(message).filter((action) => action === "Merge" || action === "Cancel"), ["Merge"], JSON.stringify(buttonsOf(message)));
+
+    press(letter);
+    const merged = await edited(1);
+    assert.equal(textOf(merged), `${text}\n\nMerged into main.`, notifier.said());
+    assert.deepEqual(actionsOf(merged), []);
+    assert.deepEqual(linksOf(merged), linksOf(message));
+    assert.deepEqual(card.gh.merges().map(({ asked }) => asked), [`${URL} --squash --match-head-commit ${card.commit}`]);
+    assert.equal(await notifier.stop(), 130);
+    assert.equal(editsOf(telegram).length, 1);
+  });
+}
+
+test("Cancel under an older message's question puts the message back, and its Merge then merges in one tap", async (t) => {
   const { notifier, card, message, press, edited } = await sent(t);
-  const text = textOf(message);
-  assert.ok(text.endsWith(`\n\nChanges these held-back paths:\nhive.yaml\nDiff: ${URL}/files`), text);
-  assert.ok(!text.includes("README.md"), text);
-  assert.ok(actionsOf(message).includes("Merge"), JSON.stringify(buttonsOf(message)));
-
-  press("m");
-  const asking = await edited(1);
-  assert.equal(textOf(asking), `${text}\n\nMerge LAB-12 into main?`);
-  assert.deepEqual(actionsOf(asking), ["Cancel", "Merge"]);
-  assert.deepEqual(linksOf(asking), linksOf(message));
-  assert.deepEqual(card.gh.merges(), []);
-
   press("x");
-  const back = await edited(2);
-  assert.equal(textOf(back), text);
+  const back = await edited(1);
+  assert.equal(textOf(back), textOf(message));
   assert.deepEqual(buttonsOf(back), buttonsOf(message));
   assert.deepEqual(card.gh.merges(), []);
 
   press("m");
-  await edited(3);
-  press("g");
-  const merged = await edited(4);
-  assert.equal(textOf(merged), `${text}\n\nMerged into main.`, notifier.said());
-  assert.deepEqual(actionsOf(merged), []);
-  assert.deepEqual(linksOf(merged), linksOf(message));
+  const merged = await edited(2);
+  assert.equal(textOf(merged), `${textOf(message)}\n\nMerged into main.`, notifier.said());
   assert.deepEqual(card.gh.merges().map(({ asked }) => asked), [`${URL} --squash --match-head-commit ${card.commit}`]);
   assert.equal(await notifier.stop(), 130);
 });
 
-/** Each row is what changed after the message was sent, which is done between the two taps, why it then isn't merged, and whether gh was asked to merge it. */
+test("a second tap on Merge merges nothing more, and leaves the message saying that it merged", async (t) => {
+  const { telegram, notifier, card, message, press, edited } = await sent(t);
+  press("m");
+  press("g");
+  await until("the second tap is passed over", () => notifier.said().includes(`Passed over another tap on Merge of ${URL}, which merged already.`), 30);
+  const merged = await edited(1);
+  assert.equal(textOf(merged), `${textOf(message)}\n\nMerged into main.`, notifier.said());
+  assert.equal(editsOf(telegram).length, 1, notifier.said());
+  assert.deepEqual(card.gh.merges().map(({ asked }) => asked), [`${URL} --squash --match-head-commit ${card.commit}`]);
+  assert.equal(await notifier.stop(), 130);
+});
+
+/** Each row is what changed after the message was sent, before the tap, why it then isn't merged, and whether gh was asked to merge it. */
 const CHANGES: [what: string, change: (card: ReturnType<typeof waiting>) => void, why: (commit: string) => string, asked: boolean][] = [
   ["its head moved", ({ pull }) => pull({ headRefOid: "c2c2c2c2c2" }), (commit) => `its newest commit is now c2c2c2c, not ${commit.slice(0, 7)} as this message showed`, false],
   ["a check failed", ({ pull }) => pull(FAILURE), () => "its check tests failed", false],
@@ -183,13 +203,11 @@ const CHANGES: [what: string, change: (card: ReturnType<typeof waiting>) => void
   ["GitHub refuses the merge", ({ pull }) => pull({ refuses: "Head branch was modified. Review and try the merge again." }), () => "hive couldn't merge it: Head branch was modified. Review and try the merge again", true],
 ];
 for (const [what, change, why, asked] of CHANGES) {
-  test(`when ${what} after the message was sent, the second tap merges nothing, and the message says why`, async (t) => {
+  test(`when ${what} after the message was sent, a tap on Merge merges nothing, and the message says why`, async (t) => {
     const { notifier, card, message, press, edited } = await sent(t);
-    press("m");
-    await edited(1);
     change(card);
-    press("g");
-    const outcome = await edited(2);
+    press("m");
+    const outcome = await edited(1);
     assert.equal(textOf(outcome), `${textOf(message)}\n\nNot merged: ${why(card.commit)}.`, notifier.said());
     assert.deepEqual(actionsOf(outcome), []);
     assert.deepEqual(card.gh.merges().map(({ asked }) => asked), asked ? [`${URL} --squash --match-head-commit ${card.commit}`] : []);

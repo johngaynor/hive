@@ -52,6 +52,8 @@ export interface Step {
   card: string;
   /** The repo's local services that are up while it runs. */
   services: StepServices;
+  /** Whether a run that ends after it leaves the card's services up while its pull request is open, for the human to try. */
+  keepServices: boolean;
   prompt: string;
   /** What the step is given and what it hands on, in the factory's words. Empty when it doesn't say. */
   inputs: string;
@@ -138,9 +140,10 @@ export function readFactory(folder: string): Factory {
     const model = stage["x-model"] ?? agents[stage.worker]?.model ?? "";
     // OFS's schema lets a tool's own keys hold anything. An agent's model has passed it, and may be empty.
     if (stage["x-model"] != null && (typeof model !== "string" || model.trim() === "")) problems.push(`${where}: its x-model must be the name of a model`);
-    const { "x-web": web = false, "x-push": push = true } = stage;
+    const { "x-web": web = false, "x-push": push = true, "x-keep-services": keepServices = false } = stage;
     if (typeof web !== "boolean") problems.push(`${where}: its x-web must be true or false`);
     if (typeof push !== "boolean") problems.push(`${where}: its x-push must be true or false`);
+    if (typeof keepServices !== "boolean") problems.push(`${where}: its x-keep-services must be true or false`);
     const card = "x-card" in stage ? stage["x-card"] : "";
     if ("x-card" in stage && (typeof card !== "string" || card.trim() === "")) problems.push(`${where}: its x-card must be the name of a label`);
     const services = stepServices(stage["x-services"]);
@@ -153,6 +156,7 @@ export function readFactory(folder: string): Factory {
       push: push === true,
       card: String(card),
       services: services ?? "none",
+      keepServices: keepServices === true,
       prompt: readPrompt(folder, stage.prompt, where, problems),
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
@@ -389,6 +393,8 @@ interface OfsStage {
   "x-card"?: unknown;
   /** And this one: which of the repo's services are up while the stage runs. None are when the key isn't there. */
   "x-services"?: unknown;
+  /** And this one: whether a run that ends after the stage leaves the card's services up while its pull request is open. It doesn't when the key isn't there. */
+  "x-keep-services"?: unknown;
   stages?: unknown;
 }
 

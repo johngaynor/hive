@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { Handoff } from "../../src/card/step.ts";
-import { git } from "../../src/git.ts";
+import { git } from "../../src/git/git.ts";
 import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { ghPull, leaveSpace, linearWith, until } from "../fake-claude.ts";

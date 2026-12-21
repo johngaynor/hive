@@ -20,7 +20,7 @@ import { routines } from "../../src/routine/routine.ts";
 import { MOST_TIMES } from "../../src/card/run.ts";
 import { keepRun } from "../../src/tests/runs.ts";
 import type { Handoff } from "../../src/card/step.ts";
-import { fileOf, git } from "../../src/git.ts";
+import { fileOf, git } from "../../src/git/git.ts";
 import { lock } from "../../src/lock.ts";
 import { agentNote, lockRun, saveRun } from "../../src/card/run-file.ts";
 import { lockTests, noteTests, reportTests } from "../../src/tests/tests-report.ts";

@@ -13,17 +13,16 @@
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 //
-// The layout hive-v2, a copy of hive for now, has the row as Vibe does, with V2
-// lit, whichever of Vibe or Work is kept.
-//
 // In the Work layout, the row has one tab, Terminal, the layout buttons, and the gear, and the
-// terminals are the only view: nothing shows another while Work is on.
+// terminals are the only view: nothing shows another while Work is on. The layout
+// hive-v2, whose body is Work's, has the row as Work does, with V2 lit, whichever
+// of Vibe or Work is kept, and the terminals are the only view there too.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, run } from "herdr";
 import { needing } from "./answers.js";
 import { find, tabBox } from "./chat.js";
-import { CHOICES, isWork, layoutOn, switchLayout } from "./layout.js";
+import { CHOICES, isWorkBody, layoutOn, switchLayout } from "./layout.js";
 import { seen, sent, verdict } from "./seen.js";
 import { openSettings } from "./settings.js";
 
@@ -37,9 +36,9 @@ export const shown = () => find(layout(), STACK)?.active;
 /** How often a view was asked for, so that one can tell that it was opened again. */
 export let asked = 0;
 
-/** Has the stack show `view`. In Work, only the terminals show, so it asks for no other view. */
+/** Has the stack show `view`. In Work and in V2, only the terminals show, so it asks for no other view. */
 export function show(view) {
-  if (view !== "work" && isWork()) return;
+  if (view !== "work" && isWorkBody()) return;
   asked += 1;
   if (shown() !== view) run("layout.select", { stack: STACK, child: view });
 }
@@ -47,21 +46,21 @@ export function show(view) {
 export class ViewsHead {
   draw(t) {
     const on = layoutOn();
-    if (isWork()) return workHead(t, on);
+    if (isWorkBody()) return workHead(t, on);
     const answered = new Set(Object.keys(sent()));
     const { cards = [], watch } = seen();
     return head(t, shown(), needing(cards, answered, watch?.needs).count, verdict(), on);
   }
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines tab at each level, and the row of hive-v2, with V2 lit. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines tab at each level, and the row of Work and of hive-v2, with each lit. They are few, since the check stops a drawing that takes too long. */
 export function samples(t) {
   const none = { count: 0, level: "pending" };
-  const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none, "vibe"]), ["runs", 0, none, "vibe"], ["work", 0, { count: 1, level: "warning" }, "vibe"], ["pixel", 0, { count: 3, level: "critical" }, "vibe"], ["machines", 2, { count: 1, level: "warning" }, "v2"]];
-  return [...states.map(([view, waiting, machines, on]) => div().id(`views-sample-${view}${on === "v2" ? "-v2" : ""}`).h(40).flex_none().child(head(t, view, waiting, machines, on))), div().id("views-sample-work-layout").h(40).flex_none().child(workHead(t, "work"))];
+  const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none]), ["runs", 0, none], ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
+  return [...states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines, "vibe"))), ...["work", "v2"].map((on) => div().id(`views-sample-${on}-layout`).h(40).flex_none().child(workHead(t, on)))];
 }
 
-/** The row in the Work layout: one tab, Terminal, which always shows, the layout buttons, with `on` lit, and the gear. */
+/** The row in the Work layout and in hive-v2: one tab, Terminal, which always shows, the layout buttons, with `on` lit, and the gear. */
 function workHead(t, on) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
     .child(tabBox(t, "view-terminal", true).on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(() => show("work")).child("Terminal"))

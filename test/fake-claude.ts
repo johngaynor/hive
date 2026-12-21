@@ -13,7 +13,7 @@ import type { Slice } from "../src/card/card.ts";
 import { readDid } from "../src/log.ts";
 import { PATIENCE } from "../src/git/origin.ts";
 import type { CaseCard } from "../src/card/step.ts";
-import { git } from "../src/git.ts";
+import { git } from "../src/git/git.ts";
 import type { Run } from "../src/card/run-types.ts";
 import "./leftovers.ts";
 
@@ -79,6 +79,8 @@ interface Call {
   configDir: string | null;
   /** Which of the tokens that Claude Code puts before its own sign-in its environment had. */
   tokens: string[];
+  /** The CLAUDE_CODE_RETRY_WATCHDOG in its environment, or null when that had none. */
+  watchdog: string | null;
   /** When it was called, in milliseconds. */
   at: number;
 }
@@ -395,7 +397,7 @@ function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], c
 const fs = require("node:fs");
 const [log, outputs, complaint] = ${JSON.stringify([log, outputs.map((output) => (output instanceof Error ? { error: output.message } : output)), complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
-const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), at: Date.now() };
+const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), watchdog: process.env.CLAUDE_CODE_RETRY_WATCHDOG ?? null, at: Date.now() };
 fs.appendFileSync(log, JSON.stringify(call) + "\\n");
 const output = outputs[Math.min(before, outputs.length - 1)];
 process.stdout.write(output.error === undefined ? output : "");
@@ -426,8 +428,10 @@ export const SERVICES_YAML = "services:\n  db: { recipe: postgres }\n  cache: { 
 
 /**
  * Puts a docker first on the PATH that notes each call's arguments, a line
- * each, and keeps the Compose file that `up` is given. It says that db is on
- * port 55001, cache on 55002 and any other on 55009. With `fails`, a call
+ * each, and keeps the Compose file that `up` is given. `docker compose ps
+ * --format json` says that db is on port 55001 of 127.0.0.1, cache on 55002 and
+ * web on 55009, each after a binding on ::1 on a port 1000 higher, an object a
+ * line. With `fails`, a call
  * whose arguments have it fails, and says so as Docker would.
  *
  * `docker ps` lists a container of each stack that is up, as hive asks for them:
@@ -447,13 +451,25 @@ export function fakeDocker(t: TestContext, fails?: { when: string; says: string 
   writeFileSync(size, String(16 * 1024 ** 3));
   writeFileSync(pressure, "1");
   const failing = fails === undefined ? "" : `case "$*" in *"${fails.when}"*) echo "${fails.says}" >&2; exit 1 ;; esac\n`;
-  const ports = `case "$*" in *" port db "*) echo 0.0.0.0:55001 ;; *" port cache "*) echo 0.0.0.0:55002 ;; *) echo 0.0.0.0:55009 ;; esac`;
+  // Each service is published on another address first, on a port of its own, and then on 127.0.0.1, as Docker may list them.
+  const published = path.join(folder, "published");
+  const publishers = (target: number, port: number) => [
+    { URL: "::1", TargetPort: target, PublishedPort: port + 1000, Protocol: "tcp" },
+    { URL: "127.0.0.1", TargetPort: target, PublishedPort: port, Protocol: "tcp" },
+  ];
+  const containers = [
+    { Service: "db", Publishers: publishers(5432, 55001) },
+    { Service: "cache", Publishers: publishers(6379, 55002) },
+    { Service: "web", Publishers: publishers(3000, 55009) },
+  ];
+  writeFileSync(published, containers.map((one) => `${JSON.stringify(one)}\n`).join(""));
+  const ports = `case "$*" in *" ps --format json"*) cat "${published}" ;; esac`;
   const lists = `[ "$1" != ps ] || { ${failing.replaceAll("\n", "; ")}case "$*" in *compose.project*) cat "${listed}" ;; *) cut -f2 "${listed}" ;; esac; exit 0; }\n`;
   const upped = `case "$*" in *" up "*) printf '%s\\t%s\\n' "$3" "$(sed -n 's/^ *hive\\.worktree: //p' "${compose}" | head -n 1)" >> "${listed}" ;; esac\n`;
   // What the line of cards for a service slot holds as a stack goes down, which a hive that swaps its stack is to keep its place in.
   const downed = `case "$*" in *" down "*) for one in "$HOME"/.hive/services-line/*; do [ ! -f "$one" ] || { cat "$one"; echo; } >> "${folder}/line-at-down"; done; while IFS= read -r one; do [ "\${one%%\t*}" = "$3" ] || printf '%s\\n' "$one"; done < "${listed}" > "${listed}.new"; mv "${listed}.new" "${listed}" ;; esac\n`;
   commands(t, {
-    docker: `${lists}echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}${upped}${downed}case "$*" in *" port "*) ${ports} ;; esac`,
+    docker: `${lists}echo "$*" >> "${log}"\ncase "$*" in *" up "*) cat > "${compose}" ;; *" -f - "*) cat > /dev/null ;; esac\n${failing}${upped}${downed}${ports}`,
     sysctl: `for name in "$@"; do case "$name" in hw.memsize) echo "hw.memsize: $(cat "${size}")" ;; kern.memorystatus_vm_pressure_level) echo "kern.memorystatus_vm_pressure_level: $(cat "${pressure}")" ;; esac; done`,
   });
   return {

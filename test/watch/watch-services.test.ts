@@ -4,10 +4,10 @@ import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { git, ignoreFile } from "../../src/git.ts";
-import { lockRun } from "../../src/card/run-file.ts";
+import { git, ignoreFile } from "../../src/git/git.ts";
+import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { SERVICES_YAML, didOf, fakeDocker, ghPull } from "../fake-claude.ts";
+import { SERVICES_YAML, copyOfDefault, didOf, fakeDocker, ghPull, swap } from "../fake-claude.ts";
 import { BRANCH, opened, watched } from "../fake-watch.ts";
 
 /** A card at its pull request in a repo whose hive.yaml names services, with its services file as a hive that brought them up leaves it. */
@@ -17,6 +17,15 @@ function withServices(t: TestContext) {
   ignoreFile(card.folder, ".hive-services.env");
   writeFileSync(path.join(card.folder, ".hive-services.env"), "DB_HOST=localhost\nDB_PORT=55001\n");
   return card;
+}
+
+/** Has the card's run, which ended after pr, go through a copy of the default factory whose pr keeps its services up, and has GitHub give `pulls`. */
+function keeping({ folder, gh }: ReturnType<typeof withServices>, t: TestContext, pulls: Record<string, object | string>) {
+  const factory = copyOfDefault(t);
+  swap(factory, "factory.yaml", "prompt: { file: stages/pr.md }", "x-keep-services: true\n      prompt: { file: stages/pr.md }");
+  saveRun({ ...readRun(folder)!, factory });
+  gh.set(pulls);
+  return { project: "hive-a-card", worktree: folder };
 }
 
 /** What docker was asked to do to the stacks, besides listing them. */
@@ -34,6 +43,19 @@ const STACKS: [what: string, make: (card: ReturnType<typeof withServices>, t: Te
     "a-card: Brought down its services, hive-a-card, since its worktree or run is gone",
   ],
   ["whose card no hive runs, as once it ended or was killed", ({ folder }) => ({ project: "hive-a-card", worktree: folder }), "a-card: Brought down its services, hive-a-card, since no run of it goes on"],
+  ["whose card ended after a step that keeps them, while its pull request is open", (card, t) => keeping(card, t, { [BRANCH]: ghPull({ headRefOid: git(card.folder, "rev-parse", "HEAD") }) }), null],
+  ["whose card ended after a step that keeps them, while GitHub can't say how its pull request stands", (card, t) => keeping(card, t, { [BRANCH]: "HTTP 502: Bad Gateway" }), null],
+  [
+    "whose card ended after a step that keeps them, once its pull request is closed",
+    (card, t) => keeping(card, t, { [BRANCH]: ghPull({ state: "CLOSED", headRefOid: git(card.folder, "rev-parse", "HEAD") }) }),
+    "a-card: Brought down its services, hive-a-card, since its pull request is closed",
+  ],
+  ["whose card ended after a step that keeps them, and has no pull request", (card, t) => keeping(card, t, {}), "a-card: Brought down its services, hive-a-card, since it has no pull request"],
+  [
+    "whose card ended after a step that keeps them, and merged",
+    (card, t) => keeping(card, t, { [BRANCH]: ghPull({ state: "MERGED", headRefOid: git(card.folder, "rev-parse", "HEAD") }) }),
+    "a-card: Brought down its services, hive-a-card, since its worktree or run is gone",
+  ],
   [
     "whose card a hive runs, in a step that needs them",
     ({ folder }, t) => {

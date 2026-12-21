@@ -9,6 +9,7 @@
 # paths would place them in one area, since nearly all of hive uses them. An
 # entry that ends in / is a folder, and stands for every file under it.
 all:
+  - src/git/git.ts
   - src/git/worktree.ts
 
 # Many tests start src/cli.ts as a process of its own, so their imports don't
@@ -54,6 +55,7 @@ commands:
   notifier test: [src/notify/run.ts]
   do: [src/routine/routine.ts, src/routine/ended.ts, src/card/card.ts, src/card/start.ts, src/card/detach.ts, src/spec/space.ts, src/spec/factory.ts]
   compute: [src/tests/compute.ts]
+  log: [src/card/log-summary.ts, src/log.ts]
   watch: [src/watch/watch.ts, src/watch/watch-file.ts, src/watch/watch-close.ts, src/card/stop.ts]
   watching: [src/watch/watch-file.ts, src/spec/commands.ts, src/spec/space.ts, src/trackers/index.ts]
   design: [src/spec/design.ts, src/spec/commands.ts]

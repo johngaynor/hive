@@ -14,7 +14,7 @@ import type { NamedDesigns } from "../spec/design.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
-import { git, works } from "../git.ts";
+import { git, works } from "./git.ts";
 import { isStarting, readRun } from "../card/run-file.ts";
 
 export interface Worktree {

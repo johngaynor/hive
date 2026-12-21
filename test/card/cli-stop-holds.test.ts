@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { END } from "../../src/spec/factory.ts";
 import { readLog } from "../../src/log.ts";
-import { git } from "../../src/git.ts";
+import { git } from "../../src/git/git.ts";
 import { holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/watch-file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
