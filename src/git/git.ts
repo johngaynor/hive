@@ -71,7 +71,16 @@ for (const name of REPO_VARIABLES) delete process.env[name];
  * place of one, and an agent can make those, so here they don't count.
  */
 export function git(folder: string, ...args: string[]): string {
-  return execFileSync("git", ["--no-replace-objects", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  return gitWith(folder, {}, args);
+}
+
+/** Runs git as git does, with the index in the file `index` in place of the checkout's own, so that what it stages there leaves the checkout's index alone. */
+export function gitIndexed(folder: string, index: string, ...args: string[]): string {
+  return gitWith(folder, { GIT_INDEX_FILE: index }, args);
+}
+
+function gitWith(folder: string, env: Record<string, string>, args: string[]): string {
+  return execFileSync("git", ["--no-replace-objects", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } }).trim();
 }
 
 /** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, gave no answer, so that is an error and not a no. */

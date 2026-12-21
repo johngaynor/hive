@@ -14,7 +14,7 @@ import { KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fake
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import "./leftovers.ts";
 
-test("show prints where a card starts, by its label, the model of each step that has one, its own or its agent's, which can use the web, which may not push, the services that each brings up, and which keeps them up while its pull request is open", (t) => {
+test("show prints where a card starts, by its label, the gate that asks only a card with its label, the model of each step that has one, its own or its agent's, which can use the web, which may not push, the services that each brings up, and which keeps them up while its pull request is open", (t) => {
   const folder = copyWithNoModels(t);
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n      x-web: true\n");
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-web: false\n");
@@ -24,7 +24,7 @@ test("show prints where a card starts, by its label, the model of each step that
   assert.equal(status, 0, stderr);
   assert.ok(stdout.startsWith("Default, for any repo\nStarts at plan\nStarts at research, for a card with the label Flow/research\n\n"), stdout);
   assert.ok(stdout.includes("\nresearch (foreman, the main agent)\n  can search the web and read pages\n  may not commit, push or open a pull request\n  then plan: "), stdout);
-  assert.ok(stdout.includes("\nplan (foreman, the main agent)\n  runs on opus\n  can search the web and read pages\n  brings up services: db, cache\n  then build\n"), stdout);
+  assert.ok(stdout.includes("\nplan (foreman, the main agent)\n  runs on opus\n  can search the web and read pages\n  brings up services: db, cache\n  asks you: Approve the plan, or say what to change. When: The card has the label approve-plan of the group Flow. Only for a card with the label Flow/approve-plan\n  then build\n"), stdout);
   assert.ok(stdout.includes("\nbuild (foreman, the main agent)\n  brings up services: data\n  then review\n"), stdout);
   assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on sonnet\n  brings up services: all\n"), stdout);
   assert.ok(stdout.includes("\npr (foreman, the main agent)\n  brings up services: all\n  keeps its services up while its pull request is open\n  then end: "), stdout);
@@ -42,8 +42,10 @@ test("show --mermaid prints every way in and every edge of the factory as a flow
     '  research -->|"The human approved nothing."| done((end))',
     "  plan --> build",
     "  build --> review",
-    '  review -->|"Nothing must be fixed."| pr',
+    '  review -->|"Nothing must be fixed."| qa',
     '  review -->|"Something must be fixed."| build',
+    '  qa -->|"Every item that shows in the app was seen to work, or there was nothing to try."| pr',
+    "  qa -->|\"An item didn't work.\"| build",
     '  pr -->|"The pull request is open and has all of the work."| done',
     '  pr -->|"You settled a conflict, fixed a failed check or made the changes of the human\'s review, and have not pushed it."| review',
     "",
@@ -242,29 +244,34 @@ for (const command of [["web"], ["install", "web"], ["uninstall", "web"]]) {
 
 const DB_AND_WEB = "services:\n  db: {recipe: postgres}\n  web: {recipe: command, command: npm run dev, port: 3000, health: /, depends_on: [db]}\n";
 
-/** Each row is the hive.yaml on origin's default branch, what ~/.hive/address holds, or null where there is none, and the lines that hive services lists, with the ports in its Compose file by service, or null where it names no service. */
-const SERVICES: [what: string, yaml: string, address: string | null, listed: string[], ports: Record<string, { target: number; host_ip: string }[]> | null][] = [
-  ["no services", "commands: []", null, [], null],
-  ["a database and an app that waits for it", DB_AND_WEB, null, ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"], { db: [{ target: 5432, host_ip: "127.0.0.1" }], web: [{ target: 3000, host_ip: "127.0.0.1" }] }],
+/** Each row is the hive.yaml on origin's default branch, what ~/.hive/address holds, or null where there is none, and the lines that hive services lists, with the ports in its Compose file by service, or null where it names no service, and its comment on where the ports are published. */
+const SERVICES: [what: string, yaml: string, address: string | null, listed: string[], ports: Record<string, { target: number; host_ip: string }[]> | null, note: string | null][] = [
+  ["no services", "commands: []", null, [], null, null],
+  [
+    "a database and an app that waits for it",
+    DB_AND_WEB,
+    null,
+    ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"],
+    { db: [{ target: 5432, host_ip: "127.0.0.1" }], web: [{ target: 3000, host_ip: "127.0.0.1" }] },
+    "# The Compose file that hive would run for them, with each port published on 127.0.0.1, and each host port left to Docker:",
+  ],
   [
     "a database and an app that waits for it, with an address of this Mac's in ~/.hive/address",
     DB_AND_WEB,
     "::1\n",
     ["db: postgres 17, port 5432"],
     {
-      db: [
-        { target: 5432, host_ip: "127.0.0.1" },
-        { target: 5432, host_ip: "::1" },
-      ],
+      db: [{ target: 5432, host_ip: "127.0.0.1" }],
       web: [
         { target: 3000, host_ip: "127.0.0.1" },
         { target: 3000, host_ip: "::1" },
       ],
     },
+    "# The Compose file that hive would run for them, with each port published on 127.0.0.1, a command service's also on ::1, and each host port left to Docker:",
   ],
 ];
 
-for (const [what, yaml, address, listed, ports] of SERVICES) {
+for (const [what, yaml, address, listed, ports, note] of SERVICES) {
   test(`hive services goes by origin's hive.yaml, whatever the checkout's own says, when it names ${what}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", yaml);
@@ -283,6 +290,7 @@ for (const [what, yaml, address, listed, ports] of SERVICES) {
     }
     for (const line of listed) assert.ok(stdout.includes(`\n#   ${line}\n`), `${line} is listed: ${stdout}`);
     assert.ok(!stdout.includes("mine"), stdout);
+    assert.ok(stdout.includes(`\n${note}\n`), `the note says where the ports are published: ${stdout}`);
     const { services } = parse(stdout); // All of it is the Compose file, with the list as comments.
     assert.deepEqual(Object.fromEntries(Object.entries(services).map(([name, service]) => [name, (service as { ports: unknown }).ports])), ports);
     assert.equal(stderr, "", "this Mac has the address, so nothing is said of it");

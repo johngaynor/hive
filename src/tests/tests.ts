@@ -22,13 +22,14 @@ import { HiveError, saidBy } from "../error.ts";
 import { readFactory } from "../spec/factory.ts";
 import { failedPart, forAgent } from "./failed.ts";
 import { noteInUse } from "./in-use.ts";
+import { hidden } from "../agent/hidden.ts";
 import { keylessEnv } from "../agent/keys.ts";
 import { endedIn, logTests } from "../card/log.ts";
 import type { Tested } from "../card/log.ts";
 import { markReader } from "./marks.ts";
 import type { Counts, Marks } from "./marks.ts";
 import { nth, plain, quoted } from "../plain.ts";
-import { AREAS, NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
+import { AREAS, NOT_RUN, SHARDS, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "../card/position.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
@@ -38,6 +39,7 @@ import { routineIn } from "../routine/routine-note.ts";
 import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
 import { SERVICES_FILE, servicesEnv } from "../spec/services.ts";
+import { readTestShards } from "../spec/commands.ts";
 import { countTests, lockTests, noteTester, noteTests, readReport, reportTests, testsReport } from "./tests-report.ts";
 
 const STOPS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -72,7 +74,9 @@ exit $code`;
  * Runs all the tests of `checkout`, with their output as it comes, or once they
  * have ended when an agent runs them, and gives back the exit code. After a run
  * that failed, the tests that did come last. While a dispatcher runs on this
- * computer, they go through that. Otherwise they run here at once, on a Mac in
+ * computer, they go through that, and as shards, as testInShards says, when the
+ * repo's hive.yaml on origin's default branch has test-shards and the run is of
+ * all of them. Otherwise they run here at once, on a Mac in
  * hive's sandbox, as on a worker, and in the checkout of hive that runs this
  * not at all. At a step whose services are up, they always run here, outside
  * the dispatcher's queue, with where the services are in their environment, since
@@ -114,7 +118,15 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     if (services !== null) console.error("The card's services are up, so the tests run here.");
     else if (dispatcher === null) sayNone();
     const test = async () => {
-      const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `${inStep ? "card" : "checkout"} ${checkout}`, { areas });
+      const queue = `${inStep ? "card" : "checkout"} ${checkout}`;
+      const shards = dispatcher !== null && areas.length === 0 ? shardsOf(checkout) : null;
+      if (dispatcher !== null && shards !== null) {
+        const joined = await testInShards(dispatcher, checkout, queue, shards, { card });
+        if (joined !== null) return joined; // Each shard was counted by itself.
+        sayNone(); // It has just ended.
+        return counted(checkout, await testNoted(checkout, {}), { card });
+      }
+      const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, queue, { areas });
       if (dispatcher !== null && through === null) sayNone(); // It has just ended.
       const keep = services === null ? undefined : () => keepResults(checkout, step!);
       return counted(checkout, through ?? (await testNoted(checkout, { areas, env: services ?? {}, keep })), { card, areas: some });
@@ -123,6 +135,168 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     return code;
   } finally {
     free();
+  }
+}
+
+/** Into how many shards the repo's hive.yaml on origin's default branch splits a run of all the tests of `checkout`, or null for none. When that can't be read, they run as one, and it says why. */
+function shardsOf(checkout: string): number | null {
+  try {
+    return readTestShards(checkout);
+  } catch (error) {
+    console.error(`The tests run as one, since hive can't tell whether to run them in shards: ${saidBy(error)}`);
+    return null;
+  }
+}
+
+/**
+ * Runs all the tests of `folder` through the dispatcher as `n` shards, each a run
+ * of its own in `queue`, with TEST_SHARD=i/n, so that free workers run them side
+ * by side, and gives back how they went as one run: it passed when each shard
+ * did, it ran from the start of the first to the end of the last, and its tests
+ * are those of all of them. Each shard is counted in hive compute by itself, with
+ * what `of` says. What each prints is kept apart until all have ended, and then
+ * printed in their order, followed by the tests that failed in any of them.
+ * A shard that the dispatcher's hour or the silence of its tests ended ends the
+ * run as failed, and cancels the others. So does one that throws, and stopping
+ * hive test stops them all. Gives back null when the dispatcher ended before it
+ * had said that it has a shard, and the others are cancelled then.
+ */
+async function testInShards(dispatcher: Dispatcher, folder: string, queue: string, n: number, of: Pick<Use, "card">): Promise<Tested | null> {
+  const began = Date.now();
+  const names = Array.from({ length: n }, (_, i) => `${i + 1}/${n}`);
+  const shown = (name: string) => `Shard ${name.replace("/", " of ")}`;
+  const doing = names.map(() => TO_RUN);
+  const counts: Counts[] = names.map(() => ({ passed: 0, failed: 0, total: 0 }));
+  /** Has the checkout's report count the tests of all the shards. How many there are in all is known only when each shard has said it. */
+  const report = () => {
+    const sum = (pick: (counts: Counts) => number) => counts.reduce((all, one) => all + pick(one), 0);
+    reportTests(folder, { passed: sum(({ passed }) => passed), failed: sum(({ failed }) => failed), total: counts.every(({ total }) => total > 0) ? sum(({ total }) => total) : 0 });
+  };
+  const note = () => {
+    try {
+      noteTests(folder, inShards(doing));
+      report(); // Which noting what it does has emptied.
+    } catch {
+      // Such as a disk that is full. The tests count for more than the note.
+    }
+  };
+  const stopAll = new AbortController();
+  let isStopped = false;
+  const onStop = () => {
+    isStopped = true;
+    stopAll.abort();
+  };
+  for (const name of STOPS) process.on(name, onStop);
+  const outputs = names.map((_, i) => fileOf(folder, `hive-tests-shard-${i + 1}.txt`));
+  const files: number[] = [];
+  try {
+    const packedFiles = packed(folder);
+    for (const output of outputs) {
+      rmSync(output, { force: true }); // A hive that was killed may have left it.
+      files.push(openOwn(output, "a"));
+    }
+    console.error(`The tests run as ${n} shards, as the repo's hive.yaml says, and what they print shows once all have ended.`);
+    note();
+    const joint = (i: number): Joint => ({
+      files: packedFiles,
+      note: (now) => {
+        doing[i] = now;
+        note();
+      },
+      count: (now) => {
+        counts[i] = now;
+        try {
+          report();
+        } catch {
+          // As in note.
+        }
+      },
+      stop: stopAll.signal,
+    });
+    const ended: number[] = [];
+    const settled = await Promise.allSettled(
+      names.map(async (name, i) => {
+        try {
+          const ran = await handIn(dispatcher, folder, queue, { out: files[i], shard: { name, joint: joint(i) } }, { file: files[i], startAnew: () => {} });
+          doing[i] = "";
+          if (ran === null) stopAll.abort();
+          else {
+            ended.push(i);
+            if (!ran.stopped) {
+              counted(folder, ran, of);
+              console.error(`${shown(name)} ${ran.code === 0 ? "passed" : "failed"} on ${ran.on ?? ownNameOrOwn()}.`);
+            }
+            if (ran.overdue) stopAll.abort();
+          }
+          note();
+          return ran;
+        } catch (error) {
+          stopAll.abort();
+          throw error;
+        }
+      }),
+    );
+    const printed = () => {
+      const all = outputs.flatMap((output, i) => {
+        const text = readFileSync(output);
+        if (text.length === 0) return [];
+        return [Buffer.from(`${shown(names[i]!)}:\n`), text, Buffer.from(text.at(-1) === 0x0a ? "" : "\n")];
+      });
+      return Buffer.concat(all);
+    };
+    const thrown = settled.find((one) => one.status === "rejected");
+    if (thrown !== undefined) {
+      if (!isStopped) process.stdout.write(printed());
+      throw thrown.reason;
+    }
+    const runs = settled.map((one) => (one as PromiseFulfilledResult<Ran | null>).value);
+    if (runs.includes(null)) return null;
+    const ran = runs as Ran[];
+    const joined = ran.map(({ report }) => (report === "" || report.endsWith("\n") ? report : `${report}\n`)).join("");
+    const failed = ran.reduce((all, { failed }) => all + failed, 0);
+    const code = isStopped ? 1 : (ran.find(({ code }) => code !== 0)?.code ?? 0);
+    const last = ran[ended.at(-1) ?? n - 1]!;
+    const cpus = ran.map(({ cpu }) => cpu);
+    const tested: Tested = {
+      code,
+      stopped: isStopped,
+      on: last.on,
+      seconds: Math.round((Date.now() - began) / 1000),
+      tests: ran.reduce((all, { tests = 0 }) => all + tests, 0),
+      waited: Math.min(...ran.map(({ waited = 0 }) => waited)),
+      cpu: cpus.every((cpu) => cpu !== undefined) ? Number(cpus.reduce((all, cpu) => all + cpu!, 0).toFixed(2)) : undefined,
+    };
+    if (isStopped) return tested; // Nothing more is said, as of one run that was stopped.
+    const part = code === 0 ? "" : failedPart(joined, failed);
+    const all = printed();
+    if (process.env.HIVE_FOR_AGENT === "yes") process.stdout.write(code === 0 ? all : forAgent(all, part));
+    else {
+      process.stdout.write(all);
+      process.stdout.write(part);
+    }
+    return tested;
+  } finally {
+    for (const name of STOPS) process.off(name, onStop);
+    for (const file of files) closeSync(file);
+    for (const output of outputs) rmSync(output, { force: true });
+  }
+}
+
+/** What hive notes while the shards of a run wait or run, by what each of them does, which is "" once it has ended. */
+function inShards(doing: string[]): string {
+  const on = "running the tests on ";
+  const machines = [...new Set(doing.filter((one) => one.startsWith(on)).map((one) => one.slice(on.length)))];
+  const waiting = doing.filter((one) => one !== "" && !one.startsWith(on)).length;
+  if (machines.length === 0) return `waiting to run the tests in ${doing.length} shards`;
+  return `running the tests in ${doing.length} shards, on ${machines.join(", ")}${waiting === 0 ? "" : `, with ${waiting} waiting`}`;
+}
+
+/** The checkout as it stands, packed for the dispatcher, or why it can't be. */
+function packed(folder: string): Buffer {
+  try {
+    return pack(folder);
+  } catch (error) {
+    throw new HiveError(`The checkout couldn't be packed for its tests: ${saidBy(error)}`);
   }
 }
 
@@ -167,14 +341,14 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
     const dispatcher = dispatcherHere();
     const free = dispatcher === null ? await whenFree(() => lockTests(checkout), LOOK) : null;
     try {
-      const { tested, run } = await keepRun(checkout, kept, (out) =>
+      const { tested, run } = await keepRun(checkout, kept, (out, load) =>
         logTests(checkout, null, name, async () => {
-          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out });
+          const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, `routine ${name}`, { out, load });
           if (through !== null) return counted(checkout, through);
           // With no dispatcher, or when it ended before it had the run.
           const own = free ?? (await whenFree(() => lockTests(checkout), LOOK));
           try {
-            return counted(checkout, await testNoted(checkout, { out }));
+            return counted(checkout, await testNoted(checkout, { out, load }));
           } finally {
             if (free === null) own?.();
           }
@@ -190,9 +364,9 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
   }
 }
 
-/** Counts a run in hive compute, unless it was stopped, and gives it back. `of` says what it was of. */
+/** Counts a run in hive compute, unless it was stopped, and gives it back. `of` says what it was of. A run that no dispatcher had waited 0 seconds there. */
 function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas"> = {}): Tested {
-  const { code, stopped, on, waited, seconds, cpu } = tested;
+  const { code, stopped, on, waited = 0, seconds, cpu } = tested;
   if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: endedIn(checkout, tested), ...of });
   return tested;
 }
@@ -215,40 +389,41 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
 }
 
 /** Does what testThrough says, with what the tests print going to `output`. */
-async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [] }: Own, output: Output): Promise<Ran | null> {
+async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, load }: Own, output: Output): Promise<Ran | null> {
   const since = Date.now();
   if (out === undefined) noteTests(folder, TO_RUN);
-  let files: Buffer;
-  try {
-    files = pack(folder);
-  } catch (error) {
-    throw new HiveError(`The checkout couldn't be packed for its tests: ${saidBy(error)}`);
-  }
+  const files = shard?.joint.files ?? packed(folder);
 
   const stop = new AbortController();
   const { signal } = stop;
   const onStop = () => stop.abort();
   for (const name of STOPS) process.on(name, onStop);
+  shard?.joint.stop.addEventListener("abort", onStop);
+  if (shard?.joint.stop.aborted) onStop();
   let cpu: number | undefined;
   let tests = 0;
   let report = "";
+  /** The load of the run, from a worker that notes it. */
+  let loaded = undefined as string | undefined; // As code is below.
   let on: string | undefined;
+  let overdue = false;
   let counts: Counts = { passed: 0, failed: 0, total: 0 };
   const count = (now: Counts) => {
     counts = now;
     tests = counts.passed + counts.failed;
-    if (out === undefined || on === undefined) reportTests(folder, counts);
+    if (shard !== undefined) shard.joint.count(counts);
+    else if (out === undefined || on === undefined) reportTests(folder, counts);
   };
   /** Shows what is written to what it gives back. Each start of the tests has its own, since a mark of the one before may have come only in part. */
   const shown = () => {
     const written = new PassThrough();
-    show(written, { took: (times) => (cpu = cpuIn(times)), count, failed: (lines) => (report = lines) }, output);
+    show(written, { took: (times) => (cpu = cpuIn(times)), count, failed: (lines) => (report = lines), load: (lines) => (loaded = lines) }, output);
     return written;
   };
   let printed = shown();
   let began = since;
   let code = null as number | null; // Or TypeScript takes it for null for good, as it doesn't see that follow sets it.
-  const tested = (code: number) => ({ code, stopped: signal.aborted, on, waited: Math.floor((began - since) / 1000), seconds: Math.round((Date.now() - began) / 1000), cpu, tests, report, failed: counts.failed }); // Not counted in the checkout's own report, which other runs of a routine share.
+  const tested = (code: number) => ({ code, stopped: signal.aborted, on, waited: Math.floor((began - since) / 1000), seconds: Math.round((Date.now() - began) / 1000), cpu, tests, report, failed: counts.failed, overdue }); // Not counted in the checkout's own report, which other runs of a routine share.
   /** Says it on stderr, or in the run's file. */
   const say = (text: string) => {
     if (out === undefined) console.error(plain(text));
@@ -262,12 +437,14 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
       else writeSync(out, `${WAITING}\n`);
     } else if ("place" in line) {
       doing = inLine(line.place);
-      if (out === undefined) noteTests(folder, doing); // A routine's runs share a checkout, so none of them notes where it stands.
+      if (shard !== undefined) shard.joint.note(doing);
+      else if (out === undefined) noteTests(folder, doing); // A routine's runs share a checkout, so none of them notes where it stands.
     } else if ("running" in line) {
       began = Date.now();
       on = line.on;
       doing = `running the tests on ${on ?? ownNameOrOwn()}`;
-      if (out === undefined) noteTests(folder, doing, areas);
+      if (shard !== undefined) shard.joint.note(doing);
+      else if (out === undefined) noteTests(folder, doing, areas);
       else if (on === undefined) noteIfPossible(folder, doing);
       const machine = on ?? ownName();
       say(`Running the tests ${machine === null ? "here" : `on ${machine}`}.`);
@@ -276,9 +453,12 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
       await finished(printed, { signal });
       output.startAnew();
       printed = shown();
-      [cpu, tests, report] = [undefined, 0, ""]; // Of the run that was lost.
+      [cpu, tests, report, loaded] = [undefined, 0, "", undefined]; // Of the run that was lost.
       doing = TO_RUN;
-      if (out === undefined) noteTests(folder, doing);
+      if (shard !== undefined) {
+        shard.joint.note(doing);
+        shard.joint.count({ passed: 0, failed: 0, total: 0 });
+      } else if (out === undefined) noteTests(folder, doing);
       say(line.back);
     } else if ("out" in line) {
       if (!printed.write(Buffer.from(line.out, "base64"))) await once(printed, "drain", { signal });
@@ -286,8 +466,8 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
       const said = Buffer.from(line.err, "base64");
       if (output.file !== undefined) writeSync(output.file, said);
       else if (!process.stderr.write(said)) await once(process.stderr, "drain", { signal });
-    } else if ("failed" in line) throw new HiveError(out !== undefined && line.why ? line.why.join("\n") : line.failed); // The file of a run that has no result isn't kept, so no one sees there what its workers said.
-    else if ("code" in line) code = line.code;
+    } else if ("failed" in line) throw new HiveError(out !== undefined && shard === undefined && line.why ? line.why.join("\n") : line.failed); // The file of a routine's run that has no result isn't kept, so no one sees there what its workers said.
+    else if ("code" in line) [code, overdue] = [line.code, line.overdue === true];
   };
   /** The run's id, once the dispatcher has said it, and how much of what there is to tell of it this has heard, in bytes. */
   let run: string | undefined;
@@ -298,18 +478,19 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
       heard += size;
     }
   };
-  /** Cancels the run when the dispatcher that gave this answer would run all the tests in place of the areas. */
+  /** Cancels the run when the dispatcher that gave this answer would run all the tests in place of the areas, or of the shard. */
   const checkAreas = async (answer: IncomingMessage) => {
-    if (areas.length === 0 || answer.headers[AREAS] !== undefined) return;
+    const [cant, header] = areas.length > 0 ? ["by area", AREAS] : shard !== undefined ? ["in shards", SHARDS] : [null, ""];
+    if (cant === null || answer.headers[header] !== undefined) return;
     answer.on("error", () => {}).destroy();
     if (run !== undefined) await cancelRun(run);
-    throw new HiveError("The dispatcher runs an older hive, which can't run the tests by area. Start the dispatcher again, then run the tests again.");
+    throw new HiveError(`The dispatcher runs an older hive, which can't run the tests ${cant}. Start the dispatcher again, then run the tests again.`);
   };
 
   try {
     let answer: IncomingMessage;
     try {
-      const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}) }, signal);
+      const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}), ...(shard === undefined ? {} : { shard: shard.name }) }, signal);
       request.end(files);
       [answer] = (await once(request, "response")) as [IncomingMessage];
     } catch {
@@ -322,13 +503,17 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     if (code === null && run === undefined) throw new HiveError("The dispatcher has ended, and so the tests were stopped. Run them again."); // It is of an older hive, which keeps no runs.
 
     while (code === null) {
-      if (out === undefined) noteTests(folder, "waiting for the dispatcher");
+      if (shard !== undefined) shard.joint.note("waiting for the dispatcher");
+      else if (out === undefined) noteTests(folder, "waiting for the dispatcher");
       say("The dispatcher has stopped. Waiting for the dispatcher, since this run goes on once it is started again. Ctrl-C cancels the run.");
       const again = await comesBack(`/runs/${run}`, () => ({ from: String(heard) }), signal);
       if (again.statusCode === 404) throw new HiveError("The dispatcher runs again, but doesn't have this run any more. Run the tests again.");
       if (again.statusCode !== 200) throw new HiveError(`The dispatcher runs again, but can't go on with this run. ${await whyRefused(again)}`);
       await checkAreas(again);
-      if (out === undefined) {
+      if (shard !== undefined) {
+        shard.joint.note(doing);
+        shard.joint.count(counts);
+      } else if (out === undefined) {
         noteTests(folder, doing, areas);
         reportTests(folder, counts); // The tests may not say it again for long, and noting what it does has emptied the count.
       }
@@ -341,10 +526,12 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
     return tested(1);
   } finally {
     for (const name of STOPS) process.off(name, onStop);
+    shard?.joint.stop.removeEventListener("abort", onStop);
     printed.end();
     if (!signal.aborted || output.file !== undefined) await finished(printed); // A file holds nothing up, as whoever reads the output may, and is closed after this.
   }
   if (code === NOT_RUN) throw new HiveError("The tests couldn't be run."); // Why is printed already.
+  if (loaded !== undefined) load?.(loaded);
   return tested(code);
 }
 
@@ -408,15 +595,19 @@ function noteIfPossible(folder: string, doing: string): void {
 interface Own {
   out?: number | undefined;
   areas?: string[];
+  /** For a shard of a run of all the tests through the dispatcher: which it is, such as 2/4, and what it shares with the other shards. */
+  shard?: { name: string; joint: Joint } | undefined;
   /** More variables for the tests, when they run here, such as where the card's services are. */
   env?: Record<string, string>;
   /** For once the tests have ended by themselves, here: keeps what they left, and gives back what to say of it, which is printed before the tests that failed. */
   keep?: (() => string) | undefined;
+  /** For a routine's run, which keeps its load: is told that, as markReader gives it, once the run has ended, wherever it ran. A worker from before hive noted it gives none. */
+  load?: ((lines: string) => void) | undefined;
 }
 
 /** Runs them here at once, with no dispatcher to wait for. */
 async function testNoted(folder: string, own: Own): Promise<Tested> {
-  return { ...(await noting(folder, () => testHere(folder, own))), waited: 0 };
+  return noting(folder, () => testHere(folder, own));
 }
 
 /**
@@ -462,6 +653,16 @@ interface Output {
 interface Ran extends Tested {
   report: string;
   failed: number;
+  /** It was ended by the dispatcher's hour, or by its worker when no test had reported for long. */
+  overdue?: boolean;
+}
+
+/** What the shards of one run share: the checkout as it was packed, where each notes what it does and how far its tests are, and what stops them all. */
+interface Joint {
+  files: Buffer;
+  note: (doing: string) => void;
+  count: (counts: Counts) => void;
+  stop: AbortSignal;
 }
 
 /**
@@ -498,9 +699,9 @@ async function printing<R extends Ran | null>(folder: string, out: number | unde
 }
 
 /** Runs them here. `out` is as in printing, and `areas` as in Own. */
-async function testHere(folder: string, { out, areas = [], env = {}, keep }: Own): Promise<Tested> {
+async function testHere(folder: string, { out, areas = [], env = {}, keep, load }: Own): Promise<Tested> {
   return printing(folder, out, async ({ file }) => {
-    const tested = await testInto(folder, file ?? "inherit", areas, env);
+    const tested = await testInto(folder, file ?? "inherit", areas, env, load);
     const kept = tested.stopped || keep === undefined ? "" : keep();
     if (kept !== "") {
       if (file === undefined) process.stdout.write(kept);
@@ -553,22 +754,26 @@ function localTime(date: Date): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}-${two(date.getMinutes())}-${two(date.getSeconds())}`;
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. They get none of hive's keys, since they could print them. On a Mac, they run in hive's sandbox, as sandboxed says. `env` has more variables for them, which can't take the place of hive's own. */
-async function testInto(folder: string, out: number | "inherit", areas: string[], env: Record<string, string>): Promise<Tested> {
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. Nor do they get a TEST_SHARD, since this is a run of all of them. They get none of hive's keys, since they could print them. On a Mac, they run in hive's sandbox, as sandboxed says. `env` has more variables for them, which can't take the place of hive's own. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. */
+async function testInto(folder: string, out: number | "inherit", areas: string[], env: Record<string, string>, load?: (lines: string) => void): Promise<Tested> {
   const { shell, script, done } = sandboxed(folder);
+  const loadFile = load === undefined ? undefined : fileOf(folder, `hive-routine-load-${process.pid}.txt`);
   try {
     noteTests(folder, "running the tests", areas);
     const report = testsReport(folder);
-    const watch = await watchRun(report, out);
-    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...keylessEnv(), ...env, HIVE_FOR_AGENT: undefined, HIVE_TESTS_REPORT: report } });
+    if (loadFile !== undefined) rmSync(loadFile, { force: true }); // A hive that was killed may have left it.
+    const watch = await watchRun(report, out, loadFile);
+    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...keylessEnv(), ...env, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, HIVE_TESTS_REPORT: report } });
     watch.begin(tests);
     let times = "";
     tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
     const tested = await end(tests, (signal) => stopUnder(tests, signal));
     const overdue = await watch.end();
     if (tested.code === 127 && times === "") throw new HiveError(NO_JUST);
+    if (loadFile !== undefined && !tested.stopped && existsSync(loadFile)) markReader({ count: () => {}, load }).read(readFileSync(loadFile));
     return { ...tested, code: overdue ? tested.code || 1 : tested.code, cpu: cpuIn(times) };
   } finally {
+    if (loadFile !== undefined) rmSync(loadFile, { force: true });
     done();
   }
 }
@@ -578,10 +783,11 @@ async function testInto(folder: string, out: number | "inherit", areas: string[]
  * `report`, from a process group of its own, so that Ctrl-C doesn't reach it.
  * `begin` tells it the run's shell. `end` is for when the run has ended, and
  * says whether overdue.sh ended it, once that has stopped all that was left.
- * What it says goes to `out`, beside what the tests print.
+ * What it says goes to `out`, beside what the tests print. With `loadFile`, it
+ * notes the load of the run too, and has written its mark there once it ends.
  */
-async function watchRun(report: string, out: number | "inherit"): Promise<{ begin: (shell: ChildProcess) => void; end: () => Promise<boolean> }> {
-  const watcher = spawn("/bin/sh", ["-c", `${scriptText("overdue.sh")}\nwatch_run "$1"`, "hive", report], { stdio: ["pipe", "pipe", out], detached: true });
+async function watchRun(report: string, out: number | "inherit", loadFile = ""): Promise<{ begin: (shell: ChildProcess) => void; end: () => Promise<boolean> }> {
+  const watcher = spawn("/bin/sh", ["-c", `${scriptText("overdue.sh")}\nwatch_run "$1" "$2"`, "hive", report, loadFile], { stdio: ["pipe", "pipe", out], detached: true });
   const exited = once(watcher, "exit") as Promise<[number | null]>;
   const [stdin, stdout] = [watcher.stdin!, watcher.stdout!]; // Both are pipes.
   stdin.on("error", () => {}); // It may have failed. The tests run all the same.
@@ -610,9 +816,14 @@ function stopUnder(shell: ChildProcess, signal: NodeJS.Signals): void {
 /** What sandboxes the tests on a Mac. */
 const SANDBOX = "/usr/bin/sandbox-exec";
 
-/** What sandbox.sh goes by that is the same wherever the tests run: the profile, the checkout of hive that the tests aren't to write, and the ssh-agent's socket, which they aren't to reach, as this process has it, since a worker gives worker.sh no SSH_AUTH_SOCK. */
+/**
+ * What sandbox.sh goes by that is the same wherever the tests run: the profile, the checkout of hive that the tests
+ * aren't to write, the ssh-agent's socket, which they aren't to reach, as this process has it, since a worker gives
+ * worker.sh no SSH_AUTH_SOCK, and what the agents' sandbox hides, which they aren't to read, one to a line. That is
+ * as this process's environment has it, which runs on the machine that runs the tests, as a worker's does.
+ */
 export function sandboxSettings(): string {
-  return `sandbox_profile=${quoted(scriptText("sandbox.sb"))}\nhive_checkout=${quoted(realpathSync(HIVE))}\nagent_socket=${quoted(process.env.SSH_AUTH_SOCK ?? "")}\n`;
+  return `sandbox_profile=${quoted(scriptText("sandbox.sb"))}\nhive_checkout=${quoted(realpathSync(HIVE))}\nagent_socket=${quoted(process.env.SSH_AUTH_SOCK ?? "")}\nhidden_places=${quoted(hidden(process.env).join("\n"))}\n`;
 }
 
 /** Why hive test doesn't run the tests of the checkout of hive that it runs from. */
@@ -628,7 +839,9 @@ interface Sandboxed {
 
 /**
  * How MEASURED runs for the checkout `folder`, as a worker does on its machine:
- * in a sandbox of its own, on a Mac, where the tests also can't write what of
+ * in a sandbox of its own, on a Mac, where the tests can write only the
+ * checkout, its git folders, the temporary ones, /dev and the package caches,
+ * as sandbox.sh has them, and where they also can't write what of
  * git's folders could have git run a program, or that hive keeps, but for their
  * report; in the sandbox that this is in already, where no other can start; or
  * with none where there is no sandbox-exec. Throws why when the sandbox can't
@@ -644,7 +857,9 @@ function sandboxed(folder: string): Sandboxed {
   try {
     const mark = path.join(marks, "sealed");
     writeFileSync(mark, "", { mode: 0o600 });
-    const settings = `${sandboxSettings()}sandbox=${quoted(SANDBOX)}\nsealed=${quoted(mark)}\ngit_rules=${quoted(gitRules(folder))}\n${scriptText("sandbox.sh")}`;
+    const folders = gitFolders(folder);
+    const writable = [...new Set([folders.top, folders.own, folders.shared])].join("\n");
+    const settings = `${sandboxSettings()}sandbox=${quoted(SANDBOX)}\nsealed=${quoted(mark)}\ngit_rules=${quoted(gitRules(folder, folders))}\nwritable=${quoted(writable)}\n${scriptText("sandbox.sh")}`;
     const chosen = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_kind && echo "$sandboxing" || { echo "$said" >&2; exit 1; }`], { cwd: folder, encoding: "utf8", env: keylessEnv() });
     if (chosen.status !== 0) throw new HiveError(`The sandbox for the tests can't start: ${chosen.stderr.trim() || `bash ended with ${chosen.status ?? chosen.signal}`}`);
     if (chosen.stdout.trim() === "sealed") {
@@ -659,6 +874,19 @@ function sandboxed(folder: string): Sandboxed {
   }
 }
 
+/** The top of a checkout, its own git folder and the shared one, by full paths. In the repo's main checkout, the two git folders are one. */
+interface GitFolders {
+  top: string;
+  own: string;
+  shared: string;
+}
+
+/** The folders of the checkout `folder` that its tests can write, besides the temporary ones and the caches, and that gitRules keeps some of from them. */
+function gitFolders(folder: string): GitFolders {
+  const [top = "", own = "", shared = ""] = git(folder, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir").split("\n");
+  return { top, own, shared };
+}
+
 /** The files that a worktree's git folder points at the shared one with, or at its own settings. */
 const POINTERS = ["commondir", "gitdir", "config.worktree"];
 
@@ -669,8 +897,7 @@ const POINTERS = ["commondir", "gitdir", "config.worktree"];
  * pointers of this one and of the main one, and its .git. Nor any file of hive's, which all start so, of this checkout or of all.
  * Only the report of their run, where they say how far they are.
  */
-function gitRules(folder: string): string {
-  const [top = "", own = "", shared = ""] = git(folder, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir").split("\n");
+function gitRules(folder: string, { top, own, shared }: GitFolders): string {
   // The main worktree's git folder is the shared one, so its own pointers are there, and git reads them in any git folder.
   const rules = ["config", "hooks", "worktrees", "modules", ...POINTERS].map((name) => `deny ${path.join(shared, name)}`);
   if (own !== shared) {

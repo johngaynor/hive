@@ -14,7 +14,7 @@ import type { LimitWait } from "../../src/agent/limit-wait.ts";
 import { clock as resetClock } from "../../src/agent/resets.ts";
 import { HiveError } from "../../src/error.ts";
 import { END, readFactory } from "../../src/spec/factory.ts";
-import type { StepServices } from "../../src/spec/factory.ts";
+import type { Step, StepServices } from "../../src/spec/factory.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { cardsShown, runStep } from "../../src/card/step.ts";
 import { fileOf, git } from "../../src/git/git.ts";
@@ -29,7 +29,7 @@ for (const name of ["GH_CONFIG_DIR", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"]) de
 /** The rules that keep every session's file tools from the keys and sign-ins. Not all of ~/.hive, where an account's folder is Claude Code's own. */
 const SECRETS = ["Read(~/.ssh/**)", "Read(~/.config/gh/**)", "Read(~/.hive/dispatcher/**)", "Read(~/.hive/notifier/**)", "Read(~/.hive/accounts/*/.credentials.json*)", "Read(~/.claude/.credentials.json*)"];
 
-/** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes and Claude Code, and Claude Code's and the shell's history. */
+/** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes, AWS, Google Cloud, Azure and Claude Code, and Claude Code's and the shell's history. */
 const HIDDEN = [
   "~/.hive",
   "~/.ssh",
@@ -40,6 +40,9 @@ const HIDDEN = [
   "~/.npmrc",
   "~/.docker/config.json",
   "~/.kube/config",
+  "~/.aws",
+  "~/.config/gcloud",
+  "~/.azure",
   "~/.claude.json",
   "~/.claude/history.jsonl",
   "~/.claude/projects",
@@ -249,7 +252,7 @@ async function guardOutput(args: string[], cwd: string, input: object): Promise<
   child.stderr.on("data", (data: Buffer) => (printed += data.toString()));
   // Claude Code runs a command that its hook never answers for, so a guard that takes too long lets it through.
   let late = false;
-  const timer = setTimeout(() => {
+  const timer = globalThis.setTimeout(() => {
     late = true;
     process.kill(-child.pid!, "SIGKILL");
   }, 30_000);
@@ -1015,12 +1018,15 @@ for (const [what, status, cards, kept, added] of GIVES) {
   });
 }
 
-const GATED = { ...factory.steps.build!, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved." }] };
+const GATED: Step = { ...factory.steps.build!, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved." }] };
+/** A step whose one gate asks only a card with a label that the runs here don't have. */
+const LABEL_GATED: Step = { ...factory.steps.build!, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved.", label: "Flow/approve-build" }] };
 const BRIEF = "Export orders as CSV.\nThe button is there.\nShould the file have a header line?";
 /** Each row is how a step ends, at which step, the brief it gives, and the brief that its hand-off keeps. */
-const BRIEFS: [what: string, status: "done" | "needs-human" | "failed", step: typeof GATED, given: string | undefined, kept: string | undefined][] = [
+const BRIEFS: [what: string, status: "done" | "needs-human" | "failed", step: Step, given: string | undefined, kept: string | undefined][] = [
   ["needs the human", "needs-human", factory.steps.build!, BRIEF, BRIEF],
   ["is done at a step with a gate", "done", GATED, BRIEF, BRIEF],
+  ["is done at a step whose gate asks only a card with a label that it doesn't have", "done", LABEL_GATED, BRIEF, undefined],
   ["is done at a step with no gate", "done", factory.steps.build!, BRIEF, undefined],
   ["failed", "failed", GATED, BRIEF, undefined],
   ["needs the human and gives no brief", "needs-human", factory.steps.build!, undefined, undefined],
@@ -1043,7 +1049,10 @@ for (const [what, status, step, given, kept] of BRIEFS) {
     assert.ok(told, "the step is told of the brief");
     assert.ok(message.indexOf("\n- **handoff:** ") < told.index, "after the hand-off");
     for (const text of [/At most 5 lines/, /what the card set out to do, what has happened so far, and what it needs from them/]) assert.match(told[1]!, text);
-    assert.match(told[1]!, step.gates.length > 0 ? /needs-human or done/ : /only when the status is needs-human/);
+    // None of these runs has a label, so only a gate with none asks.
+    const asked = step.gates.some(({ label }) => label === undefined);
+    assert.match(told[1]!, asked ? /needs-human or done/ : /only when the status is needs-human/);
+    assert.equal(message.includes('Once you hand off, a human is asked: "Approve the build."'), asked, "the agent is told of a gate only where it asks");
   });
 }
 
@@ -1797,11 +1806,12 @@ for (const [how, output] of SIGNED_OUT) {
 /**
  * Each row is the x-services of a step, in a repo with SERVICES_YAML, what
  * ~/.hive/address holds, or null where there is none, the services that come
- * up for it, in hive.yaml's order, the addresses that each port is published
- * on, the file that says where they are, and what the step says of the
- * address, if anything, and the URL of the app on that address that the
- * agent is told of, if any. Docker publishes each on ::1 on another port too,
- * which the file never has.
+ * up for it, in hive.yaml's order, the addresses that the app's port is
+ * published on, while a data service's is on 127.0.0.1 alone, the file that
+ * says where they are, and what the step says of the address, if anything,
+ * and the URL of the app on that address that the agent is told of, if any.
+ * The fake Docker says each is on ::1 on another port too, which the file
+ * never has.
  */
 const SERVICES_UP: [wanted: StepServices, address: string | null, names: string[], hosts: string[], file: string, said: RegExp | null, url: string | null][] = [
   ["data", null, ["db", "cache"], ["127.0.0.1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\n", null, null],
@@ -1822,7 +1832,7 @@ function holdAddress(t: TestContext, address: string | null): void {
 const OPEN_NETWORK = JSON.stringify({ sandbox: { network: { allowAllUnixSockets: true, allowLocalBinding: false, allowedDomains: ["*"] } } });
 
 for (const [wanted, address, names, hosts, file, said, url] of SERVICES_UP) {
-  test(`a step with x-services ${String(wanted)} and ${address === null ? "no ~/.hive/address" : `${JSON.stringify(address)} in ~/.hive/address`} brings up ${names.join(", ")} on ${hosts.join(" and ")} in the card's own Compose project before its agent starts, tells the agent where they are on 127.0.0.1${url === null ? "" : ", and where the app is on the tailnet"}, and its commands may reach only this Mac`, async (t) => {
+  test(`a step with x-services ${String(wanted)} and ${address === null ? "no ~/.hive/address" : `${JSON.stringify(address)} in ~/.hive/address`} brings up ${names.join(", ")}, the data on 127.0.0.1 alone and the app on ${hosts.join(" and ")}, in the card's own Compose project before its agent starts, tells the agent where they are on 127.0.0.1${url === null ? "" : ", and where the app is on the tailnet"}, and its commands may reach only this Mac`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", SERVICES_YAML);
     commitToOrigin(".claude/settings.json", OPEN_NETWORK);
@@ -1837,9 +1847,11 @@ for (const [wanted, address, names, hosts, file, said, url] of SERVICES_UP) {
     const { services } = parse(docker.compose());
     assert.deepEqual(Object.keys(services), ["db", "cache", "web"], "it is the repo's Compose file");
     for (const one of Object.values(services)) assert.deepEqual((one as { labels: object }).labels, { "hive.worktree": checkout });
+    assert.deepEqual(services.db.ports, [{ target: 5432, host_ip: "127.0.0.1" }], "no other device can reach a data service");
+    assert.deepEqual(services.cache.ports, [{ target: 6379, host_ip: "127.0.0.1" }], "no other device can reach a data service");
     assert.deepEqual(
-      services.db.ports,
-      hosts.map((host) => ({ target: 5432, host_ip: host })),
+      services.web.ports,
+      hosts.map((host) => ({ target: 3000, host_ip: host })),
     );
     const spoken = errors.mock.calls.map((call) => String(call.arguments[0])).filter((one) => one.includes("~/.hive/address"));
     if (said === null) assert.deepEqual(spoken, []);

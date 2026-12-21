@@ -16,8 +16,11 @@ function line(entry: Partial<Entry> & Pick<Entry, "step" | "event">): string {
   return JSON.stringify({ time: "2026-12-20T09:00:00.000Z", ...entry });
 }
 
-/** No send-back, question or failed run of the tests. */
-const NONE = ["", "Sent back from review to build: 0 times, on 0 cards", "Asked the human: 0 times, on 0 cards", "Test runs that failed: 0, on 0 cards"];
+/** No send-back, question, failed run of the tests or flaky run. */
+const NONE = ["", "Sent back from review to build: 0 times, on 0 cards", "Asked the human: 0 times, on 0 cards", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0"];
+
+/** The trees of two contents of a checkout. */
+const [T1, T2] = ["a".repeat(40), "b".repeat(40)];
 
 /** Each row is what the log has, and what hive log says of it. The steps' lines are what the README's jq line gave, with the dollars always in cents. */
 const LOGS: [what: string, lines: string[], said: string[]][] = [
@@ -56,6 +59,81 @@ const LOGS: [what: string, lines: string[], said: string[]][] = [
       "Sent back from review to build: 2 times, on 2 cards",
       "Asked the human: 2 times, on 1 card",
       "Test runs that failed: 2, on 1 card",
+      "Flaky runs: 0",
+    ],
+  ],
+  [
+    "one flaky run",
+    [
+      line({ card: "a", run: "1", step: "build/tests", event: "started", tree: T1 }),
+      line({ card: "a", run: "1", step: "build/tests", event: "failed", seconds: 60, tree: T1, failedTests: [{ name: "a test", file: "test/a.test.ts" }] }),
+      line({ card: "a", run: "1", step: "build/tests", event: "started", tree: T1 }),
+      line({ card: "a", run: "1", step: "build/tests", event: "passed", seconds: 60, tree: T1 }),
+    ],
+    ["build/tests: 2 runs, 2 minutes, $0.00", "", "Sent back from review to build: 0 times, on 0 cards", "Asked the human: 0 times, on 0 cards", "Test runs that failed: 1, on 1 card", "Flaky runs: 1, on 1 card"],
+  ],
+  [
+    "flaky runs on a card, in a routine and twice before one pass, beside runs that aren't flaky",
+    [
+      // Flaky: a failure, then a pass on the same tree, in another step of the same run.
+      line({ card: "a", run: "1", step: "build/tests", event: "failed", seconds: 60, tree: T1 }),
+      line({ card: "a", run: "1", step: "pr/tests", event: "passed", seconds: 60, tree: T1 }),
+      // In a routine.
+      line({ step: "flaky-tests/tests", event: "failed", seconds: 60, tree: T1 }),
+      line({ step: "flaky-tests/tests", event: "passed", seconds: 60, tree: T1 }),
+      // Twice before one pass.
+      line({ card: "b", run: "1", step: "build/tests", event: "failed", seconds: 60, tree: T2 }),
+      line({ card: "b", run: "1", step: "build/tests", event: "failed", seconds: 60, tree: T2 }),
+      line({ card: "b", run: "1", step: "build/tests", event: "passed", seconds: 60, tree: T2 }),
+      // Not flaky: a failure of areas then a pass, and a failure then a pass of areas.
+      line({ card: "c", run: "1", step: "build/tests", event: "failed", seconds: 60, tree: T1, areas: ["tests"] }),
+      line({ card: "c", run: "1", step: "build/tests", event: "passed", seconds: 60, tree: T1 }),
+      line({ card: "d", run: "1", step: "build/tests", event: "failed", seconds: 60, tree: T1 }),
+      line({ card: "d", run: "1", step: "build/tests", event: "passed", seconds: 60, tree: T1, areas: ["tests"] }),
+      // A pass with another tree.
+      line({ card: "e", run: "1", step: "build/tests", event: "failed", seconds: 60, tree: T1 }),
+      line({ card: "e", run: "1", step: "build/tests", event: "passed", seconds: 60, tree: T2 }),
+      // A pass in another run of the same card name, and a pass of another routine.
+      line({ card: "f", run: "1", step: "build/tests", event: "failed", seconds: 60, tree: T1 }),
+      line({ card: "f", run: "2", step: "build/tests", event: "passed", seconds: 60, tree: T1 }),
+      line({ step: "other/tests", event: "failed", seconds: 60, tree: T2 }),
+      line({ card: "g", run: "1", step: "build/tests", event: "passed", seconds: 60, tree: T2 }),
+      // A pass before the failure, and a run that was stopped, which has only its started line.
+      line({ card: "h", run: "1", step: "build/tests", event: "passed", seconds: 60, tree: T1 }),
+      line({ card: "h", run: "1", step: "build/tests", event: "failed", seconds: 60, tree: T1 }),
+      line({ card: "h", run: "1", step: "build/tests", event: "started", tree: T1 }),
+      // Lines from before the tree was logged.
+      line({ card: "i", run: "1", step: "build/tests", event: "failed", seconds: 60 }),
+      line({ card: "i", run: "1", step: "build/tests", event: "passed", seconds: 60 }),
+    ],
+    [
+      "build/tests: 17 runs, 17 minutes, $0.00",
+      "flaky-tests/tests: 2 runs, 2 minutes, $0.00",
+      "other/tests: 1 runs, 1 minutes, $0.00",
+      "pr/tests: 1 runs, 1 minutes, $0.00",
+      "",
+      "Sent back from review to build: 0 times, on 0 cards",
+      "Asked the human: 0 times, on 0 cards",
+      "Test runs that failed: 11, on 8 cards",
+      "Flaky runs: 4, on 2 cards",
+    ],
+  ],
+  [
+    "the tests of a step that waited for a machine, on some of its lines, beside a routine's that have no wait, and waiting minutes that are a half",
+    [
+      line({ card: "a", run: "1", step: "build/tests", event: "passed", seconds: 120, waited: 0, cpu: 200 }),
+      line({ card: "a", run: "1", step: "build/tests", event: "failed", seconds: 240, waited: 90, cpu: 150.5 }),
+      line({ card: "a", run: "1", step: "build/tests", event: "passed", seconds: 60 }),
+      line({ step: "flaky-tests/tests", event: "passed", seconds: 60, cpu: 80 }),
+    ],
+    [
+      "build/tests: 3 runs, 7 minutes, 2 of them waiting, $0.00",
+      "flaky-tests/tests: 1 runs, 1 minutes, $0.00",
+      "",
+      "Sent back from review to build: 0 times, on 0 cards",
+      "Asked the human: 0 times, on 0 cards",
+      "Test runs that failed: 1, on 1 card",
+      "Flaky runs: 0",
     ],
   ],
   ["no line", [], [NOTHING_LOGGED]],
@@ -82,5 +160,5 @@ test("hive log, in a card's worktree, says that nothing is logged until there is
   assert.deepEqual([before.status, before.stdout], [0, `${NOTHING_LOGGED}\n`]);
   writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), `${line({ card: "a-card", run: "1", step: "plan", event: "needs-human", seconds: 120, cost: 0.5 })}\n`);
   const { status, stdout } = log();
-  assert.deepEqual([status, stdout.split("\n")], [0, ["plan: 1 runs, 2 minutes, $0.50", "", "Sent back from review to build: 0 times, on 0 cards", "Asked the human: 1 time, on 1 card", "Test runs that failed: 0, on 0 cards", ""]]);
+  assert.deepEqual([status, stdout.split("\n")], [0, ["plan: 1 runs, 2 minutes, $0.50", "", "Sent back from review to build: 0 times, on 0 cards", "Asked the human: 1 time, on 1 card", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0", ""]]);
 });

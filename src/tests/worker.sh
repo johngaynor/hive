@@ -11,7 +11,8 @@
 # how many there are in all, for hive to take out, when they report it in the
 # file that HIVE_TESTS_REPORT names.
 # Once they have ended, it puts there how much processor time they took, and which
-# failed with what is said of each.
+# failed with what is said of each, and then their load: how much processor time
+# they had taken every few seconds, as overdue.sh notes it.
 # When all have reported and the run still goes on a minute later, or when none
 # has reported for 5 minutes, it ends the run, which has then failed. In the
 # second case it also says which test files were still running, when the tests
@@ -20,17 +21,21 @@
 # stdin stays open for as long as the worker wants the run, so the run stops when
 # stdin ends, which it also does when the worker is killed.
 #
-# It exits as the tests did. 255 says they didn't run.
+# It exits as the tests did. 255 says they didn't run, and 254 that it ended them
+# itself, as above. Tests that exit with either have failed, and it exits with 1.
 #
 # With run as $2, it runs the tests: those of the areas that come after it, or
-# all of them when none do. With check as $2, it only says whether this machine
-# can take a run, by how it exits.
+# all of them when none do. With $shard set before this script, such as to 2/4,
+# they get TEST_SHARD=2/4, and run only that shard of the files. Without it, they
+# get no TEST_SHARD, even when the worker has one. With check as $2, it only says
+# whether this machine can take a run, by how it exits.
 # No $2 is a run of all the tests. A hive that was updated while it goes on, such
 # as a worker, gives none, as it reads this file anew for each run.
 #
 # On a Mac, the tests run in the sandbox of sandbox.sb, which worker.ts puts in
-# $sandbox_profile, with the checkout of hive that it runs from in $hive_checkout,
-# and which sandbox.sh sets up.
+# $sandbox_profile, with the checkout of hive that it runs from in $hive_checkout
+# and what the agents' sandbox hides in $hidden_places, and which sandbox.sh sets
+# up.
 # They can't read the keys and sign-ins in the home folder, ask the keychain for
 # a key, or write what runs later outside the sandbox, such as the shell's
 # profiles. A sandbox can't start inside another, and hive's own tests start
@@ -58,6 +63,7 @@ book=$books/$this_run
 name=$1
 what=${2-run}
 areas=${*:3}
+shard=${shard-}
 watcher=
 counter=
 testing=
@@ -191,34 +197,54 @@ tests_failed() {
 }
 
 # Says so every second that it has changed, and ends the run when it is overdue.
+# It notes the load of the run too, for the end of this script.
 keep_counting() {
-  local before= count
+  local before= count overdue
   exec 5>&2 2> /dev/null
   while sleep 1 && kill -0 $$; do
     count=$(counts "$report")
     [ "$count" = "$before" ] || tests_ended "$count"
     before=$count
     shell=$(cat "$book/shell") && [ -n "$shell" ] || continue
+    [ -n "$began" ] || began=$(cat "$book/began")
     group=$shell # It has one of its own, with nothing in it from before.
-    if is_overdue "$count"; then
+    is_overdue "$count"
+    overdue=$?
+    sample
+    keep "$spent" spent
+    keep "$load" load
+    if [ "$overdue" = 0 ]; then
       ! stop_run "$report" || : > "$book/overdue"
       return
     fi
-    echo "$ours" > "$book/ours.new" && mv "$book/ours.new" "$book/ours" # For finish, which may kill this partway.
+    keep "$ours" ours # For finish, which may kill this partway.
   done
+}
+
+# Keeps the text $1 in the file of $book named $2, whole, as this may be killed partway.
+keep() {
+  printf '%s\n' "$1" > "$book/$2.new" && mv "$book/$2.new" "$book/$2"
 }
 
 # times says how much processor time this shell has taken, and then, in a line of
 # its own, how much all that it has waited for has.
 # The areas are in the text of the command, since shells such as fish have no $@.
-# hive lets through only names that mean nothing to a shell (see AREA in tests.ts).
+# hive lets through only names that mean nothing to a shell (see AREA in tests.ts),
+# and only a shard such as 2/4 (see IS_SHARD in reach.ts), which this checks again.
 # env takes out hive's keys, which the shell's profile may have set. The worker
 # says which in keyless, but for one from before an update. unset isn't in fish.
 just_test() {
   export HIVE_TESTS_REPORT=$report
   # Nor does it give the tests what reaches GitHub, which a profile may set again.
-  local command="exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK just test $areas"
+  local sharding="-u TEST_SHARD"
+  if [ -n "$shard" ]; then
+    [[ $shard =~ ^[0-9]+/[0-9]+$ ]] || return 255
+    sharding="TEST_SHARD=$shard"
+  fi
+  local command="exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK $sharding just test $areas"
   if [ "$sandboxing" = own ]; then
+    # Of the home folder, the tests can write only the run's own folder, with their checkout and report, and the caches.
+    writable=$own
     sandbox_args
     HIVE_SANDBOX=$sealed "$sandbox" "${args[@]}" "${SHELL:-bash}" -lc "$command" 3<&- 4<&-
   else
@@ -237,7 +263,7 @@ choose_sandbox() {
     sandboxing=none
     return
   fi
-  [ -n "${sandbox_profile-}" ] && [ -n "${hive_checkout-}" ] && [ "$(type -t sandbox_kind)" = function ] || fail "its tests can't be sandboxed, since its worker started before an update of hive. Start it again"
+  [ -n "${sandbox_profile-}" ] && [ -n "${hive_checkout-}" ] && [ -n "${hidden_places-}" ] && [ "$(type -t sandbox_kind)" = function ] || fail "its tests can't be sandboxed, since its worker started before an update of hive. Start it again"
   sandbox_kind || fail "the sandbox for its tests can't start: $said"
 }
 
@@ -284,6 +310,7 @@ start keep_counting
 counter=$!
 disown "$counter" # Or a newer bash says that it was killed, in what hive shows.
 testing=yes
+date +%s > "$book/began"
 start just_test
 echo $! > "$book/shell"
 wait $!
@@ -294,6 +321,15 @@ counter=
 tests_ended "$(counts "$report")"
 printf "\036%s\036" "$(tail -n 1 "$book/times")"
 tests_failed "$report"
+# The load of the run, as the counter last noted it, with a line at its end.
+shell=$(cat "$book/shell")
+began=$(cat "$book/began")
+ours=$(cat "$book/ours" 2> /dev/null)
+spent=$(cat "$book/spent" 2> /dev/null)
+load=$(cat "$book/load" 2> /dev/null)
+sample end
+load_mark
 [ "$code" != 255 ] || code=1
-[ ! -e "$book/overdue" ] || [ "$code" != 0 ] || code=1
+[ "$code" != 254 ] || code=1
+[ ! -e "$book/overdue" ] || code=254
 exit "$code"

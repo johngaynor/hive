@@ -16,8 +16,11 @@ import { lockRun, saveRun } from "../src/card/run-file.ts";
 import { readTests } from "../src/tests/tests-report.ts";
 import { newWatch, pass } from "../src/watch/watch.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
+import { runRoutine } from "../src/routine/routine.ts";
 import { CLI, hiveTest, logOf, repoWithFile, startDispatcher, uses } from "./dispatching.ts";
-import { TAKES_AREAS, commands, fakeGh, newRun, until } from "./fake-claude.ts";
+import { TAKES_AREAS, answered, clonedRepo, commands, fakeGh, newRun, setEnv, until } from "./fake-claude.ts";
+
+const FLAKY = path.join(import.meta.dirname, "../routines/flaky-tests");
 
 /** Where the tests run, and what puts them there. It gives back the PATH's folder or the worker's home, where `just` reads a file "totals" and waits for a file "go". */
 export type Where = [where: string, set: (t: TestContext, just: string) => string | Promise<string>];
@@ -145,5 +148,34 @@ export function overdue([where, set]: Where): void {
     if (where !== "here") assert.deepEqual(readdirSync(path.join(home, "hive-tests")), []);
     writeFileSync(path.join(home, "again"), "");
     assert.equal(hiveTest(card.folder).status, 0, "the next run goes there, and ends as its tests do");
+  });
+}
+
+/** Tests that a routine's run in that place that hive ends as overdue keeps its load, as it keeps its output. */
+export function overdueLoad([where, set]: Where): void {
+  test(`a routine's run ${where} that hive ends as overdue keeps its load beside its output, with a line at its end`, async (t) => {
+    setEnv(t, "HIVE_LOAD_EVERY", "1");
+    const setAhead = clock(t); // First, so that a dispatcher has it too.
+    const home = await set(t, 'printf "total 2\\npassed one\\npassed two\\n" >> "$HIVE_TESTS_REPORT"; touch "$HOME/waits"; while :; do sleep 0.05; done');
+    const folder = commands(t, { claude: `here=$(dirname "$0"); hive test > "$here/said" 2>&1; cp -R .hive-runs "$here/given"; printf '%s' '${answered("s1", { report: "None is flaky.", card: null })}'` });
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("justfile");
+    const routine = runRoutine(FLAKY, checkout);
+
+    await until("the tests wait", () => existsSync(path.join(home, "waits")));
+    await setTimeout(2500); // It has noted some of the load, and looked at the tests.
+    setAhead(61);
+    const report = (await routine)!;
+    assert.match(report.text, /^1 run on \w{7}: 0 passed, 1 failed\./, report.text);
+    assert.ok(readFileSync(path.join(folder, "said"), "utf8").startsWith("Run 1 failed"), "the run was ended, and kept");
+
+    const kept = readFileSync(path.join(path.dirname(report.file), "run-1-load.txt"), "utf8");
+    assert.equal(readFileSync(path.join(folder, "given/run-1-load.txt"), "utf8"), kept, "the agent's copy is the report's");
+    const [first, ...lines] = kept.trimEnd().split("\n");
+    assert.match(first!, /^processors \d+$/);
+    const seconds = lines.map((line) => Number(/^(\d+) \d+\.\d\d$/.exec(line)?.[1]));
+    assert.ok(seconds.length >= 2 && seconds[0]! < 61, `it was noted while the tests ran: ${kept}`);
+    assert.ok(seconds.at(-1)! >= 61, `the last line is at the run's end, which the clock has ahead: ${kept}`);
+    assert.deepEqual(seconds, seconds.toSorted((a, b) => a - b), kept);
   });
 }

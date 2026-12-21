@@ -47,7 +47,7 @@ test("the Compose file leaves each host port to Docker, checks each service's he
   assert.deepEqual(serviceLines(services), ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"]);
 });
 
-/** Each row is what ~/.hive/address holds, or null where there is no such file, the addresses that each port is published on, and what is said of why the file's address was left out, or null where nothing is. */
+/** Each row is what ~/.hive/address holds, or null where there is no such file, the addresses that each command service's port is published on, while a data service's is on 127.0.0.1 alone, and what is said of why the file's address was left out, or null where nothing is. */
 const ADDRESSES: [held: string | null, hosts: string[], why: RegExp | null][] = [
   [null, ["127.0.0.1"], null],
   ["", ["127.0.0.1"], null],
@@ -58,7 +58,7 @@ const ADDRESSES: [held: string | null, hosts: string[], why: RegExp | null][] = 
 ];
 
 for (const [held, hosts, why] of ADDRESSES) {
-  test(`with ${held === null ? "no ~/.hive/address" : `${JSON.stringify(held)} in ~/.hive/address`}, each port is published on ${hosts.join(" and ")} alone`, (t) => {
+  test(`with ${held === null ? "no ~/.hive/address" : `${JSON.stringify(held)} in ~/.hive/address`}, a database's port is published on 127.0.0.1 alone, and a command's on ${hosts.join(" and ")}`, (t) => {
     const file = path.join(homedir(), ".hive", "address");
     mkdirSync(path.dirname(file), { recursive: true });
     if (held === null) rmSync(file, { force: true });
@@ -69,10 +69,7 @@ for (const [held, hosts, why] of ADDRESSES) {
     if (why === null) assert.equal(addresses.why, undefined);
     else assert.match(addresses.why ?? "", why);
     const { services: compose } = parse(composeFile(parseHiveFile(EXAMPLE).services, "/repos/shop", addresses.hosts));
-    assert.deepEqual(
-      compose.db.ports,
-      hosts.map((host) => ({ target: 5432, host_ip: host })),
-    );
+    assert.deepEqual(compose.db.ports, [{ target: 5432, host_ip: "127.0.0.1" }], "no other device can reach a data service");
     assert.deepEqual(
       compose.web.ports,
       hosts.map((host) => ({ target: 3000, host_ip: host })),

@@ -11,10 +11,11 @@ import { setTimeout } from "node:timers/promises";
 import { testsReport } from "../../src/tests/tests-report.ts";
 import { RUNS_HERE, startTest } from "../dispatching.ts";
 import { commands, until } from "../fake-claude.ts";
-import { HERE, NONE_FOR_LONG, STILL_RUNNING, UNTIL_GO, clock, overdue } from "../fake-machines.ts";
+import { HERE, NONE_FOR_LONG, STILL_RUNNING, UNTIL_GO, clock, overdue, overdueLoad } from "../fake-machines.ts";
 import "../leftovers.ts";
 
 overdue(HERE);
+overdueLoad(HERE);
 
 /** Each row is another way to report that doesn't say that all the tests have ended. */
 const REPORTS: [what: string, report: string][] = [

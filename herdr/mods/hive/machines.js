@@ -10,7 +10,8 @@
 // While a dispatcher runs, each card has an On / Off pair in its head row,
 // which switches the machine on or off for test runs through turn.ts, as hive
 // machine on and off do. The card shows the new state once the Tests section
-// has read it again.
+// has read it again. Its first tag then is the machine's tier, such as tier 2,
+// which hive machine tier sets.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
@@ -42,19 +43,19 @@ const FULL_DISK = { disk: ok({ total: 494e9, free: 44e9 }) };
 const HIGH = { ...MAC, cpu: ok(79), swap: ok({ used: 1.2 * GB, total: 4 * GB }) };
 const MINI = { ...MAC, chip: "M4", cores: 10, memory: 24 * GB, gpu: ok({ use: 3, cores: 10 }), mem: ok({ used: 14.9 * GB, total: 24 * GB }) };
 const OFF = { unreachable: "ssh: connect to host mini-3 port 22: Operation timed out" };
-const SWITCHED_OFF = { state: "off", text: "off", more: "switched off for test runs", since: 0, isOff: true };
+const SWITCHED_OFF = { state: "off", text: "off", more: "switched off for test runs", since: 0, isOff: true, tier: 1 };
 // Each is another machine as the Tests section has it while a dispatcher runs, and what it said each time that it was read, which is nothing yet for the last one.
 const OTHERS = {
-  "you@mini-1": [{ state: "busy", text: "add-a-json-flag · build", more: "add-a-json-flag · build, in /code/add-a-json-flag", since: 0, isOff: false }, MINI],
-  "mini-2": [{ state: "idle", text: "idle", more: null, since: 0, isOff: false }, { ...MINI, ...FULL_DISK, os: ok("27.1"), update: ok("27.2.1") }],
-  "mini-3": [{ state: "idle", text: "idle", more: null, since: 0, isOff: false }, MINI, OFF],
-  "mini-4": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: 0, isOff: false }, OFF],
-  "mini-5": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: 0, isOff: false }, MINI],
-  "mini-6": [{ state: "idle", text: "idle", more: null, since: null, isOff: false }, { ...MINI, chip: null, cores: null, memory: null, up: null, cpu: { problem: "top isn't there" } }],
-  "mini-7": [{ state: "idle", text: "idle", more: null, since: 0, isOff: false }, { problem: "bash: not found" }],
-  "mini-8": [{ state: "idle", text: "idle", more: null, since: 0, isOff: false }],
+  "you@mini-1": [{ state: "busy", text: "add-a-json-flag · build", more: "add-a-json-flag · build, in /code/add-a-json-flag", since: 0, isOff: false, tier: 2 }, MINI],
+  "mini-2": [{ state: "idle", text: "idle", more: null, since: 0, isOff: false, tier: 1 }, { ...MINI, ...FULL_DISK, os: ok("27.1"), update: ok("27.2.1") }],
+  "mini-3": [{ state: "idle", text: "idle", more: null, since: 0, isOff: false, tier: 1 }, MINI, OFF],
+  "mini-4": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: 0, isOff: false, tier: 2 }, OFF],
+  "mini-5": [{ state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: 0, isOff: false, tier: 1 }, MINI],
+  "mini-6": [{ state: "idle", text: "idle", more: null, since: null, isOff: false, tier: 1 }, { ...MINI, chip: null, cores: null, memory: null, up: null, cpu: { problem: "top isn't there" } }],
+  "mini-7": [{ state: "idle", text: "idle", more: null, since: 0, isOff: false, tier: 1 }, { problem: "bash: not found" }],
+  "mini-8": [{ state: "idle", text: "idle", more: null, since: 0, isOff: false, tier: 3 }],
   "mini-9": [SWITCHED_OFF, MINI],
-  "mini-10": [{ state: "busy", text: "export-orders · build", more: "export-orders · build, in /code/export-orders", since: 0, isOff: true }, MINI],
+  "mini-10": [{ state: "busy", text: "export-orders · build", more: "export-orders · build, in /code/export-orders", since: 0, isOff: true, tier: 3 }, MINI],
 };
 /** How the switch of a machine of the samples stands, by its name: being clicked, or failed. The others are as ever. */
 const TURNING = {
@@ -191,8 +192,8 @@ function page(t, id, cards, width, turn) {
       .when(row.length < across, (el) => el.child(div().flex_1().min_w(0)))));
 }
 
-/** One machine, as readings.js has it, with its switch while a dispatcher runs, and why the last click on that failed, in red. */
-function card(t, id, { name, full, state, about, tip, verdict, tags, rows, last, isOff, stand, turning }, turn) {
+/** One machine, as readings.js has it, with its switch and its tier, the first of its tags, while a dispatcher runs, and why the last click on that switch failed, in red. */
+function card(t, id, { name, full, state, about, tip, verdict, tags, rows, last, isOff, tier, stand, turning }, turn) {
   // Herdr has no name of its own for a warning. The colour of what needs you is the same orange.
   const ink = { ok: t.foreground, warning: t.blocked, critical: t.ansi1 };
   const why = turning?.why ?? null;
@@ -205,10 +206,15 @@ function card(t, id, { name, full, state, about, tip, verdict, tags, rows, last,
     .child(v_flex().gap(6)
       .child(div().id(`${id}-about`).truncate().when(state === "unreachable", (el) => el.text_color(t.ansi1)).when(tip !== "", (el) => el.tooltip(tip)).child(about))
       .when(why !== null, (el) => el.child(div().id(`${id}-why`).truncate().text_color(t.ansi1).tooltip(why).child(why)))
-      .child(h_flex().flex_wrap().gap(6).children(tags.map((tag) => div().flex_none().px(6).py(1).bg(t.surface).border_1().border_color(t.border).text_size(11).child(tag)))))
+      .child(h_flex().id(`${id}-tags`).flex_wrap().gap(6)
+        .when(typeof tier === "number", (el) => el.child(tagOf(t, `tier ${tier}`).id(`${id}-tier`)))
+        .children(tags.map((tag) => tagOf(t, tag)))))
     .child(v_flex().flex_1().justify_around().gap(10).py(10).border_t(1).border_b(1).border_color(t.border).children(rows.map((row) => reading(t, `${id}-${row.name}`, row, ink))))
     .child(div().truncate().text_size(11).text_color(last.warning ? t.blocked : t.dim).child(last.text));
 }
+
+/** A tag of a card, as the design's Tag has it. */
+const tagOf = (t, text) => div().flex_none().px(6).py(1).bg(t.surface).border_1().border_color(t.border).text_size(11).child(text);
 
 /** The On / Off pair of a card, with the one that is so lit. A click on the other switches the machine. While a click is under way, the pair is dimmed and takes no other. */
 function pair(t, id, isOff, busy, turn) {

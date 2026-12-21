@@ -1,16 +1,19 @@
 #!/usr/bin/env node
-// The command line: reads the command, calls the engine and prints what it
-// gives back. It decides nothing itself.
+// The command line: parses the command and dispatches it, to a function of its
+// group's file in src/cli/ or of its own here, which calls the engine and
+// prints what it gives back.
 
 import { mkdirSync } from "node:fs";
 import { isIPv6 } from "node:net";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
-import { inspect, parseArgs, styleText } from "node:util";
-import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./card/breakdown.ts";
-import { headOf, linked, putInIssue, readCard, settleQuestion, startHint } from "./card/card.ts";
-import type { Card, NewIssue } from "./card/card.ts";
-import { SessionError } from "./agent/claude.ts";
+import { inspect, styleText } from "node:util";
+import { linked, putInIssue, readCard, settleQuestion, startHint } from "./card/card.ts";
+import type { NewIssue } from "./card/card.ts";
+import { STUCK, afterwards, goOn, runSteps, runsOn } from "./card/go-on.ts";
+import type { Tell } from "./card/go-on.ts";
+import { begin, startIssueCard } from "./card/issue-start.ts";
+import type { IssueStart } from "./card/issue-start.ts";
 import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./git/code.ts";
 import { readRepo } from "./spec/commands.ts";
 import { changedAreas } from "./tests/changed.ts";
@@ -21,8 +24,8 @@ import { logSummary } from "./card/log-summary.ts";
 import { DESIGN_KINDS, isSaved, ownDesignFiles, ownDesignFolder, recordSaved, savedDesign, spaceNamed, whenSaved } from "./spec/design.ts";
 import { designsOf } from "./spec/designs-of.ts";
 import type { DesignKind, NamedDesign, NamedDesigns } from "./spec/design.ts";
-import { CARRY_ON, isInChat, keepOutput, routineUnderWay, startApart, takeHanded, underWay } from "./card/detach.ts";
-import type { Apart, Kept } from "./card/detach.ts";
+import { CARRY_ON, isInChat, routineUnderWay, startApart, takeHanded } from "./card/detach.ts";
+import type { Apart } from "./card/detach.ts";
 import { AlreadyRuns, dispatch, portIn } from "./tests/dispatcher.ts";
 import { noteCard } from "./routine/ended.ts";
 import { HiveError } from "./error.ts";
@@ -36,132 +39,30 @@ import { notify, pair, sendTest, unpair } from "./notify/run.ts";
 import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "./tests/reach.ts";
 import { routines, runRoutine } from "./routine/routine.ts";
 import type { ReportCard } from "./card/card.ts";
-import { answerGate, resumeRun, runCard } from "./card/run.ts";
-import { MOST_TIMES, isFinished, issuesShown, position, waitsFor } from "./card/position.ts";
-import type { Stop } from "./card/run.ts";
+import { answerGate, resumeRun } from "./card/run.ts";
+import { position } from "./card/position.ts";
 import { checkoutOf } from "./git/git.ts";
 import { carriedIn, holdOf, readRun, saveEnding, saveRun } from "./card/run-file.ts";
-import type { CardStart, Handoff, Run } from "./card/run-types.ts";
-import { RECIPES, composeFile, serviceAddresses, serviceLines, servicesDown } from "./spec/services.ts";
+import type { Handoff, Run } from "./card/run-types.ts";
+import { RECIPES, composeFile, serviceAddresses, serviceLines } from "./spec/services.ts";
 import { lockWatch, watchOf } from "./watch/watch-file.ts";
-import { holdRun, isStartedElsewhere, startCard } from "./card/start.ts";
-import { factoryOf, listSpaces, repoOfSpace, spaceDesigns, spaceLabel, spaceOf, spaceOfRepos, whoseFactory } from "./spec/space.ts";
+import { holdRun } from "./card/start.ts";
+import { factoryOf, listSpaces, spaceDesigns, spaceLabel, spaceOf, spaceOfRepos, whoseFactory } from "./spec/space.ts";
 import type { SpaceListing, SpaceOfRepos } from "./spec/space.ts";
-import { changeRepo, newSpace, removeSpace, renameSpace, setDesign, setFactory } from "./spec/space-edit.ts";
-import type { SpaceChange, SpaceRemoval } from "./spec/space-edit.ts";
 import { hearInterrupt } from "./card/stop.ts";
 import { keepWatch, newWatch } from "./watch/watch.ts";
 import type { Status } from "./watch/watch-types.ts";
 import { leftOpen } from "./watch/watch-close.ts";
 import { runTests } from "./tests/tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
-import type { IssueName } from "./trackers/tracker.ts";
 import { keepAwake, sandboxNote, work } from "./tests/worker.ts";
-import { dropWorktree, worktreesOf, wrongWith } from "./git/worktree.ts";
+import { worktreesOf, wrongWith } from "./git/worktree.ts";
+import { HIVE, checkout, checkoutHere, commands, complain, fail, say } from "./cli/out.ts";
+import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
+import { USAGE } from "./cli/usage.ts";
 
-/** How to call this hive, for commands the person can copy. */
-const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
-
-const USAGE = `Usage:
-  hive show <factory>         Check a factory and print its steps
-  hive show <factory> --mermaid
-                              Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
-  hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, its own factories and hive's,
-                              and what is wrong with any that can't be used. With --json, for a program, with each usable factory's graph
-  hive space new <name> --repo <main folder> [--factory <factory>] [--dry-run] [--json]
-                              Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
-                              the factory, hive:default when none is given. Each check is made first, and a refusal writes nothing.
-                              With --dry-run, say what would be written and write nothing. With --json, for a program
-  hive space factory <space> <factory> [--dry-run] [--json]
-                              Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
-                              The file's comments and other keys stay as they were, and cards under way keep their factory.
-                              Each check is made first, and a refusal writes nothing. --dry-run and --json as above
-  hive space design <space> <system|prototypes> <link> [--dry-run] [--json]
-  hive space design <space> <system|prototypes> --remove [--dry-run] [--json]
-                              Set the link of that design under design in the space's hive.yaml, one https://claude.ai/ link with
-                              artifact in its path, or with --remove take it out. The file's comments and other keys stay as they were,
-                              and cards under way keep their copy. Each check is made first, and a refusal writes nothing. --dry-run and --json as above
-  hive space repo <space> <main folder> [--dry-run] [--json]
-  hive space repo <space> --remove [--dry-run] [--json]
-                              Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out.
-                              Each check is made first, and a refusal changes nothing. A watch of either repo has to be started again
-  hive space rename <space> <new name> [--label] [--dry-run] [--json]
-                              Rename the space's folder, unless a card is under way through one of its own factories. Say how many
-                              open issues still have the old label Space/<space>, and when a watch has to be started again.
-                              With --label, rename that label in Linear to Space/<new name> first, and the folder only once it is
-  hive space remove <space> [--dry-run] [--json]
-                              Delete the space's folder, the links in its repos and its own factories, and never a repo that a link leads to.
-                              It refuses while anything in its repos is no link, or a card under way goes through one of its own factories.
-                              With --dry-run, say what would be removed and remove nothing. With --json, for a program
-  hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
-                              The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
-  hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
-  hive answer <text>          In a card's worktree, answer what its run asks you,
-                              or tell a step that failed or stopped what to do differently
-  hive resume                 In a card's worktree, pick up its run, such as at a step that failed
-  hive stop                   In a card's worktree, stop its run, whichever terminal it is in, or only this card when hive watch runs it.
-                              No watch runs it again until resume or answer goes on with it.
-                              One that waits on its pull request is held too: no watch sends it back, and GitHub doesn't merge it by itself
-  hive test [<area>...]       Run all the tests of the checkout you are in with just test, as a card's agents do.
-                              They run through hive dispatcher while that runs, also on each machine with a hive worker.
-                              Otherwise they run here, at once.
-                              With areas, run only those, wherever that is, when just test takes them
-  hive test --changed         Run only the areas of what changed against origin's default branch, committed or not, after saying which and why.
-                              A file that it can't place by its path runs all the tests
-  hive dispatcher             Take every hive test on this computer and run one at a time, until you stop it.
-                              Each card has a queue, and each routine, and each checkout where you run hive test, and the queues take turns
-  hive worker <address> [<name>]
-                              On another computer, run what the dispatcher at that address has waiting too, one at a time, until you stop it.
-                              The name is what ssh knows this computer by, when that isn't its hostname
-  hive install worker <address> [<name>]
-                              On a Mac, have that worker start now, at each login and again each time that it ends,
-                              in place of the one that was installed before
-  hive uninstall worker       Stop the worker that was installed, and have it start no more
-  hive install dispatcher     On a Mac, have the dispatcher start now, at each login and again when it crashes or ends with an error.
-                              One that runs already goes on, and once you stop it, it stays off until the next login
-  hive uninstall dispatcher   Stop the dispatcher that was installed, and have it start no more
-  hive machine off <name>     Have the dispatcher give that machine no new runs, by the name that Tests in Herdr shows, such as "this Mac".
-                              Its worker stays up, and a run that it has goes on to its end. It stays so until hive machine on
-  hive machine on <name>      Have the dispatcher give that machine runs again
-  hive machine tier <name> <n>
-                              Have the dispatcher give that machine a run only when no machine of a lower tier is free.
-                              Every machine is in tier 1 until it is set, also one that isn't connected yet
-  hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
-                              The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
-  hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
-  hive notifier unpair        Forget the chat that is paired
-  hive notifier test          Send the chat that is paired a test message, whether or not the notifier runs
-  hive install notifier       On a Mac, have the notifier start now, at each login and again when it crashes or ends with an error.
-                              One that runs already goes on, and once you stop it, it stays off until the next login
-  hive uninstall notifier     Stop the notifier that was installed, and have it start no more
-  hive do <routine>           Do a routine on the repo you are in, which ends in a report and changes nothing there.
-                              It can make an issue too, in the team that the repo's hive.yaml names, and start its card,
-                              or add to the open one it made before.
-                              With no name, list the routines there are
-  hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
-  hive log                    Sum up the log of the repo you are in: for each step its runs, minutes and dollars, then how often
-                              review sent a card back to build, a step asked you and a run of the tests failed, each with on how many cards
-  hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
-  hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
-                              of the Linear team that the repo's hive.yaml names
-  hive design                 List the designs on claude.ai that the hive.yaml of the repo's space or the repo's own names, the space's
-                              winning, each with the folder that a chat saves its files into, and when they were saved there.
-                              In the folder of a space with several repos, list only those that the space's hive.yaml names
-  hive design saved <system|prototypes>
-                              Record that a chat has just saved that design's files, from the link that hive design lists.
-                              Each card's worktree made from then on gets a copy of them
-  hive design card <issue>    Make and print the folder that a chat saves the files of the design that the issue links itself into,
-                              before its card starts, and list those saved there. Each step of the card gets a copy of them
-  hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
-                              then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
-  hive install watch <repo folder>...
-                              On a Mac, have a watch of each of these repos start at each login, and only then
-  hive uninstall watch [<repo folder>...]
-                              Have the watches of these repos start at login no more, or with none named, all of them.
-                              One that runs goes on`;
-
-/** What carries on a run that is stuck at a step: as it was, or with what to do differently. */
-const STUCK = ["resume", 'answer "<what to change>"'];
+/** How what runs a card's steps prints. Here, before the command is read, since it is a const. */
+const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), hive: HIVE };
 
 /** Says why this hive ends to the watch that started it for a card, if one did. */
 let tellWatch: (why: string) => void = () => {};
@@ -219,21 +120,6 @@ try {
   fail(error.message);
 }
 
-/** Prints it on stdout. All that hive says goes through this or complain, since it may hold what others wrote, which must not act on the terminal. */
-function say(text: string): void {
-  console.log(plain(text));
-}
-
-/** Prints it on stderr, as say does on stdout. */
-function complain(text: string): void {
-  console.error(plain(text));
-}
-
-function fail(message: string, code = 1): void {
-  complain(message);
-  process.exitCode = code;
-}
-
 /** Ends hive at once on an error that it doesn't expect, as node would, but with what it prints made safe. */
 function crash(error: unknown): never {
   complain(inspect(error));
@@ -252,7 +138,7 @@ function show(factory: Factory): string {
     if (!step.push) lines.push("  may not commit, push or open a pull request");
     if (step.services !== "none") lines.push(`  brings up services: ${typeof step.services === "string" ? step.services : step.services.join(", ")}`);
     if (step.keepServices) lines.push("  keeps its services up while its pull request is open");
-    for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}`);
+    for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}${gate.label === undefined ? "" : ` Only for a card with the label ${gate.label}`}`);
     for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
   }
   return lines.join("\n");
@@ -283,162 +169,6 @@ function factoriesText(spaces: SpaceListing[]): string {
     .join("\n\n");
 }
 
-/** hive space new, with what follows `new`: makes the space, and says what it wrote, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
-function spaceNew(rest: string[]): void {
-  let parsed;
-  try {
-    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { repo: { type: "string" }, factory: { type: "string" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
-  } catch {
-    return fail(USAGE, 2);
-  }
-  const { positionals, values } = parsed;
-  if (positionals.length !== 1 || values.repo === undefined) return fail(USAGE, 2);
-  sayChange(values.json === true, () => newSpace({ name: positionals[0]!, repo: values.repo!, factory: values.factory, dryRun: values["dry-run"] === true }), ({ space, folder, written }) =>
-    written ? `Made the space ${space} in ${folder}:` : `The space ${space} would be made in ${folder}, but --dry-run writes nothing:`,
-  );
-}
-
-/** hive space repo, with what follows `repo`: puts the repo whose main folder it is given in the space in place of the links that it has, or with --remove takes them out, and says what it wrote, as spaceNew does. */
-function spaceRepo(rest: string[]): void {
-  let parsed;
-  try {
-    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { remove: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
-  } catch {
-    return fail(USAGE, 2);
-  }
-  const { positionals, values } = parsed;
-  const remove = values.remove === true;
-  if (positionals.length !== (remove ? 1 : 2)) return fail(USAGE, 2);
-  sayChange(values.json === true, () => changeRepo({ space: positionals[0]!, repo: remove ? null : positionals[1]!, dryRun: values["dry-run"] === true }), ({ space, folder, written }) => {
-    if (remove) return written ? `Took the repo out of the space ${space} in ${folder}:` : `The repo of the space ${space} would be taken out in ${folder}, but --dry-run writes nothing:`;
-    return written ? `Changed the repo of the space ${space} in ${folder}:` : `The repo of the space ${space} would be changed in ${folder}, but --dry-run writes nothing:`;
-  });
-}
-
-/** hive space factory, with what follows `factory`: sets the factory that the space's hive.yaml names, and says what it wrote, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
-function spaceFactory(rest: string[]): void {
-  let parsed;
-  try {
-    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
-  } catch {
-    return fail(USAGE, 2);
-  }
-  const { positionals, values } = parsed;
-  if (positionals.length !== 2) return fail(USAGE, 2);
-  sayChange(values.json === true, () => setFactory({ space: positionals[0]!, factory: positionals[1]!, dryRun: values["dry-run"] === true }), ({ space, folder, written }) =>
-    written ? `Set the factory of the space ${space} in ${folder}:` : `The factory of the space ${space} would be set in ${folder}, but --dry-run writes nothing:`,
-  );
-}
-
-/** hive space design, with what follows `design`: sets the link of a design that the space's hive.yaml names, or with --remove takes it out, and says what it wrote, as spaceFactory does. A set of arguments that it can't take is the usage, with exit 2. */
-function spaceSetDesign(rest: string[]): void {
-  let parsed;
-  try {
-    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { remove: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
-  } catch {
-    return fail(USAGE, 2);
-  }
-  const { positionals, values } = parsed;
-  const remove = values.remove === true;
-  if (positionals.length !== (remove ? 2 : 3)) return fail(USAGE, 2);
-  const [name, kind] = [positionals[0]!, positionals[1]!];
-  sayChange(values.json === true, () => setDesign({ space: name, kind, link: remove ? null : positionals[2]!, dryRun: values["dry-run"] === true }), ({ space, folder, written, hiveYaml }) => {
-    if (remove && hiveYaml.removed.length === 0) return `Nothing to take out of the space ${space} in ${folder}:`;
-    if (remove) return written ? `Took the ${kind} design out of the space ${space} in ${folder}:` : `The ${kind} design of the space ${space} would be taken out in ${folder}, but --dry-run writes nothing:`;
-    return written ? `Set the ${kind} design of the space ${space} in ${folder}:` : `The ${kind} design of the space ${space} would be set in ${folder}, but --dry-run writes nothing:`;
-  });
-}
-
-/** Says what `change` did, under the header that `header` gives it, or with `json` all of it for a program. A refusal with `json` is { refused } on stdout, with exit 1, and without it is thrown. */
-function sayChange(json: boolean, change: () => SpaceChange, header: (change: SpaceChange) => string): void {
-  let done: SpaceChange;
-  try {
-    done = change();
-  } catch (error) {
-    if (!json || !(error instanceof HiveError)) throw error;
-    say(JSON.stringify({ refused: error.message }, null, 2));
-    process.exitCode = 1;
-    return;
-  }
-  say(json ? JSON.stringify(done, null, 2) : spaceChangeText(header(done), done));
-}
-
-/** hive space rename, with what follows `rename`: renames the space's folder, and says what it did and left as it was, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
-async function spaceRename(rest: string[]): Promise<void> {
-  let parsed;
-  try {
-    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { "dry-run": { type: "boolean" }, json: { type: "boolean" }, label: { type: "boolean" } } });
-  } catch {
-    return fail(USAGE, 2);
-  }
-  const { positionals, values } = parsed;
-  if (positionals.length !== 2) return fail(USAGE, 2);
-  // It asks Linear, so it is awaited here, and sayChange then says what it gave or why it refused, as for the others.
-  let done: SpaceChange | HiveError;
-  try {
-    done = await renameSpace({ space: positionals[0]!, to: positionals[1]!, dryRun: values["dry-run"] === true, label: values.label === true });
-  } catch (error) {
-    if (!(error instanceof HiveError)) throw error;
-    done = error;
-  }
-  sayChange(
-    values.json === true,
-    () => {
-      if (done instanceof HiveError) throw done;
-      return done;
-    },
-    ({ space, written, renamed, label }) => {
-      const [from, to] = [renamed!.from, renamed!.to];
-      const header = written ? `Renamed the space ${space} to ${path.basename(to)}: ${from} → ${to}` : `The space ${space} would be renamed to ${path.basename(to)}: ${from} → ${to}, but --dry-run writes nothing`;
-      if (label === undefined) return header;
-      if (label === null) return `${header}\nLinear has no label Space/${space} in the repo's team, so there was none to rename.`;
-      return `${header}\n${written ? `Renamed the label ${label.from} to ${label.to} in Linear.` : `The label ${label.from} would be renamed to ${label.to} in Linear, but --dry-run changes nothing there.`}`;
-    },
-  );
-}
-
-/** hive space remove, with what follows `remove`: removes the space, and says what it removed, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
-function spaceRemove(rest: string[]): void {
-  let parsed;
-  try {
-    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
-  } catch {
-    return fail(USAGE, 2);
-  }
-  const { positionals, values } = parsed;
-  if (positionals.length !== 1) return fail(USAGE, 2);
-  const json = values.json === true;
-  let removal: SpaceRemoval;
-  try {
-    removal = removeSpace({ name: positionals[0]!, dryRun: values["dry-run"] === true });
-  } catch (error) {
-    if (!json || !(error instanceof HiveError)) throw error;
-    say(JSON.stringify({ refused: error.message }, null, 2));
-    process.exitCode = 1;
-    return;
-  }
-  say(json ? JSON.stringify(removal, null, 2) : spaceRemovalText(removal));
-}
-
-/** What hive space remove removed, or would remove, for a person. */
-function spaceRemovalText({ space, folder, removed, links, factories, untouched }: SpaceRemoval): string {
-  const lines = [removed ? `Removed the space ${space} from ${folder}:` : `The space ${space} would be removed from ${folder}, but --dry-run deletes nothing:`];
-  for (const { link, to } of links.removed) lines.push(`  ${link} → ${to}, removed`);
-  for (const name of factories) lines.push(`  factories/${name}, deleted`);
-  if (untouched.length > 0) lines.push("Left as it is:", ...untouched.map((note) => `  ${note}`));
-  return lines.join("\n");
-}
-
-/** What a hive space command changed, or would change, for a person, under `header`. */
-function spaceChangeText(header: string, { hiveYaml, links, untouched }: SpaceChange): string {
-  const lines = [header];
-  if (hiveYaml.removed.length + hiveYaml.added.length > 0) lines.push("  hive.yaml:", ...hiveYaml.removed.map((line) => `    - ${line}`), ...hiveYaml.added.map((line) => `    + ${line}`));
-  for (const { link, to } of links.made) lines.push(`  ${link} → ${to}`);
-  for (const { link, to } of links.removed) lines.push(`  ${link} → ${to}, removed`);
-  if (untouched.length > 0) lines.push("Left as it is:", ...untouched.map((note) => `  ${note}`));
-  return lines.join("\n");
-}
-
 /** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. */
 async function outliving(work: () => Promise<void>): Promise<void> {
   if (!isInChat()) return work();
@@ -456,30 +186,11 @@ function tellApart(apart: Apart): number {
   return apart.code;
 }
 
-/** Says that a card or a routine that was started apart goes on, and where to read how. */
-function runsOn({ file, after, routine }: Kept): string {
-  if (routine !== undefined) return `The routine runs on by itself from here, also once this chat is closed. What it prints is kept in ${file}\nIt isn't done yet. To stop it before it is:\n  kill ${routine}`;
-  const moves = after === undefined ? "" : `\nIf the card is broken down, its worktree goes, and the file is then ${after}`;
-  return `The card runs on by itself from here, also once this chat or terminal is closed. What it prints is kept in ${file}${moves}`;
-}
-
 async function start(folder: string, text: string): Promise<void> {
   const factory = readFactory(folder);
   const from = checkout();
   spaceOf(from); // As startCard does, but before the card is read, so that what is said is the same whatever its tracker says.
-  await begin(from, folder, await readCard(text), (run) => goOn(factory, run));
-}
-
-/** Starts the card in the repo that `from` is of, says where it runs and through whose factory with `tell`, moves its issue, and does `work` on its run while that is kept to this hive. */
-async function begin(from: string, factory: string, card: Card, work: (run: Run) => Promise<void>, tell: (line: string) => void = say): Promise<void> {
-  const { run, branch, free } = startCard(from, factory, card);
-  try {
-    tell(`The card runs in ${run.folder}, on the branch ${branch}, through ${whoseFactory(run.factory)}.`);
-    if (card.begin !== undefined) tell(await card.begin()); // Only now, so that a card that doesn't start moves nothing.
-    await work(run);
-  } finally {
-    free();
-  }
+  await begin(from, folder, await readCard(text), (run) => goOn(factory, run, tell), say);
 }
 
 async function answer(text: string): Promise<void> {
@@ -491,7 +202,7 @@ async function answer(text: string): Promise<void> {
     saveRun(run);
     for (const line of lines) say(line);
     takeUp(run);
-    await goOn(factory, run);
+    await goOn(factory, run, tell);
   });
 }
 
@@ -502,7 +213,7 @@ async function resume(): Promise<void> {
     if (position(factory, run).gate !== undefined) say(run.handoffs.at(-1)!.text);
     else resumeRun(run);
     takeUp(run);
-    await goOn(factory, run);
+    await goOn(factory, run, tell);
   });
 }
 
@@ -519,7 +230,7 @@ async function carryOn(): Promise<void> {
   tellWatch = (why) => saveEnding(folder, why);
   try {
     const run = readRun(folder)!;
-    await runSteps(readFactory(run.factory), run);
+    await runSteps(readFactory(run.factory), run, tell);
     tellWatch("");
   } catch (error) {
     tellWatch(wrongWith(error));
@@ -618,63 +329,6 @@ function startMade(from: string, { issue, labelled, readsLabels }: NewIssue, lab
   }
   fail(`The card has its worktree, but hive couldn't run it there.${code === undefined ? ` ${why}` : ""} Its issue is ${linked(issue)}\nOnce that is put right, go on with it:\n${commands(folder, "resume")}`);
   return why;
-}
-
-/**
- * What came of the start of the card of an issue that hive made: it started, with
- * the step that it starts at, something else such as a watch started it first, or
- * it couldn't be started, with why, and its worktree when it got one. `said` is
- * what the start had to say until then, and `apart` what the hive that runs the
- * card said, when one was started.
- */
-type IssueStart =
-  | { became: "started"; step: string; said: string[]; apart: Apart }
-  | { became: "elsewhere"; said: string[] }
-  | { became: "failed"; why: string; folder?: string; said: string[]; apart?: Apart };
-
-/**
- * Starts the card of an issue that hive has just made, in the repo that `from` is
- * of, in the factory that the repo's space names, at the step that `label` leads
- * to, whether or not the issue has it. Another hive runs it, which goes on once
- * this one has ended. When something else started it first, such as a watch that
- * found the issue in Todo, it leaves the card to that. It prints nothing, and
- * gives back what came of it.
- */
-async function startIssueCard(from: string, { issue }: Pick<NewIssue, "issue">, label: string): Promise<IssueStart> {
-  const said: string[] = [];
-  let folder = "";
-  let start = "";
-  try {
-    const factory = factoryOf(from);
-    const card = await readCard(issue.link);
-    const work = async (run: Run) => {
-      folder = run.folder;
-      start = run.start ?? "";
-    };
-    await begin(from, factory, { ...card, labels: [...card.labels, label] }, work, (line) => said.push(line));
-  } catch (error) {
-    if (isStartedElsewhere(error, from, issue.name)) return { became: "elsewhere", said };
-    return { became: "failed", why: wrongWith(error), said };
-  }
-  try {
-    const apart = await startApart(folder, ["resume"]);
-    if ("kept" in apart || apart.code === 0) return { became: "started", step: start, said, apart };
-    return { became: "failed", why: apart.said.trim() || `hive resume ended with ${apart.code}`, folder, said, apart };
-  } catch (error) {
-    return { became: "failed", why: wrongWith(error), folder, said };
-  }
-}
-
-/** Starts the card of an issue that hive made of the card that a step of the run in `folder` gave, as startIssueCard does, and gives back what came of it for the step's hand-off. It never throws. */
-async function startStepsCard(folder: string, made: Pick<NewIssue, "issue">, label: string): Promise<CardStart> {
-  try {
-    const started = await startIssueCard(worktreesOf(folder).repo, made, label);
-    if (started.became === "started") return { started: started.step, runs: started.said[0] }; // The first that begin says is where the card runs.
-    if (started.became === "elsewhere") return { elsewhere: true };
-    return { why: started.why, ...(started.folder === undefined ? {} : { folder: started.folder }) };
-  } catch (error) {
-    return { why: wrongWith(error) };
-  }
 }
 
 /** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */
@@ -796,7 +450,9 @@ function services(): string {
   const lines = serviceLines(named).map((line) => `#   ${line}`);
   const { hosts, why } = serviceAddresses();
   if (why !== undefined) console.error(why); // Not with the rest, which is the Compose file as it stands.
-  const note = `# The Compose file that hive would run for them, with each port published on ${hosts.join(" and ")}, and each host port left to Docker:`;
+  const [loopback, ...others] = hosts;
+  const also = others.length === 0 ? "" : `, a command service's also on ${others.join(" and ")}`;
+  const note = `# The Compose file that hive would run for them, with each port published on ${loopback}${also}, and each host port left to Docker:`;
   return [`# The services that the hive.yaml of ${repo} names:`, ...lines, note, composeFile(named, here, hosts).trimEnd()].join("\n");
 }
 
@@ -822,7 +478,7 @@ async function watch(): Promise<void> {
       if (closing?.closed === null) say(leftOpen(closing));
     },
     chained: (text) => say(`\n${text}`),
-    sliced: (run, stands, kept, yours) => say(`\n${path.basename(run.folder)} was broken down.\n\n${stands}\n\n${afterwards(run, own.repo, kept, yours ? "what is yours" : null)}`),
+    sliced: (run, stands, kept, yours) => say(`\n${path.basename(run.folder)} was broken down.\n\n${stands}\n\n${afterwards(run, own.repo, kept, yours ? "what is yours" : null, HIVE)}`),
     parent: (text) => say(`\n${text}`),
     updated: (branch) => say(`\n${own.repo} has the latest ${branch}.`),
     outOfDate: () => say("\nhive itself has changed, so the watch starts again."),
@@ -1070,23 +726,6 @@ async function testChanged(folder: string): Promise<number> {
   return runTests(folder, areas);
 }
 
-/** The checkout that hive is run in, or the main folder of the one repo of the space whose folder it is run in. */
-function checkout(): string {
-  const folder = checkoutOf(process.cwd()) ?? repoOfSpace(process.cwd());
-  if (folder === null) throw new HiveError("Run this from a checkout of the card's repo. This folder isn't in one.");
-  return folder;
-}
-
-/** What checkout gives, or null where it would throw. */
-function checkoutHere(): string | null {
-  try {
-    return checkout();
-  } catch (error) {
-    if (error instanceof HiveError) return null;
-    throw error;
-  }
-}
-
 function runHere(): Run {
   const run = readRun(checkout());
   if (run === null) throw new HiveError(`This checkout has no run. Go to the card's own worktree first, or start a card with: ${HIVE} run <card>`);
@@ -1100,133 +739,8 @@ function keptRun(): Run {
   return run;
 }
 
-/** The commands that carry on the run in `folder`, to copy. They work only in the card's worktree, so from elsewhere they start by going there. */
-function commands(folder: string, ...own: string[]): string {
-  const there = checkoutHere() === folder ? [] : [`cd "${folder}"`];
-  return [...there, ...own.map((command) => `${HIVE} ${command}`)].map((line) => `  ${line}`).join("\n");
-}
-
 function printHandoff({ step, text, next, needsHuman, session }: Handoff, card = ""): void {
   say(`\n## ${card}${step}\n\n${text}\n`);
   say(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
 }
 
-/** Runs the card's steps on from where it is, printing each hand-off, and gives back why they stopped. */
-async function runSteps(factory: Factory, run: Run): Promise<Stop> {
-  // Ctrl-C and hive stop reach the agent too, which ends by itself. The run is left as it was when its step began.
-  const interrupted = () => {
-    const { next, slices } = position(factory, run);
-    const before = slices === undefined ? `${next} was done. To run it again` : "its sub-issues were made. To go on with it";
-    complain(`\nStopped before ${before}, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
-    servicesDown(run.folder); // runCard's own finally doesn't run, since hive ends here.
-    process.exit(130);
-  };
-  process.once("SIGINT", interrupted);
-  try {
-    const stop = await runCard(factory, run, {
-      start: ({ name, agent }) => {
-        say(`Running ${name}, with ${agent}. This can take a few minutes.`);
-        underWay(run);
-      },
-      doing: showDoing,
-      handoff: (handoff) => printHandoff(handoff),
-      asked: (line) => say(`\n${line}`),
-      startCard: (made, label) => startStepsCard(run.folder, made, label),
-    });
-    if (stop === "sliced" || stop === "stopped") await hearInterrupt(); // No sub-issue is to be made after it, and one that was stopped is about to hear it. Any other run ends here by itself.
-    return stop;
-  } catch (error) {
-    await hearInterrupt(); // It may be why this failed.
-    throw error;
-  } finally {
-    process.off("SIGINT", interrupted);
-  }
-}
-
-/** Runs the card on from where it is, as runSteps does, and says why it stopped. */
-async function goOn(factory: Factory, run: Run): Promise<void> {
-  let stop: Stop;
-  try {
-    stop = await runSteps(factory, run);
-  } catch (error) {
-    if (!(error instanceof SessionError)) throw error;
-    return fail(`${error.message}\nOnce that is put right, go on with resume. An answer also says what to do differently:\n${commands(run.folder, ...STUCK)}`);
-  }
-
-  const { next, gate } = position(factory, run);
-  if (stop === "gate") {
-    say(`\n${gate!.prompt}${gate!.when === undefined ? "" : `\nThis is asked when: ${gate!.when}`}`);
-    const replies = run.handoffs.at(-1)!.needsHuman ? ["answer yes", 'answer "<your answer>"'] : ["answer approve", 'answer "<what to change>"'];
-    say(commands(run.folder, ...replies));
-  } else if (stop === "end") {
-    const waits = waitsFor(run);
-    say(
-      waits === null
-        ? `The run ended after ${run.handoffs.at(-1)!.step}. If it has a pull request, hive watch sees to it from here.`
-        : `The run ended after ${run.handoffs.at(-1)!.step}. It waits for ${issuesShown(waits)}, and hive watch goes on with it once ${waits.length === 1 ? "that is" : "those are"} closed as done, and asks you if ${waits.length === 1 ? "it" : "one"} is closed with nothing merged.`,
-    );
-  }
-  else if (stop === "sliced") await makeSubIssues(run);
-  else if (stop === "looping") fail(`The run stops here, since ${next} has run ${MOST_TIMES} times with no word from you in between. To have it go on all the same, or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
-  else fail(`\nThe run stops here. To run ${next} again, as it was or with what to do differently:\n${commands(run.folder, ...STUCK)}`);
-}
-
-/** Breaks the run's card down into the slices its last step gave, and starts each that nothing blocks. The card itself is then never built, so its worktree goes. That goes last, so that resume there does the rest when hive is stopped meanwhile. */
-async function makeSubIssues(run: Run): Promise<void> {
-  const { folder } = run;
-  let sliced: Awaited<ReturnType<typeof makeSlices>>;
-  try {
-    sliced = await makeSlices(run);
-  } catch (error) {
-    if (!(error instanceof HiveError)) throw error;
-    const made = madeSoFar(run);
-    if (isFinished(run.handoffs.at(-1)!.slices!)) {
-      return fail(`${error.message}\n\nThe sub-issues are made, but couldn't be read, so no more of them were started:${made}\n\nOnce that is put right, resume starts the rest:\n${commands(folder, "resume")}`);
-    }
-    return fail(`${error.message}
-
-The breakdown isn't finished.${made === "" ? "" : ` Made so far:${made}\n`}
-Once that is put right, resume makes the rest. An answer sends the card back to ${run.handoffs.at(-1)!.step} instead, and leaves what was made for you to close:
-${commands(folder, "resume", 'answer "<what to do instead>"')}`);
-  }
-  const { repo } = worktreesOf(folder);
-  process.chdir(repo); // This may be in the folder that goes.
-  if (sliced !== null) await startFree(run, sliced, (issue) => startSubIssue(repo, run, issue));
-  const { stands, yours } = howStand(run, sliced);
-  say(`\n${stands}\n`);
-  keepOutput(folder);
-  say(afterwards(run, repo, dropWorktree(folder), yours ? "what is yours" : null));
-}
-
-/** Starts a sub-issue of the run's card, in the same factory, with a hive of its own that goes on once this one has ended. Says what became of it, also when it can't be started, and gives back whether it has a card then. */
-async function startSubIssue(repo: string, run: Run, { name, link }: IssueName): Promise<"started" | "left"> {
-  const parent = headOf(run.card).id;
-  const hadCard = `\nhive didn't start ${name} after ${parent} was broken down, since it has a card already: ${link}`;
-  let why: string;
-  try {
-    if (hasCard(repo, name)) {
-      say(hadCard);
-      return "started";
-    }
-    const apart = await startApart(repo, ["run", run.factory, link]);
-    if ("kept" in apart) {
-      say(`\n${name} has started, since ${parent} was broken down and nothing blocks it.\n${apart.said}\n${runsOn(apart.kept)}`);
-      return "started";
-    }
-    why = apart.said.trimEnd();
-    if (hasCard(repo, name)) {
-      say(`${hadCard}\n${why}`); // Such as by a hive that one started which was stopped since.
-      return "started";
-    }
-  } catch (error) {
-    why = wrongWith(error);
-  }
-  say(`\nhive couldn't start ${name} after ${parent} was broken down: ${link}\n${why}`);
-  return "left";
-}
-
-/** What became of the worktree of a card that was broken down, which is gone unless `kept` says why not, and how to start those of its sub-issues that `yours` says, or null when none is the human's to start. */
-function afterwards({ factory }: Run, repo: string, kept: string | null, yours: string | null): string {
-  const own = `This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}.`;
-  return yours === null ? own : `${own} Start ${yours} from the repo:\n  cd "${repo}"\n  ${HIVE} run "${factory}" <link>`;
-}
