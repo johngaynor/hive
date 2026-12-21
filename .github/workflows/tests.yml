@@ -1,5 +1,6 @@
 # Runs the tests and the typecheck on each pull request, so that neither a failing test nor a type error reaches main.
-# The tests run as 4 shards side by side, each with its own part of the test files, and the check tests waits for all 4.
+# The tests run as 6 shards side by side, each with its own part of the test files, and the check tests waits for all 6.
+# test/shards.ts deals the files out by how long each takes, which test/times.txt lists, so that the shards end at about the same time.
 # The typecheck runs once, beside them, as the check typecheck, so a type error shows under its own name and the tests still run.
 # The shards don't check the types themselves, though just test on a developer's machine does.
 name: Tests
@@ -21,15 +22,15 @@ jobs:
     strategy:
       fail-fast: false # So that a fix sees every test that failed.
       matrix:
-        shard: [1/4, 2/4, 3/4, 4/4]
+        shard: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
           cache: npm
-      - run: sudo apt-get update && sudo apt-get install --yes just
-      - run: just setup
+      - run: sudo apt-get update && sudo apt-get install --yes just # For the tests that run the real just, such as those in test/runner/changed.test.ts and test/runner/tests.test.ts.
+      - run: npm ci --ignore-scripts # As just setup does, so that a bad update of a package runs no code here.
       - run: npm test # Not just test, which checks the types first: the typecheck job does that.
         env:
           TEST_SHARD: ${{ matrix.shard }}
