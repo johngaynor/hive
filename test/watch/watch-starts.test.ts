@@ -100,25 +100,26 @@ test("a merge leaves an issue that has a card already, and someone else moved si
   assert.deepEqual(historiesOf13(requests), []);
 });
 
-/** In a space with two repos, each row is an issue that a merge in one frees, its `Repo/` label, where `own` stands for the merged card's own repo and `api` is the other, and why the watch leaves it, by the name of the own repo, or null when the merge starts it. */
-const REPOS: [what: string, differs: Partial<Told>, repo: string | null, why: ((own: string) => string) | null, more?: { hasCard?: true; tracker?: Chained }][] = [
+/** In a space with two repos, or with one where `one` says so, each row is an issue that a merge in one frees, its `Repo/` label, where `own` stands for the merged card's own repo and `api` is the other, and why the watch leaves it, by the name of the own repo, or null when the merge starts it. */
+const REPOS: [what: string, differs: Partial<Told>, repo: string | null, why: ((own: string) => string) | null, more?: { one?: true; hasCard?: true; tracker?: Chained }][] = [
   ["for the merged card's own repo", {}, "own", null],
   ["for the other repo", {}, "api", () => "it is for the repo api, whose watch starts it from Todo"],
   ["with no Repo label", {}, null, (own) => `it has no Repo label, and the space ${own} has several repos: give it Repo/${own} to start it here`],
   ["with a Repo label that names no repo of the space", {}, "gone", (own) => `it has the label Repo/gone, and the space ${own} has no repo of that name`],
+  ["with a Repo label that names no repo of the space", {}, "gone", (own) => `it has the label Repo/gone, and the space ${own} has no repo of that name`, { one: true }],
   ["for the other repo that is still blocked", { blockers: [FIRST, LOGIN] }, "api", () => "it waits for LAB-9"],
   ["for the other repo that is in the backlog", { state: "backlog" }, "api", () => "it is for the repo api, whose watch starts it from Todo"],
   ["with no Repo label that has a card", {}, null, () => "it has a card already", { hasCard: true }],
   ["on GitHub, where hive reads no labels,", {}, null, null, { tracker: GITHUB }],
 ];
 
-for (const [what, differs, repo, why, { hasCard = false, tracker = LINEAR } = {}] of REPOS) {
-  test(`in a space with two repos, a merge ${why === null ? "starts" : "leaves"} an issue ${what}${why === null ? "" : ", and says why"}`, async (t) => {
+for (const [what, differs, repo, why, { one = false, hasCard = false, tracker = LINEAR } = {}] of REPOS) {
+  test(`in a space with ${one ? "one repo" : "two repos"}, a merge ${why === null ? "starts" : "leaves"} an issue ${what}${why === null ? "" : ", and says why"}`, async (t) => {
     const next: Told = { ...NEXT, ...differs };
     const { checkout, factory, watch, said, calls, requests, go } = chain(t, [next], { tracker });
     const space = ownSpaceFolder(checkout);
     const own = path.basename(space); // Its link in the space has this name too.
-    linkSecondRepo(t, space, checkout);
+    if (!one) linkSecondRepo(t, space, checkout);
     if (repo !== null) next.labels = [{ name: repo === "own" ? own : repo, group: "Repo" }];
     const { name, link } = tracker;
     const card = cardName(`${name(13)} Next card`);
