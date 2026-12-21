@@ -22,6 +22,7 @@ import { FACTORY, asks, leftSliced, workingClaude } from "../fake-cli.ts";
 import { fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram } from "../fake-telegram.ts";
 import { remember } from "../leftovers.ts";
+import { kept } from "./notifier-shared.ts";
 
 const PAIRED = 111;
 const OTHER = 222;
@@ -352,6 +353,7 @@ async function sentFor(t: TestContext, way: Way) {
   await until("the message is sent", () => sentOf(telegram).length >= 1);
   const message = sentOf(telegram).length; // Its id, as the fake gives it.
   const sent = sentOf(telegram).at(-1)!;
+  await kept(message);
   const data = (name: string) => buttonsOf(sent).find(({ text }) => text === name)?.callback_data ?? assert.fail(`no ${name} in ${JSON.stringify(buttonsOf(sent))}`);
   const act = (chat: number) => ("button" in way.does ? telegram.press(chat, message, data(way.does.button)) : telegram.reply(chat, message, way.does.reply));
   return { telegram, notifier, card, sent, act };
