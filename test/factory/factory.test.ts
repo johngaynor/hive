@@ -1,7 +1,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -562,6 +562,34 @@ test("schemas/ofs-0.2.0 holds OFS's files byte for byte, as SOURCE.md lists them
     .filter((file) => statSync(path.join(hive, file)).isFile() && readFileSync(path.join(hive, file), "utf8").includes(old));
   assert.deepEqual(naming, [], `nothing names schemas/${old}`);
 });
+
+/** Puts a folder in the place of `file`. */
+const asFolder = (file: string) => (folder: string) => {
+  rmSync(path.join(folder, file));
+  mkdirSync(path.join(folder, file));
+};
+const IS_FOLDER = "EISDIR: illegal operation on a directory, read";
+
+/** Each row is something of a factory that is there and can't be read, how it is made so in a copy of the default one, and the start of the one problem it gives. */
+const UNREADABLE: [what: string, make: (folder: string) => void, start: string][] = [
+  ["a factory.yaml that is a folder", asFolder("factory.yaml"), `factory.yaml: it can't be read: ${IS_FOLDER}`],
+  ["a factory.yaml that is closed", (folder) => chmodSync(path.join(folder, "factory.yaml"), 0o000), "factory.yaml: it can't be read: EACCES"],
+  ["a worker.md that is a folder", asFolder("workers/reviewer/worker.md"), `workers/reviewer/worker.md: it can't be read: ${IS_FOLDER}`],
+  ["a workers that is a file", (folder) => { rmSync(path.join(folder, "workers"), { recursive: true }); writeFileSync(path.join(folder, "workers"), ""); }, "workers: it can't be read: ENOTDIR"],
+  ["a prompt that is a folder", asFolder("stages/pr.md"), `factory.yaml pr: its prompt stages/pr.md can't be read: ${IS_FOLDER}`],
+  ["a prompt that is closed", (folder) => chmodSync(path.join(folder, "stages/pr.md"), 0o000), "factory.yaml pr: its prompt stages/pr.md can't be read: EACCES"],
+];
+for (const [what, make, start] of UNREADABLE) {
+  test(`a factory with ${what} is refused, with why`, (t) => {
+    const folder = copyOfDefault(t);
+    make(folder);
+    assert.throws(() => readFactory(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems.map((problem) => problem.slice(0, start.length)), [start]);
+      return true;
+    });
+  });
+}
 
 for (const [what, file, from, to, problem] of BROKEN) {
   test(`a factory with ${what} is refused`, (t) => {

@@ -125,8 +125,8 @@ export class FactoryError extends HiveError {
 /** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. */
 export function readFactory(folder: string): Factory {
   const spec = readSpec(folder);
-  const workers = readWorkers(folder);
-  const problems = [...spec.problems, ...workers.flatMap((worker) => worker.problems), ...notYet(spec.data, workers)];
+  const { workers, problems: ofWorkers } = readWorkers(folder);
+  const problems = [...spec.problems, ...ofWorkers, ...notYet(spec.data, workers)];
   // The checks below read the files as OFS shapes them, so they wait until that is so. A factory that OFS lets go without workerDefaults, or a blueprint without its worker, start and stages, has a problem above.
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
@@ -389,7 +389,9 @@ const HARNESS = "claude-code";
 export function readSpec(folder: string): { data: unknown; problems: string[] } {
   const file = path.join(folder, SPEC);
   if (!existsSync(file)) return { data: undefined, problems: [`${SPEC}: there isn't one in ${folder}`] };
-  const read = readYaml(readFileSync(file, "utf8"), SPEC, "factory.schema.json");
+  const text = readText(file);
+  if (typeof text !== "string") return { data: undefined, problems: [`${SPEC}: it can't be read: ${text.why}`] };
+  const read = readYaml(text, SPEC, "factory.schema.json");
   const version = mapping(read.data);
   if (version === null || !Object.hasOwn(version, "schemaVersion") || version.schemaVersion === SCHEMA_VERSION) return read;
   // One problem that says what to do, in place of what the schema says of the version.
@@ -406,19 +408,36 @@ export interface Worker {
   problems: string[];
 }
 
-/** Each agent is a folder in workers/, whose worker.md has OFS's settings at the top and its prompt below them. */
-export function readWorkers(folder: string): Worker[] {
-  const workers = path.join(folder, "workers");
-  if (!existsSync(workers)) return [];
-  return readdirSync(workers)
-    .filter((name) => existsSync(path.join(workers, name, "worker.md")))
-    .map((name) => {
+/** Each agent is a folder in workers/, whose worker.md has OFS's settings at the top and its prompt below them. `problems` has those of every worker, and why workers/ itself can't be read. */
+export function readWorkers(folder: string): { workers: Worker[]; problems: string[] } {
+  const all = path.join(folder, "workers");
+  if (!existsSync(all)) return { workers: [], problems: [] };
+  let names: string[];
+  try {
+    names = readdirSync(all);
+  } catch (error) {
+    return { workers: [], problems: [`workers: it can't be read: ${(error as Error).message}`] };
+  }
+  const workers = names
+    .filter((name) => existsSync(path.join(all, name, "worker.md")))
+    .map((name): Worker => {
       const file = `workers/${name}/worker.md`;
-      const text = readFileSync(path.join(folder, file), "utf8");
+      const text = readText(path.join(folder, file));
+      if (typeof text !== "string") return { name, settings: {}, prompt: "", problems: [`${file}: it can't be read: ${text.why}`] };
       const [, top = "", prompt = text] = /^---\r?\n([\s\S]*?\r?\n)?---(?:\r?\n([\s\S]*))?$/.exec(text) ?? [];
       const { data, problems } = readYaml(top, file, "worker.schema.json");
       return { name, settings: data as OfsWorker, prompt: prompt.trim(), problems };
     });
+  return { workers, problems: workers.flatMap(({ problems }) => problems) };
+}
+
+/** The text of a file that is there, or why it can't be read, such as that it is a folder or closed. */
+function readText(file: string): string | { why: string } {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    return { why: (error as Error).message };
+  }
 }
 
 /** A step's prompt is either written in the spec or in a file of the factory's. */
@@ -429,7 +448,11 @@ function readPrompt(folder: string, prompt: OfsStage["prompt"], where: string, p
   const file = path.resolve(root, prompt.file);
   if (!file.startsWith(root + path.sep)) problems.push(`${where}: its prompt ${prompt.file} is outside the factory`);
   else if (!existsSync(file)) problems.push(`${where}: its prompt ${prompt.file} doesn't exist`);
-  else return readFileSync(file, "utf8").trim();
+  else {
+    const text = readText(file);
+    if (typeof text === "string") return text.trim();
+    problems.push(`${where}: its prompt ${prompt.file} can't be read: ${text.why}`);
+  }
   return "";
 }
 

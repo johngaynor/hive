@@ -1,6 +1,6 @@
 // Starts hive: imports
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -8,7 +8,7 @@ import { expanded } from "../../src/factory/expand.ts";
 import { FactoryError, readRoutine } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import type { Import } from "../../src/factory/imports.ts";
-import { copyOfDefault } from "../fake-claude.ts";
+import { copyOfDefault, setEnv, waitLess } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { sharedRepo, tempFolder, withImports } from "./imports-shared.ts";
 
@@ -147,7 +147,7 @@ function fakeGithub(t: TestContext) {
   return { ...shared, old, tip };
 }
 
-const importOf = (commit: string, folder?: string): Import => ({ alias: "base", file: "imports/base.yaml", host: "github.com", owner: "acme", repo: "parts", commit, blueprints: [], workers: [],...(folder === undefined ? {} : { path: folder }) });
+const importOf = (commit: string, folder?: string): Import => ({ alias: "base", file: "imports/base.yaml", host: "github.com", owner: "acme", repo: "parts", commit, blueprints: [], workers: [], ...(folder === undefined ? {} : { path: folder }) });
 
 test("a fetch keeps the files of its commit, which no branch ends at, and the next one needs no repo", (t) => {
   const { repo, old, fetched, kept } = fakeGithub(t);
@@ -169,6 +169,76 @@ test("a fetch that git fails is a problem, and leaves no folder", (t) => {
   assert.equal(result.problem.slice(0, start.length), start);
   assert.match(result.problem.slice(start.length), /^\S.*$/, "one line of git's");
   assert.deepEqual(kept(), []);
+});
+
+/** Has git run a script of `lines` in place of asking github.com for a repo, with each of `config` as a setting of the user's. */
+function answering(t: TestContext, lines: string[], config: Record<string, string> = {}): void {
+  const script = path.join(tempFolder(t), "answer.sh");
+  writeFileSync(script, ["#!/bin/sh", ...lines, ""].join("\n"));
+  chmodSync(script, 0o755);
+  settings(t, { [`url.ext::${script} .insteadOf`]: "https://github.com/", "protocol.ext.allow": "always", ...config });
+}
+
+/** Has each of `config` be a setting of the user's git, and no other that a test has set. */
+function settings(t: TestContext, config: Record<string, string>): void {
+  setEnv(t, "GIT_CONFIG_COUNT", String(Object.keys(config).length));
+  Object.entries(config).forEach(([key, value], index) => {
+    setEnv(t, `GIT_CONFIG_KEY_${index}`, key);
+    setEnv(t, `GIT_CONFIG_VALUE_${index}`, value);
+  });
+}
+
+/** Each row is how many times GitHub gives no answer before it does, and what the fetch gives then, or null when that is the commit's folder. */
+const STALLS: [times: number, problem: string | null][] = [
+  [1, null],
+  [3, "it gave no answer in 1 second, the last of 3 tries"],
+];
+for (const [times, problem] of STALLS) {
+  test(`a fetch that GitHub gives no answer to ${times} time${times === 1 ? "" : "s"} ${problem === null ? "is tried again" : "is a problem"}`, (t) => {
+    const { repo, tip, fetched, kept } = fakeGithub(t);
+    waitLess(t);
+    const calls = path.join(tempFolder(t), "calls");
+    // As fickleOrigin has it, a hang doesn't hold the test's own stderr open.
+    answering(t, [`echo >> '${calls}'`, `[ $(wc -l < '${calls}') -gt ${times} ] || exec sleep 3 2>/dev/null`, `exec git upload-pack '${repo}'`]);
+    const start = Date.now();
+    assert.deepEqual(fetchImport(importOf(tip)), problem === null ? { folder: path.join(fetched, tip) } : { problem: `imports/base.yaml: git couldn't fetch ${tip} of acme/parts: ${problem}` });
+    assert.ok(Date.now() - start < times * 3000, "no try is waited for to its end");
+    assert.equal(readFileSync(calls, "utf8").length, Math.min(times + 1, 3));
+    assert.deepEqual(kept(), problem === null ? [tip] : []);
+  });
+}
+
+/** Each row is a way that the user has git ask for a sign-in, which it takes before it asks in the terminal, given the program that asks. */
+const ASKS: [what: string, env: (asker: string) => Record<string, string>, config: (asker: string) => Record<string, string>][] = [
+  ["GIT_ASKPASS", (asker) => ({ GIT_ASKPASS: asker }), () => ({})],
+  ["SSH_ASKPASS", (asker) => ({ SSH_ASKPASS: asker }), () => ({})],
+  ["core.askPass", () => ({}), (asker) => ({ "core.askPass": asker })],
+];
+for (const [what, env, config] of ASKS) {
+  test(`a fetch asks for no sign-in, not with ${what} set and not in the terminal`, (t) => {
+    fakeGithub(t);
+    const folder = tempFolder(t);
+    const [asker, asked, said] = ["asker.sh", "asked", "said"].map((name) => path.join(folder, name)) as [string, string, string];
+    writeFileSync(asker, `#!/bin/sh\ntouch '${asked}'\necho someone\n`);
+    chmodSync(asker, 0o755);
+    for (const name of ["GIT_ASKPASS", "SSH_ASKPASS"]) setEnv(t, name, env(asker)[name]);
+    // What git does itself when a repo needs a sign-in, but for a host that no one has one for.
+    answering(t, [`printf 'protocol=https\\nhost=example.test\\n\\n' | git credential fill >/dev/null 2>'${said}'`, "exit 1"], { "credential.helper": "", ...config(asker) });
+    assert.ok("problem" in fetchImport(importOf(SHA)));
+    assert.equal(existsSync(asked), false);
+    assert.match(readFileSync(said, "utf8"), /terminal prompts disabled/);
+  });
+}
+
+test("a fetch gives the files as the commit has them, and runs no filter of the user's for them, such as git-lfs, which can ask another host", (t) => {
+  const { repo, commit, fetched } = sharedRepo(t);
+  const sha = commit((work) => {
+    writeFileSync(path.join(work, ".gitattributes"), "*.md filter=lfs\n");
+    writeFileSync(path.join(work, "README.md"), "As it is.");
+  });
+  settings(t, { [`url.${path.dirname(path.dirname(repo))}/.insteadOf`]: "https://github.com/", "filter.lfs.smudge": "echo Filtered", "filter.lfs.required": "true" });
+  assert.deepEqual(fetchImport(importOf(sha)), { folder: path.join(fetched, sha) });
+  assert.equal(readFileSync(path.join(fetched, sha, "README.md"), "utf8"), "As it is.");
 });
 
 for (const [what, where] of [["~/.hive/sources", () => ""], ["the repo's folder", () => "github.com/acme/parts"], ["the commit's folder", (commit: string) => `github.com/acme/parts/${commit}`]] as const) {

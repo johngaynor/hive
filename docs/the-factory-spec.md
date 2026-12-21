@@ -36,12 +36,23 @@ The spec 0.2.0 has hooks, and shared settings, blueprints and workers that a fac
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
 | `factory.yaml`, in a step | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
 | `factory.yaml`, in a `blueprint` that extends | `params`, `staffing`, `workers` or `gateOverrides` | `factory.yaml blueprint: it has staffing, which hive can't read yet`, one for each |
-| `workers/<name>/worker.md`, in a factory that imports or extends | `params` | `workers/<name>: it has params, which hive can't read yet` |
+| `workers/<name>/worker.md`, in a worker that extends | `params` | `workers/<name>: it has params, which hive can't read yet` |
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
 
 **A routine can't extend anything yet.** Its problems are `factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet`, `workers/<name>: it extends a shared worker, which hive can't read yet`, and `imports/base.yaml: a routine can't use what it imports yet` for each import file with nothing else wrong.
 
-Every other key of the spec that hive doesn't read, such as `mcpServers`, `networkPolicy` or the `params` of a worker in a factory that imports nothing, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says.
+Every other key of the spec that hive doesn't read, such as `mcpServers` or `networkPolicy`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. The schema itself refuses `params` in a worker that extends nothing.
+
+## Files that can't be read
+
+A file of a factory, or a routine, that is there and can't be read, such as one that is closed or a folder in its place, is a problem of it, listed with its others. After each comes why:
+
+| What can't be read | Problem |
+| -- | -- |
+| `factory.yaml` | `factory.yaml: it can't be read: ` |
+| The folder `workers` | `workers: it can't be read: ` |
+| A `worker.md` | `workers/<name>/worker.md: it can't be read: ` |
+| The prompt file of a step | `factory.yaml <step>: its prompt <file> can't be read: ` |
 
 ## Imports
 
@@ -84,16 +95,18 @@ workers: { include: [foreman, reviewer] }
 base: johngaynor/hive-factories at 131a6e04ef01c287967a0470a55a9cf48b05b907, its folder factories/default, in /Users/you/.hive/sources/github.com/johngaynor/hive-factories/131a6e04ef01c287967a0470a55a9cf48b05b907
 ```
 
-- **Each commit has a folder of its own,** `~/.hive/sources/github.com/<owner>/<repo>/<sha>/`, with the files of that commit and no `.git`. git fetches it from `https://github.com/<owner>/<repo>.git`, without its submodules, into a folder beside that one, which gets its name only once all the files are there.
+- **Each commit has a folder of its own,** `~/.hive/sources/github.com/<owner>/<repo>/<sha>/`, with the files of that commit and no `.git`. git fetches it from `https://github.com/<owner>/<repo>.git`, without its submodules, into a folder beside that one, which gets its name only once all the files are there. The files are as the commit has them: no filter of your git settings runs on them, so a file in Git LFS comes as its pointer.
 - **What is fetched once isn't fetched again.** hive uses the folder that is there, with no git and no network.
 - **No agent can write there,** or read it, since it is in `~/.hive`, as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says. So no card's agent can change what was fetched.
 - **An import with a `path`** has it in its line, as above, and one without has only the commit's folder. When the commit has no such folder, that is a problem: `<file>: <owner>/<repo> at <sha> has no folder <path>`. A link in the repo doesn't count as a folder, since it can lead out of the commit.
 - **When git can't fetch a commit,** the problem ends with the last line that git printed: `<file>: git couldn't fetch <sha> of <owner>/<repo>: `.
+- **When GitHub gives no answer or can't be reached,** hive tries up to 3 times in all: 15 seconds each for the first two and 60 for the last, with a pause of 2 seconds between them. The problem then ends with `it gave no answer in 60 seconds, the last of 3 tries`, or with what git printed and `, the last of 3 tries`. So an import that isn't fetched yet can hold a command, or a pass of the watch, for about a minute and a half. A refusal isn't tried again.
 - **When hive can't make, read or write its folders there,** such as with a file in the place of one, the problem is `<file>: hive can't keep <owner>/<repo> in ~/.hive/sources: `, and then why.
 - **With a problem, it says `<folder>'s imports can't be used:`,** lists each one, and exits with 1. It fetches nothing while any import file has a problem.
 - **With no import files,** it says `<folder> imports nothing.`
 - **It doesn't read `factory.yaml`,** so it also works on a factory that `hive show` refuses.
-- **It isn't needed before a card starts,** since hive fetches what isn't there yet whenever it expands a factory, as the next part says. git never asks for a sign-in then, so a repo that needs one fails.
+- **It isn't needed before a card starts,** since hive fetches what isn't there yet whenever it expands a factory, as the next part says.
+- **git asks for no name or password,** neither in the terminal nor through an askpass program. For a repo that needs a sign-in, it takes one that your credential helper has saved, and with none the fetch fails.
 
 ### What a factory can extend
 
@@ -154,18 +167,18 @@ These are problems of the factory, beside those of its import files above. `<rep
 | An import selects a blueprint and has no `path` | `<file>: it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder` |
 | There is no `factory.yaml` in the import's folder, also when it selects only workers | `<file>: <repo> has no factory.yaml in <path>` |
 | The factory there can't be used itself | `<file>: the factory in <path> of <repo> can't be used:`, and then each of its problems as `<file>: <problem>` |
-| Its files can't be read, such as with a folder in the place of one | `<file>: the factory in <path> of <repo> can't be read: `, and then why |
+| hive can't look into its folder, such as when it was closed after it was fetched | `<file>: the factory in <path> of <repo> can't be read: `, and then why |
 | It has an `imports`, or an `extends` anywhere | `<file>: the factory in <path> imports something itself, which hive can't follow yet` |
 | The import selects a blueprint of another name than its folder's | `<file>: it selects the blueprint strict, and <path> gives only default` |
 | It selects a worker that isn't there | `<file>: it selects the worker auditor, and <path> has no workers/auditor/worker.md` |
 | A file that hive would read there, or a folder on the way to it, is a link, also of a worker that isn't selected | `<file>: stages/plan.md in <path> is a link, and hive takes only files` |
-| Two imports select a worker of the same name | `imports/other.yaml: it selects the worker reviewer, which imports/base.yaml selects too` |
-| A worker of the factory's own has the name of one that an import selects, and doesn't extend that one | `workers/reviewer: imports/base.yaml selects a worker of that name too` |
+| Two imports select a worker of the same name, also in other capitals, which a Mac takes for the same | `imports/other.yaml: it selects the worker reviewer, which imports/base.yaml selects too` |
+| A worker of the factory's own has the name of one that an import selects, also in other capitals, and doesn't extend the one of exactly that name | `workers/reviewer: imports/base.yaml selects a worker of that name too` |
 | An `extends` isn't an alias and a name | `factory.yaml blueprint: it extends "default", which must be as in <import>/<blueprint>` |
 | It names an import that isn't there | `factory.yaml blueprint: it extends base/default, and there is no imports/base.yaml` |
 | It names what the import doesn't select | `factory.yaml blueprint: it extends base/default, and imports/base.yaml doesn't select the blueprint default` |
 | It names a part of the spec's own, under `warp/` or `team/` | `factory.yaml blueprint: it extends warp/default, and hive has none of the spec's own parts` |
-| A prompt file of the blueprint would be in the place of the `factory.yaml`, an import file or a `worker.md` | `factory.yaml <step>: its prompt <file> is where the expanded factory keeps a file of its own` |
+| A prompt file of the blueprint would be in the place of the `factory.yaml`, an import file or a `worker.md`, also in other capitals | `factory.yaml <step>: its prompt <file> is where the expanded factory keeps a file of its own` |
 | hive can't write in `~/.hive/expanded` | `hive can't keep the expanded factory in ~/.hive/expanded: `, and then why |
 
 A worker's `extends` has the same four as a blueprint's, as in `workers/reviewer: it extends base/reviewer, and there is no imports/base.yaml`, with `<import>/<worker>` and `the worker reviewer` in the others. What is wrong with the expanded factory as a whole, such as a step whose worker neither the import nor the factory has, is a problem as in any factory.

@@ -2,11 +2,12 @@
 // parts in a git repo, and fetches the repo of one at its commit into ~/.hive,
 // where no agent can write. expand.ts makes a plain factory of what is fetched.
 
-import { lstatSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { saidBy } from "../error.ts";
 import { hiveFolder } from "../files.ts";
 import { git, gitUnasked } from "../git/git.ts";
+import { patiently } from "../git/origin.ts";
 import { mapping, readYaml } from "./schema.ts";
 
 /** What one import file names. */
@@ -151,17 +152,21 @@ export function fetchImport({ file, host, owner, repo, commit, path: wanted }: I
   }
 }
 
-/** Puts the files of `commit` in the folder of that name in `all`, whole or not at all. Gives the last line that git said when it failed, or else null. */
+/** Puts the files of `commit` in the folder of that name in `all`, whole or not at all. Gives the last line that git said when it failed, or that GitHub gave no answer, or else null. */
 function fetchInto(all: string, commit: string, url: string): string | null {
   const partial = mkdtempSync(path.join(all, `${commit}.`));
   const noHooks = ["-c", "core.hooksPath=/dev/null"]; // The user's own git settings may name some.
   try {
     try {
       git(partial, "init", "--quiet", "--template=");
-      gitUnasked(partial, ...noHooks, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", url, commit);
+      const fetched = patiently((timeout) => gitUnasked(partial, timeout, ...noHooks, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", url, commit));
+      if ("why" in fetched) return lastLine(fetched.why);
+      // The repo's .gitattributes can name a filter that the user has, such as git-lfs, which then asks whatever host the repo names. This file counts before those.
+      mkdirSync(path.join(partial, ".git/info"), { recursive: true });
+      writeFileSync(path.join(partial, ".git/info/attributes"), "* -filter\n");
       git(partial, ...noHooks, "checkout", "--quiet", "--detach", "--no-recurse-submodules", "FETCH_HEAD");
     } catch (error) {
-      return saidBy(error).split("\n").at(-1)!.trim();
+      return lastLine(saidBy(error));
     }
     rmSync(path.join(partial, ".git"), { recursive: true });
     const folder = path.join(all, commit);
@@ -175,6 +180,8 @@ function fetchInto(all: string, commit: string, url: string): string | null {
     rmSync(partial, { recursive: true, force: true });
   }
 }
+
+const lastLine = (text: string) => text.trimEnd().split("\n").at(-1)!.trim();
 
 function isFolder(file: string): boolean {
   return statSync(file, { throwIfNoEntry: false })?.isDirectory() === true;

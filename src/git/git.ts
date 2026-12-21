@@ -79,13 +79,19 @@ export function gitIndexed(folder: string, index: string, ...args: string[]): st
   return gitWith(folder, { GIT_INDEX_FILE: index }, args);
 }
 
-/** Runs git as git does, and has it fail rather than ask for a sign-in in the terminal, for what the watch may run with no one there to answer. */
-export function gitUnasked(folder: string, ...args: string[]): string {
-  return gitWith(folder, { GIT_TERMINAL_PROMPT: "0" }, args);
+/**
+ * Runs git as git does, for what reaches a repo elsewhere and the watch may run
+ * with no one there to answer. git asks for no name or password then, but takes
+ * those that a credential helper has. It is stopped after `timeout`
+ * milliseconds, with an error whose code is ETIMEDOUT.
+ */
+export function gitUnasked(folder: string, timeout: number, ...args: string[]): string {
+  // An empty GIT_ASKPASS stands for no program, and has git look at neither core.askPass nor SSH_ASKPASS. The last is for the helper that comes with git on Windows and many Macs, which opens a window of its own.
+  return gitWith(folder, { GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", GCM_INTERACTIVE: "never" }, args, timeout);
 }
 
-function gitWith(folder: string, env: Record<string, string>, args: string[]): string {
-  return execFileSync("git", ["--no-replace-objects", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } }).trim();
+function gitWith(folder: string, env: Record<string, string>, args: string[], timeout?: number): string {
+  return execFileSync("git", ["--no-replace-objects", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env }, timeout }).trim();
 }
 
 /** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, gave no answer, so that is an error and not a no. */

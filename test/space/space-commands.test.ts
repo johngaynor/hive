@@ -940,14 +940,15 @@ for (const [what, ask, says] of RENAME_REFUSED) {
   });
 }
 
-/** Each row is whose factory a card under way in the space's repo runs through, and whether that stops the rename. */
-const UNDER_WAY: [whose: string, stops: boolean, linked: boolean][] = [
+/** Each row is whose factory a card under way in the space's repo runs through, whether that stops the rename, whether the space's own is a link, and whether the card runs through the folder that it was expanded into. */
+const UNDER_WAY: [whose: string, stops: boolean, linked: boolean, imports?: true][] = [
   ["the space's own", true, false],
   ["the space's own, a link to a folder outside the space,", true, true],
   ["hive's", false, false],
+  ["the space's own, which was expanded from what it imports,", false, false, true],
 ];
 
-for (const [whose, stops, linked] of UNDER_WAY) {
+for (const [whose, stops, linked, imports] of UNDER_WAY) {
   test(`a card under way through ${whose} factory ${stops ? "stops hive space rename until it is done" : "doesn't stop hive space rename"}, and hive factories lists the space by its new name`, (t) => {
     const { checkout, space, old, now } = toRename(t, ["small"]);
     if (linked) {
@@ -958,6 +959,10 @@ for (const [whose, stops, linked] of UNDER_WAY) {
     const { folder } = makeWorktree(checkout, "A card");
     const run = newRun("A card", folder);
     saveRun(stops ? { ...run, factory: path.join(space, "factories/small") } : run);
+    if (imports) {
+      const from = strict(path.join(space, "factories/small"), sharedDefault(t, () => {}, { ownHome: false }).sha);
+      saveRun({ ...run, factory: expanded(from), from });
+    }
     if (stops) {
       const before = spaces();
       for (const more of [[], ["--dry-run"]]) {

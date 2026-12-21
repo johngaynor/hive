@@ -12,7 +12,8 @@ export const USAGE = `Usage:
   hive space new <name> --repo <main folder> [--factory <factory>] [--dry-run] [--json]
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
                               the factory, hive:default when none is given. Each check is made first, and a refusal writes nothing.
-                              With --dry-run, say what would be written and write nothing. With --json, for a program
+                              With --dry-run, say what would be written and write nothing of the space, though hive may still fetch
+                              and expand a factory that imports, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
   hive space factory <space> <factory> [--dry-run] [--json]
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
                               The file's comments and other keys stay as they were, and cards under way keep their factory.
