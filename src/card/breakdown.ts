@@ -8,7 +8,7 @@ import { afterStarts, breakDown, linked, partsOf } from "./card.ts";
 import { sourceOf } from "./source.ts";
 import { keepDesign, linksOfNamed } from "../repo/design.ts";
 import { designsOf } from "../repo/designs-of.ts";
-import { spaceLabel } from "../space/space.ts";
+import { issueLabels } from "../space/space.ts";
 import { HiveError } from "../error.ts";
 import { isFinished } from "./position.ts";
 import { readRun, saveRun } from "./run-file.ts";
@@ -33,14 +33,14 @@ export async function makeSlices(run: Run): Promise<Made | null> {
   const slices = run.handoffs.at(-1)!.slices!;
   if (isFinished(slices) && slices.every(({ start }) => start !== undefined)) return null;
   const before = run.handoffs.slice(0, -1).flatMap(({ slices = [] }) => slices);
-  let space: string | null;
+  let labels: string[];
   try {
-    space = spaceLabel(run.folder);
+    labels = issueLabels(run.folder);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    space = null; // The repo is in no space, or in more than one, which is said once a sub-issue can't be started.
+    labels = []; // The repo is in no space, or in more than one, which is said once a sub-issue can't be started.
   }
-  return { issue: await breakDown(run.issue!, slices, before, () => saveRun(run), space), slices, before };
+  return { issue: await breakDown(run.issue!, slices, before, () => saveRun(run), labels), slices, before };
 }
 
 /**

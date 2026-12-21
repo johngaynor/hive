@@ -14,12 +14,12 @@ export interface Tracker {
   read(link: URL): Promise<Issue> | null;
   /** Reads the issue that this tracker calls `name`, or gives null when that isn't what it calls one. Throws as read does. */
   readNamed(name: string): Promise<Issue> | null;
-  /** Makes a sub-issue of `parent`. Where the tracker reads a space's label, it gets `space`, such as `Space/hive`, when there is one. */
-  addSubIssue(parent: Issue, title: string, text: string, space: string | null): Promise<IssueName>;
+  /** Makes a sub-issue of `parent`. Where the tracker reads labels, as readsLabels says, it gets each of `labels`, such as `Space/hive` and `Repo/hive`, that there is. */
+  addSubIssue(parent: Issue, title: string, text: string, labels: string[]): Promise<IssueName>;
   /** Whether `name` can be what a repo calls one of its places, such as the key of a team. It asks no one whether there is such a place. */
   isPlace(name: string): boolean;
-  /** Makes an issue that is part of no other in the place that isPlace takes as `place`. It gets the label `label`, such as `Flow/research`, when there is one, and `labelled` says whether there was. Where the tracker reads a space's label, it also gets `space`, such as `Space/hive`, when there is one, which `labelled` says nothing of. */
-  addIssue(place: string, title: string, text: string, label: string, space: string | null): Promise<{ issue: IssueName; labelled: boolean }>;
+  /** Makes an issue that is part of no other in the place that isPlace takes as `place`. It gets the label `label`, such as `Flow/research`, when there is one, and `labelled` says whether there was. Where the tracker reads labels, it also gets each of `labels`, such as `Space/hive` and `Repo/hive`, that there is, which `labelled` says nothing of. */
+  addIssue(place: string, title: string, text: string, label: string, labels: string[]): Promise<{ issue: IssueName; labelled: boolean }>;
   /** Finds the newest open issue in such a place that has `line` as a line of its description, or gives null when there is none. Where anyone can open an issue, only one that hive's own account wrote counts. Throws as read does when it can't tell, or when hive may not change the issues there. */
   findOpen(place: string, line: string): Promise<IssueName | null>;
   /** Adds `text` to `issue` as a comment. */
