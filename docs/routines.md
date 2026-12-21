@@ -8,6 +8,7 @@ From any checkout of the repo, or [its space's folder](spaces.md#spaces), list t
 hive do
 hive do flaky-tests
 hive do security
+hive do guard
 hive do lessons
 hive do test-analysis
 hive do doc-promises
@@ -40,6 +41,14 @@ The agent of `security` looks through the repo for security vulnerabilities. It 
 The report has each finding, the worst first, with its file and line, how it could be used and by whom, and how bad it is: critical, high, medium or low. Below those is a line for each thing that it looked at and found sound. The agent reads the code and tries nothing out, so a finding can be wrong, and a report with none doesn't prove that there are none.
 
 Last comes one card for all the findings, with all that the report says of each. Its run starts at research too, which checks them and asks you which to fix. With no finding, there is no card. The agent is told to leave the values of keys and tokens out of both. Before you run it in a public repo, read [who can see the card](#where-a-routines-card-goes).
+
+The agent of `guard` checks the promises of [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do), and is for hive's own repo. In any other, its report is one line that says so, and there is no card. It reads each promise on what an agent can't run, read, write or reach against what keeps it: the hook in `src/agent/guard.ts`, the settings that `src/agent/claude.ts` and `src/agent/hidden.ts` give a session, and the tests' sandbox in `src/runner/sandbox.sb`. It also looks for the test that shows each. It runs no tests, so its report starts with `No runs of the tests on abc1234.` There are three kinds of finding:
+
+- **Hole:** a command that is let run, by the code as read, and does what a promise says can't be done.
+- **Not kept:** a promise that nothing in the code keeps.
+- **Not shown:** a promise that the code keeps and no test shows.
+
+Below hive's line, the report says how many promises there are, and how many are kept and shown, holes, not kept and not shown. Then come the findings, the holes first, each with its line in the doc and the places in the code, and last a line for each promise that is kept and shown, with what keeps it and its test's file. The agent reads the code and tries nothing out, so a finding can be wrong, and a report with none doesn't prove that every promise holds. Last comes one card for all the findings, with the commit that was read and each finding in full. Its run starts at research, which checks them and asks you which to fix. With no finding, there is no card. The card of a hole has the command that gets through, so before you run it in a public repo, read [Where a routine's card goes](#where-a-routines-card-goes).
 
 The agent of `lessons` finds the kinds of fault that keep coming back in the repo, from the descriptions of its last 100 merged pull requests. hive reads those itself before the agent starts, with your `gh` sign-in, as `gh pr list --state merged` lists them, the newest first, and puts each in the routine's checkout as a file. The agent gets no `gh` and no web, as no routine's agent does, so what hive gave it is all that it reads of GitHub. It looks in each description for three signs:
 
@@ -116,7 +125,7 @@ hive added what it found to the routine's open issue, as a comment: LAB-123 Fix 
 - **The issue gets the routine's label** when the team or the whole workspace has it, in the group that the routine names. On GitHub, which has no groups, that is the repo's label whose whole name is the same, such as `Flow/research`, capitals too. hive makes neither a label nor a group for a routine. Only the label of a repo's [space](spaces.md#spaces), and the repo's own where the space has several, are made, with their groups, by the watch, as [What Todo starts](watching-the-cards.md#what-todo-starts) says. Without the label, it makes the issue all the same, and says so in one line.
 - **The issue's last line names the routine and the repo,** such as `Made by hive's routine flaky-tests, in the repo api.` hive finds the open issue by that line, so leave it there, on a line of its own. With more than one such issue open, the newest gets the comment. With none, such as once it is closed, hive makes a new one.
 - **On GitHub, only an issue that your own account wrote counts,** which is the one that `gh` is signed in as, since anyone can open an issue with that line in a public repo.
-- **In a public repo, anyone can read the issue and its comments.** The card names the report's folder only as `hive-reports/<name>`, and the routine's agent is told to leave out home folders, user names and names of machines. hive doesn't check what the agent wrote. With `issues: github` there, the card of `security` shows everyone its findings before they are fixed. To have that card only printed, leave `issues` out of `hive.yaml`, which holds for every routine.
+- **In a public repo, anyone can read the issue and its comments.** The card names the report's folder only as `hive-reports/<name>`, and the routine's agent is told to leave out home folders, user names and names of machines. hive doesn't check what the agent wrote. With `issues: github` there, the card of `security` or `guard` shows everyone its findings before they are fixed. To have such a card only printed, leave `issues` out of `hive.yaml`, which holds for every routine.
 - **It needs a key for Linear that may write,** or for `github`, `gh` signed in as an account with at least the role Triage in the repo, as [further up](../README.md#hive). No agent gets the key, since hive makes the issue or the comment itself once the agent has ended.
 - **In a fork with a remote called `upstream`,** `github` is the repo that this leads to, as for `#12`.
 - **When that can't be done,** such as with no key, no such team, or an account that can't manage the repo's issues, `hive do` says why, prints the card and exits with 1. The report is kept. When hive can't look for the open issue, or can't add the comment, it makes no issue either, since that could be a second one.

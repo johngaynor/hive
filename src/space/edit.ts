@@ -20,7 +20,7 @@ import { HiveError } from "../error.ts";
 import { FactoryError, readFactory } from "../factory/factory.ts";
 import { checkoutOf } from "../git/git.ts";
 import { readRun } from "../card/run-file.ts";
-import { listed, ownFactories, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
+import { linkedRepos, listed, ownFactories, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
 import { watchOf } from "../watch/file.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -341,8 +341,8 @@ function lstatIn(file: string): Stats | null {
   }
 }
 
-/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has. It notes each watch that runs for a repo that it takes out or puts in, since that watch has to be started again. */
-export function changeRepo({ space: name, repo: given, dryRun = false }: { space: string; repo: string | null; dryRun?: boolean }): SpaceChange {
+/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out. With `add`, it keeps those links and makes one more. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has, and with `add` also a repo that the space has and one whose name a link there has. It notes each watch that runs for a repo that it takes out, puts in or, with `add`, keeps, since that watch has to be started again, and with `add` the label that an issue of each repo needs to start from Todo or by a merge, once the space has several. */
+export function changeRepo({ space: name, repo: given, add = false, dryRun = false }: { space: string; repo: string | null; add?: boolean; dryRun?: boolean }): SpaceChange {
   const all = path.join(homedir(), ".hive/spaces");
   const folder = path.join(all, name);
   const refuse = (why: string) => new HiveError(`The repo of the space ${name === "" ? "with no name" : name} can't be ${given === null ? "taken out" : "changed"}, since ${why}`);
@@ -355,18 +355,33 @@ export function changeRepo({ space: name, repo: given, dryRun = false }: { space
   const names = there === undefined ? [] : readdirSync(repos).sort();
   const notLinks = names.filter((one) => !lstatSync(path.join(repos, one)).isSymbolicLink());
   if (notLinks.length > 0) throw refuse(`these in ${repos} are no links, and hive removes only links:\n${notLinks.map((one) => `  ${path.join(repos, one)}`).join("\n")}\nMove them out of repos, and run this again.`);
-  const removed = names.map((one) => ({ link: path.join("repos", one), to: readlinkSync(path.join(repos, one)) }));
+  const going = add ? [] : names;
+  const removed = going.map((one) => ({ link: path.join("repos", one), to: readlinkSync(path.join(repos, one)) }));
 
+  const untouched: string[] = [];
   let made: { link: string; to: string } | null = null;
   if (given !== null) {
     if (given === "") throw refuse("it names no folder.");
     const main = mainFolder(path.resolve(given), refuse, "hive space repo");
     const others = spacesWith(main, all).filter((one) => one !== folder);
     if (others.length > 0) throw refuse(`the repo ${main} is in the space ${others.map((one) => path.basename(one)).join(" and ")} already, and no card starts in a repo that is in more than one:\n${others.map((one) => `  ${one}`).join("\n")}`);
-    made = { link: path.join("repos", path.basename(path.resolve(given))), to: main };
+    const called = path.basename(path.resolve(given));
+    made = { link: path.join("repos", called), to: main };
+    if (add) {
+      const had = linkedRepos(folder);
+      const same = had.find((one) => one.folder === main);
+      if (same !== undefined) throw refuse(`the space ${name} has the repo ${main} already, as repos/${same.name}`);
+      const link = path.join(repos, called);
+      if (taken(link)) {
+        const leads = real(link);
+        const other = had.some((one) => one.folder === leads) ? leads : readlinkSync(link);
+        throw refuse(`the space ${name} has a repo named ${called} already, which is ${other}. A repo is named after its folder, so rename one of the two folders.`);
+      }
+      const now = [...had, { name: called, folder: main }].sort((one, other) => (one.name < other.name ? -1 : 1));
+      if (now.length > 1) untouched.push(`The space ${name} now has several repos, so each of its issues needs the label of its repo to start: ${now.map((one) => `Repo/${one.name} for ${one.folder}`).join(", ")}`);
+    }
   }
 
-  const untouched: string[] = [];
   const touched = new Set<string>();
   for (const one of names) {
     let real: string;
@@ -386,7 +401,7 @@ export function changeRepo({ space: name, repo: given, dryRun = false }: { space
 
   const change: SpaceChange = { space: name, folder, written: !dryRun, hiveYaml: { removed: [], added: [] }, links: { made: made === null ? [] : [made], removed }, untouched };
   if (dryRun) return change;
-  for (const one of names) unlinkSync(path.join(repos, one)); // Only the link, never what it leads to.
+  for (const one of going) unlinkSync(path.join(repos, one)); // Only the link, never what it leads to.
   if (made !== null) {
     mkdirSync(repos, { recursive: true });
     symlinkSync(made.to, path.join(folder, made.link));

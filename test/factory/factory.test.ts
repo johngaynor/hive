@@ -346,6 +346,7 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
 const ROUTINES: [routine: string, step: string, agent: string, runs: RegExp, never: RegExp | null, pulls: number, uses: number, subagents: boolean][] = [
   ["flaky-tests", "judge", "judge", /Run `hive test` 10 times, and start all 10 runs at once/, null, 0, 0, false],
   ["security", "audit", "auditor", /Run no tests/, /hive/i, 0, 0, false],
+  ["guard", "check", "checker", /Run no tests/, null, 0, 0, false],
   ["lessons", "read", "reader", /Run no tests/, null, 100, 0, false],
   ["test-analysis", "analyse", "analyst", /Run `hive test` 3 times, and start all 3 runs at once/, null, 0, 30, false],
   ["doc-promises", "map", "mapper", /Run no tests/, /hive/i, 0, 0, true],
