@@ -646,7 +646,12 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.deepEqual(said, GUARDED);
   const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
   assert.match(wrappedGh, /^Run this /, "gh behind a wrapper is refused as a command to run on its own");
-  for (const command of WRAPPED) assert.equal(await guardWhy(args, folder, { command }), wrappedGh, `${command} is refused as gh is behind a wrapper`);
+  // git through a program that gives it words from elsewhere, as find does, is refused with why that is, before anything else is said of it.
+  for (const command of WRAPPED) {
+    const through = command.split(" ")[0]!;
+    const expected = through === "find" ? `Run git on its own, not through ${through}, which gives it words that hive can't see.` : wrappedGh;
+    assert.equal(await guardWhy(args, folder, { command }), expected, `${command} is refused as gh is behind a wrapper`);
+  }
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
