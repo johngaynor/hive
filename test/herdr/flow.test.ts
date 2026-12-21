@@ -32,7 +32,7 @@ const SHAPES: [what: string, graph: any, columns: Record<string, number>, edges:
       "review>pr straight 0: Nothing must be fixed.",
       "review>build back 0: Something must be fixed.",
       "pr>end straight 0: The pull request is open and has all of the work.",
-      "pr>review back 1: You settled a conflict or fixed a failed check and have not pushed it.",
+      "pr>review back 1: You settled a conflict, fixed a failed check or made the changes of the human's review, and have not pushed it.",
     ],
     null,
   ],

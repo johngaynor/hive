@@ -385,7 +385,7 @@ const FACTORIES: [what: string, label: string | null, said: object, texts: strin
       "Nothing must be fixed.",
       "The pull request is open and has all of the work.",
       "Something must be fixed.",
-      "You settled a conflict or fixed a failed check and have not pushed it.",
+      "You settled a conflict, fixed a failed check or made the changes of the human's review, and have not pushed it.",
     ],
     [],
   ],
