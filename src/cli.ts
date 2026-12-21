@@ -120,7 +120,7 @@ const USAGE = `Usage:
   hive machine off <name>     Have the dispatcher give that machine no new runs, by the name that Tests in Herdr shows, such as "this Mac".
                               Its worker stays up, and a run that it has goes on to its end. It stays so until hive machine on
   hive machine on <name>      Have the dispatcher give that machine runs again
-  hive notifier             Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
+  hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
                               The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
   hive notifier unpair        Forget the chat that is paired
