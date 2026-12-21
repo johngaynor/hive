@@ -487,8 +487,11 @@ export function fakeDocker(t: TestContext, fails?: { when: string; says: string 
   };
 }
 
-/** What a stand-in for just does first, for hive to see that its just test takes areas. */
-export const TAKES_AREAS = `[ "$1" != --dump ] || { echo '{"recipes":{"test":{"parameters":[{"kind":"star","name":"areas"}]}}}'; exit; }\n`;
+/** What a stand-in for just does first, so that a worker that asks for its version doesn't start its tests. */
+export const SAYS_VERSION = `[ "$1" != --version ] || { echo "just 1.0"; exit; }\n`;
+
+/** What a stand-in for just does first, for hive to see that its just test takes areas, and to know its version. */
+export const TAKES_AREAS = `${SAYS_VERSION}[ "$1" != --dump ] || { echo '{"recipes":{"test":{"parameters":[{"kind":"star","name":"areas"}]}}}'; exit; }\n`;
 
 /** Has ps fail from here on, as when the computer can start no more processes. */
 export function breakPs(t: TestContext): void {
