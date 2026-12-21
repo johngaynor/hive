@@ -67,11 +67,14 @@ export type PickedFor = keyof typeof NAMING;
  * on, from `folder`, or null when `folder` is in no checkout and is no space's
  * folder. In a checkout, and in the folder of a space with one repo, it is that
  * repo, and in the folder of a space with several, the one that `name` is a link
- * to. It throws a HiveError that says what to do when `name` is another repo's
- * or none's, when it is missing where the space has several repos, and as
- * repoOfSpace does for any other space.
+ * to, or with no `name`, the one that the card's issue is for by its `Repo/`
+ * label. `readIssue` gives that issue, or null when the card is none whose labels
+ * hive reads, and is called only there. A routine has none. It throws a HiveError
+ * that says what to do when `name` is another repo's or none's, when neither
+ * `name` nor a label says which of several repos is meant, and as repoOfSpace
+ * does for any other space.
  */
-export function pickRepo(folder: string, what: PickedFor, name?: string): string | null {
+export async function pickRepo(folder: string, what: PickedFor, name?: string, readIssue: () => Promise<LabelledIssue | null> = async () => null): Promise<string | null> {
   const checkout = checkoutOf(folder);
   if (checkout !== null) {
     if (name !== undefined) {
@@ -85,7 +88,11 @@ export function pickRepo(folder: string, what: PickedFor, name?: string): string
   const called = path.basename(space);
   const repos = linkedRepos(space);
   if (repos.length > 1) {
-    if (name === undefined) throw new HiveError(`The space ${called} has several repos, so hive can't tell which one this ${what} is for:\n${listOf(repos)}\nName the repo: ${NAMING[what]}`);
+    if (name === undefined) {
+      const issue = await readIssue();
+      if (issue === null) throw new HiveError(`The space ${called} has several repos, so hive can't tell which one this ${what} is for:\n${listOf(repos)}\nName the repo: ${NAMING[what]}`);
+      return repoByLabel(issue, called, repos).folder;
+    }
     const named = repos.find(({ links }) => links.includes(name));
     if (named === undefined) throw new HiveError(noRepoNamed(name, called, repos));
     return named.folder;
@@ -93,6 +100,20 @@ export function pickRepo(folder: string, what: PickedFor, name?: string): string
   const main = repoOfSpace(folder);
   if (name !== undefined) refuseOtherName(name, called, repos[0]!, []); // repoOfSpace throws when there is none.
   return main;
+}
+
+/** An issue to pick a repo for: its name, such as LAB-12, and its labels, each as `Group/name`. */
+export interface LabelledIssue {
+  name: string;
+  labels: string[];
+}
+
+/** Which of `repos`, the several that the space called `space` has, the issue is for by its `Repo/` label. It throws a HiveError that lists them when it has none, or one that names none of them. */
+function repoByLabel({ name, labels }: LabelledIssue, space: string, repos: LinkedRepo[]): LinkedRepo {
+  const named = repoNamedBy(labels, repos);
+  if (named === null) throw new HiveError(`${name} has no Repo label, and the space ${space} has several repos, so hive can't tell which one it is for:\n${listOf(repos)}\nGive it the label Repo/<name> of its repo, or name the repo:\n  hive run --repo <name> ${name}`);
+  if (named.repo === null) throw new HiveError(`${name} has the label ${named.label}, and the space ${space} has no repo of that name:\n${listOf(repos)}`);
+  return named.repo;
 }
 
 /** Throws a HiveError that says where to go instead when `name` isn't one of the links of the repo `own`, which hive is run in. */
@@ -309,17 +330,23 @@ export function issueLabels(checkout: string): string[] {
 /** Which repo an issue is for: this one, `other` with which, one that its `Repo/` label names and the space doesn't have, or no one can tell, since it has no `Repo/` label and the space has several repos. `label` is that label as the issue has it, which may name the repo by another link than the first. */
 export type IssueRepo = { is: "own" } | { is: "other"; repo: LinkedRepo; label: string } | { is: "unknown"; label: string } | { is: "unlabelled" };
 
-/** Which repo of the space of `repo` an issue with `labels`, each as `Group/name`, is for, by its `Repo/` label. That names a repo by any of its links. */
+/** Which repo of the space of `repo` an issue with `labels`, each as `Group/name`, is for, by its `Repo/` label, as repoNamedBy has it. */
 export function repoOfIssue(labels: string[], { own, others }: RepoInSpace): IssueRepo {
+  const named = repoNamedBy(labels, [own, ...others]);
+  if (named === null) return others.length > 0 ? { is: "unlabelled" } : { is: "own" };
+  if (named.repo === null) return { is: "unknown", label: named.label };
+  return named.repo === own ? { is: "own" } : { is: "other", repo: named.repo, label: named.label };
+}
+
+/** The first of `repos` that a `Repo/` label among `labels` names, by any of the repo's links, with that label. The repo is null when such a label names none of them, and all of it is when there is no such label. */
+function repoNamedBy(labels: string[], repos: LinkedRepo[]): { repo: LinkedRepo | null; label: string } | null {
   const named = labels.filter((one) => one.startsWith("Repo/"));
-  if (named.length === 0) return others.length > 0 ? { is: "unlabelled" } : { is: "own" };
-  const labelOf = ({ links }: LinkedRepo) => named.find((label) => links.some((link) => label === `Repo/${link}`));
-  if (labelOf(own) !== undefined) return { is: "own" };
-  for (const repo of others) {
-    const label = labelOf(repo);
-    if (label !== undefined) return { is: "other", repo, label };
+  if (named.length === 0) return null;
+  for (const repo of repos) {
+    const label = named.find((one) => repo.links.some((link) => one === `Repo/${link}`));
+    if (label !== undefined) return { repo, label };
   }
-  return { is: "unknown", label: named[0]! };
+  return { repo: null, label: named[0]! };
 }
 
 /** Why the watch of `repo` doesn't start an issue that is for `whose`, as repoOfIssue gives it, in words that come after `since`, or null when it is for that repo. */

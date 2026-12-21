@@ -5,7 +5,8 @@
 
 import path from "node:path";
 import { styleText } from "node:util";
-import { readCard, settleQuestion } from "../card/card.ts";
+import { headOf, readCard, readLabelled, settleQuestion } from "../card/card.ts";
+import type { Card } from "../card/card.ts";
 import { isInChat, startApart, takeHanded } from "../card/detach.ts";
 import type { Apart } from "../card/detach.ts";
 import { STUCK, afterwards, goOn, runSteps, runsOn } from "../card/go-on.ts";
@@ -39,9 +40,9 @@ import { HIVE, checkout, commands, complain, fail, goToPicked, pickedRepo, say, 
 const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };
 
 /** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. That one is run in the repo that `repo` gives, or with `named`, when --repo named the repo, in the folder that this one is run in. There it picks the repo by the same rules, and goes there itself. */
-export async function outliving(work: () => Promise<void>, repo: () => string = checkout, named = false): Promise<void> {
+export async function outliving(work: () => Promise<void>, repo: () => string | Promise<string> = checkout, named = false): Promise<void> {
   if (!isInChat()) return work();
-  const folder = repo(); // Or it fails here, and says so.
+  const folder = await repo(); // Or it fails here, and says so.
   process.exitCode = tellApart(await startApart(folder, process.argv.slice(2), named ? process.cwd() : folder));
 }
 
@@ -55,20 +56,27 @@ function tellApart(apart: Apart): number {
   return apart.code;
 }
 
-/** Starts the card in the repo that hive is run in, or in the one called `name` from its space's folder, through the factory that the space names. */
+/** Starts the card in the repo that hive is run in, or from its space's folder, in the one called `name` or that the label of the card's issue names, through the factory that the space names. */
 export async function run(text: string, name?: string): Promise<void> {
+  let card: Card | null = null; // Kept once it is read for its label, so that its issue is read only once.
+  const repo = () =>
+    pickedRepo("card", name, async () => {
+      card = await readLabelled(text);
+      return card && { name: headOf(card.card).id ?? text.trim(), labels: card.labels };
+    });
   await outliving(async () => {
-    const from = goToPicked("card", name);
-    await start(factoryOf(from), text, from);
-  }, () => pickedRepo("card", name), name !== undefined);
+    const from = await repo();
+    if (name !== undefined || card !== null) goToPicked(from); // A card that was read here was picked by its label.
+    await start(factoryOf(from), text, from, card);
+  }, repo, name !== undefined);
 }
 
-/** Starts the card in the repo that `from` is of, through the factory in `folder`. */
-export async function start(folder: string, text: string, from?: string): Promise<void> {
+/** Starts the card in the repo that `from` is of, through the factory in `folder`. `card` is what `text` leads to, when that was read already. */
+export async function start(folder: string, text: string, from?: string, card: Card | null = null): Promise<void> {
   const factory = readFactory(folder);
   from ??= checkout();
   spaceOf(from); // As startCard does, but before the card is read, so that what is said is the same whatever its tracker says.
-  await begin(from, folder, await readCard(text), (run) => goOn(factory, run, tell), say);
+  await begin(from, folder, card ?? (await readCard(text)), (run) => goOn(factory, run, tell), say);
 }
 
 export async function answer(text: string): Promise<void> {
@@ -133,9 +141,12 @@ export async function doRoutine(name?: string, repo?: string): Promise<void> {
   const folder = routines().find((folder) => path.basename(folder) === name);
   if (name === undefined) return say(listRoutines());
   if (folder === undefined) return fail(`There is no routine ${name}.\n${listRoutines()}`);
+  const picked = () => pickedRepo("routine", repo);
   await outliving(async () => {
-    if (await runToReport(folder, name, goToPicked("routine", repo), tell)) process.exitCode = 130;
-  }, () => pickedRepo("routine", repo), repo !== undefined);
+    const from = await picked();
+    if (repo !== undefined) goToPicked(from);
+    if (await runToReport(folder, name, from, tell)) process.exitCode = 130;
+  }, picked, repo !== undefined);
 }
 
 /** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */
