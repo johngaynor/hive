@@ -38,6 +38,23 @@ Its agent is told so, and nobody is asked. With `false`, or without the key, a s
 - **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, [hold it to that with `x-may: edit` or `read`](#what-a-steps-agent-may-do), and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
 - **The repo can still stop it.** `WebSearch` or `WebFetch` under `deny` or `ask` in [its `.claude/settings.json`](what-an-agent-can-do.md#what-an-agent-can-do) is refused, since there is no one to ask.
 
+## Letting a step start subagents
+
+The agent of a step in `factory.yaml` may start subagents when the step has `x-subagents: true`, hive's own key as `x-model` is:
+
+```yaml
+research:
+  worker: foreman
+  x-web: true
+  x-subagents: true
+```
+
+With `false`, or without the key, hive refuses the agent Claude Code's tools `Agent` and `Workflow`, which start them. hive refuses a factory where it is anything else, as `factory.yaml plan: its x-subagents must be true or false`. [The default factory](../README.md#the-default-factory) has it on research alone.
+
+- **A research step that reads pages through `web-fetch` needs it.** `web-fetch` is a subagent of Claude Code's, which reads a page for an agent that has no `WebFetch` tool of its own. So add the key to such a step in a factory of your own, beside `x-web: true`. Without it, the agent can't start `web-fetch`.
+- **A subagent may do no more than its step's agent.** hive's guard and the sandbox [hold for it too](what-an-agent-can-do.md#what-an-agent-can-do), and what it costs is in the step's cost.
+- **A routine's step can't have it.** A routine's agent can start no subagents, so hive refuses one whose step has the key, even with `false`, as `factory.yaml look: it has x-subagents, and a routine's agent can start no subagents`.
+
 ## What a step's agent may do
 
 A step in `factory.yaml` says what its agent may do with `x-may`, hive's own key as `x-model` is, since the Open Factory Spec has no field for it:
