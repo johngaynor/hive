@@ -97,6 +97,12 @@ test("a step runs on its own model, or else its agent's, or else the factory's",
   assert.deepEqual(models(), ["opus", "opus", "haiku", "fable", "opus"]);
 });
 
+test("a step of an agent that isn't the main one can have x-push: false", (t) => {
+  const folder = copyOfDefault(t);
+  swap(folder, "factory.yaml", "worker: reviewer ", "x-push: false\n      worker: reviewer ");
+  assert.equal(readFactory(folder).steps.review!.push, false);
+});
+
 /** Each row is what the reviewer's worker.md has in place of `workerRole: review`, and the role that its agent then has. A missing or null role is custom, as OFS says. */
 const ROLES: [what: string, to: string, role: string][] = [
   ["as it is", "workerRole: review", "review"],
@@ -170,6 +176,7 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["nothing for whether a step has the web", "factory.yaml", "to: build\n", "to: build\n      x-web: null\n", "factory.yaml plan: its x-web must be true or false"],
   ["text for whether a step may push", "factory.yaml", "to: build\n", 'to: build\n      x-push: "false"\n', "factory.yaml plan: its x-push must be true or false"],
   ["nothing for whether a step may push", "factory.yaml", "to: build\n", "to: build\n      x-push: null\n", "factory.yaml plan: its x-push must be true or false"],
+  ["x-push: true on a step of an agent that isn't the main one", "factory.yaml", "worker: reviewer ", "x-push: true\n      worker: reviewer ", "factory.yaml review: its x-push can only be true for a step of foreman, the blueprint's worker, since any other agent can only read"],
   ["text for whether a step keeps its services up", "factory.yaml", "to: build\n", 'to: build\n      x-keep-services: "true"\n', "factory.yaml plan: its x-keep-services must be true or false"],
   ["nothing for whether a step keeps its services up", "factory.yaml", "to: build\n", "to: build\n      x-keep-services: null\n", "factory.yaml plan: its x-keep-services must be true or false"],
   ["a word for a step's services that isn't one", "factory.yaml", "x-services: none\n", "x-services: database\n", "factory.yaml plan: its x-services must be none, data, all or a list of service names"],

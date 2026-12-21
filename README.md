@@ -1813,10 +1813,10 @@ research:
   x-push: false
 ```
 
-It can still change files, run `hive test`, run `git restore` and `git rm`, and read with `git` and `gh`. It is told only of [the commands that it can run](#what-an-agent-can-do). With `true`, or without the key, it can run all of them. hive refuses a factory where it is anything else, and `hive show` says which steps have it as `false`.
+It can still change files, run `hive test`, run `git restore` and `git rm`, and read with `git` and `gh`. It is told only of [the commands that it can run](#what-an-agent-can-do). With `true`, or without the key, it can run all of them. hive refuses a factory where it is anything else, or where it is `true` on a step of another agent, and `hive show` says which steps have it as `false`.
 
 - **It holds for that step alone.** The step after one that can use the web starts a fresh session, and any other step carries on the main agent's session with its own commands.
-- **It matters only for the main agent,** since any other can only read, whatever the key says.
+- **Only the main agent writes and pushes.** Only the blueprint's worker may change files, commit, push or open a pull request, and any other agent can only read. So hive refuses a factory with `x-push: true` on a step of any other worker, and says which step, as `factory.yaml review: its x-push can only be true for a step of foreman, the blueprint's worker, since any other agent can only read`. `x-push: false` there, or no key, is taken.
 - **The repo can still allow such a command.** One that [its `hive.yaml` names](#more-commands-for-the-agents), such as a `git push`, runs in every step.
 - **It doesn't hold the tests.** The agent can write a test and run it, and [a test can do anything that you can](#what-an-agent-can-do).
 
