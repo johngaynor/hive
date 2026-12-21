@@ -41,7 +41,7 @@ export interface SpaceChange {
   untouched: string[];
   /** The space's folder before and after, when it was renamed. */
   renamed?: { from: string; to: string };
-  /** With hive space rename --label, the label in Linear before and after, or null when the team had none to rename. */
+  /** With hive space rename --label, the label in Linear before and after, or null when no team of the space's repos had one to rename. */
   label?: { from: string; to: string } | null;
 }
 
@@ -97,11 +97,14 @@ export function newSpace({ name, repo, factory = NEW_FACTORY, dryRun = false }: 
  * space with cards under way through its own factories, which would lose them.
  * It says what it leaves as it was: the open issues that still have the old
  * label in Linear, and a watch to start again. With `label`, it renames the
- * label Space/<space> to Space/<to> in the Linear team that the space's one
- * repo names in its hive.yaml first, and the folder only once that is done, so
- * that a refusal or failure in Linear leaves both as they were.
+ * label Space/<space> to Space/<to> first, in each Linear team that a repo of
+ * the space names in its hive.yaml, and the folder only once that is done. It
+ * asks every team before it renames in any, and renames back what it renamed
+ * when a later one fails, so that a refusal or failure in Linear leaves the
+ * labels and the folder as they were. `teams` has the teams that it asked, by
+ * key, or none without `label`.
  */
-export async function renameSpace({ space, to, dryRun = false, label = false }: { space: string; to: string; dryRun?: boolean; label?: boolean }): Promise<SpaceChange> {
+export async function renameSpace({ space, to, dryRun = false, label = false }: { space: string; to: string; dryRun?: boolean; label?: boolean }): Promise<{ change: SpaceChange; teams: string[] }> {
   const all = path.join(homedir(), ".hive/spaces");
   const [from, folder] = [path.join(all, space), path.join(all, to)];
   const refuse = (why: string) => new HiveError(`The space ${space === "" ? "with no name" : space} can't be renamed${to === "" ? "" : ` to ${to}`}, since ${why}`);
@@ -113,47 +116,76 @@ export async function renameSpace({ space, to, dryRun = false, label = false }: 
   }
 
   const repos = reposOf(from);
-  const team = label ? teamToRename(repos, refuse) : null;
+  const teams = label ? teamsToRename(repos, refuse) : [];
   const [old, now] = [`Space/${space}`, `Space/${to}`];
-  const renameLabel = (one: string, other: string, dry: boolean) => linear.renameLabel!(team!, one, other, dry);
 
-  const untouched: string[] = [];
-  for (const repo of repos) untouched.push(...(await leftFor(repo, space, to, label)));
+  const untouched = await leftFor(repos, space, to, label);
   const change: SpaceChange = { space, folder, written: !dryRun, hiveYaml: { removed: [], added: [] }, links: { made: [], removed: [] }, untouched, renamed: { from, to: folder } };
   if (!dryRun && taken(folder)) throw refuse(`${folder} is there already. Give it another name.`); // Made while this one was checked.
-  // Linear is asked first, and the folder is renamed only once the label is. With dryRun, Linear only looks.
-  const found = team === null ? null : await linearOrRefuse(() => renameLabel(old, now, dryRun), refuse);
-  if (found !== null) change.label = found === "none" ? null : { from: old, to: now };
-  if (dryRun) return change;
+
+  // Linear is asked first, and the folder is renamed only once the labels are. One team is asked and renamed in at once, since there is no other to refuse after it.
+  let having = teams;
+  if (dryRun || teams.length > 1) {
+    having = [];
+    for (const team of teams) if ((await linearOrRefuse(() => linear.renameLabel!(team, old, now, true), refuse)) === "renamed") having.push(team);
+  }
+  const renamed: string[] = [];
+  const putBack = () => labelsBack(renamed, { now, old, several: teams.length > 1 });
+  for (const team of dryRun ? [] : having) {
+    try {
+      // "none" is a label of the whole workspace that the rename in a team before this one renamed for both.
+      if ((await linearOrRefuse(() => linear.renameLabel!(team, old, now), refuse)) === "renamed") renamed.push(team);
+    } catch (error) {
+      if (!(error instanceof HiveError) || renamed.length === 0) throw error;
+      throw new HiveError(`${error.message}\n${await putBack()}`);
+    }
+  }
+  if (label) {
+    const found = (dryRun ? having : renamed).length > 0;
+    change.label = found ? { from: old, to: now } : null;
+    if (found) untouched.unshift(...teams.filter((team) => !having.includes(team)).map((team) => `The Linear team ${team} has no label ${old} to rename.`));
+  }
+  if (dryRun) return { change, teams };
   try {
     renameSync(from, folder);
   } catch (error) {
-    if (found !== "renamed") throw error;
-    const back = await renameLabel(now, old, false).then(
-      () => `The label ${now} in Linear was renamed back to ${old}.`,
-      (failed: unknown) => `The label in Linear is ${now} now, and couldn't be renamed back to ${old}: ${failed instanceof Error ? failed.message : String(failed)}\nRename it back by hand in Linear.`,
-    );
-    throw refuse(`the folder couldn't be renamed: ${error instanceof Error ? error.message : String(error)}\n${back}`);
+    if (renamed.length === 0) throw error;
+    throw refuse(`the folder couldn't be renamed: ${error instanceof Error ? error.message : String(error)}\n${await putBack()}`);
   }
-  return change;
+  return { change, teams };
 }
 
-/** The Linear team whose label hive space rename --label renames: the one that the hive.yaml of the space's one repo, `repos`, names in issues. It refuses, as `refuse` makes it, a space with no repo or more than one, and a repo whose hive.yaml can't be read or names no Linear team. */
-function teamToRename(repos: string[], refuse: (why: string) => HiveError): string {
+/** Renames the label `now` back to `old` in each of `teams`, and says for each that it did, or why it couldn't. It names the team when the space has `several`. It goes in the order that they were renamed in: the other way round, a label of the whole workspace that has its old name again would keep a team's own from getting its. */
+async function labelsBack(teams: string[], { now, old, several }: { now: string; old: string; several: boolean }): Promise<string> {
+  const said: string[] = [];
+  for (const team of teams) {
+    const where = several ? ` in the team ${team}` : "";
+    try {
+      await linear.renameLabel!(team, now, old);
+      said.push(`The label ${now} in Linear was renamed back to ${old}${where}.`);
+    } catch (error) {
+      said.push(`The label in Linear is ${now} now${where}, and couldn't be renamed back to ${old}: ${error instanceof Error ? error.message : String(error)}\nRename it back by hand in Linear.`);
+    }
+  }
+  return said.join("\n");
+}
+
+/** The Linear teams whose label hive space rename --label renames: each that the hive.yaml of one of the space's `repos` names in issues, once, in order. A repo that names none is passed over when another names one. It refuses, as `refuse` makes it, a space with no repo, one whose repos name no Linear team, and a repo whose hive.yaml can't be read, since its team can't be told. */
+function teamsToRename(repos: string[], refuse: (why: string) => HiveError): string[] {
   if (repos.length === 0) throw refuse("the space has no repo, so hive can't tell which Linear team's label to rename. Give it one with hive space repo, or rename it without --label.");
-  if (repos.length > 1) throw refuse(`the space has more than one repo, so hive can't tell which Linear team's label to rename:\n${repos.map((one) => `  ${one}`).join("\n")}`);
-  const repo = repos[0]!;
-  let issues: string | null;
-  try {
-    issues = readRepo(repo).issues;
-  } catch (error) {
-    if (!(error instanceof HiveError)) throw error;
-    throw refuse(`the hive.yaml of ${repo} on origin couldn't be read, so hive can't tell which Linear team's label to rename: ${error.message}`);
-  }
-  if (issues === null || !linear.isPlace(issues)) {
-    throw refuse(`the hive.yaml of ${repo} on origin names no Linear team in issues${issues === null ? "" : `, but ${issues}`}, so there is no label in Linear to rename. Rename it without --label.`);
-  }
-  return issues;
+  const named = repos.map((repo) => {
+    try {
+      return { repo, issues: readRepo(repo).issues };
+    } catch (error) {
+      if (!(error instanceof HiveError)) throw error;
+      throw refuse(`the hive.yaml of ${repo} on origin couldn't be read, so hive can't tell which Linear team's label to rename: ${error.message}`);
+    }
+  });
+  const teams = named.flatMap(({ issues }) => (issues !== null && linear.isPlace(issues) ? [issues] : []));
+  if (teams.length > 0) return [...new Set(teams)].sort();
+  if (named.length > 1) throw refuse(`none of the space's repos names a Linear team in issues, in its hive.yaml on origin, so there is no label in Linear to rename:\n${named.map(({ repo, issues }) => `  ${repo}: ${issues ?? "none"}`).join("\n")}\nRename it without --label.`);
+  const { repo, issues } = named[0]!;
+  throw refuse(`the hive.yaml of ${repo} on origin names no Linear team in issues${issues === null ? "" : `, but ${issues}`}, so there is no label in Linear to rename. Rename it without --label.`);
 }
 
 /** What `asked` gives from Linear, or a refusal, as `refuse` makes it, that says why Linear couldn't be asked. */
@@ -200,10 +232,10 @@ function spacesList(all: string): string {
   return names.length === 0 ? "There are no spaces." : `The spaces are: ${names.join(", ")}`;
 }
 
-/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, also when it has none or more than one. A link that leads to no git checkout is left out. */
+/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, once each, in order, also when it has none or more than one. What leads to no git checkout is left out, such as a stray .DS_Store, but not a repo whose link starts with a dot, as .dotfiles. */
 function reposOf(space: string): string[] {
   const repos = path.join(space, "repos");
-  const links = isFolder(repos) ? readdirSync(repos).filter((name) => !name.startsWith(".")) : []; // Such as a stray .DS_Store.
+  const links = isFolder(repos) ? readdirSync(repos) : [];
   const mains = links.flatMap((link) => {
     const main = real(path.join(repos, link));
     return isFolder(main) && checkoutOf(main) !== null ? [real(worktreesOf(main).repo)] : [];
@@ -211,30 +243,36 @@ function reposOf(space: string): string[] {
   return [...new Set(mains)].sort();
 }
 
-/** What renaming the space `space` to `to` leaves as it was for the repo whose main folder is `repo`: the open issues of its Linear team that keep the old label, unless `labelled`, when the label is renamed too, and a watch that runs for it. */
-async function leftFor(repo: string, space: string, to: string, labelled: boolean): Promise<string[]> {
+/** What renaming the space `space` to `to` leaves as it was for its `repos`, by their main folders: the open issues that keep the old label, once for each Linear team that they name, unless `labelled`, when the label is renamed too, and each watch that runs for one. */
+async function leftFor(repos: string[], space: string, to: string, labelled: boolean): Promise<string[]> {
+  const watches = repos.filter((repo) => watchOf(repo) !== null).map((repo) => `A hive watch runs for ${repo}. Start it again, so that it goes by the space's new name.`);
+  if (labelled) return watches;
+
   const notes: string[] = [];
-  if (labelled) return watchOf(repo) === null ? notes : [`A hive watch runs for ${repo}. Start it again, so that it goes by the space's new name.`];
   const [old, now] = [`Space/${space}`, `Space/${to}`];
-  let team: string | null = null;
-  try {
-    team = readRepo(repo).issues;
-  } catch (error) {
-    if (!(error instanceof HiveError)) throw error;
-    notes.push(`The hive.yaml of ${repo} on origin couldn't be read, so hive can't tell whether open issues in Linear still have the label ${old}, which the watch of ${repo} won't start from Todo until they have ${now}: ${error.message}`);
+  const teams = new Map<string, string[]>(); // The repos that name each.
+  for (const repo of repos) {
+    try {
+      const { issues } = readRepo(repo);
+      if (issues !== null && linear.isPlace(issues)) teams.set(issues, [...(teams.get(issues) ?? []), repo]);
+    } catch (error) {
+      if (!(error instanceof HiveError)) throw error;
+      notes.push(`The hive.yaml of ${repo} on origin couldn't be read, so hive can't tell whether open issues in Linear still have the label ${old}, which the watch of ${repo} won't start from Todo until they have ${now}: ${error.message}`);
+    }
   }
-  if (team !== null && linear.isPlace(team)) {
+  for (const team of [...teams.keys()].sort()) {
+    const of = teams.get(team)!;
+    const its = of.length === 1 ? `the watch of ${of[0]}` : `the watches of ${of.slice(0, -1).join(", ")} and ${of.at(-1)}`;
     try {
       const count = (await openIssues(team)).filter(({ labels }) => labels.includes(old)).length;
       const one = count === 1;
-      notes.push(`${count} open ${one ? "issue" : "issues"} of the Linear team ${team} still ${one ? "has" : "have"} the label ${old}, so the watch of ${repo} won't start ${one ? "it" : "them"} from Todo until ${one ? "it has" : "they have"} ${now}.`);
+      notes.push(`${count} open ${one ? "issue" : "issues"} of the Linear team ${team} still ${one ? "has" : "have"} the label ${old}, so ${its} won't start ${one ? "it" : "them"} from Todo until ${one ? "it has" : "they have"} ${now}.`);
     } catch (error) {
       if (!(error instanceof HiveError)) throw error;
-      notes.push(`How many open issues of the Linear team ${team} still have the label ${old} couldn't be read, and the watch of ${repo} starts none of them from Todo until they have ${now}: ${error.message}`);
+      notes.push(`How many open issues of the Linear team ${team} still have the label ${old} couldn't be read, and ${its} ${of.length === 1 ? "starts" : "start"} none of them from Todo until they have ${now}: ${error.message}`);
     }
   }
-  if (watchOf(repo) !== null) notes.push(`A hive watch runs for ${repo}. Start it again, so that it goes by the space's new name.`);
-  return notes;
+  return [...notes, ...watches];
 }
 
 /** The real path of `file`, or the path itself when it isn't there. */

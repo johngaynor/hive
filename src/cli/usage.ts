@@ -28,7 +28,8 @@ export const USAGE = `Usage:
   hive space rename <space> <new name> [--label] [--dry-run] [--json]
                               Rename the space's folder, unless a card is under way through one of its own factories. Say how many
                               open issues still have the old label Space/<space>, and when a watch has to be started again.
-                              With --label, rename that label in Linear to Space/<new name> first, and the folder only once it is
+                              With --label, rename that label to Space/<new name> first, in each Linear team that the space's repos name
+                              in issues, and the folder only once that is done. Every team is asked before any label is renamed
   hive space remove <space> [--dry-run] [--json]
                               Delete the space's folder, the links in its repos and its own factories, and never a repo that a link leads to.
                               It refuses while anything in its repos is no link, or a card under way goes through one of its own factories.

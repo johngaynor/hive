@@ -894,13 +894,17 @@ test("hive space rename --dry-run says what it would rename and changes nothing,
 /** What Linear answers to the lookup of the team LAB. */
 const TEAM_LAB = { teams: { nodes: [{ id: "team-lab", key: "LAB", name: "Lab" }] } };
 
-/** What Linear answers to a lookup of the label `name` in the group Space, with the team's own label of that name, or none. */
-function spaceLabel(name: string, there: boolean): object {
-  return { issueLabels: { nodes: there ? [{ id: `label-${name}`, name, parent: { name: "Space" }, team: { id: "team-lab" } }] : [] } };
+/** What Linear answers to the lookup of the team OPS. */
+const TEAM_OPS = { teams: { nodes: [{ id: "team-ops", key: "OPS", name: "Ops" }] } };
+
+/** What Linear answers to a lookup of the label `name` in the group Space, with the own label of that name of the team with the id `team`, or with the whole workspace's when that is null, or none. The id of LAB's is `label-<name>`, and of another `<team>-<name>`. */
+function spaceLabel(name: string, there: boolean, team: string | null = "team-lab"): object {
+  const id = team === "team-lab" ? `label-${name}` : `${team ?? "workspace"}-${name}`;
+  return { issueLabels: { nodes: there ? [{ id, name, parent: { name: "Space" }, team: team === null ? null : { id: team } }] : [] } };
 }
 
-/** What Linear answers, in turn, to hive space rename --label of `old` to `now` that renames the label. */
-const RENAMES_LABEL = (old: string, now: string): object[] => [TEAM_LAB, spaceLabel(old, true), spaceLabel(now, false), { issueLabelUpdate: { success: true } }];
+/** What Linear answers, in turn, to hive space rename --label of `old` to `now` that renames the label, in LAB or in the team that `team` looks up, whose id is `id`. */
+const RENAMES_LABEL = (old: string, now: string, team: object = TEAM_LAB, id: string | null = "team-lab"): object[] => [team, spaceLabel(old, true, id), spaceLabel(now, false), { issueLabelUpdate: { success: true } }];
 
 /** Whether a request to Linear is the one that renames a label. */
 const renamesLabel = ({ query }: { query: string }) => query.includes("issueLabelUpdate");
@@ -1008,3 +1012,193 @@ test("hive space rename --label --dry-run looks in Linear and changes nothing, a
   assert.equal(existsSync(from), false);
   assert.equal(existsSync(to), true);
 });
+
+/** The space of toRename with a second repo, linked in its repos as `link`. `yaml` and `second` are what the hive.yaml of the first and of the second say on origin, each null for none. `repos` has the main folder of both, in order. */
+function twoToRename(t: TestContext, yaml: string | null, second: string | null, link = "api") {
+  const first = toRename(t);
+  const other = clonedRepo(t, { space: false });
+  symlinkSync(other.checkout, path.join(first.space, "repos", link));
+  if (yaml !== null) first.commitToOrigin("hive.yaml", yaml);
+  if (second !== null) other.commitToOrigin("hive.yaml", second);
+  return { ...first, repos: [first.checkout, other.checkout].sort() };
+}
+
+/** What Linear answers, in turn, to a look at the team OPS that finds the label `old` and no `now`. */
+const ASKS_OPS = (old: string, now: string): object[] => RENAMES_LABEL(old, now, TEAM_OPS, "team-ops").slice(0, 3);
+
+/** The same of the team LAB. */
+const ASKS_LAB = (old: string, now: string): object[] => RENAMES_LABEL(old, now).slice(0, 3);
+
+/** Each row is what the space's two repos are, what the second's hive.yaml says where the first's names LAB, the name of its link, what Linear answers in turn, what it is asked, by the variables of each request, and what hive says that it left as it is, with `<old>` for the space's name, or null for nothing. */
+const TWO_REPOS: [what: string, second: string, link: string, answers: (old: string, now: string) => object[], asks: (old: string, now: string) => object[], left: string | null][] = [
+  ["name the same team", "issues: LAB\n", "api", RENAMES_LABEL, (old, now) => [{ key: "LAB" }, { name: old }, { name: now }, { id: `label-${old}`, name: now }], null],
+  [
+    "name two teams",
+    "issues: OPS\n",
+    "api",
+    (old, now) => [...ASKS_LAB(old, now), ...ASKS_OPS(old, now), ...RENAMES_LABEL(old, now), ...RENAMES_LABEL(old, now, TEAM_OPS, "team-ops")],
+    (old, now) => [
+      ...["LAB", "OPS"].flatMap((key) => [{ key }, { name: old }, { name: now }]),
+      ...[{ key: "LAB" }, { name: old }, { name: now }, { id: `label-${old}`, name: now }],
+      ...[{ key: "OPS" }, { name: old }, { name: now }, { id: `team-ops-${old}`, name: now }],
+    ],
+    null,
+  ],
+  ["name a team and GitHub", "issues: github\n", "api", RENAMES_LABEL, (old, now) => [{ key: "LAB" }, { name: old }, { name: now }, { id: `label-${old}`, name: now }], null],
+  [
+    "name two teams, and only one has the label",
+    "issues: OPS\n",
+    "api",
+    (old, now) => [...ASKS_LAB(old, now), TEAM_OPS, spaceLabel(old, false), ...RENAMES_LABEL(old, now)],
+    (old, now) => [{ key: "LAB" }, { name: old }, { name: now }, { key: "OPS" }, { name: old }, { key: "LAB" }, { name: old }, { name: now }, { id: `label-${old}`, name: now }],
+    "The Linear team OPS has no label Space/<old> to rename.",
+  ],
+  [
+    "name two teams that share a label of the whole workspace",
+    "issues: OPS\n",
+    "api",
+    (old, now) => [...RENAMES_LABEL(old, now, TEAM_LAB, null).slice(0, 3), ...RENAMES_LABEL(old, now, TEAM_OPS, null).slice(0, 3), ...RENAMES_LABEL(old, now, TEAM_LAB, null), TEAM_OPS, spaceLabel(old, false)],
+    (old, now) => [...["LAB", "OPS"].flatMap((key) => [{ key }, { name: old }, { name: now }]), { key: "LAB" }, { name: old }, { name: now }, { id: `workspace-${old}`, name: now }, { key: "OPS" }, { name: old }],
+    null,
+  ],
+  [
+    "name two teams, and the link of one starts with a dot",
+    "issues: OPS\n",
+    ".dotfiles",
+    (old, now) => [TEAM_LAB, spaceLabel(old, false), ...ASKS_OPS(old, now), ...RENAMES_LABEL(old, now, TEAM_OPS, "team-ops")],
+    (old, now) => [{ key: "LAB" }, { name: old }, { key: "OPS" }, { name: old }, { name: now }, { key: "OPS" }, { name: old }, { name: now }, { id: `team-ops-${old}`, name: now }],
+    "The Linear team LAB has no label Space/<old> to rename.",
+  ],
+];
+
+for (const [what, second, link, answers, asks, left] of TWO_REPOS) {
+  test(`when the space's two repos ${what}, hive space rename --label asks each team first, and renames the label and then the folder`, (t) => {
+    const { checkout, old, now, from, to } = twoToRename(t, "issues: LAB\n", second, link);
+    const asked = linearInTurn(t, answers(old, now));
+    const { status, stdout, stderr } = hive(checkout, "space", "rename", old, now, "--label");
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    const says = left === null ? "" : `Left as it is:\n  ${left.replaceAll("<old>", old)}\n`;
+    assert.equal(stdout, `Renamed the space ${old} to ${now}: ${from} → ${to}\nRenamed the label Space/${old} to Space/${now} in Linear.\n${says}`);
+    assert.deepEqual(asked().map(({ variables }) => variables), asks(old, now));
+    assert.equal(existsSync(from), false);
+    assert.ok(existsSync(path.join(to, "hive.yaml")));
+  });
+}
+
+test("hive space rename --label --dry-run on repos of two teams only looks in both, and --json gives one label, or null when neither team has it", (t) => {
+  const { checkout, old, now } = twoToRename(t, "issues: LAB\n", "issues: OPS\n");
+  const before = spaces();
+  const rename = (...more: string[]) => {
+    const { status, stdout, stderr } = hive(checkout, "space", "rename", old, now, "--label", "--dry-run", ...more);
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    assert.deepEqual(spaces(), before);
+    return stdout;
+  };
+  const asked = linearInTurn(t, [...ASKS_LAB(old, now), ...ASKS_OPS(old, now)]);
+  const both = JSON.parse(rename("--json")) as { label: object; untouched: string[] };
+  assert.deepEqual([both.label, both.untouched], [{ from: `Space/${old}`, to: `Space/${now}` }, []]);
+  assert.ok(!("teams" in both));
+  assert.equal(asked().length, 6);
+  assert.equal(asked().filter(renamesLabel).length, 0);
+
+  const neither = [TEAM_LAB, spaceLabel(old, false), TEAM_OPS, spaceLabel(old, false)];
+  linearInTurn(t, neither);
+  const none = JSON.parse(rename("--json")) as { label: null; untouched: string[] };
+  assert.deepEqual([none.label, none.untouched], [null, []]);
+  linearInTurn(t, neither);
+  const plain = rename();
+  assert.ok(plain.endsWith(`\nLinear has no label Space/${old} in the repos' teams, so there was none to rename.\n`), plain);
+});
+
+/** What Linear answers, in turn, when it refuses to rename the label in OPS once it is renamed in LAB. */
+const OPS_REFUSES = (old: string, now: string): object[] => [...ASKS_LAB(old, now), ...ASKS_OPS(old, now), ...RENAMES_LABEL(old, now), ...ASKS_OPS(old, now), { issueLabelUpdate: { success: false } }];
+
+/** Each row is what is wrong, what the hive.yaml of each of the space's two repos says, what Linear answers in turn, the variables of each request that renames a label, and all that hive says of it, with `<old>` and `<now>` for the names. */
+const TWO_REFUSED: [what: string, yamls: [string | null, string | null], answers: (old: string, now: string) => object[], renames: (old: string, now: string) => object[], says: string[]][] = [
+  [
+    "the second of two teams has the new label already",
+    ["issues: LAB\n", "issues: OPS\n"],
+    (old, now) => [...ASKS_LAB(old, now), TEAM_OPS, spaceLabel(old, true, "team-ops"), spaceLabel(now, true, "team-ops")],
+    () => [],
+    ["The Linear team OPS has the label Space/<now> already"],
+  ],
+  [
+    "Linear refuses to rename the label in the second of two teams",
+    ["issues: LAB\n", "issues: OPS\n"],
+    (old, now) => [...OPS_REFUSES(old, now), ...RENAMES_LABEL(now, old)],
+    (old, now) => [{ id: `label-${old}`, name: now }, { id: `team-ops-${old}`, name: now }, { id: `label-${now}`, name: old }],
+    ["Linear couldn't rename the label Space/<old> to Space/<now> in the team OPS: it gave no reason", "The label Space/<now> in Linear was renamed back to Space/<old> in the team LAB."],
+  ],
+  [
+    "Linear refuses to rename the label in the second of two teams, and then to rename the first's back",
+    ["issues: LAB\n", "issues: OPS\n"],
+    OPS_REFUSES,
+    (old, now) => [{ id: `label-${old}`, name: now }, { id: `team-ops-${old}`, name: now }],
+    ["in the team OPS: it gave no reason", "The label in Linear is Space/<now> now in the team LAB, and couldn't be renamed back to Space/<old>: Linear couldn't look for the team LAB", "Rename it back by hand in Linear."],
+  ],
+  ["neither of two repos names a Linear team", ["issues: github\n", null], () => [], () => [], ["none of the space's repos names a Linear team in issues", ": github\n", ": none\n"]],
+  ["the hive.yaml of one of two repos can't be read", ["issues: LAB\n", "issues: [\n"], () => [], () => [], ["on origin couldn't be read, so hive can't tell which Linear team's label to rename"]],
+];
+
+for (const [what, yamls, answers, renames, says] of TWO_REFUSED) {
+  test(`when ${what}, hive space rename --label says why, with exit 1, and leaves the labels and the folder as they were, also with --json`, (t) => {
+    const { checkout, old, now } = twoToRename(t, ...yamls);
+    const before = spaces();
+    for (const json of [false, true]) {
+      const asked = linearInTurn(t, answers(old, now));
+      const { status, stdout, stderr } = hive(checkout, "space", "rename", old, now, "--label", ...(json ? ["--json"] : []));
+      assert.equal(status, 1, stderr);
+      assert.equal(json ? stderr : stdout, "");
+      const refused = json ? (JSON.parse(stdout) as { refused: string }).refused : stderr;
+      assert.ok(refused.startsWith(`The space ${old} can't be renamed to ${now}, since `), refused);
+      for (const one of says) {
+        const expected = one.replaceAll("<old>", old).replaceAll("<now>", now);
+        assert.ok(refused.includes(expected), `${expected} is in ${refused}`);
+      }
+      assert.deepEqual(asked().filter(renamesLabel).map(({ variables }) => variables), renames(old, now));
+      if (answers(old, now).length === 0) assert.equal(asked().length, 0);
+      assert.deepEqual(spaces(), before);
+    }
+  });
+}
+
+test("a card under way through the space's own factory stops hive space rename also in a repo whose link starts with a dot", (t) => {
+  const { checkout, space, old, now } = toRename(t, ["small"]);
+  const dotted = clonedRepo(t, { space: false }).checkout;
+  symlinkSync(dotted, path.join(space, "repos/.dotfiles"));
+  const { folder } = makeWorktree(dotted, "A card");
+  saveRun({ ...newRun("A card", folder), factory: path.join(space, "factories/small") });
+  const { status, stderr } = hive(checkout, "space", "rename", old, now);
+  assert.equal(status, 1, stderr);
+  assert.ok(stderr.includes(`would lose them:\n  ${folder}\n`), stderr);
+  assert.ok(existsSync(space));
+});
+
+/** Each row is what the space's two repos name, the hive.yaml of the second, where the first's names LAB, the teams whose issues Linear is asked for, and what hive says of each, with `<old>` and `<now>` for the names, `<both>` for the two repos, and `<LAB>` and `<OPS>` for the repo of each. */
+const TWO_COUNTED: [what: string, second: string, teams: string[], says: string[]][] = [
+  ["the same team", "issues: LAB\n", ["LAB"], ["1 open issue of the Linear team LAB still has the label Space/<old>, so the watches of <both> won't start it from Todo until it has Space/<now>."]],
+  [
+    "two teams",
+    "issues: OPS\n",
+    ["LAB", "OPS"],
+    [
+      "1 open issue of the Linear team LAB still has the label Space/<old>, so the watch of <LAB> won't start it from Todo until it has Space/<now>.",
+      "2 open issues of the Linear team OPS still have the label Space/<old>, so the watch of <OPS> won't start them from Todo until they have Space/<now>.",
+    ],
+  ],
+];
+
+for (const [what, second, teams, says] of TWO_COUNTED) {
+  test(`when the space's two repos name ${what}, hive space rename counts the issues with the old label once for each team`, (t) => {
+    const { checkout, old, now, repos } = twoToRename(t, "issues: LAB\n", second);
+    const page = (...issues: object[]) => ({ issues: { nodes: issues, pageInfo: { hasNextPage: false } } });
+    const asked = linearInTurn(t, [page(openIssue(1, [old]), openIssue(2, ["other"])), page(openIssue(3, [old]), openIssue(4, [old]))]);
+    const stdout = renames(checkout, old, now);
+    const other = repos.find((one) => one !== checkout)!;
+    const lines = says.map((one) => `  ${one.replaceAll("<old>", old).replaceAll("<now>", now).replaceAll("<both>", repos.join(" and ")).replaceAll("<LAB>", checkout).replaceAll("<OPS>", other)}\n`);
+    assert.ok(stdout.endsWith(`\nLeft as it is:\n${lines.join("")}`), stdout);
+    assert.deepEqual(asked().map(({ variables }) => (variables as { team: string }).team), teams);
+  });
+}
