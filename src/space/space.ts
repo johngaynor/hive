@@ -272,20 +272,8 @@ export interface RepoInSpace {
   label: string | null;
 }
 
-/** The repo that `checkout` is of, in its space, with the space's other repos. Links that lead to no git checkout don't count, and a second link to a repo makes no second repo. It throws as spaceOf does. */
-export function repoInSpace(checkout: string): RepoInSpace {
-  const space = spaceOf(checkout);
-  const { repo } = worktreesOf(checkout);
-  const main = realpathSync.native(repo);
-  const repos = linkedRepos(space);
-  const own = repos.find(({ folder }) => folder === main);
-  if (own === undefined) throw new HiveError(noSpace(repo, path.dirname(space))); // Its link went just now.
-  const others = repos.filter((one) => one !== own);
-  return { space: path.basename(space), own, others, label: others.length > 0 ? `Repo/${own.name}` : null };
-}
-
-/** Each repo of the space in `space` once, with all of its links, by the first of them in order. Links that lead to no git checkout don't count. */
-function linkedRepos(space: string): LinkedRepo[] {
+/** The repos of the space in `space`, by name. Links that lead to no git checkout don't count, and a second link to a repo makes no second repo. */
+export function linkedRepos(space: string): LinkedRepo[] {
   const repos = new Map<string, LinkedRepo>();
   for (const { link, main } of checkoutsOf(linksOf(space))) {
     const known = repos.get(main!);
@@ -293,6 +281,18 @@ function linkedRepos(space: string): LinkedRepo[] {
     else known.links.push(link);
   }
   return [...repos.values()];
+}
+
+/** The repo that `checkout` is of, in its space, with the space's other repos, as linkedRepos gives them. It throws as spaceOf does. */
+export function repoInSpace(checkout: string): RepoInSpace {
+  const space = spaceOf(checkout);
+  const { repo } = worktreesOf(checkout);
+  const repos = linkedRepos(space);
+  const main = realpathSync.native(repo);
+  const own = repos.find(({ folder }) => folder === main);
+  if (own === undefined) throw new HiveError(noSpace(repo, path.dirname(space))); // Its link went just now.
+  const others = repos.filter((one) => one !== own);
+  return { space: path.basename(space), own, others, label: others.length > 0 ? `Repo/${own.name}` : null };
 }
 
 /** The labels that an issue made for the repo that `checkout` is of needs for the repo's watch to start it from Todo: its space's, and its own where the space has several repos. It throws as spaceOf does. */
