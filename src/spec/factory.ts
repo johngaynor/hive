@@ -82,8 +82,10 @@ export interface Gate {
   name: string;
   prompt: string;
   outputs: string;
-  /** When the gate applies. It always does when this isn't there. */
+  /** When the gate applies, for people to read. It always does when this isn't there. */
   when?: string;
+  /** The label that a card has to have, as it started, for the gate to ask. With none, it asks every card. */
+  label?: string;
 }
 
 export interface Next {
@@ -164,7 +166,15 @@ export function readFactory(folder: string): Factory {
       prompt: readPrompt(folder, stage.prompt, where, problems),
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
-      gates: Object.entries(stage.gates ?? {}).map(([gateName, gate]) => ({ name: gateName, ...only(gate, "prompt", "outputs", "when") })),
+      gates: Object.entries(stage.gates ?? {}).map(([gateName, gate]): Gate => {
+        const read = { name: gateName, ...only(gate, "prompt", "outputs", "when") };
+        if (!(LABEL in gate)) return read;
+        const label = gate[LABEL];
+        // OFS's schema lets a tool's own keys hold anything.
+        if (typeof label === "string" && label.trim() !== "") return { ...read, label };
+        problems.push(`${where}: the ${LABEL} of its gate ${gateName} must be the name of a label`);
+        return read;
+      }),
       next,
     };
   }
@@ -235,7 +245,7 @@ export function graphOf(factory: Factory): FactoryGraph {
       push,
       card,
       services,
-      gates: gates.map(({ name: gate, prompt, outputs, when }) => ({ name: gate, prompt, outputs, ...(when === undefined ? {} : { when }) })),
+      gates: gates.map(({ name: gate, prompt, outputs, when, label }) => ({ name: gate, prompt, outputs, ...(when === undefined ? {} : { when }), ...(label === undefined ? {} : { label }) })),
     })),
     starts: [...factory.labelled.map(({ step, label }) => ({ step, label })), { step: factory.first }],
     edges: steps.flatMap(({ name, next }) => next.map(({ step, when }) => ({ from: name, to: step, ...(when === undefined ? {} : { when }) }))),
@@ -325,6 +335,12 @@ export function firstStep({ first, labelled }: Factory, labels: string[]): strin
   return labelled.find(({ label }) => labels.includes(label))?.step ?? first;
 }
 
+/** Those of `labels` that a gate of the factory asks for, in the order of `labels`, each once. */
+export function gateLabels({ steps }: Factory, labels: string[]): string[] {
+  const named = new Set(Object.values(steps).flatMap(({ gates }) => gates.flatMap(({ label }) => (label === undefined ? [] : [label]))));
+  return [...new Set(labels.filter((label) => named.has(label)))];
+}
+
 // The files
 
 const SPEC = "factory.yaml";
@@ -391,7 +407,8 @@ interface OfsStage {
   prompt?: string | { file: string };
   inputs?: string;
   outputs?: string;
-  gates?: Record<string, { prompt: string; outputs: string; when?: string }>;
+  /** A gate's `x-label` is hive's own key too: the label of the cards that it asks. */
+  gates?: Record<string, { prompt: string; outputs: string; when?: string; [LABEL]?: unknown }>;
   to: OfsEdges;
   /** hive's own key, since OFS has no model for a stage. */
   "x-model"?: unknown;

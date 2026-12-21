@@ -14,7 +14,7 @@ import type { LimitWait } from "../../src/agent/limit-wait.ts";
 import { clock as resetClock } from "../../src/agent/resets.ts";
 import { HiveError } from "../../src/error.ts";
 import { END, readFactory } from "../../src/spec/factory.ts";
-import type { StepServices } from "../../src/spec/factory.ts";
+import type { Step, StepServices } from "../../src/spec/factory.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { cardsShown, runStep } from "../../src/card/step.ts";
 import { fileOf, git } from "../../src/git/git.ts";
@@ -249,7 +249,7 @@ async function guardOutput(args: string[], cwd: string, input: object): Promise<
   child.stderr.on("data", (data: Buffer) => (printed += data.toString()));
   // Claude Code runs a command that its hook never answers for, so a guard that takes too long lets it through.
   let late = false;
-  const timer = setTimeout(() => {
+  const timer = globalThis.setTimeout(() => {
     late = true;
     process.kill(-child.pid!, "SIGKILL");
   }, 30_000);
@@ -1015,12 +1015,15 @@ for (const [what, status, cards, kept, added] of GIVES) {
   });
 }
 
-const GATED = { ...factory.steps.build!, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved." }] };
+const GATED: Step = { ...factory.steps.build!, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved." }] };
+/** A step whose one gate asks only a card with a label that the runs here don't have. */
+const LABEL_GATED: Step = { ...factory.steps.build!, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved.", label: "Flow/approve-build" }] };
 const BRIEF = "Export orders as CSV.\nThe button is there.\nShould the file have a header line?";
 /** Each row is how a step ends, at which step, the brief it gives, and the brief that its hand-off keeps. */
-const BRIEFS: [what: string, status: "done" | "needs-human" | "failed", step: typeof GATED, given: string | undefined, kept: string | undefined][] = [
+const BRIEFS: [what: string, status: "done" | "needs-human" | "failed", step: Step, given: string | undefined, kept: string | undefined][] = [
   ["needs the human", "needs-human", factory.steps.build!, BRIEF, BRIEF],
   ["is done at a step with a gate", "done", GATED, BRIEF, BRIEF],
+  ["is done at a step whose gate asks only a card with a label that it doesn't have", "done", LABEL_GATED, BRIEF, undefined],
   ["is done at a step with no gate", "done", factory.steps.build!, BRIEF, undefined],
   ["failed", "failed", GATED, BRIEF, undefined],
   ["needs the human and gives no brief", "needs-human", factory.steps.build!, undefined, undefined],
@@ -1043,7 +1046,10 @@ for (const [what, status, step, given, kept] of BRIEFS) {
     assert.ok(told, "the step is told of the brief");
     assert.ok(message.indexOf("\n- **handoff:** ") < told.index, "after the hand-off");
     for (const text of [/At most 5 lines/, /what the card set out to do, what has happened so far, and what it needs from them/]) assert.match(told[1]!, text);
-    assert.match(told[1]!, step.gates.length > 0 ? /needs-human or done/ : /only when the status is needs-human/);
+    // None of these runs has a label, so only a gate with none asks.
+    const asked = step.gates.some(({ label }) => label === undefined);
+    assert.match(told[1]!, asked ? /needs-human or done/ : /only when the status is needs-human/);
+    assert.equal(message.includes('Once you hand off, a human is asked: "Approve the build."'), asked, "the agent is told of a gate only where it asks");
   });
 }
 
