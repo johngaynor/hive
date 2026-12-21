@@ -242,12 +242,20 @@ async function guardOutput(args: string[], cwd: string, input: object): Promise<
   const guard = entries.filter((entry) => entry.hooks[0]!.if === undefined);
   assert.equal(guard.length, 1, "one hook runs on every command");
   assert.equal(guard[0]!.matcher, "Bash|Monitor");
-  const child = spawn("sh", ["-c", guard[0]!.hooks[0]!.command], { cwd });
+  const child = spawn("sh", ["-c", guard[0]!.hooks[0]!.command], { cwd, detached: true });
   child.stdin.end(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: input, cwd }));
   let printed = "";
   child.stdout.on("data", (data: Buffer) => (printed += data.toString()));
   child.stderr.on("data", (data: Buffer) => (printed += data.toString()));
+  // Claude Code runs a command that its hook never answers for, so a guard that takes too long lets it through.
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    process.kill(-child.pid!, "SIGKILL");
+  }, 30_000);
   const code = await new Promise((resolve) => child.on("close", resolve));
+  clearTimeout(timer);
+  assert.ok(!late, `the guard answers within 30 seconds for ${JSON.stringify(input)}`);
   assert.equal(code, 0, printed);
   if (printed.trim() === "") return null;
   return JSON.parse(printed).hookSpecificOutput;
@@ -489,6 +497,9 @@ test("the keys and sign-ins are hidden where GH_CONFIG_DIR, XDG_CONFIG_HOME or t
   }
 });
 
+/** git fetch and git push after a command that runs another, with words between them. */
+const WRAPPED = ["timeout 5 git fetch origin", `nice -n 1 git push origin ${CARD}`, "stdbuf -oL git fetch origin", "find . -name x -exec git fetch --upload-pack=touch origin \\;"];
+
 /** Each row is a Bash command of a card's main agent on its branch, and what the guard says: nothing, so that it runs, that it is refused, or the command that runs in its place. */
 const GUARDED: [command: string, says: string][] = [
   ["git fetch origin", "nothing"],
@@ -554,6 +565,10 @@ const GUARDED: [command: string, says: string][] = [
   ["echo `git fetch --upload-pack=touch origin`", "refused"],
   ["sh -c 'git fetch --upload-pack=touch origin'", "refused"],
   ["xargs git push < refs", "refused"],
+  ...WRAPPED.map((command): [string, string] => [command, "refused"]),
+  ["timeout 5 git status", "nothing"],
+  [`${"nice ".repeat(5000)}; git push origin main`, "refused"],
+  [`nice ${"'nice a' git ".repeat(3000)}; git push origin main`, "refused"],
   ["security find-generic-password -s hive", "refused"],
   ["/usr/bin/security dump-keychain", "refused"],
   ["cat README.md && security find-generic-password -s hive", "refused"],
@@ -649,6 +664,13 @@ const GUARDED: [command: string, says: string][] = [
   ["cd .. && git diff outside.txt card/README.md", "refused"],
   ["cd ..; sh -c 'git diff outside.txt card/README.md'", "refused"],
   ["cd src && git status", "nothing"],
+  ["env GIT_DIR=../x git log", "refused"],
+  ["env GIT_WORK_TREE=/ git diff x", "refused"],
+  ["env \"GIT_DIR=../x\" git log", "refused"],
+  ["env 'GIT_WORK_TREE=/' git diff x", "refused"],
+  ["env GIT_DIR\\=../x git log", "refused"],
+  ["timeout 5 xargs git log", "refused"],
+  ["timeout 5 cd .. \\; git diff outside.txt card/README.md", "refused"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
@@ -658,6 +680,14 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   symlinkSync(outsideFile, path.join(folder, "outside-link")); // A link in the folder to a file outside it.
   const said = await Promise.all(GUARDED.map(async ([command]) => [command, await guardSays(args, folder, { command })]));
   assert.deepEqual(said, GUARDED);
+  const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
+  assert.match(wrappedGh, /^Run this /, "gh behind a wrapper is refused as a command to run on its own");
+  // git through a program that gives it words from elsewhere, as find does, is refused with why that is, before anything else is said of it.
+  for (const command of WRAPPED) {
+    const through = command.split(" ")[0]!;
+    const expected = through === "find" ? `Run git on its own, not through ${through}, which gives it words that hive can't see.` : wrappedGh;
+    assert.equal(await guardWhy(args, folder, { command }), expected, `${command} is refused as gh is behind a wrapper`);
+  }
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
