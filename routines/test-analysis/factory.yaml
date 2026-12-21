@@ -1,0 +1,17 @@
+schemaVersion: "0.1"
+name: Test analysis
+description: Runs the repo's tests 3 times at once on the latest commit of the default branch, and gives one card that says where the runs lose time, such as a long tail, a slow start, idle processors or a slow test file
+repositories: []                # none, since it works in any repo
+workerDefaults:
+  harness: { type: claude-code, model: "" }
+blueprint:
+  worker: analyst
+  start: { to: analyse }
+  stages:
+    analyse:
+      worker: analyst
+      x-model: opus
+      x-card: Flow/research      # its research step asks which to make faster, so the routine doesn't
+      prompt: { file: stages/analyse.md }
+      outputs: The tail, Before the tests, Processors left idle and The slowest, each with its numbers and whether it is a finding.
+      to: end

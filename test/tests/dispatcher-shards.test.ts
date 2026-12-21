@@ -7,7 +7,8 @@ import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { NAMED, SAYS_SHARD, WAITS, cardAt, didFor, dispatchHere, firstIn, hasBegun, hiveTest, isGoing, logOf, otherComputer, ownHome, portOf, repoWithFile, shardsIn, startDispatcher, startTest, startWorker, startedBy, statuses, tokenOf, uses } from "../dispatching.ts";
+import { NAMED, SAYS_SHARD, WAITS, cardAt, didFor, dispatchHere, firstIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, shardsIn, startDispatcher, startTest, startWorker, startedBy, statuses, tokenOf, uses } from "../dispatching.ts";
+import { standsHere } from "../../src/tests/stands.ts";
 import { setEnv, until } from "../fake-claude.ts";
 import { NONE_FOR_LONG, clock } from "../fake-machines.ts";
 import { remember } from "../leftovers.ts";
@@ -52,6 +53,26 @@ for (const [what, at, shards, areas, marks] of MARKED) {
     const { status, stdout, stderr } = hiveTest(folder, ...areas);
     assert.equal(status, 0, stdout + stderr);
     assert.deepEqual(firstIn(home), marks);
+  });
+}
+
+/** Each row is a run: how many shards its repo's hive.yaml splits the tests into, the areas that it runs, and the areas and shard that the dispatcher says of the machine that runs it. */
+const SAYS_OF_RUN: [what: string, shards: number | undefined, areas: string[], says: [areas: string[], shard: string]][] = [
+  ["a shard", 2, [], [[], "1/2"]],
+  ["a run of some areas", 2, ["tests"], [["tests"], ""]],
+  ["a run of all the tests as one", undefined, [], [[], ""]],
+];
+
+for (const [what, shards, areas, says] of SAYS_OF_RUN) {
+  test(`the dispatcher says the areas and the shard of ${what} on the machine that runs it`, async (t) => {
+    const { home } = await startDispatcher(t, NAMED);
+    const { folder } = cardAt(t, "a", shards);
+    const run = startTest(t, folder, ...areas);
+    await until("a runs", () => hasBegun(home, "a"));
+    const busy = (await standsHere())!.machines.find(({ state }) => state === "busy")!;
+    assert.deepEqual([busy.areas, busy.shard], says);
+    letEnd(home, "a");
+    assert.equal(await run.ended, 0, run.said());
   });
 }
 
