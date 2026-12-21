@@ -13,7 +13,7 @@ import { messageOf, wayOf } from "../../src/notify/cards.ts";
 import type { Sent } from "../../src/notify/cards.ts";
 import { noteEvent } from "../../src/card/events.ts";
 import type { EventFields, EventName } from "../../src/card/events.ts";
-import { holdOf, readRun, saveRun } from "../../src/card/run-file.ts";
+import { holdOf, outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, LIMIT, test } from "../dispatching.ts";
@@ -70,7 +70,40 @@ async function startNotifier(t: TestContext, telegram: FakeTelegram) {
   t.after(() => void running.kill("SIGKILL"));
   await until("the notifier reads the updates", () => said.includes("Ctrl-C") || running.exitCode !== null);
   assert.equal(running.exitCode, null, said);
-  return { said: () => said, stop: async () => (running.kill("SIGTERM"), await ended) };
+  const state = () => (running.exitCode === null && running.signalCode === null ? "it still runs" : `it has ended, with exit code ${running.exitCode} and signal ${running.signalCode}`);
+  return { said: () => said, state, stop: async () => (running.kill("SIGTERM"), await ended) };
+}
+
+type Notifier = Awaited<ReturnType<typeof startNotifier>>;
+
+/** Gives what `read` gives, or why it couldn't, so that what a failed wait says is never lost to it. */
+function partOf(read: () => string): string {
+  try {
+    return read();
+  } catch (error) {
+    return `can't be read: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/** All that tells why a wait on the card at `folder` failed: the notifier, the fake Telegram, the card's run and what its hive kept. */
+function whyNot(telegram: FakeTelegram, notifier: Notifier, folder: string): string {
+  const run = (read: Run | null) => (read === null ? "no run" : JSON.stringify(read));
+  const kept = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").slice(-100).join("\n") : `no kept output at ${file}`);
+  return [
+    `The notifier: ${partOf(notifier.state)}. It printed:\n${partOf(notifier.said)}`,
+    `The fake Telegram was asked: ${partOf(() => telegram.asked().map(({ method }) => method).join(", ") || "nothing")}`,
+    `The card's run: ${partOf(() => run(readRun(folder)))}`,
+    `The last 100 lines that its hive kept: ${partOf(() => kept(outputOf(folder)))}`,
+  ].join("\n\n");
+}
+
+/** Waits as `until` does, and on a timeout fails with what `why` gives after its message. */
+async function waitOr(what: string, isSo: () => boolean, seconds: number, why: () => string): Promise<void> {
+  try {
+    await until(what, isSo, seconds);
+  } catch (error) {
+    assert.fail(`${error instanceof Error ? error.message : String(error)}\n\n${why()}`);
+  }
 }
 
 /** The messages that the fake was asked to send, and the edits. */
@@ -358,8 +391,8 @@ async function sentFor(t: TestContext, way: Way) {
 }
 
 /** The text that the message was edited to say, once it was. */
-async function editedTo(telegram: FakeTelegram): Promise<string> {
-  await until("the message is edited", () => editsOf(telegram).length > 0, 30);
+async function editedTo(telegram: FakeTelegram, notifier: Notifier, folder: string): Promise<string> {
+  await waitOr("the message is edited", () => editsOf(telegram).length > 0, 30, () => whyNot(telegram, notifier, folder));
   const [edit] = editsOf(telegram);
   return textOf(edit!);
 }
@@ -368,9 +401,9 @@ for (const way of WAYS) {
   test(`${way.name} runs the Dashboard's command in the card's worktree, and the message says what was sent`, async (t) => {
     const { telegram, notifier, card, sent, act } = await sentFor(t, way);
     act(PAIRED);
-    const edited = await editedTo(telegram);
+    const edited = await editedTo(telegram, notifier, card.folder);
     assert.equal(edited, `${textOf(sent)}\n\n${way.says}`, notifier.said());
-    await until("the command has run", () => way.done(card), 30);
+    await waitOr("the command has run", () => way.done(card), 30, () => whyNot(telegram, notifier, card.folder));
     const [edit] = editsOf(telegram);
     assert.deepEqual(buttonsOf(edit!).filter(({ callback_data }) => callback_data !== undefined), [], "its action buttons are gone");
     for (const { callback_data } of telegram.asked().flatMap(buttonsOf)) if (callback_data !== undefined) assert.ok(Buffer.byteLength(callback_data) <= 64, callback_data);
@@ -384,7 +417,7 @@ for (const way of WAYS) {
     way.moveOn(card.folder);
     const before = JSON.stringify(card.state());
     act(PAIRED);
-    assert.match((await editedTo(telegram)).split("\n\n").at(-1)!, way.stale);
+    assert.match((await editedTo(telegram, notifier, card.folder)).split("\n\n").at(-1)!, way.stale);
     await wait(500);
     assert.equal(JSON.stringify(card.state()), before);
     assert.equal(await notifier.stop(), 130);
@@ -397,8 +430,8 @@ test("Yes on a message already sent still runs the Dashboard's command once ever
   writeNotify("");
   await wait(1200); // Several passes of the notifier, which read the switches.
   act(PAIRED);
-  assert.equal(await editedTo(telegram), `${textOf(sent)}\n\n${way.says}`, notifier.said());
-  await until("the command has run", () => way.done(card), 30);
+  assert.equal(await editedTo(telegram, notifier, card.folder), `${textOf(sent)}\n\n${way.says}`, notifier.said());
+  await waitOr("the command has run", () => way.done(card), 30, () => whyNot(telegram, notifier, card.folder));
   assert.equal(await notifier.stop(), 130);
 });
 
@@ -430,7 +463,7 @@ test("a press whose card still stands as it did, but whose command refuses, runs
   assert.equal(cardsOf([card.folder]).cards[0]!.text, "its breakdown into sub-issues isn't finished");
   const before = JSON.stringify(card.state());
   act(PAIRED);
-  const outcome = (await editedTo(telegram)).split("\n\n").slice(1).join("\n\n");
+  const outcome = (await editedTo(telegram, notifier, card.folder)).split("\n\n").slice(1).join("\n\n");
   assert.ok(outcome.startsWith("Not sent: hive resume failed: "), outcome);
   assert.ok(outcome.includes("The breakdown isn't finished."), outcome);
   assert.equal(JSON.stringify(card.state()), before);
