@@ -35,6 +35,7 @@ test("the default factory reads as plan, build, review, qa, pr, with research fi
   assert.deepEqual(steps.map(({ model }) => model), ["opus", "opus", "opus", "opus", "opus", "opus", "sonnet"], "only pr, the mechanical step, runs on a smaller model");
   assert.equal(factory.steps.fast!.outputs, factory.steps.build!.outputs, "fast hands off what build does");
   assert.deepEqual(steps.filter(({ web }) => web).map(({ name }) => name), ["research"], "no step that builds or pushes reads strangers' pages");
+  assert.deepEqual(steps.filter(({ subagents }) => subagents).map(({ name }) => name), ["research"], "only research may start subagents, since it reads pages through one");
   assert.deepEqual(steps.map(({ name, may }) => [name, may]), [["research", "edit"], ["fast", "change"], ["plan", "change"], ["build", "change"], ["review", "read"], ["qa", "change"], ["pr", "change"]], "the step that reads them may not push, and the reviewer may only read");
   assert.deepEqual(graphOf(factory).steps.map(({ may }) => may), steps.map(({ may }) => may), "the graph has them too");
   assert.deepEqual(steps.filter(({ findings }) => findings).map(({ name }) => name), ["review"], "only review gives its findings to the log");
@@ -179,6 +180,12 @@ test("a step of the main agent can have x-may: read", (t) => {
   assert.equal(readFactory(folder).steps.research!.may, "read");
 });
 
+test("a step with x-subagents: false may start no subagents", (t) => {
+  const folder = copyOfDefault(t);
+  swap(folder, "factory.yaml", "x-subagents: true ", "x-subagents: false ");
+  assert.equal(readFactory(folder).steps.research!.subagents, false);
+});
+
 /** Each row is what the reviewer's worker.md has in place of `workerRole: review`, and the role that its agent then has. A missing or null role is custom, as OFS says. */
 const ROLES: [what: string, to: string, role: string][] = [
   ["as it is", "workerRole: review", "review"],
@@ -254,6 +261,8 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["an empty name for a step's model", "factory.yaml", "worker: foreman\n      x-model: opus", 'worker: foreman\n      x-model: ""', "factory.yaml research: its x-model must be the name of a model"],
   ["text for whether a step has the web", "factory.yaml", "to: build\n", 'to: build\n      x-web: "true"\n', "factory.yaml plan: its x-web must be true or false"],
   ["nothing for whether a step has the web", "factory.yaml", "to: build\n", "to: build\n      x-web: null\n", "factory.yaml plan: its x-web must be true or false"],
+  ["text for whether a step may start subagents", "factory.yaml", "to: build\n", 'to: build\n      x-subagents: "true"\n', "factory.yaml plan: its x-subagents must be true or false"],
+  ["nothing for whether a step may start subagents", "factory.yaml", "to: build\n", "to: build\n      x-subagents: null\n", "factory.yaml plan: its x-subagents must be true or false"],
   ["text for whether a step gives its findings", "factory.yaml", "to: build\n", 'to: build\n      x-findings: "true"\n', "factory.yaml plan: its x-findings must be true or false"],
   ["nothing for whether a step gives its findings", "factory.yaml", "to: build\n", "to: build\n      x-findings: null\n", "factory.yaml plan: its x-findings must be true or false"],
   ...["write", "null", '"push"', "true", "[edit]"].map((value): [string, string, string, string, string] => [
@@ -325,6 +334,7 @@ const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
   ["the web", blueprint("to: end, x-web: true"), "factory.yaml look: it has x-web, and a routine's agent can't use the web"],
   ...["read", "edit", "change"].map((value): [string, string, string] => [`x-may: ${value}`, blueprint(`to: end, x-may: ${value}`), "factory.yaml look: it has x-may, and what a routine's agent may do is fixed"]),
+  ...["true", "false"].map((value): [string, string, string] => [`x-subagents: ${value}`, blueprint(`to: end, x-subagents: ${value}`), "factory.yaml look: it has x-subagents, and a routine's agent can start no subagents"]),
   ["x-push", blueprint("to: end, x-push: false"), "factory.yaml look: x-push is gone: write x-may: edit in place of x-push: false, and take out x-push: true"],
   ["an empty label for its card", blueprint('to: end, x-card: " "'), "factory.yaml look: its x-card must be the name of a label"],
   ["nothing for its card's label", blueprint("to: end, x-card: null"), "factory.yaml look: its x-card must be the name of a label"],
