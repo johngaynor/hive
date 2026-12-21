@@ -40,7 +40,7 @@ import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere } from "./reach.ts";
 import type { Line, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
@@ -105,6 +105,8 @@ interface Run {
   name?: string;
   /** The areas of the tests that it is of, or none when it is of them all. */
   areas: string[];
+  /** The shard of all the tests that it is, such as 2/4, or "" when it is no shard. */
+  shard: string;
   kept: Kept;
   /** The hive test that waits for it, or null while none is connected. */
   to: ServerResponse | null;
@@ -386,7 +388,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     takes.delete(number);
   };
 
-  const newRun = (checkout: string, areas: string[], kept: Kept): Run => ({ checkout, areas, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), place: null });
+  const newRun = (checkout: string, areas: string[], shard: string, kept: Kept): Run => ({ checkout, areas, shard, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), place: null });
 
   /** Ends the run. Its hive test is told the last line, when there is one, and is gone otherwise. */
   const end = (id: number, how: End, last?: Line) => {
@@ -458,7 +460,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       if (id === null) continue;
       queue.renew(id, Date.now() + lease);
       const run = runs.get(id)!;
-      const { checkout, areas, kept } = run;
+      const { checkout, areas, shard, kept } = run;
       run.place = null;
       let files: Buffer;
       try {
@@ -472,8 +474,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       to.on("close", () => {
         if (!to.writableFinished && takes.has(number)) broke(worker);
       });
-      to.writeHead(200, { "x-take": number, "x-lease": lease, "x-checkout": encodeURIComponent(checkout), [AREAS]: encodeURIComponent(areas.join(" ")) }).end(files);
-      recordRun(run, `Started on ${shownName(worker)}`);
+      to.writeHead(200, { "x-take": number, "x-lease": lease, "x-checkout": encodeURIComponent(checkout), [AREAS]: encodeURIComponent(areas.join(" ")), [SHARD]: shard }).end(files);
+      recordRun(run, `Started on ${shownName(worker)}${shard === "" ? "" : ` (shard ${shard.replace("/", " of ")})`}`);
       tell(id, { running: true, ...(worker === OWN ? {} : { on: worker }) });
     }
   };
@@ -607,14 +609,14 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   // What an earlier dispatcher left.
   const isOther = queue.protocol() !== PROTOCOL;
-  for (const { id, checkout, areas, by } of queue.left()) {
+  for (const { id, checkout, areas, shard, by } of queue.left()) {
     const kept = keptOf(id);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
       if (checkout !== null) record(nameOf(checkout), howEnded("cancelled"));
       continue;
     }
-    const run = newRun(checkout, areas, kept);
+    const run = newRun(checkout, areas, shard, kept);
     runs.set(id, run);
     const last = kept.ended();
     if (last !== null) { // It was killed before it could note that in the queue.
@@ -641,7 +643,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     if (runs.has(id) || over.has(id)) continue;
     const kept = keptOf(id);
     if (kept === null || kept.ended() === null) forget(id);
-    else over.set(id, newRun("", [], kept));
+    else over.set(id, newRun("", [], "", kept));
   }
   /** Until then, a worker that could do the runs may only not be back. */
   const patientUntil = runs.size > 0 ? Date.now() + lease : 0;
@@ -662,12 +664,12 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   return {
     handIn: async (request, to, query) => {
-      const [agent, checkout] = [query.get("queue"), query.get("checkout")];
-      if (agent === null || checkout === null) return refuse(to, 400);
+      const [agent, checkout, shard = ""] = [query.get("queue"), query.get("checkout"), query.get("shard") ?? undefined];
+      if (agent === null || checkout === null || (shard !== "" && !IS_SHARD.test(shard))) return refuse(to, 400);
       const files = Buffer.concat((await request.toArray()) as Buffer[]);
       if (to.destroyed || closed) return void to.destroy();
       const areas = areasIn(query.get("areas"));
-      const id = queue.add(agent, checkout, areas);
+      const id = queue.add(agent, checkout, areas, shard);
       let kept: Kept;
       try {
         kept = keep(id, files);
@@ -677,9 +679,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
         record(nameOf(checkout), howEnded("failed", undefined, { failed }));
         return refuse(to, 507, failed);
       }
-      const run = newRun(checkout, areas, kept);
+      const run = newRun(checkout, areas, shard, kept);
       runs.set(id, run);
-      to.writeHead(200, { "x-run": id, [AREAS]: "yes" });
+      to.writeHead(200, { "x-run": id, [AREAS]: "yes", [SHARDS]: "yes" });
       startFollowing(id, run, to, 0);
       settle();
       if (runs.has(id) && isWaiting(id)) tell(id, { waiting: true });
@@ -690,7 +692,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       if (run === undefined) return refuse(to, 404);
       const from = Number(query.get("from"));
       if (!Number.isInteger(from) || from < 0 || from > run.kept.size()) return refuse(to, 400);
-      to.writeHead(200, { [AREAS]: "yes" }).flushHeaders(); // Nothing more may come of it for long.
+      to.writeHead(200, { [AREAS]: "yes", [SHARDS]: "yes" }).flushHeaders(); // Nothing more may come of it for long.
       startFollowing(id, run, to, from);
       missing.delete(id);
       settle();
@@ -819,7 +821,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
         const [, take] = takeOf(id) ?? [];
         if (take === undefined || !take.isBack || take.isOver) continue; // Its tests may have ended in time, while no dispatcher ran.
         tell(id, { err: Buffer.from(TIMED_OUT).toString("base64") });
-        if (runs.has(id)) end(id, "timed out", { code: 1 }); // And not why it failed, or hive test would take it for a run that has no result to log.
+        if (runs.has(id)) end(id, "timed out", { code: 1, overdue: true }); // And not why it failed, or hive test would take it for a run that has no result to log.
         take.stop();
       }
     },
