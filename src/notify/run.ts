@@ -20,7 +20,7 @@ import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { reposOfSpaces } from "../spec/space.ts";
-import { briefOf, cardsOfRepos, isBrief, neededOf } from "./brief.ts";
+import { accountsOf, briefOf, cardsOfRepos, isBrief, neededOf } from "./brief.ts";
 import { HELPING, MERGING, buttonsOf, cardDataOf, helpingOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
 import type { Asked, Letter, Listed, Sent } from "./cards.ts";
 import { NOTIFIERS } from "./index.ts";
@@ -346,13 +346,14 @@ async function helpAll(service: Notifier, token: string, sent: Sent, letter: Let
   await editSent(service, token, sent, `${sent.text}\n\n${lines.join("\n")}`, briefRows(sent.n, cards, false), on);
 }
 
-/** Sends the paired chat the brief of the cards of every repo of every space, with a button on its own row for each card that it lists, which sends that card's message again. It is kept with the messages of events, with the cards it lists, but a reply to it does nothing. When the spaces can't be read, the chat and the notifier's output are told why in its place, and nothing is kept. When it can't be sent, the notifier says why, and goes on. */
+/** Sends the paired chat the brief of the cards of every repo of every space, and of the usage of each Claude account, which it waits for while the cards are read, with a button on its own row for each card that it lists, which sends that card's message again, and Help all after them when a card has a safe action. It is kept with the messages of events, with the cards it lists, but a reply to it does nothing. When the spaces can't be read, the chat and the notifier's output are told why in its place, and nothing is kept. When it can't be sent, the notifier says why, and goes on. */
 async function sendBrief(service: Notifier, token: string, chat: string, on: Told): Promise<void> {
+  const usage = accountsOf(); // It never rejects: it gives why the accounts can't be read in their place.
   let text: string;
   let listed: Card[] = [];
   try {
     const cards = await cardsOfRepos(reposOfSpaces(), (line) => on.says(line));
-    text = briefOf(cards);
+    text = briefOf(cards, await usage);
     listed = neededOf(cards);
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;

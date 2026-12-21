@@ -18,6 +18,7 @@ import type { Routine, Step } from "../spec/factory.ts";
 import { hasOrigin, latestOf } from "../git/origin.ts";
 import { RUNS_FOLDER, RUNS_LIST, count, lineOf, outputOf, readRuns } from "../tests/runs.ts";
 import type { Ended } from "../tests/runs.ts";
+import type { ReportCard } from "../card/card.ts";
 import { CARD_TITLE, MOST_TITLE, routinePrompt } from "../card/step.ts";
 import { hearInterrupt } from "../card/stop.ts";
 import { writeOwn } from "../files.ts";
@@ -61,18 +62,6 @@ export interface Report {
   problem: string | null;
   /** The card for what is to be done about what it found, or null when there is nothing to do. Not there when the routine gives no card, or its agent no answer. */
   card?: ReportCard | null;
-}
-
-/** A card that a routine's agent wrote, for whoever runs the routine to make. */
-export interface ReportCard {
-  title: string;
-  text: string;
-  /** The label to give it. */
-  label: string;
-  /** Where the repo's hive.yaml says to make it an issue, or null when it doesn't. */
-  place: string | null;
-  /** The line that says which routine it came from, and of which repo, for its issue to have. It is plain text, since a tracker may rewrite Markdown. */
-  from: string;
 }
 
 /** What the agent wrote, or why it gave no answer. */

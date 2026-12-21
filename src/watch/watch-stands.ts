@@ -10,28 +10,27 @@ import { END, readFactory } from "../spec/factory.ts";
 import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import { keepUnmerged } from "../card/hold.ts";
-import { linesOf, noteDid, stepsLogged } from "../card/log.ts";
-import { MOST_TIMES, fixedAt, isFinished, position, ranTooOften, sentFor, waitsFor } from "../card/run.ts";
+import { noteDid } from "../card/log.ts";
+import { MOST_TIMES, fixedAt, position, sentFor, waitsFor } from "../card/position.ts";
 import { holdOf, isLocked, readRun, savedAt } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
 import { standsHere } from "../tests/stands.ts";
-import type { Status, Watch } from "./watch.ts";
+import type { Status, Watch } from "./watch-types.ts";
 import { mergeItself, seeToAutoMerge, turnOffUnchecked, whyHeld } from "./watch-automerge.ts";
 import type { AsksRequired } from "./watch-automerge.ts";
 import { REVIEW_OPEN, noteUpdated, problemOf, sayUpdated, seeToReview, seeToUpdate, seeToWait, sendBack, settle, triedTooOften } from "./watch-back.ts";
 import { pickUp } from "./watch-carry.ts";
 import { clearAway } from "./watch-close.ts";
-import { CHECKS_START, firstLine, running, standsOf } from "./watch-common.ts";
+import { CHECKS_START, firstLine, running, standsOf, stopOf } from "./watch-common.ts";
 import type { Asks } from "./watch-common.ts";
 import { readLook, readSeen, saveLook, saveSeen } from "./watch-file.ts";
 import type { Need, Seen } from "./watch-file.ts";
 import { answerFrom, goOnFromTodo, mayGoOn, readReply, stopIfCanceled } from "./watch-linear.ts";
 import type { Statuses } from "./watch-linear.ts";
 import { cutOffStart, isWorktree, offBranch, wrongWith } from "../git/worktree.ts";
-import { stoppedText } from "../agent/resets.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
 
-export { look, machinesNow, noteMachines, stopOf, tellPanel };
+export { look, machinesNow, noteMachines, tellPanel };
 
 /** A machine that runs the tests, and why it can't now, or null when it can. */
 interface Runner {
@@ -156,32 +155,6 @@ function leftOff(watch: Watch, card: OffBranch, run: Run): Status {
   const why = killed ?? failed;
   const stands = waits ?? (why !== null ? stuck(why) : last === undefined || next !== END ? stopped() : needsYou(`ended after ${last.step}`));
   return { ...stands, text: `${stands.text} (${offBranch(card.folder)})` };
-}
-
-/** Where a card that isn't running has stopped. `waits` is how it stands when it waits for the human whatever its pull request says, `held` whether that is since it was stopped, here or from Linear, `breaks` whether that is only for its breakdown to be finished, `killed` says so when its hive was killed during the step it is at, and `failed` is what its last step said when that failed, which may be before that. */
-function stopOf(watch: Watch, card: Worktree | OffBranch, run: Run) {
-  const { needsResume, stuck } = standsOf(card);
-  const { next, gate, slices } = position(readFactory(run.factory), run);
-  const last = run.handoffs.at(-1);
-  const by = holdOf(card.folder).by();
-  const held = by !== null;
-  const waits = () => {
-    const stopped = by === "Linear" ? "stopped from Linear" : "stopped by you";
-    if (held) return next === END ? needsResume(`${stopped} after ${last!.step} was done`) : stuck(`${stopped} before ${next} was done`);
-    if (gate !== undefined) return needsResume(last?.needsHuman ? `${last.step} asks you: ${firstLine(last.text)}` : `asks you: ${gate.prompt}`);
-    if (slices !== undefined) {
-      const why = watch.stuck.get(card.folder);
-      if (isFinished(slices)) return needsResume(`broken down, but its worktree is still there${why === undefined ? "" : `, since ${why}`}`);
-      return needsResume(`its breakdown into sub-issues isn't finished${why === undefined ? "" : `: ${why}`}`);
-    }
-    return ranTooOften(run, next) ? stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`) : null;
-  };
-  const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
-  const logged = linesOf(run, stepsLogged(card.folder)).at(-1);
-  const killed = logged?.event === "killed" ? `hive was killed during ${next}` : null;
-  /** How the watch says that its step stopped, once it has the step's ending. */
-  const stopped = (why: string) => (logged?.event === "crashed" && logged.limit !== undefined ? stoppedText(next, logged.why!) : `${next} stopped: ${why}`);
-  return { waits: waits(), held, gate, breaks: !held && gate === undefined && slices !== undefined, next, last, killed, failed, stopped };
 }
 
 /** Does what a card that hasn't merged needs, and gives back how it stands. Once `stop` has come, it leaves a card that was stopped partway to the next watch, since this one starts no more steps. */
