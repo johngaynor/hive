@@ -54,7 +54,7 @@ With `false`, or without the key, hive refuses the agent Claude Code's tools `Ag
 - **A research step that reads pages through `web-fetch` needs it.** `web-fetch` is a subagent of Claude Code's, which reads a page for an agent that has no `WebFetch` tool of its own. So add the key to such a step in a factory of your own, beside `x-web: true`. Without it, the agent can't start `web-fetch`.
 - **The step's prompt says what a subagent is told.** Don't count on it seeing what hive tells the step's agent, such as the repo's `CLAUDE.md`. So the default factory's `review.md` has the reviewer give each reader its rules in full, and start it with `run_in_background: false`, since what one in the background found can be lost.
 - **A subagent may do no more than its step's agent.** hive's guard and the sandbox [hold for it too](what-an-agent-can-do.md#what-an-agent-can-do), and what it costs is in the step's cost.
-- **A routine's step can't have it.** A routine's agent can start no subagents, so hive refuses one whose step has the key, even with `false`, as `factory.yaml look: it has x-subagents, and a routine's agent can start no subagents`.
+- **A [routine's](routines.md#routines) step can have it too,** with the same values, as `doc-promises` does, whose agent has a subagent read each part of the docs. Without it, a routine's agent can start none.
 
 ## What a step's agent may do
 
