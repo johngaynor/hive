@@ -57,7 +57,7 @@ export async function whenChanged(changed: () => void, stop: AbortSignal): Promi
   }
 }
 
-/** Has the new code take this hive's place in the same process, so that the terminal and Herdr still have it. Let go of each lock first, since the new code would take that for another hive's. */
+/** Has the new code take this hive's place in the same process, so that the terminal and Herdr still have it. It keeps this hive's environment, which node v24.1.0 would otherwise drop, with `HOME` among it. Let go of each lock first, since the new code would take that for another hive's. */
 export function startAgain(): never {
-  return process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)]);
+  return process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)], process.env);
 }
