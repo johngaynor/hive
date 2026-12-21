@@ -12,7 +12,11 @@ import { fail, say } from "./out.ts";
 
 /** Fetches each import of the factory or routine in `folder` that isn't fetched yet, unless anything is wrong with its import files, and prints where each is. */
 export function fetchImports(folder: string): void {
-  if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return fail(`There is no folder ${folder}.`);
+  try {
+    if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return fail(`There is no folder ${folder}.`);
+  } catch (error) {
+    return fail(`${folder} can't be read: ${(error as Error).message}`); // Such as one in a folder that the user can't open.
+  }
   const { imports, problems } = readImports(folder);
   const lines: string[] = [];
   if (problems.length === 0) {

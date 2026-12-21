@@ -2,7 +2,7 @@
 // parts in a git repo, and fetches the repo of one at its commit into ~/.hive,
 // where no agent can write. Nothing uses what is fetched yet.
 
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { saidBy } from "../error.ts";
 import { hiveFolder } from "../files.ts";
@@ -41,7 +41,9 @@ export function readImports(folder: string): { imports: Import[]; problems: stri
   try {
     names = readdirSync(path.join(folder, FOLDER));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { imports: [], problems: [] };
+    // A link that leads nowhere is ENOENT too, but the factory does mean to import something.
+    const isLink = lstatSync(path.join(folder, FOLDER), { throwIfNoEntry: false }) !== undefined;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" && !isLink) return { imports: [], problems: [] };
     return { imports: [], problems: [`${FOLDER}: it can't be read: ${(error as Error).message}`] };
   }
   const files = names
@@ -123,37 +125,48 @@ function sourceOf(source: OfsSource): { host: string; owner: string; repo: strin
 
 /** Gives the folder with the files of the import's commit, which it fetches when it isn't there yet, or the problem that keeps it from that. */
 export function fetchImport({ file, host, owner, repo, commit, path: wanted }: Import): { folder: string } | { problem: string } {
-  const all = hiveFolder("sources", host, owner, repo);
-  const folder = path.join(all, commit);
-  if (!existsSync(folder)) {
-    try {
-      fetchInto(all, commit, `https://${host}/${owner}/${repo}.git`);
-    } catch (error) {
-      return { problem: `${file}: git couldn't fetch ${commit} of ${owner}/${repo}: ${saidBy(error).split("\n").at(-1)!.trim()}` };
+  try {
+    const all = hiveFolder("sources", host, owner, repo);
+    const folder = path.join(all, commit);
+    if (!isFolder(folder)) {
+      const why = fetchInto(all, commit, `https://${host}/${owner}/${repo}.git`);
+      if (why !== null) return { problem: `${file}: git couldn't fetch ${commit} of ${owner}/${repo}: ${why}` };
     }
+    if (wanted !== undefined && !hasFolder(folder, wanted)) return { problem: `${file}: ${owner}/${repo} at ${commit} has no folder ${wanted}` };
+    return { folder };
+  } catch (error) {
+    // Not git's doing: a folder of hive's can't be made, read or written, such as with a file in its place or on a full disk.
+    return { problem: `${file}: hive can't keep ${owner}/${repo} in ~/.hive/sources: ${(error as Error).message}` };
   }
-  if (wanted !== undefined && !hasFolder(folder, wanted)) return { problem: `${file}: ${owner}/${repo} at ${commit} has no folder ${wanted}` };
-  return { folder };
 }
 
-/** Puts the files of `commit` in the folder of that name in `all`, whole or not at all. */
-function fetchInto(all: string, commit: string, url: string): void {
+/** Puts the files of `commit` in the folder of that name in `all`, whole or not at all. Gives the last line that git said when it failed, or else null. */
+function fetchInto(all: string, commit: string, url: string): string | null {
   const partial = mkdtempSync(path.join(all, `${commit}.`));
   const noHooks = ["-c", "core.hooksPath=/dev/null"]; // The user's own git settings may name some.
   try {
-    git(partial, "init", "--quiet", "--template=");
-    git(partial, ...noHooks, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", url, commit);
-    git(partial, ...noHooks, "checkout", "--quiet", "--detach", "--no-recurse-submodules", "FETCH_HEAD");
+    try {
+      git(partial, "init", "--quiet", "--template=");
+      git(partial, ...noHooks, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", url, commit);
+      git(partial, ...noHooks, "checkout", "--quiet", "--detach", "--no-recurse-submodules", "FETCH_HEAD");
+    } catch (error) {
+      return saidBy(error).split("\n").at(-1)!.trim();
+    }
     rmSync(path.join(partial, ".git"), { recursive: true });
     const folder = path.join(all, commit);
     try {
       renameSync(partial, folder);
     } catch (error) {
-      if (!existsSync(folder)) throw error; // Otherwise another hive has just fetched the same commit.
+      if (!isFolder(folder)) throw error; // Otherwise another hive has just fetched the same commit.
     }
+    return null;
   } finally {
     rmSync(partial, { recursive: true, force: true });
   }
+}
+
+function isFolder(file: string): boolean {
+  return statSync(file, { throwIfNoEntry: false })?.isDirectory() === true;
 }
 
 /** Whether `wanted` is a folder in `folder`. A link on the way there doesn't count, since it can lead out of the commit. */

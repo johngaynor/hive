@@ -10,7 +10,7 @@ That goes for [hive's own factories](../README.md#the-default-factory), its [rou
 
 ## The schemas
 
-hive checks each `factory.yaml`, and the settings at the top of each `workers/<name>/worker.md`, against the spec's JSON Schemas, in `schemas/ofs-0.2.0/` of hive's checkout: `common.schema.json`, `factory.schema.json`, `worker.schema.json` and `import.schema.json`, which `common.schema.json` refers to. They are copied byte for byte from [warpdotdev/open-factory-spec](https://github.com/warpdotdev/open-factory-spec), under `schemas/`, at commit `131a6e04ef01c287967a0470a55a9cf48b05b907`, with the spec's `LICENSE`. `SOURCE.md` there says so, and lists each file's git blob hash, which `test/factory/factory.test.ts` checks. Nobody edits them.
+hive checks each `factory.yaml`, the settings at the top of each `workers/<name>/worker.md`, and each [import file](#imports) against the spec's JSON Schemas, in `schemas/ofs-0.2.0/` of hive's checkout: `factory.schema.json`, `worker.schema.json` and `import.schema.json`, and `common.schema.json`, which they refer to. They are copied byte for byte from [warpdotdev/open-factory-spec](https://github.com/warpdotdev/open-factory-spec), under `schemas/`, at commit `131a6e04ef01c287967a0470a55a9cf48b05b907`, with the spec's `LICENSE`. `SOURCE.md` there says so, and lists each file's git blob hash, which `test/factory/factory.test.ts` checks. Nobody edits them.
 
 What a schema refuses is a problem of the factory, as `hive show` and `hive factories` list them, such as `factory.yaml blueprint.stages.plan: must NOT have additional properties: output`.
 
@@ -63,7 +63,7 @@ workers: { include: [foreman, reviewer] }
 | When | Problem |
 | -- | -- |
 | The file isn't YAML, or fails `import.schema.json` | `<file>`, and then what is wrong, as for `factory.yaml` |
-| The file, or `imports` itself, can't be read | `<file>: it can't be read: ` or `imports: it can't be read: `, and then why |
+| The file, or `imports` itself, can't be read, such as a link that leads nowhere | `<file>: it can't be read: ` or `imports: it can't be read: `, and then why |
 | The alias is `warp` or `team`, which the spec keeps for itself | `<file>: an import can't be named warp or team` |
 | The alias has a space in it | `<file>: the name of an import can't have a space in it` |
 | Both `imports/base.yaml` and `imports/base.yml` are there | `imports/base.yml: imports/base.yaml is the same import` |
@@ -88,6 +88,7 @@ base: johngaynor/hive-factories at 131a6e04ef01c287967a0470a55a9cf48b05b907, in 
 - **No agent can write there,** or read it, since it is in `~/.hive`, as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says. So no card's agent can change what was fetched.
 - **An import with a `path`** has it in its line, as in `base: <owner>/<repo> at <sha>, its folder <path>, in <the commit's folder>`. When the commit has no such folder, that is a problem: `<file>: <owner>/<repo> at <sha> has no folder <path>`. A link in the repo doesn't count as a folder, since it can lead out of the commit.
 - **When git can't fetch a commit,** the problem ends with the last line that git printed: `<file>: git couldn't fetch <sha> of <owner>/<repo>: `.
+- **When hive can't make, read or write its folders there,** such as with a file in the place of one, the problem is `<file>: hive can't keep <owner>/<repo> in ~/.hive/sources: `, and then why.
 - **With a problem, it says `<folder>'s imports can't be used:`,** lists each one, and exits with 1. It fetches nothing while any import file has a problem.
 - **With no import files,** it says `<folder> imports nothing.`
 - **It doesn't read `factory.yaml`,** so it also works on a factory that `hive show` refuses.

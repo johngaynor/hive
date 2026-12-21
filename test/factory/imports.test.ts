@@ -61,19 +61,23 @@ for (const [what, files, problems] of WRONG) {
   });
 }
 
-test("an import file, or an imports, that can't be read is a problem", (t) => {
-  const folder = withImports(tempFolder(t), {});
-  mkdirSync(path.join(folder, "imports/base.yaml"));
-  symlinkSync("nowhere", path.join(folder, "imports/gone.yaml"));
-  const { imports, problems } = readImports(folder);
-  assert.deepEqual(imports, []);
-  assert.equal(problems.length, 2);
-  assert.match(problems[0]!, /^imports\/base\.yaml: it can't be read: EISDIR/);
-  assert.match(problems[1]!, /^imports\/gone\.yaml: it can't be read: ENOENT/);
-  rmSync(path.join(folder, "imports"), { recursive: true });
-  writeFileSync(path.join(folder, "imports"), "");
-  assert.match(readImports(folder).problems.join("\n"), /^imports: it can't be read: ENOTDIR/);
-});
+/** Each row is something in a factory's folder that can't be read, how it is made there, and the start of its problem. */
+const UNREADABLE: [what: string, make: (folder: string) => void, start: string][] = [
+  ["an import file that is a folder", (folder) => mkdirSync(path.join(folder, "imports/base.yaml"), { recursive: true }), "imports/base.yaml: it can't be read: EISDIR"],
+  ["an import file that is a link to nothing", (folder) => symlinkSync("nowhere", path.join(withImports(folder, {}), "imports/base.yaml")), "imports/base.yaml: it can't be read: ENOENT"],
+  ["an imports that is a file", (folder) => writeFileSync(path.join(folder, "imports"), ""), "imports: it can't be read: ENOTDIR"],
+  ["an imports that is a link to nothing", (folder) => symlinkSync("nowhere", path.join(folder, "imports")), "imports: it can't be read: ENOENT"],
+];
+
+for (const [what, make, start] of UNREADABLE) {
+  test(`${what} is a problem`, (t) => {
+    const folder = tempFolder(t);
+    make(folder);
+    const { imports, problems } = readImports(folder);
+    assert.deepEqual(imports, []);
+    assert.deepEqual(problems.map((problem) => problem.slice(0, start.length)), [start]);
+  });
+}
 
 test("each way to write a source gives its import, in the order of the aliases", (t) => {
   const folder = withImports(tempFolder(t), {
@@ -183,6 +187,20 @@ test("a fetch that git fails is a problem, and leaves no folder", (t) => {
   assert.deepEqual(kept(), []);
 });
 
+for (const [what, where] of [["~/.hive/sources", () => ""], ["the repo's folder", () => "github.com/acme/parts"], ["the commit's folder", (commit: string) => `github.com/acme/parts/${commit}`]] as const) {
+  test(`a file in the place of ${what} is a problem of its own, not one of git's`, (t) => {
+    const { old } = fakeGithub(t);
+    const inTheWay = path.join(process.env.HOME!, ".hive/sources", where(old));
+    mkdirSync(path.dirname(inTheWay), { recursive: true });
+    writeFileSync(inTheWay, "Mine.");
+    const result = fetchImport(importOf(old));
+    assert.ok("problem" in result);
+    assert.match(result.problem, /^imports\/base\.yaml: hive can't keep acme\/parts in ~\/\.hive\/sources: E[A-Z]+: /);
+    assert.equal(readFileSync(inTheWay, "utf8"), "Mine.");
+    if (where(old).endsWith(old)) assert.deepEqual(readdirSync(path.dirname(inTheWay)), [old], "the folder that it was fetched into is gone");
+  });
+}
+
 for (const [what, folder] of [["isn't there", "none"], ["is a file", "shared/one.md"], ["is a link", "link"], ["goes through a file", "README.md/one"]] as const) {
   test(`an import whose path ${what} is a problem, also once its commit is fetched`, (t) => {
     const { old } = fakeGithub(t);
@@ -201,12 +219,16 @@ test("hive imports fetches each import and prints where it is, in the order of t
   assert.deepEqual(kept(), [old, tip].sort());
 });
 
-test("hive imports says that a folder with no import files imports nothing, and that one that isn't there isn't", (t) => {
+test("hive imports says that a folder with no import files imports nothing, and that one isn't there or can't be read", (t) => {
   const folder = tempFolder(t);
   const none = hive(folder, "imports", folder);
   assert.deepEqual([none.status, none.stdout, none.stderr], [0, `${folder} imports nothing.\n`, ""]);
   const gone = hive(folder, "imports", "gone");
   assert.deepEqual([gone.status, gone.stdout, gone.stderr], [1, "", "There is no folder gone.\n"]);
+  symlinkSync("loop", path.join(folder, "loop")); // Unlike a folder that its mode closes, not even root can read it.
+  const loop = hive(folder, "imports", "loop");
+  assert.deepEqual([loop.status, loop.stdout], [1, ""]);
+  assert.match(loop.stderr, /^loop can't be read: ELOOP: .*\n$/, "one line, with no stack trace");
 });
 
 test("hive imports prints the problems of the files and fetches nothing, or else those of the fetches", (t) => {
