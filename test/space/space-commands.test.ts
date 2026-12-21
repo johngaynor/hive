@@ -1354,6 +1354,33 @@ const TWO_COUNTED: [what: string, second: string, answers: (old: string) => (obj
     },
   ],
   [
+    "name the same team, beside a link to a folder that is in no git checkout",
+    "issues: LAB\n",
+    (old) => [ONE_LEFT(old)],
+    ["LAB"],
+    [SAYS_BOTH],
+    (_, space, repos) => symlinkSync(path.dirname(repos[0]!), path.join(space, "repos/plain")),
+  ],
+  [
+    "name the same team, beside links that lead to themselves",
+    "issues: LAB\n",
+    (old) => [ONE_LEFT(old)],
+    ["LAB"],
+    [SAYS_BOTH],
+    (_, space) => ["loop", ".loop"].forEach((name) => symlinkSync(name, path.join(space, "repos", name))),
+  ],
+  [
+    "name the same team, beside a second link to one and a link to a worktree of it",
+    "issues: LAB\n",
+    (old) => [ONE_LEFT(old)],
+    ["LAB"],
+    [SAYS_BOTH],
+    (_, space, repos) => {
+      symlinkSync(repos[0]!, path.join(space, "repos/again"));
+      symlinkSync(makeWorktree(repos[0]!, "A card").folder, path.join(space, "repos/worktree"));
+    },
+  ],
+  [
     "name the same team, and a hive watch runs for each",
     "issues: LAB\n",
     (old) => [ONE_LEFT(old)],

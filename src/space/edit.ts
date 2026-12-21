@@ -232,12 +232,17 @@ function spacesList(all: string): string {
   return names.length === 0 ? "There are no spaces." : `The spaces are: ${names.join(", ")}`;
 }
 
-/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, once each, in order, also when it has none or more than one. What leads to no git checkout is left out, such as a stray .DS_Store, but not a repo whose link starts with a dot, as .dotfiles. */
+/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, once each, in order, also when it has none or more than one. What leads to no git checkout is left out, such as a stray .DS_Store or a link that can't be followed, as one that leads to itself, but not a repo whose link starts with a dot, as .dotfiles. */
 function reposOf(space: string): string[] {
   const repos = path.join(space, "repos");
   const links = isFolder(repos) ? readdirSync(repos) : [];
   const mains = links.flatMap((link) => {
-    const main = real(path.join(repos, link));
+    let main: string;
+    try {
+      main = realpathSync.native(path.join(repos, link));
+    } catch {
+      return []; // It leads nowhere, or can't be followed.
+    }
     return isFolder(main) && checkoutOf(main) !== null ? [real(worktreesOf(main).repo)] : [];
   });
   return [...new Set(mains)].sort();
