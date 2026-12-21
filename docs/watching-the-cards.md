@@ -53,7 +53,7 @@ It also keeps the default branch up to date in your own checkout, which is the r
 In the folder of a [space](spaces.md#spaces) with several repos, such as `~/.hive/spaces/acme`, `hive watch` watches every repo of the space, each as `hive watch` in that repo's main folder would. In the folder of a space with one repo, it is the watch of that repo.
 
 - **Each line says which repo it is of.** It starts with the name of the repo's link in the space's `repos/` and a colon, as in `web: LAB-12 has started, since it is in Todo and nothing blocks it.` A repo that is linked twice, beside another repo, gets one watch, by the first of its links in order. A space whose only links are two or more to the same repo is [refused](spaces.md#spaces), so remove all but one.
-- **A link that leads to no git checkout is left out,** and the other repos are watched.
+- **A link that leads nowhere, or to a folder in no git checkout, is left out,** and the other repos are watched. But when a link can't be followed, as when it leads to itself or through a folder that you can't open, `hive watch` starts none, exits with 1 and says which link, and why.
 - **It starts for all of the repos, or for none.** When a watch runs already for any of them, it starts none, exits with 1 and names each of those, with the process to stop:
 
   ```

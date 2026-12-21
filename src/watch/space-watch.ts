@@ -12,7 +12,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { hearInterrupt, whenKilled } from "../card/stop.ts";
-import { HiveError } from "../error.ts";
+import { HiveError, saidBy } from "../error.ts";
 import type { SpaceOfRepos } from "../space/space.ts";
 import { watchOf } from "./file.ts";
 
@@ -68,8 +68,8 @@ function refuseSecond(space: string, repos: SpaceOfRepos["repos"]): void {
       const watch = watchOf(main);
       return watch === null ? [] : [`  ${name} (pid ${watch.pid})`];
     } catch (error) {
-      if (!(error instanceof HiveError)) throw error;
-      throw new HiveError(`hive can't tell whether a watch runs already for ${name}, so it starts none for the space ${path.basename(space)}:\n${error.message}`);
+      // Also what is no HiveError, such as of a lock that can't be read or a git that fails.
+      throw new HiveError(`hive can't tell whether a watch runs already for ${name}, so it starts none for the space ${path.basename(space)}:\n${saidBy(error)}`);
     }
   });
   if (watched.length > 0) throw new HiveError(`A hive watch runs already for these repos of the space ${path.basename(space)}, so stop them first:\n${watched.join("\n")}`);

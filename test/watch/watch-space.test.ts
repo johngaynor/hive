@@ -138,6 +138,9 @@ test("hive watch in a space's folder starts none when a watch runs already for o
   assert.equal(watchOf(repos[0].checkout), null);
 });
 
+/** The lock that the watch of a repo holds. */
+const lockOf = ({ checkout }: Repo) => path.join(checkout, ".git/hive-watch.lock");
+
 /** Each row is what keeps hive from telling whether it may start a watch for each repo, what makes it so, which may give back a function that undoes it, what hive says, and its exit code. */
 const UNTOLD: [why: string, set: (t: TestContext, space: string, repos: Repo[]) => (() => void) | void, says: (space: string, repos: Repo[]) => string, code: number][] = [
   [
@@ -157,6 +160,30 @@ const UNTOLD: [why: string, set: (t: TestContext, space: string, repos: Repo[]) 
     },
     () => "",
     130,
+  ],
+  [
+    "the lock of one repo's watch can't be read",
+    (t, _, [, one]) => {
+      t.after(lockWatch(one!.checkout)!);
+      chmodSync(lockOf(one!), 0o000);
+    },
+    (_, [, one]) => `hive can't tell whether a watch runs already for ${one!.name}, so it starts none for the space acme:\nEACCES: permission denied, open '${lockOf(one!)}'\n`,
+    1,
+  ],
+  [
+    "git can't say where the lock of a repo's watch is",
+    (t) => {
+      const { PATH } = process.env;
+      commands(t, { git: `case "$*" in *--git-common-dir*) echo 'fatal: It is broken.' >&2; exit 128 ;; esac\nPATH="${PATH}" exec git "$@"` });
+    },
+    (_, [first]) => `hive can't tell whether a watch runs already for ${first!.name}, so it starts none for the space acme:\nfatal: It is broken.\n`,
+    1,
+  ],
+  [
+    "a third link of the space leads to itself",
+    (_, space) => symlinkSync("loop", path.join(space, "repos/loop")),
+    (space) => `hive can't read your spaces, so it can't tell which factory this repo's cards go through: ELOOP: too many symbolic links encountered, realpath '${space}/repos/loop'\n`,
+    1,
   ],
   [
     "the space's repos can't be read",
