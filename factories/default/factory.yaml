@@ -8,6 +8,7 @@ blueprint:
   start:
     to:                         # hive chooses, by the labels of the card's issue
       - { stage: research, when: The card has the label research of the group Flow., x-label: Flow/research }
+      - { stage: fast, when: The card has the label fast of the group Flow., x-label: Flow/fast }
       - { stage: plan, when: Any other card. }
   stages:
     research:
@@ -21,6 +22,13 @@ blueprint:
       to:
         - { stage: plan, when: The human approved something. }
         - { stage: end, when: The human approved nothing. }
+    fast:                       # plans, builds and runs the tests of what changed, in one step, with no review or qa after it
+      worker: foreman
+      x-model: opus
+      x-services: data          # as build has
+      prompt: { file: stages/fast.md }
+      outputs: What changed, and how each Done when item is met.
+      to: pr
     plan:
       worker: foreman
       x-model: opus
