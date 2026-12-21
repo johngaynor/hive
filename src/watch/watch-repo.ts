@@ -10,7 +10,7 @@ import { readRun, runnerOf } from "../card/run-file.ts";
 import { keeps } from "../card/kept.ts";
 import type { Run } from "../card/run-types.ts";
 import { readSeen } from "./watch-file.ts";
-import { hiveStacks, stackDown } from "../spec/services.ts";
+import { hiveStacks, stackDown } from "../services/services.ts";
 import type { Status, Watch } from "./watch-types.ts";
 import { firstLine, issueOf } from "./watch-common.ts";
 import type { Asks } from "./watch-common.ts";

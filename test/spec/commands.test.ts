@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { heldBackOf, parseHiveFile, readAutomerge, readRepo } from "../../src/spec/commands.ts";
 import { HiveError } from "../../src/error.ts";
 import { latestOf } from "../../src/git/origin.ts";
-import type { Services } from "../../src/spec/services.ts";
+import type { Services } from "../../src/services/services.ts";
 import { TAMPERED, clonedRepo, cutOffGit, tamperedRepo } from "../fake-claude.ts";
 
 test("a repo's commands are those on origin's default branch, whatever the checkout's own file says", (t) => {

@@ -20,9 +20,9 @@ import { hiveFolder, save } from "../files.ts";
 import { ignoreFile } from "../git/git.ts";
 import { isGoing, thisProcess } from "../lock.ts";
 import { nth } from "../plain.ts";
-import { clearServicesWait, noteServicesWait } from "./services-wait.ts";
-import { clearApp, noteApp } from "./services-app.ts";
-import type { AppUrl } from "./services-app.ts";
+import { clearServicesWait, noteServicesWait } from "./wait.ts";
+import { clearApp, noteApp } from "./app.ts";
+import type { AppUrl } from "./app.ts";
 
 /** The recipes that hive knows how to run. */
 export const RECIPES = ["postgres", "redis", "command"] as const;
