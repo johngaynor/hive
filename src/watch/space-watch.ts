@@ -29,7 +29,7 @@ const STOPPED = 130;
  * Watches each of the repos until all of their watches have ended, and gives
  * back the exit code: 1 when any ended with an error, or else that of a watch
  * that was stopped. Throws a HiveError, and starts none, when a watch runs
- * already for one of them.
+ * already for one of them, or hive can't tell.
  */
 export async function watchSpace({ space, repos }: SpaceOfRepos, out: Out): Promise<number> {
   /** The process groups of the watches that run. */
@@ -61,11 +61,16 @@ export async function watchSpace({ space, repos }: SpaceOfRepos, out: Out): Prom
   return failed.includes(true) ? 1 : STOPPED;
 }
 
-/** Throws a HiveError that names each of the repos that a watch runs for already, if any. */
+/** Throws a HiveError that names each of the repos that a watch runs for already, if any, or the one that it can't tell that of. */
 function refuseSecond(space: string, repos: SpaceOfRepos["repos"]): void {
   const watched = repos.flatMap(({ name, main }) => {
-    const watch = watchOf(main);
-    return watch === null ? [] : [`  ${name} (pid ${watch.pid})`];
+    try {
+      const watch = watchOf(main);
+      return watch === null ? [] : [`  ${name} (pid ${watch.pid})`];
+    } catch (error) {
+      if (!(error instanceof HiveError)) throw error;
+      throw new HiveError(`hive can't tell whether a watch runs already for ${name}, so it starts none for the space ${path.basename(space)}:\n${error.message}`);
+    }
   });
   if (watched.length > 0) throw new HiveError(`A hive watch runs already for these repos of the space ${path.basename(space)}, so stop them first:\n${watched.join("\n")}`);
 }

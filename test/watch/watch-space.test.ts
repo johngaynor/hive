@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -75,9 +75,9 @@ globalThis.fetch = async (_, { body }) => {
 `;
 }
 
-/** Runs hive watch in the space's folder. */
+/** Runs hive watch in the space's folder, in a process group of its own, as a shell does. */
 function watchIn(space: string) {
-  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: space, stdio: ["ignore", "pipe", "pipe"] });
+  const watching = spawn(process.execPath, [CLI, "watch"], { cwd: space, stdio: ["ignore", "pipe", "pipe"], detached: true });
   const printed = { stdout: "", stderr: "" };
   for (const to of ["stdout", "stderr"] as const) watching[to].setEncoding("utf8").on("data", (text) => (printed[to] += text));
   const closed = once(watching, "close") as Promise<[number | null, NodeJS.Signals | null]>;
@@ -98,6 +98,8 @@ test("hive watch in the folder of a space with two repos starts each issue in th
   fakeClaude(t, [asks]);
   const { space, repos } = twoRepos(t, { todo: true });
   symlinkSync(repos[0].checkout, path.join(space, "repos/zz-again")); // A second link to a repo makes no second watch.
+  symlinkSync(path.join(space, "gone"), path.join(space, "repos/zz-gone")); // Nor does a link that leads nowhere, or to a folder that is no checkout, keep the others from theirs.
+  symlinkSync(path.dirname(repos[0].checkout), path.join(space, "repos/zz-plain"));
   const { pid, printed, ended, all } = watchIn(space);
   await until("both cards ask", () => repos.every(({ name }) => printed.stdout.includes(`${name}: plan needs you.`)), 40);
   remember();
@@ -135,6 +137,50 @@ test("hive watch in a space's folder starts none when a watch runs already for o
   assert.deepEqual([status, stdout], [1, ""], "no watch has said that it started");
   assert.equal(watchOf(repos[0].checkout), null);
 });
+
+/** Each row is what keeps hive from telling whether it may start a watch for each repo, what makes it so, which may give back a function that undoes it, what hive says, and its exit code. */
+const UNTOLD: [why: string, set: (t: TestContext, space: string, repos: Repo[]) => (() => void) | void, says: (space: string, repos: Repo[]) => string, code: number][] = [
+  [
+    "ps can't say whether one runs already",
+    (t, _, [, one]) => {
+      t.after(lockWatch(one!.checkout)!); // hive asks ps only about the process that a lock names.
+      commands(t, { ps: "echo 'It is broken.' >&2; exit 1" });
+    },
+    (_, [, one]) => `hive can't tell whether a watch runs already for ${one!.name}, so it starts none for the space acme:\nCouldn't tell whether a hive watch is running for this repo, since ps failed: It is broken.\n`,
+    1,
+  ],
+  [
+    "Ctrl-C ends the ps that is to say whether one runs already",
+    (t, _, [, one]) => {
+      t.after(lockWatch(one!.checkout)!);
+      commands(t, { ps: "kill -INT 0; exit 1" }); // It interrupts the whole process group, as Ctrl-C in a terminal does.
+    },
+    () => "",
+    130,
+  ],
+  [
+    "the space's repos can't be read",
+    (_, space) => {
+      chmodSync(path.join(space, "repos"), 0o000);
+      return () => chmodSync(path.join(space, "repos"), 0o755);
+    },
+    (space) => `hive can't read your spaces, so it can't tell which factory this repo's cards go through: EACCES: permission denied, scandir '${space}/repos'\n`,
+    1,
+  ],
+];
+for (const [why, set, says, code] of UNTOLD) {
+  test(`hive watch in a space's folder starts none, and exits with ${code}, when ${why}`, async (t) => {
+    const { space, repos } = twoRepos(t);
+    const undo = set(t, space, repos);
+    try {
+      const { printed, ended } = watchIn(space);
+      assert.deepEqual(await ended(), [code, null]);
+      assert.deepEqual(printed, { stdout: "", stderr: says(space, repos) });
+    } finally {
+      undo?.();
+    }
+  });
+}
 
 /** Each row is how the steps take an interrupt, and how many times Ctrl-C is pressed. */
 const CTRL_C: [what: string, trap: string, presses: number][] = [

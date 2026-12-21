@@ -202,6 +202,16 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
     ],
   ],
   [
+    "two links to one repo and no other",
+    (_, space, checkout) => symlinkSync(checkout, path.join(space, "repos/again")),
+    (space, checkout) => [
+      `The space ${space} has more than one repo`,
+      `\n  again → ${checkout}\n`,
+      `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`,
+      "Run this from the main folder of the repo that you mean.",
+    ],
+  ],
+  [
     "no links",
     (_, space) => rmSync(path.join(space, "repos"), { recursive: true }),
     (space) => [`The space ${space} has no repo`, `\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`],
