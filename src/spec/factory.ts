@@ -46,7 +46,7 @@ export interface Step {
   model: string;
   /** Whether its agent can search the web and read pages. */
   web: boolean;
-  /** Whether the main agent may commit, push and open a pull request in it. Any other agent can only read, whatever this says. */
+  /** Whether the main agent may commit, push and open a pull request in it. Only the blueprint's worker writes and pushes: any other agent can only read, and hive refuses `x-push: true` on its step. */
   push: boolean;
   /** The label of the card that its agent gives beside its report, in a routine, or of those it can give beside what it asks the human, in a factory. Empty when it gives none. */
   card: string;
@@ -143,6 +143,10 @@ export function readFactory(folder: string): Factory {
     const { "x-web": web = false, "x-push": push = true, "x-keep-services": keepServices = false } = stage;
     if (typeof web !== "boolean") problems.push(`${where}: its x-web must be true or false`);
     if (typeof push !== "boolean") problems.push(`${where}: its x-push must be true or false`);
+    // Only the main agent may write. A step of any other can only read, so an x-push: true there would ask what can't be given.
+    if (stage["x-push"] === true && stage.worker !== blueprint.worker) {
+      problems.push(`${where}: its x-push can only be true for a step of ${blueprint.worker}, the blueprint's worker, since any other agent can only read`);
+    }
     if (typeof keepServices !== "boolean") problems.push(`${where}: its x-keep-services must be true or false`);
     const card = "x-card" in stage ? stage["x-card"] : "";
     if ("x-card" in stage && (typeof card !== "string" || card.trim() === "")) problems.push(`${where}: its x-card must be the name of a label`);
@@ -393,7 +397,7 @@ interface OfsStage {
   "x-model"?: unknown;
   /** hive's own key too: whether the stage's agent can use the web. */
   "x-web"?: unknown;
-  /** And this one: whether the stage's agent may commit, push and open a pull request. It may when the key isn't there. */
+  /** And this one: whether the stage's agent may commit, push and open a pull request. It may when the key isn't there. Only the blueprint's worker writes and pushes, so hive refuses `true` on a stage of any other worker, which can only read. */
   "x-push"?: unknown;
   /** And this one: the label of the cards that the stage's agent gives. */
   "x-card"?: unknown;
