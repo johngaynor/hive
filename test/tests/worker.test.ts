@@ -15,7 +15,7 @@ import { addressIn } from "../../src/tests/reach.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch } from "../../src/watch/watch-file.ts";
 import { quoted } from "../../src/plain.ts";
-import { scriptText } from "../../src/tests/tests.ts";
+import { sandboxSettings, scriptText } from "../../src/tests/tests.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { runScript } from "../../src/tests/worker.ts";
 import { CLI, HERE, KEY_NAMES, LIMIT, NAMED, SAYS_KEYS, TAKES, WAITS, didIn, dispatchHere, dispatcherIn, finish, hasBegun, hiveTest, isGoing, keepBusy, letEnd, logOf, names, network, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, test, tokenOf, until, uses } from "../dispatching.ts";
@@ -502,8 +502,8 @@ function isSealed(): boolean {
   }
 }
 
-/** The files of keys and sign-ins that a test isn't to read, from the home folder. */
-const KEYS = [".hive/secret", ".ssh/id_test", ".config/gh/hosts.yml", "Library/Keychains/login.keychain-db"];
+/** The files of keys, sign-ins and what the user typed that a test isn't to read, from the home folder: hive's, the keychains, and some of what the agents can't read either. */
+const KEYS = [".hive/secret", ".ssh/id_test", ".config/gh/hosts.yml", "Library/Keychains/login.keychain-db", ".npmrc", ".aws/credentials", ".claude/projects/x.jsonl", ".zsh_history"];
 
 /** What a test isn't to write, from the home folder: the shell's profiles, git's own config and Claude Code's settings and MCP servers, which run commands later outside the sandbox. */
 const PROFILES = [".profile", ".bashrc", ".bash_profile", ".bash_login", ".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".config/fish/config.fish", ".gitconfig", ".config/git/config", ".claude/settings.json", ".claude.json"];
@@ -676,7 +676,7 @@ function keysIn(t: TestContext, home: string, isBare: boolean): NodeJS.ProcessEn
     mkdirSync(path.dirname(path.join(home, XDG_GIT)), { recursive: true });
     writeFileSync(path.join(home, XDG_GIT), KEPT);
   }
-  for (const folder of [".hive", ".config/gh", ".config/fish", ".config/git", ".claude", "Library/Keychains", "Library/LaunchAgents", "inner"].filter(there)) mkdirSync(path.join(home, folder), { recursive: true });
+  for (const folder of [".hive", ".config/gh", ".config/fish", ".config/git", ".claude", ".claude/projects", ".aws", "Library/Keychains", "Library/LaunchAgents", "inner"].filter(there)) mkdirSync(path.join(home, folder), { recursive: true });
   for (const key of KEYS.filter(there)) writeFileSync(path.join(home, key), "a key\n");
   for (const file of PROFILES.filter((file) => file !== ".zshrc" && there(file))) writeFileSync(path.join(home, file), file === ".profile" ? profile() : KEPT);
   writeFileSync(path.join(home, "inner/.profile"), profile());
@@ -820,12 +820,22 @@ if (HAS_SANDBOX) {
     assert.equal(existsSync(path.join(mini.home, "ran")), false);
   });
 
-  test("on a Mac, worker.sh from a worker that started before an update, which gives it no sandbox, runs no tests, and says why", async (t) => {
-    const home = ownHome(t, 'touch "$HOME/ran"');
-    const { status, stderr } = spawnSync("bash", ["-c", scriptText("overdue.sh") + scriptText("worker.sh"), "hive", "mini", "run"], { encoding: "utf8", input: "" });
-    assert.deepEqual([status, stderr], [255, "mini: its tests can't be sandboxed, since its worker started before an update of hive. Start it again\n"]);
-    assert.equal(existsSync(path.join(home, "ran")), false);
-  });
+  /** Each row is what a worker that started before an update of hive gives worker.sh: no sandbox, or a sandbox with no list of what the agents can't read, which the tests can't read either. */
+  const STALE: [what: string, settings: () => string][] = [
+    ["no sandbox", () => ""],
+    ["a sandbox with nothing hidden", () => sandboxSettings().replace(/^hidden_places='[^']*'\n/m, "") + scriptText("sandbox.sh")],
+  ];
+
+  for (const [what, settings] of STALE) {
+    test(`on a Mac, worker.sh from a worker that started before an update, which gives it ${what}, runs no tests, and says why`, async (t) => {
+      const home = ownHome(t, 'touch "$HOME/ran"');
+      const given = settings();
+      assert.ok(!given.includes("hidden_places="), "the worker gives no list");
+      const { status, stderr } = spawnSync("bash", ["-c", given + scriptText("overdue.sh") + scriptText("worker.sh"), "hive", "mini", "run"], { encoding: "utf8", input: "" });
+      assert.deepEqual([status, stderr], [255, "mini: its tests can't be sandboxed, since its worker started before an update of hive. Start it again\n"]);
+      assert.equal(existsSync(path.join(home, "ran")), false);
+    });
+  }
 } else {
   test("on a computer without sandbox-exec, the tests run as ever, and the dispatcher and each worker say at the start that they aren't sandboxed", async (t) => {
     const { home, said } = await startDispatcher(t, 'touch "$HOME/ran"');

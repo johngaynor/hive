@@ -10,6 +10,7 @@ import type { Payer } from "./billing.ts";
 import type { Settings } from "../spec/commands.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { GH_COMMANDS } from "./guard.ts";
+import { hidden, movedIn } from "./hidden.ts";
 import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
 import { hearInterrupt, whenKilled } from "../card/stop.ts";
 import { git } from "../git/git.ts";
@@ -283,62 +284,6 @@ function guard({ folder, push }: SessionSpec, { own, shared }: GitFolders): obje
 
 /** What runs the tests. It is the one command that a routine's agent can run, exactly as it is here, beside those that only read. */
 export const TESTS = "hive test";
-
-/** The value of a variable of `env` that names a folder, without a trailing `/`, or undefined when it is unset, empty or not an absolute path, which gh, git and Claude Code don't go by either. */
-function folderIn(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const value = env[name];
-  return value !== undefined && path.isAbsolute(value) ? value.replace(/(?<=.)\/+$/, "") : undefined;
-}
-
-/** Where the user has moved gh's folder, git's stored passwords and Claude Code's folder, by GH_CONFIG_DIR, XDG_CONFIG_HOME and their own CLAUDE_CONFIG_DIR in hive's environment, each where that is set. */
-function movedIn(env: NodeJS.ProcessEnv): { gh?: string; gitCredentials?: string; claude?: string } {
-  const xdg = folderIn(env, "XDG_CONFIG_HOME");
-  return {
-    gh: folderIn(env, "GH_CONFIG_DIR") ?? (xdg && path.join(xdg, "gh")),
-    gitCredentials: xdg && path.join(xdg, "git", "credentials"),
-    claude: folderIn(env, "CLAUDE_CONFIG_DIR"),
-  };
-}
-
-/**
- * Where keys, sign-ins and what the user typed are, which no command in the
- * sandbox may read: hive's own; those of ssh and gh; git's stored passwords
- * (`~/.netrc`, `~/.git-credentials`, `~/.config/git/credentials`); the tokens
- * of npm, Docker and Kubernetes; Claude Code's own sign-in, history and
- * transcripts; and the shell's history. Git in the sandbox could otherwise
- * read them by an option that names a file, which the guard also refuses. The
- * sandbox covers only commands, so SECRETS keeps the Read tool from the keys.
- * Where the user has moved them, as hive's environment says, they are hidden
- * there too: gh's folder at `GH_CONFIG_DIR`, or else `$XDG_CONFIG_HOME/gh`;
- * git's `$XDG_CONFIG_HOME/git/credentials`; and the sign-in, `.claude.json`,
- * history and transcripts in the user's own `CLAUDE_CONFIG_DIR`. That is
- * hive's, not the account's folder that a session may get, which is in
- * `~/.hive`.
- */
-function hidden(env: NodeJS.ProcessEnv = process.env): string[] {
-  const { gh, gitCredentials, claude } = movedIn(env);
-  const own = claude === undefined ? [] : [".credentials.json*", ".claude.json", "history.jsonl", "projects"].map((file) => path.join(claude, file));
-  return [...HIDDEN, ...(gh === undefined ? [] : [gh]), ...(gitCredentials === undefined ? [] : [gitCredentials]), ...own];
-}
-
-/** Those of hidden at their default places. */
-const HIDDEN = [
-  "~/.hive",
-  "~/.ssh",
-  "~/.config/gh",
-  "~/.netrc",
-  "~/.git-credentials",
-  "~/.config/git/credentials",
-  "~/.npmrc",
-  "~/.docker/config.json",
-  "~/.kube/config",
-  "~/.claude.json",
-  "~/.claude/history.jsonl",
-  "~/.claude/projects",
-  "~/.zsh_history",
-  "~/.bash_history",
-  "~/.zsh_sessions",
-];
 
 /**
  * The rules that keep the Read tool, the only tool of these sessions that reads
