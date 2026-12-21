@@ -251,3 +251,7 @@ The session that plan, build, qa and pr share changes its model only once, from 
 
 The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit.
 Each change is built test first, and the reviewer sends it back when a new test was not seen to fail. A fix for a test that never ends is the exception: when the card says which test hangs and how that was seen, that counts as the failure, and the test first runs after the change. Once it is built, all the tests run twice: at the end of the build step, on the change merged with the default branch, and as a check on the pull request.
+
+## License
+
+hive is under the [MIT license](LICENSE). The JSON Schemas in `schemas/` are Warp's, from the [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec), under the MIT license that is kept beside them.
