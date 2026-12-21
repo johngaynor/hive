@@ -108,10 +108,13 @@ export function installWatches(repos: string[]): string[] {
   return repos.map((repo) => write({ name: watchNameOf(repo), args: ["watch"], folder: repo, again: "never" }, shell).log);
 }
 
+/** Whether a watch is installed for the repo whose main folder is `repo`. */
+export const hasWatch = (repo: string): boolean => existsSync(plistOf(watchNameOf(repo)));
+
 /** Removes the watches of these repos, given by their main folders, or all of them when there is none. launchd isn't told, since it would stop those that run. */
 export function uninstallWatches(repos: string[]): void {
   removeOldWeb();
-  const missing = repos.find((repo) => !existsSync(plistOf(watchNameOf(repo))));
+  const missing = repos.find((repo) => !hasWatch(repo));
   if (missing !== undefined) throw new HiveError(`No watch is installed for ${missing}, so nothing is removed.`);
   const plists = repos.length > 0 ? repos.map((repo) => plistOf(watchNameOf(repo))) : everyWatch();
   if (plists.length === 0) throw new HiveError("No watch is installed on this computer, so there is none to remove.");

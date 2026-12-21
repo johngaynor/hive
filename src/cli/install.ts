@@ -10,7 +10,7 @@ import { HiveError } from "../error.ts";
 import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "../git/code.ts";
 import { checkoutOf } from "../git/git.ts";
 import { worktreesOf } from "../git/worktree.ts";
-import { FROM_LAUNCHD, installKind, installWatches, uninstallKind, uninstallWatches } from "../launchd.ts";
+import { FROM_LAUNCHD, hasWatch, installKind, installWatches, uninstallKind, uninstallWatches } from "../launchd.ts";
 import type { Kind } from "../launchd.ts";
 import { notify } from "../notify/run.ts";
 import { AlreadyRuns, dispatch, portIn } from "../runner/dispatcher.ts";
@@ -191,7 +191,7 @@ export async function removeKind(kind: Kind): Promise<void> {
 export function addWatches(folders: string[]): void {
   const spaces = new Set<string>();
   const named = folders.flatMap((folder) => {
-    const its = checkoutOf(folder) === null ? spaceIn(folder) : null;
+    const its = checkoutOf(folder) === null ? spaceIn(folder, "Nothing is installed") : null;
     if (its === null) return [folder];
     if (its.repos.length === 0) throw new HiveError(`Nothing is installed, since the space ${its.space} has no repo.`);
     spaces.add(its.space);
@@ -203,21 +203,34 @@ export function addWatches(folders: string[]): void {
   say(`From the next login on, a watch starts at each login for each of these repos. What it says goes to the file after it:\n${repos.map((repo, i) => `  ${repo}: ${logs[i]}`).join("\n")}\nNone was started now. To start one before that, run ${HIVE} watch in the repo. To have them start at login no more:\n  ${HIVE} uninstall watch ${repos.map((repo) => `"${repo}"`).join(" ")}${later}`);
 }
 
-/** What allReposOfSpace gives for `folder`. When the spaces can't be read, it throws a HiveError that says so in words of hive install watch. */
-function spaceIn(folder: string): ReturnType<typeof allReposOfSpace> {
+/** What allReposOfSpace gives for `folder`. When the spaces can't be read, it throws a HiveError that says so after `so`, which is what comes of that. */
+function spaceIn(folder: string, so: string): ReturnType<typeof allReposOfSpace> {
   try {
     return allReposOfSpace(folder);
   } catch (error) {
     if (!(error instanceof SpacesUnread)) throw error;
-    throw new HiveError(`Nothing is installed, since hive can't tell which repos ${path.resolve(folder)} stands for: ${error.why}`);
+    throw new HiveError(`${so}, since hive can't tell which repos ${path.resolve(folder)} stands for: ${error.why}`);
   }
 }
 
-/** Has no watch start at login any more for the repo of each folder, or for any when there is none. */
+/** Has no watch start at login any more for the repo of each folder, and for every repo that has one of the space of each that is a space's folder, or for any when there is no folder. */
 export function removeWatches(folders: string[]): void {
-  const repos = [...new Set(folders.map((folder) => mainFolderOf(folder) ?? path.resolve(folder)))]; // The folder may have gone since.
-  uninstallWatches(repos);
+  const repos = [...new Set(folders.flatMap(watchedBy))];
+  uninstallWatches(repos); // With no repo it removes every watch, so watchedBy never gives none.
   say(`${repos.length === 0 ? "No watch starts at login any more." : `No watch starts at login any more for:\n${repos.map((repo) => `  ${repo}`).join("\n")}`}\nOne that runs now goes on until you stop it.`);
+}
+
+/** The main folders of the repos whose watches hive uninstall watch removes for `folder`, which are never none: its repo's, or for a space's folder those of the space's repos that have a watch. It throws when the space has no such repo. */
+function watchedBy(folder: string): string[] {
+  const repo = mainFolderOf(folder);
+  if (repo !== null) return [repo];
+  const gone = path.resolve(folder); // A repo's folder may have gone since, and its watch goes also when the spaces can't be read.
+  const its = hasWatch(gone) ? null : spaceIn(folder, "Nothing is removed");
+  if (its === null) return [gone];
+  if (its.repos.length === 0) throw new HiveError(`Nothing is removed, since the space ${its.space} has no repo.`);
+  const watched = its.repos.map((one) => mainFolderOf(one) ?? one).filter(hasWatch);
+  if (watched.length === 0) throw new HiveError(`No watch is installed for any repo of the space ${its.space}, so nothing is removed.`);
+  return watched;
 }
 
 /** The main folder of the repo of each folder, each once. When one has none that is a checkout, it throws with `so`, which is what comes of that, and `needs`, which is why it has to be one. */

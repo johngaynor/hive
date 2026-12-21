@@ -363,6 +363,51 @@ test("hive uninstall watch removes it for the repos named, or for all, leaves wh
   assert.deepEqual(mini.changes(), before);
 });
 
+test("hive uninstall watch with a space's folder removes the watch of each of the space's repos that has one, and leaves that of a repo outside it, which goes by its old folder also when the spaces can't be read", async (t) => {
+  const [web, api, added, outside] = [clonedRepo(t).checkout, clonedRepo(t).checkout, clonedRepo(t).checkout, clonedRepo(t).checkout];
+  const mini = mac(t);
+  const space = withSpace(mini, { web, api });
+  assert.equal(mini.hive("install", "watch", space, outside).status, 0);
+  withSpace(mini, { added });
+
+  const removed = mini.hive("uninstall", "watch", space);
+  assert.deepEqual([removed.status, removed.stderr], [0, ""]);
+  assert.equal(removed.stdout, `No watch starts at login any more for:\n  ${api}\n  ${web}\nOne that runs now goes on until you stop it.\n`); // In the order of the links' names.
+  saysOfWatches(mini, [outside]);
+
+  rmSync(outside, { recursive: true });
+  const undo = shut(path.join(mini.home, ".hive"));
+  const gone = mini.hive("uninstall", "watch", outside);
+  undo();
+  assert.deepEqual([gone.status, gone.stderr], [0, ""]);
+  assert.deepEqual(installedOn(mini), []);
+});
+
+/** Each row is why hive removes no watch for the space that withSpace makes, what makes it so, which may give back a function that undoes it, and how what it says starts. */
+const KEPT: [why: string, set: (mini: Mac, t: TestContext) => unknown, says: (space: string) => string][] = [
+  ["the space has no repo", (mini) => withSpace(mini, {}), (space) => `Nothing is removed, since the space ${space} has no repo.\n`],
+  ["no repo of the space has a watch", (mini, t) => withSpace(mini, { web: clonedRepo(t).checkout }), (space) => `No watch is installed for any repo of the space ${space}, so nothing is removed.\n`],
+  ["the repos of the space can't be read", (mini) => shut(path.join(withSpace(mini, {}), "repos")), (space) => `Nothing is removed, since hive can't tell which repos ${space} stands for: EACCES: permission denied, `],
+];
+
+for (const [why, set, says] of KEPT) {
+  test(`hive uninstall watch says why and removes no watch, also of a repo named beside the space, when ${why}`, async (t) => {
+    const [beside, other] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
+    const mini = mac(t);
+    assert.equal(mini.hive("install", "watch", beside, other).status, 0);
+    const undo = set(mini, t);
+    const space = path.join(mini.home, ".hive/spaces/acme");
+    const alone = mini.hive("uninstall", "watch", space);
+    const mixed = mini.hive("uninstall", "watch", beside, space);
+    if (typeof undo === "function") undo();
+    for (const { status, stdout, stderr } of [alone, mixed]) {
+      assert.deepEqual([status, stdout], [1, ""]);
+      assert.ok(stderr.startsWith(says(space)) && stderr.trim().split("\n").length === 1, stderr);
+    }
+    saysOfWatches(mini, [beside, other]);
+  });
+}
+
 for (const [how, stop] of STOPS) {
   test(`a watch that launchd started from its plist is stopped with its session by ${how}`, async (t) => {
     const claude = workingClaude(t);
