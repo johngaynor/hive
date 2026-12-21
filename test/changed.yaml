@@ -39,7 +39,7 @@ commands:
   run: [src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/space.ts, src/spec/factory.ts]
   answer: [src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/commands.ts, src/spec/factory.ts]
   resume: [src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/commands.ts, src/spec/factory.ts]
-  stop: [src/card/hold.ts, src/card/run-file.ts]
+  stop: [src/card/hold.ts, src/card/run-file.ts, src/card/go-on.ts]
   test: [src/tests/tests.ts, src/tests/changed.ts]
   dispatcher: [src/tests/dispatcher.ts, src/tests/worker.ts, src/launchd.ts]
   worker: [src/tests/worker.ts, src/tests/reach.ts, src/git/code.ts]
