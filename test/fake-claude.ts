@@ -859,6 +859,13 @@ export function inSpace(t: TestContext, checkout: string, { name = "acme", file 
   return space;
 }
 
+/** Links a second repo into `space`, as api, beside the one in `checkout`, so that the space has several, and gives the main folder of each of its repos. */
+export function linkSecondRepo(t: TestContext, space: string, checkout: string): string[] {
+  const other = clonedRepo(t, { space: false }).checkout;
+  symlinkSync(other, path.join(space, "repos/api"));
+  return [other, checkout];
+}
+
 /** A clonedRepo that is hive's own: it has a copy of this hive in it, which can be run from the checkout. */
 export function clonedHive(t: TestContext): ReturnType<typeof clonedRepo> {
   const repo = clonedRepo(t);
