@@ -175,6 +175,17 @@ const SINCE: [what: string, change: (card: Since) => void, waits: string | null,
     },
     null,
   ],
+  [
+    "a commit since a step of a worker that isn't a reviewer",
+    ({ t, folder }) => {
+      const factory = copyOfDefault(t);
+      swap(factory, "workers/reviewer/worker.md", "workerRole: review", "workerRole: verify");
+      saveRun({ ...readRun(folder)!, factory });
+      reviewAt(folder);
+      commitFiles(folder, "b.txt");
+    },
+    null,
+  ],
 ];
 
 for (const required of [true, false]) {

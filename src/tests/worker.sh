@@ -29,8 +29,9 @@
 # as a worker, gives none, as it reads this file anew for each run.
 #
 # On a Mac, the tests run in the sandbox of sandbox.sb, which worker.ts puts in
-# $sandbox_profile, with the checkout of hive that it runs from in $hive_checkout,
-# and which sandbox.sh sets up.
+# $sandbox_profile, with the checkout of hive that it runs from in $hive_checkout
+# and what the agents' sandbox hides in $hidden_places, and which sandbox.sh sets
+# up.
 # They can't read the keys and sign-ins in the home folder, ask the keychain for
 # a key, or write what runs later outside the sandbox, such as the shell's
 # profiles. A sandbox can't start inside another, and hive's own tests start
@@ -237,7 +238,7 @@ choose_sandbox() {
     sandboxing=none
     return
   fi
-  [ -n "${sandbox_profile-}" ] && [ -n "${hive_checkout-}" ] && [ "$(type -t sandbox_kind)" = function ] || fail "its tests can't be sandboxed, since its worker started before an update of hive. Start it again"
+  [ -n "${sandbox_profile-}" ] && [ -n "${hive_checkout-}" ] && [ -n "${hidden_places-}" ] && [ "$(type -t sandbox_kind)" = function ] || fail "its tests can't be sandboxed, since its worker started before an update of hive. Start it again"
   sandbox_kind || fail "the sandbox for its tests can't start: $said"
 }
 

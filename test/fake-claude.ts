@@ -933,6 +933,9 @@ export function copyWithNoModels(t: TestContext): string {
   return folder;
 }
 
+/** The gate after plan in the default factory's factory.yaml, which asks only a card with its label, for a test to swap for one that asks every card. */
+export const PLAN_GATE = 'approve-plan: { prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: The card has the label approve-plan of the group Flow., x-label: Flow/approve-plan }';
+
 /** Puts `to` in place of the first `from` in one of the folder's files. */
 export function swap(folder: string, file: string, from: string, to: string): void {
   const text = readFileSync(path.join(folder, file), "utf8");
