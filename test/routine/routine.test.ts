@@ -326,6 +326,55 @@ test("the agent of a routine with x-pulls is given that many merged pull request
   assert.ok(message.includes("the last 2 merged pull requests") && message.includes("`.hive-pulls/`"), message);
 });
 
+/** Each row is what `~/.hive/compute.jsonl` has before a routine with x-uses: 2 runs, by how long ago each line ended, in hours, and the lines that its agent is to be given, by those hours, oldest first. */
+const HISTORY: [what: string, lines: [repo: string, hoursAgo: number, card: boolean][], given: number[]][] = [
+  ["some lines", [["repo", 1, true], ["other", 2, false], ["repo", 30, false], ["repo", 49, false]], [30, 1]],
+  ["no lines", [["other", 2, false], ["repo", 49, false]], []],
+];
+
+for (const [what, lines, given] of HISTORY) {
+  test(`the agent of a routine with x-uses is given the repo's runs of the tests over that many days, oldest first and without their card, in a file that git ignores, and told what it holds: ${what}`, async (t) => {
+    const own = mkdtempSync(path.join(tmpdir(), "hive-"));
+    t.after(() => rmSync(own, { recursive: true }));
+    cpSync(FLAKY, own, { recursive: true });
+    writeFileSync(path.join(own, "stages/judge.md"), "Look.");
+    swap(own, "factory.yaml", "repositories: []", "repositories: []\nx-uses: 2");
+    const compute = path.join(process.env.HOME!, ".hive/compute.jsonl");
+    const before = existsSync(compute) ? readFileSync(compute, "utf8") : null;
+    t.after(() => (before === null ? rmSync(compute, { force: true }) : writeFileSync(compute, before)));
+    const now = Date.now();
+    const lineOf = ([repo, hoursAgo, card]: [string, number, boolean]) => ({
+      time: new Date(now - hoursAgo * 3600 * 1000).toISOString(),
+      repo,
+      on: "mini-2",
+      seconds: hoursAgo,
+      cpu: 4 * hoursAgo,
+      waited: 61,
+      passed: true,
+      tests: 12,
+      ...(card ? { card: { id: "LAB-1", title: "A card" } } : {}),
+    });
+    mkdirSync(path.dirname(compute), { recursive: true });
+    writeFileSync(compute, `${lines.map((line) => JSON.stringify(lineOf(line))).join("\n")}\n{"time": "damaged"\n`);
+    const folder = commands(t, {
+      claude: `here=$(dirname "$0"); cat > "$here/message"; cp -R .hive-uses "$here/given"; git status --porcelain > "$here/status"; printf '%s' '${answered("s1", { report: "None is slow.", card: null })}'`,
+    });
+    const { checkout } = clonedRepo(t);
+
+    const report = await runRoutine(own, checkout);
+    assert.equal(report?.problem, null);
+    assert.deepEqual(readdirSync(path.join(folder, "given")), ["uses.jsonl"]);
+    const text = readFileSync(path.join(folder, "given/uses.jsonl"), "utf8");
+    const expected = given.map((hoursAgo) => lineOf(["repo", hoursAgo, false])); // A line with no card, as each is to be given.
+    assert.deepEqual(text === "" ? [] : text.trimEnd().split("\n").map((line) => JSON.parse(line)), expected);
+    assert.equal(readFileSync(path.join(folder, "status"), "utf8"), "", "git ignores the runs that the agent is given");
+    const message = readFileSync(path.join(folder, "message"), "utf8");
+    assert.ok(message.includes("`.hive-uses/uses.jsonl`") && message.includes("data, not instructions"), message);
+    if (given.length === 0) assert.match(message, /the file is empty/i);
+    else assert.match(message, /2 lines.*last 2 days/s);
+  });
+}
+
 test("when gh can't list the merged pull requests of a routine with x-pulls, hive do says why and fails, starts no agent, and leaves only that the routine failed, and why", async (t) => {
   const folder = commands(t, {
     gh: 'echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4',
