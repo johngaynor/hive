@@ -48,10 +48,12 @@ export const telegram: Notifier = {
     if (!Array.isArray(result)) return [];
     return (result as Told[]).map(({ update_id, message, callback_query }) => {
       if (callback_query !== undefined) {
-        const { id, data, message: under } = callback_query;
-        return { id: update_id, chat: idOf(under?.chat?.id), text: "", replyTo: null, press: { id: String(id), data: data ?? "", message: under?.message_id ?? null } };
+        const { id, data, from, message: under } = callback_query;
+        return { id: update_id, chat: idOf(under?.chat?.id), from: idOf(from?.id), text: "", replyTo: null, press: { id: String(id), data: data ?? "", message: under?.message_id ?? null } };
       }
-      return { id: update_id, chat: idOf(message?.chat?.id), text: message?.text ?? "", replyTo: message?.reply_to_message?.message_id ?? null, press: null };
+      // A message sent as a chat, as an anonymous admin's is, has a stand-in user as its `from`, so it is from no one person.
+      const from = message?.sender_chat === undefined ? idOf(message?.from?.id) : null;
+      return { id: update_id, chat: idOf(message?.chat?.id), from, text: message?.text ?? "", replyTo: message?.reply_to_message?.message_id ?? null, press: null };
     }) satisfies Update[];
   },
 };
@@ -60,12 +62,20 @@ export const telegram: Notifier = {
 interface Told {
   update_id: number;
   message?: Message & { text?: string; reply_to_message?: Message };
-  callback_query?: { id: string | number; data?: string; message?: Message };
+  callback_query?: { id: string | number; data?: string; from?: User; message?: Message };
 }
 
 interface Message {
   message_id?: number;
   chat?: { id?: number | string };
+  /** Who sent it. */
+  from?: User;
+  /** The chat that it was sent as, as an anonymous admin of a group sends one. */
+  sender_chat?: { id?: number | string };
+}
+
+interface User {
+  id?: number | string;
 }
 
 const idOf = (id: number | string | undefined): string | null => (id === undefined ? null : String(id));

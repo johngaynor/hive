@@ -20,7 +20,7 @@ import { CLI, LIMIT, test } from "../dispatching.ts";
 import { PLAN_GATE, answered, clonedRepo, copyOfDefault, fakeClaude, newRun, swap, until } from "../fake-claude.ts";
 import { FACTORY, asks, leftSliced, workingClaude } from "../fake-cli.ts";
 import { fakeTelegram } from "../fake-telegram.ts";
-import type { Asked, FakeTelegram } from "../fake-telegram.ts";
+import type { Asked, FakeTelegram, Sender } from "../fake-telegram.ts";
 import { remember } from "../leftovers.ts";
 import { kept } from "./notifier-shared.ts";
 
@@ -40,8 +40,14 @@ function writeNotify(notify: string | null | { folder: true }): void {
   else if (notify !== null) mkdirSync(NOTIFY);
 }
 
-/** The notifier's own folder, the events file and `~/.hive/notify`, each fresh for the test, and gone once it has ended. With `paired`, a chat is paired. `notify` is what `~/.hive/notify` holds, as `writeNotify` takes it, which by default switches every event on. */
-function fresh(t: TestContext, { paired = true, notify = ALL.map((name) => `${name}\n`).join("") as string | null | { folder: true } } = {}) {
+/** How a chat is paired: the chat, and the user who paired it, kept in `user`, null for none kept, as by a hive from before it kept them, or "empty" for a `user` file with nothing in it. */
+interface Pairing {
+  chat: number;
+  user: number | null | "empty";
+}
+
+/** The notifier's own folder, the events file and `~/.hive/notify`, each fresh for the test, and gone once it has ended. With `paired`, a chat is paired, the private chat PAIRED by default, as a hive from before `user` pairs it. `notify` is what `~/.hive/notify` holds, as `writeNotify` takes it, which by default switches every event on. */
+function fresh(t: TestContext, { paired = true, notify = ALL.map((name) => `${name}\n`).join("") as string | null | { folder: true }, pairing = { chat: PAIRED, user: null } as Pairing } = {}) {
   const folder = path.join(homedir(), ".hive/notifier");
   const events = path.join(homedir(), ".hive/events.jsonl");
   const clear = () => {
@@ -55,7 +61,8 @@ function fresh(t: TestContext, { paired = true, notify = ALL.map((name) => `${na
   writeNotify(notify);
   if (paired) {
     mkdirSync(folder, { recursive: true });
-    writeFileSync(path.join(folder, "chat"), `${PAIRED}\n`);
+    writeFileSync(path.join(folder, "chat"), `${pairing.chat}\n`);
+    if (pairing.user !== null) writeFileSync(path.join(folder, "user"), pairing.user === "empty" ? "" : `${pairing.user}\n`);
   }
   const telegram = fakeTelegram(t);
   return { telegram, saved: (name: string) => (existsSync(path.join(folder, name)) ? readFileSync(path.join(folder, name), "utf8").trim() : null) };
@@ -377,9 +384,9 @@ const WAYS: Way[] = [
   },
 ];
 
-/** Sets the card up, notes its event, and gives back the message that was sent of it. */
-async function sentFor(t: TestContext, way: Way) {
-  const { telegram } = fresh(t);
+/** Sets the card up, notes its event, and gives back the message that was sent of it, and how to act on it from a chat, as a user who is the chat by default. With `pairing`, that chat is paired so. */
+async function sentFor(t: TestContext, way: Way, pairing?: Pairing) {
+  const { telegram } = fresh(t, pairing === undefined ? {} : { pairing });
   const card = await way.setUp(t); // First, so that the hives that the notifier runs have its claude.
   const notifier = await startNotifier(t, telegram);
   noteEvent(way.event, () => ({ repo: "/repo", card: "a-card", title: "A card", worktree: card.folder, summary: "What happened", recommends: true }));
@@ -388,7 +395,8 @@ async function sentFor(t: TestContext, way: Way) {
   const sent = sentOf(telegram).at(-1)!;
   await kept(message);
   const data = (name: string) => buttonsOf(sent).find(({ text }) => text === name)?.callback_data ?? assert.fail(`no ${name} in ${JSON.stringify(buttonsOf(sent))}`);
-  const act = (chat: number) => ("button" in way.does ? telegram.press(chat, message, data(way.does.button)) : telegram.reply(chat, message, way.does.reply));
+  /** Acts on the message from `chat`, as `sender`, which is the chat's own id by default. Only a reply can be sent as the chat, as an anonymous admin's is. */
+  const act = (chat: number, sender: Sender = chat) => ("button" in way.does ? telegram.press(chat, message, data(way.does.button), sender === "anonymous" ? assert.fail("a press is always by a user") : sender) : telegram.reply(chat, message, way.does.reply, sender));
   return { telegram, notifier, card, sent, act };
 }
 
@@ -486,6 +494,47 @@ test("a press and a reply from a chat that isn't paired do nothing, and only tha
   assert.ok(!notifier.said().includes("my secret words"));
   assert.equal(await notifier.stop(), 130);
 });
+
+/** A group, whose ids Telegram makes negative, and a member of it who didn't pair it. */
+const GROUP = -1001234567890;
+const MEMBER = 333;
+
+const notPaired = (user: number) => `Ignored an update from user ${user} in chat ${GROUP}, who didn't pair it.`;
+const pairAgain = "To act from it, pair it again:\n  hive notifier unpair\n  hive notifier pair";
+const older = (user: number) => `Ignored an update from user ${user} in chat ${GROUP}, which an older hive paired without keeping who paired it. ${pairAgain}`;
+const unreadable = (user: number) => `Ignored an update from user ${user} in chat ${GROUP}, since who paired it can't be read from ~/.hive/notifier/user. ${pairAgain}`;
+
+/** Each row is who acts in the group, how, the user that the notifier keeps as who paired it, null for none kept, as by an older hive, or "empty" for a `user` file with nothing in it, and the line it notes in place of running the command, or null when it runs it. */
+const MEMBERS: [what: string, way: Way, user: Pairing["user"], sender: Sender, line: string | null][] = [
+  ["the member who paired the group presses Yes, which runs", WAYS[0]!, PAIRED, PAIRED, null],
+  ["another member presses Yes", WAYS[0]!, PAIRED, MEMBER, notPaired(MEMBER)],
+  ["another member replies", WAYS[2]!, PAIRED, MEMBER, notPaired(MEMBER)],
+  ["an anonymous admin replies, as the group and not as one person", WAYS[2]!, PAIRED, "anonymous", `Ignored an update in chat ${GROUP} that no one person sent.`],
+  ["the member who paired the group with an older hive, which kept no user, presses Yes", WAYS[0]!, null, PAIRED, older(PAIRED)],
+  ["the member who paired the group presses Yes while the user file is empty", WAYS[0]!, "empty", PAIRED, unreadable(PAIRED)],
+];
+for (const [what, way, user, sender, line] of MEMBERS) {
+  test(`in a paired group, ${what}${line === null ? "" : ", which does nothing, and only the user's and the chat's ids are noted"}`, async (t) => {
+    const { telegram, notifier, card, sent, act } = await sentFor(t, way, { chat: GROUP, user });
+    assert.equal(sent.body.chat_id, GROUP);
+    if (line === null) {
+      act(GROUP, sender);
+      assert.equal(await editedTo(telegram, notifier, card.folder), `${textOf(sent)}\n\n${way.says}`, notifier.said());
+      await waitOr("the command has run", () => way.done(card), 30, () => whyNot(telegram, notifier, card.folder));
+      await until("the run has settled", () => way.done(card));
+    } else {
+      const before = JSON.stringify(card.state());
+      act(GROUP, sender);
+      await until("it is taken", () => notifier.said().includes(line));
+      await wait(500);
+      assert.equal(JSON.stringify(card.state()), before);
+      assert.deepEqual(telegram.asked().filter(({ method }) => method === "editMessageText" || method === "answerCallbackQuery"), []);
+      assert.equal(sentOf(telegram).length, 1);
+      if ("reply" in way.does) assert.ok(!notifier.said().includes(way.does.reply));
+    }
+    assert.equal(await notifier.stop(), 130);
+  });
+}
 
 test("when Telegram can't be reached, the notifier tries the event again until it is sent once, and noting it waits for nothing", async (t) => {
   const { telegram } = fresh(t);
