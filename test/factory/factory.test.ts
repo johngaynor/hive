@@ -371,7 +371,7 @@ const UNREAD: [what: string, rule: RegExp][] = [
   ["isn't there", /\n- \*\*It isn't there:\*\* `This repo has no README\.md at its root\.`\n/],
   ["is a link that leads out of the repo", /\n- \*\*It is a link that leads out of the repo:\*\* `This repo's README\.md is a link that leads out of the repo, so it wasn't read\.`\n/],
   ["is a link that leads nowhere", /\n- \*\*It is a link that leads nowhere:\*\* `This repo's README\.md is a link that leads nowhere, so there was nothing to read\.`\n/],
-  ["can't be read", /\n- \*\*It can't be read,\*\* [^\n]*folder[^\n]*: `This repo's README\.md can't be read: <why>\.`/],
+  ["can't be read", /\n- \*\*It can't be read,\*\* [^\n]*folder[^\n]*: `This repo's README\.md can't be read: <why>\.` Give why in a few words, with no path in it\.\n/],
 ];
 for (const [what, rule] of UNREAD) {
   test(`the promises routine is told what its whole report is when README.md ${what}, with no card`, () => {
@@ -381,10 +381,20 @@ for (const [what, rule] of UNREAD) {
   });
 }
 
-test("the promises routine is told to open no file of the code that leads out of the repo, and that a promise that rests on one, or on one that can't be read, is not settled", () => {
-  const { prompt } = readFactory(path.join(import.meta.dirname, "../../routines/promises")).steps.verify!;
-  assert.match(prompt, /don't open a file of the code or the tests that is a link that leads out of it\. When a promise rests on one, or on a file that can't be read, it is not settled/);
-});
+/** Each row is what the promises routine is told of links and of files that it can't read, and the rule that says so. */
+const LINKS: [what: string, rule: RegExp][] = [
+  ["to follow a README.md that is a link to where it ends, also through a second link or a linked folder", /`ls -l README\.md`, which shows where a link leads\. Follow a link step by step in the same way, also where a folder on its path is a link, until you know where it ends\./],
+  ["to read a README.md that is a link to a file in the repo", /\bOne that ends at a file in the repo is read like any other\./],
+  ["to open no file of the code or the tests that is a link out of the repo", /don't open a file of the code or the tests that is a link that leads out of it\b/],
+  ["to open or search nothing below a folder that is a link out of the repo", /\bnor open or search anything below a folder that is such a link\./],
+  ["to see where a link in the code leads before it opens it", /\bSee where a link leads before you open it, as for `README\.md`\./],
+  ["that a promise that rests on such a file, or on one that can't be read, is not settled, and to say which file", /When a promise rests on such a file, or on one that can't be read, it is not settled, and you say which file that is\./],
+];
+for (const [what, rule] of LINKS) {
+  test(`the promises routine is told ${what}`, () => {
+    assert.match(readFactory(path.join(import.meta.dirname, "../../routines/promises")).steps.verify!.prompt, rule);
+  });
+}
 
 /** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
 const NO_ROUTINE: [what: string, end: string, problem: string][] = [

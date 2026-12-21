@@ -31,7 +31,7 @@ These are none:
 
 ## 3. Check each promise
 
-Stay in the repo: don't open a file of the code or the tests that is a link that leads out of it. When a promise rests on one, or on a file that can't be read, it is not settled, and you say which file that is.
+Stay in the repo: don't open a file of the code or the tests that is a link that leads out of it, nor open or search anything below a folder that is such a link. See where a link leads before you open it, as for `README.md`. When a promise rests on such a file, or on one that can't be read, it is not settled, and you say which file that is.
 
 Take the promises one at a time, and do all of them. For each:
 
