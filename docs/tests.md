@@ -286,7 +286,7 @@ The tests run there as they do [on the dispatcher's computer](#taking-turns-with
 
 ### A worker that starts by itself
 
-On a Mac, one command has launchd start the worker at once, at each login, and again about 10 seconds after it ends, such as when it crashed or was killed:
+One command has the worker start at once, at each login, and again about 10 seconds after it ends, such as when it crashed or was killed. On a Mac launchd starts it, and on Linux systemd does:
 
 ```sh
 hive install worker 100.101.102.103 mini-1
@@ -298,13 +298,20 @@ It takes the same address and name as `hive worker`. Run it again with others to
 hive uninstall worker
 ```
 
-Both work over SSH too. When nobody is signed in on the Mac's screen, the worker starts at the next login there, and hive says so. Besides [what each machine needs](#running-the-tests-on-other-machines), this takes:
+Both work over SSH too. When nobody is signed in on a Mac's screen, the worker starts at the next login there, and hive says so. Besides [what each machine needs](#running-the-tests-on-other-machines), this takes:
 
-- **Automatic login,** for the worker to be back after a reboot with nobody there. Turn it on in System Settings, under Users & Groups. macOS doesn't offer it while FileVault is on.
+- **Automatic login on a Mac,** for the worker to be back after a reboot with nobody there. Turn it on in System Settings, under Users & Groups. macOS doesn't offer it while FileVault is on.
 - **No other worker with that name.** Stop one that you started by hand first, such as in a `screen` session, since two can't have the same name.
 - **The Tailscale address of the dispatcher's computer,** or its address in another VPN. An address on the local network, when that is the one [named for the dispatcher](#listening-on-one-address), works only once `node` is allowed under Privacy & Security, Local Network, in System Settings on the worker's Mac. macOS wants that for what launchd starts at login, though not for what you start in Terminal. Without it, the worker says that the dispatcher can't be reached, with `EHOSTUNREACH`.
-- **`node` on the `PATH` of a login shell,** as `just` has to be. The install says so when it isn't there.
+- **`node` on the `PATH` of a login shell,** as `just` has to be. The install says so when it isn't there. On Linux, bash sets that `PATH` in `~/.profile`.
 - **The checkout of hive to stay where it is,** since that is the one that starts. Once you have moved it, install the worker again.
+
+On Linux, the worker is a unit of your own systemd, in `~/.config/systemd/user/hive.worker.service`, and needs no root:
+
+- **It runs only while you are signed in,** also over SSH. Once you sign out everywhere, systemd stops it. For it to start at boot and run with nobody signed in, run `sudo loginctl enable-linger <user>` once, with the name of your account there. The install tells you that command, and doesn't run it.
+- **Stopping it is as Ctrl-C.** `hive uninstall worker`, a shutdown and `systemctl --user stop hive.worker.service` each give it a SIGINT, so its run goes back at once. What hasn't ended after 30 seconds is killed.
+- **`systemctl --user status hive.worker.service`** says whether it runs.
+- **When `systemctl` isn't there or can't start it,** the install says why, with what `systemctl` said, and leaves nothing behind.
 
 What the worker says goes to `~/.hive/worker.log`, which only you can read. To start it again, such as after an update of hive, run the same `hive install worker` again.
 

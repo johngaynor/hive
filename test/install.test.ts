@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
+import { hostname, userInfo } from "node:os";
 import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
@@ -88,6 +88,7 @@ function mac(t: TestContext, kind: Kind = "worker", token?: string, sets = "HIVE
   put("login", `${sets} PATH='${path.dirname(process.execPath)}:${env.PATH}' exec sh -c "$2"`);
   const login = path.join(home, "bin/login");
   env.SHELL = login;
+  env.HIVE_SYSTEM = "darwin"; // CI runs these on Linux too.
   const calls = path.join(folder, "calls");
   return {
     ...computer,
@@ -97,6 +98,67 @@ function mac(t: TestContext, kind: Kind = "worker", token?: string, sets = "HIVE
     note: (name, text = "") => writeFileSync(path.join(folder, name), text),
     changes: () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").filter((call) => !call.startsWith("print ")) : []),
     plist: path.join(home, `Library/LaunchAgents/hive.${kind}.plist`),
+  };
+}
+
+/** What systemctl is given for the worker's unit, after `systemctl --user`. */
+const [ASKS, RELOAD, ENABLE, DISABLE] = ["show --property=Version", "daemon-reload", "enable --now hive.worker.service", "disable --now hive.worker.service"];
+
+/**
+ * A systemctl that notes its calls. Its disable sends SIGINT to the process that
+ * the file `loaded` names, if any, and returns once that is gone, as the real one
+ * does for a unit with that KillSignal.
+ */
+const SYSTEMCTL = `cd "$HOME/systemd" || exit
+echo "$*" >> calls
+[ ! -e nobus ] || { echo "Failed to connect to bus: No medium found" >&2; exit 1; }
+case "$*" in
+  "--user ${ASKS}") echo Version=255 ;;
+  "--user ${RELOAD}") [ ! -e unread ] || { echo "Failed to reload daemon: Connection timed out" >&2; exit 1; } ;;
+  "--user ${ENABLE}") [ ! -e broken ] || { echo "Failed to enable unit: Unit is masked." >&2; exit 1; } ;;
+  "--user ${DISABLE}")
+    [ ! -e stuck ] || { echo "Failed to stop hive.worker.service: Access denied" >&2; exit 1; }
+    [ -e loaded ] || exit 0
+    pid=$(cat loaded)
+    kill -INT "$pid"
+    while kill -0 "$pid" 2> /dev/null; do sleep 0.05; done
+    rm loaded ;;
+  *) exit 64 ;;
+esac`;
+
+interface Linux extends Computer {
+  kind: "worker";
+  hive: Mac["hive"];
+  /** Makes a file that the stand-in for systemctl goes by. */
+  note: (name: "nobus" | "unread" | "broken" | "stuck" | "loaded", text?: string) => void;
+  /** What systemctl was called with so far, after `--user`. */
+  calls: () => string[];
+  unit: string;
+  log: string;
+  login: string;
+}
+
+/** A Linux computer with a systemctl, and a login shell as that of mac. */
+function linux(t: TestContext, token?: string): Linux {
+  const computer = otherComputer(t, token);
+  const { home, env, put } = computer;
+  const folder = path.join(home, "systemd");
+  mkdirSync(folder);
+  put("systemctl", SYSTEMCTL);
+  put("login", `PATH='${path.dirname(process.execPath)}:${env.PATH}' exec sh -c "$2"`);
+  const login = path.join(home, "bin/login");
+  env.SHELL = login;
+  env.HIVE_SYSTEM = "linux";
+  const calls = path.join(folder, "calls");
+  return {
+    ...computer,
+    kind: "worker",
+    login,
+    hive: (...args) => spawnSync(process.execPath, [CLI, ...args], { cwd: home, env, encoding: "utf8", timeout: LIMIT }),
+    note: (name, text = "") => writeFileSync(path.join(folder, name), text),
+    calls: () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").map((call) => call.replace(/^--user /, "")) : []),
+    unit: path.join(home, ".config/systemd/user/hive.worker.service"),
+    log: path.join(home, ".hive/worker.log"),
   };
 }
 
@@ -117,7 +179,7 @@ async function launchDispatcher(mini: Mac): Promise<Launched> {
 }
 
 /** Runs hive uninstall. It isn't mini.hive, which holds up this process. What launchd started is this one's child here, and would count as running until it is asked how that ended. */
-async function remove({ home, env, kind }: Mac): Promise<{ status: number | null; stdout: string; stderr: string }> {
+async function remove({ home, env, kind }: Mac | Linux): Promise<{ status: number | null; stdout: string; stderr: string }> {
   const removing = spawn(process.execPath, [CLI, "uninstall", kind], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
   const [stdout, stderr, [status]] = await Promise.all([text(removing.stdout), text(removing.stderr), once(removing, "close")]);
   return { status: status as number | null, stdout, stderr };
@@ -220,16 +282,18 @@ test("with nobody signed in on the screen, hive install worker says that the wor
 });
 
 /** Makes a repo in the home folder, where the tests run hive. */
-const withRepo = ({ home }: Mac) => void git(home, "init", "--quiet", "repo");
+const withRepo = ({ home }: Computer) => void git(home, "init", "--quiet", "repo");
 
-const noNode = ({ put }: Mac) => put("login", 'PATH=/nowhere; eval "$2"');
+const noNode = ({ put }: Computer) => put("login", 'PATH=/nowhere; eval "$2"');
 
-/** Has no launchctl on the PATH, only git. */
-function noLaunchctl({ home, env, put }: Mac): void {
-  rmSync(path.join(home, "bin/launchctl"));
+/** Has only git and the computer's own stand-ins on the PATH, without the one for `command`. */
+function without(command: "launchctl" | "systemctl", { home, env, put }: Computer): void {
+  rmSync(path.join(home, "bin", command), { force: true });
   put("git", `PATH='${process.env.PATH}' exec git "$@"`);
   env.PATH = path.join(home, "bin");
 }
+
+const noLaunchctl = (mini: Computer) => without("launchctl", mini);
 
 /** Makes the space acme in the home folder, with a link in its `repos` for each of `links`, by name, to the folder given. Gives back the space's folder. */
 function withSpace({ home }: Mac, links: Record<string, string>): string {
@@ -655,3 +719,151 @@ test("an agent that launchctl can't stop stays installed, and why is told", asyn
   await assert.rejects(uninstallKind("worker", 300), /Boot-out failed: 1: Operation not permitted/);
   assert.ok(existsSync(mini.plist));
 });
+
+/** The whole unit of a worker whose arguments, as the shell reads them, are `args`. */
+const unitOf = ({ login, log }: Linux, args: string) => `[Unit]
+Description=hive worker
+
+[Service]
+ExecStart=":${login}" "-lc" "exec node '${CLI}' worker ${args}"
+Environment="SHELL=${login}"
+Restart=always
+RestartSec=10
+KillMode=mixed
+KillSignal=SIGINT
+TimeoutStopSec=30
+SuccessExitStatus=130
+StandardOutput=append:${log}
+StandardError=append:${log}
+
+[Install]
+WantedBy=default.target
+`;
+
+/** All that hive install worker says on Linux once the worker `name` has started. */
+const startedOnLinux = ({ log }: Linux, name: string) => `The worker ${name} has started, and starts again each time that it ends, but only while you are signed in. For it to start at boot, run: sudo loginctl enable-linger ${userInfo().username}
+What it says goes to ${log}. To stop it and have it start no more:
+  node ${CLI} uninstall worker
+`;
+
+/** The files of the worker that are there: those in the folder of its unit, and its log. */
+const leftOn = ({ unit, log }: Linux) => [...(existsSync(path.dirname(unit)) ? readdirSync(path.dirname(unit)) : []), ...(existsSync(log) ? ["worker.log"] : [])];
+
+test("on Linux, hive install worker has systemd start the worker now and each time that it ends, one with another address and name takes its place, and one that systemd refuses leaves only the log from before", async (t) => {
+  const box = linux(t);
+  mkdirSync(path.dirname(box.log));
+  writeFileSync(box.log, "from before\n", { mode: 0o644 });
+  const first = box.hive("install", "worker", "100.64.0.1", "box");
+  assert.deepEqual([first.status, first.stdout, first.stderr], [0, startedOnLinux(box, "box"), ""]);
+  assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'100.64.0.1' 'box'"));
+  assert.deepEqual(box.calls(), [ASKS, RELOAD, ENABLE]);
+  assert.deepEqual([statSync(box.log).mode & 0o777, readFileSync(box.log, "utf8")], [0o600, "from before\n"]);
+
+  const second = box.hive("install", "worker", "mac.local:5000"); // It goes by its hostname.
+  assert.deepEqual([second.status, second.stdout, second.stderr], [0, startedOnLinux(box, hostname()), ""]);
+  assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'mac.local:5000'"));
+  assert.deepEqual(box.calls().slice(3), [ASKS, DISABLE, RELOAD, ENABLE]);
+  assert.deepEqual(leftOn(box), ["hive.worker.service", "worker.log"]);
+
+  box.note("broken");
+  assert.equal(box.hive("install", "worker", "mac.local").status, 1);
+  assert.deepEqual([leftOn(box), readFileSync(box.log, "utf8")], [["worker.log"], "from before\n"]);
+});
+
+/** Each row is why hive installs no worker on Linux, what makes it so, what it is given, what it says, and what systemctl is called with. */
+const REFUSED_ON_LINUX: [why: string, set: (box: Linux) => unknown, args: string[], says: string, calls: string[]][] = [
+  ["the address is none", () => {}, ["http://mac.local", "box"], "http://mac.local is no address of a dispatcher.", []],
+  ["no worker can have the name", () => {}, ["mac.local", "my box"], "A worker can't be called my box.", []],
+  ["a login shell finds no node, though this terminal does", noNode, ["mac.local", "box"], "node isn't installed, or isn't on the PATH of a login shell, which for bash is set in ~/.profile", []],
+  ["there is no systemctl", (box) => without("systemctl", box), ["mac.local", "box"], "there is no systemctl here", []],
+  ["systemctl can't reach the user's systemd", ({ note }) => note("nobus"), ["mac.local", "box"], "Failed to connect to bus: No medium found", [ASKS]],
+  ["systemd can't read its units again", ({ note }) => note("unread"), ["mac.local", "box"], "Failed to reload daemon: Connection timed out", [ASKS, RELOAD, DISABLE, RELOAD]],
+  ["systemd can't start it", ({ note }) => note("broken"), ["mac.local", "box"], "Failed to enable unit: Unit is masked.", [ASKS, RELOAD, ENABLE, DISABLE, RELOAD]],
+];
+
+for (const [why, set, args, says, calls] of REFUSED_ON_LINUX) {
+  test(`on Linux, hive install worker says why and leaves nothing behind when ${why}`, async (t) => {
+    const box = linux(t);
+    set(box);
+    const { status, stdout, stderr } = box.hive("install", "worker", ...args);
+    assert.deepEqual([status, stdout], [1, ""]);
+    assert.ok(stderr.includes(says) && !stderr.includes("    at "), stderr);
+    assert.deepEqual([leftOn(box), box.calls()], [[], calls]);
+  });
+}
+
+/** The words of a line of a unit, as systemd reads them: each in double quotes, in which a \ goes before a " or another \, and %% is a %. */
+function wordsOf(unit: string, key: string): string[] {
+  const line = unit.split("\n").find((one) => one.startsWith(`${key}=`))!.slice(key.length + 1);
+  assert.match(line, /^"([^"\\]|\\.)*"( "([^"\\]|\\.)*")*$/);
+  return [...line.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(([, word]) => word!.replace(/\\(.)|%(.?)/g, (mark, after?: string, specifier?: string) => {
+    assert.ok(after === undefined ? specifier === "%" : /["\\]/.test(after), `systemd would read ${mark} as something else`);
+    return after ?? "%";
+  }));
+}
+
+/** Starts what the worker's unit says as systemd does: in a process group of its own, with nothing of this environment but the mark of hive's sandbox. */
+function startAsSystemd({ home, unit }: Linux): Launched {
+  const text = readFileSync(unit, "utf8");
+  const [first, ...args] = wordsOf(text, "ExecStart");
+  assert.ok(first!.startsWith(":"), "or systemd would put variables in place of what follows a $");
+  const own = Object.fromEntries(wordsOf(text, "Environment").map((word) => [word.slice(0, word.indexOf("=")), word.slice(word.indexOf("=") + 1)]));
+  const { username } = userInfo();
+  const started = spawn(first!.slice(1), args, { cwd: home, env: { HOME: home, USER: username, LOGNAME: username, PATH: BARE, ...sandboxMark(), ...own }, stdio: "ignore", detached: true });
+  return { pid: started.pid!, ended: once(started, "close") };
+}
+
+test("on Linux, hive uninstall worker stops the worker that systemd started from the unit, whose run goes back, and then there is none to remove", async (t) => {
+  const { home, said } = await startDispatcher(t, NAMED);
+  const a = startNamed(t, "a");
+  await until("a runs", () => hasBegun(home, "a"), 30);
+  const box = linux(t, tokenOf(home));
+  const name = "it's\\a\"b%h$HOME${HOME}%%\\\\";
+  assert.equal(box.hive("install", "worker", `127.0.0.1:${portOf(home)}`, name).status, 0);
+
+  const { pid, ended } = startAsSystemd(box);
+  box.note("loaded", String(pid));
+  await until("it takes runs", () => said().includes(`${name}: takes runs.\n`), 30);
+  const b = startNamed(t, "b");
+  await until("b runs there", () => hasBegun(box.home, "b"), 30);
+
+  remember();
+  assert.deepEqual(await remove(box), { status: 0, stdout: "The worker has stopped, and doesn't start by itself any more.\n", stderr: "" });
+  assert.deepEqual(await ended, [130, null], "the signal reached hive itself, and not a shell around it");
+  assert.ok(!isGoing(startedBy(box.home, "b")));
+  assert.ok(!existsSync(box.unit));
+  assert.deepEqual(box.calls(), [ASKS, RELOAD, ENABLE, DISABLE, RELOAD]);
+  await until("b goes back", () => b.said().endsWith(`${runsOn(name)}The worker on ${name} was stopped, so the run goes back in the queue.\n`));
+  for (const run of [a, b]) {
+    letEnd(home, run.name);
+    assert.equal(await run.ended, 0, run.said());
+  }
+
+  const again = box.hive("uninstall", "worker");
+  assert.deepEqual([again.status, again.stdout, again.stderr], [1, "", "No worker is installed on this computer, so there is none to remove.\n"]);
+});
+
+test("on Linux, a worker that systemctl can't stop stays installed after hive uninstall worker and another hive install worker, which say why", async (t) => {
+  const box = linux(t);
+  assert.equal(box.hive("install", "worker", "mac.local", "box").status, 0);
+  box.note("stuck");
+  for (const args of [["uninstall", "worker"], ["install", "worker", "mac.local", "other"]]) {
+    const { status, stdout, stderr } = box.hive(...args);
+    assert.deepEqual([status, stdout], [1, ""]);
+    assert.ok(stderr.includes("Failed to stop hive.worker.service: Access denied") && !stderr.includes("    at "), stderr);
+    assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'mac.local' 'box'"));
+  }
+  assert.deepEqual(box.calls().slice(3), [DISABLE, ASKS, DISABLE]);
+});
+
+for (const [kind, ...args] of [["dispatcher"], ["notifier"], ["watch", "repo"]] as const) {
+  test(`on Linux, hive install ${kind} still asks for launchctl, and doesn't call systemctl`, async (t) => {
+    const box = linux(t);
+    withRepo(box);
+    noLaunchctl(box);
+    const { status, stdout, stderr } = box.hive("install", kind, ...args);
+    assert.deepEqual([status, stdout], [1, ""]);
+    assert.ok(stderr.includes("there is no launchctl here"), stderr);
+    assert.deepEqual([leftOn(box), box.calls()], [[], []]);
+  });
+}
