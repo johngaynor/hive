@@ -12,6 +12,8 @@ import { cardsOf, routinesOf } from "../../herdr/mods/hive/cards.ts";
 import type { Dispatcher, Notifier, Routines } from "../../herdr/mods/hive/cards.ts";
 import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
 import { SessionError } from "../../src/agent/claude.ts";
+import { clearLimitWait, limitWaitOf, noteLimitWait } from "../../src/agent/limit-wait.ts";
+import { clock } from "../../src/agent/resets.ts";
 import { END, readRoutine } from "../../src/spec/factory.ts";
 import { appendLine, logStep, logTests } from "../../src/card/log.ts";
 import { DISPATCHING, NOTIFYING, OWN, dispatcherFile, notifierFile } from "../../src/tests/reach.ts";
@@ -283,6 +285,37 @@ test("the panel says which step of a card is running, since when, and whether it
   });
   free();
 });
+
+/** In three days, so that its reset reads with its weekday. */
+const RESETS_AT = Math.floor(Date.now() / 1000) + 3 * 24 * 3600;
+/** Each row is the rate_limit_type of the wait, or undefined for none, what the limit is called then, and whether the note was left by a hive that has ended. */
+const LIMIT_WAITS: [type: string | undefined, name: string, ended: boolean][] = [
+  ["five_hour", "5-hour", false],
+  ["seven_day", "weekly", false],
+  ["seven_day_opus", "usage", false],
+  [undefined, "usage", false],
+  ["seven_day", "weekly", true],
+];
+for (const [type, name, ended] of LIMIT_WAITS) {
+  test(`while a step waits for ${ended ? "a limit, as a hive that has ended noted," : `the ${type ?? "unnamed"} limit`} the panel and the watch say ${ended ? "nothing of it" : `that it waits for the ${name} limit, and until when`}`, async (t) => {
+    fakeGh(t);
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+    t.after(lockRun(folder)!);
+    const wait = limitWaitOf({ resets_at: RESETS_AT, ...(type === undefined ? {} : { rate_limit_type: type }) })!;
+    noteLimitWait(folder, wait);
+    if (ended) writeFileSync(fileOf(folder, "hive-limit-wait.txt"), `99999999 Mon Jan  1 00:00:00 2024\nweekly\n${wait.resets.getTime()}`);
+    const until = clock(wait.resets, new Date());
+    const watch = newWatch(checkout);
+    assert.deepEqual(only(folder), [["Working", ended ? "build" : `build, waits for the ${name} limit, until ${until}`]]);
+    const [line] = (await pass(watch)).map(({ text }) => text);
+    if (ended) assert.match(line!, /^build is running, since \d\d:\d\d$/);
+    else assert.equal(line, `build is waiting for the ${name} limit, until ${until}, since ${statSync(fileOf(folder, "hive-limit-wait.txt")).mtime.toTimeString().slice(0, 5)}`);
+    clearLimitWait(folder);
+    assert.deepEqual(only(folder), [["Working", "build"]]);
+    assert.match((await pass(watch))[0]!.text, /^build is running, since \d\d:\d\d$/);
+  });
+}
 
 /** Each row is what the note of a card's app on the tailnet holds, or null where there is none, and the app that the panel takes from it. Only an http:// URL counts, since the agent can write in git's folder. */
 const APPS: [note: string | null, app: { name: string; url: string } | null][] = [
