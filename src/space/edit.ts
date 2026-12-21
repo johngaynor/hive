@@ -341,8 +341,8 @@ function lstatIn(file: string): Stats | null {
   }
 }
 
-/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has. It notes each watch that runs for a repo that it takes out or puts in, since that watch has to be started again. */
-export function changeRepo({ space: name, repo: given, dryRun = false }: { space: string; repo: string | null; dryRun?: boolean }): SpaceChange {
+/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out, or only the one named `only` when that is given, also when it is empty. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has. With `only`, it refuses a name that is no link in its repos, and leaves everything else there alone, link or not. It notes each watch that runs for a repo that the space had or that it puts in, since that watch has to be started again. */
+export function changeRepo({ space: name, repo: given, only, dryRun = false }: { space: string; repo: string; only?: undefined; dryRun?: boolean } | { space: string; repo: null; only?: string; dryRun?: boolean }): SpaceChange {
   const all = path.join(homedir(), ".hive/spaces");
   const folder = path.join(all, name);
   const refuse = (why: string) => new HiveError(`The repo of the space ${name === "" ? "with no name" : name} can't be ${given === null ? "taken out" : "changed"}, since ${why}`);
@@ -352,10 +352,20 @@ export function changeRepo({ space: name, repo: given, dryRun = false }: { space
   const repos = path.join(folder, "repos");
   const there = lstatSync(repos, { throwIfNoEntry: false });
   if (there !== undefined && !there.isDirectory()) throw refuse(`${repos} is no folder. Move it out of the way, and run this again.`);
-  const names = there === undefined ? [] : readdirSync(repos).sort();
-  const notLinks = names.filter((one) => !lstatSync(path.join(repos, one)).isSymbolicLink());
-  if (notLinks.length > 0) throw refuse(`these in ${repos} are no links, and hive removes only links:\n${notLinks.map((one) => `  ${path.join(repos, one)}`).join("\n")}\nMove them out of repos, and run this again.`);
-  const removed = names.map((one) => ({ link: path.join("repos", one), to: readlinkSync(path.join(repos, one)) }));
+  const entries = there === undefined ? [] : readdirSync(repos).sort();
+  const isLink = (one: string) => lstatSync(path.join(repos, one)).isSymbolicLink();
+  const links = entries.filter(isLink);
+  const linkTo = (one: string) => ({ link: path.join("repos", one), to: readlinkSync(path.join(repos, one)) });
+  if (only === undefined) {
+    const notLinks = entries.filter((one) => !links.includes(one));
+    if (notLinks.length > 0) throw refuse(`these in ${repos} are no links, and hive removes only links:\n${notLinks.map((one) => `  ${path.join(repos, one)}`).join("\n")}\nMove them out of repos, and run this again.`);
+  } else if (!links.includes(only)) {
+    // Only a name in the list will do, so that no path is one.
+    const list = links.map(linkTo).map(({ link, to }) => `  ${link} → ${to}`);
+    throw refuse(`"${only}" is the name of no link in its repos.\n${list.length === 0 ? "There are no links in it." : `The links in it:\n${list.join("\n")}`}`);
+  }
+  const going = only === undefined ? links : [only];
+  const removed = going.map(linkTo);
 
   let made: { link: string; to: string } | null = null;
   if (given !== null) {
@@ -368,25 +378,28 @@ export function changeRepo({ space: name, repo: given, dryRun = false }: { space
 
   const untouched: string[] = [];
   const touched = new Set<string>();
-  for (const one of names) {
+  let hasRepo = made !== null;
+  for (const one of links) {
     let real: string;
     try {
       real = realpathSync.native(path.join(repos, one));
     } catch {
       continue; // It leads nowhere, so no watch runs for it.
     }
-    if (statSync(real).isDirectory() && checkoutOf(real) !== null) touched.add(real);
+    if (!statSync(real).isDirectory() || checkoutOf(real) === null) continue;
+    touched.add(real);
+    if (!going.includes(one)) hasRepo = true;
   }
   if (made !== null) touched.add(made.to);
   for (const checkout of touched) {
     const watch = watchOf(checkout);
     if (watch !== null) untouched.push(`A hive watch runs for ${checkout} (pid ${watch.pid}), started before this change: stop it and start it again, so that it watches the space as it is now.`);
   }
-  if (made === null) untouched.push(`No card starts in the space ${name} until it has a repo again. To add one: hive space repo "${name}" "<repo's main folder>"`);
+  if (!hasRepo) untouched.push(`No card starts in the space ${name} until it has a repo again. To add one: hive space repo "${name}" "<repo's main folder>"`);
 
   const change: SpaceChange = { space: name, folder, written: !dryRun, hiveYaml: { removed: [], added: [] }, links: { made: made === null ? [] : [made], removed }, untouched };
   if (dryRun) return change;
-  for (const one of names) unlinkSync(path.join(repos, one)); // Only the link, never what it leads to.
+  for (const one of going) unlinkSync(path.join(repos, one)); // Only the link, never what it leads to.
   if (made !== null) {
     mkdirSync(repos, { recursive: true });
     symlinkSync(made.to, path.join(folder, made.link));

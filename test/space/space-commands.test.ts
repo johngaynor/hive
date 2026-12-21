@@ -413,7 +413,7 @@ test("hive space with arguments that it can't take gives the usage, with exit 2"
     ["space", "design", "acme", "system", "--bogus"],
     ["space", "repo"],
     ["space", "repo", "acme"],
-    ["space", "repo", "acme", checkout, "--remove"],
+    ["space", "repo", "acme", "web", "more", "--remove"],
     ["space", "repo", "acme", checkout, "more"],
     ["space", "repo", "acme", checkout, "--bogus"],
     ["space", "repo", "--remove"],
@@ -478,17 +478,69 @@ test("hive space repo makes the space's repos when it has none", (t) => {
 });
 
 test("hive space repo --remove takes the links out, and says that no card starts until the space has a repo again", (t) => {
-  const { a, space, name, old } = twoRepos(t);
+  const { a, b, space, name, old } = twoRepos(t);
+  symlinkSync(b, path.join(space, "repos/web"));
   const { status, stdout, stderr } = hive(a, "space", "repo", name, "--remove");
   assert.equal(stderr, "");
   assert.equal(status, 0);
+  const lines = [`  ${old} → ${a}, removed`, `  repos/web → ${b}, removed`].sort();
   assert.equal(
     stdout,
-    `Took the repo out of the space ${name} in ${space}:\n  ${old} → ${a}, removed\nLeft as it is:\n  No card starts in the space ${name} until it has a repo again. To add one: hive space repo "${name}" "<repo's main folder>"\n`,
+    `Took the repo out of the space ${name} in ${space}:\n${lines.join("\n")}\nLeft as it is:\n  No card starts in the space ${name} until it has a repo again. To add one: hive space repo "${name}" "<repo's main folder>"\n`,
   );
   assert.deepEqual(readdirSync(path.join(space, "repos")), []);
   assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), "factory: default\n");
-  assert.ok(existsSync(a));
+  assert.ok(existsSync(a) && existsSync(b));
+});
+
+test("hive space repo --remove <name> takes only that link out, and names the watch of each repo that the space had", (t) => {
+  const { a, b, space, name, old } = twoRepos(t);
+  symlinkSync(b, path.join(space, "repos/web"));
+  writeFileSync(path.join(space, "repos/.DS_Store"), "");
+  for (const watched of [a, b]) t.after(lockWatch(watched)!);
+  const { status, stdout, stderr } = hive(a, "space", "repo", name, "--remove", "web");
+  assert.equal(stderr, "");
+  assert.equal(status, 0);
+  const [header, removed, left, ...notes] = stdout.trimEnd().split("\n");
+  assert.deepEqual([header, removed, left], [`Took the repo web out of the space ${name} in ${space}:`, `  repos/web → ${b}, removed`, "Left as it is:"]);
+  const note = (watched: string) => `  A hive watch runs for ${watched} (pid ${process.pid}), started before this change: stop it and start it again, so that it watches the space as it is now.`;
+  assert.deepEqual(notes.sort(), [note(a), note(b)].sort());
+  assert.deepEqual(readdirSync(path.join(space, "repos")).sort(), [".DS_Store", path.basename(old)].sort());
+  assert.equal(readlinkSync(path.join(space, old)), a);
+  assert.ok(existsSync(path.join(a, ".git")) && existsSync(path.join(b, ".git")));
+});
+
+test("hive space repo --remove <name> says that no card starts when no link that is left leads to a git checkout", (t) => {
+  const { a, space, name, old } = twoRepos(t);
+  symlinkSync(path.join(a, "gone"), path.join(space, "repos/broken"));
+  const { status, stdout, stderr } = hive(a, "space", "repo", name, "--remove", path.basename(old));
+  assert.equal(status, 0, stderr);
+  assert.equal(
+    stdout,
+    `Took the repo ${path.basename(old)} out of the space ${name} in ${space}:\n  ${old} → ${a}, removed\nLeft as it is:\n  No card starts in the space ${name} until it has a repo again. To add one: hive space repo "${name}" "<repo's main folder>"\n`,
+  );
+  assert.deepEqual(readdirSync(path.join(space, "repos")), ["broken"]);
+});
+
+test("hive space repo --remove <name> --json gives the one link that it removed, or with --dry-run would remove, for a program", (t) => {
+  const { a, b, space, name, old } = twoRepos(t);
+  symlinkSync(b, path.join(space, "repos/web"));
+  for (const dry of [true, false]) {
+    const before = spacesAndRepos();
+    const { status, stdout, stderr } = hive(a, "space", "repo", name, "--remove", "web", "--json", ...(dry ? ["--dry-run"] : []));
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    assert.deepEqual(JSON.parse(stdout), {
+      space: name,
+      folder: space,
+      written: !dry,
+      hiveYaml: { removed: [], added: [] },
+      links: { made: [], removed: [{ link: "repos/web", to: b }] },
+      untouched: [],
+    });
+    if (dry) assert.deepEqual(spacesAndRepos(), before);
+    else assert.deepEqual(readdirSync(path.join(space, "repos")), [path.basename(old)]);
+  }
 });
 
 /** Each row is which repo a watch runs for, if any: the one that the space has, or the one that is put in its place. */
@@ -536,7 +588,19 @@ test("hive space repo --dry-run says what it would write, and writes nothing, al
   assert.equal(removed.status, 0, removed.stderr);
   assert.ok(removed.stdout.startsWith(`The repo of the space ${name} would be taken out in ${space}, but --dry-run writes nothing:\n  ${old} → ${a}, removed\n`), removed.stdout);
   assert.deepEqual(spacesAndRepos(), before);
+  symlinkSync(b, path.join(space, "repos/web"));
+  const both = spacesAndRepos();
+  const one = hive(b, "space", "repo", name, "--remove", "web", "--dry-run");
+  assert.equal(one.status, 0, one.stderr);
+  assert.equal(one.stdout, `The repo web of the space ${name} would be taken out in ${space}, but --dry-run writes nothing:\n  repos/web → ${b}, removed\n`);
+  assert.deepEqual(spacesAndRepos(), both);
 });
+
+/** Links repo B as web in the space's repos, beside A, and gives back the arguments that take `link` out of it. */
+function withWeb({ b, space, name }: { b: string; space: string; name: string }, link: string): string[] {
+  symlinkSync(b, path.join(space, "repos/web"));
+  return [name, "--remove", link];
+}
 
 /** Each row is what is wrong, how it comes about for repo A in the space `name` in `space` and repo B in none, the space and arguments that hive space repo is then given, and what hive says of it. */
 const REPO_REFUSED: [what: string, ask: (t: TestContext, it: { a: string; b: string; space: string; name: string }) => string[], says: string][] = [
@@ -589,6 +653,26 @@ const REPO_REFUSED: [what: string, ask: (t: TestContext, it: { a: string; b: str
       return [name, "--remove"];
     },
     "repos/.DS_Store\nMove them out of repos",
+  ],
+  ["the name to remove is empty", (_, it) => withWeb(it, ""), "\n  repos/web → "],
+  ["the name to remove is a path to a link", (_, it) => withWeb(it, "../repos/web"), "\n  repos/web → "],
+  ["the name to remove isn't there", (_, it) => withWeb(it, "nosuch"), "\n  repos/web → "],
+  [
+    "the name to remove is that of a plain file",
+    (_, it) => {
+      writeFileSync(path.join(it.space, "repos/notes"), "");
+      return withWeb(it, "notes");
+    },
+    "\n  repos/web → ",
+  ],
+  [
+    "there is no link to remove by name",
+    (_, { space, name }) => {
+      rmSync(path.join(space, "repos"), { recursive: true });
+      mkdirSync(path.join(space, "repos"));
+      return [name, "--remove", "web"];
+    },
+    "can't be taken out, since \"web\" is the name of no link in its repos.\nThere are no links in it.",
   ],
 ];
 

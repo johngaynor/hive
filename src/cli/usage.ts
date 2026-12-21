@@ -22,9 +22,10 @@ export const USAGE = `Usage:
                               artifact in its path, or with --remove take it out. The file's comments and other keys stay as they were,
                               and cards under way keep their copy. Each check is made first, and a refusal writes nothing. --dry-run and --json as above
   hive space repo <space> <main folder> [--dry-run] [--json]
-  hive space repo <space> --remove [--dry-run] [--json]
-                              Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out.
-                              Each check is made first, and a refusal changes nothing. A watch of either repo has to be started again
+  hive space repo <space> --remove [<name>] [--dry-run] [--json]
+                              Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out,
+                              or with a name only the link repos/<name>, and keep the rest. Each check is made first, and a refusal
+                              changes nothing. A watch of a repo that the space had, or that it gets, has to be started again
   hive space rename <space> <new name> [--label] [--dry-run] [--json]
                               Rename the space's folder, unless a card is under way through one of its own factories. Say how many
                               open issues still have the old label Space/<space>, and when a watch has to be started again.
