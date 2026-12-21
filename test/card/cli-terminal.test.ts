@@ -10,7 +10,7 @@ import { END } from "../../src/spec/factory.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { answered, clonedRepo, commands, copyOfDefault, event, fakeClaude, fakeGh, fakeGhIssue, ghIssue, ghPull, newRun, setEnv, swap, until } from "../fake-claude.ts";
+import { PLAN_GATE, answered, clonedRepo, commands, copyOfDefault, event, fakeClaude, fakeGh, fakeGhIssue, ghIssue, ghPull, newRun, setEnv, swap, until } from "../fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "../fake-cli.ts";
 import "../leftovers.ts";
 
@@ -103,7 +103,7 @@ const OTHERS_WROTE: [what: string, set: (t: TestContext) => string[], to: "stdou
     "the prompt of a gate",
     (t) => {
       const folder = copyOfDefault(t);
-      swap(folder, "factory.yaml", "      to: build\n", `      gates: { approve: { prompt: ${JSON.stringify(HIDES)}, outputs: A yes. } }\n      to: build\n`);
+      swap(folder, "factory.yaml", PLAN_GATE, `approve: { prompt: ${JSON.stringify(HIDES)}, outputs: A yes. }`);
       return ["show", folder];
     },
     "stdout",
