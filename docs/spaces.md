@@ -63,7 +63,7 @@ That makes `~/.hive/spaces/acme/hive.yaml`, which says `factory: hive:default`, 
 - **In a space with several repos, the label `Repo/<name>` says which one an issue is for.** `<name>` is the name of the repo's link in the space's `repos/`, as in `Repo/api`, a label `api` in a group `Repo`. Each repo's watch makes its own, as it makes `Space/<name>`. So repos of one space can share a Linear team, and an issue in Todo starts once, in the right repo:
   - **An issue with a `Repo/` label starts from Todo only in the repo of its space with that name.**
   - **One with no `Repo/` label starts from Todo only where the space has one repo.** There the watch makes no `Repo/` label, and an issue needs none.
-  - **Links that lead to no git checkout don't count,** and a second link to the same repo makes no second repo. That repo is then named by the first of its links in order, and a `Repo/` label with the name of any of them means it.
+  - **Links that lead to no git checkout don't count,** while one that does counts whatever its name, as `.dotfiles`. A second link to the same repo makes no second repo. That repo is then named by the first of its links in order, and a `Repo/` label with the name of any of them means it.
 
   For now only the start from Todo goes by it, and hive puts the label on no issue.
 - **The file and the space's `factories/` are read each time a card starts,** from your disk, so a change to them counts for the next card. A card that has started stays with its factory's folder, and so do its sub-issues and the issues that it frees.

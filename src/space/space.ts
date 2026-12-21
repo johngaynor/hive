@@ -120,11 +120,11 @@ export function otherReposOf(checkout: string): OtherRepo[] {
   }
 }
 
-/** Each link in the `repos` of the space in `space`, by name, with the main folder that it leads to, or null when it leads nowhere. Names that start with a dot, such as a stray .DS_Store, are left out. */
+/** Each link in the `repos` of the space in `space`, by name, with the main folder that it leads to, or null when it leads nowhere. One whose name starts with a dot is left out unless it leads to a git checkout, as .dotfiles may, so that a stray .DS_Store counts for nothing. */
 function linksOf(space: string): { link: string; main: string | null }[] {
   const repos = path.join(space, "repos");
-  const links = (ifThere(() => readdirSync(repos)) ?? []).filter((name) => !name.startsWith(".")).sort();
-  return links.map((link) => ({ link, main: ifThere(() => realpathSync.native(path.join(repos, link))) }));
+  const links = (ifThere(() => readdirSync(repos)) ?? []).sort().map((link) => ({ link, main: ifThere(() => realpathSync.native(path.join(repos, link))) }));
+  return links.filter(({ link, main }) => !link.startsWith(".") || (main !== null && checkoutOf(main) !== null));
 }
 
 /** What the space of a repo has to say to every agent on its cards, as spaceGuidance gives it. */

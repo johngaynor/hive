@@ -1,6 +1,6 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -594,21 +594,42 @@ for (const [what, repo, two, why] of NO_REPO) {
   });
 }
 
-test("a second link to the repo and one that leads nowhere make no second repo, so the watch makes no Repo label, and starts an issue without one", async (t) => {
-  const { checkout, watch, said } = todoRepo(t);
-  symlinkSync(checkout, path.join(acmeFolder(), "repos/again"));
-  symlinkSync(path.join(checkout, "gone"), path.join(acmeFolder(), "repos/gone"));
-  const { made } = fakeTodo(t, [{ told: FREE }]);
-  await passTwice(watch);
-  assert.deepEqual(made(), []);
-  assert.deepEqual(said, [STARTED(checkout), "LAB-5 is now In Progress."]);
-});
+/** Gives the repo's link in the space acme a name that starts with a dot, as hive names it for a folder such as ~/.dotfiles, and puts a stray file beside it that counts for nothing. */
+function dotLink(checkout: string): string {
+  const repos = path.join(acmeFolder(), "repos");
+  renameSync(path.join(repos, linkName(checkout)), path.join(repos, ".dotfiles"));
+  writeFileSync(path.join(repos, ".DS_Store"), "");
+  return ".dotfiles";
+}
 
-test("each watch of two repos in a space makes its own Repo label, and the group where that is missing, and says so once over two passes", async (t) => {
+/** Each row is what the space of one repo has in its repos/, and what makes it so. */
+const ONE_REPO: [what: string, make: (checkout: string) => void][] = [
+  [
+    "a second link to the repo and one that leads nowhere",
+    (checkout) => {
+      symlinkSync(checkout, path.join(acmeFolder(), "repos/again"));
+      symlinkSync(path.join(checkout, "gone"), path.join(acmeFolder(), "repos/gone"));
+    },
+  ],
+  ["only a link whose name starts with a dot, and a stray .DS_Store", dotLink],
+];
+
+for (const [what, make] of ONE_REPO) {
+  test(`a space with ${what} has one repo, so the watch makes no Repo label, and starts an issue without one`, async (t) => {
+    const { checkout, watch, said } = todoRepo(t);
+    make(checkout);
+    const { made } = fakeTodo(t, [{ told: FREE }]);
+    await passTwice(watch);
+    assert.deepEqual(made(), []);
+    assert.deepEqual(said, [STARTED(checkout), "LAB-5 is now In Progress."]);
+  });
+}
+
+for (const dot of [false, true]) test(`each watch of two repos in a space${dot ? ", one with a link whose name starts with a dot," : ""} makes its own Repo label, and the group where that is missing, and says so once over two passes`, async (t) => {
   const [first, second] = twoRepos(t);
+  const [one, two] = [linkName(first.checkout), dot ? dotLink(second.checkout) : linkName(second.checkout)];
   const { made } = fakeTodo(t, [{ told: { ...FREE, labels: [{ name: "other", group: "Space" }] } }]); // One that neither watch says anything of.
   await passTwice(first.watch, second.watch);
-  const [one, two] = [linkName(first.checkout), linkName(second.checkout)];
   assert.deepEqual(made(), [{ name: "Repo", team: TEAM, isGroup: true }, { name: one, group: "made-Repo", team: TEAM }, { name: two, group: "made-Repo", team: TEAM }]);
   assert.deepEqual(first.said, [MADE(true, `Repo/${one}`)]);
   assert.deepEqual(second.said, [MADE(false, `Repo/${two}`)]);
