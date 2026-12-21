@@ -8,9 +8,11 @@ From any checkout of the repo, or [its space's folder](spaces.md#spaces), list t
 hive do
 hive do flaky-tests
 hive do security
+hive do promises
 hive do guard
 hive do lessons
 hive do test-analysis
+hive do doc-promises
 ```
 
 The agent of `flaky-tests` runs the tests 10 times, and starts all 10 runs at once. [With a dispatcher](tests.md#taking-turns-with-the-tests), they take turns with the runs of your cards. Without one, they go one after another. The report starts with what hive itself counted, and how each run ended and on which machine:
@@ -41,6 +43,17 @@ The report has each finding, the worst first, with its file and line, how it cou
 
 Last comes one card for all the findings, with all that the report says of each. Its run starts at research too, which checks them and asks you which to fix. With no finding, there is no card. The agent is told to leave the values of keys and tokens out of both. Before you run it in a public repo, read [who can see the card](#where-a-routines-card-goes).
 
+The agent of `promises` reads the `README.md` at the repo's root, and not the files that it links to, and checks each promise in it against the code and the tests. A promise is a sentence, or an item of a list, that says what the repo's code does, refuses, prints, keeps or never does, in a case that it names. How to install something, what the reader should do, what another service does, an opinion and a plan for later are none. Each promise stands in one of four ways:
+
+- **Kept and shown:** the code does it, and a test shows it.
+- **Kept, not shown:** the code does it, and no test shows it.
+- **Broken:** the code does something else.
+- **Not settled:** reading the code can't settle it, as when it rests on an outside service.
+
+It runs no tests, so its report starts with `No runs of the tests on abc1234.` Below that is how many promises there are and how many stand in each way. Then come the broken ones, those kept and not shown, and those not settled, each with its line in the README, its sentence, and the code's place or what would settle it. A broken one also has what the code does instead. Last is a line for each that is kept and shown, with its test. With no `README.md` at the root, the report says only that, and there is no card. The same goes for one that is a link that leads out of the repo or nowhere, or that can't be read: the agent is told not to read it, and the report says which of these it is. A promise that rests on a file of the code that leads out of the repo, by a link of its own or a linked folder above it, or that can't be read, is not settled. The agent reads the code and runs nothing, so a finding can be wrong.
+
+After the report comes one card, with every broken promise and at most 20 of those kept and not shown, the ones that would do the most harm if they stopped holding first, and how many more the report has. It doesn't say whether the README or the code is the one that is wrong. Its run starts at research, which checks the findings and asks you which to fix. When no promise is broken, or kept and not shown, there is no card. A broken promise can be one on safety, such as that a token is never logged, so before you run it in a public repo, read [Where a routine's card goes](#where-a-routines-card-goes).
+
 The agent of `guard` checks the promises of [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do), and is for hive's own repo. In any other, its report is one line that says so, and there is no card. It reads each promise on what an agent can't run, read, write or reach against what keeps it: the hook in `src/agent/guard.ts`, the settings that `src/agent/claude.ts` and `src/agent/hidden.ts` give a session, and the tests' sandbox in `src/runner/sandbox.sb`. It also looks for the test that shows each. It runs no tests, so its report starts with `No runs of the tests on abc1234.` There are three kinds of finding:
 
 - **Hole:** a command that is let run, by the code as read, and does what a promise says can't be done.
@@ -69,6 +82,16 @@ The agent of `test-analysis` finds where the repo's test runs lose time. It runs
 - **Waiting in line.** From the 30 days of runs, the share that waited 60 seconds or more for a machine, and the median and the 90th percentile of the wait. A finding when that share is 10% or more.
 
 Where the facts for a heading are missing, such as when the tests report no files, or the 30 days have no run, it says so there, and that heading is no finding. Last comes one card for all the findings, with how many runs there were and on which commit, how many runs of the 30 days there were and from which days, and each finding with its numbers, the one that costs the most seconds first. Its title says that the test runs lose time. Its run starts at research, which looks for the causes and asks you which to make faster. With no finding, there is no card. The card calls the machines `machine A`, `machine B` and on, though the report names them.
+
+The agent of `doc-promises` maps every promise in the repo's docs to the test that shows it. The docs are `README.md` at the repo's root and every `.md` file under `docs/`, and a promise is a sentence that says what the repo's code does, prints, refuses, writes or shows, or when. It is told to split the docs into parts, a doc of up to 3,000 words as one and a longer one as several of about 3,000 words each, and to have one [subagent](step-keys.md#letting-a-step-start-subagents) read each part, up to 8 at once. Each subagent looks for the test of each promise, and reads the code where no test shows all of it. The agent then checks each place where the doc is said to say more than the code itself. There is no limit on how many subagents a run starts in all, so on a repo with long docs it can use much of your usage limit. It runs no tests, so its report starts with `No runs of the tests on abc1234.` Below that come, in this order:
+
+- **The counts,** in one line, as `2799 promises: 2361 shown by a test, 236 in part, 202 by none. 13 where the doc says more than the code.`
+- **A table** with a row for each doc: its promises, those shown in part and those shown by none.
+- **Each place where the doc says more than the code,** or other than it, with what each of them says and where.
+- **Each promise that no test shows,** a line each, with whether the code does it, the doc says more than the code, or no code was found.
+- **Each promise that a test shows in part,** a line each, with what is missing.
+
+The promises that a test shows in full are only counted. Last comes one card, with the commit that was read, the counts, each place where the doc says more than the code and each promise that no test shows. It says that the findings come from reading and that no test was run, so one can be wrong. Its run starts at research, which checks them and asks you which to fix. There is no card when a test shows at least part of every promise and no doc says more than the code, or when the repo has no such docs.
 
 ## Where a routine's card goes
 
@@ -114,7 +137,7 @@ hive added what it found to the routine's open issue, as a comment: LAB-123 Fix 
 - **The issue gets the routine's label** when the team or the whole workspace has it, in the group that the routine names. On GitHub, which has no groups, that is the repo's label whose whole name is the same, such as `Flow/research`, capitals too. hive makes neither a label nor a group for a routine. Only the label of a repo's [space](spaces.md#spaces), and the repo's own where the space has several, are made, with their groups, by the watch, as [What Todo starts](watching-the-cards.md#what-todo-starts) says. Without the label, it makes the issue all the same, and says so in one line.
 - **The issue's last line names the routine and the repo,** such as `Made by hive's routine flaky-tests, in the repo api.` hive finds the open issue by that line, so leave it there, on a line of its own. With more than one such issue open, the newest gets the comment. With none, such as once it is closed, hive makes a new one.
 - **On GitHub, only an issue that your own account wrote counts,** which is the one that `gh` is signed in as, since anyone can open an issue with that line in a public repo.
-- **In a public repo, anyone can read the issue and its comments.** The card names the report's folder only as `hive-reports/<name>`, and the routine's agent is told to leave out home folders, user names and names of machines. hive doesn't check what the agent wrote. With `issues: github` there, the card of `security` or `guard` shows everyone its findings before they are fixed. To have such a card only printed, leave `issues` out of `hive.yaml`, which holds for every routine.
+- **In a public repo, anyone can read the issue and its comments.** The card names the report's folder only as `hive-reports/<name>`, and the routine's agent is told to leave out home folders, user names and names of machines. hive doesn't check what the agent wrote. With `issues: github` there, the card of `security`, `guard` or `promises` shows everyone its findings before they are fixed. To have such a card only printed, leave `issues` out of `hive.yaml`, which holds for every routine.
 - **It needs a key for Linear that may write,** or for `github`, `gh` signed in as an account with at least the role Triage in the repo, as [further up](../README.md#hive). No agent gets the key, since hive makes the issue or the comment itself once the agent has ended.
 - **In a fork with a remote called `upstream`,** `github` is the repo that this leads to, as for `#12`.
 - **When that can't be done,** such as with no key, no such team, or an account that can't manage the repo's issues, `hive do` says why, prints the card and exits with 1. The report is kept. When hive can't look for the open issue, or can't add the comment, it makes no issue either, since that could be a second one.
@@ -195,10 +218,11 @@ blueprint:
       to: end
 ```
 
-- **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate, `x-web`, `x-may` or `x-subagents`.
+- **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate, `x-web` or `x-may`.
 - **`workers/judge/worker.md`** says who the agent is, as in a factory.
 - **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change each 10 there, also in the command that waits for the last run. Runs in the background can go on at once, and those in the foreground go one after another. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
 - **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. A step of a factory can have it too, as the default factory's [pr step](../README.md#the-default-factory) does. Its agent can then give up to 20 cards beside what it asks you, each for a test that failed, and hive puts each [in an issue](#where-the-pr-steps-cards-go) where `issues` in `hive.yaml` says, or else adds them to the end of the hand-off with the label to give them.
+- **`x-subagents: true`** on the step lets the agent start [subagents](step-keys.md#letting-a-step-start-subagents), as it does on a factory's step, and as [`doc-promises`](#routines) has it. They can do no more than the agent: only read, and run `hive test`. With `false`, or without the key, the agent can start none, and hive refuses a routine where it is anything else.
 - **`x-pulls`** is hive's own key too, at the top of `factory.yaml`, beside `name`, as in `x-pulls: 100`. hive then gives the agent the descriptions of that many of the repo's last merged pull requests, as files, as [`lessons`](#routines) has them, and tells it where they are. It is a whole number from 1 to 1000. Leave it out for a routine that reads none.
 - **`x-uses`** is hive's own key too, beside `x-pulls`, as in `x-uses: 30`. hive then gives the agent the repo's runs of the tests that ended in that many days, as [`test-analysis`](#routines) has them, and tells it where they are. It is a whole number of days from 1 to 365. Leave it out for a routine that reads none.
 
