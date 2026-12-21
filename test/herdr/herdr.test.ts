@@ -30,7 +30,7 @@ import { lockRoutine, noteRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, saveSeen } from "../../src/watch/watch-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
-import { all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { PLAN_GATE, all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
@@ -454,7 +454,7 @@ test("the panel has a card that waits for your approval on the step you are to a
   cpSync(run.factory, factory, { recursive: true });
   const spec = path.join(factory, "factory.yaml");
   const text = readFileSync(spec, "utf8");
-  writeFileSync(spec, text.replace("      to: build\n", "      to: build\n      gates:\n        approval: { prompt: Approve the plan., outputs: Approved. }\n"));
+  writeFileSync(spec, text.replace(PLAN_GATE, "approval: { prompt: Approve the plan., outputs: Approved. }"));
   saveRun({ ...run, factory });
   const [card] = cardsOf([folder]).cards;
   assert.deepEqual([card!.status, card!.text, card!.at], ["Approve?", "after plan: Approve the plan.", 0]);
@@ -476,7 +476,7 @@ for (const [status, last, gated] of WAITS) {
         t.after(() => rmSync(factory, { recursive: true }));
         cpSync(run.factory, factory, { recursive: true });
         const spec = path.join(factory, "factory.yaml");
-        writeFileSync(spec, readFileSync(spec, "utf8").replace("      to: build\n", "      to: build\n      gates:\n        approval: { prompt: Approve the plan., outputs: Approved. }\n"));
+        writeFileSync(spec, readFileSync(spec, "utf8").replace(PLAN_GATE, "approval: { prompt: Approve the plan., outputs: Approved. }"));
         saveRun({ ...run, factory });
       }
       const [card] = cardsOf([folder]).cards;

@@ -27,6 +27,8 @@ blueprint:
       x-services: none
       prompt: { file: stages/plan.md }
       outputs: The plan, on one page.
+      gates:                    # hive asks only a card that had the gate's x-label as it started
+        approve-plan: { prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: The card has the label approve-plan of the group Flow., x-label: Flow/approve-plan }
       to: build
     build:
       worker: foreman

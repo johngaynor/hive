@@ -14,7 +14,7 @@ import { KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fake
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import "./leftovers.ts";
 
-test("show prints where a card starts, by its label, the model of each step that has one, its own or its agent's, which can use the web, which may not push, the services that each brings up, and which keeps them up while its pull request is open", (t) => {
+test("show prints where a card starts, by its label, the gate that asks only a card with its label, the model of each step that has one, its own or its agent's, which can use the web, which may not push, the services that each brings up, and which keeps them up while its pull request is open", (t) => {
   const folder = copyWithNoModels(t);
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n      x-web: true\n");
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-web: false\n");
@@ -24,7 +24,7 @@ test("show prints where a card starts, by its label, the model of each step that
   assert.equal(status, 0, stderr);
   assert.ok(stdout.startsWith("Default, for any repo\nStarts at plan\nStarts at research, for a card with the label Flow/research\n\n"), stdout);
   assert.ok(stdout.includes("\nresearch (foreman, the main agent)\n  can search the web and read pages\n  may not commit, push or open a pull request\n  then plan: "), stdout);
-  assert.ok(stdout.includes("\nplan (foreman, the main agent)\n  runs on opus\n  can search the web and read pages\n  brings up services: db, cache\n  then build\n"), stdout);
+  assert.ok(stdout.includes("\nplan (foreman, the main agent)\n  runs on opus\n  can search the web and read pages\n  brings up services: db, cache\n  asks you: Approve the plan, or say what to change. When: The card has the label approve-plan of the group Flow. Only for a card with the label Flow/approve-plan\n  then build\n"), stdout);
   assert.ok(stdout.includes("\nbuild (foreman, the main agent)\n  brings up services: data\n  then review\n"), stdout);
   assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on sonnet\n  brings up services: all\n"), stdout);
   assert.ok(stdout.includes("\npr (foreman, the main agent)\n  brings up services: all\n  keeps its services up while its pull request is open\n  then end: "), stdout);
