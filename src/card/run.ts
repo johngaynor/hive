@@ -6,6 +6,8 @@ import { askOnIssue, blockOnIssues, evenCase, fromOfCase, putInIssue } from "./c
 import type { NewIssue } from "./card.ts";
 import { readRepo } from "../spec/commands.ts";
 import { HiveError } from "../error.ts";
+import { limitWaitText } from "../agent/limit-wait.ts";
+import type { LimitWait } from "../agent/limit-wait.ts";
 import { firstLine, newPull, noteCardEvent } from "./events.ts";
 import { END } from "../spec/factory.ts";
 import type { Factory, Gate, Step } from "../spec/factory.ts";
@@ -103,7 +105,8 @@ async function goOn(factory: Factory, run: Run, on: Parameters<typeof runCard>[2
     try {
       handoff = await logStep(run, next, async () => {
         try {
-          return await runStep(factory, step, run, on.doing);
+          const waiting = (wait: LimitWait) => noteCardEvent("limit-wait", run, () => ({ summary: `${next} waits for ${limitWaitText(wait)}` }));
+          return await runStep(factory, step, run, { doing: on.doing, waiting });
         } catch (error) {
           await hearInterrupt(); // A step that was interrupted didn't crash, so the log isn't to say so.
           throw error;
