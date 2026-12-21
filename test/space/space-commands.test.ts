@@ -598,6 +598,14 @@ const LEADS_TO_NO_REPO: [what: string, make: (folder: string) => string][] = [
       return path.join(folder, "notes.txt");
     },
   ],
+  [
+    "through a plain file",
+    (folder) => {
+      writeFileSync(path.join(folder, "notes.txt"), "");
+      return path.join(folder, "notes.txt/web");
+    },
+  ],
+  ["to itself", () => "other"],
 ];
 
 for (const [what, make] of LEADS_TO_NO_REPO) {
@@ -843,6 +851,14 @@ const REPO_REFUSED: [what: string, ask: (t: TestContext, it: { a: string; b: str
     },
     ({ a, name }) => `The repo of the space ${name} can't be changed, since the space ${name} has a repo named repo already, which is ${path.dirname(a)}. A repo is named after its folder, so rename one of the two folders.`,
   ],
+  [
+    "a link beside the new one leads to itself, with --add",
+    (_, { b, space, name }) => {
+      symlinkSync("loop", path.join(space, "repos/loop"));
+      return [name, b, "--add"];
+    },
+    ({ name }) => `The repo of the space ${name} can't be changed, since hive can't read which repos the space has: ELOOP: `,
+  ],
   ["another space has the repo, with --add", (t, { b, name }) => (inSpace(t, b, { name: `${name}-other` }), [name, b, "--add"]), "already, and no card starts in a repo that is in more than one"],
   [
     "the space's repos holds a folder, with --add",
@@ -883,20 +899,57 @@ function linkedOutside(t: TestContext, space: string): { folder: string; inside:
   return { folder, inside };
 }
 
-/** Each row is what can't be read, which folder is shut for it and with what mode, for the space `name` in `space` with repo A, and repo B in none, what follows the space in hive space repo, and what hive says of it. */
-const REPO_UNREAD: [what: string, shut: (t: TestContext, space: string) => string, mode: number, args: (it: { b: string; old: string }) => string[], says: (space: string) => string][] = [
+/** The .git of a repo that the space's repos has a link to as `web`, beside A. */
+function shutGit(t: TestContext, space: string): string {
+  const { checkout } = clonedRepo(t, { space: false });
+  symlinkSync(checkout, path.join(space, "repos/web"));
+  return path.join(checkout, ".git");
+}
+
+/** What hive says when `one` leads where it can't read, and it won't add a repo beside it, up to why, and after that the command that takes `one` out. */
+const besideUnread = (one: string) => `can't be changed, since hive can't read where repos/${one} leads, so it can't tell which repos the space would have: EACCES: permission denied, `;
+
+/** Each row is what can't be read or written to, which folder is shut for it and with what mode, for the space `name` in `space` with repo A, and repo B in none, what follows the space in hive space repo, what hive says of it, up to the path that it couldn't read, and how its last line ends, when it says how to go on. */
+const REPO_UNREAD: [what: string, shut: (t: TestContext, space: string) => string, mode: number, args: (it: { b: string; old: string }) => string[], says: (space: string) => string, ends?: (name: string) => string][] = [
   ["the space's repos can't be read, with a name to remove", (_, space) => path.join(space, "repos"), 0o000, () => ["--remove", "web"], (space) => `can't be taken out, since hive can't read ${space}/repos: EACCES: permission denied, `],
   ["the space's repos can't be read, with --remove", (_, space) => path.join(space, "repos"), 0o000, () => ["--remove"], (space) => `can't be taken out, since hive can't read ${space}/repos: EACCES: permission denied, `],
   ["the space's repos can't be read, with a new repo", (_, space) => path.join(space, "repos"), 0o000, ({ b }) => [b], (space) => `can't be changed, since hive can't read ${space}/repos: EACCES: permission denied, `],
-  ["a link beside the new one leads to a folder that can't be read, with --add", (t, space) => linkedOutside(t, space).inside, 0o000, ({ b }) => [b, "--add"], () => "can't be changed, since hive can't read where repos/web leads, so it can't tell which repos the space would have: EACCES: permission denied, "],
+  ["a link beside the new one leads to a folder that can't be read, with --add", (t, space) => linkedOutside(t, space).inside, 0o000, ({ b }) => [b, "--add"], () => besideUnread("web"), (name) => `hive space repo '${name}' --remove 'web'`],
+  ["a link beside the new one leads into a folder that can't be read, with --add", (t, space) => linkedOutside(t, space).folder, 0o000, ({ b }) => [b, "--add"], () => besideUnread("web"), (name) => `hive space repo '${name}' --remove 'web'`],
+  ["a link beside the new one leads to a repo whose .git can't be read, with --add", (t, space) => shutGit(t, space), 0o000, ({ b }) => [b, "--add"], () => besideUnread("web"), (name) => `hive space repo '${name}' --remove 'web'`],
+  [
+    "a link beside the new one that has the name of a flag leads to a folder that can't be read, with --add",
+    (t, space) => {
+      const { inside } = linkedOutside(t, space);
+      renameSync(path.join(space, "repos/web"), path.join(space, "repos/--json"));
+      return inside;
+    },
+    0o000,
+    ({ b }) => [b, "--add"],
+    () => besideUnread("--json"),
+    (name) => `hive space repo --remove -- '${name}' '--json'`,
+  ],
+  ["another space has a link into a folder that can't be read, with a new repo", (t) => linkedOutside(t, ownSpaceFolder(clonedRepo(t).checkout)).folder, 0o000, ({ b }) => [b], () => "can't be changed, since hive can't read the other spaces, so it can't tell whether one of them has the repo already: EACCES: permission denied, "],
+  ["the space's repos can't be written to, with a name to remove", (_, space) => path.join(space, "repos"), 0o555, ({ old }) => ["--remove", path.basename(old)], (space) => `can't be taken out, since hive can't write to ${space}/repos: EACCES: permission denied, `],
+  ["the space's repos can't be written to, with --remove", (_, space) => path.join(space, "repos"), 0o555, () => ["--remove"], (space) => `can't be taken out, since hive can't write to ${space}/repos: EACCES: permission denied, `],
+  ["the space's repos can't be written to, with a new repo", (_, space) => path.join(space, "repos"), 0o555, ({ b }) => [b], (space) => `can't be changed, since hive can't write to ${space}/repos: EACCES: permission denied, `],
+  ["the space's repos can't be written to, with --add and --dry-run", (_, space) => path.join(space, "repos"), 0o555, ({ b }) => [b, "--add", "--dry-run"], (space) => `can't be changed, since hive can't write to ${space}/repos: EACCES: permission denied, `],
+  [
+    "the space has no repos and can't be written to, with a new repo",
+    (_, space) => {
+      rmSync(path.join(space, "repos"), { recursive: true });
+      return space;
+    },
+    0o555,
+    ({ b }) => [b],
+    (space) => `can't be changed, since hive can't write to ${space}: EACCES: permission denied, `,
+  ],
   ["the space's repos can be listed, but not what is in it read", (_, space) => path.join(space, "repos"), 0o444, () => ["--remove", "web"], (space) => `can't be taken out, since hive can't read ${space}/repos: EACCES: permission denied, `],
   ["the space's folder can't be read", (_, space) => space, 0o000, () => ["--remove", "web"], (space) => `can't be taken out, since hive can't read ${space}/repos: EACCES: permission denied, `],
   ["the folder of all the spaces can't be read", () => SPACES, 0o000, () => ["--remove", "web"], (space) => `can't be taken out, since hive can't read ${space}: EACCES: permission denied, `],
-  ["a link that is left leads into a folder that can't be read", (t, space) => linkedOutside(t, space).folder, 0o000, ({ old }) => ["--remove", path.basename(old)], () => "can't be taken out, since hive can't read where repos/web leads, so it can't tell which repos the space would have: EACCES: permission denied, "],
-  ["a link that is left leads to a folder that can't be read", (t, space) => linkedOutside(t, space).inside, 0o000, ({ old }) => ["--remove", path.basename(old)], () => "can't be taken out, since hive can't read where repos/web leads, so it can't tell which repos the space would have: EACCES: permission denied, "],
 ];
 
-for (const [what, shut, mode, argsOf, saysOf] of REPO_UNREAD) {
+for (const [what, shut, mode, argsOf, saysOf, endsOf] of REPO_UNREAD) {
   test(`when ${what}, hive space repo says why, with exit 1, and changes nothing, also with --json`, (t) => {
     const it = twoRepos(t);
     const folder = shut(t, it.space);
@@ -911,6 +964,8 @@ for (const [what, shut, mode, argsOf, saysOf] of REPO_UNREAD) {
       assert.deepEqual([json.status, json.stderr], [1, ""]);
       const { refused } = JSON.parse(json.stdout) as { refused: string };
       assert.ok(refused.startsWith(`The repo of the space ${it.name} ${says}`), `${says} is in ${refused}`);
+      if (endsOf === undefined) assert.ok(!refused.includes("\n"), refused);
+      else assert.equal(refused.split("\n").slice(1).join("\n"), `Let hive read it, or take that link out first: ${endsOf(it.name)}`);
     } finally {
       chmodSync(folder, 0o755); // So that it can be cleared away.
     }
@@ -918,24 +973,64 @@ for (const [what, shut, mode, argsOf, saysOf] of REPO_UNREAD) {
   });
 }
 
-for (const args of [["--remove", "web"], ["--remove"]]) {
-  test(`hive space repo ${args.join(" ")} takes out a link that leads into a folder that can't be read, and says that it can't tell whether a watch runs there`, (t) => {
-    const { a, space, name, old } = twoRepos(t);
-    const { folder, inside } = linkedOutside(t, space);
-    chmodSync(folder, 0o000);
-    try {
-      const { status, stdout, stderr } = hive(a, "space", "repo", name, ...args, "--json");
-      assert.equal(status, 0, stderr);
-      const { links, untouched } = JSON.parse(stdout) as { links: { removed: { link: string; to: string }[] }; untouched: string[] };
-      assert.deepEqual(links.removed.filter(({ link }) => link === "repos/web"), [{ link: "repos/web", to: inside }]);
-      assert.ok(untouched[0]!.startsWith("hive can't read where repos/web led, so it can't tell whether a hive watch runs there that has to be started again: EACCES: permission denied, "), untouched[0]);
-      assert.equal(untouched.length, args.length === 2 ? 1 : 2, "only --remove with no name leaves the space with no repo");
-    } finally {
-      chmodSync(folder, 0o755); // So that it can be cleared away.
-    }
-    assert.deepEqual(readdirSync(path.join(space, "repos")), args.length === 2 ? [path.basename(old)] : []);
-  });
+/** Each row is where the space's link web leads that can't be read, and what makes that link and gives the folder to shut for it. */
+const LEADS_UNREAD: [what: string, shut: (t: TestContext, space: string) => string][] = [
+  ["into a folder that can't be read", (t, space) => linkedOutside(t, space).folder],
+  ["to a folder that can't be read", (t, space) => linkedOutside(t, space).inside],
+  ["to a repo whose .git can't be read", (t, space) => shutGit(t, space)],
+  [
+    "to a repo whose .git/HEAD can't be read",
+    (t, space) => path.join(shutGit(t, space), "HEAD"),
+  ],
+];
+
+/** Each row is a form of hive space repo that goes on though the link web can't be followed: what follows the space, the links that it leaves, whether it says that web stays, and whether that no card starts. */
+const GOES_ON: [form: string, args: (it: { b: string; old: string }) => string[], left: (it: { b: string; old: string }) => string[], stays: boolean, noRepo: boolean][] = [
+  ["--remove web", () => ["--remove", "web"], ({ old }) => [path.basename(old)], false, false],
+  ["--remove", () => ["--remove"], () => [], false, true],
+  ["<main folder>", ({ b }) => [b], () => ["repo"], false, false],
+  ["--remove <another name>", ({ old }) => ["--remove", path.basename(old)], () => ["web"], true, false],
+];
+
+for (const [what, shut] of LEADS_UNREAD) {
+  for (const [form, argsOf, left, stays, noRepo] of GOES_ON) {
+    test(`hive space repo ${form} goes on when the link web leads ${what}, and says what it can't tell`, (t) => {
+      const it = twoRepos(t);
+      const { b, space, name } = it;
+      const folder = shut(t, space);
+      chmodSync(folder, 0o000);
+      try {
+        const { status, stdout, stderr } = hive(b, "space", "repo", name, ...argsOf(it), "--json");
+        assert.equal(status, 0, stderr || stdout);
+        const { untouched } = JSON.parse(stdout) as { untouched: string[] };
+        const note = stays
+          ? "hive can't read where repos/web leads, so it can't tell whether the space has a repo there, or whether a hive watch runs there that has to be started again: EACCES: permission denied, "
+          : "hive can't read where repos/web led, so it can't tell whether a hive watch runs there that has to be started again: EACCES: permission denied, ";
+        assert.ok(untouched[0]?.startsWith(note), untouched[0]);
+        assert.deepEqual(untouched.slice(1), noRepo ? [`No card starts in the space ${name} until it has a repo again. To add one: hive space repo "${name}" "<repo's main folder>"`] : []);
+      } finally {
+        chmodSync(folder, 0o755); // So that it can be cleared away.
+      }
+      assert.deepEqual(readdirSync(path.join(space, "repos")), left(it));
+    });
+  }
 }
+
+test("hive space repo --remove <name> takes out each of two links that can't be followed, one after the other", (t) => {
+  const { a, space, name, old } = twoRepos(t);
+  const { folder, inside } = linkedOutside(t, space);
+  symlinkSync(inside, path.join(space, "repos/app"));
+  chmodSync(folder, 0o000);
+  try {
+    for (const one of ["web", "app"]) {
+      const { status, stderr } = hive(a, "space", "repo", name, "--remove", one);
+      assert.equal(status, 0, stderr);
+    }
+  } finally {
+    chmodSync(folder, 0o755); // So that it can be cleared away.
+  }
+  assert.deepEqual(readdirSync(path.join(space, "repos")), [path.basename(old)]);
+});
 
 /** A repo in a space of its own with the space's own factory small, and the space's folder, name and the name of its link to the repo. */
 function spaced(t: TestContext): { checkout: string; space: string; name: string; link: string } {

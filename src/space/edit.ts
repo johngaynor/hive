@@ -17,10 +17,11 @@ import { isMap, parseDocument } from "yaml";
 import { readRepo } from "../repo/commands.ts";
 import { DESIGN_KINDS, parseDesigns } from "../repo/design.ts";
 import { HiveError } from "../error.ts";
+import { quoted } from "../plain.ts";
 import { FactoryError, readFactory } from "../factory/factory.ts";
 import { checkoutOf } from "../git/git.ts";
 import { readRun } from "../card/run-file.ts";
-import { linkedRepos, listed, ownFactories, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
+import { SpacesUnread, linkedRepos, listed, ownFactories, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
 import { watchOf } from "../watch/file.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -346,17 +347,21 @@ function readOr<T>(read: () => T, refuse: (why: string) => HiveError): T {
   try {
     return read();
   } catch (error) {
-    throw refuse((error as Error).message);
+    throw refuse(error instanceof SpacesUnread ? error.why : (error as Error).message);
   }
 }
 
-/** The real path of the git checkout that `link` leads to, or null when it leads nowhere, or to something else. It throws what the file system said when that can't be read, since a folder that can't be read may be a checkout. */
+/** The real path of the git checkout that `link` leads to, or null when it leads nowhere, or to something else. It throws what the file system said when that can't be read, since a folder that can't be read, or one whose .git can't be, may be a checkout. */
 function checkoutAt(link: string): string | null {
   try {
     const real = realpathSync.native(link);
     if (!statSync(real).isDirectory()) return null;
     if (checkoutOf(real) !== null) return real;
-    accessSync(real, constants.R_OK | constants.X_OK); // git finds no checkout in a folder that it can't read either.
+    // git finds no checkout either when it can't read the folder, or what it needs of its .git. The first of these that isn't there says that it is none.
+    for (const one of ["", ".git", ".git/HEAD", ".git/objects", ".git/refs", ".git/config"]) {
+      const file = path.join(real, one);
+      accessSync(file, statSync(file).isDirectory() ? constants.R_OK | constants.X_OK : constants.R_OK);
+    }
     return null;
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
@@ -365,7 +370,12 @@ function checkoutAt(link: string): string | null {
   }
 }
 
-/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out, or only the one named `only` when that is given, also when it is empty. With `add`, it keeps those links and makes one more. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has, and with `add` also a repo that the space has and one whose name a link there has. With `only`, it refuses a name that is no link in its repos, and leaves everything else there alone, link or not. It refuses too when it can't read the space, its repos or where a link that would stay leads, and only notes that of a link that it takes out. It notes each watch that runs for a repo that the space had or that it puts in, since that watch has to be started again, and with `add` the label that an issue of each repo needs to start from Todo or by a merge, once the space has several. */
+/** The command that takes the link `link` out of the space `space`, to copy into a shell. A name that starts with a dash would be read as a flag, so then both names come after a --. */
+function removeCommand(space: string, link: string): string {
+  return link.startsWith("-") || space.startsWith("-") ? `hive space repo --remove -- ${quoted(space)} ${quoted(link)}` : `hive space repo ${quoted(space)} --remove ${quoted(link)}`;
+}
+
+/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out, or only the one named `only` when that is given, also when it is empty. With `add`, it keeps those links and makes one more. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has, and with `add` also a repo that the space has and one whose name a link there has. With `only`, it refuses a name that is no link in its repos, and leaves everything else there alone, link or not. It refuses too when it can't read the space or its repos, or can't write to them, and when it can't read the other spaces to tell whether one has the repo. With `add`, it refuses a link there that it can't follow, and otherwise only notes that, for a link that goes and for one that stays. It notes each watch that runs for a repo that the space had or that it puts in, since that watch has to be started again, and with `add` the label that an issue of each repo needs to start from Todo or by a merge, once the space has several. */
 export function changeRepo({ space: name, repo: given, only, add = false, dryRun = false }: { space: string; repo: string; only?: undefined; add?: boolean; dryRun?: boolean } | { space: string; repo: null; only?: string; add?: false; dryRun?: boolean }): SpaceChange {
   const all = path.join(homedir(), ".hive/spaces");
   const folder = path.join(all, name);
@@ -391,17 +401,33 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
   const going = add ? [] : only === undefined ? links : [only];
   const removed = going.map(linkTo);
 
+  const touched = new Set<string>();
+  const unfollowed: { one: string; why: string }[] = []; // The links that may lead to a repo, though hive can't read where.
+  let hasRepo = given !== null;
+  for (const one of links) {
+    try {
+      const checkout = checkoutAt(path.join(repos, one));
+      if (checkout === null) continue; // It leads to no repo, so no watch runs for it.
+      touched.add(checkout);
+      if (!going.includes(one)) hasRepo = true;
+    } catch (error) {
+      unfollowed.push({ one, why: (error as Error).message });
+    }
+  }
+
   const untouched: string[] = [];
   let made: { link: string; to: string } | null = null;
   if (given !== null) {
     if (given === "") throw refuse("it names no folder.");
     const main = mainFolder(path.resolve(given), refuse, "hive space repo");
-    const others = spacesWith(main, all).filter((one) => one !== folder);
+    const others = readOr(() => spacesWith(main, all, folder), (why) => refuse(`hive can't read the other spaces, so it can't tell whether one of them has the repo already: ${why}`));
     if (others.length > 0) throw refuse(`the repo ${main} is in the space ${others.map((one) => path.basename(one)).join(" and ")} already, and no card starts in a repo that is in more than one:\n${others.map((one) => `  ${one}`).join("\n")}`);
     const called = path.basename(path.resolve(given));
     made = { link: path.join("repos", called), to: main };
     if (add) {
-      const had = linkedRepos(folder);
+      const [closed] = unfollowed;
+      if (closed !== undefined) throw refuse(`hive can't read where repos/${closed.one} leads, so it can't tell which repos the space would have: ${closed.why}\nLet hive read it, or take that link out first: ${removeCommand(name, closed.one)}`);
+      const had = readOr(() => linkedRepos(folder), (why) => refuse(`hive can't read which repos the space has: ${why}`));
       const same = had.find((one) => one.folder === main);
       if (same !== undefined) throw refuse(`the space ${name} has the repo ${main} already, as repos/${same.name}`);
       const link = path.join(repos, called);
@@ -415,29 +441,22 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
     }
   }
 
-  const touched = new Set<string>();
-  let hasRepo = made !== null;
-  for (const one of links) {
-    const goes = going.includes(one);
-    let real: string | null;
-    try {
-      real = checkoutAt(path.join(repos, one));
-    } catch (error) {
-      const why = (error as Error).message;
-      if (!goes) throw refuse(`hive can't read where repos/${one} leads, so it can't tell which repos the space would have: ${why}\nLet hive read it, or take that link out first: hive space repo "${name}" --remove "${one}"`);
-      untouched.push(`hive can't read where repos/${one} led, so it can't tell whether a hive watch runs there that has to be started again: ${why}`);
-      continue;
-    }
-    if (real === null) continue; // It leads to no repo, so no watch runs for it.
-    touched.add(real);
-    if (!goes) hasRepo = true;
+  if (going.length > 0 || made !== null) {
+    const changes = there === undefined ? folder : repos;
+    readOr(() => accessSync(changes, constants.W_OK | constants.X_OK), (why) => refuse(`hive can't write to ${changes}: ${why}`));
+  }
+
+  for (const { one, why } of unfollowed) {
+    const [leads, unsure] = going.includes(one) ? ["led", ""] : ["leads", "whether the space has a repo there, or "];
+    untouched.push(`hive can't read where repos/${one} ${leads}, so it can't tell ${unsure}whether a hive watch runs there that has to be started again: ${why}`);
   }
   if (made !== null) touched.add(made.to);
   for (const checkout of touched) {
     const watch = watchOf(checkout);
     if (watch !== null) untouched.push(`A hive watch runs for ${checkout} (pid ${watch.pid}), started before this change: stop it and start it again, so that it watches the space as it is now.`);
   }
-  if (!hasRepo) untouched.push(`No card starts in the space ${name} until it has a repo again. To add one: hive space repo "${name}" "<repo's main folder>"`);
+  const mayHaveRepo = hasRepo || unfollowed.some(({ one }) => !going.includes(one));
+  if (!mayHaveRepo) untouched.push(`No card starts in the space ${name} until it has a repo again. To add one: hive space repo "${name}" "<repo's main folder>"`);
 
   const change: SpaceChange = { space: name, folder, written: !dryRun, hiveYaml: { removed: [], added: [] }, links: { made: made === null ? [] : [made], removed }, untouched };
   if (dryRun) return change;
