@@ -6,22 +6,40 @@
 // has the seconds, a space and the path of a test file, as in
 // 165.4 test/space/space-commands.test.ts, in the order of the paths.
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 /** Those of `files` that are in the shard that TEST_SHARD names, or all of them without it, with the longest first. */
 export function ownShard(files: string[]): string[] {
   return dealt(files, readTimes("test/times.txt"), process.env.TEST_SHARD);
 }
 
-/** The seconds of each test file that `file` lists, by its path. There are none when there is no such file. */
+/**
+ * The seconds of each test file that `file` lists, by its path. There are none
+ * when there is no such file. One that can't be read, or has a line that isn't as
+ * above, throws an Error that says why, since a file whose line was passed over
+ * would count as the median with no word of it. An empty line is passed over.
+ */
 export function readTimes(file: string): Map<string, number> {
   const times = new Map<string, number>();
-  if (!existsSync(file)) return times;
-  for (const line of readFileSync(file, "utf8").split("\n")) {
-    const [, seconds, name] = /^(\d+(?:\.\d+)?) (.+)$/.exec(line) ?? [];
-    if (name !== undefined) times.set(name, Number(seconds));
+  for (const [at, line] of textOf(file).split("\n").entries()) {
+    if (line === "") continue;
+    const [, seconds, name] = /^(\d+(?:\.\d+)?) (\S.*\.test\.ts)$/.exec(line) ?? [];
+    if (name === undefined) throw new Error(`${file} can't be used: line ${at + 1} has to be the seconds, a space and the path of a test file, as in 165.4 test/space/space-commands.test.ts, not ${JSON.stringify(line)}`);
+    if (times.has(name)) throw new Error(`${file} can't be used: line ${at + 1} lists ${JSON.stringify(name)} again`);
+    times.set(name, Number(seconds));
   }
   return times;
+}
+
+/** What `file` holds, or nothing when there is no such file. */
+function textOf(file: string): string {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    const { code, message } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT") return "";
+    throw new Error(`${file} can't be read: ${message}`);
+  }
 }
 
 /**

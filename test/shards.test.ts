@@ -17,7 +17,7 @@ test("each of hive's own test files is in exactly one shard, for 1 to 8 shards",
   const root = path.join(import.meta.dirname, "..");
   const files = globSync("test/**/*.test.ts", { cwd: root }).sort();
   const times = readTimes(path.join(root, "test/times.txt"));
-  assert.equal(times.get("test/space/space-commands.test.ts"), 165.4);
+  assert.ok(times.size > 0, "test/times.txt lists times");
   for (let total = 1; total <= 8; total++) {
     assert.deepEqual(shardsOf(total).flatMap((shard) => dealt(files, times, shard)).sort(), files, `${total} shards`);
   }
@@ -27,7 +27,9 @@ test("each of hive's own test files is in exactly one shard, for 1 to 8 shards",
 const DEALT: [what: string, files: string, times: Record<string, number>, shards: (string | undefined)[], expected: string[]][] = [
   ["the longest first, each to the shard with the least time, and ties by path and by number", "f e d c b a", { a: 1, b: 3, c: 3, d: 5, e: 1, f: 2 }, shardsOf(2), ["d f e", "b c a"]],
   ["a tie between shards whose times add up to the same only in decimals", "a b c d e", { a: 0.8, b: 0.6, c: 0.3, d: 0.1, e: 0.1 }, shardsOf(2), ["a d e", "b c"]],
-  ["a file that isn't listed, as the median", "a b c d x", { a: 10, b: 6, c: 4, d: 1 }, shardsOf(2), ["a c", "b x d"]],
+  // Files a and z aren't listed. Their paths are before and after those of the rest, so that a tie with the time next to the median would show.
+  ["files that aren't listed, as the median of an even number of times, which is between the middle two", "a b c d e z", { b: 100, c: 6, d: 4, e: 1 }, shardsOf(2), ["b", "c a z d e"]],
+  ["files that aren't listed, as the median of an odd number of times", "a b c d z", { b: 12, c: 5, d: 1 }, shardsOf(2), ["b d", "a c z"]],
   ["none of a file that is listed and isn't there", "a b c", { a: 1, b: 3, c: 1, gone: 9 }, shardsOf(2), ["b", "a c"]],
   ["files with no times at all in turn", "a b c", {}, shardsOf(2), ["a c", "b"]],
   ["every file to one shard", "a b c", { a: 1, b: 3, c: 2 }, shardsOf(1), ["b c a"]],
@@ -37,6 +39,39 @@ const DEALT: [what: string, files: string, times: Record<string, number>, shards
 for (const [what, files, times, shards, expected] of DEALT) {
   test(`the test files are dealt out to the shards by their times: ${what}`, () => {
     assert.deepEqual(shards.map((shard) => dealt(files.split(" "), new Map(Object.entries(times)), shard).join(" ")), expected);
+  });
+}
+
+const NO_TIME = "has to be the seconds, a space and the path of a test file, as in 165.4 test/space/space-commands.test.ts, not";
+
+/** Each row is what is at the path of the times, which is a file with that text, a folder, or nothing when it is null, and the times that it gives, or why it can't be used, after its path. */
+const READ: [what: string, at: string | { folder: true } | null, gives: Record<string, number> | string][] = [
+  ["with times, one of them whole, and an empty line", "1.5 test/a.test.ts\n\n20 test/b/c.test.ts\n", { "test/a.test.ts": 1.5, "test/b/c.test.ts": 20 }],
+  ["with nothing in it", "", {}],
+  ["that isn't there", null, {}],
+  ["that is a folder", { folder: true }, " can't be read: EISDIR: illegal operation on a directory, read"],
+  ...[
+    "165,4 test/a.test.ts",
+    "1.5  test/a.test.ts",
+    "1.5 test/a.test.ts ",
+    "1.5\ttest/a.test.ts",
+    "1.5 test/a.test.ts\r",
+    "-1 test/a.test.ts",
+    "test/a.test.ts 1.5",
+    "1.5",
+  ].map((line): [string, string, string] => [`with the line ${JSON.stringify(line)}`, `2.0 test/b.test.ts\n${line}\n`, ` can't be used: line 2 ${NO_TIME} ${JSON.stringify(line)}`]),
+  ["with a file on two lines", "1.5 test/a.test.ts\n2.0 test/a.test.ts\n", ' can\'t be used: line 2 lists "test/a.test.ts" again'],
+];
+
+for (const [what, at, gives] of READ) {
+  test(`a list of times ${what} ${typeof gives === "string" ? "is refused with why" : "gives its times"}`, (t) => {
+    const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+    t.after(() => rmSync(folder, { recursive: true }));
+    const file = path.join(folder, "times.txt");
+    if (typeof at === "string") writeFileSync(file, at);
+    else if (at !== null) mkdirSync(file);
+    if (typeof gives === "string") assert.throws(() => readTimes(file), { message: `${file}${gives}` });
+    else assert.deepEqual(Object.fromEntries(readTimes(file)), gives);
   });
 }
 
