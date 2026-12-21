@@ -53,6 +53,7 @@ commands:
   uninstall watch: [src/launchd.ts, src/git/worktree.ts]
   machine off: [src/tests/off.ts, src/tests/stands.ts]
   machine on: [src/tests/off.ts, src/tests/stands.ts]
+  machine tier: [src/tests/tiers.ts, src/tests/stands.ts]
   notifier: [src/notify/run.ts, src/tests/reach.ts, src/launchd.ts]
   notifier pair: [src/notify/run.ts, src/tests/reach.ts]
   notifier unpair: [src/notify/run.ts]
