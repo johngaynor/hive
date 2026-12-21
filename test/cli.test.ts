@@ -242,29 +242,34 @@ for (const command of [["web"], ["install", "web"], ["uninstall", "web"]]) {
 
 const DB_AND_WEB = "services:\n  db: {recipe: postgres}\n  web: {recipe: command, command: npm run dev, port: 3000, health: /, depends_on: [db]}\n";
 
-/** Each row is the hive.yaml on origin's default branch, what ~/.hive/address holds, or null where there is none, and the lines that hive services lists, with the ports in its Compose file by service, or null where it names no service. */
-const SERVICES: [what: string, yaml: string, address: string | null, listed: string[], ports: Record<string, { target: number; host_ip: string }[]> | null][] = [
-  ["no services", "commands: []", null, [], null],
-  ["a database and an app that waits for it", DB_AND_WEB, null, ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"], { db: [{ target: 5432, host_ip: "127.0.0.1" }], web: [{ target: 3000, host_ip: "127.0.0.1" }] }],
+/** Each row is the hive.yaml on origin's default branch, what ~/.hive/address holds, or null where there is none, and the lines that hive services lists, with the ports in its Compose file by service, or null where it names no service, and its comment on where the ports are published. */
+const SERVICES: [what: string, yaml: string, address: string | null, listed: string[], ports: Record<string, { target: number; host_ip: string }[]> | null, note: string | null][] = [
+  ["no services", "commands: []", null, [], null, null],
+  [
+    "a database and an app that waits for it",
+    DB_AND_WEB,
+    null,
+    ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"],
+    { db: [{ target: 5432, host_ip: "127.0.0.1" }], web: [{ target: 3000, host_ip: "127.0.0.1" }] },
+    "# The Compose file that hive would run for them, with each port published on 127.0.0.1, and each host port left to Docker:",
+  ],
   [
     "a database and an app that waits for it, with an address of this Mac's in ~/.hive/address",
     DB_AND_WEB,
     "::1\n",
     ["db: postgres 17, port 5432"],
     {
-      db: [
-        { target: 5432, host_ip: "127.0.0.1" },
-        { target: 5432, host_ip: "::1" },
-      ],
+      db: [{ target: 5432, host_ip: "127.0.0.1" }],
       web: [
         { target: 3000, host_ip: "127.0.0.1" },
         { target: 3000, host_ip: "::1" },
       ],
     },
+    "# The Compose file that hive would run for them, with each port published on 127.0.0.1, a command service's also on ::1, and each host port left to Docker:",
   ],
 ];
 
-for (const [what, yaml, address, listed, ports] of SERVICES) {
+for (const [what, yaml, address, listed, ports, note] of SERVICES) {
   test(`hive services goes by origin's hive.yaml, whatever the checkout's own says, when it names ${what}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", yaml);
@@ -283,6 +288,7 @@ for (const [what, yaml, address, listed, ports] of SERVICES) {
     }
     for (const line of listed) assert.ok(stdout.includes(`\n#   ${line}\n`), `${line} is listed: ${stdout}`);
     assert.ok(!stdout.includes("mine"), stdout);
+    assert.ok(stdout.includes(`\n${note}\n`), `the note says where the ports are published: ${stdout}`);
     const { services } = parse(stdout); // All of it is the Compose file, with the list as comments.
     assert.deepEqual(Object.fromEntries(Object.entries(services).map(([name, service]) => [name, (service as { ports: unknown }).ports])), ports);
     assert.equal(stderr, "", "this Mac has the address, so nothing is said of it");
