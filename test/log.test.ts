@@ -1,16 +1,18 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { SessionError } from "../src/agent/claude.ts";
 import { readFactory } from "../src/spec/factory.ts";
 import type { Entry } from "../src/card/log.ts";
+import { logTests, readLog } from "../src/card/log.ts";
+import { logSummary } from "../src/card/log-summary.ts";
 import { runCard } from "../src/card/run.ts";
 import { git } from "../src/git/git.ts";
 import { readRun } from "../src/card/run-file.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
-import { answered, clonedRepo, event, fakeClaude, modeOf, newRun } from "./fake-claude.ts";
+import { answered, clonedRepo, commitAll, event, fakeClaude, modeOf, newRun } from "./fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
 
@@ -117,6 +119,49 @@ for (const [what, text] of BEFORE) {
     assert.deepEqual(others.map(modeOf), before);
   });
 }
+
+test("each run of the tests is logged with the tree of what the checkout had, committed or not, and a run that failed with the tests that did, which hive log counts as flaky when the same tree passed next", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  const run = newRun("A card", folder);
+  const tests = (code: number, report?: string) => logTests(folder, run, "build", async () => ({ code, stopped: false, seconds: 1, tests: 1, ...(report === undefined ? {} : { report }) }));
+  /** What git says of the checkout's own index and files. */
+  const state = () => [git(folder, "status", "--porcelain", "--untracked-files=all"), git(folder, "ls-files", "--stage")];
+
+  writeFileSync(path.join(folder, "code.txt"), "Mine\n");
+  const before = state();
+  await tests(1, "passed one\nfailed a test\n  test/a.test.ts:12:3\n  it broke\nfailed a file that crashed\n  it gave no answer\n");
+  assert.deepEqual(state(), before, "the checkout's index and files are as they were");
+  commitAll(folder);
+  await tests(0, "passed one\n");
+  appendFileSync(path.join(checkout, ".git/info/exclude"), "ignored\n");
+  writeFileSync(path.join(folder, "ignored"), "");
+  await tests(1, "passed one\n");
+  writeFileSync(path.join(folder, "new.txt"), "");
+  const withNew = state();
+  await tests(0);
+  assert.deepEqual(state(), withNew, "a new file stays out of the checkout's own index");
+
+  const lines = readLog(path.join(checkout, ".git/hive-log.jsonl"));
+  const committed = git(folder, "rev-parse", "HEAD^{tree}");
+  const newTree = lines.at(-1)?.tree;
+  assert.deepEqual(
+    lines.map(({ event, tree, failedTests }) => [event, tree, failedTests]),
+    [
+      ["started", committed, undefined],
+      ["failed", committed, [{ name: "a test", file: "test/a.test.ts" }, { name: "a file that crashed" }]],
+      ["started", committed, undefined],
+      ["passed", committed, undefined],
+      ["started", committed, undefined],
+      ["failed", committed, undefined],
+      ["started", newTree, undefined],
+      ["passed", newTree, undefined],
+    ],
+  );
+  assert.match(newTree!, /^[0-9a-f]{40}$/);
+  assert.notEqual(newTree, committed);
+  assert.equal(logSummary(folder).split("\n").at(-1), "Flaky runs: 1, on 1 card", "the third run failed on a tree that passed only before it");
+});
 
 /** Each row is what is wrong with the log by the time that a step ends. */
 const SPOILED: [what: string, spoil: (log: string) => void][] = [
