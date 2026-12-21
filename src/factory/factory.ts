@@ -46,6 +46,8 @@ export interface Step {
   model: string;
   /** Whether its agent can search the web and read pages. */
   web: boolean;
+  /** Whether its agent may start subagents. */
+  subagents: boolean;
   /** What its agent may do: only read, change files but not commit or push, or change files, commit, push and open a pull request. Only the blueprint's worker may change files, so a step of any other is `read`. */
   may: May;
   /** The label of the card that its agent gives beside its report, in a routine, or of those it can give beside what it asks the human, in a factory. Empty when it gives none. */
@@ -155,8 +157,9 @@ export function readFactory(folder: string): Factory {
     const model = stage["x-model"] ?? agents[stage.worker]?.model ?? "";
     // OFS's schema lets a tool's own keys hold anything. An agent's model has passed it, and may be empty.
     if (stage["x-model"] != null && (typeof model !== "string" || model.trim() === "")) problems.push(`${where}: its x-model must be the name of a model`);
-    const { "x-web": web = false, "x-keep-services": keepServices = false, "x-findings": findings = false } = stage;
+    const { "x-web": web = false, "x-subagents": subagents = false, "x-keep-services": keepServices = false, "x-findings": findings = false } = stage;
     if (typeof web !== "boolean") problems.push(`${where}: its x-web must be true or false`);
+    if (typeof subagents !== "boolean") problems.push(`${where}: its x-subagents must be true or false`);
     if (typeof findings !== "boolean") problems.push(`${where}: its x-findings must be true or false`);
     // Refused rather than ignored, since an x-push: false that went unread would let the step push.
     if (Object.hasOwn(stage, "x-push")) problems.push(`${where}: x-push is gone: write x-may: edit in place of x-push: false, and take out x-push: true`);
@@ -178,6 +181,7 @@ export function readFactory(folder: string): Factory {
       agent: stage.worker,
       model: String(model),
       web: web === true,
+      subagents: subagents === true,
       may: MAYS.includes(may as May) ? (may as May) : "read",
       card: String(card),
       services: services ?? "none",
@@ -354,8 +358,10 @@ function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Ro
   const step = steps[0]!; // The start leads to one, so there is one.
   if (step.gates.length > 0) problems.push(`${SPEC} ${step.name}: it has a gate, and no one is asked anything in a routine`);
   if (step.web) problems.push(`${SPEC} ${step.name}: it has x-web, and a routine's agent can't use the web`);
-  // The step's own may is that of a card's step, so the spec says whether the key is there.
-  if (Object.hasOwn(spec.blueprint!.stages[step.name]!, "x-may")) problems.push(`${SPEC} ${step.name}: it has x-may, and what a routine's agent may do is fixed`);
+  // The step's own may is that of a card's step, and its subagents is false without the key too, so the spec says whether each key is there.
+  const stage = spec.blueprint!.stages[step.name]!;
+  if (Object.hasOwn(stage, "x-may")) problems.push(`${SPEC} ${step.name}: it has x-may, and what a routine's agent may do is fixed`);
+  if (Object.hasOwn(stage, "x-subagents")) problems.push(`${SPEC} ${step.name}: it has x-subagents, and a routine's agent can start no subagents`);
   return { step, agent: factory.agents[step.agent]! };
 }
 
@@ -450,6 +456,8 @@ interface OfsStage {
   "x-model"?: unknown;
   /** hive's own key too: whether the stage's agent can use the web. */
   "x-web"?: unknown;
+  /** And this one: whether the stage's agent may start subagents. It may not when the key isn't there. */
+  "x-subagents"?: unknown;
   /** And this one: what the stage's agent may do, `read`, `edit` or `change`. Without the key, it is `change` for the blueprint's worker and `read` for any other, which can only read, so hive refuses more on a stage of any other worker. */
   "x-may"?: unknown;
   /** A key that a stage once had for whether its agent may push, which `x-may` took the place of. hive refuses it. */
