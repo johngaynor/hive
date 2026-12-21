@@ -675,7 +675,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const files = Buffer.concat((await request.toArray()) as Buffer[]);
       if (to.destroyed || closed) return void to.destroy();
       const areas = areasIn(query.get("areas"));
-      const id = queue.add(agent, checkout, areas, shard);
+      const id = queue.add(agent, checkout, areas, shard, query.get("first") === "yes"); // A hive test of an older hive marks none.
       let kept: Kept;
       try {
         kept = keep(id, files);
@@ -819,9 +819,11 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     },
     purge: (to, query) => {
       if (closed) return refuse(to, 503);
-      if (query.size > 0) return refuse(to, 400);
+      if ([...query.keys()].some((key) => key !== "waiting")) return refuse(to, 400);
+      const waiting = query.has("waiting"); // Then a run that a worker has goes on to its end.
       const counts = new Map<string, number>();
       for (const [id, run] of [...runs]) {
+        if (waiting && !isWaiting(id)) continue;
         const [, take] = takeOf(id) ?? [];
         end(id, "cancelled", { failed: PURGED }); // Kept in over, so that its hive test reads why, also one that comes back.
         take?.stop();

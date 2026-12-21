@@ -9,7 +9,7 @@ import type { Latest } from "../git/origin.ts";
 import { readRepo } from "./commands.ts";
 import { repoNamed, spaceNamed } from "./design.ts";
 import type { NamedDesigns } from "./design.ts";
-import { spaceDesigns, spaceOf } from "../spec/space.ts";
+import { spaceDesigns, spaceOf } from "../space/space.ts";
 
 /** The designs of the repo that `checkout` is of, as its hive.yaml in `latest`, the newest commit on origin's default branch, which is asked for unless it is given, and the hive.yaml of its space name them, the space's winning. A repo in no space, or in more than one, has only its own. It throws a HiveError when either file can't be used. */
 export function designsOf(checkout: string, latest?: Latest): NamedDesigns {
