@@ -85,4 +85,5 @@ starts-cli:
   - test/partway.ts
   - test/last-part.ts
   - test/tests/dispatcher-restart-shared.ts
+  - test/routine/routine-shared.ts
   - test/tests/dispatcher-shared.ts

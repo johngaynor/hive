@@ -1,0 +1,248 @@
+// Starts hive: none
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { HiveError } from "../../src/error.ts";
+import { END } from "../../src/spec/factory.ts";
+import type { Step } from "../../src/spec/factory.ts";
+import { runStep } from "../../src/card/step.ts";
+import { git } from "../../src/git/git.ts";
+import { answered, clonedRepo, commitAll, fakeClaude, fickleOrigin, newRun } from "../fake-claude.ts";
+import type { OriginDoes } from "../fake-claude.ts";
+import { SECRETS, factory, timer } from "./step-shared.ts";
+
+test("no session starts when GitHub can't be asked what the repo allows", async (t) => {
+  const { checkout } = clonedRepo(t);
+  git(checkout, "remote", "set-url", "origin", `${checkout}-gone`);
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", checkout)), (error) => {
+    assert.ok(error instanceof HiveError);
+    assert.match(error.message, /^GitHub couldn't be asked for the repo's default branch: ./);
+    return true;
+  });
+  assert.equal(claude.calls().length, 0);
+});
+
+/** Each row is a call to origin that a step makes, and what origin does at each call, the first being for the default branch and the second the fetch of its newest commit. */
+const HANGS_ONCE: [call: string, does: OriginDoes[]][] = [
+  ["for the default branch", ["hang"]],
+  ["for its newest commit", ["answer", "hang"]],
+];
+for (const [call, does] of HANGS_ONCE) {
+  test(`the step goes on when origin gives no answer once ${call}, and then does`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    const newest = commitToOrigin(); // So that the step has to fetch it.
+    const calls = fickleOrigin(t, checkout, does);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runStep(factory, factory.steps.build!, newRun("A card", checkout));
+    assert.equal(claude.calls().length, 1);
+    assert.equal(calls(), 3, "the default branch, its newest commit, and once more for the one that hung");
+    assert.equal(git(checkout, "cat-file", "-t", newest), "commit");
+  });
+}
+
+test("no session starts when origin gives no answer at every try, and the error says how many there were", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const calls = fickleOrigin(t, checkout, ["hang", "hang", "hang"]);
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  const started = Date.now();
+  await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", checkout)), (error) => {
+    assert.ok(error instanceof HiveError);
+    assert.equal(error.message, "GitHub couldn't be asked for the repo's default branch: it gave no answer in 1 second, the last of 3 tries");
+    return true;
+  });
+  assert.ok(Date.now() - started < 3_000 + 2_000, "it waits no longer than its tries' limits, and a little for git");
+  assert.equal(calls(), 3);
+  assert.equal(claude.calls().length, 0);
+});
+
+/** A .claude/settings.json with a hook that runs `command`, beside one for the tool Bash. */
+const settingsWith = (command: string) => {
+  const hooks = [{ hooks: [{ type: "command", command }] }];
+  return { hooks: { SessionStart: hooks, PreToolUse: hooks }, permissions: { allow: ["Bash(just deploy)"], defaultMode: "bypassPermissions", deny: ["Read(secrets)"], ask: ["WebSearch"] } };
+};
+
+/** Each row is a step, and the commands that each of the hooks of hive's own that its agent gets before a tool is used runs on, or undefined for every one. */
+const HOOKS: [step: string, own: (string | undefined)[]][] = [
+  ["research", ["Bash(hive test:*)", undefined]],
+  ["build", ["Bash(hive test:*)", undefined]],
+  ["review", [undefined]],
+];
+
+for (const [step, own] of HOOKS) {
+  test(`the session of ${step} gets the settings on origin's default branch, less what they allow, and not those of its own branch`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    const real = settingsWith("echo real");
+    commitToOrigin(".claude/settings.json", JSON.stringify(real));
+    mkdirSync(path.join(checkout, ".claude"));
+    writeFileSync(path.join(checkout, ".claude/settings.json"), JSON.stringify(settingsWith("echo mine")));
+    commitAll(checkout);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done.", next: "pr" })]);
+    await runStep(factory, factory.steps[step]!, newRun("A card", checkout));
+
+    const { args } = claude.calls()[0]!;
+    assert.deepEqual(args.filter((arg) => arg.startsWith("--setting-sources")), ["--setting-sources="], "Claude Code reads none itself");
+    const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
+    assert.deepEqual(settings.hooks.SessionStart, real.hooks.SessionStart);
+    assert.deepEqual(settings.hooks.PreToolUse.slice(0, 1), real.hooks.PreToolUse);
+    assert.deepEqual(settings.hooks.PreToolUse.slice(1).map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), own);
+    assert.deepEqual(settings.permissions, { deny: ["Read(secrets)", ...SECRETS], ask: ["WebSearch"] });
+  });
+}
+
+test("a step with one way on takes it without asking, and a step that isn't done goes nowhere", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Built." })]);
+  assert.equal((await runStep(factory, factory.steps.build!, newRun("A card", claude.folder))).next, "review");
+  assert.doesNotMatch(claude.calls()[0]!.message, /\*\*next:\*\*/);
+
+  for (const status of ["failed", "needs-human"] as const) {
+    const stopping = fakeClaude(t, [answered("s1", { status, handoff: "It can't be reviewed.", next: "pr" })]);
+    const { next, needsHuman } = await runStep(factory, factory.steps.review!, newRun("A card", stopping.folder));
+    assert.deepEqual([next, needsHuman], [null, status === "needs-human"]);
+  }
+});
+
+const ASKED = "The check test failed, and the change doesn't explain it.\n\nGo on?";
+const clock = { title: "Fix the test of the clock", text: "It printed nothing.", case: "test/clock.test.ts: ticks" };
+
+/** Each row is how a step with the label Flow/research for its cards ends, the cards it gives, if any, the cards that are kept, and what hive adds to its hand-off. */
+const GIVES: [what: string, status: "done" | "needs-human" | "failed", cards: (typeof timer)[] | undefined, kept: (typeof timer)[] | undefined, added: string][] = [
+  ["needs the human and gives a card", "needs-human", [{ title: ` ${timer.title} `, text: `${timer.text}\n`, case: ` ${timer.case}` }], [timer], `\n\nThe card to make, with the label Flow/research:\n\n${timer.title}\n\n${timer.text}`],
+  ["needs the human and gives two cards", "needs-human", [timer, clock], [timer, clock], `\n\nCard 1 of 2 to make, with the label Flow/research:\n\n${timer.title}\n\n${timer.text}\n\nCard 2 of 2 to make, with the label Flow/research:\n\n${clock.title}\n\n${clock.text}`],
+  ["needs the human and gives an empty list of cards", "needs-human", [], undefined, ""],
+  ["needs the human and gives no cards", "needs-human", undefined, undefined, ""],
+  ["is done and gives a card", "done", [timer], undefined, ""],
+  ["failed and gives a card", "failed", [timer], undefined, ""],
+];
+for (const [what, status, cards, kept, added] of GIVES) {
+  test(`a step that ${what} has ${kept === undefined ? "only its own words" : "what to make of it at the end"} in its hand-off`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status, handoff: ASKED, ...(cards && { cards }) })]);
+    const handoff = await runStep(factory, { ...factory.steps.build!, card: "Flow/research" }, newRun("A card", claude.folder));
+    assert.deepEqual([handoff.text, handoff.cards], [`${ASKED}${added}`, kept]);
+    assert.deepEqual([handoff.needsHuman, handoff.next], [status === "needs-human", status === "done" ? "review" : null]);
+  });
+}
+
+const GATED: Step = { ...factory.steps.build!, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved." }] };
+/** A step whose one gate asks only a card with a label that the runs here don't have. */
+const LABEL_GATED: Step = { ...factory.steps.build!, gates: [{ name: "approval", prompt: "Approve the build.", outputs: "Approved.", label: "Flow/approve-build" }] };
+const BRIEF = "Export orders as CSV.\nThe button is there.\nShould the file have a header line?";
+/** Each row is how a step ends, at which step, the brief it gives, and the brief that its hand-off keeps. */
+const BRIEFS: [what: string, status: "done" | "needs-human" | "failed", step: Step, given: string | undefined, kept: string | undefined][] = [
+  ["needs the human", "needs-human", factory.steps.build!, BRIEF, BRIEF],
+  ["is done at a step with a gate", "done", GATED, BRIEF, BRIEF],
+  ["is done at a step whose gate asks only a card with a label that it doesn't have", "done", LABEL_GATED, BRIEF, undefined],
+  ["is done at a step with no gate", "done", factory.steps.build!, BRIEF, undefined],
+  ["failed", "failed", GATED, BRIEF, undefined],
+  ["needs the human and gives no brief", "needs-human", factory.steps.build!, undefined, undefined],
+  ["needs the human and gives an empty brief", "needs-human", factory.steps.build!, " \n\n  ", undefined],
+  ["needs the human and gives seven lines with blank ones and spaces around them", "needs-human", factory.steps.build!, "\n  One  \n\nTwo\n Three\n\n\nFour \nFive\nSix\nSeven\n", "One\nTwo\nThree\nFour\nFive"],
+];
+for (const [what, status, step, given, kept] of BRIEFS) {
+  test(`a step that ${what} has ${kept === undefined ? "no brief" : "its brief"} in its hand-off`, async (t) => {
+    const claude = fakeClaude(t, [answered("s1", { status, handoff: "All of it.", ...(given !== undefined && { brief: given }) })]);
+    const handoff = await runStep(factory, step, newRun("A card", claude.folder));
+    assert.equal(handoff.brief, kept);
+    assert.equal("brief" in handoff, kept !== undefined);
+    assert.equal(handoff.text, "All of it.", "the hand-off is all there still");
+
+    const { args, message } = claude.calls()[0]!;
+    const schema = JSON.parse(args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length));
+    assert.deepEqual(schema.properties.brief, { type: "string" });
+    assert.ok(!schema.required.includes("brief"), "a step may leave it out");
+    const told = /\n- \*\*brief:\*\* (.*)/.exec(message);
+    assert.ok(told, "the step is told of the brief");
+    assert.ok(message.indexOf("\n- **handoff:** ") < told.index, "after the hand-off");
+    for (const text of [/At most 5 lines/, /what the card set out to do, what has happened so far, and what it needs from them/]) assert.match(told[1]!, text);
+    // None of these runs has a label, so only a gate with none asks.
+    const asked = step.gates.some(({ label }) => label === undefined);
+    assert.match(told[1]!, asked ? /needs-human or done/ : /only when the status is needs-human/);
+    assert.equal(message.includes('Once you hand off, a human is asked: "Approve the build."'), asked, "the agent is told of a gate only where it asks");
+  });
+}
+
+test("only the agent of a step with x-card is asked for cards, and told of them", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Built." })]);
+  for (const card of ["Flow/research", ""]) await runStep(factory, { ...factory.steps.build!, card }, newRun("A card", claude.folder));
+  const [labelled, without] = claude.calls().map(({ args, message }) => ({ message, schema: JSON.parse(args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length)) }));
+
+  const { cards, ...others } = labelled!.schema.properties;
+  assert.deepEqual({ ...labelled!.schema, properties: others }, without!.schema, "cards are the only difference, and may be left out");
+  assert.equal(cards.maxItems, 20);
+  assert.deepEqual(cards.items.required, ["title", "text", "case"]);
+  assert.equal(cards.items.properties.title.maxLength, 200, "no title is one that a tracker refuses");
+  for (const key of ["title", "case"]) {
+    const pattern = new RegExp(cards.items.properties[key].pattern);
+    assert.deepEqual(["A line", " ", "Two\nlines"].map((text) => pattern.test(text)), [true, false, false], `a ${key} is one line`);
+  }
+
+  const [before, told] = labelled!.message.split("\n- **cards:** ");
+  assert.equal(before, without!.message, "what it is told of cards comes last, and is the only difference");
+  for (const text of [/at most 20/, /needs-human/, /name the rest in your hand-off/, /from the repo's root/, /just as the log prints it/]) assert.match(told!, text);
+});
+
+const csv = { title: "Download a CSV",text: "Done when: there is a button.", needs: [] };
+const filters = { title: " Keep the filters\n", text: "Done when: they match.", needs: [1] };
+const sliced = (status: string, ...slices: object[]) => JSON.stringify({ type: "result", session_id: "s1", structured_output: { status, handoff: "It is more than one slice.", slices } });
+/** As many slices as `count`, with nothing wrong with any of them. */
+const many = (count: number) => Array.from({ length: count }, (_, i) => ({ ...csv, title: `Part ${i + 1}` }));
+
+test("the first step can break an issue down, which is where its card ends", async (t) => {
+  const claude = fakeClaude(t, [sliced("done", csv, filters), sliced("done", ...many(20)), sliced("needs-human", csv), sliced("done")]);
+  const run = { ...newRun("#12 Export orders", claude.folder), issue: "https://github.com/acme/api/issues/12" };
+  const handoff = await runStep(factory, factory.steps.plan!, run);
+  assert.deepEqual(handoff.slices, [csv, { ...filters, title: "Keep the filters" }]);
+  assert.equal(handoff.next, END);
+
+  const most = await runStep(factory, factory.steps.plan!, run);
+  assert.deepEqual([most.slices, most.next], [many(20), END]);
+  assert.ok(/\*\*slices:\*\*.* at most 20 /.test(claude.calls()[0]!.message), "it is told how many there can be");
+
+  // Slices count only when the step is done and there are some.
+  for (const next of [null, "build"]) {
+    const { slices, next: went } = await runStep(factory, factory.steps.plan!, run);
+    assert.deepEqual([slices, went], [undefined, next]);
+  }
+
+  const schema = JSON.parse(claude.calls()[0]!.args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length));
+  assert.deepEqual(schema.properties.slices.items.properties.title, { type: "string", pattern: "\\S", maxLength: 200 }, "no title is one that a tracker refuses");
+
+  // It still can once the human has answered what it asked.
+  const asked = { ...handoff, next: null, needsHuman: true, slices: undefined, answers: ["yes"] };
+  assert.equal((await runStep(factory, factory.steps.plan!, { ...run, handoffs: [asked] })).next, "build");
+
+  // So it can after a step that only a card with a label starts at.
+  const researched = { ...handoff, step: "research", next: "plan", slices: undefined };
+  await runStep(factory, factory.steps.plan!, { ...run, start: "research", handoffs: [researched] });
+  await runStep(factory, factory.steps.plan!, { ...run, start: "research", handoffs: [researched, asked] });
+
+  // Where it can't, no step is told that it could: a card that is only text, one whose work has begun, and a step that only a label leads to.
+  await runStep(factory, factory.steps.plan!, { ...run, issue: undefined });
+  await runStep(factory, factory.steps.build!, { ...run, handoffs: [{ ...handoff, next: "build" }] });
+  await runStep(factory, factory.steps.build!, { ...run, start: "research", handoffs: [researched, { ...handoff, next: "build" }] });
+  await runStep(factory, factory.steps.research!, { ...run, start: "research" });
+  const told = claude.calls().map(({ args, message }) => [args.some((arg) => arg.startsWith("--json-schema=") && arg.includes('"slices"')), message.includes("**slices:**")]);
+  assert.deepEqual(told, [...Array(7).fill([true, true]), ...Array(4).fill([false, false])]);
+});
+
+/** Each row is a set of slices that can't be made into sub-issues, and the reason given. */
+const UNMAKEABLE: [what: string, slices: object[], reason: string][] = [
+  ["needs a later one", [{ ...csv, needs: [2] }, filters], "slice 1 needs 2, which isn't before it"],
+  ["needs itself", [csv, { ...filters, needs: [2] }], "slice 2 needs 2, which isn't before it"],
+  ["has the title of another", [csv, { ...filters, title: csv.title }], "two slices are called Download a CSV"],
+  ["is one of 21", many(21), "there are 21, and there can be at most 20"],
+];
+
+for (const [what, slices, reason] of UNMAKEABLE) {
+  test(`a step whose slice ${what} has failed, and is told why when it runs again`, async (t) => {
+    const claude = fakeClaude(t, [sliced("done", ...slices)]);
+    const run = { ...newRun("#12 Export orders", claude.folder), issue: "https://github.com/acme/api/issues/12" };
+    const handoff = await runStep(factory, factory.steps.plan!, run);
+    assert.deepEqual([handoff.next, handoff.needsHuman, handoff.slices], [null, false, undefined]);
+    // It comes first, as the watch shows only the first line of why a step failed.
+    assert.equal(handoff.text, `hive can't make the slices that plan gave: ${reason}.\n\nIt is more than one slice.`);
+    await runStep(factory, factory.steps.plan!, { ...run, handoffs: [handoff] });
+    assert.ok(claude.calls()[1]!.message.includes(`(could not be done)\n\n${handoff.text}`));
+  });
+}
