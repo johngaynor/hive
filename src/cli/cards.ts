@@ -1,0 +1,248 @@
+// The commands that work on cards and routines: hive run, answer, resume,
+// stop, carry-on, do, watch, watching and log. Each reads what it is given,
+// has src/card/, src/routine/ or src/watch/ do the work, and prints what they
+// give back.
+
+import path from "node:path";
+import { styleText } from "node:util";
+import { readCard, settleQuestion } from "../card/card.ts";
+import { isInChat, startApart, takeHanded } from "../card/detach.ts";
+import type { Apart } from "../card/detach.ts";
+import { STUCK, afterwards, goOn, runSteps, runsOn } from "../card/go-on.ts";
+import type { Tell } from "../card/go-on.ts";
+import { stopCard } from "../card/hold.ts";
+import { begin } from "../card/issue-start.ts";
+import { logSummary } from "../card/log-summary.ts";
+import { position } from "../card/position.ts";
+import { carriedIn, holdOf, readRun, saveEnding, saveRun } from "../card/run-file.ts";
+import type { Handoff, Run } from "../card/run-types.ts";
+import { answerGate, resumeRun } from "../card/run.ts";
+import { holdRun } from "../card/start.ts";
+import { hearInterrupt } from "../card/stop.ts";
+import { HiveError } from "../error.ts";
+import { startAgain } from "../git/code.ts";
+import { worktreesOf, wrongWith } from "../git/worktree.ts";
+import { plain } from "../plain.ts";
+import { runToReport } from "../routine/report-card.ts";
+import { routines } from "../routine/routine.ts";
+import { readRepo } from "../spec/commands.ts";
+import { readFactory, readRoutine } from "../spec/factory.ts";
+import { factoryOf, spaceLabel, spaceOf, whoseFactory } from "../spec/space.ts";
+import { TRACKERS } from "../trackers/index.ts";
+import { leftOpen } from "../watch/watch-close.ts";
+import { lockWatch, watchOf } from "../watch/watch-file.ts";
+import type { Status } from "../watch/watch-types.ts";
+import { keepWatch, newWatch } from "../watch/watch.ts";
+import { HIVE, checkout, commands, complain, fail, say, setTellWatch, tellWatch } from "./out.ts";
+
+/** How what runs a card's steps prints. */
+const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };
+
+/** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. */
+export async function outliving(work: () => Promise<void>): Promise<void> {
+  if (!isInChat()) return work();
+  // Or it fails here, and says so. From a space's folder, the hive apart runs in its repo.
+  process.exitCode = tellApart(await startApart(checkout(), process.argv.slice(2)));
+}
+
+/** Prints what a hive that was started apart has said, and gives back the exit code for this one. */
+function tellApart(apart: Apart): number {
+  if ("kept" in apart) {
+    say(`${apart.said}\n${runsOn(apart.kept)}`);
+    return 0;
+  }
+  (apart.code === 0 ? process.stdout : process.stderr).write(apart.said);
+  return apart.code;
+}
+
+export async function start(folder: string, text: string): Promise<void> {
+  const factory = readFactory(folder);
+  const from = checkout();
+  spaceOf(from); // As startCard does, but before the card is read, so that what is said is the same whatever its tracker says.
+  await begin(from, folder, await readCard(text), (run) => goOn(factory, run, tell), say);
+}
+
+export async function answer(text: string): Promise<void> {
+  await alone(checkout(), async () => {
+    const run = keptRun();
+    const factory = readFactory(run.factory);
+    answerGate(factory, run, text);
+    const lines = await settleQuestion(run);
+    saveRun(run);
+    for (const line of lines) say(line);
+    takeUp(run);
+    await goOn(factory, run, tell);
+  });
+}
+
+export async function resume(): Promise<void> {
+  await alone(checkout(), async () => {
+    const run = keptRun();
+    const factory = readFactory(run.factory);
+    if (position(factory, run).gate !== undefined) say(run.handoffs.at(-1)!.text);
+    else resumeRun(run);
+    takeUp(run);
+    await goOn(factory, run, tell);
+  });
+}
+
+/** Makes the card the human's to go on with: it is stopped no more, and no watch tells of the steps that run from here as its own. */
+function takeUp({ folder }: Run): void {
+  holdOf(folder).lift();
+  carriedIn(folder).drop();
+}
+
+/** Runs a card's steps for the watch that started this hive, and says to it why they ended. The watch sees to all the rest, such as a breakdown. */
+export async function carryOn(): Promise<void> {
+  const folder = checkout();
+  const free = await takeHanded(folder);
+  setTellWatch((why) => saveEnding(folder, why));
+  try {
+    const run = readRun(folder)!;
+    await runSteps(readFactory(run.factory), run, tell);
+    tellWatch("");
+  } catch (error) {
+    tellWatch(wrongWith(error));
+    throw error;
+  } finally {
+    setTellWatch(() => {}); // Once the run is free, another hive may have it.
+    free();
+  }
+}
+
+export async function stop(): Promise<void> {
+  const { folder } = runHere();
+  const { atEnd, mayMerge } = await stopCard(folder);
+  if (atEnd) {
+    say(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);
+    if (mayMerge !== null) fail(`GitHub may still merge its pull request by itself, since ${mayMerge}\nOnce that is put right, run this again:\n${commands(folder, "stop")}`);
+  } else say(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
+}
+
+export async function doRoutine(name?: string): Promise<void> {
+  const folder = routines().find((folder) => path.basename(folder) === name);
+  if (name === undefined) return say(listRoutines());
+  if (folder === undefined) return fail(`There is no routine ${name}.\n${listRoutines()}`);
+  await outliving(async () => {
+    if (await runToReport(folder, name, checkout(), tell)) process.exitCode = 130;
+  });
+}
+
+/** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */
+function showDoing(text: string): void {
+  console.log(styleText("dim", `  ${plain(text)}`));
+}
+
+function listRoutines(): string {
+  const all = routines().map(readRoutine);
+  const width = Math.max(...all.map(({ name }) => name.length));
+  return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
+}
+
+/** What hive log says: a summary of the log of the steps that cards ran in this checkout. */
+export function log(): string {
+  return logSummary(checkout());
+}
+
+/** Says whether a watch runs for the repo of the checkout this is in, and whether it starts the issues in Todo of a team and through whose factory, as the watch decides that. It reads hive.yaml, and then the repo's space, only when one runs. */
+export function watching(): string {
+  const { repo } = worktreesOf(checkout());
+  if (watchOf(repo) === null) return `No hive watch runs for ${repo}, so nothing starts an issue in Todo. Start a card with hive run.`;
+  const { issues } = readRepo(repo);
+  const tracker = issues === null ? undefined : TRACKERS.find((one) => one.todo !== undefined && one.isPlace(issues));
+  if (issues === null || tracker === undefined) return `A hive watch runs for ${repo}, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run.`;
+  let factory: string;
+  let label: string;
+  try {
+    factory = factoryOf(repo);
+    label = spaceLabel(repo);
+  } catch (error) {
+    return `A hive watch runs for ${repo}, but starts none of the issues in Todo of the Linear team ${issues}:\n${wrongWith(error)}`; // hive run would be refused for the same reason, so this doesn't send anyone there.
+  }
+  return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the label ${label} and that nothing blocks, through ${whoseFactory(factory)}.`;
+}
+
+export async function watch(): Promise<void> {
+  // The watch passes Ctrl-C on to the hives that it started, whose sessions take a few seconds to end. A second Ctrl-C doesn't wait for them. It is heard from here on, since a watch before this one may have left some running.
+  const stop = new AbortController();
+  process.once("SIGINT", () => stop.abort());
+  /** What `ask` gives. A Ctrl-C reaches its git and its ps too, so when one has come, that may be all that went wrong, and it is asked again. */
+  const evenIfStopped = async <T>(ask: () => T): Promise<T> => {
+    try {
+      return ask();
+    } catch (error) {
+      await hearInterrupt();
+      if (!stop.signal.aborted) throw error;
+      return ask();
+    }
+  };
+  const own = await evenIfStopped(() => newWatch(checkout(), {
+    handoff: (card, handoff) => printHandoff(handoff, `${card}: `),
+    merged: (card, { url }, closing) => {
+      const closed = closing?.closed === "now" ? `, and ${closing.name} is closed` : "";
+      say(`\n${card} has merged, so its worktree and branch are gone${closed}: ${url}`);
+      if (closing?.closed === null) say(leftOpen(closing));
+    },
+    chained: (text) => say(`\n${text}`),
+    sliced: (run, stands, kept, yours) => say(`\n${path.basename(run.folder)} was broken down.\n\n${stands}\n\n${afterwards(run, own.repo, kept, yours ? "what is yours" : null, HIVE)}`),
+    parent: (text) => say(`\n${text}`),
+    updated: (branch) => say(`\n${own.repo} has the latest ${branch}.`),
+    outOfDate: () => say("\nhive itself has changed, so the watch starts again."),
+  }));
+  const free = await evenIfStopped(() => lockWatch(own.repo));
+  if (free === null) throw new HiveError(`A hive watch is running already for ${own.repo}, and one sees to every card. To run it here instead, stop that one first.`);
+  process.chdir(own.repo); // The folder it was started in may be a card's, which goes once the card has merged.
+  say(`Watching every card of ${own.repo}, once a minute. Stop it with Ctrl-C: the next one goes on from there.`);
+  let before = "";
+  let again: boolean;
+  try {
+    again = await keepWatch(own, (cards) => {
+      const now = list(cards);
+      if (now !== before) say(`\n${new Date().toTimeString().slice(0, 5)}\n${now}`);
+      before = now;
+    }, stop.signal);
+  } finally {
+    free(); // Also before it starts again, since the new code would take the lock for that of another watch.
+  }
+  if (again) startAgain();
+  process.exit(130);
+}
+
+/** How the cards stand, with those that wait for the human first. */
+function list(cards: Status[]): string {
+  const part = (title: string, needsYou: boolean) => {
+    const lines = cards
+      .filter((card) => card.needsYou === needsYou)
+      .map(({ card, folder, text, resume, answer, clear = [] }) => `- ${card}: ${text}${resume ? `\n${commands(folder, ...(answer ? STUCK : ["resume"]))}` : ""}${clear.map((line) => `\n  ${line}`).join("")}`);
+    return lines.length === 0 ? [] : [`${title}:\n${lines.join("\n")}`];
+  };
+  return [...part("Needs you", true), ...part("In hand", false)].join("\n") || "There are no cards.";
+}
+
+/** Does `work` on the run in `folder` with no other hive, such as the watch, at it too. */
+async function alone(folder: string, work: () => Promise<void>): Promise<void> {
+  const free = holdRun(folder);
+  try {
+    await work();
+  } finally {
+    free();
+  }
+}
+
+function runHere(): Run {
+  const run = readRun(checkout());
+  if (run === null) throw new HiveError(`This checkout has no run. Go to the card's own worktree first, or start a card with: ${HIVE} run <card>`);
+  return run;
+}
+
+/** The run in this checkout, once it can go on. */
+function keptRun(): Run {
+  const run = runHere();
+  readRepo(run.folder); // No step could start when GitHub can't be asked, or with what hive can't take. This says so before an answer is kept.
+  return run;
+}
+
+function printHandoff({ step, text, next, needsHuman, session }: Handoff, card = ""): void {
+  say(`\n## ${card}${step}\n\n${text}\n`);
+  say(`${step} ${needsHuman ? "needs you" : next === null ? "failed" : "is done"}. To see how it went: claude --resume ${session}`);
+}

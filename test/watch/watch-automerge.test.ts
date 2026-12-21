@@ -167,6 +167,14 @@ const SINCE: [what: string, change: (card: Since) => void, waits: string | null,
   ["a review with no commit kept", ({ folder }) => reviewAt(folder, null), NO_RECORD],
   ["no review", () => {}, NO_RECORD],
   [
+    "a run that went from fast to pr",
+    ({ folder }) => {
+      const run = readRun(folder)!;
+      saveRun({ ...run, start: "fast", handoffs: [handoff("fast", "pr", { commit: git(folder, "rev-parse", "HEAD") }), ...run.handoffs] });
+    },
+    NO_RECORD,
+  ],
+  [
     "no review in a factory with no other agent than its main one",
     ({ t, folder }) => {
       const factory = copyOfDefault(t);
