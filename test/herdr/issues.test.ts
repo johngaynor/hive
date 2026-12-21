@@ -304,6 +304,38 @@ test("pointing at a card in Dependencies lights it, its lines and the cards at t
   assert.deepEqual(colours(), expected());
 });
 
+test("pointing at a parent in Dependencies also lights the cards of its sub-issues that show, but no line for them, and pointing at a sub-issue doesn't light its parent", async () => {
+  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
+  const { pick, answer, draw, point, search } = await panel();
+  // LAB-6 blocks LAB-5, and has the sub-issues LAB-4, which blocks LAB-3, and LAB-2, which has no relations, as LAB-1 has none.
+  const SUB = (issue: object) => ({ ...issue, parent: { id: "LAB-6" } });
+  pick("Dependencies");
+  await answer(LISTS(...[ISSUE("LAB-6"), ISSUE("LAB-5", "LAB-6"), SUB(ISSUE("LAB-4")), ISSUE("LAB-3", "LAB-4"), SUB(ISSUE("LAB-2")), ISSUE("LAB-1")].map((issue) => LABELLED(issue, "Space/api"))));
+  /** The colours of each card that shows, as its border and its identifier, and of each line, as all of its fills, by its id. */
+  const colours = () => Object.fromEntries([...draw().ids].filter(([id]) => /^(dep|link)-LAB-/.test(String(id)))
+    .map(([id, element]) => [id, String(id).startsWith("dep-") ? [element.edge, read(element).texts[0]?.color] : [...new Set(read(element).fills)]]));
+  /** Those colours with all six cards and the only two lines there are, with what lights in `lit`. */
+  const expected = (...lit: string[]) => Object.fromEntries([
+    ...["LAB-6", "LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"].map((name) => [`dep-${name}`, lit.includes(`dep-${name}`) ? ["accent", "accent"] : ["border", "foreground"]]),
+    ...["link-LAB-6-LAB-5", "link-LAB-4-LAB-3"].map((id) => [id, [lit.includes(id) ? "accent" : "dim"]]),
+  ]);
+  assert.deepEqual(colours(), expected(), "nothing lights before the pointer is on a card");
+
+  point("LAB-6", true);
+  assert.deepEqual(colours(), expected("dep-LAB-6", "dep-LAB-5", "link-LAB-6-LAB-5", "dep-LAB-4", "dep-LAB-2"), "both sub-issues light, and neither the line of one nor the card at its end does");
+  search("lab-2");
+  assert.deepEqual(colours(), { "dep-LAB-2": ["border", "foreground"] }, "a sub-issue isn't lit when the search hides its parent");
+  search("");
+  point("LAB-6", false);
+  assert.deepEqual(colours(), expected(), "all is as it was once the pointer leaves");
+
+  point("LAB-4", true);
+  assert.deepEqual(colours(), expected("dep-LAB-4", "dep-LAB-3", "link-LAB-4-LAB-3"), "a sub-issue lights its own line and the card at its end, and not its parent");
+  point("LAB-4", false);
+  point("LAB-2", true);
+  assert.deepEqual(colours(), expected("dep-LAB-2"), "a sub-issue with no relations lights alone");
+});
+
 /** A card of the repo, for the issue `id`, on the step `at` of `steps`. */
 const CARD = (id: string, status: string, at: number, steps = ["plan", "build", "review", "pr"]) => ({ id, title: `About ${id}`, folder: `/code/api-worktrees/${id}`, status, steps, at, since: 0, cost: null });
 /** LAB-5 waits for LAB-4, which waits for another space's LAB-3. LAB-2 and LAB-1 have no relations. */
