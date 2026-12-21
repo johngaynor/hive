@@ -146,13 +146,16 @@ stop_run() {
 }
 
 # Brings spent up to date with the processor time that the shell and each of ours
-# have taken by now, which ps says as M:SS.ss on a Mac and [DD-]HH:MM:SS on Linux.
+# have taken by now. ps says it as M:SS.ss on a Mac. On Linux it says only whole
+# seconds, as [DD-]HH:MM:SS, so there it is read from /proc, in clock ticks.
 # One that has ended keeps the time that it was last seen with, so that the sum
 # never drops. Its time after that is missed, as is all of one that starts and
 # ends between two looks.
 measure() {
+  ticks=
+  [ ! -r /proc/self/stat ] || ticks=$(getconf CLK_TCK 2> /dev/null)
   # The signal that stops the watch can cut this short, and then what was known stays.
-  measured=$({ printf '%s\n' "$spent" =; printf '%s\n' "$ours" =; LC_ALL=C TZ=UTC ps -A -o pid= -o lstart= -o time=; } | LC_ALL=C awk -v shell="$shell" '
+  measured=$({ printf '%s\n' "$spent" =; printf '%s\n' "$ours" =; LC_ALL=C TZ=UTC ps -A -o pid= -o lstart= -o time=; } | LC_ALL=C awk -v shell="$shell" -v ticks="${ticks:-0}" '
     $1 == "=" { part++; next }
     NF < 6 { next }
     { key = $1 " " $2 " " $3 " " $4 " " $5 " " $6 }
@@ -160,13 +163,25 @@ measure() {
     part == 1 { ours[key]; next }
     NF < 7 { next }
     ($1 == shell && !(($1 in pid) && pid[$1] != key)) || (key in ours) {
-      clock = $7
-      days = 0
-      if (index(clock, "-")) { days = substr(clock, 1, index(clock, "-") - 1); clock = substr(clock, index(clock, "-") + 1) }
-      n = split(clock, part_of, ":")
-      seconds = 0
-      for (i = 1; i <= n; i++) seconds = seconds * 60 + part_of[i]
-      seconds += days * 86400
+      seconds = -1
+      if (ticks > 0) {
+        # Its user and system time are the 14th and 15th fields, which come 12 and 13 after the name, in brackets that it can have in it too.
+        stat = "/proc/" $1 "/stat"
+        if ((getline line < stat) > 0 && match(line, /\)[^)]*$/)) {
+          n = split(substr(line, RSTART + 1), field, " ")
+          if (n >= 13) seconds = (field[12] + field[13]) / ticks
+        }
+        close(stat)
+      }
+      if (seconds < 0) {
+        clock = $7
+        days = 0
+        if (index(clock, "-")) { days = substr(clock, 1, index(clock, "-") - 1); clock = substr(clock, index(clock, "-") + 1) }
+        n = split(clock, part_of, ":")
+        seconds = 0
+        for (i = 1; i <= n; i++) seconds = seconds * 60 + part_of[i]
+        seconds += days * 86400
+      }
       if (!(key in seen) || seconds > seen[key]) seen[key] = seconds
     }
     END {
