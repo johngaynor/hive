@@ -177,16 +177,30 @@ async function sendCard(service: Notifier, token: string, chat: string, event: E
     on.says(`The ${event.event} message of ${event.card ?? event.repo} offers no merge, since ${wrongWith(error).replace(/[^.]$/, "$&.")}`);
     return null;
   });
-  const n = readSent().next;
+  const n = reserve();
   const { text, sending, links, keys, actions, merge } = messageOf(event, card, n, offer);
   const message = await service.send(token, chat, text, sending);
   keep({ n, chat, message, at: Date.now(), text, links, worktree: event.worktree ?? null, keys, actions, ...(merge !== undefined && { merge }) });
 }
 
-/** Keeps `sent` with the messages sent, as the last of them, and forgets those older than KEPT_DAYS. */
+/**
+ * Takes the number of the next message that is kept, and saves the one after
+ * it as the next, at once, with no wait in between. The events and the updates
+ * are seen to side by side, so one message may be sent while another is, and
+ * each has to have a number of its own before it waits for Telegram: a press
+ * finds its message by that number alone.
+ */
+function reserve(): number {
+  const all = readSent();
+  saveSent({ ...all, next: all.next + 1 });
+  return all.next;
+}
+
+/** Keeps `sent` with the messages sent, whose number `reserve` gave, and forgets those older than KEPT_DAYS. */
 function keep(sent: Sent): void {
-  // Read again, since a tap that merged may have marked a message while this one was sent.
-  saveSent({ next: sent.n + 1, sent: [...readSent().sent.filter(({ at }) => at > sent.at - KEPT_DAYS * DAY), sent] });
+  // Read again, since another message may have been kept, or a tap that merged may have marked one, while this one was sent.
+  const all = readSent();
+  saveSent({ next: Math.max(all.next, sent.n + 1), sent: [...all.sent.filter(({ at }) => at > sent.at - KEPT_DAYS * DAY), sent] });
 }
 
 /** The event that a card's message is sent as, when the brief's button of it is tapped: what an event of it would be, as it stands now. */
@@ -282,7 +296,6 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
 
 /** Sends the paired chat the brief of the cards of every repo of every space, with a button on its own row for each card that it lists, which sends that card's message again. It is kept with the messages of events, with the cards it lists, but a reply to it does nothing. When the spaces can't be read, the chat and the notifier's output are told why in its place, and nothing is kept. When it can't be sent, the notifier says why, and goes on. */
 async function sendBrief(service: Notifier, token: string, chat: string, on: Told): Promise<void> {
-  const n = readSent().next;
   let text: string;
   let listed: Card[] = [];
   try {
@@ -295,6 +308,7 @@ async function sendBrief(service: Notifier, token: string, chat: string, on: Tol
     text = error.message; // The chat is told why it gets no brief, as the notifier's output is.
   }
   try {
+    const n = listed.length > 0 ? reserve() : 0; // A brief that lists no card has no buttons, and isn't kept.
     const buttons = listed.map((card, index) => [{ text: card.id ?? card.name, data: cardDataOf(n, index) }]);
     const message = await service.send(token, chat, text, { buttons });
     if (listed.length > 0) keep({ n, chat, message, at: Date.now(), text, links: [], worktree: null, keys: {}, cards: listed.map(({ folder, name }) => ({ worktree: folder, name })) });

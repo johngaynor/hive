@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { TestContext } from "node:test";
+import { noteEvent } from "../../src/card/events.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
@@ -105,18 +106,21 @@ test("a chat that isn't paired gets no brief, and only its id is noted", async (
   assert.equal(await notifier.stop(), 130);
 });
 
-test("a reply to the brief does nothing: the brief isn't edited, and nothing more is sent", async (t) => {
-  const telegram = fresh(t);
-  const notifier = await startNotifier(t, telegram);
-  telegram.send(PAIRED, "/brief");
-  await until("the brief is sent", () => sentOf(telegram).length === 1);
-  telegram.reply(PAIRED, 1, "Yes");
-  telegram.send(PAIRED, "/brief"); // Taken after the reply, so that once it is sent, the reply has been seen to.
-  await until("the second brief is sent", () => sentOf(telegram).length === 2);
-  await wait(1200);
-  assert.deepEqual(telegram.asked().map(({ method }) => method).filter((method) => method !== "getMe"), ["sendMessage", "sendMessage"]);
-  assert.equal(await notifier.stop(), 130);
-});
+for (const listing of [false, true]) {
+  test(`a reply to the brief${listing ? " that lists a card, which is kept," : ""} does nothing: the brief isn't edited, and nothing more is sent`, async (t) => {
+    const telegram = fresh(t);
+    if (listing) cardIn(clonedRepo(t).checkout, "Ask me", QUESTION);
+    const notifier = await startNotifier(t, telegram);
+    const brief = await briefed(telegram);
+    assert.equal(rowsOf(brief).length, listing ? 1 : 0);
+    telegram.reply(PAIRED, 1, "Yes");
+    telegram.send(PAIRED, "/brief"); // Taken after the reply, so that once it is sent, the reply has been seen to.
+    await until("the second brief is sent", () => sentOf(telegram).length === 2);
+    await wait(1200);
+    assert.deepEqual(telegram.asked().map(({ method }) => method).filter((method) => method !== "getMe"), ["sendMessage", "sendMessage"]);
+    assert.equal(await notifier.stop(), 130);
+  });
+}
 
 test("the brief counts the cards of every space's repos and lists those that need you, by status, and leaves out a repo in no space", async (t) => {
   const telegram = fresh(t);
@@ -187,6 +191,22 @@ test("a tap on a card's button under the brief sends that card's message as it s
   assert.equal(textOf(editsOf(telegram)[0]!), `${textOf(message)}\n\nSent: hive answer yes`, notifier.said());
   assert.equal(editsOf(telegram)[0]!.body.message_id, 2);
   await until("the card is answered", () => readRun(folder)!.handoffs[0]!.answers.includes("yes") && readRun(folder)!.handoffs.length === 2, 30);
+  assert.equal(await notifier.stop(), 130);
+});
+
+test("an event that is sent while the brief still is gets a number of its own, so that the buttons of each act on their own message", async (t) => {
+  const telegram = fresh(t);
+  const folder = cardIn(clonedRepo(t).checkout, "Ask me", QUESTION);
+  const notifier = await startNotifier(t, telegram);
+  telegram.slow(2000);
+  telegram.send(PAIRED, "/brief");
+  await until("the brief is being sent", () => sentOf(telegram).length === 1);
+  noteEvent("needs-human", () => ({ repo: "/repo", card: "ask-me", title: "Ask me", worktree: folder, summary: "plan asks you: Text or a number?", recommends: true }));
+  await until("the event is being sent", () => sentOf(telegram).length === 2, 30);
+  const numberOf = (message: Asked) => rowsOf(message).flat().map(({ callback_data }) => callback_data!.split(":")[0]);
+  const [brief, event] = [sentOf(telegram).find((message) => textOf(message).startsWith("Agents:"))!, sentOf(telegram).find((message) => textOf(message).startsWith("ask-me:"))!];
+  assert.deepEqual(numberOf(event), ["2"], JSON.stringify(rowsOf(event)));
+  assert.deepEqual(numberOf(brief), ["1"], JSON.stringify(rowsOf(brief)));
   assert.equal(await notifier.stop(), 130);
 });
 
