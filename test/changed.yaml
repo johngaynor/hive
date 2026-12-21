@@ -84,3 +84,4 @@ starts-cli:
   - test/fake-claude.ts
   - test/partway.ts
   - test/last-part.ts
+  - test/tests/dispatcher-shared.ts
