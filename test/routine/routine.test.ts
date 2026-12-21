@@ -71,7 +71,8 @@ async function cutShortIn(checkout: string, from: number) {
 }
 
 /** The log of the repo, with the times left out. */
-const logOf = (checkout: string) => readLog(path.join(checkout, ".git/hive-log.jsonl")).map(({ time: _, seconds, ...rest }) => ({ ...rest, timed: seconds !== undefined }));
+const logOf = (checkout: string) =>
+  readLog(path.join(checkout, ".git/hive-log.jsonl")).map(({ time: _, seconds, cpu, ...rest }) => ({ ...rest, ...(cpu === undefined ? {} : { cpu: typeof cpu }), timed: seconds !== undefined }));
 
 test("hive do starts an agent on origin's newest commit, keeps what each run of the tests that it makes printed, reports how many passed and what it says, prints its card, logs and counts each run, and leaves only the report", (t) => {
   const says = "# One flaky test\n\nIt waits for a timer.\x1b[2J";
@@ -138,7 +139,8 @@ cp -R .hive-runs "$here/given"; git status --porcelain > "$here/status"; printf 
     Array.from({ length: 10 }, (_, i) => {
       // The first run leaves a file, which git doesn't ignore here.
       const line = { step: "flaky-tests/tests", commit: full, ...(i > 0 ? { uncommitted: true } : {}), tree: i > 0 ? later : first };
-      return [{ ...line, event: "started", timed: false }, { ...line, event: how(i + 1), timed: true }];
+      // With no dispatcher, a run has its processor time as it ends, and no wait.
+      return [{ ...line, event: "started", timed: false }, { ...line, event: how(i + 1), cpu: "number", timed: true }];
     }).flat(),
   );
 });

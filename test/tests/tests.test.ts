@@ -379,14 +379,15 @@ test("while a step runs the tests, the watch says so, and the log has when they 
   const later = lines[3]?.tree;
   assert.notEqual(later, tree, "the second run has the new file");
   assert.deepEqual(
-    lines.map(({ card: name, run: began, step, event, seconds, commit: on, uncommitted, tree, failedTests }) => [name, began, step, event, typeof seconds, on, uncommitted, tree, failedTests]),
+    // With no dispatcher, the tests never wait for a machine, so their lines have no wait.
+    lines.map(({ card: name, run: began, step, event, seconds, commit: on, uncommitted, tree, failedTests, cpu, waited }) => [name, began, step, event, typeof seconds, on, uncommitted, tree, failedTests, typeof cpu, waited]),
     [
-      ["a-card", run.started, "build", "started", "undefined", undefined, undefined, undefined, undefined],
-      ["a-card", run.started, "build/tests", "started", "undefined", commit, undefined, tree, undefined],
-      ["a-card", run.started, "build/tests", "failed", "number", commit, undefined, tree, [{ name: "a test", file: "test/x.test.ts" }]],
-      ["a-card", run.started, "build/tests", "started", "undefined", commit, true, later, undefined],
-      ["a-card", run.started, "build/tests", "passed", "number", commit, true, later, undefined],
-      ["a-card", run.started, "build", "needs-human", "number", undefined, undefined, undefined, undefined],
+      ["a-card", run.started, "build", "started", "undefined", undefined, undefined, undefined, undefined, "undefined", undefined],
+      ["a-card", run.started, "build/tests", "started", "undefined", commit, undefined, tree, undefined, "undefined", undefined],
+      ["a-card", run.started, "build/tests", "failed", "number", commit, undefined, tree, [{ name: "a test", file: "test/x.test.ts" }], "number", undefined],
+      ["a-card", run.started, "build/tests", "started", "undefined", commit, true, later, undefined, "undefined", undefined],
+      ["a-card", run.started, "build/tests", "passed", "number", commit, true, later, undefined, "number", undefined],
+      ["a-card", run.started, "build", "needs-human", "number", undefined, undefined, undefined, undefined, "undefined", undefined],
     ],
   );
 });

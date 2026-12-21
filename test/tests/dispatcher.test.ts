@@ -73,10 +73,10 @@ test("with a dispatcher running, hive test has its worker run the tests in a fre
   assert.equal(stderr.replace(WAITS, ""), `${HERE}a warning\n`); // The worker may not have asked for a run yet.
   for (const folder of ["hive-tests", ".hive/test-runs"]) assert.deepEqual(readdirSync(path.join(home, folder)), [], `it leaves nothing in ${folder}`);
   assert.deepEqual(
-    logOf(repo).map(({ step, event, on, tests: count, uncommitted, failedTests }) => [step, event, on, count, uncommitted, failedTests]),
+    logOf(repo).map(({ step, event, on, tests: count, uncommitted, failedTests, waited, cpu }) => [step, event, on, count, uncommitted, failedTests, typeof waited, typeof cpu]),
     [
-      ["plan/tests", "started", undefined, undefined, true, undefined],
-      ["plan/tests", "failed", undefined, 2, true, [{ name: "a test", file: "test/a.test.ts" }]],
+      ["plan/tests", "started", undefined, undefined, true, undefined, "undefined", "undefined"],
+      ["plan/tests", "failed", undefined, 2, true, [{ name: "a test", file: "test/a.test.ts" }], "number", "number"],
     ],
   );
   const [use, ...more] = uses();
