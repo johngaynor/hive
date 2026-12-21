@@ -179,6 +179,51 @@ export function spaceLabel(checkout: string): string {
   return `Space/${path.basename(spaceOf(checkout))}`;
 }
 
+/** A repo of a space, by its main folder and the names of all the links in the space's repos/ that lead there, in order. The first of them is its `name`. */
+export interface LinkedRepo extends OtherRepo {
+  links: string[];
+}
+
+/** A repo in its space, as repoInSpace gives it. */
+export interface RepoInSpace {
+  /** The space's name. */
+  space: string;
+  own: LinkedRepo;
+  /** The space's other repos, by name. */
+  others: LinkedRepo[];
+  /** The label in Linear that names this repo, as `Repo/<name>`, which an issue needs to start here from Todo, or null when the space has one repo, where it needs none. */
+  label: string | null;
+}
+
+/** The repo that `checkout` is of, in its space, with the space's other repos. Links that lead to no git checkout don't count, and a second link to a repo makes no second repo. It throws as spaceOf does. */
+export function repoInSpace(checkout: string): RepoInSpace {
+  const space = spaceOf(checkout);
+  const { repo } = worktreesOf(checkout);
+  const repos = new Map<string, LinkedRepo>();
+  for (const { link, main } of checkoutsOf(linksOf(space))) {
+    const known = repos.get(main!);
+    if (known === undefined) repos.set(main!, { name: link, folder: main!, links: [link] });
+    else known.links.push(link);
+  }
+  const own = repos.get(realpathSync.native(repo));
+  if (own === undefined) throw new HiveError(noSpace(repo, path.dirname(space))); // Its link went just now.
+  const others = [...repos.values()].filter((one) => one !== own);
+  return { space: path.basename(space), own, others, label: others.length > 0 ? `Repo/${own.name}` : null };
+}
+
+/** Which repo an issue is for: this one, `other` with which, one that its `Repo/` label names and the space doesn't have, or no one can tell, since it has no `Repo/` label and the space has several repos. */
+export type IssueRepo = { is: "own" } | { is: "other"; repo: LinkedRepo } | { is: "unknown"; label: string } | { is: "unlabelled" };
+
+/** Which repo of the space of `repo` an issue with `labels`, each as `Group/name`, is for, by its `Repo/` label. That names a repo by any of its links. */
+export function repoOfIssue(labels: string[], { own, others }: RepoInSpace): IssueRepo {
+  const named = labels.filter((one) => one.startsWith("Repo/"));
+  if (named.length === 0) return others.length > 0 ? { is: "unlabelled" } : { is: "own" };
+  const isNamed = ({ links }: LinkedRepo) => links.some((link) => named.includes(`Repo/${link}`));
+  if (isNamed(own)) return { is: "own" };
+  const other = others.find(isNamed);
+  return other === undefined ? { is: "unknown", label: named[0]! } : { is: "other", repo: other };
+}
+
 /** The folder of the factory that the space of the repo that `checkout` is of names: for a bare name, the space's own when it has one of the name, or else one that hive ships, and for hive:<name> or space:<name>, only that source's. It throws a HiveError that says what to do when spaceOf does, when the space names no factory that either has, or when the space's own can't be used, in whose place hive uses none of its own. */
 export function factoryOf(checkout: string): string {
   return factoryOfSpace(spaceOf(checkout));
