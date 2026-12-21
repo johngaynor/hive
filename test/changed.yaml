@@ -55,6 +55,7 @@ commands:
   notifier test: [src/notify/run.ts]
   do: [src/routine/routine.ts, src/routine/ended.ts, src/card/card.ts, src/card/start.ts, src/card/detach.ts, src/spec/space.ts, src/spec/factory.ts]
   compute: [src/tests/compute.ts]
+  log: [src/card/log-summary.ts, src/log.ts]
   watch: [src/watch/watch.ts, src/watch/watch-file.ts, src/watch/watch-close.ts, src/card/stop.ts]
   watching: [src/watch/watch-file.ts, src/spec/commands.ts, src/spec/space.ts, src/trackers/index.ts]
   design: [src/spec/design.ts, src/spec/commands.ts]
