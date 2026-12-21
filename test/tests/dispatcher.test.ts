@@ -601,6 +601,32 @@ test("a process that the tests leave with their output open keeps no other run w
   assert.deepEqual(rowsIn(home).map(([, status]) => status), ["passed"]);
 });
 
+/** Each row is how the tests exit, what they report, what the run ends as, and what hive test says of it. */
+const LEFT_AT_END: [code: number, report: string, status: string, says: RegExp][] = [
+  [0, "passed one\\n", "passed", /^(?![\s\S]*The tests that failed)/],
+  [1, "failed a test\\n  a.test.ts:1\\n", "failed", /The tests that failed:\n {2}a test\n {4}a\.test\.ts:1\n$/],
+];
+
+for (const [code, report, status, says] of LEFT_AT_END) {
+  test(`when the tests exit with ${code} by themselves, what they left running in a group of its own is stopped, the run ends as ${status}, and a process that the run didn't start goes on`, async (t) => {
+    // Its parent stays 2 seconds, so the worker has seen the process as the run's by then.
+    const leaver = 'const left = require("node:child_process").spawn("sleep", ["300"], { detached: true, stdio: "ignore" }); left.unref(); require("node:fs").writeFileSync(process.env.HOME + "/left", String(left.pid)); setTimeout(() => {}, 2000)';
+    const { home } = await startDispatcher(t, `"${process.execPath}" -e '${leaver}'; printf "${report}" >> "$HIVE_TESTS_REPORT"; exit ${code}`);
+    const other = spawn("sleep", ["300"], { detached: true, stdio: "ignore" });
+    other.unref();
+    remember(other.pid!);
+    t.after(() => spawnSync("kill", ["-KILL", String(other.pid)]));
+    const { said, ended } = startTest(t);
+    assert.equal(await ended, code, said());
+    const left = startedBy(home, "left");
+    remember(Number(left));
+    await until("what the tests left has stopped", () => !isGoing(left));
+    assert.ok(isGoing(other.pid!), "what the run didn't start goes on");
+    assert.match(said(), says);
+    assert.deepEqual(rowsIn(home).map(([, how]) => how), [status]);
+  });
+}
+
 test("tests that exit with 255, with which the worker's script says that it couldn't run them, have failed, and run only once", async (t) => {
   const { home } = await startDispatcher(t, 'echo run >> "$HOME/runs"; exit 255');
   const { status, stdout, stderr } = hiveTest(repoWithFile(t).checkout);
