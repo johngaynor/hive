@@ -1,26 +1,30 @@
-// Starts hive: machine, dispatcher, worker
+// Starts hive: machine, dispatcher, worker, test
 // A machine is marked as rented with hive machine price, which also lists the
 // rented ones, with whether each is connected.
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { standsHere } from "../../src/runner/stands.ts";
-import { CLI, LIMIT, dispatcherIn, otherComputer, ownHome, portOf, startWorker, tokenOf, until } from "../dispatching.ts";
+import { CLI, LIMIT, NAMED, dispatcherIn, hasBegun, letEnd, otherComputer, ownHome, portOf, startNamed, startWorker, tokenOf, until } from "../dispatching.ts";
+import { fakeDispatcher } from "../fake-dispatcher.ts";
 
 /** A test that fails when it isn't done in time. Those here start many processes. */
 const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: 2 * LIMIT }, work);
 
-/** Runs hive machine on this computer. */
-function machine(...args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "machine", ...args], { encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
-  return { status, stdout, stderr };
+/** Runs hive machine on this computer. It doesn't block this process, in which fakeDispatcher answers. */
+function machine(...args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(process.execPath, [CLI, "machine", ...args], { timeout: LIMIT, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
+      resolve({ status: error === null ? 0 : typeof error.code === "number" ? error.code : null, stdout, stderr });
+    });
+  });
 }
 
 /** The lines of the file of the prices, in that home folder. */
@@ -69,56 +73,87 @@ test("hive machine price takes a machine by the name that Tests shows, or one th
   ];
   for (const [runs, name, price, stdout, stderr, status, prices] of ROWS) {
     if (!runs && dispatcher.exitCode === null) await stop(dispatcher);
-    assert.deepEqual([machine("price", name, price), pricesIn(home)], [{ status, stdout, stderr }, prices], `hive machine price ${name} ${price}`);
+    assert.deepEqual([await machine("price", name, price), pricesIn(home)], [{ status, stdout, stderr }, prices], `hive machine price ${name} ${price}`);
   }
 });
 
-test("hive machine price lists each rented machine with its price, and as connected while its worker is there, also one that is switched off or can't do runs", async (t) => {
-  const home = ownHome(t, "exit 0");
-  const lists = (stdout: string, when: string) => assert.deepEqual(machine("price"), { status: 0, stdout, stderr: "" }, when);
-  lists(NONE, "with no dispatcher and no price");
+test("hive machine price lists each rented machine with its price, and as connected while its worker is there, also one that has a run, is switched off or can't do runs", async (t) => {
+  const home = ownHome(t, NAMED);
+  const lists = async (stdout: string, when: string) => assert.deepEqual(await machine("price"), { status: 0, stdout, stderr: "" }, when);
+  await lists(NONE, "with no dispatcher and no price");
   const { process: dispatcher, said } = await dispatcherIn(home);
-  lists(NONE, "with a dispatcher and no price");
+  await lists(NONE, "with a dispatcher and no price");
 
   const start = (name: string, set: (mini: ReturnType<typeof otherComputer>) => void = () => {}) => {
     const mini = otherComputer(t, tokenOf(home));
     set(mini);
-    return startWorker(mini, portOf(home), name);
+    return { ...startWorker(mini, portOf(home), name), home: mini.home };
   };
+  /** Waits until the dispatcher has each machine in its state. */
+  const untilStands = (states: Record<string, string>) => until(`these stand so: ${JSON.stringify(states)}`, async () => {
+    const machines = (await standsHere())!.machines;
+    return Object.entries(states).every(([name, state]) => machines.find((one) => one.name === name)?.state === state);
+  });
+  assert.equal((await machine("off", "this Mac")).status, 0);
+  const busy = start("up-busy");
+  await untilStands({ "this Mac": "off", "up-busy": "idle" });
+  const a = startNamed(t, "a");
+  await until("a runs on up-busy", () => hasBegun(busy.home, "a"));
   start("up");
   start("up-off");
   start("up-unable", ({ env, home: its, put }) => (put("no-just", "exit 1"), (env.SHELL = path.join(its, "bin/no-just"))));
   const killed = [start("gone"), start("gone-off")];
   await until("the dispatcher has heard from all", () => ["up", "up-off", "gone", "gone-off"].every((name) => said().includes(`${name}: takes runs.\n`)) && said().includes("up-unable: can't run the tests: just isn't installed"));
-  for (const name of ["up-off", "gone-off"]) assert.equal(machine("off", name).status, 0);
+  for (const name of ["up-off", "gone-off"]) assert.equal((await machine("off", name)).status, 0);
   for (const { process: worker, ended } of killed) {
     process.kill(-worker.pid!, "SIGKILL"); // Its request for a run breaks, so it has gone.
     await ended;
   }
-  const STATES = { gone: "unreachable", "gone-off": "off", up: "idle", "up-off": "off", "up-unable": "unreachable" };
-  await until("each stands as it is to", async () => {
-    const machines = (await standsHere())!.machines;
-    return Object.entries(STATES).every(([name, state]) => machines.find((one) => one.name === name)?.state === state);
-  });
+  const STATES = { gone: "unreachable", "gone-off": "off", up: "idle", "up-busy": "busy", "up-off": "off", "up-unable": "unreachable" };
+  await untilStands(STATES);
 
-  for (const name of [...Object.keys(STATES), "never"]) assert.equal(machine("price", name, name === "up" ? "0.357" : "2").status, 0, name);
-  lists(
+  for (const name of [...Object.keys(STATES), "never"]) assert.equal((await machine("price", name, name === "up" ? "0.357" : "2")).status, 0, name);
+  await lists(
     [
       "gone       $2 an hour      not connected",
       "gone-off   $2 an hour      not connected",
       "never      $2 an hour      not connected",
       "up         $0.357 an hour  connected",
+      "up-busy    $2 an hour      connected",
       "up-off     $2 an hour      connected",
       "up-unable  $2 an hour      connected\n",
     ].join("\n"),
     "while the dispatcher runs",
   );
+  letEnd(busy.home, "a");
+  assert.equal(await a.ended, 0, a.said());
   await stop(dispatcher);
-  lists([...Object.keys(STATES), "never"].sort().map((name) => `${name.padEnd(9)}  ${(name === "up" ? "$0.357 an hour" : "$2 an hour").padEnd(14)}  not connected\n`).join(""), "once the dispatcher has stopped");
+  await lists([...Object.keys(STATES), "never"].sort().map((name) => `${name.padEnd(9)}  ${(name === "up" ? "$0.357 an hour" : "$2 an hour").padEnd(14)}  not connected\n`).join(""), "once the dispatcher has stopped");
 });
 
+/** The arguments of both forms of the command. */
+const FORMS = [["price", "mini", "2"], ["price"]];
+
+for (const args of FORMS) {
+  test(`hive machine ${args.join(" ")} says why when the file of the prices can't be read, with exit 1, and leaves it`, async (t) => {
+    const file = path.join(ownHome(t, "exit 0"), ".hive/dispatcher/prices");
+    mkdirSync(file, { recursive: true }); // Which no one can read as a file, not even root.
+    assert.deepEqual(await machine(...args), { status: 1, stdout: "", stderr: `The prices of the rented machines can't be read from ${file}: EISDIR: illegal operation on a directory, read\n` });
+    assert.ok(statSync(file).isDirectory());
+  });
+
+  test(`hive machine ${args.join(" ")} says that a dispatcher of an older hive can't say whether the machine is connected, with exit 1, and leaves the file`, async (t) => {
+    const worker = { state: "idle", why: null, isOff: false, tier: 1, since: 5, checkout: null };
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...worker, name: "this Mac" }, { ...worker, name: "you@mini" }], waiting: [] })));
+    const home = process.env.HOME!;
+    writeFileSync(path.join(home, ".hive/dispatcher/prices"), "1 mini\n");
+    assert.deepEqual(await machine(...args), { status: 1, stdout: "", stderr: "The dispatcher is of an older hive, so it can't say whether you@mini is connected. Stop it, then start it again.\n" });
+    assert.deepEqual(pricesIn(home), ["1 mini"]);
+  });
+}
+
 test("hive machine price with a name and no price prints the usage, which has both forms, with exit 2", async () => {
-  const { status, stdout, stderr } = machine("price", "mini-1");
+  const { status, stdout, stderr } = await machine("price", "mini-1");
   assert.deepEqual([status, stdout], [2, ""]);
   assert.match(stderr, /^ {2}hive machine price <name> <dollars>$/m);
   assert.match(stderr, /^ {2}hive machine price {2,}\S/m);

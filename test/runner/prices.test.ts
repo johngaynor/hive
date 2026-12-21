@@ -19,6 +19,10 @@ const there = (name: string): Listed => ({ name, isConnected: true });
 const gone = (name: string): Listed => ({ name, isConnected: false });
 const MINI = [there("you@mini")];
 
+/** A machine as a dispatcher of an older hive lists it, which doesn't say whether it is connected. */
+const OLDER: Listed = { name: "you@mini", isConnected: undefined };
+const TOO_OLD = "The dispatcher is of an older hive, so it can't say whether you@mini is connected. Stop it, then start it again.";
+
 /** This computer, which is called john and whose hostname is Studio.local. */
 const HERE = { own: "john", host: "Studio.local" };
 
@@ -38,6 +42,11 @@ const ROWS: [what: string, before: string, others: Listed[], given: string, pric
   ["one that two lines name, which are both replaced", "1 mini\n2 you@mini\n", MINI, "mini", "3", "3 you@mini\n", costs("you@mini", "3")],
   ["one that has gone, by the dispatcher's name", "", [gone("you@mini")], "mini", "2", "2 you@mini\n", `${costs("you@mini", "2")}\n${away("you@mini")}`],
   ["one that the dispatcher doesn't list", "", MINI, "mini-2", "2", "2 mini-2\n", `${costs("mini-2", "2")}\n${away("mini-2")}`],
+  ["one with a namesake that has gone", "", [gone("me@mini"), there("you@mini")], "mini", "2", "2 you@mini\n", costs("you@mini", "2")],
+  ["one that a dispatcher of an older hive lists", "", [OLDER], "mini", "2", new Error(TOO_OLD)],
+  ["one that a dispatcher of an older hive doesn't list", "", [OLDER], "mini-2", "2", "2 mini-2\n", `${costs("mini-2", "2")}\n${away("mini-2")}`],
+  ["0 for one that a dispatcher of an older hive lists", "2 mini\n", [OLDER], "mini", "0", "", none("you@mini")],
+  ["a name that no worker can have, which a line has", "1 -mini\n", MINI, "-mini", "2", notName("-mini")],
   ["one in the file, by another spelling, with no dispatcher", "2 you@mini-2\n", [], "Mini-2", "3", "3 you@mini-2\n", `${costs("you@mini-2", "3")}\n${away("you@mini-2")}`],
   ["0, which removes the line", "# rented\n0.357 you@mini\n1 other", MINI, "mini", "0", "# rented\n1 other\n", none("you@mini")],
   ["0 for one that isn't connected", "2 mini-2\n", [], "mini-2", "0", "", none("mini-2")],
@@ -48,17 +57,20 @@ const ROWS: [what: string, before: string, others: Listed[], given: string, pric
   ["0 for this computer", "", MINI, "john", "0", notOwn("john")],
 ];
 
-test("hive machine price keeps the price of the machine that it is given by the name that Tests shows, and refuses a price or a name that can't be one, and this computer", () => {
-  for (const [what, before, others, given, price, after, said] of ROWS) {
-    if (after instanceof Error) assert.throws(() => priced(before, others, given, price, HERE), { message: after.message }, what);
-    else assert.deepEqual(priced(before, others, given, price, HERE), { text: after, said }, what);
-  }
-});
+for (const [what, before, others, given, price, after, said] of ROWS) {
+  test(`hive machine price ${after instanceof Error ? "refuses" : "takes"} ${what}`, () => {
+    if (after instanceof Error) assert.throws(() => priced(before, others, given, price, HERE), { message: after.message });
+    else assert.deepEqual(priced(before, others, given, price, HERE), { text: after, said });
+  });
+}
 
 const NONE = "No machine has a price, so none counts as rented. Set one with hive machine price <name> <dollars>.";
 
-/** Each row is the file, the machines that the dispatcher lists, and the list of the rented ones. */
-const LISTS: [what: string, text: string, others: Listed[], list: string][] = [
+/** Each row is the file, the machines that the dispatcher lists, and the list of the rented ones, or why there is none. */
+const LISTS: [what: string, text: string, others: Listed[], list: string | Error][] = [
+  ["a line whose name no worker can have", "2 -mini\n", MINI, NONE],
+  ["one that a dispatcher of an older hive lists", "1 mini\n", [OLDER], new Error(TOO_OLD)],
+  ["one that a dispatcher of an older hive doesn't list", "1 mini-2\n", [OLDER], "mini-2  $1 an hour  not connected"],
   ["no file", "", MINI, NONE],
   ["only lines that count for nothing", "# 2 mini\n$2 mini\n0 mini\n1 my mini\n2 this Mac\n2 john\n2 studio\n", MINI, NONE],
   ["some, by name", "2 mini-10\n0.357 mini\n1 a\n", [there("you@mini"), gone("a")], "a         $1 an hour      not connected\nmini-10   $2 an hour      not connected\nyou@mini  $0.357 an hour  connected"],
@@ -68,6 +80,7 @@ const LISTS: [what: string, text: string, others: Listed[], list: string][] = [
 
 for (const [what, text, others, list] of LISTS) {
   test(`hive machine price lists the rented machines for a file with ${what}`, () => {
-    assert.equal(listed(text, others, HERE), list);
+    if (list instanceof Error) assert.throws(() => listed(text, others, HERE), { message: list.message });
+    else assert.equal(listed(text, others, HERE), list);
   });
 }
