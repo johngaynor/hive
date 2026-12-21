@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { quoted } from "../../src/plain.ts";
+import { hidden } from "../../src/agent/hidden.ts";
 import { scriptText } from "../../src/tests/tests.ts";
 
 /** A new folder of the test's own, by its real path. */
@@ -57,7 +58,7 @@ for (const [how, hasAgent] of AGENTS) {
       writeFileSync(path.join(elsewhere, "agent"), "");
       symlinkSync(path.join(elsewhere, "agent"), agent);
     }
-    const settings = `sandbox_profile=profile\nhive_checkout=${quoted(path.join(home, "hive"))}\nagent_socket=${quoted(hasAgent ? agent : "")}\nsealed=${quoted(path.join(home, "sealed"))}\n${scriptText("sandbox.sh")}`;
+    const settings = `sandbox_profile=profile\nhive_checkout=${quoted(path.join(home, "hive"))}\nagent_socket=${quoted(hasAgent ? agent : "")}\nsealed=${quoted(path.join(home, "sealed"))}\nhidden_places=${quoted(hidden({}).join("\n"))}\n${scriptText("sandbox.sh")}`;
     const said = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_args\nfor arg in "\${args[@]}"; do case $arg in SOCKETS=*) printf '%s' "\${arg#SOCKETS=}" ;; esac; done`], {
       encoding: "utf8",
       env: { HOME: home, PATH: process.env.PATH },
@@ -69,6 +70,9 @@ for (const [how, hasAgent] of AGENTS) {
     assert.deepEqual(said.stdout.split("\n"), [...places.map((place) => `^${plain(place)}(/|$)`), ...agents, LISTENERS]);
   });
 }
+
+/** What sandbox.sh's places gives for `place`: the real path of its folder with its own name, and its own real path, which differ where it is a link. */
+const placesOf = (place: string) => [path.join(realOf(path.dirname(place)), path.basename(place)), realOf(place)];
 
 /** Each row is whose run it is, and the folders that it makes writable for the tests, under `base`, each a link to a folder elsewhere or a folder itself, by name. */
 const WRITABLES: [whose: string, folders: [name: string, isLink: boolean][]][] = [
@@ -106,7 +110,32 @@ for (const [whose, folders] of WRITABLES) {
     });
     assert.equal(said.status, 0, said.stderr);
     const fixed = [tmp, "/private/tmp", "/private/var/tmp", "/private/var/folders", "/dev", ...[".npm", ".cache", "Library/Caches"].map((cache) => path.join(home, cache))];
-    const both = (place: string) => [path.join(realOf(path.dirname(place)), path.basename(place)), realOf(place)];
-    assert.deepEqual(said.stdout.split("\n"), [...writable, ...fixed].flatMap(both));
+    assert.deepEqual(said.stdout.split("\n"), [...writable, ...fixed].flatMap(placesOf));
   });
 }
+
+test("the tests can't read what the agents can't, at its default place in the home folder and where GH_CONFIG_DIR, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR moved it, by its real paths, nor the keychains or the sealed file", (t) => {
+  const home = ownFolder(t, "hive-home-");
+  const elsewhere = ownFolder(t, "hive-moved-");
+  for (const folder of [".config/git", ".claude", ".docker", ".kube", "Library"]) mkdirSync(path.join(home, folder), { recursive: true });
+  mkdirSync(path.join(elsewhere, "xdg/git"), { recursive: true });
+  mkdirSync(path.join(elsewhere, "gh"));
+  symlinkSync(path.join(elsewhere, "gh"), path.join(home, "gh-link"));
+  mkdirSync(path.join(elsewhere, "claude"));
+  symlinkSync(path.join(elsewhere, "claude"), path.join(home, "claude-link"));
+  const env = { HOME: home, GH_CONFIG_DIR: path.join(home, "gh-link"), XDG_CONFIG_HOME: path.join(elsewhere, "xdg"), CLAUDE_CONFIG_DIR: `${path.join(home, "claude-link")}/` };
+  const sealed = path.join(home, "sealed");
+  const settings = `sandbox_profile=profile\nhive_checkout=${quoted(path.join(home, "hive"))}\nagent_socket=\nsealed=${quoted(sealed)}\nhidden_places=${quoted(hidden(env).join("\n"))}\n${scriptText("sandbox.sh")}`;
+  const said = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_args\nfor arg in "\${args[@]}"; do case $arg in UNREADABLE*=*) printf '%s\\n--\\n' "$arg" ;; esac; done`], {
+    encoding: "utf8",
+    env: { ...env, PATH: process.env.PATH },
+  });
+  assert.equal(said.status, 0, said.stderr);
+  const defaults = hidden({}).map((place) => path.join(home, place.slice("~/".length)));
+  const moved = [path.join(home, "gh-link"), path.join(elsewhere, "xdg/git/credentials"), ...[".claude.json", "history.jsonl", "projects"].map((file) => path.join(home, "claude-link", file))];
+  const unreadable = [...defaults, ...moved, path.join(home, "Library/Keychains"), sealed].flatMap(placesOf);
+  assert.ok(unreadable.includes(path.join(elsewhere, "gh")) && unreadable.includes(path.join(elsewhere, "claude/projects")), "where a link leads is there");
+  assert.ok(defaults.includes(path.join(home, ".aws")), "the cloud sign-ins are among them");
+  const start = placesOf(path.join(home, "claude-link/.credentials.json")).map((place) => `^${plain(place)}`);
+  assert.deepEqual(said.stdout.split("\n--\n"), [`UNREADABLE=${unreadable.join("\n")}`, `UNREADABLE_START=${start.join("\n")}`, ""]);
+});

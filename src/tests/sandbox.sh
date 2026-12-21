@@ -12,6 +12,9 @@
 # - ${agent_socket-}: the ssh-agent's socket, as SSH_AUTH_SOCK named it for hive, which the tests can't connect to or
 #   open. A worker takes SSH_AUTH_SOCK out of what worker.sh gets, so it can't come from there.
 # - $sealed: a file that the sandbox hides, which HIVE_SANDBOX names inside it.
+# - $hidden_places: what the agents' sandbox hides, which the tests can't read either, as hidden in
+#   src/agent/hidden.ts has it on the machine that runs them, one to a line. One that starts with ~/ is in the home
+#   folder, and one that ends in * is all whose path starts with the rest.
 # - ${git_rules-}: what of git's folders the tests can't write, as tests.ts has
 #   it, one rule to a line: a word, a space and a full path. With deny, nothing in
 #   the path can be written, and with allow, all can again. deny-start is all whose
@@ -112,6 +115,18 @@ socket_lines() {
 # Puts in args what sandbox-exec is to be given before the command, for the sandbox of sandbox.sb.
 sandbox_args() {
   local profile place
+  local -a unreadable=() starts=()
+  # What the agents can't read either, with ~/ as the home folder. One that ends in * is all whose path starts so.
+  while IFS= read -r place; do
+    [ -n "$place" ] || continue
+    case $place in
+      '~/'*) place=$HOME/${place#'~/'} ;;
+    esac
+    case $place in
+      *'*') starts+=("${place%'*'}") ;;
+      *) unreadable+=("$place") ;;
+    esac
+  done <<< "${hidden_places-}"
   args=(-p "$sandbox_profile")
   # All that the tests can write: the folders of their run, the temporary folders, /dev, and the caches of npm and of
   # other tools in the home folder.
@@ -121,7 +136,8 @@ sandbox_args() {
   done <<< "${writable-}"
   if [ -n "${TMPDIR-}" ]; then set -- "$@" "${TMPDIR%/}"; fi
   args+=(-D "WRITABLE=$(places "$@" /private/tmp /private/var/tmp /private/var/folders /dev "$HOME/.npm" "$HOME/.cache" "$HOME/Library/Caches")")
-  args+=(-D "UNREADABLE=$(places "$HOME/.hive" "$HOME/.ssh" "$HOME/.config/gh" "$HOME/Library/Keychains" "$sealed")")
+  args+=(-D "UNREADABLE=$(places ${unreadable[@]+"${unreadable[@]}"} "$HOME/Library/Keychains" "$sealed")")
+  args+=(-D "UNREADABLE_START=$(places ${starts[@]+"${starts[@]}"} | while IFS= read -r place; do echo "^$(plain_regex "$place")"; done)")
   set --
   # The shell's profiles, and what git and Claude Code run commands from: git's own config, in the home folder and
   # in its folder of XDG_CONFIG_HOME, or ~/.config, and Claude Code's settings, with their hooks, and its

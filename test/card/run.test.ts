@@ -10,6 +10,7 @@ import { answerGate, runCard } from "../../src/card/run.ts";
 import { MOST_TIMES, approves, position } from "../../src/card/position.ts";
 import type { StartCard } from "../../src/card/run.ts";
 import { cardsShown } from "../../src/card/step.ts";
+import { startCard } from "../../src/card/start.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { CardStart, CaseCard, Handoff, Run } from "../../src/card/run-types.ts";
@@ -82,6 +83,48 @@ test("a gate in the spec asks after its step every time, and only approving goes
   assert.ok(messages[0]!.includes(`Once you hand off, a human is asked: "${gate.prompt}"`));
   assert.ok(messages[1]!.includes("hand off the whole of it again"));
 });
+
+// Each is the labels that the run kept, the step it starts at, what its agents hand off, what the human answers at each gate, and the steps that ran.
+const LABELLED: [string[], string, string[], string[], string[]][] = [
+  [[], "plan", [plan, noGitHub], [], ["plan", "build"]],
+  [["Flow/research"], "plan", [plan, noGitHub], [], ["plan", "build"]],
+  [["Flow/approve-plan"], "plan", [plan, plan, noGitHub], ["Print a bare number.", "approve"], ["plan", "plan", "build"]],
+  [["Flow/research", "Flow/approve-plan"], "research", [answered("main", { status: "done", handoff: "Do 1.", next: "plan" }), plan, noGitHub], ["approve"], ["research", "plan", "build"]],
+];
+
+for (const [labels, start, outputs, answers, steps] of LABELLED) {
+  test(`the default factory's gate after plan asks only a card with the label Flow/approve-plan, with ${labels.join(" and ") || "no labels"}`, async (t) => {
+    const claude = fakeClaude(t, outputs);
+    const run: Run = { ...newRun("A card", claude.folder), start, ...(labels.length > 0 ? { labels } : {}) };
+
+    for (const answer of answers) {
+      assert.equal(await runCard(factory, run), "gate", "it stops after plan");
+      assert.equal(position(factory, run).gate?.name, "approve-plan");
+      answerGate(factory, run, answer);
+    }
+    assert.equal(await runCard(factory, run), "failed", "it goes on to build, whose agent can't be signed in");
+    assert.deepEqual(run.handoffs.map(({ step }) => step), steps);
+    const planned = claude.calls()[steps.indexOf("plan")]!.message;
+    assert.equal(planned.includes("Once you hand off, a human is asked"), answers.length > 0, "plan's agent is told of the gate only where it asks");
+  });
+}
+
+/** Each row is the labels of a card as it starts, and those that its run keeps: only those that a gate of the default factory asks for. */
+const KEPT: [labels: string[], kept: string[] | undefined][] = [
+  [["Flow/approve-plan", "Bug", "Flow/research"], ["Flow/approve-plan"]],
+  [["Bug", "Flow/research"], undefined],
+  [[], undefined],
+];
+for (const [labels, kept] of KEPT) {
+  test(`a card that starts with ${labels.join(", ") || "no labels"} keeps ${kept?.join(", ") ?? "no labels"} with its run`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { run, free } = startCard(checkout, path.join(import.meta.dirname, "../../factories/default"), { card: "A card", labels });
+    free();
+    assert.equal(run.start, labels.includes("Flow/research") ? "research" : "plan");
+    assert.deepEqual(readRun(run.folder)!.labels, kept);
+    assert.equal("labels" in readRun(run.folder)!, kept !== undefined);
+  });
+}
 
 test("a card is broken down only after the gates of its step, and until that is finished an answer sends it back", async (t) => {
   const gate = { name: "approval", prompt: "Approve the plan, or say what to change.", outputs: "Approved." };

@@ -8,7 +8,7 @@ import type { Card } from "./card.ts";
 import { HiveError } from "../error.ts";
 import { noteCardEvent } from "./events.ts";
 import { designsOf } from "../spec/designs-of.ts";
-import { firstStep, readFactory } from "../spec/factory.ts";
+import { firstStep, gateLabels, readFactory } from "../spec/factory.ts";
 import { spaceOf } from "../spec/space.ts";
 import { agentLeft } from "./stop.ts";
 import { agentLeftIn, lockRun, lockStart, readRun, saveRun } from "./run-file.ts";
@@ -47,13 +47,16 @@ export function isStartedElsewhere(error: unknown, repo: string, name: string): 
  */
 export function startCard(checkout: string, factory: string, { card, labels, issue }: Card, byWatch = false): Started {
   spaceOf(checkout); // Every start comes through here, so this is what keeps a repo with no space from getting a card.
-  const start = firstStep(readFactory(factory), labels); // When the factory can't be read, nothing is made.
+  const read = readFactory(factory); // When the factory can't be read, nothing is made.
+  const start = firstStep(read, labels);
+  // The labels that its gates ask for are settled now too, as the start is, so that a later change of label moves nothing.
+  const gated = gateLabels(read, labels);
   // Until the run is saved, the watch and Herdr would take the worktree for one whose start was cut off.
   const started = lockStart(checkout, cardName(card));
   if (started === null) throw new BeingStarted("This card is being started already, in another terminal.");
   try {
     const { folder, branch } = makeWorktree(checkout, card, (latest) => designsOf(checkout, latest)); // The space's designs too, which git/worktree.ts can't read itself.
-    const run: Run = { factory: path.resolve(factory), card, issue, folder, started: new Date().toISOString(), start, ...(byWatch ? { byWatch } : {}), handoffs: [] };
+    const run: Run = { factory: path.resolve(factory), card, issue, folder, started: new Date().toISOString(), start, ...(gated.length > 0 ? { labels: gated } : {}), ...(byWatch ? { byWatch } : {}), handoffs: [] };
     let free: (() => void) | undefined;
     try {
       free = holdRun(folder);
