@@ -12,7 +12,7 @@ import type { IssueName } from "../trackers/tracker.ts";
 /** How often one step may run, or the watch may send a card back, without getting anywhere, so that a card that keeps going round stops by itself. */
 export const MOST_TIMES = 5;
 
-/** How often one step may send a card back to the same earlier step with no word from the human in between, before it asks them. */
+/** How often one step may send a card back to the same earlier step before it asks the human, since their last word or the watch's last send-back, as lastWord has it. */
 const MOST_SEND_BACKS = 3;
 
 /** What a step that needs the human waits at, as if the spec had a gate there. */
@@ -72,9 +72,10 @@ function lastWord({ handoffs, told = [] }: Run): number {
 /**
  * The gate that the run waits at when its last hand-off sends the card back to
  * a step that the same step has sent it back to as often as it may since the
- * last word on it, or undefined. A step sends the card back when it hands on to
- * one that the factory lists before it and that had run by then, so the way
- * forward again, as from build to review, doesn't count.
+ * human's last word or the watch's last send-back, or undefined. A step sends
+ * the card back when it hands on to one that the factory lists before it and
+ * that had run by then, so the way forward again, as from build to review,
+ * doesn't count.
  */
 function sendBackGate(factory: Factory, run: Run): Gate | undefined {
   const { handoffs } = run;
