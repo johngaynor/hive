@@ -13,6 +13,7 @@ import type { Run } from "./run-types.ts";
 import { readRepo } from "../spec/commands.ts";
 import { readFactory } from "../spec/factory.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
+import { plain } from "../plain.ts";
 
 /**
  * Files each test that failed in the runs that the newest passed run of all the
@@ -42,11 +43,16 @@ export async function fileFlaky(checkout: string, run: Run): Promise<void> {
       const put = await putInIssue(place, { title, text, label, from: fromOfCase(repo, testCase) }, null);
       const { name: issue, title: its, link } = put.issue;
       const how = put.isNew ? "hive made it an issue" : "hive added it as a comment to the open issue for its case";
-      console.error(`The tests failed on this same code in an earlier run, so ${testCase} is flaky, and ${how}: ${issue} ${its}, ${link}`);
+      say(`The tests failed on this same code in an earlier run, so ${testCase} is flaky, and ${how}: ${issue} ${its}, ${link}`);
     }
   } catch (error) {
-    console.error(`hive couldn't file the tests that failed on this same code in an earlier run as cards: ${wrongWith(error)}`);
+    say(`hive couldn't file the tests that failed on this same code in an earlier run as cards: ${wrongWith(error)}`);
   }
+}
+
+/** Says it on stderr, with a sign for each control character, since it has what others wrote: the test's name, the issue's title and what a tracker said. */
+function say(text: string): void {
+  console.error(plain(text));
 }
 
 /** The case of a test that failed, as the pr step's cards have it: its file from the repo's root and its full name, or the name alone when the report gave no file. */

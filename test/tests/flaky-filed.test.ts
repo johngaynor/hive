@@ -17,12 +17,13 @@ const TITLE = "Fix the flaky test: a test";
 /** What gh prints when asked for the open issues of acme/api, which has none, for the repo with its label Flow/research, and once it has made the issue 21. */
 const NO_OPEN = JSON.stringify({ data: { repository: { nameWithOwner: "acme/api", viewerPermission: "WRITE", issues: { nodes: [], pageInfo: { hasNextPage: false } } } } });
 const HOME = JSON.stringify({ data: { repository: { id: "home", nameWithOwner: "acme/api", viewerPermission: "WRITE", label: { id: "research", name: "Flow/research" } } } });
-const MADE = JSON.stringify({ data: { createIssue: { issue: { id: "id-21", number: 21, title: TITLE, url: ghLink(21), state: "OPEN" } } } });
+/** The issue's title as GitHub has it once someone has put control characters in it. */
+const MADE = JSON.stringify({ data: { createIssue: { issue: { id: "id-21", number: 21, title: `${TITLE}\x1b[2J`, url: ghLink(21), state: "OPEN" } } } });
 
-/** Each row is what gh does, and what the second run of the tests says of the flaky test on stderr. */
+/** Each row is what gh does, and what the second run of the tests says of the flaky test on stderr, with a sign for each control character that others wrote. */
 const FILED: [what: string, gh: (string | Error)[], said: RegExp][] = [
-  ["gh makes the issue", [NO_OPEN, HOME, MADE], new RegExp(`^The tests failed on this same code in an earlier run, so test/a\\.test\\.ts > a test is flaky, and hive made it an issue: #21 ${TITLE}, ${ghLink(21)}$`, "m")],
-  ["gh fails", [new Error("It is down.")], /^hive couldn't file the tests that failed on this same code in an earlier run as cards: .+$/m],
+  ["gh makes the issue", [NO_OPEN, HOME, MADE], new RegExp(`^The tests failed on this same code in an earlier run, so test/a\\.test\\.ts > a test is flaky, and hive made it an issue: #21 ${TITLE}␛\\[2J, ${ghLink(21)}$`, "m")],
+  ["gh fails", [new Error("It is \x1b[2J down.")], /^hive couldn't file the tests that failed on this same code in an earlier run as cards: .*It is ␛\[2J down\..*$/m],
 ];
 
 for (const [what, gh, said] of FILED) {

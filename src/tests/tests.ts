@@ -112,6 +112,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   if (services !== null || dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, before it notes or logs a run.
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
+  let tested: Tested;
   try {
     const card = inStep ? headOf(run.card) : undefined;
     const some = areas.length > 0 ? areas : undefined;
@@ -133,12 +134,13 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
       const keep = services === null ? undefined : () => keepResults(checkout, step!);
       return counted(checkout, through ?? (await testNoted(checkout, { areas, env: services ?? {}, keep })), { card, areas: some });
     };
-    const { code, stopped } = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
-    if (step !== undefined && code === 0 && !stopped && some === undefined) await fileFlaky(checkout, run!); // It never throws.
-    return code;
+    tested = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
   } finally {
     free();
   }
+  // Once the tests are free again, since the trackers can take a while. It never throws.
+  if (step !== undefined && tested.code === 0 && !tested.stopped && areas.length === 0) await fileFlaky(checkout, run!);
+  return tested.code;
 }
 
 /** Into how many shards the repo's hive.yaml on origin's default branch splits a run of all the tests of `checkout`, or null for none. When that can't be read, they run as one, and it says why. */
