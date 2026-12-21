@@ -8,7 +8,7 @@
 
 import path from "node:path";
 import { heldBackOf } from "../repo/commands.ts";
-import { REVIEW_ROLE, readFactory } from "../spec/factory.ts";
+import { REVIEW_ROLE, readFactory } from "../factory/factory.ts";
 import { mergePull, requiresCheck, turnOffAutoMerge, turnOnAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import { noteDid } from "../card/log.ts";

@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { cardsOf } from "../../herdr/mods/hive/cards.ts";
-import { END } from "../../src/spec/factory.ts";
+import { END } from "../../src/factory/factory.ts";
 import { readLog } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { agentIn, agentLeftIn, isLocked, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";

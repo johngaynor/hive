@@ -26,7 +26,7 @@ import { plain } from "../plain.ts";
 import { runToReport } from "../routine/report-card.ts";
 import { routines } from "../routine/routine.ts";
 import { readRepo } from "../repo/commands.ts";
-import { readFactory, readRoutine } from "../spec/factory.ts";
+import { readFactory, readRoutine } from "../factory/factory.ts";
 import { factoryOf, spaceLabel, spaceOf, whoseFactory } from "../spec/space.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import { leftOpen } from "../watch/watch-close.ts";

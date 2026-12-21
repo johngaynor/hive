@@ -20,7 +20,7 @@ import { HIVE } from "../git/code.ts";
 import { countUse } from "./compute.ts";
 import type { Use } from "./compute.ts";
 import { HiveError, saidBy } from "../error.ts";
-import { readFactory } from "../spec/factory.ts";
+import { readFactory } from "../factory/factory.ts";
 import { failedPart, forAgent } from "./failed.ts";
 import { noteInUse } from "./in-use.ts";
 import { hidden } from "../agent/hidden.ts";

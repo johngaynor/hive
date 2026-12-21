@@ -17,7 +17,7 @@ import { sourceOf } from "../../../src/card/source.ts";
 import { COMMANDS_FILE, parseHiveFile } from "../../../src/repo/commands.ts";
 import { readEnded } from "../../../src/routine/ended.ts";
 import type { EndedRoutine } from "../../../src/routine/ended.ts";
-import { END, readFactory, readRoutine } from "../../../src/spec/factory.ts";
+import { END, readFactory, readRoutine } from "../../../src/factory/factory.ts";
 import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/card/log.ts";
 import type { Did, Entry } from "../../../src/card/log.ts";
 import { readAt } from "../../../src/git/origin.ts";

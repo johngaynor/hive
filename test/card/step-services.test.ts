@@ -9,7 +9,7 @@ import { parse } from "yaml";
 import { readLimitWait } from "../../src/agent/limit-wait.ts";
 import type { LimitWait } from "../../src/agent/limit-wait.ts";
 import { clock as resetClock } from "../../src/agent/resets.ts";
-import type { StepServices } from "../../src/spec/factory.ts";
+import type { StepServices } from "../../src/factory/factory.ts";
 import { cardsShown, runStep } from "../../src/card/step.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { SERVICES_YAML, answered, clonedRepo, commands, event, fakeClaude, fakeDocker, newRun, until } from "../fake-claude.ts";

@@ -441,7 +441,9 @@ gh repo edit --enable-auto-merge --enable-squash-merge
 | Packages | `package.json`, its lock file and `.npmrc` | A change can bring in someone else's code, which runs with the tests, and can change what a test command does |
 | What instructs agents | `CLAUDE.md`, `REVIEW.md`, `.claude/` and `.mcp.json` | A change tells every later agent what to do, and can give it more tools and permissions |
 | What agents may run | The scripts that [`commands`](#more-commands-for-the-agents) names | The command stays the same, but a change to its script has it do something else |
-| Code that decides who may do what | In hive's own repo, the files in `src/` that decide what agents may do and what merges | A change can take a limit away for all that comes after it |
+| Code that runs by itself once merged | In hive's own repo, all of `src/`, `herdr/` and `schemas/` | A change can take a limit away for all that comes after it, or run any command with your rights |
+
+In a repo whose merged code runs by itself, as hive's own does once the watch pulls it and restarts into it, list the whole of that code, not only the files that seem to decide what agents may do. Any file there can run a command with your rights, outside any sandbox, and so can weaken every limit at once.
 
 List a file before it is there, such as `.mcp.json`, when adding it would matter as much. Add any others that matter, such as the repo's migrations:
 
@@ -1070,6 +1072,7 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
   - Tests that run with no dispatcher, in the checkout, run in the same sandbox, whether you, a card's agent or a routine's runs `hive test`. Where it can't start, `hive test` fails and says why, and the tests don't run. In the checkout, they also can't write what of git's folders could have git run a program, or what hive keeps there: the shared git folder's `config` and `hooks`, the git folders of the repo's submodules, in its `modules`, and of its other worktrees, those that are made while they run too, the checkout's `.git`, and the `commondir`, `gitdir` and `config.worktree` of the checkout and of the repo's main one, and every file of hive's in git's folders, whose names start with `hive-`, such as a card's `hive-run.json` and its hold, but for the report of their run. Commits and other git in the checkout work as ever, but `git worktree add` and `git worktree remove` don't. With no dispatcher, `hive test` doesn't run the tests of the checkout of hive that runs it, since they would write its `node_modules`, which hive runs outside the sandbox. Start the dispatcher, or run `just test` yourself there.
 - **A run has 1 hour,** from when its tests get their turn, and nothing changes that. Then the dispatcher stops them with all that they started, its `hive test` says so and fails, and the next run starts. The wait in the queue doesn't count, and has no limit. The hour goes by the clock, so time that your computer sleeps meanwhile counts.
 - **Stopping `hive test`** takes its run out of the queue, or stops its tests, at once. So does killing it, about 30 seconds later.
+- **`hive dispatcher purge` cancels every run that the dispatcher has,** waiting or running, such as when the rules for test runs have changed while many wait. The tests of each run that a machine has stop there. It prints a line for each card, routine or checkout that had runs cancelled, by the name that the Dispatcher tab uses, as in `LAB-1228: 4 runs cancelled`, then `7 runs cancelled. Each hive test has ended as failed, and says to run the tests again.`, and ends with 0. Each of those `hive test` prints `The dispatcher's runs were purged, so this run was cancelled. Run the tests again.` and ends as failed, once also for a run in shards, with no list of failed tests. The Dispatcher tab says `Cancelled, since the dispatcher's runs were purged` for each run. The dispatcher goes on, and takes the next `hive test` as ever. With no runs, it prints `The dispatcher has no runs to cancel.` and ends with 0, and with no dispatcher running, it says so and ends with 1.
 - **Ctrl-C stops the dispatcher,** and you can [start it again at any moment](#when-the-dispatcher-stops). While none runs, a new `hive test` runs the tests in the checkout.
 - **It starts itself again after a change to hive's own code,** once the checkout of hive that it runs from has the commit, [with no run lost](#when-the-dispatcher-stops).
 
@@ -1507,6 +1510,10 @@ plan: 40 runs, 118 minutes, $21.45
 review: 44 runs, 96 minutes, $18.02
 
 Sent back from review to build: 6 times, on 5 cards
+Findings: 7, on 4 cards
+  4 Important: missing error check
+  2 Not met: test not seen to fail
+  1 Minor: unclear name
 Asked the human: 9 times, on 7 cards
 Test runs that failed: 14, on 8 cards
 Flaky runs: 3, on 2 cards
@@ -1514,7 +1521,11 @@ Flaky runs: 3, on 2 cards
 
 The tests of a step say how many of their minutes they waited in line for a machine, from the `waited` of the lines that have it. With no `waited` on any of a step's lines, its line has no such part.
 
-The last four lines count the reviews that handed off with `next` back to build, the steps that ended `needs-human`, the runs of the tests that ended `failed`, and the flaky runs, each with how many cards they were on. Two runs of a card count as two cards, and a routine's runs of the tests count as runs but are on no card. With no flaky run, the last line is `Flaky runs: 0`. With no log yet, it says that nothing is logged. A line that it can't read, such as one cut off when the power went, is skipped, and a note at the end says how many were.
+The lines after the steps count the reviews that handed off with `next` back to build, the findings that the steps logged, the steps that ended `needs-human`, the runs of the tests that ended `failed`, and the flaky runs, each with how many cards they were on.
+
+`Findings` counts every item of every line's `findings`, whatever its step, and the cards of those lines. Under it is a line for each kind, a kind being a grade with a class, compared with no regard to case and shown as it was first logged, with how many there were. The kinds go by count, largest first, and those with the same count by grade and then class, in the order of the alphabet. At most 10 are shown, and a last line such as `  and 3 more kinds` says how many more there are. A line with no `findings`, as an older hive wrote, counts as none, as does an item without a string `grade` and `class`. With no finding, the line is `Findings: 0`, with no kinds under it.
+
+In all of these lines, two runs of a card count as two cards, and a routine's runs of the tests count as runs but are on no card. With no flaky run, the last line is `Flaky runs: 0`. With no log yet, it says that nothing is logged. A line that it can't read, such as one cut off when the power went, is skipped, and a note at the end says how many were.
 
 A flaky run is a run of all the tests that failed, and that a run of all of them that passed on the same `tree` followed, in the same run of the card, or by the same routine. So the code that failed passed unchanged, and the failure wasn't the card's own. Each such failure counts, so two failures and then a pass on the same tree are two. A run of only some areas doesn't count, on either side, since two of those may have run other tests. Nor does a run that was stopped, which has no line of how it ended, nor a line with no `tree`, as those from before hive kept it.
 
