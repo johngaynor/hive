@@ -188,6 +188,7 @@ const notMet = { grade: "Not met", class: "test missing" };
 /** Each row is how a step with x-findings ends, the findings it gives, and those that its end line then has. */
 const FOUND: [what: string, answer: object, line: Partial<Entry>][] = [
   ["done with two findings, padded with spaces", { status: "done", handoff: "Sent back.", next: "build", findings: [{ grade: " Important ", class: "  missing error check\t" }, { grade: "Not met", class: " test missing" }] }, { event: "done", next: "build", findings: [missing, notMet] }],
+  ["done with one that says who found it first, padded with spaces, and one that doesn't", { status: "done", handoff: "Sent back.", next: "build", findings: [{ ...missing, by: " defects\t" }, notMet] }, { event: "done", next: "build", findings: [{ ...missing, by: "defects" }, notMet] }],
   ["needs-human with one", { status: "needs-human", handoff: "Build again?", findings: [missing] }, { event: "needs-human", findings: [missing] }],
   ["failed with one", { status: "failed", handoff: "It can't be checked.", findings: [notMet] }, { event: "failed", findings: [notMet] }],
   ["an empty list", { status: "done", handoff: "All met.", next: "qa", findings: [] }, { event: "done", next: "qa" }],

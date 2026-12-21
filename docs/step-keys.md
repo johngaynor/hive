@@ -94,9 +94,9 @@ review:
   x-findings: true
 ```
 
-Its agent is then asked for a list, `findings`, beside its hand-off, of at most 50 items. Each has a `grade` and a `class`, each one line of at most 100 characters. It is told to give one for each finding that the step's own rules say to give there, and that the list goes to hive's log and no one reads it in place of the hand-off, which still says all of it. With `false`, or without the key, it is asked for none. hive refuses a factory where it is anything else. The default factory has it on `review` alone.
+Its agent is then asked for a list, `findings`, beside its hand-off, of at most 50 items. Each has a `grade` and a `class`, and can have a `by`, who found it first, each one line of at most 100 characters. It is told to leave `by` out unless the step's own rules ask for it. It is told to give one for each finding that the step's own rules say to give there, and that the list goes to hive's log and no one reads it in place of the hand-off, which still says all of it. With `false`, or without the key, it is asked for none. hive refuses a factory where it is anything else. The default factory has it on `review` alone.
 
-- **The step's prompt says what a finding is.** hive names no grade and no class. The default factory's `review.md` has the grades `Critical`, `Important` and `Minor` for a finding, and `Not met` for a Done when item, with its classes, and says not to give again the findings of an earlier round.
+- **The step's prompt says what a finding is.** hive names no grade, no class and no finder. The default factory's `review.md` has the grades `Critical`, `Important` and `Minor` for a finding, and `Not met` for a Done when item, with its classes, and says not to give again the findings of an earlier round. It asks for `by` on each: `reviewer`, or the reader that found it first, `defects`, `security` or `tests`.
 - **Only [the log](the-log.md#the-log) keeps them.** The step's end line has them as `findings`, whatever its status, but for a `crashed` or `killed` line. They change nothing about where the card goes.
 
 ## Bringing up a step's services
