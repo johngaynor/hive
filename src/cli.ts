@@ -1,29 +1,23 @@
 #!/usr/bin/env node
-// The command line: parses the command and dispatches it, to a function of its
-// group's file in src/cli/ or of its own here, which calls the engine and
-// prints what it gives back.
+// The command line: parses the command and dispatches it to a function of its
+// group's file in src/cli/, which calls the engine and prints what it gives
+// back.
 
-import { homedir } from "node:os";
-import path from "node:path";
 import { inspect } from "node:util";
-import { readRepo } from "./spec/commands.ts";
-import { changedAreas } from "./tests/changed.ts";
-import { compute } from "./tests/compute.ts";
 import { CARRY_ON } from "./card/detach.ts";
 import { HiveError } from "./error.ts";
 import { graphOf, mermaid, readFactory } from "./spec/factory.ts";
-import type { Factory } from "./spec/factory.ts";
 import { pair, sendTest, unpair } from "./notify/run.ts";
-import { RECIPES, composeFile, serviceAddresses, serviceLines } from "./spec/services.ts";
 import { factoryOf, listSpaces } from "./spec/space.ts";
-import type { SpaceListing } from "./spec/space.ts";
-import { runTests } from "./tests/tests.ts";
-import { worktreesOf, wrongWith } from "./git/worktree.ts";
+import { wrongWith } from "./git/worktree.ts";
 import { answer, carryOn, doRoutine, log, outliving, resume, start, stop, watch, watching } from "./cli/cards.ts";
 import { design, designCard, designSaved } from "./cli/design.ts";
+import { factoriesText, show } from "./cli/factories.ts";
 import { checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
 import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, unpaired, worker } from "./cli/install.ts";
+import { services } from "./cli/services.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
+import { compute, runTests, testChanged } from "./cli/tests.ts";
 import { USAGE } from "./cli/usage.ts";
 
 process.on("uncaughtException", crash); // Such as one thrown in a callback, which the catch below doesn't get.
@@ -84,68 +78,4 @@ function crash(error: unknown): never {
   complain(inspect(error));
   tellWatch(wrongWith(error));
   process.exit(1);
-}
-
-function show(factory: Factory): string {
-  const lines = [`${factory.name}, for ${factory.repos.join(", ") || "any repo"}`, `Starts at ${factory.first}`];
-  for (const { label, step } of factory.labelled) lines.push(`Starts at ${step}, for a card with the label ${label}`);
-  for (const step of Object.values(factory.steps)) {
-    const own = step.agent === factory.mainAgent ? "the main agent" : "a fresh session";
-    lines.push("", `${step.name} (${step.agent}, ${own})`);
-    if (step.model !== "") lines.push(`  runs on ${step.model}`);
-    if (step.web) lines.push("  can search the web and read pages");
-    if (!step.push) lines.push("  may not commit, push or open a pull request");
-    if (step.services !== "none") lines.push(`  brings up services: ${typeof step.services === "string" ? step.services : step.services.join(", ")}`);
-    if (step.keepServices) lines.push("  keeps its services up while its pull request is open");
-    for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}${gate.label === undefined ? "" : ` Only for a card with the label ${gate.label}`}`);
-    for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
-  }
-  return lines.join("\n");
-}
-
-/** Each space, for a person: which factory it uses or why none, whether it has a CLAUDE.md that its cards' steps are given, then its own factories and hive's, with what is wrong with each that can't be used. */
-function factoriesText(spaces: SpaceListing[]): string {
-  if (spaces.length === 0) return `There are no spaces in ${path.join(homedir(), ".hive/spaces")}.`;
-  const indent = (text: string, by: string) => text.split("\n").map((line) => `${by}${line}`).join("\n");
-  return spaces
-    .map(({ name, folder, claudeMd, uses, problem, factories }) => {
-      const lines = [`${name}, in ${folder}`];
-      if (uses !== undefined) lines.push(`  Uses ${uses.called}`);
-      lines.push(claudeMd ? "  Has a CLAUDE.md, which each step of its cards is given" : "  Has no CLAUDE.md");
-      if (problem !== undefined) lines.push(`  No card of it starts:`, indent(problem, "    "));
-      for (const [whose, title] of [["space", "Its own factories:"], ["hive", "hive's factories:"]] as const) {
-        const listed = factories.filter((factory) => factory.whose === whose);
-        if (listed.length === 0) continue;
-        lines.push(`  ${title}`);
-        for (const factory of listed) {
-          const hides = factory.hides ? `, which hides hive's factory ${factory.name}` : "";
-          if (factory.problems === undefined) lines.push(`    ${factory.name}${hides}`);
-          else lines.push(`    ${factory.name}${hides}, ${hides === "" ? "which" : "and"} can't be used:`, ...factory.problems.map((one) => indent(`- ${one}`, "      ")));
-        }
-      }
-      return lines.join("\n");
-    })
-    .join("\n\n");
-}
-
-/** Lists the services that the hive.yaml of the repo this is in names, as comments, then the Compose file that would run them in this checkout, so that all of it can be saved as that file. */
-function services(): string {
-  const here = checkout();
-  const { repo } = worktreesOf(here);
-  const { services: named } = readRepo(repo);
-  if (Object.keys(named).length === 0) return `The hive.yaml of ${repo} names no service. Name each one under services, with its recipe: ${RECIPES.join(", ")}.`;
-  const lines = serviceLines(named).map((line) => `#   ${line}`);
-  const { hosts, why } = serviceAddresses();
-  if (why !== undefined) console.error(why); // Not with the rest, which is the Compose file as it stands.
-  const [loopback, ...others] = hosts;
-  const also = others.length === 0 ? "" : `, a command service's also on ${others.join(" and ")}`;
-  const note = `# The Compose file that hive would run for them, with each port published on ${loopback}${also}, and each host port left to Docker:`;
-  return [`# The services that the hive.yaml of ${repo} names:`, ...lines, note, composeFile(named, here, hosts).trimEnd()].join("\n");
-}
-
-/** Runs the test areas of what has changed in `folder`, or all the tests, having said which and why. */
-async function testChanged(folder: string): Promise<number> {
-  const { areas, says } = changedAreas(folder);
-  complain(says);
-  return runTests(folder, areas);
 }
