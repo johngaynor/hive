@@ -186,10 +186,16 @@ const pullFile = (number: number | string) => `pull-${number}.md`;
  * Puts the runs of the tests of the repo that `checkout` is of, over the last
  * `days`, in USES_FILE in USES_FOLDER in `folder`, the routine's checkout, a
  * line each, the oldest first and without their card, which git ignores there.
- * Gives back how many there were.
+ * Gives back how many there were. Throws a HiveError when they can't be read,
+ * so that the agent isn't told that there were none.
  */
 function giveUses(checkout: string, folder: string, days: number): number {
-  const uses = usesOf(path.basename(worktreesOf(checkout).repo), days);
+  let uses: ReturnType<typeof usesOf>;
+  try {
+    uses = usesOf(path.basename(worktreesOf(checkout).repo), days);
+  } catch (error) {
+    throw new HiveError(`The runs of the tests in ~/.hive/compute.jsonl couldn't be read: ${(error as Error).message}`);
+  }
   ignoreFolder(folder, USES_FOLDER);
   mkdirSync(path.join(folder, USES_FOLDER), { mode: 0o700 });
   writeOwn(path.join(folder, USES_FOLDER, USES_FILE), uses.map((use) => `${JSON.stringify(use)}\n`).join(""));
