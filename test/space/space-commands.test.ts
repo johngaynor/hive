@@ -912,9 +912,12 @@ const RENAME_REFUSED: [what: string, ask: (t: TestContext, old: string, now: str
     },
     GIT_CANT,
   ],
+  ["a link leads to a worktree whose repo is gone", (t, old, now) => (rmSync(lockedRepo(t, old, (repo) => makeWorktree(repo, "A card").folder), { recursive: true }), [old, now]), GIT_CANT],
   [
     "git refuses a repo of the space, as one that another user owns",
     (t, old, now) => {
+      setEnv(t, "GIT_CONFIG_NOSYSTEM", "1"); // The machine's own settings may have git take every repo, with safe.directory.
+      setEnv(t, "GIT_CONFIG_GLOBAL", "/dev/null");
       setEnv(t, "GIT_TEST_ASSUME_DIFFERENT_OWNER", "1"); // Git's own tests set it, to have git take each repo for another user's.
       return [old, now];
     },
@@ -1415,6 +1418,22 @@ const TWO_COUNTED: [what: string, second: string, answers: (old: string) => (obj
     ["LAB"],
     [SAYS_BOTH],
     (_, space) => ["loop", ".loop"].forEach((name) => symlinkSync(name, path.join(space, "repos", name))),
+  ],
+  [
+    "name the same team, beside links to a repo's own .git, to a bare repo in a checkout and to a folder whose .git leads to a bare repo",
+    "issues: LAB\n",
+    (old) => [ONE_LEFT(old)],
+    ["LAB"],
+    [SAYS_BOTH],
+    (_, space, repos) => {
+      const project = path.join(path.dirname(repos[0]!), "project");
+      git(repos[0]!, "init", "--quiet", "--bare", "inner.git");
+      git(path.dirname(project), "init", "--quiet", "--bare", "project/.bare");
+      writeFileSync(path.join(project, ".git"), "gitdir: ./.bare\n");
+      symlinkSync(path.join(repos[0]!, ".git"), path.join(space, "repos/own"));
+      symlinkSync(path.join(repos[0]!, "inner.git"), path.join(space, "repos/inner"));
+      symlinkSync(project, path.join(space, "repos/project"));
+    },
   ],
   [
     "name the same team, beside a second link to one and a link to a worktree of it",

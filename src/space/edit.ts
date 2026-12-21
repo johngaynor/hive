@@ -233,7 +233,7 @@ function spacesList(all: string): string {
   return names.length === 0 ? "There are no spaces." : `The spaces are: ${names.join(", ")}`;
 }
 
-/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, once each, in order, also when it has none or more than one. What leads to no git checkout is left out, such as a stray .DS_Store or a link that leads nowhere or to itself, but not a repo whose link starts with a dot, as .dotfiles. It refuses, as `refuse` makes it, when it may not read the `repos` or what a link leads to, and when git can't open the .git of a repo that is there. */
+/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, once each, in order, also when it has none or more than one. What leads to no git checkout is left out, such as a stray .DS_Store, a bare repo or a link that leads nowhere or to itself, but not a repo whose link starts with a dot, as .dotfiles. It refuses, as `refuse` makes it, when it may not read the `repos` or what a link leads to, and when git can't open the .git of a repo that is there. */
 function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
   const repos = path.join(space, "repos");
   const unread = (file: string, what: string, error: unknown) => refuse(`${file} can't be read, so hive can't tell ${what}: ${error instanceof Error ? error.message : String(error)}`);
@@ -259,7 +259,7 @@ function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
     if (holds === null) return []; // It is in no checkout.
     try {
       git(main, "rev-parse", "--resolve-git-dir", holds); // Git passes over a .git that it can't open, and may take a repo further up in its place.
-      git(main, "rev-parse", "--show-toplevel");
+      if (git(main, "rev-parse", "--is-inside-work-tree") !== "true") return []; // It is a bare repo, or a repo's own .git.
       return [real(worktreesOf(main).repo)];
     } catch (error) {
       throw refused(new Error(`git can't open ${holds}: ${saidBy(error)}`));
