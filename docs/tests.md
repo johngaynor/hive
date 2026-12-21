@@ -27,7 +27,7 @@ It has about 5,000 characters at most, and cuts a long error short. So when many
 
 **An agent always sees that part whole.** Claude Code shows an agent only some of a long output when a command fails. So when an agent's run fails, `hive test` prints 10,000 characters at most: the start and the end of what the tests printed, with a line that says how much was left out between them, and then the failed tests. It prints that once the run has ended. When a machine was lost and the tests started again elsewhere, it has only what the last start printed. An agent's run that passed, and any run of yours, has all that the tests printed.
 
-**A card's agent runs only some areas of the tests while it builds,** with `hive test --changed`, and all of them once, as its last run before the commit. When that run fails, it runs the areas of the tests that failed after its fix, and then all of them again. hive tells it to run `hive test --changed`, or to name [areas](#test-areas), to run fewer tests, and never to change how the repo runs them, such as the `test` script. Where hive refuses areas, it runs all the tests each time.
+**A card's agent runs only some areas of the tests while it builds,** with `hive test --changed`, also as its last run, once its work is committed and merged with origin's default branch. When that run fails, it runs the areas of the tests that failed after its fix, and then `hive test --changed` again. The pull request's checks run all the tests. hive tells it to run `hive test --changed`, or to name [areas](#test-areas), to run fewer tests, and never to change how the repo runs them, such as the `test` script. Where hive can't pick areas, `hive test --changed` runs all the tests by itself each time.
 
 You can run `hive test` yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
@@ -48,7 +48,7 @@ That is so wherever hive runs the tests: in the checkout, through [the dispatche
 
 A repo takes areas when the `test` recipe in its `justfile` has a parameter for any number of them, as in `test *areas:`, and hands them on with `{{areas}}`. Its tests should then [report the total](#how-far-the-tests-are) of those areas only.
 
-**Say in the repo's `CLAUDE.md` which areas a change needs,** since [hive gives its text to each agent](what-an-agent-can-do.md#what-an-agent-can-do), or give the repo a `test/changed.yaml`, so that `hive test --changed` picks them, as below. An agent that can't tell runs all the tests. hive's own is in [`CLAUDE.md`](../CLAUDE.md#which-test-areas-a-change-needs), which has its agents run `hive test --changed`, and lists the files that need them all.
+**Say in the repo's `CLAUDE.md` which areas a change needs,** since [hive gives its text to each agent](what-an-agent-can-do.md#what-an-agent-can-do), or give the repo a `test/changed.yaml`, so that `hive test --changed` picks them, as below. An agent that can't tell leaves it to `hive test --changed`, which runs all the tests where it can't pick. hive's own is in [`CLAUDE.md`](../CLAUDE.md#which-test-areas-a-change-needs), which has its agents run `hive test --changed`, and lists the files that need them all.
 
 hive refuses areas before it runs anything, and says why, in these cases:
 
@@ -121,6 +121,15 @@ Several test runners can add to the same file, each with a total of its own, whi
 - **Runners that go one after another** should all have their totals in the file before the first test ends. Otherwise, the first one's tests look like all there are while the next one starts.
 
 Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](../test/report.ts), which [`test/run.sh`](../test/run.sh) gives to Node's. It also gives each test 2 minutes, so that one that hangs fails by its name and the others go on. Node's can't say how many tests there are before it runs them, so [`test/count.ts`](../test/count.ts) counts them first.
+
+## How hive's own tests are dealt out to shards
+
+With `TEST_SHARD`, such as `2/6`, hive's own tests run only that shard of the test files. [The checks on a pull request](what-a-repo-needs.md#what-a-repo-needs) run them that way, and so can [the dispatcher](#taking-turns-with-the-tests). [`test/shards.ts`](../test/shards.ts) deals the files out by how long each takes, so that the shards end at about the same time:
+
+- **[`test/times.txt`](../test/times.txt) lists how long each test file takes.** Each line has the seconds, a space and the path of a file, as in `165.4 test/space/space-commands.test.ts`, in the order of the paths. The seconds are the sum of the times of the file's tests, on GitHub's runners. Nothing measures them again by itself, so change a line by hand when a file has become much slower or faster. A line that isn't the seconds, one space and the path of a test file, or that lists a file again, fails the run before any test starts, with a message that says which line it is. Only empty lines are passed over. A list that can't be read fails the run too, with why. With no list, all files count the same.
+- **The longest file is dealt first.** Each file goes to the shard whose files so far take the least time, or the lowest-numbered of them when several do. Files with the same time go in the order of their paths.
+- **A file that isn't listed counts as the median of the listed times,** so a new test file needs no line. A line for a file that isn't there, or isn't in the areas that run, deals out nothing.
+- **A shard runs its longest files first,** so that none of them runs by itself at the end. A run without `TEST_SHARD` does that with all of its files.
 
 ## Taking turns with the tests
 

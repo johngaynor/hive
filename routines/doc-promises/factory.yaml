@@ -1,0 +1,18 @@
+schemaVersion: "0.2.0"
+name: Doc promises
+description: Maps every promise in the repo's README and docs to the test that shows it, on the latest commit of the default branch, and gives one card that lists each promise that no test shows, those where the doc says more than the code first
+repositories: []                # none, since it works in any repo
+workerDefaults:
+  harness: { type: claude-code, model: "" }
+blueprint:
+  worker: mapper
+  start: { to: map }
+  stages:
+    map:
+      worker: mapper
+      x-model: opus
+      x-subagents: true          # the docs are more than one session can check, so a subagent reads each part of them
+      x-card: Flow/research      # its research step checks the findings and asks which to fix, so the routine doesn't
+      prompt: { file: stages/map.md }
+      outputs: One line with the counts, a table with a row for each doc, each place where the doc says more than the code, each promise that no test shows, and each promise that a test shows in part.
+      to: end

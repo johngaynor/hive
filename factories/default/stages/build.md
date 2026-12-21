@@ -8,7 +8,7 @@ The build step ends with commits on the card's branch, brought up to date with o
 
 `hive test` runs all of the repo's tests, and `hive test <area> <area>` only those of the areas you name. It is the one command that runs them: any other is refused, even the `just test` that it runs. It sets up what they need first, so install nothing yourself. Wait for it, however long it takes. When the tests report as they end, hive ends a run that hangs by itself, as failed: once no test has reported for 5 minutes, or when the run still goes on a minute after the last one. It then says which, and lists the processes that it stopped. When no test has reported for 5 minutes, it also names the test files that were still running, if the tests report their files. A run through `hive dispatcher` is also ended, as failed, once it has gone on for 1 hour, and `hive test` says so. Its wait in the queue doesn't count, and has no limit. After a run in which tests failed, wherever it ran, those come last in what it prints, each with its file and error when the repo reports them. Only a run that was ended after 1 hour doesn't list them.
 
-Run `hive test --changed` while you work, and all of the tests once, with `hive test` and no areas, as your last run, once your work is committed and the branch is brought up to date with origin's default branch, as section 3 says. `hive test --changed` picks the areas of what changed against origin's default branch, committed or not, and says which and why before it runs them. Where it can't pick them, it runs all of the tests, and says why: in a repo with no `test/changed.yaml`, one whose tests take no areas, a routine's checkout, or for a changed file that it can't place, such as `package.json`. The repo's own instructions say what an area is, and you can name areas yourself, as in `hive test <area> <area>`, such as the area of one test. Run `hive test` with no areas when hive refuses areas. It says why. Don't try to change what it names.
+Run `hive test --changed` while you work, and again as your last run, once your work is committed and the branch is brought up to date with origin's default branch, as section 3 says. `hive test --changed` picks the areas of what changed against origin's default branch, committed or not, and says which and why before it runs them. Where it can't pick them, it runs all of the tests by itself, and says why: in a repo with no `test/changed.yaml`, one whose tests take no areas, a routine's checkout, or for a changed file that it can't place, such as `package.json`. Let it: that is the one time this step runs them all. The repo's own instructions say what an area is, and you can name areas yourself, as in `hive test <area> <area>`, such as the area of one test. When hive refuses areas that you name, it says why. Run `hive test --changed` then. Don't try to change what it names.
 
 Never change how the repo runs its tests, such as its `test` script, to run fewer of them, not even for one run. Naming areas is the way to run fewer.
 
@@ -54,11 +54,11 @@ Stay inside the Plan. Build this Plan, not a better one you could write now:
 
 ## 3. Run the tests
 
-When every Done when item has its change, bring the card's branch up to date with origin's default branch, and then run `hive test` with no areas, which runs all of the tests. The build step is done only when they all pass. Make every change before this last run, so that it tests what you commit, with what the default branch has done since the card started.
+When every Done when item has its change, bring the card's branch up to date with origin's default branch, and then run `hive test --changed`, as your last run. The build step is done only when it passes, on the merged code. Make every change before this last run, so that it tests what you commit, with what the default branch has done since the card started.
 
 ### Bring the branch up to date
 
-The card's branch was cut from the default branch when the card started, and other cards may have merged into the default branch since. Take in what they changed now, so that a conflict is settled and tested here, and checked in the first review, rather than found by the pr step after it. Do this before every last run of `hive test` with no areas: the first, and each one after a fix, and in a later round that the reviewer sent back.
+The card's branch was cut from the default branch when the card started, and other cards may have merged into the default branch since. Take in what they changed now, so that a conflict is settled and tested here, and checked in the first review, rather than found by the pr step after it. Do this before every last run of `hive test --changed`: the first, and each one after a fix, and in a later round that the reviewer sent back.
 
 1. Commit your work first, as section 4 says, so that the merge doesn't mix with changes that aren't committed.
 2. Run `git fetch origin`.
@@ -67,9 +67,11 @@ The card's branch was cut from the default branch when the card started, and oth
    - **It lists commits.** Merge them in with `git merge origin/main`. Resolve each file in conflict, keeping both what the card's work does and what the default branch has done since, also where they meet outside the files that conflicted, such as a function that one side renamed and the other calls. Commit the merge, by the repo's rules for commits. Note the merge commit, and each file that conflicted with how you settled it, for your hand-off.
 4. When a resolution would change what a Done when item says, you cannot settle it. Leave the merge in the worktree as it is, run no tests, and hand off as needs-human, naming the files in conflict, with the resolution you recommend first.
 
-Then run `hive test` with no areas, which now tests the merged code.
+Then run `hive test --changed`, which now tests the merged code.
 
-If a test fails, find out why and fix it. Start from the failed tests at the end of what `hive test` printed. A test that fails only after the merge, such as one that the default branch added or changed, is yours to fix too, where the card's change and the default branch's meet. Once you have a fix, run the area of each test that failed, and when those pass, commit the fix, bring the branch up to date again, and run `hive test` with no areas again, as your last run. Change a test only when the Plan changes what that test checks, or to add a row for a new input to a case, as section 2 says. A test made to pass by weakening it is a failure you have hidden from the human.
+Don't run `hive test` with no areas. The pull request's checks run all of the tests instead. A run of them all here would only do the same work twice, and hold machines that other cards' runs wait for.
+
+If a test fails, find out why and fix it. Start from the failed tests at the end of what it printed. A test that fails only after the merge, such as one that the default branch added or changed, is yours to fix too, where the card's change and the default branch's meet. Once you have a fix, run the area of each test that failed, and when those pass, commit the fix, bring the branch up to date again, and run `hive test --changed` again, as your last run. Change a test only when the Plan changes what that test checks, or to add a row for a new input to a case, as section 2 says. A test made to pass by weakening it is a failure you have hidden from the human.
 
 If hive ended the run because no test had reported for 5 minutes, because it still went on after the last one, or because it had gone on for 1 hour, don't just run the tests again, since the next run is likely to hang in the same way. Look for the cause by reading first: start from the test files that hive names as still running, if it names any, the processes that it says it stopped, if it lists them, and the tests that hadn't reported, and then read what your change did to them.
 
@@ -78,7 +80,7 @@ If hive ended the run because no test had reported for 5 minutes, because it sti
 Commit on the card's branch, by the repo's own rules for commits: your work before the merge in section 3, the merge itself, and each fix after a failed run. Where the repo has none, write a Conventional Commits message whose type is the card's type, such as `feat: export orders as CSV`.
 
 - Leave nothing behind: `git status` shows no changes when you are done.
-- Don't skip the repo's commit hooks. If a hook refuses the commit, fix what it names, and commit again. When you or a hook changed a file since your last run of the tests, run `hive test` with no areas again, so that it has tested the last commit.
+- Don't skip the repo's commit hooks. If a hook refuses the commit, fix what it names, and commit again. When you or a hook changed a file since your last run of the tests, run `hive test --changed` again, so that it has tested the last commit.
 - Push nothing and open no pull request.
 
 ## 5. Hand off
@@ -88,7 +90,8 @@ When the commits are made, hand off:
 - What was built, and how many commits.
 - Which areas ran while you worked, such as those that `hive test --changed` picked, or why none did, such as what hive said when it ran all of the tests or refused areas.
 - How the branch was brought up to date with origin's default branch before that last run: the merge commit, and each file that conflicted with how you settled it, or that git merged it with no conflict, or that there was nothing to merge, so no merge commit was made.
-- That `hive test` with no areas, so all of the tests, passed on the last commit.
+- Which areas `hive test --changed` ran as your last run, and that it passed on the last commit, or what hive said when it ran all of the tests.
+- That the run of all the tests is left to the pull request's checks.
 - Where that last run printed `Kept Playwright's output of this run in <folder>`, that folder, with what it said the folder holds, so that the pull request can name it.
 - For each Done when item, in the Plan's order, the test or the code that makes it true, and what the test said when it failed before the change, or that it passed already, and why. The reviewer sends back an item whose new test has neither. For a test that never ends, which you didn't run unchanged, say instead that the failure before the change is the hang that the card records, with what the card says of it, and that the test's area ended and passed after the change.
 - Any detail where you followed the code rather than the Plan.
