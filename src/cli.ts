@@ -12,7 +12,7 @@ import { factoryOf, listSpaces } from "./space/space.ts";
 import { wrongWith } from "./git/worktree.ts";
 import { answer, carryOn, doRoutine, log, outliving, resume, start, stop, watch, watching } from "./cli/cards.ts";
 import { design, designCard, designSaved } from "./cli/design.ts";
-import { factoriesText, show } from "./cli/factories.ts";
+import { factoriesText, fetchImports, show } from "./cli/factories.ts";
 import { checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
 import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherPurge, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, unpaired, worker } from "./cli/install.ts";
 import { services } from "./cli/services.ts";
@@ -36,6 +36,7 @@ try {
   else if (command === "show" && args.length === 2 && args[1] === "--mermaid") say(mermaid(graphOf(readFactory(args[0]!))));
   else if (command === "factories" && args.length === 0) say(factoriesText(listSpaces()));
   else if (command === "factories" && args.length === 1 && args[0] === "--json") say(JSON.stringify({ spaces: listSpaces() }, null, 2));
+  else if (command === "imports" && args.length === 1) fetchImports(args[0]!);
   else if (command === "space" && args[0] === "new") spaceNew(args.slice(1));
   else if (command === "space" && args[0] === "factory") spaceFactory(args.slice(1));
   else if (command === "space" && args[0] === "design") spaceSetDesign(args.slice(1));
