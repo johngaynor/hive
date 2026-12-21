@@ -79,6 +79,8 @@ interface Call {
   configDir: string | null;
   /** Which of the tokens that Claude Code puts before its own sign-in its environment had. */
   tokens: string[];
+  /** The CLAUDE_CODE_RETRY_WATCHDOG in its environment, or null when that had none. */
+  watchdog: string | null;
   /** When it was called, in milliseconds. */
   at: number;
 }
@@ -395,7 +397,7 @@ function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], c
 const fs = require("node:fs");
 const [log, outputs, complaint] = ${JSON.stringify([log, outputs.map((output) => (output instanceof Error ? { error: output.message } : output)), complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
-const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), at: Date.now() };
+const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), watchdog: process.env.CLAUDE_CODE_RETRY_WATCHDOG ?? null, at: Date.now() };
 fs.appendFileSync(log, JSON.stringify(call) + "\\n");
 const output = outputs[Math.min(before, outputs.length - 1)];
 process.stdout.write(output.error === undefined ? output : "");
@@ -536,11 +538,25 @@ export function setEnv(t: TestContext, name: string, value: string | undefined):
  * Every branch requires a check by a ruleset, until `rule` says what GitHub
  * gives of a branch's rulesets and of its protection, where a string is an error
  * to fail with. `ruleAsks` is the path of each time that it was asked for either.
+ * It is signed in as `me`, until `signIn` gives another login, or an error to
+ * fail with. It gives the comments of a review of a pull request from the
+ * `comments` that the review was set with, or fails with them when they are a
+ * string.
  * Its calls are safe to run at once, as the watch does for its cards: each
  * change is made under a lock, and each file is written whole, so that a read
  * never sees it half-written.
  */
-export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | string>) => void; merges: () => { asked: string; at: number }[]; updates: () => string[]; tell: (issues: Told[]) => void; closes: () => string[]; makes: () => object[]; rule: (rules: object[] | string, protection?: object | string) => void; ruleAsks: () => string[] } {
+export function fakeGh(t: TestContext): {
+  set: (pulls: Record<string, object | string>) => void;
+  merges: () => { asked: string; at: number }[];
+  updates: () => string[];
+  tell: (issues: Told[]) => void;
+  closes: () => string[];
+  makes: () => object[];
+  rule: (rules: object[] | string, protection?: object | string) => void;
+  ruleAsks: () => string[];
+  signIn: (login: string | { fails: string }) => void;
+} {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   const file = path.join(folder, "pulls.json");
   const log = path.join(folder, "merges.jsonl");
@@ -567,6 +583,9 @@ export function fakeGh(t: TestContext): { set: (pulls: Record<string, object | s
   const ruleLog = path.join(folder, "rule-asks.txt");
   const rule = (rules: object[] | string, protection: object | string = UNPROTECTED) => save(branch, JSON.stringify({ rules, protection }));
   const ruleAsks = () => readFileSync(ruleLog, "utf8").split("\n").slice(0, -1);
+  const user = path.join(folder, "user.json");
+  const signIn = (login: string | { fails: string }) => save(user, JSON.stringify(login));
+  signIn("me");
   set({});
   tell([]);
   rule([CHECK_RULE]);
@@ -616,8 +635,29 @@ if (pr === "api" && ofBranch !== null) {
   else console.log(JSON.stringify(answer));
   process.exit(typeof answer === "string" ? 1 : 0);
 }
+if (pr === "api" && command === "user") {
+  const login = JSON.parse(fs.readFileSync(${JSON.stringify(user)}, "utf8"));
+  if (typeof login !== "string") {
+    console.error(login.fails);
+    process.exit(1);
+  }
+  console.log(login);
+  process.exit();
+}
 if (pr === "api") {
-  const given = Object.fromEntries(process.argv.filter((arg) => /^\\w+=/.test(arg)).map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
+  const given =Object.fromEntries(process.argv.filter((arg) => /^\\w+=/.test(arg)).map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]));
+  // The comments of a review are those it was set with, or an error to fail with.
+  if (given.query.includes("PullRequestReview")) {
+    const pulls = Object.values(JSON.parse(fs.readFileSync(${JSON.stringify(file)}, "utf8")));
+    const review = pulls.flatMap(({ reviews = [] }) => reviews).find(({ id }) => id === given.id);
+    const { comments = [] } = review ?? {};
+    if (typeof comments === "string") {
+      console.error(comments);
+      process.exit(1);
+    }
+    console.log(JSON.stringify({ data: { node: review === undefined ? null : { comments: { nodes: comments } } } }));
+    process.exit();
+  }
   const home = { id: "home", nameWithOwner: "acme/api", viewerPermission: "WRITE" };
   // The repo has no open issue that hive made, and no label at all.
   if (given.query.includes("issues(states: OPEN")) {
@@ -723,7 +763,7 @@ if (typeof answer === "string") {
     process.env.PATH = before;
     rmSync(folder, { recursive: true });
   });
-  return { set, merges, updates, tell, closes, makes, rule, ruleAsks };
+  return { set, merges, updates, tell, closes, makes, rule, ruleAsks, signIn };
 }
 
 /** A ruleset's rule that requires a check, as GitHub gives it of a branch. */
@@ -735,7 +775,7 @@ export const FREE_PLAN = "gh: Upgrade to GitHub Pro or make this repository publ
 
 /** An open pull request that is ready to merge, opened just now, as gh prints it, changed by `change`. */
 export function ghPull(change: object = {}): object {
-  return { url: "https://gh.test/1", createdAt: new Date().toISOString(), state: "OPEN", baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", autoMergeRequest: null, checks: [{ name: "tests", state: "SUCCESS" }], ...change };
+  return { url: "https://gh.test/1", createdAt: new Date().toISOString(), state: "OPEN", baseRefName: "main", headRefOid: "c1", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", autoMergeRequest: null, checks: [{ name: "tests", state: "SUCCESS" }], reviews: [], ...change };
 }
 
 /**

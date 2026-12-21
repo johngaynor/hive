@@ -9,14 +9,16 @@
 // dispatcher's, are read over SSH. tests.js asks for that, and shares what they
 // gave. cells.js works out what to draw, and this only draws it. The
 // section is as high as its rows, as the Usage section is: Herdr is asked to
-// resize its block when that changes. In Work, which hides the grid, it reads
+// resize its block when that changes. It shows four machines at a time, so
+// no more than two rows: with more, arrows at the right of the heading page
+// through them, and it stays two rows high on every page. In Work, which hides the grid, it reads
 // nothing, and work.js draws this computer's cell as this does. While the bar
 // along the bottom shows Machines, what it reads of this computer is shared for
 // that, which bar.js draws.
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, run, window } from "herdr";
-import { GAP, HEAD, HERE, KEPT, NARROW_ROW, PAD, SIDE, cellSide, cellsOf, headingOf, heightOf } from "./cells.js";
+import { GAP, HEAD, HERE, KEPT, NARROW_ROW, PAD, PAGE, SIDE, cellSide, cellsOf, headingOf, heightOf, pageOf } from "./cells.js";
 import { isWork } from "./layout.js";
 import { workingCount } from "./pieces.js";
 import { seen, sent } from "./seen.js";
@@ -46,6 +48,15 @@ const SAMPLES = [
     gauges: { [HERE]: gauge(HIGH), "you@mini-1": gauge(CALM.slice(-3)), "mini-2": gauge(CALM.slice(-3), null), "mini-3": gauge(CALM.slice(-3), null) },
     agents: 3,
   },
+  // More than four, on the last page, which has three: the section is still two rows high, and the one that can't be reached is counted in the heading.
+  {
+    rows: ["john-ms-m5m", "mini-1", "mini-2", "mini-3", "mini-4", "mini-5", "mini-6"].map((name) => (name === "mini-2"
+      ? { name, state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: -2 }
+      : { name, state: "idle", text: "idle", since: -9 })),
+    gauges: { "john-ms-m5m": gauge(CALM.slice(-3)), "mini-4": gauge(HIGH.slice(-3)), "mini-5": gauge(CALM.slice(-3)) },
+    agents: 0,
+    page: 1,
+  },
   {
     rows: [
       { name: "john-ms-m5m", state: "idle", text: "idle", since: -9 },
@@ -67,6 +78,7 @@ export class MachinesGrid {
   problem = null;
   busy = false;
   height = null; // What the layout was last asked for, so that the first draw always asks.
+  page = 0; // The page of the wide grid that shows, from 0. It is kept while the sidebar is open.
 
   constructor(cx) {
     if (checking()) return;
@@ -101,8 +113,12 @@ export class MachinesGrid {
     const rows = machines().length > 0 ? machines() : [here()].filter(Boolean).map((row) => ({ ...row, name }));
     const gauges = { ...readings(), [rows[0]?.name ?? name]: { history: this.history, now: this.now } };
     const cells = cellsOf(rows, gauges, agents, this.problem, Date.now(), name);
+    this.page = pageOf(cells, this.page).page; // The last, once the page it showed is gone.
     this.fit(heightOf(cells.length, width, narrow));
-    return section(t, narrow, cells, width);
+    return section(t, narrow, cells, width, this.page, (to, cx) => {
+      this.page = to;
+      cx.notify();
+    });
   }
 
   /** Herdr is asked to resize the block when its rows change, and not before it knows how wide it is. */
@@ -115,12 +131,12 @@ export class MachinesGrid {
 
 /** Folded, only the last one is drawn: the check stops a drawing that takes too long. */
 export function samples(t) {
-  const sample = ({ rows, gauges, agents, problem = null }, narrow, name) => {
+  const sample = ({ rows, gauges, agents, problem = null, page = 0 }, narrow, name) => {
     const now = Date.now();
     const at = rows.map((row) => ({ ...row, since: row.since === null ? null : now + row.since * 60_000 })); // In minutes before now.
     const cells = cellsOf(at, gauges, agents, problem, now);
     const width = narrow ? 44 : 320;
-    return div().id(`grid-sample-${name}`).w(width).h(heightOf(cells.length, width, narrow)).flex_none().child(section(t, narrow, cells, width));
+    return div().id(`grid-sample-${name}`).w(width).h(heightOf(cells.length, width, narrow)).flex_none().child(section(t, narrow, cells, width, page));
   };
   return [...SAMPLES.map((each, i) => sample(each, false, i)), sample(SAMPLES.at(-1), true, "narrow")];
 }
@@ -130,7 +146,12 @@ export const fill = (t, level) => ({ normal: t.accent, warning: t.blocked, criti
 export const ink = (t, level) => ({ normal: t.foreground, warning: t.blocked, critical: t.ansi1, off: t.dim })[level];
 const faded = (level) => (level === "off" ? 0.5 : 1);
 
-function section(t, narrow, cells, width) {
+/**
+ * The section. The wide grid shows `page` of its cells, four at a time, and with
+ * more than one page, the heading has arrows that `turn` to another, given its
+ * number and the `cx` of the click. The narrow form has every machine.
+ */
+function section(t, narrow, cells, width, page = 0, turn = () => {}) {
   const box = v_flex().id("machines").size_full().overflow_hidden().bg(t.chrome).border_t(1).border_color(t.border).text_size(11).line_height(1.25).text_color(t.muted);
   if (narrow) {
     return box.items_center().py(PAD).children(cells.map((cell, i) => h_flex().id(`machine-${i}`).flex_none().h(NARROW_ROW).gap(4).items_center().tooltip(`${cell.name}: ${cell.tip}`)
@@ -138,12 +159,29 @@ function section(t, narrow, cells, width) {
       .child(div().text_color(ink(t, cell.cpuLevel)).child(cell.cpu))));
   }
   const side = cellSide(width);
-  const pairs = Array.from({ length: Math.ceil(cells.length / 2) }, (_, row) => cells.slice(2 * row, 2 * row + 2).map((cell, i) => ({ cell, at: 2 * row + i })));
+  const shown = pageOf(cells, page);
+  const first = shown.page * PAGE;
+  const pairs = Array.from({ length: Math.ceil(shown.cells.length / 2) }, (_, row) => shown.cells.slice(2 * row, 2 * row + 2).map((cell, i) => ({ cell, at: first + 2 * row + i })));
   return box.px(SIDE).py(PAD)
-    .child(h_flex().flex_none().h(HEAD).gap(8).items_center()
+    .child(h_flex().id("machines-head").flex_none().h(HEAD).gap(8).items_center()
       .child(div().flex_1().child("Machines"))
-      .child(div().flex_none().text_color(t.ansi1).child(headingOf(cells))))
+      .child(div().flex_none().text_color(t.ansi1).child(headingOf(cells)))
+      .when(shown.pages > 1, (el) => el.child(pager(t, shown, turn))))
     .child(v_flex().flex_none().gap(GAP).children(pairs.map((pair) => h_flex().flex_none().gap(GAP).children(pair.map(({ cell, at }) => square(t, cell, at, side))))));
+}
+
+/** The arrows at the right of the heading, with the page between them, such as 1/2. One at an end is greyed, and does nothing. */
+function pager(t, { page, pages }, turn) {
+  const arrow = (id, file, tip, to) => {
+    const acts = to >= 0 && to < pages;
+    return h_flex().id(id).flex_none().size(16).items_center().justify_center().rounded(4).text_color(acts ? t.muted : t.dim)
+      .when(acts, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground)).tooltip(tip).on_click((_event, cx) => turn(to, cx)))
+      .child(svg(`mods/hive/${file}.svg`).size(12));
+  };
+  return h_flex().flex_none().gap(2).items_center()
+    .child(arrow("machines-back", "chevron-left", "The machines before these", page - 1))
+    .child(div().id("machines-page").flex_none().text_color(t.muted).child(`${page + 1}/${pages}`))
+    .child(arrow("machines-next", "chevron-right", "The machines after these", page + 1));
 }
 
 /** One machine, as high as it is wide. The Work block draws this computer's with it too. */

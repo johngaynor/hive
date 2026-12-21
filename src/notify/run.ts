@@ -17,10 +17,12 @@ import { NOTIFYING, notifierFile } from "../tests/reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { wrongWith } from "../git/worktree.ts";
+import { reposOfSpaces } from "../spec/space.ts";
+import { briefOf, cardsOfRepos, isBrief } from "./brief.ts";
 import { MERGING, buttonsOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
 import type { Asked, Letter, Sent } from "./cards.ts";
 import { NOTIFIERS } from "./index.ts";
-import { confirmOf, mergeOffered, offerOf } from "./merge.ts";
+import { mergeOffered, offerOf } from "./merge.ts";
 import { Refused, findToken } from "./notifier.ts";
 import type { Button, Notifier, Update } from "./notifier.ts";
 import { readSwitches } from "./switches.ts";
@@ -168,13 +170,13 @@ async function sendEvent(service: Notifier, token: string, chat: string, event: 
     on.says(`The ${event.event} message of ${event.card ?? event.repo} offers no merge, since ${wrongWith(error).replace(/[^.]$/, "$&.")}`);
     return null;
   });
-  const all = readSent();
-  const n = all.next;
+  const n = readSent().next;
   const { text, sending, links, keys, actions, merge } = messageOf(event, card, n, offer);
   const message = await service.send(token, chat, text, sending);
   const now = Date.now();
   const sent: Sent = { n, chat, message, at: now, text, links, worktree: event.worktree ?? null, keys, actions, ...(merge !== undefined && { merge }) };
-  saveSent({ next: n + 1, sent: [...all.sent.filter(({ at }) => at > now - KEPT_DAYS * DAY), sent] });
+  // Read again, since a tap that merged may have marked a message while this one was sent.
+  saveSent({ next: n + 1, sent: [...readSent().sent.filter(({ at }) => at > now - KEPT_DAYS * DAY), sent] });
 }
 
 /** The messages sent of events, and the number of the next. */
@@ -197,8 +199,9 @@ function saveSent(all: AllSent): void {
   save(notifierFile("sent"), `${JSON.stringify(all)}\n`);
 }
 
-/** Does what the paired chat asked of a message: a press of one of its buttons, or a reply to it. Anything else from that chat is passed over. */
+/** Does what the paired chat asked: a press of one of a message's buttons, a reply to a message, or the brief, by /brief or /executive_brief. Anything else from that chat is passed over. */
 async function fromPaired(service: Notifier, token: string, chat: string, update: Update, on: Told): Promise<void> {
+  if (update.press === null && update.replyTo === null && isBrief(update.text)) return sendBrief(service, token, chat, on);
   const all = readSent().sent.filter((sent) => sent.chat === chat);
   let sent: Sent | undefined;
   let asked: Asked;
@@ -228,6 +231,24 @@ async function fromPaired(service: Notifier, token: string, chat: string, update
   await editSent(service, token, sent, `${sent.text}\n\n${outcome}`, [sent.links], on);
 }
 
+/** Sends the paired chat the brief of the cards of every repo of every space. It isn't kept with the messages of events, so a reply to it finds nothing, and does nothing. When the spaces can't be read, the chat and the notifier's output are told why in its place. When it can't be sent, the notifier says why, and goes on. */
+async function sendBrief(service: Notifier, token: string, chat: string, on: Told): Promise<void> {
+  let text: string;
+  try {
+    text = briefOf(await cardsOfRepos(reposOfSpaces(), (line) => on.says(line)));
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    on.says(error.message);
+    text = error.message; // The chat is told why it gets no brief, as the notifier's output is.
+  }
+  try {
+    await service.send(token, chat, text);
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    on.says(error.message);
+  }
+}
+
 /** Puts `text` and `buttons` in place of what the message `sent` had. When it can't, the notifier says why, and goes on. */
 async function editSent(service: Notifier, token: string, sent: Sent, text: string, buttons: Button[][], on: Told): Promise<void> {
   try {
@@ -239,19 +260,26 @@ async function editSent(service: Notifier, token: string, sent: Sent, text: stri
 }
 
 /**
- * Does what a button that merges asks of the message `sent`. Merge asks first,
- * with Cancel before Merge, so that a second tap in the same place cancels.
- * Cancel puts the message back as it was sent. The Merge under the question
- * reads the pull request again, merges it only when it is still as the message
- * showed it, and the message then says whether it merged, or why not.
+ * Does what a button that merges asks of the message `sent`. Merge reads the
+ * pull request again, merges it only when it is still as the message showed
+ * it, and the message then says whether it merged, or why not. Once it has
+ * merged, another tap is passed over, so that the message goes on saying so.
+ * An older message may still ask whether to merge, with Cancel and a Merge of
+ * its own: that Merge merges as Merge does, and Cancel puts the message back as
+ * it was sent.
  */
 async function seeToMerge(service: Notifier, token: string, sent: Sent, letter: Letter, on: Told): Promise<void> {
   const offered = sent.merge;
   if (offered === undefined || sent.worktree === null) return editSent(service, token, sent, `${sent.text}\n\nNot merged: this message offers no merge.`, [sent.links], on);
-  if (letter === "m") return editSent(service, token, sent, `${sent.text}\n\n${confirmOf(offered)}`, [buttonsOf(sent.n, ["x", "g"]), sent.links], on);
+  // Read again, since the taps are taken in turn, and one before this may have merged it.
+  if (readSent().sent.find(({ n }) => n === sent.n)?.merged === true) return void on.says(`Passed over another tap on Merge of ${offered.url}, which merged already.`);
   if (letter === "x") return editSent(service, token, sent, sent.text, [buttonsOf(sent.n, sent.actions ?? ["m"]), sent.links], on);
   const { merged, outcome } = await mergeOffered(sent.worktree, offered);
   on.says(merged ? `Merged ${offered.url}, as the paired chat asked.` : `Didn't merge ${offered.url}, as the paired chat asked. ${outcome}`);
+  if (merged) {
+    const all = readSent();
+    saveSent({ ...all, sent: all.sent.map((kept) => (kept.n === sent.n ? { ...kept, merged: true } : kept)) });
+  }
   await editSent(service, token, sent, `${sent.text}\n\n${outcome}`, [sent.links], on);
 }
 

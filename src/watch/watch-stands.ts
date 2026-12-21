@@ -18,7 +18,7 @@ import { standsHere } from "../tests/stands.ts";
 import type { Status, Watch } from "./watch.ts";
 import { mergeItself, seeToAutoMerge, turnOffUnchecked, whyHeld } from "./watch-automerge.ts";
 import type { AsksRequired } from "./watch-automerge.ts";
-import { noteUpdated, problemOf, sayUpdated, seeToUpdate, seeToWait, sendBack, settle, triedTooOften } from "./watch-back.ts";
+import { REVIEW_OPEN, noteUpdated, problemOf, sayUpdated, seeToReview, seeToUpdate, seeToWait, sendBack, settle, triedTooOften } from "./watch-back.ts";
 import { pickUp } from "./watch-carry.ts";
 import { clearAway } from "./watch-close.ts";
 import { CHECKS_START, firstLine, running, standsOf } from "./watch-common.ts";
@@ -28,6 +28,7 @@ import type { Need, Seen } from "./watch-file.ts";
 import { answerFrom, goOnFromTodo, mayGoOn, readReply, stopIfCanceled } from "./watch-linear.ts";
 import type { Statuses } from "./watch-linear.ts";
 import { cutOffStart, isWorktree, offBranch, wrongWith } from "../git/worktree.ts";
+import { stoppedText } from "../agent/resets.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
 
 export { look, machinesNow, noteMachines, stopOf, tellPanel };
@@ -147,10 +148,10 @@ function noteSeen(folder: string, run: Run, { pull, needsYou, url, text }: Pick<
 /** How a card stands that is on no branch, by its run alone. The watch leaves such a card as it is, and doesn't ask for its pull request: what it did there could spoil a rebase that is stopped partway. */
 function leftOff(watch: Watch, card: OffBranch, run: Run): Status {
   const { needsYou, stuck } = standsOf(card);
-  const { waits, next, last, killed, failed } = stopOf(watch, card, run);
+  const { waits, next, last, killed, failed, stopped: said } = stopOf(watch, card, run);
   const stopped = () => {
     const why = watch.stuck.get(card.folder);
-    return stuck(why === undefined ? `stopped before ${next} was done` : `${next} stopped: ${why}`);
+    return stuck(why === undefined ? `stopped before ${next} was done` : said(why));
   };
   const why = killed ?? failed;
   const stands = waits ?? (why !== null ? stuck(why) : last === undefined || next !== END ? stopped() : needsYou(`ended after ${last.step}`));
@@ -176,8 +177,11 @@ function stopOf(watch: Watch, card: Worktree | OffBranch, run: Run) {
     return ranTooOften(run, next) ? stuck(`stopped, since ${next} has run ${MOST_TIMES} times with no word from you in between`) : null;
   };
   const failed = last?.next === null && !last.needsHuman && last.note === undefined ? `${last.step} failed: ${firstLine(last.text)}` : null;
-  const killed = linesOf(run, stepsLogged(card.folder)).at(-1)?.event === "killed" ? `hive was killed during ${next}` : null;
-  return { waits: waits(), held, gate, breaks: !held && gate === undefined && slices !== undefined, next, last, killed, failed };
+  const logged = linesOf(run, stepsLogged(card.folder)).at(-1);
+  const killed = logged?.event === "killed" ? `hive was killed during ${next}` : null;
+  /** How the watch says that its step stopped, once it has the step's ending. */
+  const stopped = (why: string) => (logged?.event === "crashed" && logged.limit !== undefined ? stoppedText(next, logged.why!) : `${next} stopped: ${why}`);
+  return { waits: waits(), held, gate, breaks: !held && gate === undefined && slices !== undefined, next, last, killed, failed, stopped };
 }
 
 /** Does what a card that hasn't merged needs, and gives back how it stands. Once `stop` has come, it leaves a card that was stopped partway to the next watch, since this one starts no more steps. */
@@ -187,7 +191,7 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
     const stands = await goOnFromTodo(watch, card, run, stop);
     return stands === null ? seeTo(watch, card, run, pull, asks, statuses, required, stop) : inHand(stands);
   }
-  const { waits, held, gate, breaks, next, last, killed, failed } = stopOf(watch, card, run);
+  const { waits, held, gate, breaks, next, last, killed, failed, stopped } = stopOf(watch, card, run);
   const why = watch.stuck.get(card.folder);
   // When a watch started it or sent it back, it sees it through, from wherever a watch that was stopped left it.
   const ofWatch = run.byWatch === true || sentFor(run) !== undefined;
@@ -204,7 +208,7 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   // One that a watch started or sent back goes on below, unless its step had failed since.
   if (killed !== null && (failed !== null || !ofWatch)) return stuck(killed);
   if (last === undefined || (failed === null && next !== END)) {
-    if (why !== undefined) return stuck(`${next} stopped: ${why}`);
+    if (why !== undefined) return stuck(stopped(why));
     if (!ofWatch || stop?.aborted) return stuck(`stopped before ${next} was done`);
     return inHand(sendBack(watch, card, run, stop));
   }
@@ -214,6 +218,9 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   const issues = waitsFor(run);
   const waiting = issues === null ? null : await seeToWait(watch, card, run, pull, issues, stop);
   if (waiting !== null) return waiting;
+  // The human's word comes before what the watch sees, and only a card at its end has its pull request to change.
+  const review = failed === null ? await seeToReview(watch, card, run, pull, stop) : { open: false };
+  if (review.stands !== undefined) return review.stands;
   noteUpdated(card, run, pull);
   if (pull.checks !== "none") watch.uncheckedSaid.delete(card.folder);
   const updated = sayUpdated(run, pull);
@@ -245,7 +252,9 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
     return inHand(sendBack(watch, card, run, stop, { note, pull, also }));
   }
 
-  const auto = await seeToAutoMerge(watch, card, run, pull, failed, asks(), required);
+  // Nothing merges it while the human's review asks for changes, as nothing does while the last step has failed.
+  const holds = failed ?? (review.open ? REVIEW_OPEN : null);
+  const auto = await seeToAutoMerge(watch, card, run, pull, holds, asks(), required);
   if (auto.stays) return needsYou(`${auto.why}, ${pull.url}`);
   const soon = Date.now() - savedAt(card.folder).getTime() < CHECKS_START;
   const starting = pull.checks === "none" && soon;
@@ -263,6 +272,6 @@ async function seeTo(watch: Watch, card: Worktree, run: Run, pull: Pull | null, 
   if (checking) return inHand(`waits for ${starting ? "checks to start" : "the checks"} on ${pull.url}${updated}`);
   if (auto.merges) return mergeItself(watch, card, run, pull, soon);
   const heldBack = pull.held === null ? "" : whyHeld(pull);
-  const but = [pull.checks === "none" ? "no check has run on it" : "", failed ?? "", auto.why, heldBack].filter((text) => text !== "").join(", and ");
+  const but = [pull.checks === "none" ? "no check has run on it" : "", holds ?? "", auto.why, heldBack].filter((text) => text !== "").join(", and ");
   return needsYou(`ready to merge, ${pull.url}${but === "" ? "" : `, but ${but}`}`);
 }

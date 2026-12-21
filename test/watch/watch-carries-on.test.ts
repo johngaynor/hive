@@ -135,3 +135,17 @@ test("a card that a merge started says why its session ended, until another hive
   await idle(watch);
   assert.match(status!.text, /^plan is running/);
 });
+
+test("a card that a merge started, whose session stopped for want of credit, says so as the Dashboard does", async (t) => {
+  const said = { type: "assistant", message: { content: [{ type: "text", text: "Credit balance is too low" }] }, error: "billing_error" };
+  const result = { type: "result", session_id: "s1", is_error: true, result: "Credit balance is too low" };
+  const { watch, calls, go } = chain(t, [NEXT], { claude: [`${JSON.stringify(said)}\n${JSON.stringify(result)}`], code: 1 });
+  await go();
+  await pass(watch);
+  await idle(watch);
+  const [stopped] = await pass(watch);
+  await idle(watch);
+  assert.equal(stopped!.text, "plan stopped, since the account or API key has no credit left to pay for it: Credit balance is too low");
+  assert.ok(stopped!.needsYou && stopped!.resume);
+  assert.equal(calls().length, 1, "it isn't tried again by itself");
+});
