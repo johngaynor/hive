@@ -13,35 +13,44 @@ import { git } from "../../src/git/git.ts";
 import { isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, linkSecondRepo, modeOf, newRun, ownSpaceFolder, setEnv, until } from "../fake-claude.ts";
+import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, linearIssue, linkSecondRepo, modeOf, newRun, ownSpaceFolder, setEnv, standInForLinear, until } from "../fake-claude.ts";
 import { FACTORY, asks, hive, twoSlices, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
-/** Each row is a command that goes on with a card, the hand-offs that the card has by then, and where the command is run, given the repo's main folder and the card's worktree. With null, the command starts the card. */
-const FROM_CHAT: [args: string[], handoffs: Run["handoffs"] | null, where: [name: string, (checkout: string, folder: string, t: TestContext) => string]][] = [
+/** The folder of the space of the repo in `checkout`, once it has a second repo, and links the first as web too, since the link that it has already is named at random. */
+function severalRepos(checkout: string, t: TestContext): string {
+  const space = ownSpaceFolder(checkout);
+  linkSecondRepo(t, space, checkout);
+  symlinkSync(checkout, path.join(space, "repos/web"));
+  return space;
+}
+
+/** Each row is a command that goes on with a card, the hand-offs that the card has by then, and where the command is run, given the repo's main folder and the card's worktree. With null, the command starts the card. The worktree is a-card, unless the row names another. */
+const FROM_CHAT: [args: string[], handoffs: Run["handoffs"] | null, where: [name: string, (checkout: string, folder: string, t: TestContext) => string], worktree?: string][] = [
   [["run", FACTORY, "A card"], null, ["the repo's main folder", (checkout) => checkout]],
   [["run", "A card"], null, ["its space's folder", ownSpaceFolder]],
+  [["run", "--repo", "web", "A card"], null, ["the folder of its space with several repos", (checkout, _, t) => severalRepos(checkout, t)]],
   [
-    ["run", "--repo", "web", "A card"],
+    ["run", "LAB-12"],
     null,
     [
-      "the folder of its space with several repos",
+      "the folder of its space with several repos, by its Repo label,",
       (checkout, _, t) => {
-        const space = ownSpaceFolder(checkout);
-        linkSecondRepo(t, space, checkout);
-        symlinkSync(checkout, path.join(space, "repos/web")); // The link that it has already is named at random.
-        return space;
+        // It is in progress already, so that hive has no move of it to tell of.
+        standInForLinear(t, checkout, linearIssue({ number: 12, title: "Export orders", state: "started", labels: [{ name: "web", group: "Repo" }] }));
+        return severalRepos(checkout, t);
       },
     ],
+    "lab-12-export-orders",
   ],
   [["answer", "A number."], [{ step: "plan", text: "Which?", next: null, needsHuman: true, session: "main", answers: [] }], ["the card's worktree", (_, folder) => folder]],
   [["resume"], [{ step: "plan", text: "No.", next: null, session: "main", answers: [] }], ["the card's worktree", (_, folder) => folder]],
 ];
-for (const [args, handoffs, [where, from]] of FROM_CHAT) {
+for (const [args, handoffs, [where, from], worktree = "a-card"] of FROM_CHAT) {
   test(`a card that a chat runs with hive ${args[0]}${args[0] === "run" ? ` from ${where}` : ""} runs on to its hand-off when the chat is killed`, async (t) => {
     const { started, finish } = workingClaude(t);
     const { checkout } = clonedRepo(t);
-    const folder = path.join(`${checkout}-worktrees`, "a-card");
+    const folder = path.join(`${checkout}-worktrees`, worktree);
     if (handoffs !== null) {
       makeWorktree(checkout, "A card");
       saveRun({ ...newRun("A card", folder), handoffs });
@@ -49,7 +58,7 @@ for (const [args, handoffs, [where, from]] of FROM_CHAT) {
 
     const { chat, printed } = await fromChat(from(checkout, folder, t), ...args);
     remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
-    const says = `${handoffs === null ? `The card runs in ${folder}, on the branch card/a-card, through hive's factory default.\n` : ""}Running plan, with foreman.`;
+    const says = `${handoffs === null ? `The card runs in ${folder}, on the branch card/${worktree}, through hive's factory default.\n` : ""}Running plan, with foreman.`;
     assert.ok(printed.startsWith(says), printed);
     assert.ok(printed.includes(outputOf(folder)), printed);
     assert.ok(printed.endsWith("\nended with 0\n"), printed);

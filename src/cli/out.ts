@@ -6,7 +6,7 @@ import { HiveError } from "../error.ts";
 import { checkoutOf } from "../git/git.ts";
 import { plain } from "../plain.ts";
 import { pickRepo, repoOfSpace, spaceOfRepos } from "../space/space.ts";
-import type { SpaceOfRepos } from "../space/space.ts";
+import type { LabelledIssue, SpaceOfRepos } from "../space/space.ts";
 
 /** How to call this hive, for commands the person can copy. */
 export const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
@@ -43,9 +43,9 @@ export function checkout(): string {
   return found(checkoutOf(process.cwd()) ?? repoOfSpace(process.cwd()));
 }
 
-/** What checkout gives, but also in the folder of a space with several repos, where `name` says which one, by its link in the space's repos/. Anywhere else, `name` has to be that of the repo that hive is run in. */
-export function pickedRepo(name?: string): string {
-  return found(pickRepo(process.cwd(), name));
+/** What checkout gives, but also in the folder of a space with several repos, where `name` says which one, by its link in the space's repos/, or else the label of the issue that `readIssue` gives. Anywhere else, `name` has to be that of the repo that hive is run in, and no issue is read. */
+export async function pickedRepo(name: string | undefined, readIssue: () => Promise<LabelledIssue | null>): Promise<string> {
+  return found(await pickRepo(process.cwd(), name, readIssue));
 }
 
 function found(folder: string | null): string {

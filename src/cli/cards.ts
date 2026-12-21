@@ -5,7 +5,8 @@
 
 import path from "node:path";
 import { styleText } from "node:util";
-import { readCard, settleQuestion } from "../card/card.ts";
+import { headOf, readCard, readLabelled, settleQuestion } from "../card/card.ts";
+import type { Card } from "../card/card.ts";
 import { isInChat, startApart, takeHanded } from "../card/detach.ts";
 import type { Apart } from "../card/detach.ts";
 import { STUCK, afterwards, goOn, runSteps, runsOn } from "../card/go-on.ts";
@@ -39,10 +40,10 @@ import { HIVE, checkout, commands, complain, fail, pickedRepo, say, setTellWatch
 const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };
 
 /** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. That one is run in the repo that `repo` gives. */
-export async function outliving(work: () => Promise<void>, repo: () => string = checkout): Promise<void> {
+export async function outliving(work: () => Promise<void>, repo: () => string | Promise<string> = checkout): Promise<void> {
   if (!isInChat()) return work();
   // Or it fails here, and says so. From a space's folder, the hive apart runs in its repo.
-  process.exitCode = tellApart(await startApart(repo(), process.argv.slice(2)));
+  process.exitCode = tellApart(await startApart(await repo(), process.argv.slice(2)));
 }
 
 /** Prints what a hive that was started apart has said, and gives back the exit code for this one. */
@@ -55,22 +56,28 @@ function tellApart(apart: Apart): number {
   return apart.code;
 }
 
-/** Starts the card in the repo that hive is run in, or in the one called `name` from its space's folder, through the factory that the space names. */
+/** Starts the card in the repo that hive is run in, or from its space's folder, in the one called `name` or that the label of the card's issue names, through the factory that the space names. */
 export async function run(text: string, name?: string): Promise<void> {
-  const repo = () => pickedRepo(name);
+  let card: Card | null = null; // Kept once it is read for its label, so that its issue is read only once.
+  const repo = () =>
+    pickedRepo(name, async () => {
+      card = await readLabelled(text);
+      return card && { name: headOf(card.card).id ?? text.trim(), labels: card.labels };
+    });
   await outliving(async () => {
-    const from = repo();
-    if (name !== undefined) process.chdir(from); // gh reads an issue such as #12 of the repo that hive is in.
-    await start(factoryOf(from), text, from);
+    const from = await repo();
+    // gh works on the repo of the folder that hive is in, both to read an issue such as #12 and to put a step's card in an issue. A card that was read here was picked by its label.
+    if (name !== undefined || card !== null) process.chdir(from);
+    await start(factoryOf(from), text, from, card);
   }, repo);
 }
 
-/** Starts the card in the repo that `from` is of, through the factory in `folder`. */
-export async function start(folder: string, text: string, from?: string): Promise<void> {
+/** Starts the card in the repo that `from` is of, through the factory in `folder`. `card` is what `text` leads to, when that was read already. */
+export async function start(folder: string, text: string, from?: string, card: Card | null = null): Promise<void> {
   const factory = readFactory(folder);
   from ??= checkout();
   spaceOf(from); // As startCard does, but before the card is read, so that what is said is the same whatever its tracker says.
-  await begin(from, folder, await readCard(text), (run) => goOn(factory, run, tell), say);
+  await begin(from, folder, card ?? (await readCard(text)), (run) => goOn(factory, run, tell), say);
 }
 
 export async function answer(text: string): Promise<void> {
