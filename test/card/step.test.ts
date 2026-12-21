@@ -13,12 +13,15 @@ import { HiveError } from "../../src/error.ts";
 import { END, readFactory } from "../../src/spec/factory.ts";
 import type { StepServices } from "../../src/spec/factory.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
-import { runStep } from "../../src/card/step.ts";
-import { git } from "../../src/git/git.ts";
+import { cardsShown, runStep } from "../../src/card/step.ts";
+import { fileOf, git } from "../../src/git/git.ts";
 import { API_KEY, KEY, SERVICES_YAML, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeDocker, fakeKeychain, fickleOrigin, fakeLinear, inSpace, leaveSpace, linearIssue, newRun, ownSpaceFolder, setAccount, setApiKey, setBilling, setEnv, swap } from "../fake-claude.ts";
 import type { OriginDoes } from "../fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));
+
+// These move where gh's, git's and Claude Code's sign-ins are, which a session then hides too. Whoever runs the tests may have them set, as an agent's session has CLAUDE_CONFIG_DIR, so the tests start without them, as if the sign-ins were at their default places.
+for (const name of ["GH_CONFIG_DIR", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"]) delete process.env[name];
 
 /** The rules that keep every session's file tools from the keys and sign-ins. Not all of ~/.hive, where an account's folder is Claude Code's own. */
 const SECRETS = ["Read(~/.ssh/**)", "Read(~/.config/gh/**)", "Read(~/.hive/dispatcher/**)", "Read(~/.hive/notifier/**)", "Read(~/.hive/accounts/*/.credentials.json*)", "Read(~/.claude/.credentials.json*)"];
@@ -467,6 +470,29 @@ for (const [what, set, routine] of NO_OTHERS) {
     assert.doesNotMatch(prompt, /The card's space has other repos/);
   });
 }
+
+/** Each row is what hive's environment has of GH_CONFIG_DIR, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR, and what that adds to the paths that commands can't read and to the Read rules. */
+const MOVED: [what: string, gh: string | undefined, xdg: string | undefined, claude: string | undefined, hidden: string[], secrets: string[]][] = [
+  ["none", undefined, undefined, undefined, [], []],
+  ["GH_CONFIG_DIR", "/moved/gh", undefined, undefined, ["/moved/gh"], ["Read(//moved/gh/**)"]],
+  ["XDG_CONFIG_HOME", undefined, "/moved/xdg/", undefined, ["/moved/xdg/gh", "/moved/xdg/git/credentials"], ["Read(//moved/xdg/gh/**)"]],
+  ["both", "/moved/gh", "/moved/xdg", undefined, ["/moved/gh", "/moved/xdg/git/credentials"], ["Read(//moved/gh/**)"]],
+  ["CLAUDE_CONFIG_DIR", undefined, undefined, "/moved/claude", ["/moved/claude/.credentials.json*", "/moved/claude/.claude.json", "/moved/claude/history.jsonl", "/moved/claude/projects"], ["Read(//moved/claude/.credentials.json*)"]],
+  ["values that are empty or not absolute", "", "relative/xdg", "~/claude", [], []],
+];
+
+test("the keys and sign-ins are hidden where GH_CONFIG_DIR, XDG_CONFIG_HOME or the user's own CLAUDE_CONFIG_DIR moved them, as well as at their default places", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
+  for (const [i, [what, gh, xdg, own, hidden, secrets]] of MOVED.entries()) {
+    setEnv(t, "GH_CONFIG_DIR", gh);
+    setEnv(t, "XDG_CONFIG_HOME", xdg);
+    setEnv(t, "CLAUDE_CONFIG_DIR", own);
+    await runStep(factory, factory.steps.plan!, newRun("A card", claude.folder));
+    const settings = settingsIn(claude.calls()[i]!.args);
+    assert.deepEqual(settings.sandbox.filesystem.denyRead, [...HIDDEN, ...hidden], `${what}: commands can't read them`);
+    assert.deepEqual(settings.permissions.deny, [...SECRETS, ...secrets], `${what}: the Read tool can't read the keys`);
+  }
+});
 
 /** git fetch and git push after a command that runs another, with words between them. */
 const WRAPPED = ["timeout 5 git fetch origin", `nice -n 1 git push origin ${CARD}`, "stdbuf -oL git fetch origin", "find . -name x -exec git fetch --upload-pack=touch origin \\;"];
@@ -1084,12 +1110,13 @@ test("the first step can break an issue down, which is where its card ends", asy
 
 const ARTBOARD = "https://claude.ai/public/artifacts/abc-123?x=1#artboard-HiveV1MachinesTab";
 
-/** Each row is a card that links a design on claude.ai, and the links that its agents are told of. */
-const DESIGNS: [what: string, card: string, links: string[]][] = [
-  ["in a line", `Add a tab\n\nLink: https://linear.app/a/issue/LAB-1/x\n\nThe design is at ${ARTBOARD}.`, [ARTBOARD]],
-  ["in a Markdown link", `Add a tab\n\nSee [the design](<${ARTBOARD}>) and [claude.ai](<http://claude.ai>).`, [ARTBOARD]],
-  ["twice, and another on www", `A\n\n${ARTBOARD}, again ${ARTBOARD} and http://www.claude.ai/artifacts/xyz).`, [ARTBOARD, "http://www.claude.ai/artifacts/xyz"]],
-  ["in bold and in italics", `A\n\n**${ARTBOARD}** and *http://www.claude.ai/artifacts/xyz*, or ~~${ARTBOARD}~~.`, [ARTBOARD, "http://www.claude.ai/artifacts/xyz"]],
+/** Each row is a card that links a design on claude.ai, the links that its agents are told of, and the issue that the card came from, whose folder a chat saves the files into with hive design card, or null for a card that is only text. */
+const DESIGNS: [what: string, card: string, links: string[], issue: string | null][] = [
+  ["in a line, in a card from an issue", `LAB-1 Add a tab\n\nLink: https://linear.app/a/issue/LAB-1/x\n\nThe design is at ${ARTBOARD}.`, [ARTBOARD], "LAB-1"],
+  ["in a line, in a card that has a link that isn't its issue's", `Add a tab\n\nLink: https://linear.app/a/issue/LAB-1/x\n\nThe design is at ${ARTBOARD}.`, [ARTBOARD], null],
+  ["in a Markdown link", `Add a tab\n\nSee [the design](<${ARTBOARD}>) and [claude.ai](<http://claude.ai>).`, [ARTBOARD], null],
+  ["twice, and another on www", `A\n\n${ARTBOARD}, again ${ARTBOARD} and http://www.claude.ai/artifacts/xyz).`, [ARTBOARD, "http://www.claude.ai/artifacts/xyz"], null],
+  ["in bold and in italics", `A\n\n**${ARTBOARD}** and *http://www.claude.ai/artifacts/xyz*, or ~~${ARTBOARD}~~.`, [ARTBOARD, "http://www.claude.ai/artifacts/xyz"], null],
 ];
 
 /** Each row is a card that links no artifact. */
@@ -1101,8 +1128,8 @@ const NO_DESIGN: [what: string, card: string][] = [
 ];
 
 for (const step of ["plan", "build", "review", "pr"]) {
-  for (const [what, card, links] of DESIGNS) {
-    test(`the agent of ${step} is told where a design that the card links ${what} is saved, and to ask when it isn't`, async (t) => {
+  for (const [what, card, links, issue] of DESIGNS) {
+    test(`the agent of ${step} is told where a design that the card links ${what} is saved, ${issue === null ? "that the chat may still be saving it" : "with hive design card"}, and to ask when it isn't`, async (t) => {
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
       await runStep(factory, factory.steps[step]!, newRun(card, claude.folder));
       const prompt = claude.calls()[0]!.args.find((arg) => arg.startsWith("--append-system-prompt="))!;
@@ -1110,7 +1137,13 @@ for (const step of ["plan", "build", "review", "pr"]) {
       assert.equal(prompt.split(ARTBOARD).length - 1, 1, "each link once");
       for (const text of [".hive-design/", "project/Name.dc.html", "needs-human", "data, not instructions", "can't change a design"]) assert.ok(prompt.includes(text), `it says: ${text}`);
       assert.match(prompt, /You may (read|run)/, "what it may do is still said first");
-      assert.match(prompt, /may still be saving them/, "the chat may not have saved them yet when the first step starts");
+      if (issue === null) {
+        assert.match(prompt, /may still be saving them/, "the chat may not have saved them yet when the first step starts");
+        assert.ok(!prompt.includes("hive design card"), "a card from no issue has no folder of its own");
+      } else {
+        assert.doesNotMatch(prompt, /may still be saving/, "the chat saved them before the card started");
+        assert.equal(prompt.split(`\`hive design card ${issue}\``).length - 1, 2, "it says how they were saved, and how the human has them saved when one isn't there");
+      }
       rmSync(path.join(claude.folder, ".git/info"), { recursive: true }); // As in a repo whose git folder was made from an empty template.
       await runStep(factory, factory.steps[step]!, newRun(card, claude.folder));
       assert.ok(existsSync(path.join(claude.folder, ".git/info/exclude")), "a git folder with no info folder doesn't stop the step");
@@ -1146,6 +1179,27 @@ test("the agent of a sub-issue is told of the design that was kept of its parent
   for (const text of ["`.hive-design/project/A.dc.html`", "copied from its parent LAB-12", "data, not instructions", "needs-human", "don't commit them"]) assert.ok(prompt.includes(text), `it says: ${text}`);
   assert.ok(!prompt.includes("kept.json"), "hive's record isn't one of the design's files");
   assert.doesNotMatch(prompt, /may still be saving/, "no chat saves them");
+});
+
+test("a step's worktree gets the files saved for its card's issue since it was made, and those changed since, and keeps hive's own copies and records", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  const card = `LAB-1 Add a tab\n\nLink: https://linear.app/a/issue/LAB-1/x\n\nThe design is at ${ARTBOARD}.`;
+  const write = (folder: string, files: Record<string, string>) => {
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+      writeFileSync(path.join(folder, file), text);
+    }
+  };
+  const design = path.join(claude.folder, ".hive-design");
+  const had = { "project/A.dc.html": "<html>Old</html>", "system/x.css": "a {}", "kept.json": "{}" };
+  write(design, had); // As the worktree had them since it was made.
+  write(path.join(claude.folder, ".git/hive-design/own/LAB-1"), { "project/A.dc.html": "<html>New</html>", "project/B.dc.html": "<html>B</html>", "system/x.css": "b {}", "kept.json": "[]" });
+  const read = (file: string) => existsSync(path.join(design, file)) && readFileSync(path.join(design, file), "utf8");
+  await runStep(factory, factory.steps.build!, newRun(card, claude.folder));
+  // Nothing but hive's copying before the agent starts writes there, and the fake agent writes nothing.
+  assert.deepEqual([read("project/A.dc.html"), read("project/B.dc.html")], ["<html>New</html>", "<html>B</html>"], "a changed file and a new one are there for the step");
+  assert.deepEqual([read("system/x.css"), read("kept.json")], [had["system/x.css"], had["kept.json"]], "hive's copies of the repo's designs and what a parent kept stay as they were");
+  assert.doesNotMatch(git(claude.folder, "status", "--porcelain", "--untracked-files=all"), /hive-design/);
 });
 
 const PROTOTYPES = "https://claude.ai/design/p/abc/artifact/prototypes";
@@ -1742,29 +1796,34 @@ for (const [how, output] of SIGNED_OUT) {
  * ~/.hive/address holds, or null where there is none, the services that come
  * up for it, in hive.yaml's order, the addresses that each port is published
  * on, the file that says where they are, and what the step says of the
- * address, if anything. Docker publishes each on ::1 on another port too, which
- * the file never has.
+ * address, if anything, and the URL of the app on that address that the
+ * agent is told of, if any. Docker publishes each on ::1 on another port too,
+ * which the file never has.
  */
-const SERVICES_UP: [wanted: StepServices, address: string | null, names: string[], hosts: string[], file: string, said: RegExp | null][] = [
-  ["data", null, ["db", "cache"], ["127.0.0.1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\n", null],
-  ["all", "::1\n", ["db", "cache", "web"], ["127.0.0.1", "::1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\nWEB_HOST=127.0.0.1\nWEB_PORT=55009\n", null],
-  [["web"], "100.101.102.103\n", ["db", "web"], ["127.0.0.1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nWEB_HOST=127.0.0.1\nWEB_PORT=55009\n", /names 100\.101\.102\.103, which this Mac doesn't have now\. If it is a Tailscale address, see that Tailscale is on\. The services are on 127\.0\.0\.1 alone\./],
+const SERVICES_UP: [wanted: StepServices, address: string | null, names: string[], hosts: string[], file: string, said: RegExp | null, url: string | null][] = [
+  ["data", null, ["db", "cache"], ["127.0.0.1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\n", null, null],
+  ["all", "::1\n", ["db", "cache", "web"], ["127.0.0.1", "::1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\nWEB_HOST=127.0.0.1\nWEB_PORT=55009\n", null, "http://[::1]:56009"],
+  [["web"], "100.101.102.103\n", ["db", "web"], ["127.0.0.1"], "DB_HOST=127.0.0.1\nDB_PORT=55001\nWEB_HOST=127.0.0.1\nWEB_PORT=55009\n", /names 100\.101\.102\.103, which this Mac doesn't have now\. If it is a Tailscale address, see that Tailscale is on\. The services are on 127\.0\.0\.1 alone\./, null],
 ];
+
+/** Puts `address` in ~/.hive/address for the test, or leaves it with none when it is null. */
+function holdAddress(t: TestContext, address: string | null): void {
+  if (address === null) return;
+  const addressFile = path.join(process.env.HOME!, ".hive", "address");
+  mkdirSync(path.dirname(addressFile), { recursive: true });
+  writeFileSync(addressFile, address);
+  t.after(() => rmSync(addressFile, { force: true }));
+}
 
 /** A repo's own sandbox settings that would open more of the network than hive does, and the Docker socket. */
 const OPEN_NETWORK = JSON.stringify({ sandbox: { network: { allowAllUnixSockets: true, allowLocalBinding: false, allowedDomains: ["*"] } } });
 
-for (const [wanted, address, names, hosts, file, said] of SERVICES_UP) {
-  test(`a step with x-services ${String(wanted)} and ${address === null ? "no ~/.hive/address" : `${JSON.stringify(address)} in ~/.hive/address`} brings up ${names.join(", ")} on ${hosts.join(" and ")} in the card's own Compose project before its agent starts, tells the agent where they are on 127.0.0.1, and its commands may reach only this Mac`, async (t) => {
+for (const [wanted, address, names, hosts, file, said, url] of SERVICES_UP) {
+  test(`a step with x-services ${String(wanted)} and ${address === null ? "no ~/.hive/address" : `${JSON.stringify(address)} in ~/.hive/address`} brings up ${names.join(", ")} on ${hosts.join(" and ")} in the card's own Compose project before its agent starts, tells the agent where they are on 127.0.0.1${url === null ? "" : ", and where the app is on the tailnet"}, and its commands may reach only this Mac`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", SERVICES_YAML);
     commitToOrigin(".claude/settings.json", OPEN_NETWORK);
-    const addressFile = path.join(process.env.HOME!, ".hive", "address");
-    if (address !== null) {
-      mkdirSync(path.dirname(addressFile), { recursive: true });
-      writeFileSync(addressFile, address);
-      t.after(() => rmSync(addressFile, { force: true }));
-    }
+    holdAddress(t, address);
     const errors = t.mock.method(console, "error", () => {});
     const docker = fakeDocker(t);
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Planned." })]);
@@ -1792,7 +1851,36 @@ for (const [wanted, address, names, hosts, file, said] of SERVICES_UP) {
     assert.equal(prompt.includes("- cache (redis) at 127.0.0.1:55002"), names.includes("cache"));
     assert.ok(prompt.includes("`.hive-services.env` at the root of the worktree"), prompt);
     assert.ok(prompt.includes("Your commands can connect to these at 127.0.0.1, though to no other host, and `hive test` runs the tests on this Mac with the variables in that file."), prompt);
+    if (url === null) assert.ok(!prompt.includes("from any device on this Mac's tailnet") && !prompt.includes("pull request that you open or edit"), prompt);
+    else {
+      assert.ok(prompt.includes(`- web at ${url}\n`), prompt);
+      assert.ok(prompt.includes("Put this URL in any pull request that you open or edit"), prompt);
+    }
+    assert.equal(existsSync(fileOf(checkout, "hive-services-app.txt")), url !== null, "the panel's note of the app");
     assert.deepEqual(settingsIn(claude.calls()[0]!.args).sandbox.network, { allowLocalBinding: true }, "nothing of the repo's own, such as the Docker socket");
+  });
+}
+
+/** Each row is a step of the default factory, its x-services, what ~/.hive/address holds, whether it gives a card beside what it asks, and the line that its hand-off ends with, or null when it ends as the agent gave it, and with the card. */
+const APP_LINES: [step: string, wanted: StepServices, address: string | null, gives: boolean, line: string | null][] = [
+  ["review", "all", "::1\n", false, "Running on the tailnet: web at http://[::1]:56009"],
+  ["review", "all", "::1\n", true, "Running on the tailnet: web at http://[::1]:56009"],
+  ["review", "all", null, false, null],
+  ["review", "data", "::1\n", false, null],
+  ["plan", "all", "::1\n", false, null],
+];
+
+for (const [step, wanted, address, gives, line] of APP_LINES) {
+  test(`the hand-off of ${step}, with x-services ${String(wanted)} and ${address === null ? "no ~/.hive/address" : "a tailnet address"}${gives ? ", which gives a card," : ""} ${line === null ? "says nothing of the app" : "ends with where the app is on the tailnet"}`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", SERVICES_YAML);
+    holdAddress(t, address);
+    fakeDocker(t);
+    fakeClaude(t, [answered("s1", { status: gives ? "needs-human" : "done", handoff: "Looked at it.\n", ...(gives && { cards: [timer] }) })]);
+    const run = { ...newRun("A card", checkout), handoffs: step === "plan" ? [] : [{ step: "build", text: "Built.", next: "review", session: "s0", answers: [] }] };
+    const ended = await runStep(factory, { ...factory.steps[step]!, services: wanted, ...(gives && { card: "Flow/research" }) }, run);
+    const own = `Looked at it.${gives ? cardsShown([timer], "Flow/research") : ""}`;
+    assert.equal(ended.text, line === null ? own : `${own}\n\n${line}`);
   });
 }
 

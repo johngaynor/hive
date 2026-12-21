@@ -8,8 +8,9 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync, readSync } from "node:fs";
 import path from "node:path";
-import { headOf, sourceOf } from "./card.ts";
-import { readLines } from "../log.ts";
+import { headOf } from "./card.ts";
+import { sourceOf } from "./source.ts";
+import { readLines } from "./log.ts";
 import { hiveFolder, save, writeOwn } from "../files.ts";
 import { lock } from "../lock.ts";
 import type { Run } from "./run-types.ts";

@@ -15,7 +15,7 @@ import type { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { setTimeout } from "node:timers/promises";
 import { headOf } from "../card/card.ts";
-import { HIVE } from "../code.ts";
+import { HIVE } from "../git/code.ts";
 import { countUse } from "./compute.ts";
 import type { Use } from "./compute.ts";
 import { HiveError, saidBy } from "../error.ts";
@@ -23,14 +23,14 @@ import { readFactory } from "../spec/factory.ts";
 import { failedPart, forAgent } from "./failed.ts";
 import { noteInUse } from "./in-use.ts";
 import { keylessEnv } from "../agent/keys.ts";
-import { endedIn, logTests } from "../log.ts";
-import type { Tested } from "../log.ts";
+import { endedIn, logTests } from "../card/log.ts";
+import type { Tested } from "../card/log.ts";
 import { markReader } from "./marks.ts";
 import type { Counts, Marks } from "./marks.ts";
-import { nth, plain } from "../plain.ts";
+import { nth, plain, quoted } from "../plain.ts";
 import { AREAS, NOT_RUN, ask as askDispatcher, dispatcherHere, linesFrom, ownName, ownNameOrOwn } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
-import { position } from "../card/run.ts";
+import { position } from "../card/position.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
 import { openOwn } from "../files.ts";
 import { fileOf, git } from "../git/git.ts";
@@ -610,9 +610,9 @@ function stopUnder(shell: ChildProcess, signal: NodeJS.Signals): void {
 /** What sandboxes the tests on a Mac. */
 const SANDBOX = "/usr/bin/sandbox-exec";
 
-/** What sandbox.sh goes by that is the same wherever the tests run: the profile, and the checkout of hive that the tests aren't to write. */
+/** What sandbox.sh goes by that is the same wherever the tests run: the profile, the checkout of hive that the tests aren't to write, and the ssh-agent's socket, which they aren't to reach, as this process has it, since a worker gives worker.sh no SSH_AUTH_SOCK. */
 export function sandboxSettings(): string {
-  return `sandbox_profile=${quoted(scriptText("sandbox.sb"))}\nhive_checkout=${quoted(realpathSync(HIVE))}\n`;
+  return `sandbox_profile=${quoted(scriptText("sandbox.sb"))}\nhive_checkout=${quoted(realpathSync(HIVE))}\nagent_socket=${quoted(process.env.SSH_AUTH_SOCK ?? "")}\n`;
 }
 
 /** Why hive test doesn't run the tests of the checkout of hive that it runs from. */
@@ -725,11 +725,6 @@ export function scriptText(name: string): string {
 /** What to give ssh to run `script` with bash on `machine`, for the Herdr panel to read how busy that is. The script goes whole, so nothing of hive has to be there. */
 export function onMachine(machine: string, script: string): string[] {
   return [...SSH, "--", machine, `exec bash -c ${[script, "hive"].map(quoted).join(" ")}`];
-}
-
-/** Quotes it for any shell that a machine may have. A \ goes outside the quotes too, since fish gives it a meaning inside them. */
-export function quoted(text: string): string {
-  return `'${text.replace(/['\\]/g, (mark) => `'\\${mark}'`)}'`;
 }
 
 /** The checkout as it stands, with what isn't committed and without what git ignores, as a gzipped tar. */

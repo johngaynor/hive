@@ -3,19 +3,19 @@
 
 import path from "node:path";
 import { askOnIssue, blockOnIssues, evenCase, fromOfCase, putInIssue } from "./card.ts";
-import type { NewIssue, Slice } from "./card.ts";
+import type { NewIssue } from "./card.ts";
 import { readRepo } from "../spec/commands.ts";
 import { HiveError } from "../error.ts";
 import { firstLine, newPull, noteCardEvent } from "./events.ts";
 import { END } from "../spec/factory.ts";
 import type { Factory, Gate, Step } from "../spec/factory.ts";
-import { logStep } from "../log.ts";
-import { servicesDown } from "../spec/services.ts";
+import { logStep } from "./log.ts";
+import { servicesDown, splitAppLine } from "../spec/services.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
-import type { CardPut, CardStart, CaseCard, Handoff, Note } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
+import { MOST_TIMES, QUESTION, isFinished, keepsServices, position, ranTooOften, waitsFor } from "./position.ts";
 import { holdOf, saveRun } from "./run-file.ts";
-import type { Run } from "./run-types.ts";
+import type { CardPut, CardStart, CaseCard, Handoff, Run } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { SessionError } from "../agent/claude.ts";
@@ -23,12 +23,6 @@ import { stoppedText } from "../agent/resets.ts";
 
 /** Why a run stopped: it reached the end, the card is to be broken down, a step failed, a human is asked, it keeps going round, or the human stopped it between two steps. */
 export type Stop = "end" | "sliced" | "failed" | "gate" | "looping" | "stopped";
-
-/** How often one step may run, or the watch may send a card back, without getting anywhere, so that a card that keeps going round stops by itself. */
-export const MOST_TIMES = 5;
-
-/** What a step that needs the human waits at, as if the spec had a gate there. */
-export const QUESTION: Gate = { name: "needs-human", prompt: "Answer it, or say yes to what it recommends.", outputs: "An answer." };
 
 /**
  * Records what the human says at the gate the run waits at, or of a breakdown
@@ -51,89 +45,6 @@ export function resumeRun(run: Run): void {
   if (last === undefined) return;
   last.resumed = true;
   saveRun(run);
-}
-
-/** Whether the card that was broken down into `slices` has nothing left to make. */
-export function isFinished(slices: Slice[]): boolean {
-  return slices.every(({ linked }) => linked);
-}
-
-/** Where a card goes next, the gate it waits at first, if any, and what it is broken down into at its end, if it is. */
-export function position(factory: Factory, { start = factory.first, handoffs }: Run): { next: string; gate?: Gate | undefined; slices?: Slice[] | undefined } {
-  const named = handoffs.length === 0 ? [start] : handoffs.flatMap(({ step, next }) => [step, next ?? step]);
-  const gone = named.find((name) => name !== END && !Object.hasOwn(factory.steps, name));
-  if (gone !== undefined) throw new HiveError(`${factory.name} has no step ${gone} any more, so this run can't go on. Start it again.`);
-
-  const last = handoffs.at(-1);
-  if (last === undefined) return { next: start };
-  // Until the issues that its cards are in are closed, it waits for them as at its end, on its pull request. It stays there once they are all done, until the watch has a note on it.
-  if (waitsFor({ handoffs }) !== null) return { next: END };
-  if (last.needsHuman && last.answers.length === 0 && last.note === undefined) return last.waited?.fixed ? { next: END } : { next: last.step, gate: QUESTION };
-  // A step that failed runs again, and so does one the human has answered or wants changed, or the watch has a note on.
-  if (last.next === null || last.note !== undefined || !last.answers.every(approves)) return { next: last.step };
-  return { next: last.next, gate: factory.steps[last.step]!.gates[last.answers.length], slices: last.slices };
-}
-
-/** OFS leaves open what a human can say at a gate. Here, approving goes on, and anything else is what to change. */
-export function approves(answer: string): boolean {
-  return /^approved?[.!]?$/i.test(answer);
-}
-
-/** Whether a step has run as often as it may since a human last answered or had the run go on, or the watch last sent the card back. The watch keeps its own count of that. */
-export function ranTooOften({ handoffs, told = [] }: Run, step: string): boolean {
-  const last = handoffs.findLastIndex(({ answers, resumed, note }) => answers.length > 0 || resumed || note !== undefined);
-  const since = handoffs.slice(Math.max(last + 1, told.at(-1)?.after ?? 0));
-  return since.filter((handoff) => handoff.step === step).length >= MOST_TIMES;
-}
-
-/** What the watch last sent the card back for, if it ever did. */
-export function sentFor({ handoffs }: Run): Note | undefined {
-  return handoffs.findLast(({ note }) => note !== undefined)?.note;
-}
-
-/**
- * The issues that the run's last hand-off waits for, or null when it waits for
- * none. It does when it asks the human, and gave cards for failed cases that
- * hive has each put in an issue, and nothing has been said to it since. Then
- * there is nothing for the human to do while the fix is made, so the card waits
- * for those issues at its end, on its pull request, until the watch has seen
- * them all closed as done, or one closed with nothing merged.
- */
-export function waitsFor({ handoffs }: Pick<Run, "handoffs">): IssueName[] | null {
-  const last = handoffs.at(-1);
-  if (last === undefined || !last.needsHuman || last.answers.length > 0 || last.note !== undefined || last.waited !== undefined) return null;
-  const issues: IssueName[] = [];
-  for (const { put } of last.cards ?? []) {
-    if (put === undefined || !("issue" in put)) return null;
-    if (!issues.some(({ link }) => link === put.issue.link)) issues.push(put.issue);
-  }
-  return issues.length === 0 ? null : issues;
-}
-
-/**
- * The index of the hand-off whose wait last ended with each issue done, or -1
- * when none did. What the watch did for a failed check before that doesn't count
- * any more, since the fix has merged since.
- */
-export function fixedAt({ handoffs }: Pick<Run, "handoffs">): number {
-  return handoffs.findLastIndex(({ waited }) => waited?.fixed);
-}
-
-/**
- * Whether the card's services stay up once its run has stopped: when it has
- * ended, not broken down, after a step whose stage has `x-keep-services: true`,
- * and that step's own hand-off took it to the end, not a question that waits.
- */
-export function keepsServices(factory: Factory, run: Run): boolean {
-  const last = run.handoffs.at(-1);
-  if (last === undefined || last.next !== END || last.needsHuman === true || factory.steps[last.step]?.keepServices !== true) return false;
-  const { next, slices } = position(factory, run);
-  return next === END && slices === undefined;
-}
-
-/** Each of `issues` by its name, title and link, as `LAB-21 Fix the timer test, <link>`, joined with `and`. */
-export function issuesShown(issues: IssueName[]): string {
-  return issues.map(({ name, title, link }) => `${name} ${title}, ${link}`).join(", and ");
 }
 
 /** Runs the card on until it stops, and tells `on` of each step as it starts, what its agent does, and its hand-off. */
@@ -261,11 +172,12 @@ async function putCards(factory: Factory, run: Run, start?: StartCard): Promise<
   const cards = handoff.cards!;
   const label = factory.steps[handoff.step]?.card ?? "";
   const shown = cardsShown(cards, label);
-  // The agent's own text, before the cards. Were it changed some other way, the cards are left at its end as they are.
-  const own = handoff.text.endsWith(shown) ? handoff.text.slice(0, handoff.text.length - shown.length) : null;
+  // The agent's own text, before the cards, and the line of where the app is on the tailnet after them, which a reviewer's has. Were it changed some other way, the cards are left as they are.
+  const { body, tail } = splitAppLine(handoff.text);
+  const own = body.endsWith(shown) ? body.slice(0, body.length - shown.length) : null;
   const note = (card: CaseCard, put: CardPut) => {
     card.put = put;
-    if (own !== null) handoff.text = `${own}${cardsShown(cards, label)}`;
+    if (own !== null) handoff.text = `${own}${cardsShown(cards, label)}${tail}`;
     saveRun(run);
   };
 

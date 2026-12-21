@@ -19,7 +19,6 @@ test("show prints where a card starts, by its label, the model of each step that
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n      x-web: true\n");
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-web: false\n");
   swap(folder, "factory.yaml", "x-services: none\n", "x-services: [db, cache]\n");
-  swap(folder, "factory.yaml", "prompt: { file: stages/pr.md }", "x-keep-services: true\n      prompt: { file: stages/pr.md }");
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   const { status, stdout, stderr } = hive(folder, "show", folder);
   assert.equal(status, 0, stderr);
@@ -46,7 +45,7 @@ test("show --mermaid prints every way in and every edge of the factory as a flow
     '  review -->|"Nothing must be fixed."| pr',
     '  review -->|"Something must be fixed."| build',
     '  pr -->|"The pull request is open and has all of the work."| done',
-    '  pr -->|"You settled a conflict or fixed a failed check and have not pushed it."| review',
+    '  pr -->|"You settled a conflict, fixed a failed check or made the changes of the human\'s review, and have not pushed it."| review',
     "",
   ]);
 
@@ -226,10 +225,10 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
-test("hive with no command lists hive stop, hive run with and without a factory, hive design, hive design saved and hive services", () => {
+test("hive with no command lists hive stop, hive run with and without a factory, hive design, hive design saved, hive design card and hive services", () => {
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
-  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive services +\S/]) assert.match(stderr, form);
+  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive services +\S/]) assert.match(stderr, form);
 });
 
 for (const command of [["web"], ["install", "web"], ["uninstall", "web"]]) {
@@ -415,6 +414,42 @@ for (const [what, yaml, saved, recorded, told, spaceSays, runsIn = "checkout"] o
         assert.equal(stdout.split(bySpace.overrides).length - 1, 1, "the repo's link is told only as overridden");
       } else assert.ok(!said.split(/\n  \S/)[0]!.includes("overrides"), `nothing is overridden: ${said}`);
     }
+  });
+}
+
+/** Each row is the issue that hive design card is given, the files saved for it already, by their path, the name of its folder under .git/hive-design/own/, and whether hive runs in the repo's checkout or in the folder of its space with one repo. */
+const CARD_DESIGNS: [what: string, issue: string, saved: string[], name: string, inSpace: boolean][] = [
+  ["nothing saved", "LAB-1", [], "LAB-1", false],
+  ["two files saved", "LAB-1", ["project/A.dc.html", "project/styles.css"], "LAB-1", false],
+  ["a name with characters that a folder's name doesn't take", "LA/B 1!", [], "LAB1", false],
+  ["nothing saved, from the folder of a space with one repo", "LAB-1", [], "LAB-1", true],
+];
+
+for (const [what, issue, saved, name, fromSpace] of CARD_DESIGNS) {
+  test(`hive design card makes and prints the folder that all of the repo's worktrees share for an issue's own design, and lists what is saved there, with ${what}`, (t) => {
+    const { checkout } = clonedRepo(t, { space: !fromSpace });
+    const space = fromSpace ? inSpace(t, checkout, { file: "factory: default\n" }) : null;
+    const folder = path.join(checkout, ".git/hive-design/own", name);
+    for (const file of saved) {
+      mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+      writeFileSync(path.join(folder, file), "<html>");
+    }
+    const { status, stdout, stderr } = hive(space ?? checkout, "design", "card", issue);
+    assert.equal(status, 0, stderr);
+    assert.ok(stdout.includes(` in ${folder}, `), `it prints the folder: ${stdout}`);
+    assert.ok(existsSync(folder), "the folder is made");
+    if (saved.length === 0) assert.match(stdout, /\nNothing is saved there yet\.\n$/);
+    else assert.ok(stdout.endsWith(`\nSaved there already:\n${saved.map((file) => `  ${file}\n`).join("")}`), stdout);
+  });
+}
+
+for (const args of [["card"], ["card", "LAB-1", "LAB-2"]]) {
+  test(`hive design ${args.join(" ")} prints the usage, with exit 2`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { status, stdout, stderr } = hive(checkout, "design", ...args);
+    assert.deepEqual([status, stdout], [2, ""]);
+    assert.match(stderr, /^Usage:\n/);
+    assert.equal(existsSync(path.join(checkout, ".git/hive-design/own")), false, "no folder is made");
   });
 }
 

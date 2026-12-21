@@ -24,8 +24,8 @@ Many tests start `src/cli.ts` as a process of its own, so what a test imports do
 
 These need all the tests, so run `hive test` with no areas:
 
-- Every file at the root of `src/` but `src/cli.ts`, which are `src/code.ts`, `src/error.ts`, `src/files.ts`, `src/launchd.ts`, `src/lock.ts`, `src/log.ts` and `src/plain.ts`. Nearly all of hive uses them.
-- `src/git/git.ts`, which runs git, and `src/git/worktree.ts`. Nearly all of hive uses them too.
+- Every file at the root of `src/` but `src/cli.ts`, which are `src/error.ts`, `src/files.ts`, `src/launchd.ts`, `src/lock.ts` and `src/plain.ts`. Nearly all of hive uses them. They import only each other, and `test/imports.test.ts` fails when one imports from a folder of `src/`.
+- `src/git/git.ts`, which runs git, `src/git/worktree.ts`, `src/git/code.ts`, which tells which commit hive's checkout is at, and `src/card/log.ts`, the log of the steps that cards run. Nearly all of hive uses them too.
 - `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and every other helper at the root of `test/` whose name doesn't end in `.test.ts`.
 - `package.json`, `package-lock.json` and `justfile`.
 - Any file whose areas you can't tell, such as one that isn't here.

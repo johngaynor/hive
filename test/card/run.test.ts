@@ -1,18 +1,18 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fromOfCase } from "../../src/card/card.ts";
 import { END, readFactory } from "../../src/spec/factory.ts";
-import { MOST_TIMES, answerGate, approves, position, runCard } from "../../src/card/run.ts";
+import { answerGate, runCard } from "../../src/card/run.ts";
+import { MOST_TIMES, approves, position } from "../../src/card/position.ts";
 import type { StartCard } from "../../src/card/run.ts";
 import { cardsShown } from "../../src/card/step.ts";
-import type { CardStart, CaseCard, Handoff } from "../../src/card/step.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
-import type { Run } from "../../src/card/run-types.ts";
+import type { CardStart, CaseCard, Handoff, Run } from "../../src/card/run-types.ts";
 import type { Factory, StepServices } from "../../src/spec/factory.ts";
 import { KEY, SERVICES_YAML, STATES, answered, clonedRepo, fakeClaude, fakeDocker, fakeGhIssues, fakeLinear, ghLink, linearIssue, modeOf, newRun } from "../fake-claude.ts";
 
@@ -217,6 +217,17 @@ function upsAndDowns(calls: string[]): string[] {
   return calls.filter((call) => !call.endsWith(" ps --format json")).map((call) => (call.endsWith(" down -v") ? "down" : `up ${call.split(" up --wait ")[1]}`));
 }
 
+/** The note in git's folder of where a card's app is on the tailnet, for the Herdr panel. */
+const APP_NOTE = "hive-services-app.txt";
+
+/** Puts `address` in ~/.hive/address for the test, so that the services are published on it too. */
+function holdAddress(t: TestContext, address: string): void {
+  const file = path.join(process.env.HOME!, ".hive", "address");
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, address);
+  t.after(() => rmSync(file, { force: true }));
+}
+
 const gate = { name: "approval", prompt: "Approve the plan, or say what to change.", outputs: "Approved." };
 
 /**
@@ -236,23 +247,37 @@ const STOPS: [how: string, step: string, output: string, gated: boolean, keep: b
 ];
 for (const [how, step, output, gated, keep, stop] of STOPS) {
   const kept = keep && stop === "end";
-  test(`a run that ${how} ${kept ? "leaves its services up, and the file that says where they are" : "brings its services down, with their volumes, and removes the file that says where they were"}`, async (t) => {
+  test(`a run that ${how} ${kept ? "leaves its services up, and the file that says where they are and the note of where its app is on the tailnet" : "brings its services down, with their volumes, and removes the file that says where they were and the note of where its app was on the tailnet"}`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", SERVICES_YAML);
+    holdAddress(t, "::1\n");
     const docker = fakeDocker(t);
     const claude = fakeClaude(t, [output]);
-    const served = withServices({ [step]: "data" });
+    const served = withServices({ [step]: "all" });
     // Only a card with an issue can be broken down, and the others' questions would go to it.
     const run = { ...newRun("A card", checkout), start: step, ...(stop === "sliced" ? { issue: "https://github.com/acme/api/issues/12" } : {}) };
     const used = { ...served, steps: { ...served.steps, [step]: { ...served.steps[step]!, keepServices: keep, ...(gated ? { gates: [gate] } : {}) } } };
     if (typeof stop === "string") assert.equal(await runCard(used, run), stop);
     else await assert.rejects(runCard(used, run), stop);
     assert.equal(claude.calls().length, 1);
-    assert.deepEqual(upsAndDowns(docker.calls()), kept ? ["up db cache"] : ["up db cache", "down"]);
+    assert.deepEqual(upsAndDowns(docker.calls()), kept ? ["up db cache web"] : ["up db cache web", "down"]);
     if (!kept) assert.equal(docker.calls().at(-1), `compose -p hive-${path.basename(checkout)} down -v`);
     assert.equal(existsSync(path.join(checkout, ".hive-services.env")), kept);
+    assert.equal(existsSync(fileOf(checkout, APP_NOTE)), kept);
   });
 }
+
+test("a step that brings up services without the app takes away the note of where the app was on the tailnet, before its agent starts", async (t) => {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("hive.yaml", SERVICES_YAML);
+  holdAddress(t, "::1\n");
+  fakeDocker(t);
+  fakeClaude(t, [plan, build, passed, asks]);
+  const seen: boolean[] = [];
+  const run = newRun("A card", checkout);
+  assert.equal(await runCard(withServices({ plan: "all", build: "data" }), run, { start: () => seen.push(existsSync(fileOf(checkout, APP_NOTE))) }), "gate");
+  assert.deepEqual(seen, [false, true, false, false], "as each step starts, the step before has the app up only at plan");
+});
 
 test("a step that needs the same services as the one before leaves them up, one that needs none brings them down, and one that needs others brings those up", async (t) => {
   const { checkout, commitToOrigin } = clonedRepo(t);
@@ -549,23 +574,31 @@ for (const [what, between, comments] of AGAIN) {
   });
 }
 
-test("a hive that was stopped before it had put all of a hand-off's cards in issues puts the rest before it waits for them, and none again", async (t) => {
-  const checkout = repoWith(t, "issues: LAB\n");
-  const changes = trackerLinear(t);
-  const issue = { id: "id-7", name: "LAB-7", title: TIMER.title, link: linearLink(7) };
-  const cards: CaseCard[] = [{ ...TIMER, put: { issue, how: "made", labelled: true, readsLabels: true } }, { ...CLOCK }];
-  const text = `${OWN}${cardsShown(cards, "Flow/research")}`;
-  const run: Run = { ...newRun(LINEAR_CARD, checkout), start: "pr", handoffs: [{ step: "pr", text, next: null, needsHuman: true, cards, session: "main", answers: [] }] };
-  saveRun(run);
+/** Each row is what a hand-off has after its cards: nothing, or the line of a reviewer's with where the app is on the tailnet, which stays last. */
+const AFTER_CARDS: [what: string, tail: string][] = [
+  ["", ""],
+  [", with the line of where the app is on the tailnet last,", "\n\nRunning on the tailnet: web at http://[::1]:56009"],
+];
 
-  assert.equal(await runCard(factory, run), "end");
-  const [question, others] = ownOrNot(changes());
-  assert.deepEqual(others.map(([name, { title }]) => `${name} ${title}`), [`issueCreate ${CLOCK.title}`], "the card that was put already isn't");
-  assert.deepEqual(question, [], "nothing is asked");
-  assert.deepEqual(blocksIn(changes()), ["id-12 by id-7", "id-12 by id-21"], "the card's issue is blocked by both, once both are put");
-  const kept = readRun(checkout)!.handoffs.at(-1)!;
-  assert.equal(kept.text, `${OWN}\n\n${madeShown("Card 1 of 2", TIMER.title, "LAB-7", linearLink(7))}\n\n${madeShown("Card 2 of 2", CLOCK.title, "LAB-21", linearLink(21))}`);
-});
+for (const [what, tail] of AFTER_CARDS) {
+  test(`a hive that was stopped before it had put all of a hand-off's cards${what} in issues puts the rest before it waits for them, and none again`, async (t) => {
+    const checkout = repoWith(t, "issues: LAB\n");
+    const changes = trackerLinear(t);
+    const issue = { id: "id-7", name: "LAB-7", title: TIMER.title, link: linearLink(7) };
+    const cards: CaseCard[] = [{ ...TIMER, put: { issue, how: "made", labelled: true, readsLabels: true } }, { ...CLOCK }];
+    const text = `${OWN}${cardsShown(cards, "Flow/research")}${tail}`;
+    const run: Run = { ...newRun(LINEAR_CARD, checkout), start: "pr", handoffs: [{ step: "pr", text, next: null, needsHuman: true, cards, session: "main", answers: [] }] };
+    saveRun(run);
+
+    assert.equal(await runCard(factory, run), "end");
+    const [question, others] = ownOrNot(changes());
+    assert.deepEqual(others.map(([name, { title }]) => `${name} ${title}`), [`issueCreate ${CLOCK.title}`], "the card that was put already isn't");
+    assert.deepEqual(question, [], "nothing is asked");
+    assert.deepEqual(blocksIn(changes()), ["id-12 by id-7", "id-12 by id-21"], "the card's issue is blocked by both, once both are put");
+    const kept = readRun(checkout)!.handoffs.at(-1)!;
+    assert.equal(kept.text, `${OWN}\n\n${madeShown("Card 1 of 2", TIMER.title, "LAB-7", linearLink(7))}\n\n${madeShown("Card 2 of 2", CLOCK.title, "LAB-21", linearLink(21))}${tail}`);
+  });
+}
 
 /** Starts no card, but notes each issue whose card it is asked to start, with the label, and gives back `answer`. With `questions`, each note ends with how many questions there were by then. */
 function starter(answer: CardStart, questions?: () => number): { calls: string[]; startCard: StartCard } {

@@ -96,14 +96,14 @@ function cellOf(row, gauge, agents, problem, now) {
   };
 }
 
-/** What the machine does: the card whose tests it runs and for how long, or that it is idle, or that agents work on it, or that it can't be reached, with why. */
+/** What the machine does: the card whose tests it runs and for how long, or that it is idle, or switched off for test runs, or that agents work on it, or that it can't be reached, with why. */
 function tipOf(row, agents, now) {
   const since = age(row.since, now);
   const and = (what) => (since === "" ? what : `${what} · ${since}`);
   if (row.state === "unreachable") return `${and("unreachable")}. ${row.more}`;
   if (row.state === "busy") return and(row.id ?? row.text);
   if (agents > 0) return `${agents} ${agents === 1 ? "agent" : "agents"}`;
-  return and("idle");
+  return and(row.state === "off" ? "off" : "idle");
 }
 
 /** What is at the right of the heading: how many machines can't be reached, and nothing when all answer. */
@@ -117,10 +117,27 @@ export function cellSide(width) {
   return Math.floor((width - 2 * SIDE - GAP) / 2);
 }
 
-/** How high the section is for `count` cells, which follows how many rows they make. Null while the width isn't known. */
+/** How many cells the wide grid shows at a time: two rows of two. */
+export const PAGE = 4;
+
+/**
+ * The cells of the wide grid's `page`, counted from 0, with that page and how
+ * many there are. A page that is no longer there, as machines went away, is the last.
+ *
+ * @param {Cell[]} cells
+ * @param {number} page
+ * @returns {{ cells: Cell[], page: number, pages: number }}
+ */
+export function pageOf(cells, page) {
+  const pages = Math.max(1, Math.ceil(cells.length / PAGE));
+  const shown = Math.min(Math.max(0, page), pages - 1);
+  return { cells: cells.slice(shown * PAGE, (shown + 1) * PAGE), page: shown, pages };
+}
+
+/** How high the section is for `count` cells, which follows how many rows they make: no more than two in the wide grid, which has pages of four, so that it is as high on each. Null while the width isn't known. */
 export function heightOf(count, width, narrow) {
   if (!Number.isFinite(width)) return null;
   if (narrow) return 2 * PAD + count * NARROW_ROW;
-  const rows = Math.ceil(count / 2);
+  const rows = Math.min(Math.ceil(count / 2), PAGE / 2);
   return 1 + HEAD + 2 * PAD + rows * cellSide(width) + (rows - 1) * GAP; // 1 for the line above it.
 }
