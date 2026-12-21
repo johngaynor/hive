@@ -21,7 +21,7 @@ export function movedIn(env: NodeJS.ProcessEnv): { gh?: string; gitCredentials?:
 
 /**
  * Where keys, sign-ins and what the user typed are, which no command in the
- * agents' sandbox may read, nor the tests in theirs: hive's own; those of ssh
+ * agents' sandbox may read, nor the tests in theirs on a Mac: hive's own; those of ssh
  * and gh; git's stored passwords (`~/.netrc`, `~/.git-credentials`,
  * `~/.config/git/credentials`); the tokens of npm, Docker and Kubernetes; the
  * sign-ins of AWS, Google Cloud and Azure; Claude Code's own sign-in, history
