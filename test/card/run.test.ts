@@ -9,7 +9,7 @@ import { fromOfCase } from "../../src/card/card.ts";
 import { fileFlaky } from "../../src/card/flaky.ts";
 import { logTests } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
-import { END, readFactory } from "../../src/spec/factory.ts";
+import { END, readFactory } from "../../src/factory/factory.ts";
 import { answerGate, runCard } from "../../src/card/run.ts";
 import { MOST_TIMES, approves, position } from "../../src/card/position.ts";
 import type { StartCard } from "../../src/card/run.ts";
@@ -18,7 +18,7 @@ import { startCard } from "../../src/card/start.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { CardStart, CaseCard, Handoff, Run } from "../../src/card/run-types.ts";
-import type { Factory, StepServices } from "../../src/spec/factory.ts";
+import type { Factory, StepServices } from "../../src/factory/factory.ts";
 import { KEY, SERVICES_YAML, STATES, answered, clonedRepo, fakeClaude, fakeDocker, fakeGhIssues, fakeLinear, ghLink, linearIssue, modeOf, newRun } from "../fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));

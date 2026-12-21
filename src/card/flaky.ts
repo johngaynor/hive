@@ -11,7 +11,7 @@ import { linesOf, logOf, readLog } from "./log.ts";
 import { flakyPairs } from "./log-summary.ts";
 import type { Run } from "./run-types.ts";
 import { readRepo } from "../spec/commands.ts";
-import { readFactory } from "../spec/factory.ts";
+import { readFactory } from "../factory/factory.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { plain } from "../plain.ts";
 

@@ -4,7 +4,7 @@ import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSy
 import path from "node:path";
 import { test } from "node:test";
 import { SessionError } from "../src/agent/claude.ts";
-import { readFactory } from "../src/spec/factory.ts";
+import { readFactory } from "../src/factory/factory.ts";
 import type { Entry } from "../src/card/log.ts";
 import { logTests, readLog } from "../src/card/log.ts";
 import { logSummary } from "../src/card/log-summary.ts";
