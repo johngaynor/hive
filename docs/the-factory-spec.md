@@ -44,7 +44,7 @@ Every other key of the spec that hive doesn't read, such as `mcpServers`, `netwo
 ## Moving to a newer version
 
 1. Copy the newer version's schemas whole into a new folder `schemas/ofs-<version>/`, with its `LICENSE`, and with any other schema that they refer to, which `src/factory/factory.ts` then gives to Ajv beside the others in `SCHEMAS`. Remove the folder of the old version.
-2. Write its `SOURCE.md` as the old one is, with the new commit and each file's git blob hash, from `git hash-object <file>`, and put the same hashes in `SCHEMA_FILES` of `test/factory/factory.test.ts`.
+2. Write its `SOURCE.md` as the old one is, with the new commit and each file's git blob hash, as the card that brings the version gives them, and put the same hashes in `SCHEMA_FILES` of `test/factory/factory.test.ts`. That test works out each file's hash itself, as the SHA-1 of `blob <size in bytes>\0` and then the file's bytes, and fails when one differs from what `SOURCE.md` lists.
 3. Change `SCHEMA_VERSION` in `src/factory/factory.ts`, which names the folder too, and the `schemaVersion` of every factory, routine and test factory, and the example in [Routines](routines.md#routines).
 4. Read what the version adds. What hive can't carry out goes in the table above as a problem, and is refused in `notYet` of `src/factory/factory.ts`, rather than passed over.
 5. Tell those who have [a space's own factories](spaces.md#spaces), since no card of theirs starts until they change its `schemaVersion` too.
