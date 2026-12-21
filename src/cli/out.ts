@@ -25,6 +25,18 @@ export function fail(message: string, code = 1): void {
   process.exitCode = code;
 }
 
+let toWatch: (why: string) => void = () => {};
+
+/** Says why this hive ends to the watch that started it for a card, if one did. */
+export function tellWatch(why: string): void {
+  toWatch(why);
+}
+
+/** Sets what tellWatch does, as hive carry-on does while it runs a card's steps for a watch. */
+export function setTellWatch(tell: (why: string) => void): void {
+  toWatch = tell;
+}
+
 /** The checkout that hive is run in, or the main folder of the one repo of the space whose folder it is run in. */
 export function checkout(): string {
   const folder = checkoutOf(process.cwd()) ?? repoOfSpace(process.cwd());
