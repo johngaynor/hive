@@ -6,7 +6,7 @@
 // or in Linear.
 
 import { noteCardEvent } from "../card/events.ts";
-import { END, readFactory } from "../spec/factory.ts";
+import { END, readFactory } from "../factory/factory.ts";
 import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import { keepUnmerged } from "../card/hold.ts";

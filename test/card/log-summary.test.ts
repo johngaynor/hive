@@ -16,8 +16,8 @@ function line(entry: Partial<Entry> & Pick<Entry, "step" | "event">): string {
   return JSON.stringify({ time: "2026-12-20T09:00:00.000Z", ...entry });
 }
 
-/** No send-back, question, failed run of the tests or flaky run. */
-const NONE = ["", "Sent back from review to build: 0 times, on 0 cards", "Asked the human: 0 times, on 0 cards", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0"];
+/** No send-back, finding, question, failed run of the tests or flaky run. */
+const NONE = ["", "Sent back from review to build: 0 times, on 0 cards", "Findings: 0", "Asked the human: 0 times, on 0 cards", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0"];
 
 /** The trees of two contents of a checkout. */
 const [T1, T2] = ["a".repeat(40), "b".repeat(40)];
@@ -57,6 +57,7 @@ const LOGS: [what: string, lines: string[], said: string[]][] = [
       "review: 3 runs, 3 minutes, $1.50",
       "",
       "Sent back from review to build: 2 times, on 2 cards",
+      "Findings: 0",
       "Asked the human: 2 times, on 1 card",
       "Test runs that failed: 2, on 1 card",
       "Flaky runs: 0",
@@ -70,7 +71,7 @@ const LOGS: [what: string, lines: string[], said: string[]][] = [
       line({ card: "a", run: "1", step: "build/tests", event: "started", tree: T1 }),
       line({ card: "a", run: "1", step: "build/tests", event: "passed", seconds: 60, tree: T1 }),
     ],
-    ["build/tests: 2 runs, 2 minutes, $0.00", "", "Sent back from review to build: 0 times, on 0 cards", "Asked the human: 0 times, on 0 cards", "Test runs that failed: 1, on 1 card", "Flaky runs: 1, on 1 card"],
+    ["build/tests: 2 runs, 2 minutes, $0.00", "", "Sent back from review to build: 0 times, on 0 cards", "Findings: 0", "Asked the human: 0 times, on 0 cards", "Test runs that failed: 1, on 1 card", "Flaky runs: 1, on 1 card"],
   ],
   [
     "flaky runs on a card, in a routine and twice before one pass, beside runs that aren't flaky",
@@ -113,6 +114,7 @@ const LOGS: [what: string, lines: string[], said: string[]][] = [
       "pr/tests: 1 runs, 1 minutes, $0.00",
       "",
       "Sent back from review to build: 0 times, on 0 cards",
+      "Findings: 0",
       "Asked the human: 0 times, on 0 cards",
       "Test runs that failed: 11, on 8 cards",
       "Flaky runs: 4, on 2 cards",
@@ -131,8 +133,89 @@ const LOGS: [what: string, lines: string[], said: string[]][] = [
       "flaky-tests/tests: 1 runs, 1 minutes, $0.00",
       "",
       "Sent back from review to build: 0 times, on 0 cards",
+      "Findings: 0",
       "Asked the human: 0 times, on 0 cards",
       "Test runs that failed: 1, on 1 card",
+      "Flaky runs: 0",
+    ],
+  ],
+  [
+    "one kind of finding, in two spellings on two cards, beside a line of an older hive with none and lines whose findings are malformed",
+    [
+      line({ card: "a", run: "1", step: "review", event: "done", next: "build", seconds: 60, findings: [{ grade: "Important", class: "missing error check" }] }),
+      line({ card: "b", run: "1", step: "review", event: "done", next: "build", seconds: 60, findings: [{ grade: "important", class: "Missing Error Check" }] }),
+      line({ card: "c", run: "1", step: "review", event: "done", next: "pr", seconds: 60 }),
+      JSON.stringify({ time: "2026-12-20T09:00:00.000Z", card: "d", run: "1", step: "review", event: "done", seconds: 60, findings: "missing error check" }),
+      JSON.stringify({ time: "2026-12-20T09:00:00.000Z", card: "e", run: "1", step: "review", event: "done", seconds: 60, findings: [null, ["Important", "x"], { grade: 1, class: "x" }, { grade: "Minor" }] }),
+    ],
+    [
+      "review: 5 runs, 5 minutes, $0.00",
+      "",
+      "Sent back from review to build: 2 times, on 2 cards",
+      "Findings: 2, on 2 cards",
+      "  2 Important: missing error check",
+      "Asked the human: 0 times, on 0 cards",
+      "Test runs that failed: 0, on 0 cards",
+      "Flaky runs: 0",
+    ],
+  ],
+  [
+    "kinds of finding that tie on count, given out of order",
+    [
+      line({
+        card: "a",
+        run: "1",
+        step: "review",
+        event: "done",
+        next: "build",
+        seconds: 60,
+        findings: [
+          { grade: "Minor", class: "B" },
+          { grade: "Important", class: "z" },
+          { grade: "Not met", class: "test missing" },
+          { grade: "minor", class: "a" },
+          { grade: "important", class: "a" },
+          { grade: "Not met", class: "test missing" },
+        ],
+      }),
+    ],
+    [
+      "review: 1 runs, 1 minutes, $0.00",
+      "",
+      "Sent back from review to build: 1 time, on 1 card",
+      "Findings: 6, on 1 card",
+      "  2 Not met: test missing",
+      "  1 important: a",
+      "  1 Important: z",
+      "  1 minor: a",
+      "  1 Minor: B",
+      "Asked the human: 0 times, on 0 cards",
+      "Test runs that failed: 0, on 0 cards",
+      "Flaky runs: 0",
+    ],
+  ],
+  [
+    "11 kinds of finding",
+    [
+      line({
+        card: "a",
+        run: "1",
+        step: "review",
+        event: "done",
+        next: "build",
+        seconds: 60,
+        findings: Array.from({ length: 11 }, (_, i) => ({ grade: "Minor", class: `kind ${String(i + 1).padStart(2, "0")}` })),
+      }),
+    ],
+    [
+      "review: 1 runs, 1 minutes, $0.00",
+      "",
+      "Sent back from review to build: 1 time, on 1 card",
+      "Findings: 11, on 1 card",
+      ...Array.from({ length: 10 }, (_, i) => `  1 Minor: kind ${String(i + 1).padStart(2, "0")}`),
+      "  and 1 more kind",
+      "Asked the human: 0 times, on 0 cards",
+      "Test runs that failed: 0, on 0 cards",
       "Flaky runs: 0",
     ],
   ],
@@ -160,5 +243,5 @@ test("hive log, in a card's worktree, says that nothing is logged until there is
   assert.deepEqual([before.status, before.stdout], [0, `${NOTHING_LOGGED}\n`]);
   writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), `${line({ card: "a-card", run: "1", step: "plan", event: "needs-human", seconds: 120, cost: 0.5 })}\n`);
   const { status, stdout } = log();
-  assert.deepEqual([status, stdout.split("\n")], [0, ["plan: 1 runs, 2 minutes, $0.50", "", "Sent back from review to build: 0 times, on 0 cards", "Asked the human: 1 time, on 1 card", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0", ""]]);
+  assert.deepEqual([status, stdout.split("\n")], [0, ["plan: 1 runs, 2 minutes, $0.50", "", "Sent back from review to build: 0 times, on 0 cards", "Findings: 0", "Asked the human: 1 time, on 1 card", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0", ""]]);
 });

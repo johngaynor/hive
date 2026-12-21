@@ -7,8 +7,8 @@
 import { setTimeout } from "node:timers/promises";
 import { cardsFrom, hasCard, howStand, makeSlices, startFree } from "../card/breakdown.ts";
 import { startCarrying } from "../card/detach.ts";
-import { END, readFactory } from "../spec/factory.ts";
-import type { Factory } from "../spec/factory.ts";
+import { END, readFactory } from "../factory/factory.ts";
+import type { Factory } from "../factory/factory.ts";
 import { noteDid } from "../card/log.ts";
 import { isFinished, position, waitsFor } from "../card/position.ts";
 import { carriedIn, handRun, holdOf, lockRun, readRun } from "../card/run-file.ts";

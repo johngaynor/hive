@@ -20,8 +20,8 @@ import { parse } from "yaml";
 import { HiveError } from "../error.ts";
 import { parseDesigns } from "../spec/design.ts";
 import type { Designs } from "../spec/design.ts";
-import { FactoryError, graphOf, readFactory } from "../spec/factory.ts";
-import type { FactoryGraph } from "../spec/factory.ts";
+import { FactoryError, graphOf, readFactory } from "../factory/factory.ts";
+import type { FactoryGraph } from "../factory/factory.ts";
 import { checkoutOf } from "../git/git.ts";
 import { worktreesOf } from "../git/worktree.ts";
 
