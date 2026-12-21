@@ -182,6 +182,29 @@ test("only the agent of a step with x-card is asked for cards, and told of them"
   for (const text of [/at most 20/, /needs-human/, /name the rest in your hand-off/, /from the repo's root/, /just as the log prints it/]) assert.match(told!, text);
 });
 
+test("only the agent of a step with x-findings is asked for its findings, and told that the hand-off still says them", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Built." })]);
+  for (const findings of [true, false]) await runStep(factory, { ...factory.steps.build!, findings }, newRun("A card", claude.folder));
+  const [asked, without] = claude.calls().map(({ args, message }) => ({ message, schema: JSON.parse(args.find((arg) => arg.startsWith("--json-schema="))!.slice("--json-schema=".length)) }));
+
+  const { findings, ...others } = asked!.schema.properties;
+  assert.deepEqual({ ...asked!.schema, properties: others }, without!.schema, "findings are the only difference, and may be left out");
+  assert.equal(findings.maxItems, 50);
+  assert.deepEqual(findings.items.required, ["grade", "class"]);
+  assert.deepEqual(Object.keys(findings.items.properties), ["grade", "class"]);
+  assert.equal(findings.items.additionalProperties, false);
+  for (const key of ["grade", "class"]) {
+    assert.equal(findings.items.properties[key].maxLength, 100);
+    const pattern = new RegExp(findings.items.properties[key].pattern);
+    assert.deepEqual(["A line", " ", "Two\nlines"].map((text) => pattern.test(text)), [true, false, false], `a ${key} is one line`);
+  }
+
+  const [before, told] = asked!.message.split("\n- **findings:** ");
+  assert.equal(before, without!.message, "what it is told of findings comes last, and is the only difference");
+  for (const text of [/at most 50/, /hive's log/, /hand-off still says/]) assert.match(told!, text);
+  assert.doesNotMatch(told!, /Critical|Important|Minor|Not met/, "the grades are the stage prompt's");
+});
+
 const csv = { title: "Download a CSV",text: "Done when: there is a button.", needs: [] };
 const filters = { title: " Keep the filters\n", text: "Done when: they match.", needs: [1] };
 const sliced = (status: string, ...slices: object[]) => JSON.stringify({ type: "result", session_id: "s1", structured_output: { status, handoff: "It is more than one slice.", slices } });

@@ -54,6 +54,8 @@ export interface Step {
   services: StepServices;
   /** Whether a run that ends after it leaves the card's services up while its pull request is open, for the human to try. */
   keepServices: boolean;
+  /** Whether its agent gives the grade and class of each of its findings, which its end line in the log keeps. */
+  findings: boolean;
   prompt: string;
   /** What the step is given and what it hands on, in the factory's words. Empty when it doesn't say. */
   inputs: string;
@@ -145,8 +147,9 @@ export function readFactory(folder: string): Factory {
     const model = stage["x-model"] ?? agents[stage.worker]?.model ?? "";
     // OFS's schema lets a tool's own keys hold anything. An agent's model has passed it, and may be empty.
     if (stage["x-model"] != null && (typeof model !== "string" || model.trim() === "")) problems.push(`${where}: its x-model must be the name of a model`);
-    const { "x-web": web = false, "x-push": push = true, "x-keep-services": keepServices = false } = stage;
+    const { "x-web": web = false, "x-push": push = true, "x-keep-services": keepServices = false, "x-findings": findings = false } = stage;
     if (typeof web !== "boolean") problems.push(`${where}: its x-web must be true or false`);
+    if (typeof findings !== "boolean") problems.push(`${where}: its x-findings must be true or false`);
     if (typeof push !== "boolean") problems.push(`${where}: its x-push must be true or false`);
     // Only the main agent may write. A step of any other can only read, so an x-push: true there would ask what can't be given.
     if (stage["x-push"] === true && stage.worker !== blueprint.worker) {
@@ -166,6 +169,7 @@ export function readFactory(folder: string): Factory {
       card: String(card),
       services: services ?? "none",
       keepServices: keepServices === true,
+      findings: findings === true,
       prompt: readPrompt(folder, stage.prompt, where, problems),
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
@@ -431,6 +435,8 @@ interface OfsStage {
   "x-services"?: unknown;
   /** And this one: whether a run that ends after the stage leaves the card's services up while its pull request is open. It doesn't when the key isn't there. */
   "x-keep-services"?: unknown;
+  /** And this one: whether the stage's agent gives the grade and class of each of its findings, for the log. It doesn't when the key isn't there. */
+  "x-findings"?: unknown;
   stages?: unknown;
 }
 
