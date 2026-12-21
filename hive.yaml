@@ -35,6 +35,8 @@ automerge-except:
   - .claude/
   - .mcp.json
   - CLAUDE.md
+  - herdr/CLAUDE.md
+  - src/tests/CLAUDE.md
   - REVIEW.md
   - factories/
   - routines/
