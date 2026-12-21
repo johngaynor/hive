@@ -37,6 +37,8 @@ export interface SessionSpec {
   may: "change" | "edit" | "test" | "read";
   /** Whether it may search the web and read pages. */
   web: boolean;
+  /** Whether it may start subagents. */
+  subagents: boolean;
   /** More commands that it may run, each exactly as it is here. */
   commands: string[];
   /** The card's branch, the one branch that it may push. It may push none without one. */
@@ -473,11 +475,20 @@ function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders)
 /** Claude Code's tools for the web. */
 const WEB_TOOLS = ["WebSearch", "WebFetch"];
 
+/** Claude Code's tools that change files. */
+const EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"];
+
+/** Claude Code's tools that start subagents. */
+const SUBAGENT_TOOLS = ["Agent", "Workflow"];
+
 function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
-  const { resume, model, prompt, answer, may, web, commands, settings: repo } = spec;
+  const { resume, model, prompt, answer, may, web, subagents, commands, settings: repo } = spec;
   const settings = sessionSettings(repo, spec, folders);
   const always = { change: rulesFor(ALLOWED), edit: rulesFor(ALLOWED_NO_PUSH), test: [TESTS], read: [] };
   const allowed = [...[...always[may], ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
+  const mayEdit = may === "change" || may === "edit";
+  // No agent may schedule a wakeup: its session would stay open after it hands off, and a later turn would come after its answer.
+  const disallowed = [...(mayEdit ? [] : EDIT_TOOLS), "ScheduleWakeup", ...(subagents ? [] : SUBAGENT_TOOLS)];
   return [
     "--print",
     ...(resume === undefined ? [] : [`--resume=${resume}`]),
@@ -494,9 +505,7 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
     "--permission-prompts=none",
     ...(allowed.length === 0 ? [] : [`--allowedTools=${allowed.join(",")}`]),
-    // No agent may schedule a wakeup: its session would stay open after it hands off, and a later turn would come after its answer.
-    ...(may === "change" || may === "edit"
-      ? ["--permission-mode=acceptEdits", "--disallowedTools=ScheduleWakeup"]
-      : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup"]),
+    `--permission-mode=${mayEdit ? "acceptEdits" : "manual"}`,
+    `--disallowedTools=${disallowed.join(",")}`,
   ];
 }

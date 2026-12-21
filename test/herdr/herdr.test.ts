@@ -1003,8 +1003,8 @@ test("the panel leaves out a routine whose checkout goes while it is read, and s
 
 test("the panel's script for the issues gives the issues, or the team, as the panel draws them", async (t) => {
   const issue = { id: "id-1", identifier: "LAB-1", title: "Export", url: "https://linear.app/acme/issue/LAB-1", createdAt: "2026-01-01T10:00:00.000Z", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null };
-  fakeLinear(t, (query: string) => ({ data: query.includes("teams(") ? { teams: { nodes: [{ key: "LAB", name: "Lab" }] } } : { issues: all([{ ...issue, labels: all([{ name: "api", parent: { name: "Space" } }]), inverseRelations: all([{ type: "blocks", issue: { id: "id-2" } }]) }]) } }));
-  assert.deepEqual(await answer(["LAB"]), { issues: [{ ...issue, labels: ["Space/api"], blockers: [{ id: "id-2" }] }] });
+  fakeLinear(t, (query: string) => ({ data: query.includes("teams(") ? { teams: { nodes: [{ key: "LAB", name: "Lab" }] } } : { issues: all([{ ...issue, labels: all([{ name: "api", parent: { name: "Space" } }]), children: all([{ trashed: null, state: { type: "started" } }]), inverseRelations: all([{ type: "blocks", issue: { id: "id-2" } }]) }]) } }));
+  assert.deepEqual(await answer(["LAB"]), { issues: [{ ...issue, labels: ["Space/api"], blockers: [{ id: "id-2" }], subIssues: [{ type: "started", trashed: false }] }] });
   assert.deepEqual(await answer(["--team", "LAB"]), { team: { key: "LAB", name: "Lab" } });
   await assert.rejects(answer([]), /is given a team's key/);
 });

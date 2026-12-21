@@ -225,6 +225,7 @@ async function ask(routine: Routine, folder: string, commit: string, given: Give
       answer: answerShape(step),
       may: "test",
       web: false,
+      subagents: false,
       commands: [], // Those in the repo's hive.yaml are for the agents of its cards.
       settings,
       started: on.started,

@@ -56,7 +56,7 @@ commands:
   install worker: [src/cli/install.ts, src/launchd.ts, src/runner/reach.ts]
   install dispatcher: [src/cli/install.ts, src/launchd.ts, src/runner/reach.ts]
   install notifier: [src/cli/install.ts, src/launchd.ts, src/runner/reach.ts]
-  install watch: [src/cli/install.ts, src/launchd.ts, src/git/worktree.ts]
+  install watch: [src/cli/install.ts, src/launchd.ts, src/git/worktree.ts, src/space/space.ts]
   uninstall worker: [src/cli/install.ts, src/launchd.ts, src/runner/reach.ts]
   uninstall dispatcher: [src/cli/install.ts, src/launchd.ts, src/runner/reach.ts]
   uninstall notifier: [src/cli/install.ts, src/launchd.ts, src/runner/reach.ts]

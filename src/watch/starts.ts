@@ -9,7 +9,8 @@ import { hasCard } from "../card/breakdown.ts";
 import type { Closed, Dependent } from "../card/card.ts";
 import { noteDid } from "../card/log.ts";
 import type { Merged } from "../card/run-types.ts";
-import { factoryOf, spaceLabel } from "../space/space.ts";
+import { factoryOf, repoInSpace, repoOfIssue, spaceLabel } from "../space/space.ts";
+import type { RepoInSpace } from "../space/space.ts";
 import type { Todo } from "../trackers/tracker.ts";
 import type { Watch } from "./types.ts";
 import { leaveIssue, startIssue, stillBlocks, tell } from "./carry.ts";
@@ -89,13 +90,18 @@ const FROM_TODO: Cause = { since: "it is in Todo", after: "from Todo", free: "no
  * or a card in the repo. A cancelled blocker blocks as stillBlocks says. Of those,
  * it starts only the ones with the label of the repo's space, as spaceLabel gives
  * it. It says nothing of one with another space's label, and says once why it
- * doesn't start one with no Space label at all. Of those it starts only one that
+ * doesn't start one with no Space label at all. Of those it starts only the ones
+ * that are for this repo of the space, as repoOfIssue says. It says nothing of
+ * one for another repo, and says once why it doesn't start one that is for none
+ * of them, or that has no Repo label where the space has several repos. Of those
+ * it starts only one that
  * the owner of hive's key put in Todo, as startIssue says. One that someone else
  * put there isn't read again until it changes. Each is
  * started in the factory that the repo's space names by then, and none is when
  * that can't be told. Before it reads the list, it has the tracker make the
- * space's label, and its group, where the team has neither, as makeLabel does,
- * and says once what it made. When that fails, it reads no list and starts none.
+ * space's label, and the repo's where the space has several, each with its group,
+ * where the team has neither, as makeLabel does, and says once what it made. When
+ * either fails, it reads no list and starts none.
  * It goes by what a list of them says first, and says
  * nothing of one that it leaves alone by that, since every pass finds it again.
  * What it says of one that can't be started, of a factory that can't be told, of
@@ -114,17 +120,20 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
   const { place, tracker } = named;
 
   let factory: string;
-  let label: string;
+  let spaces: string;
+  let repo: RepoInSpace;
   try {
     factory = factoryOf(watch.repo);
-    label = spaceLabel(watch.repo); // It can't throw once factoryOf hasn't, since both go by spaceOf.
+    spaces = spaceLabel(watch.repo);
+    repo = repoInSpace(watch.repo);
   } catch (error) {
     if (await halted()) return;
     const why = wrongWith(error);
     tell(watch, place, `None of its issues in Todo is started: ${firstLine(why)}`, `hive starts none of the issues in Todo of the team ${place}:\n${why}`, true);
     return;
   }
-  if (tracker.makeLabel !== undefined) {
+  for (const label of repo.label === null ? [spaces] : [spaces, repo.label]) {
+    if (tracker.makeLabel === undefined) break;
     let made: "there" | "made" | "made-group";
     try {
       made = await tracker.makeLabel(place, label);
@@ -161,9 +170,16 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
       !watch.othersPut.has(issue.name), // Someone else put it there, and it hasn't changed since.
   );
   for (const issue of free) {
-    if (!issue.labels.includes(label)) {
+    if (!issue.labels.includes(spaces)) {
       // One with the label of another space is that space's, as its own watch starts it, so this says nothing of it.
-      if (!issue.labels.some((one) => one.startsWith("Space/"))) leaveIssue(watch, issue, FROM_TODO, `it has no Space label: give it ${label} to start it`);
+      if (!issue.labels.some((one) => one.startsWith("Space/"))) leaveIssue(watch, issue, FROM_TODO, `it has no Space label: give it ${spaces} to start it`);
+      continue;
+    }
+    const whose = repoOfIssue(issue.labels, repo);
+    if (whose.is !== "own") {
+      // One for another repo of the space is started by that one's watch, so this says nothing of it.
+      if (whose.is === "unlabelled") leaveIssue(watch, issue, FROM_TODO, `it has no Repo label, and the space ${repo.space} has several repos: give it ${repo.label} to start it here`);
+      if (whose.is === "unknown") leaveIssue(watch, issue, FROM_TODO, `it has the label ${whose.label}, and the space ${repo.space} has no repo of that name`);
       continue;
     }
     if ((await startIssue(watch, factory, issue, FROM_TODO, halted, stop)) === "halted") return;
