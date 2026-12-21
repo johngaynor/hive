@@ -4,7 +4,7 @@
 import path from "node:path";
 import { askOnIssue, blockOnIssues, evenCase, fromOfCase, putInIssue } from "./card.ts";
 import type { NewIssue } from "./card.ts";
-import { readRepo } from "../spec/commands.ts";
+import { readRepo } from "../repo/commands.ts";
 import { HiveError } from "../error.ts";
 import { limitWaitText } from "../agent/limit-wait.ts";
 import type { LimitWait } from "../agent/limit-wait.ts";

@@ -4,7 +4,7 @@
 // whose worktree is gone.
 
 import path from "node:path";
-import { readRepo } from "../spec/commands.ts";
+import { readRepo } from "../repo/commands.ts";
 import { noteDid } from "../card/log.ts";
 import { readRun, runnerOf } from "../card/run-file.ts";
 import { keeps } from "../card/kept.ts";

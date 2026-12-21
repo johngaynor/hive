@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { parseHiveFile, readAutomerge, readRepo } from "../../src/spec/commands.ts";
+import { parseHiveFile, readAutomerge, readRepo } from "../../src/repo/commands.ts";
 import { HiveError } from "../../src/error.ts";
 import { latestOf } from "../../src/git/origin.ts";
 import type { Services } from "../../src/spec/services.ts";
