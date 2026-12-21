@@ -71,6 +71,13 @@ export function spaceOfRepos(folder: string): SpaceOfRepos | null {
   return repos.length > 1 ? { space, repos } : null;
 }
 
+/** The folder of the space whose folder is `folder`, and the main folder of each of its repos, however many it has, or null when `folder` is no space's folder or isn't there. Links that lead to no git checkout don't count. */
+export function allReposOfSpace(folder: string): { space: string; repos: string[] } | null {
+  const space = spaceAt(folder);
+  if (space === null || ifThere(() => statSync(space).isDirectory()) !== true) return null;
+  return { space, repos: checkoutsOf(linksOf(space)).map(({ main }) => main!) };
+}
+
 /** The folder of the space whose folder is `folder`, as it is in ~/.hive/spaces, or null when `folder` is no space's folder. */
 function spaceAt(folder: string): string | null {
   const all = ifThere(() => realpathSync.native(path.join(homedir(), ".hive/spaces")));

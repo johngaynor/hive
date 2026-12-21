@@ -19,6 +19,7 @@ import { purgeRuns } from "../runner/purge.ts";
 import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "../runner/reach.ts";
 import { setTier } from "../runner/tiers.ts";
 import { keepAwake, sandboxNote, work } from "../runner/worker.ts";
+import { allReposOfSpace } from "../space/space.ts";
 import { HIVE, complain, fail, say } from "./out.ts";
 
 /** hive machine off and hive machine on: switches the machine `name` off or on, and says what came of it. */
@@ -186,11 +187,20 @@ export async function removeKind(kind: Kind): Promise<void> {
   say(goesOn ? `The ${kind} doesn't start by itself any more. One that launchd didn't start still runs, and goes on.` : `The ${kind} has stopped, and doesn't start by itself any more.`);
 }
 
-/** Has a watch start at login for the repo of each folder, or for none when one of them can't have it. */
+/** Has a watch start at login for the repo of each folder, and for every repo of the space of each that is a space's folder, or for none when one of them can't have it. */
 export function addWatches(folders: string[]): void {
-  const repos = reposOf(folders, "Nothing is installed", "the watch runs there");
+  const spaces = new Set<string>();
+  const named = folders.flatMap((folder) => {
+    const its = checkoutOf(folder) === null ? allReposOfSpace(folder) : null;
+    if (its === null) return [folder];
+    if (its.repos.length === 0) throw new HiveError(`Nothing is installed, since the space ${its.space} has no repo.`);
+    spaces.add(its.space);
+    return its.repos;
+  });
+  const repos = reposOf(named, "Nothing is installed", "the watch runs there");
   const logs = installWatches(repos);
-  say(`From the next login on, a watch starts at each login for each of these repos. What it says goes to the file after it:\n${repos.map((repo, i) => `  ${repo}: ${logs[i]}`).join("\n")}\nNone was started now. To start one before that, run ${HIVE} watch in the repo. To have them start at login no more:\n  ${HIVE} uninstall watch ${repos.map((repo) => `"${repo}"`).join(" ")}`);
+  const later = [...spaces].map((space) => `\nA repo that is added to the space ${path.basename(space)} later gets no watch by this. Run this again then.`).join("");
+  say(`From the next login on, a watch starts at each login for each of these repos. What it says goes to the file after it:\n${repos.map((repo, i) => `  ${repo}: ${logs[i]}`).join("\n")}\nNone was started now. To start one before that, run ${HIVE} watch in the repo. To have them start at login no more:\n  ${HIVE} uninstall watch ${repos.map((repo) => `"${repo}"`).join(" ")}${later}`);
 }
 
 /** Has no watch start at login any more for the repo of each folder, or for any when there is none. */

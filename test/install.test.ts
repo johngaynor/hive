@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import path from "node:path";
 import { test as anyTest } from "node:test";
@@ -231,8 +231,19 @@ function noLaunchctl({ home, env, put }: Mac): void {
   env.PATH = path.join(home, "bin");
 }
 
+/** Makes the space acme in the home folder, with a link in its `repos` for each of `links`, by name, to the folder given. Gives back the space's folder. */
+function withSpace({ home }: Mac, links: Record<string, string>): string {
+  const space = path.join(home, ".hive/spaces/acme");
+  mkdirSync(path.join(space, "repos"), { recursive: true });
+  for (const [name, folder] of Object.entries(links)) symlinkSync(folder, path.join(space, "repos", name));
+  return space;
+}
+
+/** All that hive install watch says when the space that withSpace makes has no repo. */
+const noRepoIn = ({ home }: Mac) => `Nothing is installed, since the space ${home}/.hive/spaces/acme has no repo.\n`;
+
 /** Each row is what hive doesn't install, why, what makes it so, what it is given, what it says, and the calls that change something. */
-const REFUSED: [kind: "worker" | "watch", why: string, set: (mini: Mac, t: TestContext) => void, args: string[], says: string, changes: (mini: Mac) => string[]][] = [
+const REFUSED: [kind: "worker" | "watch", why: string, set: (mini: Mac, t: TestContext) => void, args: string[], says: string | ((mini: Mac) => string), changes: (mini: Mac) => string[]][] = [
   ["worker", "the address is none", () => {}, ["http://mac.local", "mini"], "http://mac.local is no address of a dispatcher.", () => []],
   ["worker", "no worker can have the name", () => {}, ["mac.local", "my mini"], "A worker can't be called my mini.", () => []],
   ["worker", "a login shell finds no node, though this terminal does", noNode, ["mac.local", "mini"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
@@ -243,6 +254,9 @@ const REFUSED: [kind: "worker" | "watch", why: string, set: (mini: Mac, t: TestC
   ["watch", "a repo's main folder is bare", ({ home }, t) => void git(clonedRepo(t).origin, "worktree", "add", "--quiet", "--detach", path.join(home, "tree")), ["tree"], "origin.git, is no checkout", () => []],
   ["watch", "a login shell finds no node, though this terminal does", (mini) => (withRepo(mini), noNode(mini)), ["repo"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
   ["watch", "there is no launchctl", (mini) => (withRepo(mini), noLaunchctl(mini)), ["repo"], "there is no launchctl here", () => []],
+  ["watch", "a space after a good folder has no repo", (mini) => (withRepo(mini), withSpace(mini, {})), ["repo", ".hive/spaces/acme"], noRepoIn, () => []],
+  ["watch", "a space's only link leads to no checkout", (mini) => (withRepo(mini), withSpace(mini, { web: path.join(mini.home, "launchd") })), ["repo", ".hive/spaces/acme"], noRepoIn, () => []],
+  ["watch", "a folder among the spaces doesn't exist", (mini) => (withRepo(mini), withSpace(mini, {})), ["repo", ".hive/spaces/gone"], "gone is in no git checkout", () => []],
 ];
 
 for (const [kind, why, set, args, says, changes] of REFUSED) {
@@ -251,10 +265,29 @@ for (const [kind, why, set, args, says, changes] of REFUSED) {
     set(mini, t);
     const { status, stdout, stderr } = mini.hive("install", kind, ...args);
     assert.deepEqual([status, stdout], [1, ""]);
-    assert.ok(stderr.includes(says) && !stderr.includes("    at "), stderr);
+    assert.ok(stderr.includes(typeof says === "string" ? says : says(mini)) && !stderr.includes("    at "), stderr);
     assert.deepEqual(installedOn(mini), []);
     assert.deepEqual(mini.changes(), changes(mini));
   });
+}
+
+/** Checks that a watch is installed for each of `repos`, given by their main folders, and for no other, each with a log that only the user can read. Gives back all that hive install watch says of them, in their order. */
+function saysOfWatches(mini: Mac, repos: string[]): string {
+  const files = installedOn(mini);
+  assert.equal(files.length, repos.length, files.join(", "));
+  const logs = new Map(files.map((file) => {
+    const name = /^hive\.(watch\.repo-[0-9a-f]+)\.plist$/.exec(file)![1]!;
+    const text = readFileSync(path.join(path.dirname(mini.plist), file), "utf8");
+    const repo = repos.find((one) => text.includes(`<string>${one}</string>`)) ?? "none of the repos";
+    assert.equal(text, watchPlistOf(mini, name, repo));
+    const log = path.join(mini.home, `.hive/${name}.log`);
+    assert.equal(statSync(log).mode & 0o777, 0o600);
+    return [repo, log];
+  }));
+  return `From the next login on, a watch starts at each login for each of these repos. What it says goes to the file after it:
+${repos.map((repo) => `  ${repo}: ${logs.get(repo)}\n`).join("")}None was started now. To start one before that, run node ${CLI} watch in the repo. To have them start at login no more:
+  node ${CLI} uninstall watch ${repos.map((repo) => `"${repo}"`).join(" ")}
+`;
 }
 
 test("hive install watch has launchd start a watch at login in the main folder of each repo, also of two with the same name, and starts none now", async (t) => {
@@ -266,23 +299,26 @@ test("hive install watch has launchd start a watch at login in the main folder o
   const { status, stdout, stderr } = mini.hive("install", "watch", inside, card, two);
   assert.deepEqual([status, stderr], [0, ""]);
 
-  const files = installedOn(mini);
-  assert.equal(files.length, 2, files.join(", "));
-  const found = files.map((file) => {
-    const name = /^hive\.(watch\.repo-[0-9a-f]+)\.plist$/.exec(file)![1]!;
-    const text = readFileSync(path.join(path.dirname(mini.plist), file), "utf8");
-    const repo = text.includes(`<string>${one}</string>`) ? one : two;
-    assert.equal(text, watchPlistOf(mini, name, repo));
-    const log = path.join(mini.home, `.hive/${name}.log`);
-    assert.equal(statSync(log).mode & 0o777, 0o600);
-    assert.ok(stdout.includes(`${repo}: ${log}\n`), stdout);
-    return repo;
-  });
-  assert.deepEqual(found.sort(), [one, two].sort());
+  assert.equal(stdout, saysOfWatches(mini, [one, two]));
   assert.deepEqual(mini.changes(), []);
 
+  const files = installedOn(mini);
   assert.equal(mini.hive("install", "watch", one).status, 0);
   assert.deepEqual([installedOn(mini), mini.changes()], [files, []], "installing one again takes the place of its own only");
+});
+
+test("hive install watch with a space's folder installs a watch for each of the space's repos, one for a repo that is named too, and says that a repo added later gets none", async (t) => {
+  const [web, api] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
+  const mini = mac(t);
+  const space = withSpace(mini, { web, api });
+  const later = "A repo that is added to the space acme later gets no watch by this. Run this again then.\n";
+  const alone = mini.hive("install", "watch", space);
+  assert.deepEqual([alone.status, alone.stderr], [0, ""]);
+  assert.equal(alone.stdout, saysOfWatches(mini, [api, web]) + later); // In the order of the links' names.
+
+  const mixed = mini.hive("install", "watch", web, space, space);
+  assert.deepEqual([mixed.status, mixed.stderr], [0, ""]);
+  assert.equal(mixed.stdout, saysOfWatches(mini, [web, api]) + later);
 });
 
 test("hive uninstall watch removes it for the repos named, or for all, leaves what runs and the worker alone, and says when there is none", async (t) => {
