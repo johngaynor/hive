@@ -6,13 +6,16 @@ Run no tests. All that you need is in the files.
 
 ## 1. Read the README
 
-Read `README.md` at the repo's root, from its first line to its last. Read only that one for promises, not the files that it links to.
+See what `README.md` at the repo's root is before you open it, with `ls -l README.md`, which shows where a link leads. Follow a link step by step in the same way, also where a folder on its path is a link, until you know where it ends. One that ends at a file in the repo is read like any other.
 
-When there is no such file, your whole report is this line, there is no card, and you are done:
+In each of these cases, don't read it in some other way: your whole report is the line given here, there is no card, and you are done:
 
-```
-This repo has no README.md at its root.
-```
+- **It isn't there:** `This repo has no README.md at its root.`
+- **It is a link that leads out of the repo:** `This repo's README.md is a link that leads out of the repo, so it wasn't read.`
+- **It is a link that leads nowhere:** `This repo's README.md is a link that leads nowhere, so there was nothing to read.`
+- **It can't be read,** such as when it is a folder or the read is refused: `This repo's README.md can't be read: <why>.` Give why in a few words, with no path in it.
+
+Otherwise read it from its first line to its last. Read only that one for promises, not the files that it links to.
 
 ## 2. List each promise
 
@@ -28,7 +31,9 @@ These are none:
 
 ## 3. Check each promise
 
-Take them one at a time, and do all of them. For each:
+Stay in the repo: don't open a file of the code or the tests that is a link that leads out of it. When a promise rests on one, or on a file that can't be read, it is not settled, and you say which file that is.
+
+Take the promises one at a time, and do all of them. For each:
 
 1. Find the code that the promise is about, and read it until the promise is settled. Follow it to where the thing is done: a name, a comment or another doc that says the same doesn't settle it. Look also for a case in which the code does something else, such as an option, an error or an empty input that the promise covers.
 2. Then look for the test that shows it. A test shows a promise when it would fail if the code stopped keeping it. Read what the test checks, and don't go by its name.

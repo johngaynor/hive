@@ -365,6 +365,21 @@ for (const [routine, step, agent, runs, never, pulls, uses] of ROUTINES) {
   });
 }
 
+/** Each row is a state of README.md in which the promises routine reads none of it, and the rule that gives its whole report for that. */
+const UNREAD: [what: string, rule: RegExp][] = [
+  ["isn't there", /\n- \*\*It isn't there:\*\* `This repo has no README\.md at its root\.`\n/],
+  ["is a link that leads out of the repo", /\n- \*\*It is a link that leads out of the repo:\*\* `This repo's README\.md is a link that leads out of the repo, so it wasn't read\.`\n/],
+  ["is a link that leads nowhere", /\n- \*\*It is a link that leads nowhere:\*\* `This repo's README\.md is a link that leads nowhere, so there was nothing to read\.`\n/],
+  ["can't be read", /\n- \*\*It can't be read,\*\* [^\n]*folder[^\n]*: `This repo's README\.md can't be read: <why>\.`/],
+];
+for (const [what, rule] of UNREAD) {
+  test(`the promises routine is told what its whole report is when README.md ${what}, with no card`, () => {
+    const { prompt } = readFactory(path.join(import.meta.dirname, "../../routines/promises")).steps.verify!;
+    assert.match(prompt, rule);
+    assert.match(prompt, /before you open it[^]*In each of these cases, don't read it[^\n]*your whole report is the line given here, there is no card, and you are done:\n\n- /);
+  });
+}
+
 /** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
 const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["x-test-runs", `x-test-runs: 2\n${blueprint("to: end")}`, "factory.yaml: x-test-runs is gone, and the prompt of its step says how many runs of the tests to make"],
