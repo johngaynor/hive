@@ -4,6 +4,10 @@
 
 Herdr's own check of the mod, `herdr-app check herdr/mods/hive`, runs as a test: `test/herdr/mod-check.test.ts`, in the area `herdr`. So every step sees it through `hive test herdr`, and through `hive test --changed` for a change under `herdr/`. Name the area `herdr` alone: the agents' guard refuses an area with a `/` in it, such as `herdr/mod-check`, though `hive test --changed` may pick that one itself. The run shows what the check printed when it passed, and fails when it fails or hasn't ended within 60 seconds.
 
+- **The check runs once for each group of samples.** Herdr stops the one drawing that the check makes after about 50 ms, with "interrupted", and all the samples together don't fit in that. So `mods/hive/samples.js` holds the samples in groups, by name, and the test checks a copy of the mod for each group, one at a time, with that copy's `mods/hive/checked.js` naming the group. Keep `checked.js` at `null` in the repo, which draws every group.
+- **A new `samples` function goes in a group of `mods/hive/samples.js`,** of its own or one with room, and not in `main.js`.
+- **Each group stays under 20,000 builder calls,** each element made and each method called on one. `test/herdr/samples-size.test.ts` counts them with the stand-in kit, on every machine, also where the real check is skipped, and fails naming the group and how far over it is. Split a group that goes over.
+
 - **Don't run `herdr-app check` yourself.** In the agents' sandbox it hangs, after "launchd checker submission failed … Operation not permitted" and "Connection Invalid error for service com.apple.hiservices-xpcservice". `hive test` runs it outside that sandbox.
 - **Don't leave the check to the human,** and don't plan it as theirs to run. `hive test herdr` shows it.
 - **A run that says "herdr-app isn't on the PATH, so the Herdr mod check was skipped"** ran on a machine without Herdr, such as CI's Linux, or a worker of the dispatcher whose PATH lacks it. The check wasn't shown there.
