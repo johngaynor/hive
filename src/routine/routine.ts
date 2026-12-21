@@ -83,8 +83,9 @@ type Answer = { text: string; card?: Pick<ReportCard, "title" | "text" | "label"
  * commit of origin's default branch. Gives back its report, or null when it was
  * stopped. Either way, and when it fails, its checkout is gone by then. Only a
  * report, its lines in the record of the repo's routines, the lines that each
- * run of the tests adds to the log, and the line that has git ignore RUNS_FOLDER
- * stay in git's own folder.
+ * run of the tests adds to the log, the line that has git ignore RUNS_FOLDER,
+ * and for a routine with x-pulls the one that has it ignore PULLS_FOLDER, stay in
+ * git's own folder.
  */
 export async function runRoutine(folder: string, checkout: string, on: Told = {}): Promise<Report | null> {
   const routine = readRoutine(folder);
