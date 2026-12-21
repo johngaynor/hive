@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { utimesSync } from "node:fs";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { END } from "../../src/spec/factory.ts";
+import { END } from "../../src/factory/factory.ts";
 import type { CaseCard, Handoff } from "../../src/card/run-types.ts";
 import { git } from "../../src/git/git.ts";
 import { holdOf, readRun } from "../../src/card/run-file.ts";

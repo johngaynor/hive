@@ -9,7 +9,7 @@
 
 import { createHash } from "node:crypto";
 import { HiveError } from "../error.ts";
-import type { Gate } from "../spec/factory.ts";
+import type { Gate } from "../factory/factory.ts";
 import type { Closing, Run, Slice } from "./run-types.ts";
 import { sourceOf } from "./source.ts";
 import { TRACKERS } from "../trackers/index.ts";

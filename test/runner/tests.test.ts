@@ -7,7 +7,7 @@ import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { readFactory } from "../../src/spec/factory.ts";
+import { readFactory } from "../../src/factory/factory.ts";
 import { noteInUse } from "../../src/runner/in-use.ts";
 import { runCard } from "../../src/card/run.ts";
 import { fileOf, git } from "../../src/git/git.ts";

@@ -3,7 +3,7 @@
 
 import { homedir } from "node:os";
 import path from "node:path";
-import type { Factory } from "../spec/factory.ts";
+import type { Factory } from "../factory/factory.ts";
 import type { SpaceListing } from "../spec/space.ts";
 
 export function show(factory: Factory): string {

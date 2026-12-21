@@ -24,7 +24,6 @@ automerge-except:
   - test/report.ts
   # What picks which tests hive test --changed runs.
   - test/changed.yaml
-  - src/runner/changed.ts
   # Packages, whose code runs with the tests, and where they come from. There is
   # no .npmrc yet, and it is here in case one is added.
   - package.json
@@ -35,41 +34,21 @@ automerge-except:
   - .claude/
   - .mcp.json
   - CLAUDE.md
-  - herdr/CLAUDE.md
-  - src/runner/CLAUDE.md
   - REVIEW.md
   - factories/
   - routines/
   # What the agents may run.
-  - herdr/bees.ts
   - bin/
   # The part of hive that decides what agents may do, what merges, where tests
   # run and who may connect.
-  - src/agent/claude.ts
-  - src/card/step.ts
-  - src/routine/routine.ts
-  - src/spec/commands.ts
-  - src/git/origin.ts
-  - src/watch/watch.ts
-  - src/watch/watch-automerge.ts
-  - src/watch/watch-back.ts
-  - src/watch/watch-carry.ts
-  - src/watch/watch-close.ts
-  - src/watch/watch-common.ts
-  - src/watch/watch-linear.ts
-  - src/watch/watch-repo.ts
-  - src/watch/watch-stands.ts
-  - src/watch/watch-starts.ts
-  - src/git/pulls.ts
-  - src/runner/tests.ts
-  - src/runner/worker.ts
-  - src/runner/worker.sh
-  - src/runner/dispatcher.ts
-  - src/runner/reach.ts
-  - src/agent/no-limit.ts
-  - src/agent/guard.ts
-  # The notifier, which holds the token of the human's bot and will act for them.
-  - src/notify/
+  # That is all of hive's own code, since once it is merged it runs by itself,
+  # outside any sandbox and with the human's rights: the watch pulls it, the
+  # watch, the dispatcher, the notifier and every worker restart into it, and
+  # Herdr loads its mod from the checkout. So any file in these can run a command
+  # as the human, and all of them wait.
+  - src/
+  - herdr/
+  - schemas/
 
 # A routine's card becomes an issue of this Linear team, and starts. See "Where
 # a routine's card goes" in README.md.

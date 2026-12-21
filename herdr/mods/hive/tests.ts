@@ -8,7 +8,7 @@
 import path from "node:path";
 import { headOf } from "../../../src/card/card.ts";
 import { HiveError } from "../../../src/error.ts";
-import { readFactory } from "../../../src/spec/factory.ts";
+import { readFactory } from "../../../src/factory/factory.ts";
 import { useNow } from "../../../src/runner/in-use.ts";
 import { countOf } from "../../../src/runner/progress.ts";
 import { ownName, ownNameOrOwn } from "../../../src/runner/reach.ts";
