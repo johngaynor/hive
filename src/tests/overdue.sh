@@ -14,6 +14,8 @@
 # Beside that, it can note how much processor time the run has taken so far, for
 # a routine, which keeps that beside the run's output: every HIVE_LOAD_EVERY
 # seconds, 5 when that isn't a whole number of them, and once more as it ends.
+# With it, it notes when each test file started and ended, on the same clock,
+# when the tests report those.
 
 # The process of the shell that runs just test, and its process group.
 shell=
@@ -39,6 +41,12 @@ spent=
 load=
 nl='
 '
+# The test files that the tests have reported, a line each in the order they
+# started, with the seconds since the tests began when it was seen that each
+# started and ended, or - when it hasn't, and then its name. And how many lines
+# of the report have been read for them.
+timed=
+timed_read=0
 
 # How many tests have passed and failed by the report $1, and how many there are
 # in all, or 0 when they don't say.
@@ -223,6 +231,55 @@ load_mark() {
   printf '\036load\nprocessors %s\n%s\n\036' "$(getconf _NPROCESSORS_ONLN)" "$load"
 }
 
+# Brings timed up to date with the lines of the report $1 that have come since
+# the last look, each at the second that it is seen. A line that has no end yet
+# waits for the next look. The k-th end of a file is that of its k-th start.
+note_files() {
+  [ -n "$began" ] && [ -n "$shell" ] || return 0
+  whole=$(LC_ALL=C wc -l < "$1" 2> /dev/null | tr -d ' ')
+  case $whole in '' | *[!0-9]*) return 0 ;; esac
+  [ "$whole" -gt "${timed_read:-0}" ] || return 0
+  at=$(($(date +%s) - began))
+  noted=$(printf '%s\n' "$timed" | LC_ALL=C awk -v at="$at" -v from="${timed_read:-0}" -v to="$whole" -v report="$1" '
+    $0 == "" { next }
+    { n++; start[n] = $1; end[n] = $2; name[n] = $0; sub(/^[^ ]+ [^ ]+ /, "", name[n]) }
+    END {
+      while (read < to && (getline line < report) > 0) {
+        if (++read <= from) continue
+        if (line ~ /^started ./) { n++; start[n] = at; end[n] = "-"; name[n] = substr(line, 9) }
+        else if (line ~ /^ended ./) {
+          file = substr(line, 7)
+          for (i = 1; i <= n; i++) if (end[i] == "-" && name[i] == file) { end[i] = at; break }
+        }
+      }
+      close(report)
+      for (i = 1; i <= n; i++) print start[i], end[i], name[i]
+    }') || return 0
+  timed=$noted
+  timed_read=$whole
+}
+
+# The test files that have ended, each with the seconds that it started and ended
+# at, between two marks that text doesn't have, or nothing when none has. The
+# names are the tests', so a mark in one becomes the sign that hive shows for it,
+# and each is cut to 1,000 characters, and they stop at about 100 KB.
+files_mark() {
+  [ -n "$timed" ] || return 0
+  printf '%s\n' "$timed" | LC_ALL=C awk '
+    $2 == "-" || NF < 3 { next }
+    {
+      name = $0
+      sub(/^[^ ]+ [^ ]+ /, "", name)
+      gsub(/\036/, "␞", name)
+      line = $1 " " $2 " " substr(name, 1, 1000)
+      all += length(line) + 1
+      if (all > 100000) exit
+      if (!any++) printf "\036files\n"
+      print line
+    }
+    END { if (any) printf "\036" }'
+}
+
 # The ids of the processes in the lines it is given.
 ids() {
   awk '{ print $1 }'
@@ -231,8 +288,8 @@ ids() {
 # Watches over the run on this machine that reports in $1, for the hive that
 # started this. It closes its output once it has seen what is there before the
 # run, and is then told the run's shell. It exits with 1 when it ended the run.
-# With a file as $2, it notes the load of the run too, and writes its mark there
-# once it is stopped, or has ended the run.
+# With a file as $2, it notes the load of the run too, and when its test files
+# ran, and writes their marks there once it is stopped, or has ended the run.
 watch_run() {
   exec 5>&2 2> /dev/null
   group=$(ps -o pgid= -p "$PPID" | ids)
@@ -240,20 +297,21 @@ watch_run() {
   exec > /dev/null
   read -r shell || exit 0
   load_file=${2-}
+  report_file=$1 # For the trap, which can come where $1 is another.
   if [ -n "$load_file" ]; then
     began=$(date +%s)
-    trap 'sample end; load_mark > "$load_file"; exit 0' TERM
+    trap 'sample end; note_files "$report_file"; { load_mark; files_mark; } > "$load_file"; exit 0' TERM
   fi
   while sleep 1 && kill -0 "$PPID"; do
     if is_overdue "$(counts "$1")"; then
-      [ -z "$load_file" ] || sample
-      stop_run "$1" # It takes the trap away, so the mark is written here either way.
+      [ -z "$load_file" ] || { sample; note_files "$1"; }
+      stop_run "$1" # It takes the trap away, so the marks are written here either way.
       ended_it=$?
-      [ -z "$load_file" ] || { sample end; load_mark > "$load_file"; }
+      [ -z "$load_file" ] || { sample end; note_files "$1"; { load_mark; files_mark; } > "$load_file"; }
       [ "$ended_it" != 0 ] || exit 1
       exit 0
     fi
-    [ -z "$load_file" ] || sample
+    [ -z "$load_file" ] || { sample; note_files "$1"; }
   done
   exit 0
 }
