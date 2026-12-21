@@ -29,7 +29,7 @@ for (const name of ["GH_CONFIG_DIR", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"]) de
 /** The rules that keep every session's file tools from the keys and sign-ins. Not all of ~/.hive, where an account's folder is Claude Code's own. */
 const SECRETS = ["Read(~/.ssh/**)", "Read(~/.config/gh/**)", "Read(~/.hive/dispatcher/**)", "Read(~/.hive/notifier/**)", "Read(~/.hive/accounts/*/.credentials.json*)", "Read(~/.claude/.credentials.json*)"];
 
-/** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes and Claude Code, and Claude Code's and the shell's history. */
+/** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes, AWS, Google Cloud, Azure and Claude Code, and Claude Code's and the shell's history. */
 const HIDDEN = [
   "~/.hive",
   "~/.ssh",
@@ -40,6 +40,9 @@ const HIDDEN = [
   "~/.npmrc",
   "~/.docker/config.json",
   "~/.kube/config",
+  "~/.aws",
+  "~/.config/gcloud",
+  "~/.azure",
   "~/.claude.json",
   "~/.claude/history.jsonl",
   "~/.claude/projects",
