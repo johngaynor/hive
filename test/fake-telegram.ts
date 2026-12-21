@@ -17,18 +17,24 @@ export interface Asked {
   body: Record<string, unknown>;
 }
 
+/** Who sends a message: a user, by their id, or an anonymous admin of a group, who sends it as the chat. */
+export type Sender = number | "anonymous";
+
+/** The id of Telegram's GroupAnonymousBot, which is the `from` of an anonymous admin's message. */
+const ANONYMOUS = 1087968824;
+
 /** How each ask fails: fetch throws an error that quotes the URL, Telegram refuses the token with a description that quotes it, or it rejects what it was asked. */
 export type Fails = "throws" | "refuses" | "rejects" | null;
 
 export interface FakeTelegram {
   /** What a hive is to have in its environment to ask the fake. It has the token too, unless the fake was given none. */
   env: Record<string, string>;
-  /** Has a chat send the bot `text`, as the next update. */
-  send: (chat: number, text: string) => void;
-  /** Has a chat reply `text` to the message `message`, as the next update. */
-  reply: (chat: number, message: number, text: string) => void;
-  /** Has a chat press the button with `data` under the message `message`, as the next update. */
-  press: (chat: number, message: number, data: string) => void;
+  /** Has a chat send the bot `text`, as the next update, sent by `sender`: a user's id, which is the chat's own by default, or "anonymous", as an anonymous admin of a group sends it, as the chat itself. */
+  send: (chat: number, text: string, sender?: Sender) => void;
+  /** Has a chat reply `text` to the message `message`, as the next update, sent by `sender`, as `send` has it. */
+  reply: (chat: number, message: number, text: string, sender?: Sender) => void;
+  /** Has a user in a chat press the button with `data` under the message `message`, as the next update: `sender`, which is the chat's own id by default. */
+  press: (chat: number, message: number, data: string, sender?: number) => void;
   /** All that the fake was asked so far, but for getUpdates. */
   asked: () => Asked[];
   /** How many updates there are. */
@@ -79,12 +85,15 @@ globalThis.fetch = async (url, { body, signal }) => {
   );
   let next = 100;
   const add = (update: object) => appendFileSync(updates, `${JSON.stringify({ update_id: next++, ...update })}\n`);
-  const message = (chat: number, more: object = {}) => ({ message_id: 1000 + next, chat: { id: chat, type: "private" }, ...more });
+  const chatOf = (chat: number) => ({ id: chat, type: chat < 0 ? "group" : "private" });
+  const message = (chat: number, more: object = {}) => ({ message_id: 1000 + next, chat: chatOf(chat), ...more });
+  /** Who a message is from: a user, or, for an anonymous admin, Telegram's GroupAnonymousBot, with the chat as its sender. */
+  const fromOf = (chat: number, sender: Sender = chat) => (sender === "anonymous" ? { from: { id: ANONYMOUS, is_bot: true }, sender_chat: chatOf(chat) } : { from: { id: sender } });
   return {
     env: { NODE_OPTIONS: `--import=${pathToFileURL(module)}`, ...(token === null ? {} : { HIVE_TELEGRAM_TOKEN: token }) },
-    send: (chat, text) => add({ message: message(chat, { text }) }),
-    reply: (chat, to, text) => add({ message: message(chat, { text, reply_to_message: message(chat, { message_id: to }) }) }),
-    press: (chat, to, data) => add({ callback_query: { id: `press-${next}`, from: { id: chat }, message: message(chat, { message_id: to }), data } }),
+    send: (chat, text, sender) => add({ message: message(chat, { text, ...fromOf(chat, sender) }) }),
+    reply: (chat, to, text, sender) => add({ message: message(chat, { text, ...fromOf(chat, sender), reply_to_message: message(chat, { message_id: to }) }) }),
+    press: (chat, to, data, sender = chat) => add({ callback_query: { id: `press-${next}`, from: { id: sender }, message: message(chat, { message_id: to }), data } }),
     asked: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Asked) : []),
     count: () => next - 100,
     fail: (fails) => writeFileSync(failing, fails ?? ""),

@@ -14,8 +14,8 @@ import type { Designs } from "./design.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { hasOrigin, latestOf, readAt } from "../git/origin.ts";
 import type { Latest } from "../git/origin.ts";
-import { parseServices } from "./services.ts";
-import type { Services } from "./services.ts";
+import { parseServices } from "../services/services.ts";
+import type { Services } from "../services/services.ts";
 import { TRACKERS } from "../trackers/index.ts";
 
 /** The file with the commands, automerge, automerge-except, issues, design, services and test-shards, at the root of the repo. */

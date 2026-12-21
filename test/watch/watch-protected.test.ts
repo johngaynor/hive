@@ -26,7 +26,7 @@ const GUARDS = [
   ...["package.json", "package-lock.json"],
   ...["CLAUDE.md", "factories/default/factory.yaml", "routines/flaky-tests/factory.yaml"],
   ...["herdr/bees.ts", "bin/hive"],
-  ...["src/agent/claude.ts", "src/card/step.ts", "src/routine/routine.ts", "src/spec/commands.ts", "src/git/origin.ts", "src/watch/watch.ts", "src/git/pulls.ts", "src/tests/tests.ts", "src/tests/worker.ts", "src/tests/worker.sh", "src/tests/dispatcher.ts", "src/tests/reach.ts", "src/agent/no-limit.ts"],
+  ...["src/agent/claude.ts", "src/card/step.ts", "src/routine/routine.ts", "src/repo/commands.ts", "src/git/origin.ts", "src/watch/watch.ts", "src/git/pulls.ts", "src/tests/tests.ts", "src/tests/worker.ts", "src/tests/worker.sh", "src/tests/dispatcher.ts", "src/tests/reach.ts", "src/agent/no-limit.ts"],
 ];
 /** Those that hive's own repo doesn't have, and lists in case one is added. */
 const IN_CASE = [".npmrc", ".mcp.json"];

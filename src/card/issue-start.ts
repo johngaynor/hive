@@ -9,7 +9,7 @@ import type { Apart } from "./detach.ts";
 import type { CardStart, Run } from "./run-types.ts";
 import { isStartedElsewhere, startCard } from "./start.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
-import { factoryOf, whoseFactory } from "../spec/space.ts";
+import { factoryOf, whoseFactory } from "../space/space.ts";
 
 /** Starts the card in the repo that `from` is of, says where it runs and through whose factory with `tell`, moves its issue, and does `work` on its run while that is kept to this hive. */
 export async function begin(from: string, factory: string, card: Card, work: (run: Run) => Promise<void>, tell: (line: string) => void): Promise<void> {

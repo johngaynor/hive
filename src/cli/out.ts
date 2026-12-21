@@ -5,7 +5,7 @@ import path from "node:path";
 import { HiveError } from "../error.ts";
 import { checkoutOf } from "../git/git.ts";
 import { plain } from "../plain.ts";
-import { repoOfSpace } from "../spec/space.ts";
+import { repoOfSpace } from "../space/space.ts";
 
 /** How to call this hive, for commands the person can copy. */
 export const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;

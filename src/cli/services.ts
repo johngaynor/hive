@@ -2,8 +2,8 @@
 // and the Compose file that would run them.
 
 import { worktreesOf } from "../git/worktree.ts";
-import { readRepo } from "../spec/commands.ts";
-import { RECIPES, composeFile, serviceAddresses, serviceLines } from "../spec/services.ts";
+import { readRepo } from "../repo/commands.ts";
+import { RECIPES, composeFile, serviceAddresses, serviceLines } from "../services/services.ts";
 import { checkout } from "./out.ts";
 
 /** Lists the services that the hive.yaml of the repo this is in names, as comments, then the Compose file that would run them in this checkout, so that all of it can be saved as that file. */

@@ -5,7 +5,7 @@
 // notifier's files, whether or not it runs.
 
 import { randomInt, randomUUID } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { AlreadyRuns } from "../tests/dispatcher.ts";
@@ -19,7 +19,7 @@ import { NOTIFYING, notifierFile } from "../tests/reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
-import { reposOfSpaces } from "../spec/space.ts";
+import { reposOfSpaces } from "../space/space.ts";
 import { accountsOf, briefOf, cardsOfRepos, isBrief, neededOf } from "./brief.ts";
 import { HELPING, MERGING, buttonsOf, cardDataOf, helpingOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
 import type { Asked, Letter, Listed, Sent } from "./cards.ts";
@@ -264,7 +264,7 @@ function saveSent(all: AllSent): void {
   save(notifierFile("sent"), `${JSON.stringify(all)}\n`);
 }
 
-/** Does what the paired chat asked: a press of one of a message's buttons, or of the brief's, a reply to a message, or the brief, by /brief or /executive_brief. A reply to the brief, and anything else from that chat, is passed over. */
+/** Does what the person who paired the chat asked there: a press of one of a message's buttons, or of the brief's, a reply to a message, or the brief, by /brief or /executive_brief. A reply to the brief, and anything else from that chat, is passed over. */
 async function fromPaired(service: Notifier, token: string, chat: string, update: Update, on: Told): Promise<void> {
   if (update.press === null && update.replyTo === null && isBrief(update.text)) return sendBrief(service, token, chat, on);
   const all = readSent().sent.filter((sent) => sent.chat === chat);
@@ -405,15 +405,31 @@ async function seeToMerge(service: Notifier, token: string, sent: Sent, letter: 
   await editSent(service, token, sent, `${sent.text}\n\n${outcome}`, [sent.links], on);
 }
 
-/** Pairs the chat of `update` when it sends the code and no chat is paired yet, and does what the paired chat asks. Any other chat gets no answer, and is noted by its id alone, since its text can be anything. */
+/**
+ * Pairs the chat of `update` when one person sends the code there and no chat
+ * is paired yet, and keeps who that was. Does what the paired chat asks, when
+ * that person asks it. Anyone else, in the paired chat or any other, gets no
+ * answer, and is noted by the ids alone, since their text can be anything. A
+ * chat that a hive paired before it kept who paired it acts for its one person
+ * when it is a private chat, whose id is that person's, and for no one when it
+ * is a group.
+ */
 async function take(service: Notifier, token: string, update: Update, on: Told): Promise<void> {
   if (update.chat === null) return;
   const chat = read("chat");
-  if (update.chat === chat) return fromPaired(service, token, chat, update, on);
+  if (update.chat === chat) {
+    const paired = pairedPerson(chat);
+    if (update.from !== null && "person" in paired && update.from === paired.person) return fromPaired(service, token, chat, update, on);
+    if (update.from === null) return void on.says(`Ignored an update in chat ${chat} that no one person sent.`);
+    if ("person" in paired) return void on.says(`Ignored an update from user ${update.from} in chat ${chat}, who didn't pair it.`);
+    return void on.says(`Ignored an update from user ${update.from} in chat ${chat}, ${paired.not} To act from it, pair it again:\n  hive notifier unpair\n  hive notifier pair`);
+  }
   if (update.press !== null) return void on.says(`Ignored an update from chat ${update.chat}, which isn't paired.`);
   const code = read("code");
   const text = update.text.trim();
   if (chat === null && code !== null && (text === code || text === `/start ${code}`)) {
+    if (update.from === null) return void on.says(`Ignored the code from chat ${update.chat}, since it was sent as a chat, as an anonymous admin's is, and not by one person. Send it as yourself.`);
+    save(notifierFile("user"), `${update.from}\n`);
     save(notifierFile("chat"), `${update.chat}\n`);
     rmSync(notifierFile("code"), { force: true });
     on.says(`Paired with chat ${update.chat}.`);
@@ -428,6 +444,20 @@ async function take(service: Notifier, token: string, update: Update, on: Told):
   on.says(`Ignored an update from chat ${update.chat}, which isn't paired.`);
 }
 
+/**
+ * The one person whom the paired `chat` acts for: the user kept in `user`, or,
+ * with no such file, as a hive pairs that kept none, the chat's own id when it
+ * is a private chat's, which is its person's. Else why it acts for no one: a
+ * group paired so, or a `user` file that can't be read or is empty.
+ */
+function pairedPerson(chat: string): { person: string } | { not: string } {
+  const user = read("user");
+  if (user !== null) return { person: user };
+  if (existsSync(notifierFile("user"))) return { not: `since who paired it can't be read from ~/.hive/notifier/user.` };
+  if (/^\d+$/.test(chat)) return { person: chat };
+  return { not: "which an older hive paired without keeping who paired it." };
+}
+
 /** Makes the code that pairs a chat, in place of any before, and gives it back. Throws when a chat is paired already. */
 export async function pair(): Promise<string> {
   await findToken(notifier());
@@ -439,11 +469,12 @@ export async function pair(): Promise<string> {
   return code;
 }
 
-/** Forgets the chat that is paired, and gives it back, or null when none was. */
+/** Forgets the chat that is paired, and who paired it, and gives the chat back, or null when none was. */
 export async function unpair(): Promise<string | null> {
   await findToken(notifier());
   const chat = read("chat");
   rmSync(notifierFile("chat"), { force: true });
+  rmSync(notifierFile("user"), { force: true, recursive: true }); // Also when something unreadable, such as a folder, is in its place.
   return chat;
 }
 
@@ -458,7 +489,7 @@ export async function sendTest(): Promise<string> {
 }
 
 /** What one of the notifier's files holds, or null when it isn't there or is empty. */
-function read(name: "chat" | "code" | "offset" | "events"): string | null {
+function read(name: "chat" | "user" | "code" | "offset" | "events"): string | null {
   try {
     return readFileSync(notifierFile(name), "utf8").trim() || null;
   } catch {

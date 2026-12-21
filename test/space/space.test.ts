@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
-import { factoryOf, reposOfSpaces } from "../../src/spec/space.ts";
+import { factoryOf, reposOfSpaces } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";

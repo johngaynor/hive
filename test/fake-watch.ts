@@ -17,7 +17,7 @@ import { readRun, saveRun } from "../src/card/run-file.ts";
 import { newWatch, pass } from "../src/watch/watch.ts";
 import type { Watch } from "../src/watch/types.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
-import { spaceLabel } from "../src/spec/space.ts";
+import { spaceLabel } from "../src/space/space.ts";
 import { answered, clonedRepo, commands, commitAll, copyOfDefault, didOf, fakeClaude, fakeGh, ghLink, ghPull, linearWith, newRun } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 
