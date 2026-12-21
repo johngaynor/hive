@@ -4,7 +4,7 @@
 
 ## Which test areas a change needs
 
-`hive test tests card/step` runs only those two areas, and `hive test` runs them all. An area is a path under `test/`, either a folder or a file without `.test.ts`. So `watch` is every test file under `test/watch/`, `watch/watch-main` is `test/watch/watch-main.test.ts`, `tests` is every test file under `test/tests/`, and `tests/tests` is `test/tests/tests.test.ts`. Give each name in full, since hive refuses a `*`.
+`hive test tests card` runs only those two areas, and `hive test` runs them all. An area is a path under `test/`, either a folder or a file without `.test.ts`. So `watch` is every test file under `test/watch/`, `tests` is every test file under `test/tests/`, and `cli` is `test/cli.test.ts`. Give each name in full, since hive refuses a `*`. An area deeper down, such as `watch/watch-main` for `test/watch/watch-main.test.ts`, has a `/` in it, and the agents' guard refuses such a name, so an agent names the folder that holds it, such as `watch`. `hive test --changed` may still pick an area with a `/` itself.
 
 Run `hive test --changed` while you work. It picks the areas of what changed against origin's default branch, committed or not, and says which and why before it runs them:
 
@@ -40,3 +40,8 @@ These need all the tests, so run `hive test` with no areas:
 - `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and every other helper at the root of `test/` whose name doesn't end in `.test.ts`.
 - `package.json`, `package-lock.json` and `justfile`.
 - Any file whose areas you can't tell, such as one that isn't here.
+
+## Checks that only the human can run
+
+- A Done when item that only a real outside service can show, such as Telegram, Docker, Linear, Tailscale, claude.ai, a real usage limit or Claude Code itself (`node test/real-claude.ts`), is settled at the plan step: the plan names the Try it step and writes it as `Shown by: nobody`, with the human's agreement, so that it isn't left to them first at the end.
+- The agents can't read `~/.hive` or the human's real spaces and machines, and can't see what reads the default branch until after the merge. A Done when item that needs either is shown on a test space or a fake where it can be, and otherwise is planned as `Shown by: nobody`, naming the step to run after the merge, with the human's agreement.

@@ -31,9 +31,17 @@ export function position(factory: Factory, { start = factory.first, handoffs }: 
   // Until the issues that its cards are in are closed, it waits for them as at its end, on its pull request. It stays there once they are all done, until the watch has a note on it.
   if (waitsFor({ handoffs }) !== null) return { next: END };
   if (last.needsHuman && last.answers.length === 0 && last.note === undefined) return last.waited?.fixed ? { next: END } : { next: last.step, gate: QUESTION };
-  // A step that failed runs again, and so does one the human has answered or wants changed, or the watch has a note on.
-  if (last.next === null || last.note !== undefined || !last.answers.every(approves)) return { next: last.step };
+  // What the watch saw on the pull request goes to a step that can push a fix.
+  if (last.note !== undefined) return { next: sentBackTo(factory, { handoffs }) };
+  // A step that failed runs again, and so does one the human has answered or wants changed.
+  if (last.next === null || !last.answers.every(approves)) return { next: last.step };
   return { next: last.next, gate: factory.steps[last.step]!.gates[last.answers.length], slices: last.slices };
+}
+
+/** The step that the watch sends a card back to for what it saw on its pull request: the last that ran with the main agent and may push, or else the card's last step. */
+export function sentBackTo(factory: Factory, { handoffs }: Pick<Run, "handoffs">): string {
+  const pushes = handoffs.findLast(({ step }) => factory.steps[step]?.agent === factory.mainAgent && factory.steps[step]?.push === true);
+  return (pushes ?? handoffs.at(-1)!).step;
 }
 
 /** OFS leaves open what a human can say at a gate. Here, approving goes on, and anything else is what to change. */
