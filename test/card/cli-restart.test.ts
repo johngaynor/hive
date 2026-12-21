@@ -33,7 +33,7 @@ test("a watch over hive's own repo starts itself again when a merge changes hive
   const { folder } = makeWorktree(checkout, "A card");
   const factory = path.join(checkout, "factories/default");
   saveRun({ ...newRun("A card", folder), factory, handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
-  const [schema, spec] = ["schemas/ofs-0.1/factory.schema.json", "factories/default/factory.yaml"];
+  const [schema, spec] = ["schemas/ofs-0.2.0/factory.schema.json", "factories/default/factory.yaml"];
   commitToOrigin(schema, readFileSync(path.join(checkout, schema), "utf8").replace('"properties": {', '"properties": { "color": {},'));
   commitToOrigin(spec, `color: blue\n${readFileSync(path.join(checkout, spec), "utf8")}`);
 

@@ -1,4 +1,4 @@
-schemaVersion: "0.1"
+schemaVersion: "0.2.0"
 name: Default
 repositories: []                # none, since it works in any repo
 workerDefaults:

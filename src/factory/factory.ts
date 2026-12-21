@@ -124,11 +124,11 @@ export class FactoryError extends HiveError {
 export function readFactory(folder: string): Factory {
   const spec = readSpec(folder);
   const workers = readWorkers(folder);
-  const problems = [...spec.problems, ...workers.flatMap((worker) => worker.problems)];
-  // The checks below read the files as OFS shapes them, so they wait until that is so.
+  const problems = [...spec.problems, ...workers.flatMap((worker) => worker.problems), ...notYet(spec.data, workers)];
+  // The checks below read the files as OFS shapes them, so they wait until that is so. A factory that OFS lets go without workerDefaults, or a blueprint without its worker, start and stages, has a problem above.
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
-  const { name, repositories, workerDefaults, blueprint } = spec.data as OfsFactory;
+  const { name, repositories, workerDefaults = {}, blueprint } = spec.data as OfsFactory;
   if (blueprint === undefined) throw new FactoryError(folder, [`${SPEC}: it has no blueprint, so there are no steps to run`]);
 
   const agents: Record<string, Agent> = {};
@@ -379,7 +379,13 @@ const HARNESS = "claude-code";
 function readSpec(folder: string): { data: unknown; problems: string[] } {
   const file = path.join(folder, SPEC);
   if (!existsSync(file)) return { data: undefined, problems: [`${SPEC}: there isn't one in ${folder}`] };
-  return readYaml(readFileSync(file, "utf8"), SPEC, "factory.schema.json");
+  const read = readYaml(readFileSync(file, "utf8"), SPEC, "factory.schema.json");
+  const version = mapping(read.data);
+  if (version === null || !Object.hasOwn(version, "schemaVersion") || version.schemaVersion === SCHEMA_VERSION) return read;
+  // One problem that says what to do, in place of what the schema says of the version.
+  const at = `${SPEC} schemaVersion:`;
+  const problem = `${SPEC}: its schemaVersion is ${JSON.stringify(version.schemaVersion)}, and hive reads only "${SCHEMA_VERSION}", so change it to "${SCHEMA_VERSION}"`;
+  return { data: read.data, problems: [problem, ...read.problems.filter((one) => !one.startsWith(at))] };
 }
 
 /** Each agent is a folder in workers/, whose worker.md has OFS's settings at the top and its prompt below them. */
@@ -416,7 +422,8 @@ interface OfsFactory {
   name: string;
   description?: string | null;
   repositories: { owner: string; name: string }[];
-  workerDefaults: OfsModel;
+  /** OFS lets a factory go without it when it has `extends` or `agentDefaults`, which hive refuses, so one that passes has it. */
+  workerDefaults?: OfsModel;
   blueprint?: { worker: string; start: { to: OfsEdges }; stages: Record<string, OfsStage> };
 }
 
@@ -488,11 +495,48 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
   return Object.fromEntries(keys.filter((key) => key in from).map((key) => [key, from[key]])) as Pick<T, K>;
 }
 
-const SCHEMAS = ["common.schema.json", "factory.schema.json", "worker.schema.json"];
+/** The version of OFS that hive reads, whose schemas are in schemas/ofs-<version>/. */
+export const SCHEMA_VERSION = "0.2.0";
+
+const SCHEMAS = ["common.schema.json", "factory.schema.json", "worker.schema.json", "import.schema.json"];
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 for (const name of SCHEMAS) {
-  ajv.addSchema(JSON.parse(readFileSync(new URL(`../../schemas/ofs-0.1/${name}`, import.meta.url), "utf8")), name);
+  ajv.addSchema(JSON.parse(readFileSync(new URL(`../../schemas/ofs-${SCHEMA_VERSION}/${name}`, import.meta.url), "utf8")), name);
+}
+
+/** `value` as a mapping, or null when it is anything else, since a file that failed its schema may hold anything. */
+function mapping(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/**
+ * What OFS lets a factory have and hive can't carry out yet: hooks, and the
+ * shared settings, blueprints and workers that `extends` names. Each is refused
+ * rather than passed over, since a hook that went unread could be one that was
+ * meant to refuse something. `agentDefaults` is refused too, since hive reads
+ * only `workerDefaults`.
+ */
+function notYet(spec: unknown, workers: { name: string; settings: unknown }[]): string[] {
+  const problems: string[] = [];
+  const has = (from: Record<string, unknown> | null, key: string) => from !== null && Object.hasOwn(from, key);
+  const hooks = "it has hooks, which hive can't run yet";
+  const factory = mapping(spec);
+  if (has(factory, "hooks")) problems.push(`${SPEC}: ${hooks}`);
+  if (has(mapping(factory?.workerDefaults), "hooks")) problems.push(`${SPEC} workerDefaults: ${hooks}`);
+  if (has(factory, "extends")) problems.push(`${SPEC}: it extends shared settings, which hive can't read yet`);
+  if (has(factory, "agentDefaults")) problems.push(`${SPEC}: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults`);
+  const blueprint = mapping(factory?.blueprint);
+  const shared = "it extends a shared blueprint, which hive can't read yet";
+  if (has(blueprint, "extends")) problems.push(`${SPEC} blueprint: ${shared}`);
+  for (const [stageName, stage] of Object.entries(mapping(blueprint?.stages) ?? {})) {
+    if (has(mapping(stage), "extends")) problems.push(`${SPEC} ${stageName}: ${shared}`);
+  }
+  for (const { name, settings } of workers) {
+    if (has(mapping(settings), "hooks")) problems.push(`workers/${name}: ${hooks}`);
+    if (has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
+  }
+  return problems;
 }
 
 /** Parses YAML and checks it against one of OFS's schemas. */

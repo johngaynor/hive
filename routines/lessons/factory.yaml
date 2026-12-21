@@ -1,4 +1,4 @@
-schemaVersion: "0.1"
+schemaVersion: "0.2.0"
 name: Lessons
 description: Reads the repo's last 100 merged pull requests for the faults that keep coming back, and gives one card that proposes a line for REVIEW.md or a CLAUDE.md for each one seen on 3 or more
 repositories: []                # none, since it works in any repo
