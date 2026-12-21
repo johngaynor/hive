@@ -70,8 +70,10 @@ for (const [what, tracker, blocked] of BREAKS) {
 }
 
 test("in a space with two repos, each sub-issue that a card's breakdown makes has the Repo label of the card's repo beside the space's", async (t) => {
-  const { checkout, watch, changes, go } = chain(t, [NEXT], { claude: [slicing, asks] });
+  const next = { ...NEXT };
+  const { checkout, watch, changes, go } = chain(t, [next], { claude: [slicing, asks] });
   const name = path.basename(ownSpaceFolder(checkout)); // Its link in the space has this name too.
+  next.labels = [{ name, group: "Repo" }]; // Without it, the merge wouldn't start the card.
   inSpace(t, clonedRepo(t, { space: false }).checkout, { name, file: null });
   await pass(watch);
   await go();

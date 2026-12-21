@@ -1,7 +1,7 @@
 // What the watch starts. Once a card has merged, it starts the issues that its
-// issue, or any closed above it, was the last blocker of. It starts each issue
-// in Todo of the Linear team that the repo's hive.yaml names, when nothing
-// blocks it. And it starts the sub-issues that nothing blocks of a card that
+// issue, or any closed above it, was the last blocker of, and that are for this
+// repo of its space. It starts each issue in Todo of the Linear team that the
+// repo's hive.yaml names, when nothing blocks it. And it starts the sub-issues that nothing blocks of a card that
 // was broken down. Each is started only when the owner of hive's key put it
 // where it is, and what became of it is said.
 
@@ -9,7 +9,7 @@ import { hasCard } from "../card/breakdown.ts";
 import type { Closed, Dependent } from "../card/card.ts";
 import { noteDid } from "../card/log.ts";
 import type { Merged } from "../card/run-types.ts";
-import { factoryOf, repoInSpace, repoOfIssue, spaceLabel } from "../space/space.ts";
+import { factoryOf, repoInSpace, repoOfIssue, spaceLabel, whyNotHere } from "../space/space.ts";
 import type { RepoInSpace } from "../space/space.ts";
 import type { Todo } from "../trackers/tracker.ts";
 import type { Watch } from "./types.ts";
@@ -37,10 +37,12 @@ const asParent = ({ closing: { name } }: Closed): Part => ({ name, since: "is cl
  * Starts each issue that the issue of `merged` blocked, or one of `parents`, the
  * ones above it that are closed too, and that nothing blocks any more, in the
  * same factory. Says what became of every one, once also when several blocked
- * it. One that its status parks, such as in the backlog, is left there: a move
- * to Todo starts it. One that someone other than the owner of hive's key put in
- * its status is left too, as startIssue says. One that can't be
- * started doesn't keep the others from it. Gives back
+ * it. One that its labels don't give to this repo of the space is left, as
+ * startIssue says, where its tracker reads labels. One that its status parks,
+ * such as in the backlog, is left there: a move to Todo starts it. One that
+ * someone other than the owner of hive's key put in its status is left too, as
+ * startIssue says. One that can't be started doesn't keep the others from it.
+ * Gives back
  * false when the watch was stopped meanwhile, so that the next watch does the
  * rest: it goes on from what has a card by then.
  */
@@ -176,10 +178,10 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
       continue;
     }
     const whose = repoOfIssue(issue.labels, repo);
-    if (whose.is !== "own") {
-      // One for another repo of the space is started by that one's watch, so this says nothing of it.
-      if (whose.is === "unlabelled") leaveIssue(watch, issue, FROM_TODO, `it has no Repo label, and the space ${repo.space} has several repos: give it ${repo.label} to start it here`);
-      if (whose.is === "unknown") leaveIssue(watch, issue, FROM_TODO, `it has the label ${whose.label}, and the space ${repo.space} has no repo of that name`);
+    if (whose.is === "other") continue; // That one's watch starts it, so this says nothing of it.
+    const reason = whyNotHere(whose, repo);
+    if (reason !== null) {
+      leaveIssue(watch, issue, FROM_TODO, reason);
       continue;
     }
     if ((await startIssue(watch, factory, issue, FROM_TODO, halted, stop)) === "halted") return;

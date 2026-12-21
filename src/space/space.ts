@@ -259,6 +259,14 @@ export function repoOfIssue(labels: string[], { own, others }: RepoInSpace): Iss
   return { is: "unknown", label: named[0]! };
 }
 
+/** Why the watch of `repo` doesn't start an issue that is for `whose`, as repoOfIssue gives it, in words that come after `since`, or null when it is for that repo. */
+export function whyNotHere(whose: IssueRepo, { space, label }: RepoInSpace): string | null {
+  if (whose.is === "own") return null;
+  if (whose.is === "other") return `it is for the repo ${whose.repo.name}, whose watch starts it from Todo`;
+  if (whose.is === "unknown") return `it has the label ${whose.label}, and the space ${space} has no repo of that name`;
+  return `it has no Repo label, and the space ${space} has several repos: give it ${label} to start it here`;
+}
+
 /** The folder of the factory that the space of the repo that `checkout` is of names: for a bare name, the space's own when it has one of the name, or else one that hive ships, and for hive:<name> or space:<name>, only that source's. It throws a HiveError that says what to do when spaceOf does, when the space names no factory that either has, or when the space's own can't be used, in whose place hive uses none of its own. */
 export function factoryOf(checkout: string): string {
   return factoryOfSpace(spaceOf(checkout));

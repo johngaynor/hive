@@ -1,12 +1,13 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { git } from "../../src/git/git.ts";
 import { holdOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { cardName, makeWorktree } from "../../src/git/worktree.ts";
-import { ME, SOMEONE, didOf, ghPull, newRun } from "../fake-claude.ts";
+import { ME, SOMEONE, didOf, ghPull, linkSecondRepo, newRun, ownSpaceFolder } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { BRANCH, FIRST, GITHUB, LINEAR, LOGIN, NEXT, ORDERS, chain, didFor, folderOf, idle, mergedOf, opened } from "../fake-watch.ts";
 import type { Chained } from "../fake-watch.ts";
@@ -98,6 +99,44 @@ test("a merge leaves an issue that has a card already, and someone else moved si
   assert.deepEqual(said, ["hive didn't start LAB-13 after LAB-12 merged, since it has a card already: https://linear.app/acme/issue/LAB-13"]);
   assert.deepEqual(historiesOf13(requests), []);
 });
+
+/** In a space with two repos, or with one where `one` says so, each row is an issue that a merge in one frees, its `Repo/` label, where `own` stands for the merged card's own repo and `api` is the other, and why the watch leaves it, by the name of the own repo, or null when the merge starts it. */
+const REPOS: [what: string, differs: Partial<Told>, repo: string | null, why: ((own: string) => string) | null, more?: { one?: true; hasCard?: true; tracker?: Chained }][] = [
+  ["for the merged card's own repo", {}, "own", null],
+  ["for the other repo", {}, "api", () => "it is for the repo api, whose watch starts it from Todo"],
+  ["with no Repo label", {}, null, (own) => `it has no Repo label, and the space ${own} has several repos: give it Repo/${own} to start it here`],
+  ["with a Repo label that names no repo of the space", {}, "gone", (own) => `it has the label Repo/gone, and the space ${own} has no repo of that name`],
+  ["with a Repo label that names no repo of the space", {}, "gone", (own) => `it has the label Repo/gone, and the space ${own} has no repo of that name`, { one: true }],
+  ["for the other repo that is still blocked", { blockers: [FIRST, LOGIN] }, "api", () => "it waits for LAB-9"],
+  ["for the other repo that is in the backlog", { state: "backlog" }, "api", () => "it is for the repo api, whose watch starts it from Todo"],
+  ["with no Repo label that has a card", {}, null, () => "it has a card already", { hasCard: true }],
+  ["on GitHub, where hive reads no labels,", {}, null, null, { tracker: GITHUB }],
+];
+
+for (const [what, differs, repo, why, { one = false, hasCard = false, tracker = LINEAR } = {}] of REPOS) {
+  test(`in a space with ${one ? "one repo" : "two repos"}, a merge ${why === null ? "starts" : "leaves"} an issue ${what}${why === null ? "" : ", and says why"}`, async (t) => {
+    const next: Told = { ...NEXT, ...differs };
+    const { checkout, factory, watch, said, calls, requests, go } = chain(t, [next], { tracker });
+    const space = ownSpaceFolder(checkout);
+    const own = path.basename(space); // Its link in the space has this name too.
+    if (!one) linkSecondRepo(t, space, checkout);
+    if (repo !== null) next.labels = [{ name: repo === "own" ? own : repo, group: "Repo" }];
+    const { name, link } = tracker;
+    const card = cardName(`${name(13)} Next card`);
+    if (hasCard) makeWorktree(checkout, `${name(13)} Next card`);
+    await pass(watch);
+    await go();
+    if (why === null) {
+      assert.ok(said.includes(`${name(13)} has started, since ${name(12)} has merged and nothing blocks it any more. It runs in ${folderOf(checkout, card)}, on the branch card/${card}, through the factory in ${factory}.`), said.join("\n"));
+      assert.equal(calls().length, 1);
+      return;
+    }
+    assert.deepEqual(said, [`hive didn't start ${name(13)} after ${name(12)} merged, since ${why(own)}: ${link(13)}`]);
+    assert.deepEqual(didFor(checkout, name(13)), [`${name(13)}: Not started after ${name(12)} merged, since ${why(own)}`]);
+    assert.deepEqual([calls(), historiesOf13(requests)], [[], []], "no agent runs, and Linear isn't asked who moved it");
+    assert.equal(existsSync(folderOf(checkout, card)), hasCard);
+  });
+}
 
 test("when who put an issue in In Progress can't be read after a merge, the watch says why and that hive run starts it, since no pass tries it again", async (t) => {
   const { checkout, watch, said, requests, calls, go } = chain(t, [{ ...NEXT, state: "started" }], { fails: /history\([^]*"id":"LAB-13"/ });
