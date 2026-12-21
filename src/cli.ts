@@ -54,6 +54,13 @@ import { design, designCard, designSaved } from "./cli/design.ts";
 import { HIVE, checkout, checkoutHere, commands, complain, fail, say } from "./cli/out.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
 import { USAGE } from "./cli/usage.ts";
+import { nodeFits, oldNode } from "./node.ts";
+
+// Before anything else, so that no command runs on a Node that hive can't run on.
+if (!nodeFits(process.versions.node)) {
+  complain(oldNode(process.versions.node, process.execPath));
+  process.exit(1);
+}
 
 /** How what runs a card's steps prints. Here, before the command is read, since it is a const. */
 const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };

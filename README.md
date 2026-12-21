@@ -1170,7 +1170,7 @@ Add the port when it isn't 4483, as in `100.101.102.103:5000`. Each machine runs
 
 Each machine needs:
 
-- **Node 24 or newer, and hive,** with `npm install --ignore-scripts` run in it once. Have it be a git checkout on its default branch, with no changes of your own, so that the worker can update it as above. The worker's hive has to match the dispatcher's, or it gets no runs. So a worker whose hive is older than the [sandbox](#taking-turns-with-the-tests) gets none until it has updated itself. To update hive everywhere, update it on the dispatcher's computer. [The dispatcher starts itself again](#when-the-dispatcher-stops) then, which loses no run, and each worker that no longer matches updates itself. After a reboot, a worker starts only when you [installed it](#a-worker-that-starts-by-itself).
+- **Node 24.3 or newer, and hive,** with `npm install --ignore-scripts` run in it once. Have it be a git checkout on its default branch, with no changes of your own, so that the worker can update it as above. The worker's hive has to match the dispatcher's, or it gets no runs. So a worker whose hive is older than the [sandbox](#taking-turns-with-the-tests) gets none until it has updated itself. To update hive everywhere, update it on the dispatcher's computer. [The dispatcher starts itself again](#when-the-dispatcher-stops) then, which loses no run, and each worker that no longer matches updates itself. After a reboot, a worker starts only when you [installed it](#a-worker-that-starts-by-itself).
 - **`git`, `tar`, `bash` and `just`,** and whatever else the repo's `just test` doesn't install by itself. `just` has to be on the `PATH` of a login shell, which on a Mac is set in `~/.zprofile`, not in `~/.zshrc`.
 - **The workers' token,** once. Copy it from the dispatcher's computer after its first start, and not `own-token`, which is beside it:
 
@@ -1918,7 +1918,7 @@ plan:
 
 ### The code
 
-It needs Node 24 or newer, and there is nothing to build.
+It needs Node 24.3 or newer, and there is nothing to build.
 `src/` holds the engine, and `factories/` and `routines/` hold the specs, so nothing in `src/` is about any one factory or routine.
 Each tracker that a card can come from is a file in `src/trackers/`. To add one, write its file and put it in the list in `index.ts` there.
 `src/cli.ts` parses a command and dispatches it. Each group of commands has its own file in `src/cli/`, as the `hive space` commands have `src/cli/space.ts`, and `src/cli/out.ts` holds what they share. To add a command, put its code in its group's file, or in a new file in `src/cli/` for a new group, its dispatch line in `src/cli.ts` and its usage in `src/cli/usage.ts`. Then give it its group's file and the modules that it calls in the `commands:` of `test/changed.yaml`, as [Test areas](#test-areas) says.
