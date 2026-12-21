@@ -20,7 +20,7 @@ Run `hive test --changed` while you work. It picks the areas of what changed aga
 - A changed source file also runs each test that starts `src/cli.ts` for a command that reaches it, as the next part says.
 - A file that it can't place, such as one in the list below, runs all the tests, and it says so.
 
-Run `hive test` with no areas as your last run before a commit, whatever you changed.
+Run `hive test --changed` as your last run before a commit. The pull request's checks run all the tests.
 
 Many tests start `src/cli.ts` as a process of its own, so what a test imports doesn't say all that it needs. So each test file that starts it names the hive commands that it starts, in a line among the comments at its top, as in `// Starts hive: run, resume, test`, or says `// Starts hive: none`. A one-word name stands for every command that starts with it, so `install` stands for `install worker`, `install notifier` and the rest. The `commands:` of `test/changed.yaml` gives the modules that `src/cli.ts` calls for each command that it handles. So:
 
@@ -39,7 +39,7 @@ The code that decides what a card or a routine does next goes in `src/card/` or 
 
 `hive test --changed` gives a file under `src/cli/` no area of its own. A change to one that `commands:` names runs the tests that start its commands. A change to any other, such as `src/cli/out.ts`, runs every test that starts a command, as a change to `src/cli.ts` does.
 
-These need all the tests, so run `hive test` with no areas:
+These need all the tests, and `hive test --changed` runs them all for these by itself:
 
 - Every file at the root of `src/` but `src/cli.ts`, which are `src/error.ts`, `src/files.ts`, `src/launchd.ts`, `src/lock.ts`, `src/node.ts` and `src/plain.ts`. Nearly all of hive uses them. They import only each other, and `test/imports.test.ts` fails when one imports from a folder of `src/`.
 - `src/git/git.ts`, which runs git, `src/git/worktree.ts`, `src/git/code.ts`, which tells which commit hive's checkout is at, and `src/card/log.ts`, the log of the steps that cards run. Nearly all of hive uses them too.
