@@ -7,7 +7,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { NAMED, SAYS_SHARD, WAITS, cardAt, didFor, dispatchHere, hasBegun, hiveTest, isGoing, logOf, otherComputer, ownHome, portOf, repoWithFile, shardsIn, startDispatcher, startTest, startWorker, startedBy, statuses, tokenOf, uses } from "../dispatching.ts";
+import { NAMED, SAYS_SHARD, WAITS, cardAt, didFor, dispatchHere, firstIn, hasBegun, hiveTest, isGoing, logOf, otherComputer, ownHome, portOf, repoWithFile, shardsIn, startDispatcher, startTest, startWorker, startedBy, statuses, tokenOf, uses } from "../dispatching.ts";
 import { setEnv, until } from "../fake-claude.ts";
 import { NONE_FOR_LONG, clock } from "../fake-machines.ts";
 import { remember } from "../leftovers.ts";
@@ -31,6 +31,27 @@ for (const [what, shards, areas, routine, dispatcher] of AS_ONE) {
     assert.equal(status, 0, stdout + stderr);
     assert.deepEqual(shardsIn(home), ["none"]);
     if (dispatcher) assert.deepEqual(statuses(home), ["passed"]);
+  });
+}
+
+/** Each row is where hive test runs: at a step of a card, by hand, or in a routine's checkout. Then whether its repo's hive.yaml on origin splits the tests, the areas that it runs, and whether each run that it hands in is marked first, the oldest first. */
+const MARKED: [what: string, at: string, shards: number | undefined, areas: string[], marks: boolean[]][] = [
+  ["at the default factory's fast step, which says x-tests: first, each shard is", "fast", 2, [], [true, true]],
+  ["at the fast step, a run of some areas is", "fast", 2, ["tests"], [true]],
+  ["at the fast step, a run of all the tests as one is", "fast", undefined, [], [true]],
+  ["at the plan step, which has no x-tests, no shard is", "plan", 2, [], [false, false]],
+  ["by hand, no run is", "by hand", undefined, [], [false]],
+  ["in a routine's checkout, no run is", "routine", undefined, [], [false]],
+];
+
+for (const [what, at, shards, areas, marks] of MARKED) {
+  test(`${what} handed in to the dispatcher as first`, async (t) => {
+    const { home } = await startDispatcher(t, SAYS_SHARD);
+    const folder = at === "by hand" || at === "routine" ? repoWithFile(t, shards).checkout : cardAt(t, "a", shards, at).folder;
+    if (at === "routine") ofRoutine(home, folder);
+    const { status, stdout, stderr } = hiveTest(folder, ...areas);
+    assert.equal(status, 0, stdout + stderr);
+    assert.deepEqual(firstIn(home), marks);
   });
 }
 

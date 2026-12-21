@@ -54,6 +54,8 @@ export interface Step {
   services: StepServices;
   /** Whether a run that ends after it leaves the card's services up while its pull request is open, for the human to try. */
   keepServices: boolean;
+  /** Whether the runs of the tests that `hive test` hands in to the dispatcher at it go out before every run that isn't so marked, which `x-tests: first` asks. */
+  testsFirst: boolean;
   prompt: string;
   /** What the step is given and what it hands on, in the factory's words. Empty when it doesn't say. */
   inputs: string;
@@ -157,6 +159,7 @@ export function readFactory(folder: string): Factory {
     if ("x-card" in stage && (typeof card !== "string" || card.trim() === "")) problems.push(`${where}: its x-card must be the name of a label`);
     const services = stepServices(stage["x-services"]);
     if (services === null) problems.push(`${where}: its x-services must be none, data, all or a list of service names`);
+    if ("x-tests" in stage && stage["x-tests"] !== TESTS_FIRST) problems.push(`${where}: its x-tests can only be ${TESTS_FIRST}, not ${JSON.stringify(stage["x-tests"])}`);
     steps[stageName] = {
       name: stageName,
       agent: stage.worker,
@@ -166,6 +169,7 @@ export function readFactory(folder: string): Factory {
       card: String(card),
       services: services ?? "none",
       keepServices: keepServices === true,
+      testsFirst: stage["x-tests"] === TESTS_FIRST,
       prompt: readPrompt(folder, stage.prompt, where, problems),
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
@@ -425,8 +429,13 @@ interface OfsStage {
   "x-services"?: unknown;
   /** And this one: whether a run that ends after the stage leaves the card's services up while its pull request is open. It doesn't when the key isn't there. */
   "x-keep-services"?: unknown;
+  /** And this one: `first` when the runs of the tests that the stage hands in go out before the others that wait. They take their turn as any others when the key isn't there. */
+  "x-tests"?: unknown;
   stages?: unknown;
 }
+
+/** The one value that `x-tests` can be. */
+const TESTS_FIRST = "first";
 
 /** A key that the spec of a routine once had, for how many times hive ran the repo's tests. */
 const TEST_RUNS = "x-test-runs";

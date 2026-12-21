@@ -116,6 +116,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   try {
     const card = inStep ? headOf(run.card) : undefined;
     const some = areas.length > 0 ? areas : undefined;
+    const first = step !== undefined && factory!.steps[step]?.testsFirst === true; // Its runs go out before those of others that wait.
     const dispatcher = services === null ? dispatcherHere() : null;
     const sayNone = () => console.error("No dispatcher is running, so the tests run here.");
     if (services !== null) console.error("The card's services are up, so the tests run here.");
@@ -124,12 +125,12 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
       const queue = `${inStep ? "card" : "checkout"} ${checkout}`;
       const shards = dispatcher !== null && areas.length === 0 ? shardsOf(checkout) : null;
       if (dispatcher !== null && shards !== null) {
-        const joined = await testInShards(dispatcher, checkout, queue, shards, { card });
+        const joined = await testInShards(dispatcher, checkout, queue, shards, first, { card });
         if (joined !== null) return joined; // Each shard was counted by itself.
         sayNone(); // It has just ended.
         return counted(checkout, await testNoted(checkout, {}), { card });
       }
-      const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, queue, { areas });
+      const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, queue, { areas, first });
       if (dispatcher !== null && through === null) sayNone(); // It has just ended.
       const keep = services === null ? undefined : () => keepResults(checkout, step!);
       return counted(checkout, through ?? (await testNoted(checkout, { areas, env: services ?? {}, keep })), { card, areas: some });
@@ -166,7 +167,7 @@ function shardsOf(checkout: string): number | null {
  * hive test stops them all. Gives back null when the dispatcher ended before it
  * had said that it has a shard, and the others are cancelled then.
  */
-async function testInShards(dispatcher: Dispatcher, folder: string, queue: string, n: number, of: Pick<Use, "card">): Promise<Tested | null> {
+async function testInShards(dispatcher: Dispatcher, folder: string, queue: string, n: number, first: boolean, of: Pick<Use, "card">): Promise<Tested | null> {
   const began = Date.now();
   const names = Array.from({ length: n }, (_, i) => `${i + 1}/${n}`);
   const shown = (name: string) => `Shard ${name.replace("/", " of ")}`;
@@ -222,7 +223,7 @@ async function testInShards(dispatcher: Dispatcher, folder: string, queue: strin
     const settled = await Promise.allSettled(
       names.map(async (name, i) => {
         try {
-          const ran = await handIn(dispatcher, folder, queue, { out: files[i], shard: { name, joint: joint(i) } }, { file: files[i], startAnew: () => {} });
+          const ran = await handIn(dispatcher, folder, queue, { out: files[i], shard: { name, joint: joint(i) }, first }, { file: files[i], startAnew: () => {} });
           doing[i] = "";
           if (ran === null) stopAll.abort();
           else {
@@ -394,7 +395,7 @@ async function testThrough(dispatcher: Dispatcher, folder: string, queue: string
 }
 
 /** Does what testThrough says, with what the tests print going to `output`. */
-async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, load, filesRan }: Own, output: Output): Promise<Ran | null> {
+async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { out, areas = [], shard, first = false, load, filesRan }: Own, output: Output): Promise<Ran | null> {
   const since = Date.now();
   if (out === undefined) noteTests(folder, TO_RUN);
   const files = shard?.joint.files ?? packed(folder);
@@ -497,7 +498,7 @@ async function handIn(dispatcher: Dispatcher, folder: string, queue: string, { o
   try {
     let answer: IncomingMessage;
     try {
-      const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}), ...(shard === undefined ? {} : { shard: shard.name }) }, signal);
+      const request = askDispatcher(dispatcher, "POST", "/runs", { queue, checkout: folder, ...(areas.length > 0 ? { areas: areas.join(" ") } : {}), ...(shard === undefined ? {} : { shard: shard.name }), ...(first ? { first: "yes" } : {}) }, signal);
       request.end(files);
       [answer] = (await once(request, "response")) as [IncomingMessage];
     } catch {
@@ -605,6 +606,8 @@ interface Own {
   areas?: string[];
   /** For a shard of a run of all the tests through the dispatcher: which it is, such as 2/4, and what it shares with the other shards. */
   shard?: { name: string; joint: Joint } | undefined;
+  /** For a run through the dispatcher: whether it goes out before every run that waits and isn't so marked, as at a step with `x-tests: first`. */
+  first?: boolean;
   /** More variables for the tests, when they run here, such as where the card's services are. */
   env?: Record<string, string>;
   /** For once the tests have ended by themselves, here: keeps what they left, and gives back what to say of it, which is printed before the tests that failed. */

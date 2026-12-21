@@ -1,7 +1,10 @@
 // The runs of the tests that the dispatcher was handed, in a table that it alone
 // opens. Each agent has a queue of its own, which is a card, a routine, or a
 // checkout where the human runs the tests. The queues take turns, so that no
-// agent's runs make the others wait for all of them.
+// agent's runs make the others wait for all of them. A run that is marked first,
+// as those of a step with `x-tests: first` are, goes out before every run that
+// isn't, and the queues of such runs take turns among themselves the same way.
+// No run that is running stops for one.
 //
 // The table outlasts the dispatcher, so that the next one goes on with the runs
 // that have not ended. What else that takes of each run is in kept.ts.
@@ -26,9 +29,9 @@ export interface Left {
 }
 
 export interface Queue {
-  /** Puts a run at the end of the agent's queue, of all the tests or only of `areas`, or of the `shard` of all of them, and gives back its id. Each shard is a run of its own. */
-  add: (agent: string, checkout?: string, areas?: string[], shard?: string) => number;
-  /** Gives `worker` the oldest run of the queue whose turn it is, by its id, or null when none waits but for those in `except`. It is running from then on. `process` and `take` are as in Left. */
+  /** Puts a run at the end of the agent's queue, of all the tests or only of `areas`, or of the `shard` of all of them, and gives back its id. Each shard is a run of its own. A run that is `first` goes out before every run that waits and isn't, also once it has gone back in the queue. */
+  add: (agent: string, checkout?: string, areas?: string[], shard?: string, first?: boolean) => number;
+  /** Gives `worker` a run that is first while one waits, and otherwise any. Of those, it is the oldest run of the queue whose turn it is, by its id, or null when none waits but for those in `except`. It is running from then on. `process` and `take` are as in Left. */
   next: (worker: string, except?: number[], process?: string, take?: string) => number | null;
   /** The runs that wait, by their ids, in the order in which `next` would give them out if none came or went. */
   order: () => number[];
@@ -63,21 +66,47 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE INDEX IF NOT EXISTS runs_by_agent ON runs (agent_id, started_at);
 CREATE INDEX IF NOT EXISTS runs_by_status ON runs (status);`;
 
-/** The columns that a table of an older hive may not have. `areas` has their names with a space between them, and is empty for all the tests. `shard` is empty for a run that is no shard. */
-const ADDED = ["checkout", "worker_process", "take_id", "areas", "shard"];
+/** The columns that a table of an older hive may not have. `areas` has their names with a space between them, and is empty for all the tests. `shard` is empty for a run that is no shard. `first` is `yes` for a run that goes out before the others, and empty or null for any other, as each run of an older hive is. */
+const ADDED = ["checkout", "worker_process", "take_id", "areas", "shard", "first"];
 
-/** The run of the queue that was served longest ago. One that never was goes first, since SQLite sorts null so, and then the oldest run does. */
+/** When the queue of a run was served last, or null when it never was. */
+const SERVED = "(SELECT max(started_at) FROM runs WHERE agent_id = run.agent_id)";
+
+/** A run that is first, before any that isn't. Then the run of the queue that was served longest ago. One that never was goes first, since SQLite sorts null so, and then the oldest run does. */
 const NEXT = `
 SELECT id FROM runs AS run WHERE status = 'waiting' AND id NOT IN (SELECT value FROM json_each(?))
-ORDER BY (SELECT max(started_at) FROM runs WHERE agent_id = run.agent_id), id LIMIT 1`;
+ORDER BY first IS 'yes' DESC, ${SERVED}, id LIMIT 1`;
 
-/** All the runs that wait, as NEXT would give them out one after another: the oldest of each queue in the order of their turns, then the second of each in the same order, and so on. */
-const ORDER = `
-SELECT id FROM (
-  SELECT id, row_number() OVER (PARTITION BY agent_id ORDER BY id) AS round, min(id) OVER (PARTITION BY agent_id) AS oldest,
-    (SELECT max(started_at) FROM runs WHERE agent_id = run.agent_id) AS served
-  FROM runs AS run WHERE status = 'waiting'
-) ORDER BY round, served, oldest`;
+/** The runs that wait, the oldest first, with their queue, whether they are first, and when their queue was served last. */
+const WAITING = `SELECT id, agent_id AS agent, first IS 'yes' AS first, ${SERVED} AS served FROM runs AS run WHERE status = 'waiting' ORDER BY id`;
+
+interface Waiting {
+  id: number;
+  agent: string;
+  first: number;
+  served: number | null;
+}
+
+/** The runs that wait, as NEXT would give them out one after another, where each that goes out has its queue served after every other. */
+function inTurn(waiting: Waiting[]): number[] {
+  const served = new Map(waiting.map(({ agent, served }) => [agent, served]));
+  let now = Math.max(0, ...waiting.map(({ served }) => served ?? 0));
+  const comesBefore = (one: Waiting, other: Waiting) => {
+    if (one.first !== other.first) return one.first > other.first;
+    const [was, otherWas] = [served.get(one.agent) ?? null, served.get(other.agent) ?? null];
+    if (was !== otherWas) return was === null || (otherWas !== null && was < otherWas);
+    return one.id < other.id;
+  };
+  const left = [...waiting];
+  const order: number[] = [];
+  while (left.length > 0) {
+    const at = left.reduce((best, run, i) => (comesBefore(run, left[best]!) ? i : best), 0);
+    const [run] = left.splice(at, 1);
+    served.set(run!.agent, ++now);
+    order.push(run!.id);
+  }
+  return order;
+}
 
 /** A time of its own for each start, also within a millisecond or when the clock was set back, since the turns go by it. */
 const START = `
@@ -94,10 +123,10 @@ export function openQueue(file: string): Queue {
   table.exec(TABLE);
   const there = new Set(table.prepare("SELECT name FROM pragma_table_info('runs')").all().map(({ name }) => name));
   for (const column of ADDED) if (!there.has(column)) table.exec(`ALTER TABLE runs ADD COLUMN ${column} TEXT`);
-  const insert = table.prepare("INSERT INTO runs (agent_id, checkout, areas, shard, status, created_at) VALUES (?, ?, ?, ?, 'waiting', ?)");
+  const insert = table.prepare("INSERT INTO runs (agent_id, checkout, areas, shard, first, status, created_at) VALUES (?, ?, ?, ?, ?, 'waiting', ?)");
   const find = table.prepare(NEXT);
   const start = table.prepare(START);
-  const order = table.prepare(ORDER);
+  const waiting = table.prepare(WAITING);
   const left = table.prepare("SELECT id, checkout, areas, shard, status, worker_id, worker_process, take_id FROM runs WHERE status IN ('waiting', 'running') ORDER BY id");
   const since = table.prepare("SELECT id FROM runs WHERE status = 'running' AND started_at <= ?");
   const renew = table.prepare("UPDATE runs SET lease_expires_at = ? WHERE id = ?");
@@ -105,14 +134,14 @@ export function openQueue(file: string): Queue {
   const putBack = table.prepare(PUT_BACK);
   const finish = table.prepare("UPDATE runs SET status = ? WHERE id = ?");
   return {
-    add: (agent, checkout = "", areas = [], shard = "") => Number(insert.run(agent, checkout, areas.join(" "), shard, Date.now()).lastInsertRowid),
+    add: (agent, checkout = "", areas = [], shard = "", first = false) => Number(insert.run(agent, checkout, areas.join(" "), shard, first ? "yes" : "", Date.now()).lastInsertRowid),
     next: (worker, except = [], process = "", take = "") => {
       const found = find.get(JSON.stringify(except)) as { id: number } | undefined;
       if (found === undefined) return null;
       start.run(worker, process, take, Date.now(), found.id);
       return found.id;
     },
-    order: () => (order.all() as { id: number }[]).map(({ id }) => id),
+    order: () => inTurn(waiting.all() as unknown as Waiting[]),
     left: () =>
       (left.all() as { id: number; checkout: string | null; areas: string | null; shard: string | null; status: string; worker_id: string | null; worker_process: string | null; take_id: string | null }[]).map(
         ({ id, checkout, areas, shard, status, worker_id: worker, worker_process: process, take_id: take }) => ({

@@ -26,6 +26,7 @@ blueprint:
       worker: foreman
       x-model: opus
       x-services: data          # as build has
+      x-tests: first            # its runs of the tests go out before every other run that waits in the dispatcher's queue
       prompt: { file: stages/fast.md }
       outputs: What changed, and how each Done when item is met.
       to: pr
