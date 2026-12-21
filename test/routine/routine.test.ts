@@ -11,7 +11,7 @@ import { pathToFileURL } from "node:url";
 import { routinesOf } from "../../herdr/mods/hive/cards.ts";
 import type { Use } from "../../src/tests/compute.ts";
 import { readEnded } from "../../src/routine/ended.ts";
-import { readLines, readLog } from "../../src/log.ts";
+import { readLines, readLog } from "../../src/card/log.ts";
 import { plain } from "../../src/plain.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { git } from "../../src/git/git.ts";

@@ -5,7 +5,7 @@
 
 import path from "node:path";
 import { readRepo } from "../spec/commands.ts";
-import { noteDid } from "../log.ts";
+import { noteDid } from "../card/log.ts";
 import { readRun, runnerOf } from "../card/run-file.ts";
 import { keeps } from "../card/kept.ts";
 import type { Run } from "../card/run-types.ts";

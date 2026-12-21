@@ -6,7 +6,7 @@
 // added, since several routines can be at it at once. hive decides nothing by it.
 
 import path from "node:path";
-import { appendLine, readLines } from "../log.ts";
+import { appendLine, readLines } from "../card/log.ts";
 import { sharedFile } from "../git/git.ts";
 import { isGoing, thisProcess } from "../lock.ts";
 import type { IssueName } from "../trackers/tracker.ts";
