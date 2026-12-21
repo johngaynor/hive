@@ -9,7 +9,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
 import { saidBy } from "../error.ts";
-import { git } from "../git.ts";
+import { git } from "../git/git.ts";
 import { hasOrigin, latestOf } from "../git/origin.ts";
 import { routineIn } from "../routine/routine-note.ts";
 import { AREA, takesAreas } from "./tests.ts";

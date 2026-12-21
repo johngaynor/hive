@@ -9,7 +9,7 @@ import { headOf } from "../card/card.ts";
 import { COMMANDS_FILE, parseHiveFile, readAutomerge } from "../spec/commands.ts";
 import type { Automerge } from "../spec/commands.ts";
 import { readFactory } from "../spec/factory.ts";
-import type { Pull } from "../git/github.ts";
+import type { Pull } from "../git/pulls.ts";
 import { hasOrigin, latestOf, readAt } from "../git/origin.ts";
 import type { Latest } from "../git/origin.ts";
 import { progressOf } from "../tests/progress.ts";

@@ -1,15 +1,15 @@
 // The one thing that the chat can do that the Dashboard can't: merge a card's
 // pull request that waits for the human. A message of one that waits offers it
-// only when it could merge now, and says which held-back paths it changes. The
-// press that merges reads it again first, and merges only that same commit, as
-// a squash with the human's gh sign-in, as the watch merges.
+// only when it could merge now, and says which held-back paths it changes. One
+// tap on Merge reads it again first, and merges only that same commit, as a
+// squash with the human's gh sign-in, as the watch merges.
 
 import type { Card } from "../../herdr/mods/hive/cards.ts";
 import { heldBackOf, readAutomerge } from "../spec/commands.ts";
 import type { Event } from "../card/events.ts";
-import { git } from "../git.ts";
-import { mergePull, readPull } from "../git/github.ts";
-import type { Pull } from "../git/github.ts";
+import { git } from "../git/git.ts";
+import { mergePull, readPull } from "../git/pulls.ts";
+import type { Pull } from "../git/pulls.ts";
 import { filesChanged, latestOf } from "../git/origin.ts";
 import { readRun } from "../card/run-file.ts";
 import { isWorktree, wrongWith } from "../git/worktree.ts";
@@ -66,9 +66,6 @@ export function heldLines({ url, held }: Offer): string {
   const list = held.length === 0 ? "Changes no held-back path." : ["Changes these held-back paths:", ...named, ...(more > 0 ? [`and ${more} more`] : [])].join("\n");
   return `${list}\nDiff: ${url}/files`;
 }
-
-/** What the confirmation asks. */
-export const confirmOf = ({ name, base }: Pick<Offer, "name" | "base">) => `Merge ${name} into ${base}?`;
 
 /**
  * Reads the pull request of the card in `folder` again, and merges it as a

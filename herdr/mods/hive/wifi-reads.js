@@ -7,8 +7,9 @@
 // shown in place of the Wi-Fi. Two reads in a row with the byte counters of the
 // same interface give the traffic in use, in Mbps, and anything else gives none,
 // so that no old figure is shown. Beside each read, the latency's read has
-// wifi.ts ping the internet three times, which sends a few hundred bytes per
-// read. It is the only read that sends anything. A measured test runs wifi.ts
+// wifi.ts ping the router and the internet three times each, which sends a few
+// hundred bytes per read. It is the only read that sends anything. Each of the
+// two latencies is weighed against its own history. A measured test runs wifi.ts
 // with networkQuality, which uses data, and only a click asks for one.
 import { appHome, checking, exec } from "herdr";
 import { age } from "./cells.js";
@@ -31,10 +32,12 @@ export class WifiReads {
   /** What the last measured test gave, in Mbps, with when it ended, or `{ problem }` when it gave nothing, or null before the first. */
   speed = null;
   speedBusy = false;
-  /** The latency to the internet as wifi.ts last said it, `{ ms, lost }`, with `ms` null when no ping came back, or `{ problem }` when the read failed, or null before the first read ends. */
+  /** The latencies to the router and the internet as wifi.ts last said them, `{ router, internet }`, each `{ ms, lost }` with `ms` null when no ping came back, and the router null with no gateway, or `{ problem }` when the read failed, or null before the first read ends. */
   latency = null;
-  /** The last latencies in ms that got an answer, the one now among them, which say what is usual. */
+  /** The last latencies to the internet in ms that got an answer, the one now among them, which say what is usual. */
   history = [];
+  /** The same for the router, kept apart, since its usual is its own. */
+  routerHistory = [];
   latencyBusy = false;
   /** The download and upload of the last test that gave figures, in Mbps, which a failed one doesn't replace, or null before one. */
   measured = null;
@@ -48,6 +51,7 @@ export class WifiReads {
     this.wifi = null;
     this.latency = null;
     this.history = [];
+    this.routerHistory = [];
     this.counters = null;
     this.traffic = null;
   }
@@ -83,7 +87,7 @@ export class WifiReads {
     });
   }
 
-  /** The latency to the internet, with three pings, which send a few hundred bytes. It has a busy flag of its own, so that a slow ping holds no read of the link. */
+  /** The latencies to the router and the internet, with three pings to each, which send a few hundred bytes. It has a busy flag of its own, so that a slow ping holds no read of the link. */
   readLatency(cx) {
     if (this.latencyBusy) return;
     this.latencyBusy = true;
@@ -93,7 +97,8 @@ export class WifiReads {
         if (code !== 0) throw new Error(whyFailed(code, stderr));
         const said = JSON.parse(stdout);
         this.latency = said;
-        if (Number.isFinite(said?.ms)) this.history = [...this.history, said.ms].slice(-KEPT_MS);
+        if (Number.isFinite(said?.internet?.ms)) this.history = [...this.history, said.internet.ms].slice(-KEPT_MS);
+        if (Number.isFinite(said?.router?.ms)) this.routerHistory = [...this.routerHistory, said.router.ms].slice(-KEPT_MS);
       } catch (error) {
         this.latency = { problem: error.message }; // An old figure would pass for the one now.
       }
@@ -178,13 +183,44 @@ export function latencyText(latency, history) {
   return { text: ms, level: high ? "warning" : "normal" };
 }
 
+/**
+ * The latencies to the router and to the internet, each a figure and its level as `latencyText` gives it, on its own
+ * history, and the two together as `text`, such as "Router 3 ms · Internet 18 ms". With no gateway, the router says
+ * "no gateway", at `critical`. When the read failed, `router` is null, and `internet` and `text` say why.
+ */
+export function pingsText(latency, history, routerHistory) {
+  if (latency !== null && "problem" in latency) {
+    const internet = latencyText(latency, history);
+    return { router: null, internet, text: internet.text };
+  }
+  const router = latency === null ? latencyText(null, []) : latency.router == null ? { text: "no gateway", level: "critical" } : latencyText(latency.router, routerHistory);
+  const internet = latencyText(latency === null ? null : latency.internet, history);
+  return { router, internet, text: `Router ${router.text} · Internet ${internet.text}` };
+}
+
 /** Whether wifi.ts said of a link in use, with its rate: the Wi-Fi's or the Ethernet's. */
 export const linkedOf = (wifi) => wifi !== null && ("rate" in wifi || "ethernet" in wifi);
 
-/** What is said of the link in use: its name, the rate and signal, each a dash when there is none now, and what stands in place of them. Ethernet has no signal. */
+/** What is said of the link in use: its name, the rate, signal and noise, each a dash when there is none now, and what stands in place of them. Ethernet has no signal, and the noise is empty when macOS didn't give it. */
 export function wifiText(wifi) {
-  if (wifi !== null && "ethernet" in wifi) return { name: "Ethernet", rate: `${Math.round(wifi.ethernet)} Mbps`, signal: "", note: "Wired link with the router", problem: false };
-  if (wifi !== null && "rate" in wifi) return { name: "Wi-Fi", rate: `${Math.round(wifi.rate)} Mbps`, signal: `${Math.round(wifi.signal)} dBm`, note: "Link with the router", problem: false };
+  if (wifi !== null && "ethernet" in wifi) return { name: "Ethernet", rate: `${Math.round(wifi.ethernet)} Mbps`, signal: "", noise: "", note: "Wired link with the router", problem: false };
+  if (wifi !== null && "rate" in wifi) {
+    const noise = Number.isFinite(wifi.noise) ? `${Math.round(wifi.noise)} dBm` : "";
+    return { name: "Wi-Fi", rate: `${Math.round(wifi.rate)} Mbps`, signal: `${Math.round(wifi.signal)} dBm`, noise, note: "Link with the router", problem: false };
+  }
   const note = wifi === null ? "Reading" : "off" in wifi ? "Wi-Fi is off" : "none" in wifi ? "No Wi-Fi interface" : wifi.problem;
-  return { name: "Wi-Fi", rate: "–", signal: "–", note, problem: wifi !== null && "problem" in wifi };
+  return { name: "Wi-Fi", rate: "–", signal: "–", noise: "", note, problem: wifi !== null && "problem" in wifi };
+}
+
+/** The signal with the noise beside it, such as "-52 dBm · noise -94 dBm", or the signal alone when there is no noise. */
+export const signalNoise = ({ signal, noise }) => (noise === "" ? signal : `${signal} · noise ${noise}`);
+
+/**
+ * The widget's tooltip, in sentences: the latencies to the router and the internet, then on Wi-Fi the signal and the
+ * noise with true minus signs, and then, when `line` is given, the measured test's whole line. With no link, it is the note.
+ */
+export function wifiTip(wifi, pings, line = null) {
+  const said = wifiText(wifi);
+  if (!linkedOf(wifi)) return said.note;
+  return [pings.text, ...(said.signal === "" ? [] : [signalNoise(said).replaceAll("-", "−")]), ...(line === null ? [] : [line.text])].join(". ");
 }

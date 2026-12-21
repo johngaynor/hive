@@ -15,7 +15,7 @@ import { dispatcherFile, ownName } from "./tests/reach.ts";
 import type { Handoff } from "./card/step.ts";
 import { whenKilled } from "./card/stop.ts";
 import { save, writeOwn } from "./files.ts";
-import { git, sharedFile } from "./git.ts";
+import { git, sharedFile } from "./git/git.ts";
 import { holdOf } from "./card/run-file.ts";
 import type { Run } from "./card/run-types.ts";
 import { countTests } from "./tests/tests-report.ts";
@@ -120,7 +120,7 @@ export function testsBefore(checkout: string): number | undefined {
 }
 
 /** The log of the repo that `checkout` is of. */
-function logOf(checkout: string): string {
+export function logOf(checkout: string): string {
   return path.join(git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"), "hive-log.jsonl");
 }
 

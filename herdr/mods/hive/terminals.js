@@ -1,19 +1,20 @@
-// The four plain shells that the Work layout opens in the space it shows: one
-// tab named Terminal, split two by two, in the space's folder, with nothing
-// started in them. Once for each space while Herdr runs, so that going back and
-// forth adds no more, and a pane or the tab that you closed stays closed.
+// The four plain shells that the Work layout, and the layout hive-v2, open in the
+// space they show: one tab named Terminal, split two by two, in the space's
+// folder, with nothing started in them. Once for each space while Herdr runs, so
+// that going back and forth adds no more, and a pane or the tab that you closed
+// stays closed.
 import { home, panes, run, spaces } from "herdr";
-import { isWork } from "./layout.js";
+import { isWorkBody } from "./layout.js";
 
 /** What the tab is called. */
 export const TERMINAL = "Terminal";
 
-/** The ids of the spaces that Work has shown since Herdr started, whether or not a tab was opened in them. */
+/** The ids of the spaces that Work or V2 has shown since Herdr started, whether or not a tab was opened in them. */
 const done = new Set();
 
-/** In Work, opens the tab of four shells in the active space, unless that space has had its turn or has a tab named Terminal. */
+/** In Work and in V2, opens the tab of four shells in the active space, unless that space has had its turn or has a tab named Terminal. */
 export async function openTerminals() {
-  if (!isWork()) return;
+  if (!isWorkBody()) return;
   const space = spaces().find((space) => space.active);
   if (space === undefined || done.has(space.id)) return;
   done.add(space.id); // At once, so that a look meanwhile opens nothing more.

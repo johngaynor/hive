@@ -10,7 +10,7 @@ import type { TestContext } from "node:test";
 import { readFactory } from "../../src/spec/factory.ts";
 import { noteInUse } from "../../src/tests/in-use.ts";
 import { runCard } from "../../src/card/run.ts";
-import { fileOf, git } from "../../src/git.ts";
+import { fileOf, git } from "../../src/git/git.ts";
 import { lockRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { countTests } from "../../src/tests/tests-report.ts";
