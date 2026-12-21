@@ -4,8 +4,10 @@
 // worktree, and this tells each agent where they are, and to ask when they
 // aren't. The agent only reads, so it can't change the design.
 // A repo may also name designs for all of its cards in its hive.yaml, and so may
-// its space, in the space's own hive.yaml, whose link wins for each kind that it
-// names. A chat saves their files into a folder, again before each card, and
+// its space, in the space's own hive.yaml. Which link wins for a kind that both
+// name is for designs-of.ts to say: the space's where the space has one repo, and
+// the repo's where it has several.
+// A chat saves their files into a folder, again before each card, and
 // records when, with `hive design saved`: for a repo's design, one that all of
 // the repo's worktrees share, and for a space's, one in the space's folder.
 // hive copies them from there into each card's worktree, with that time, but
@@ -58,7 +60,7 @@ export function parseDesigns(named: unknown, problems: string[]): Designs {
 /** A design that a card's repo has, with whose hive.yaml names it, and where a chat saves its files, outside every worktree, so that they are there for each card. */
 export interface NamedDesign {
   link: string;
-  /** Whose hive.yaml names it: the repo's, or that of the repo's space, which wins. */
+  /** Whose hive.yaml names it: the repo's, or that of the repo's space. */
   from: "repo" | "space";
   /** The hive.yaml that names it: the space's, by its path, or the repo's, by its name in the repo. */
   file: string;
@@ -66,7 +68,7 @@ export interface NamedDesign {
   folder: string;
   /** The record, beside the folder, of when it was saved and from which link. */
   record: string;
-  /** The link that the repo's hive.yaml names for the same kind, where the space's wins over it. */
+  /** The link that the repo's hive.yaml names for the same kind, where the space's wins over it. It is never set where the repo's wins. */
   overrides?: string;
 }
 

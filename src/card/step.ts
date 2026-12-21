@@ -49,7 +49,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   const hadModel = before !== undefined && factory.steps[before.step]!.model !== "";
   const links = designLinks(card);
   if (links.length > 0) ignoreFolder(folder, DESIGN_FOLDER); // With it showing as a change, a merged card's worktree couldn't be removed.
-  // The space's designs win over the repo's, kind by kind.
+  // Kind by kind, the space's design wins over the repo's in a space with one repo, and the repo's in one with several.
   const named = designsOf(folder, latest);
   const design = linksOfNamed(named);
   copyDesigns(folder, named); // A design saved since the worktree was made, as after a step asked for it.
