@@ -9,7 +9,7 @@ import { END } from "../../src/factory/factory.ts";
 import { readDid } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { isLocked, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
-import { lockWatch, readLook, watchOf } from "../../src/watch/watch-file.ts";
+import { lockWatch, readLook, watchOf } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { clonedRepo, didOf, fakeClaude, fakeGh, ghPull, inSpace, newRun, ownSpaceFolder, setEnv, until } from "../fake-claude.ts";
 import { CLI, FACTORY, STOPS, asks, hive } from "../fake-cli.ts";

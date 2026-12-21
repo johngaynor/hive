@@ -9,7 +9,7 @@ import { HiveError } from "../src/error.ts";
 import { git } from "../src/git/git.ts";
 import { agentLeftIn, agentNote, isLocked, lockRun } from "../src/card/run-file.ts";
 import { lockTests } from "../src/runner/tests-report.ts";
-import { lockWatch, watchOf } from "../src/watch/watch-file.ts";
+import { lockWatch, watchOf } from "../src/watch/file.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
 import { breakPs, clonedRepo, setEnv, until } from "./fake-claude.ts";
 

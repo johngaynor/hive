@@ -8,7 +8,7 @@ import type { CaseCard, Handoff } from "../../src/card/run-types.ts";
 import { git } from "../../src/git/git.ts";
 import { holdOf, readRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import type { Watch } from "../../src/watch/watch-types.ts";
+import type { Watch } from "../../src/watch/types.ts";
 import { FREE_PLAN, didOf, ghPull } from "../fake-claude.ts";
 import { BRANCH, ON, TURN_OFF, URL, commitFiles, fixed, handoff, idle, opened, reviewAt, runFile, turnOn, watched } from "../fake-watch.ts";
 

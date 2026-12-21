@@ -15,9 +15,9 @@ import { readFactory } from "../factory/factory.ts";
 import { savedAt, saveRun } from "../card/run-file.ts";
 import type { Note, Run, Updated } from "../card/run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
-import type { Status, Watch } from "./watch-types.ts";
-import { carryOn } from "./watch-carry.ts";
-import { CHECKS_START, MINUTE, changeRun, firstLine, isStopped, issueOf, nameOf, numberOf, running, standsOf, stopOf, takeRun } from "./watch-common.ts";
+import type { Status, Watch } from "./types.ts";
+import { carryOn } from "./carry.ts";
+import { CHECKS_START, MINUTE, changeRun, firstLine, isStopped, issueOf, nameOf, numberOf, running, standsOf, stopOf, takeRun } from "./common.ts";
 import { wrongWith } from "../git/worktree.ts";
 import type { Worktree } from "../git/worktree.ts";
 

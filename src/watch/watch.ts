@@ -2,24 +2,24 @@
 // each decision that the card needs made, and says how each card stands. Each
 // kind of decision lives in a module of its own:
 //
-// - watch-stands.ts reads how each card stands, has the rest seen to, and
+// - stands.ts reads how each card stands, has the rest seen to, and
 //   saves what it saw for the Herdr panel, with the machines that can't run the
 //   tests.
-// - watch-back.ts sends a card back for a conflict or a failed check, and
+// - back.ts sends a card back for a conflict or a failed check, and
 //   updates a branch that is behind.
-// - watch-automerge.ts turns GitHub's auto-merge on and off, keeps a pull
+// - automerge.ts turns GitHub's auto-merge on and off, keeps a pull
 //   request that only a human may merge from it, and merges one itself where
 //   no check is required.
-// - watch-close.ts closes the issue of what has merged, and the issues above
+// - close.ts closes the issue of what has merged, and the issues above
 //   it, clears the merged card away, and archives the team's closed issues.
-// - watch-starts.ts starts what a merge frees, the issues in Todo, and a
+// - starts.ts starts what a merge frees, the issues in Todo, and a
 //   breakdown's sub-issues.
-// - watch-carry.ts runs a card on in a hive of its own, follows it, and breaks
+// - carry.ts runs a card on in a hive of its own, follows it, and breaks
 //   a card down.
-// - watch-linear.ts answers, stops and goes on with a card from Linear.
-// - watch-repo.ts keeps the default branch in the repo's main folder up to
+// - linear.ts answers, stops and goes on with a card from Linear.
+// - repo.ts keeps the default branch in the repo's main folder up to
 //   date, and brings down the service stacks that no card needs.
-// - watch-common.ts holds what they share, and watch-types.ts the types of a
+// - common.ts holds what they share, and types.ts the types of a
 //   watch and of how a card stands.
 //
 // The steps of a card run in a hive of the card's own, which the watch starts
@@ -36,18 +36,18 @@ import { setTimeout } from "node:timers/promises";
 import { HIVE, codeIn, hasChanged } from "../git/code.ts";
 import { checkoutOf } from "../git/git.ts";
 import { noteDid } from "../card/log.ts";
-import type { Status, Watch } from "./watch-types.ts";
-import { readRequired } from "./watch-automerge.ts";
-import type { CheckRule } from "./watch-automerge.ts";
-import { pickUp } from "./watch-carry.ts";
-import { archiveClosed, startLeft } from "./watch-close.ts";
-import { MINUTE, isStopped, readAsks } from "./watch-common.ts";
-import type { Asks } from "./watch-common.ts";
-import { readStatuses } from "./watch-linear.ts";
-import type { Statuses } from "./watch-linear.ts";
-import { sweepStacks, update } from "./watch-repo.ts";
-import { look, machinesNow, noteMachines, tellPanel } from "./watch-stands.ts";
-import { startTodo } from "./watch-starts.ts";
+import type { Status, Watch } from "./types.ts";
+import { readRequired } from "./automerge.ts";
+import type { CheckRule } from "./automerge.ts";
+import { pickUp } from "./carry.ts";
+import { archiveClosed, startLeft } from "./close.ts";
+import { MINUTE, isStopped, readAsks } from "./common.ts";
+import type { Asks } from "./common.ts";
+import { readStatuses } from "./linear.ts";
+import type { Statuses } from "./linear.ts";
+import { sweepStacks, update } from "./repo.ts";
+import { look, machinesNow, noteMachines, tellPanel } from "./stands.ts";
+import { startTodo } from "./starts.ts";
 import { worktreesOf } from "../git/worktree.ts";
 
 /** `hive` is the folder of the hive that runs the watch. */

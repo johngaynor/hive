@@ -15,7 +15,7 @@ import type { WorkerState } from "../../src/runner/reach.ts";
 import { standsHere, standsIn } from "../../src/runner/stands.ts";
 import { lockTests, noteTests, reportTests } from "../../src/runner/tests-report.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
-import { readLook } from "../../src/watch/watch-file.ts";
+import { readLook } from "../../src/watch/file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { clonedRepo, didOf, fakeGh } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
