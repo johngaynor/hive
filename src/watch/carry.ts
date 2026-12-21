@@ -19,7 +19,7 @@ import { firstLine, isStopped, issueOf, nameOf } from "./common.ts";
 import { readSeen } from "./file.ts";
 import { NotACard, readCard, whoPutThere } from "../card/card.ts";
 import { isStartedElsewhere, startCard } from "../card/start.ts";
-import { whoseFactory } from "../space/space.ts";
+import { repoInSpace, repoOfIssue, whoseFactory, whyNotHere } from "../space/space.ts";
 import type { IssueName, PutThere } from "../trackers/tracker.ts";
 import { dropWorktree, isWorktree, wrongWith } from "../git/worktree.ts";
 
@@ -249,7 +249,10 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
  * factory in the folder `factory`, and doesn't wait for it. Says what became of
  * it, also when it can't be started. Gives back whether it has a card then, or
  * "halted" when `halted` said that the watch is to start none now, which may
- * also be why something went wrong. Nothing is said or done then. One whose
+ * also be why something went wrong. Nothing is said or done then. One that a
+ * merge freed, which is one with `readsLabels`, is left alone when its labels
+ * say that it is for no one repo or not for this one, as repoOfIssue has it.
+ * startTodo has checked that of its own already. One whose
  * status `parked` names is left alone once it is read in full, so that one that
  * is still blocked, say, gives that reason. Any other starts only when the owner
  * of hive's key put it in its status, by a move or by making it there. Why one
@@ -258,10 +261,19 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
  * startTodo doesn't read it again until it changes. It is here with carryOn,
  * since each calls the other.
  */
-async function startIssue(watch: Watch, factory: string, issue: IssueName & { parked?: string | null; updatedAt?: string }, cause: Cause, halted: () => Promise<boolean>, stop?: AbortSignal): Promise<"started" | "left" | "halted"> {
+async function startIssue(watch: Watch, factory: string, issue: IssueName & { parked?: string | null; readsLabels?: boolean; updatedAt?: string }, cause: Cause, halted: () => Promise<boolean>, stop?: AbortSignal): Promise<"started" | "left" | "halted"> {
   const { since, after, free, once } = cause;
   try {
     const card = await readCard(issue.link, ({ name }) => stillBlocks(watch, name));
+    if (issue.readsLabels && !hasCard(watch.repo, issue.name)) {
+      const repo = repoInSpace(watch.repo);
+      const reason = whyNotHere(repoOfIssue(card.labels, repo), repo);
+      if (reason !== null) {
+        if (await halted()) return "halted";
+        leaveIssue(watch, issue, cause, reason);
+        return "left";
+      }
+    }
     let put: Awaited<ReturnType<typeof whoPutThere>> = "unchecked";
     // Linear is asked only once what needs no request leaves the issue to start.
     if ((issue.parked ?? null) === null && !hasCard(watch.repo, issue.name)) {

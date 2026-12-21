@@ -808,7 +808,7 @@ for (const [tracker, name, link, place, tell, has, backlog] of PAGED) {
     const asked = tell(t, { number: 12, title: "Keep the filters", closed: true }, blocks);
     const { dependents } = (await closeIssue(`${name(12)} Keep the filters\n\nLink: ${link(12)}`))!;
     assert.equal(asked().length, 1, "they are read only when asked for");
-    const issue = (number: number, elsewhere: string | null = null, parked: string | null = null) => ({ id: `id-${number}`, name: name(number), title: `Issue ${number}`, link: link(number, elsewhere === null ? undefined : "other"), elsewhere, parked });
+    const issue = (number: number, elsewhere: string | null = null, parked: string | null = null) => ({ id: `id-${number}`, name: name(number), title: `Issue ${number}`, link: link(number, elsewhere === null ? undefined : "other"), elsewhere, parked, readsLabels: tracker === "Linear" });
     const triage = backlog === null ? null : "Triage";
     assert.deepEqual(await dependents?.(), [issue(13), issue(15, place), issue(18, null, backlog), issue(19, null, triage), issue(20), issue(17)]);
     const pages = asked().slice(1);

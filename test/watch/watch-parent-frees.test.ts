@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { readRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { didOf } from "../fake-claude.ts";
+import { didOf, linkSecondRepo, ownSpaceFolder } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { AFTER, CLOSES_PARENT, FIRST, LOGIN, NEXT, ORDERS, family, folderOf, idle, readsBlocked } from "../fake-watch.ts";
 
@@ -48,6 +48,16 @@ for (const [what, differs, reason, parent = {}] of PARENT_LEAVES) {
     assert.ok(didOf(checkout).includes(`LAB-13: Not started after LAB-10 was closed, since ${reason}`), didOf(checkout).join("\n"));
   });
 }
+
+test("in a space with two repos, an issue for the other repo that a parent blocked is left to that repo's watch", async (t) => {
+  const { checkout, watch, said, calls } = family(t, { more: [{ ...AFTER, labels: [{ name: "api", group: "Repo" }] }] });
+  linkSecondRepo(t, ownSpaceFolder(checkout), checkout);
+  assert.deepEqual(await pass(watch), []);
+  const reason = "it is for the repo api, whose watch starts it from Todo";
+  assert.deepEqual(said, [`hive didn't start LAB-13 after LAB-10 was closed, since ${reason}: https://linear.app/acme/issue/LAB-13`]);
+  assert.ok(didOf(checkout).includes(`LAB-13: Not started after LAB-10 was closed, since ${reason}`), didOf(checkout).join("\n"));
+  assert.equal(calls().length, 0);
+});
 
 test("an issue that both a parent and its merged sub-issue blocked is started once, and nothing says that it wasn't", async (t) => {
   const { checkout, watch, said, calls, go } = family(t, { more: [{ ...NEXT, blockers: [FIRST, ORDERS] }] });

@@ -406,6 +406,8 @@ export interface Dependent extends IssueName {
   elsewhere: Tracker["place"] | null;
   /** The name of its status when that parks it, as the backlog and triage do, so that only a move to Todo or a direct start starts it, or else null. */
   parked: string | null;
+  /** Whether its tracker reads labels, so that a `Repo/` label can say which repo of the space it is for. */
+  readsLabels: boolean;
 }
 
 /** What became of an issue once a card had merged, how to read what it blocked, and how to go on to the one above it. */
@@ -490,7 +492,7 @@ export function closedBefore(card: string, parents: Pick<Closing, "name" | "link
 /** What the issue blocks. `home` is that of the merged card's issue, which the issue's own can differ from when it is above that. */
 async function dependentsOf({ tracker, issue }: { tracker: Tracker; issue: Issue }, home: string): Promise<Dependent[]> {
   const found = await tracker.dependents(issue);
-  return found.map(({ home: own, ...dependent }) => ({ ...dependent, elsewhere: own === home ? null : tracker.place }));
+  return found.map(({ home: own, ...dependent }) => ({ ...dependent, elsewhere: own === home ? null : tracker.place, readsLabels: tracker.readsLabels }));
 }
 
 /** Whether the sub-issue with the id `id` is what hive made of one of `slices`. */
