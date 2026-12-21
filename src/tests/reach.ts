@@ -36,9 +36,10 @@ export const PORT = 4483;
  * run in any way that an older one can't read. An older one sends the workers'
  * token, so those two take either. Nor has a dispatcher such a number
  * for hive test. So one that can run only some areas of the tests says so in each
- * answer about a run, in the header AREAS, and hive test goes by that.
+ * answer about a run, in the header AREAS, and one that can run a shard of them
+ * in the header SHARDS, and hive test goes by those.
  */
-export const PROTOCOL = 5; // 5 is the first whose worker.sh sandboxes the tests, which an older worker's doesn't.
+export const PROTOCOL = 6; // 6 is the first whose worker runs a shard of the tests, which an older one would run whole.
 
 /** The header that is `yes` in the dispatcher's answer to a worker whose PROTOCOL is another, and in no other answer. */
 export const OTHER_HIVE = "x-other-hive";
@@ -50,6 +51,18 @@ export const AREAS = "x-areas";
 export function areasIn(text: string | null | undefined): string[] {
   return text ? text.split(" ") : [];
 }
+
+/** The header that is `yes` in what a dispatcher that knows shards answers to hive test. */
+export const SHARDS = "x-shards";
+
+/** The header that has the shard of a run that goes to a worker, such as 2/4, or nothing for all the tests. */
+export const SHARD = "x-shard";
+
+/** What a shard looks like, such as 2/4, with no more in it, since worker.sh puts it in the command that runs the tests. */
+export const IS_SHARD = /^[1-9]\d{0,3}\/[1-9]\d{0,3}$/;
+
+/** How worker.sh ends when it ended the tests itself, since no test had reported for long, or they went on after the last one. */
+export const OVERDUE = 254;
 
 /** How long a worker can have a run before it is ended, in milliseconds. The README, and what agents are told, name it too. */
 export const LIMIT = 60 * 60_000;
@@ -220,12 +233,13 @@ export function ask({ host, port, token }: Dispatcher, method: "GET" | "POST" | 
  * waits or runs, with the machine when that is another one, how many runs go out
  * before it each time that changes, and why it goes back in the queue. The worker
  * tells the rest: what the tests print, in base64 so that each byte stays as it
- * is, and how the run ended, as its exit code or as why there is none. It tells
+ * is, and how the run ended, as its exit code or as why there is none, with
+ * `overdue` when it was ended for going on too long, or with no test reporting. It tells
  * the dispatcher alone why a run couldn't start. When no worker can do the run,
  * the dispatcher says that it failed, and in `why` the reason of each worker, such
  * as `mini: just isn't installed`.
  */
-export type Line = { waiting: true } | { place: number } | { running: true; on?: string } | { back: string } | { out: string } | { err: string } | { code: number } | { failed: string; why?: string[] } | { unstarted: string };
+export type Line = { waiting: true } | { place: number } | { running: true; on?: string } | { back: string } | { out: string } | { err: string } | { code: number; overdue?: true } | { failed: string; why?: string[] } | { unstarted: string };
 
 /** What the dispatcher answers to `GET /state`, as JSON. Only hive on the dispatcher's own computer can ask for it, and no worker. */
 export interface State {
