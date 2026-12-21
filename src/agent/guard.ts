@@ -599,7 +599,8 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
  * `env -i git …`, and each word alone, as for `sh -c '…'`. A word could start
  * one when it names a program that the guard has a word on, when the shell
  * would read it again as more than a plain word, when it sets a variable for
- * the command after it, as `GIT_DIR=…` does for git, or when it names a
+ * the command after it, as `GIT_DIR=…` does for git, quoted or not, since the
+ * suffix is joined from the words' texts and so read again unquoted, or when it names a
  * program that the guard reads on its own account, one that gives git words
  * from elsewhere or one that moves to another folder. A plain word of any other
  * name starts nothing that a later word doesn't, so it is passed over: taking
@@ -612,7 +613,7 @@ function* runBy(words: Word[]): Generator<string> {
   for (let at = 0; at < texts.length; at++) {
     const text = texts[at]!;
     const name = path.basename(text);
-    if (GUARDED.includes(name) || !/^[\w@%+=:,./-]+$/.test(text) || isAssignment(words[at]!) || WORDS_FROM_ELSEWHERE.has(name) || MOVES.has(name)) yield texts.slice(at).join(" ");
+    if (GUARDED.includes(name) || !/^[\w@%+=:,./-]+$/.test(text) || isAssignment(words[at]!) || /^[A-Za-z_]\w*\+?=/.test(text) || WORDS_FROM_ELSEWHERE.has(name) || MOVES.has(name)) yield texts.slice(at).join(" ");
   }
   yield* texts;
 }

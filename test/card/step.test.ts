@@ -637,6 +637,9 @@ const GUARDED: [command: string, says: string][] = [
   ["cd src && git status", "nothing"],
   ["env GIT_DIR=../x git log", "refused"],
   ["env GIT_WORK_TREE=/ git diff x", "refused"],
+  ["env \"GIT_DIR=../x\" git log", "refused"],
+  ["env 'GIT_WORK_TREE=/' git diff x", "refused"],
+  ["env GIT_DIR\\=../x git log", "refused"],
   ["timeout 5 xargs git log", "refused"],
   ["timeout 5 cd .. \\; git diff outside.txt card/README.md", "refused"],
 ];
