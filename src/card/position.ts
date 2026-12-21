@@ -4,8 +4,8 @@
 // asks how a card stands needs none of run.ts or step.ts.
 
 import { HiveError } from "../error.ts";
-import { END } from "../spec/factory.ts";
-import type { Factory, Gate, Step } from "../spec/factory.ts";
+import { END } from "../factory/factory.ts";
+import type { Factory, Gate, Step } from "../factory/factory.ts";
 import type { Note, Run, Slice } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 

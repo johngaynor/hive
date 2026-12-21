@@ -7,7 +7,7 @@ import { existsSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { END } from "../src/spec/factory.ts";
+import { END } from "../src/factory/factory.ts";
 import { MOST_TIMES } from "../src/card/position.ts";
 import { isLocked, runnerOf, saveRun } from "../src/card/run-file.ts";
 import type { Run, Slice } from "../src/card/run-types.ts";
