@@ -97,7 +97,7 @@ const noNpm = ({ checkout }: Repo) => path.join(checkout, "../no-npm");
 
 /** Each row is why hive can't be updated, what makes it so, how that is put right, and the reason given. */
 const CANNOT: [why: string, spoil: (repo: Repo) => void, mend: (repo: Repo) => void, reason: RegExp][] = [
-  ["an edit is in the way", ({ checkout }) => writeFileSync(path.join(checkout, REACH), "Mine"), ({ checkout }) => git(checkout, "checkout", "--quiet", "--", REACH), /main isn't up to date, since git can't pull it: .*src\/tests\/reach\.ts/],
+  ["an edit is in the way", ({ checkout }) => writeFileSync(path.join(checkout, REACH), "Mine"), ({ checkout }) => git(checkout, "checkout", "--quiet", "--", REACH), /main isn't up to date, since git can't pull it: .*src\/runner\/reach\.ts/],
   ["the checkout is on another branch", ({ checkout }) => git(checkout, "switch", "--quiet", "--create", "mine"), ({ checkout }) => git(checkout, "switch", "--quiet", "main"), /the checkout in \S+ is on mine, and not on main\.$/],
   [
     "the checkout is on another branch, and main has the latest",
