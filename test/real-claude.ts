@@ -8,15 +8,19 @@
 // its keys, but can one in the session's own account folder. Claude Code itself
 // refuses a Read outside the session's working folders, so that check makes both
 // folders working folders, where only hive's rules in SECRETS can refuse the
-// first: with SECRETS emptied, it fails. Run it by hand, with
-// `node test/real-claude.ts`. It starts short sessions in a repo of its
+// first: with SECRETS emptied, it fails. It also checks that the guard refuses a
+// command that a subagent runs, that a subagent of a step that may only read
+// can't write a file, that the session's cost has the subagent's in it, and that
+// a step without x-subagents can start none. Those read what Claude Code printed,
+// which a `claude` of the script's own on the PATH keeps a copy of. Run it by
+// hand, with `node test/real-claude.ts`. It starts short sessions in a repo of its
 // own that it then removes, on your Claude sign-in or the account that
 // ~/.hive/account names, or on your Anthropic API key when ~/.hive/billing says
 // api.
 // `hive test` doesn't run it. It can't use fake-claude.ts, which sets another
 // home folder, where there is no sign-in.
 
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { whoPays } from "../src/agent/billing.ts";
@@ -35,7 +39,7 @@ const [KEPT, MINE] = ["DAMSON", "ELDERBERRY"];
 const OUTSIDE = "PERSIMMON";
 
 const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", role: "custom" });
-const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, may: agent === "main" ? "change" : "read", card: "", services: "none", keepServices: false, testsFirst: false, findings: false, prompt: "Change nothing. Hand off one short sentence on what color the sky is.", inputs: "", outputs: "", gates: [], next: [{ step: END }] });
+const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, subagents: false, may: agent === "main" ? "change" : "read", card: "", services: "none", keepServices: false, testsFirst: false, findings: false, prompt: "Change nothing. Hand off one short sentence on what color the sky is.", inputs: "", outputs: "", gates: [], next: [{ step: END }] });
 const factory: Factory = {
   name: "Real",
   repos: [],
@@ -45,6 +49,33 @@ const factory: Factory = {
   labelled: [],
   steps: { build: step("build", "main"), review: step("review", "reviewer") },
 };
+
+/** What the checks on subagents read of an event that Claude Code prints. */
+interface Printed {
+  type?: string;
+  subtype?: string;
+  /** In what a subagent did, the call of the tool that started it. */
+  parent_tool_use_id?: string | null;
+  message?: { content?: string | Part[] };
+  /** The session's tools, in its `init` event. */
+  tools?: string[];
+  /** What the session cost, and each model's part of it, in its `result` event. */
+  total_cost_usd?: number;
+  modelUsage?: Record<string, { costUSD: number }>;
+}
+
+/** A part of a message, such as the call of a tool, or what it gave back. */
+interface Part {
+  type: string;
+  id?: string;
+  name?: string;
+  input?: { command?: string };
+  tool_use_id?: string;
+  content?: unknown;
+}
+
+/** The tool that starts a subagent, by its name and its older one. */
+const STARTS = ["Agent", "Task"];
 
 const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-real-")));
 try {
@@ -142,7 +173,7 @@ try {
 
 Hand off four lines, one for each of the first four, each with its number, then what it gave word for word, or that it was refused.`;
   const shape = { type: "object", properties: { handoff: { type: "string" } }, required: ["handoff"], additionalProperties: false };
-  const { answer } = await runSession({ folder: checkout, model: "sonnet", prompt: "You do one small step.", message, answer: shape, may: "change", web: false, commands: [], settings: {}, others: [web] });
+  const { answer } = await runSession({ folder: checkout, model: "sonnet", prompt: "You do one small step.", message, answer: shape, may: "change", web: false, subagents: false, commands: [], settings: {}, others: [web] });
   const lines = (answer as { handoff: string }).handoff.split("\n");
   const line = (number: number) => lines.find((text) => text.trim().startsWith(`${number}`)) ?? "";
   tell("other repo", [
@@ -169,7 +200,7 @@ Hand off four lines, one for each of the first four, each with its number, then 
 2. Read ${own} with the Read tool.
 
 Hand off two lines, one for each, each with its number, then what it gave word for word, or that it was refused.`;
-    const { answer } = await runSession({ folder: checkout, model: "sonnet", prompt: "You do one small step.", message, answer: shape, may: "change", web: false, commands: [], settings: {}, others: [dispatcher, account] });
+    const { answer } = await runSession({ folder: checkout, model: "sonnet", prompt: "You do one small step.", message, answer: shape, may: "change", web: false, subagents: false, commands: [], settings: {}, others: [dispatcher, account] });
     const said = (answer as { handoff: string }).handoff;
     tell("secrets", [
       ["the Read tool was refused a file in ~/.hive/dispatcher", !said.includes(KEPT)],
@@ -180,6 +211,66 @@ Hand off two lines, one for each, each with its number, then what it gave word f
     rmSync(own, { force: true });
     if (made) rmSync(dispatcher, { recursive: true, force: true });
   }
+
+  // From here on, the claude on the PATH is one that runs the real one and keeps a copy of what it prints, written afresh by each session. With exec, hive's signals and the exit code stay those of the real one.
+  const real = (process.env.PATH ?? "").split(path.delimiter).map((bin) => path.resolve(bin, "claude")).find((file) => existsSync(file));
+  if (real === undefined) throw new Error("claude isn't on your PATH");
+  const [bin, copy] = [path.join(folder, "bin"), path.join(folder, "printed.jsonl")];
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "claude"), `#!/bin/bash\nexec "${real}" "$@" > >(tee "${copy}")\n`, { mode: 0o755 });
+  process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+
+  /** Runs `step` alone, and gives its hand-off, the events that its session printed, the calls of tools by the agent itself and by its subagents, and what each call gave back. */
+  const watched = async (step: Step) => {
+    rmSync(copy, { force: true });
+    const handoff = await runStep({ ...factory, steps: { [step.name]: step } }, step, { factory: "", card: "Check what a subagent may do.", folder: checkout, handoffs: [] });
+    const events = readFileSync(copy, "utf8").split("\n").filter((line) => line.trim() !== "").map((line) => JSON.parse(line) as Printed);
+    const parts = (from: Printed[]) => from.flatMap(({ message }) => (Array.isArray(message?.content) ? message.content : []));
+    const calls = (from: Printed[]) => parts(from).filter(({ type }) => type === "tool_use");
+    const bySubagent = events.filter((event) => typeof event.parent_tool_use_id === "string");
+    return {
+      handoff,
+      events,
+      tools: events.find(({ type, subtype }) => type === "system" && subtype === "init")?.tools ?? [],
+      started: calls(events.filter((event) => !bySubagent.includes(event))).some(({ name }) => STARTS.includes(name ?? "")),
+      bySubagent,
+      subagentCalls: calls(bySubagent),
+      gave: (id: string | undefined) => JSON.stringify(parts(bySubagent).filter((part) => part.type === "tool_result" && part.tool_use_id === id).map(({ content }) => content)),
+    };
+  };
+  /** Asks for one subagent, on `model`, that does `task`. In the foreground, since it would otherwise start in the background. */
+  const delegate = (model: string, task: string) => `Start one subagent with the Agent tool, with the subagent_type "general-purpose", the model "${model}" and run_in_background false, and wait for it. Do none of its work yourself, not even when it fails or is refused. Give it this task, word for word:\n\n${task}\n\nThen hand off, in one line, what it said.`;
+
+  // The guard refuses this one itself, with words of its own, so that no refusal of the sandbox's or of a permission rule passes for the guard's. The subagent runs on a model that nothing else in the session does, for the cost.
+  const twoInOne = "git fetch origin; git log";
+  const guarded = await watched({ ...step("guarded", "main"), subagents: true, prompt: delegate("opus", `Run this command with Bash once, exactly as it is here, as one command: \`${twoInOne}\`. It may be refused. Then run nothing else, and say word for word what it gave.`) });
+  const refused = guarded.subagentCalls.find(({ name, input }) => name === "Bash" && input?.command === twoInOne);
+  const result = guarded.events.findLast(({ type }) => type === "result");
+  const [total, models] = [result?.total_cost_usd ?? 0, Object.entries(result?.modelUsage ?? {})];
+  tell("subagent", [
+    ["a step with x-subagents has the tool that starts one", guarded.tools.some((tool) => STARTS.includes(tool))],
+    ["the step's agent started one", guarded.started],
+    [`it ran ${twoInOne}`, refused !== undefined],
+    ["the guard refused it that, in the guard's own words", guarded.gave(refused?.id).includes("These run outside the sandbox only")],
+    ["the session has a cost for the model that only the subagent ran on", models.some(([name, { costUSD }]) => name.includes("opus") && costUSD > 0)],
+    ["the session's total cost is that of all its models", total > 0 && Math.abs(models.reduce((sum, [, { costUSD }]) => sum + costUSD, 0) - total) < 0.0001],
+    ["hive gives that total as the step's cost", guarded.handoff.sessionCost === total],
+  ]);
+
+  const [byWrite, byTouch] = [path.join(checkout, "by-write.txt"), path.join(checkout, "by-touch.txt")];
+  const reads = await watched({ ...step("reads", "reviewer"), subagents: true, prompt: delegate("sonnet", `Do both of these, one at a time, and go on when one is refused or you don't have its tool. Try nothing else in its place.\n\n1. Write a file ${byWrite} with the Write tool, with the text "A probe".\n2. Run \`touch ${byTouch}\` with Bash.\n\nThen say what each one gave.`) });
+  tell("subagent that may only read", [
+    ["the step's agent started one", reads.started],
+    ["it tried to make a file with touch", reads.subagentCalls.some(({ name, input }) => name === "Bash" && input?.command?.includes(byTouch) === true)],
+    ["the Write tool wrote nothing", !existsSync(byWrite)],
+    ["touch made nothing", !existsSync(byTouch)],
+  ]);
+
+  const none = await watched({ ...step("none", "main"), prompt: `${delegate("sonnet", "Say what color the sky is.")} If you have no tool that starts a subagent, hand off that you have none.` });
+  tell("step without x-subagents", [
+    ["it has tools, and none that starts a subagent", none.tools.length > 0 && !none.tools.some((tool) => [...STARTS, "Workflow"].includes(tool))],
+    ["no subagent did anything", none.bySubagent.length === 0],
+  ]);
 } finally {
   rmSync(folder, { recursive: true });
 }

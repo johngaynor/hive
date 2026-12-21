@@ -98,8 +98,9 @@ export const USAGE = `Usage:
                               before its card starts, and list those saved there. Each step of the card gets a copy of them
   hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
                               then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
-  hive install watch <repo folder>...
-                              On a Mac, have a watch of each of these repos start at each login, and only then
+  hive install watch <repo or space folder>...
+                              On a Mac, have a watch of each of these repos start at each login, and only then.
+                              The folder of a space stands for each repo that the space has now
   hive uninstall watch [<repo folder>...]
                               Have the watches of these repos start at login no more, or with none named, all of them.
                               One that runs goes on`;

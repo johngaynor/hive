@@ -474,10 +474,10 @@ const REPLIES = `query ($id: String!) {
   comment(id: $id) { children(first: 250) { nodes { body createdAt user { id } } } }
 }`;
 const canSeeThread = (place: string) => `Check that the account the key in ${place} belongs to can see the card's issue.`;
-/** One page of a team's open issues, the newest first: the first page, or the one after the cursor `after`. */
+/** One page of a team's open issues, the newest first: the first page, or the one after the cursor `after`. The pages are small, since Linear caps what one question may cost, and each issue comes with up to 50 sub-issues. Those are the archived ones too, as the watch archives those that are closed. */
 const OPEN = `query ($team: String!, $after: String) {
-  issues(first: 50, after: $after, orderBy: createdAt, filter: { ${IN_HAND} }) {
-    nodes { id identifier title url createdAt state { name type position } parent { id } labels(first: 20) { nodes { name parent { name } } } inverseRelations(first: 20) { nodes { type issue { id } } } }
+  issues(first: 25, after: $after, orderBy: createdAt, filter: { ${IN_HAND} }) {
+    nodes { id identifier title url createdAt state { name type position } parent { id } children(first: 50, includeArchived: true) { nodes { trashed state { type } } } labels(first: 20) { nodes { name parent { name } } } inverseRelations(first: 20) { nodes { type issue { id } } } }
     pageInfo { hasNextPage endCursor }
   }
 }`;
@@ -499,10 +499,12 @@ export interface OpenIssue {
   labels: string[];
   /** The issues that block it, in Linear's order, also those that are closed or in another team. Only the first of its relations are read, so a later one can be missing. */
   blockers: { id: string }[];
+  /** Its sub-issues, also those that are closed, archived or trashed, each with the type of its status. Only the first 50 are read. */
+  subIssues: { type: string; trashed: boolean }[];
 }
 
-/** The same as Linear gives it, with what other issues are to it. */
-type OpenAnswer = Omit<OpenIssue, "blockers" | "labels"> & { labels: { nodes: Label[] }; inverseRelations: { nodes: { type: string; issue: { id: string } }[] } };
+/** The same as Linear gives it, with its sub-issues and what other issues are to it. */
+type OpenAnswer = Omit<OpenIssue, "blockers" | "labels" | "subIssues"> & { labels: { nodes: Label[] }; children: { nodes: Pick<Name, "trashed" | "state">[] }; inverseRelations: { nodes: { type: string; issue: { id: string } }[] } };
 
 /** The open issues of the team with the key `team`, the newest first by when they were created. It reads every page, and fails when any of them can't be read. */
 export async function openIssues(team: string): Promise<OpenIssue[]> {
@@ -510,10 +512,11 @@ export async function openIssues(team: string): Promise<OpenIssue[]> {
   let after: string | undefined; // The first page has no cursor.
   do {
     const { issues } = await ask<{ issues: { nodes: OpenAnswer[]; pageInfo: { hasNextPage: boolean; endCursor: string } } }>(`list the open issues of the team ${team}`, canSeeTeam, OPEN, { team, after });
-    found.push(...issues.nodes.map(({ inverseRelations, labels, ...issue }) => ({
+    found.push(...issues.nodes.map(({ inverseRelations, labels, children, ...issue }) => ({
       ...issue,
       labels: labels.nodes.map(fullName),
       blockers: inverseRelations.nodes.filter(({ type }) => type === "blocks").map(({ issue: { id } }) => ({ id })),
+      subIssues: children.nodes.map(({ trashed, state: { type } }) => ({ type, trashed: trashed === true })),
     })));
     after = issues.pageInfo.hasNextPage ? issues.pageInfo.endCursor : undefined;
   } while (after !== undefined);
