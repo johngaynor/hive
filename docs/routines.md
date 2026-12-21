@@ -163,10 +163,10 @@ The card runs in <repo>-worktrees/lab-123-fix-the-flaky-test-of-the-timer, on th
 - **Ctrl-C stops the routine, its tests and its agent.** Those of its runs that wait for their turn are cancelled too. It then keeps no report, and no output of the runs before, only the line in the record that it was stopped, and after how many runs. Stop on the routine's row [in Herdr's Routines tab](your-cards-in-herdr.md#your-cards-in-herdr) does the same. So does `kill`, but the line then says that it was killed. `kill -9` ends only the hive that does the routine, so the routine's checkout stays, and its agent can go on.
 - **In a chat, the routine runs on by itself,** also once [the chat](your-cards-in-herdr.md#your-cards-in-herdr) is closed. `hive do` ends there with 0 once the agent has started. What it would print in a terminal goes to `hive-output-<routine>-<process>.txt` in the repo's `.git` folder, and the command prints that path. Read there or in the Routines tab how the routine ended, since the exit code doesn't say. The file stays when the routine's checkout goes, and nothing clears it away. With no terminal for Ctrl-C, Stop on the routine's row in the Routines tab ends it, and so does the `kill` with the routine's process that the command also prints.
 
-To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in the Open Factory Spec:
+To write one, add a folder to `routines/` in hive's own checkout. Its name is what `hive do` is given. It holds a `factory.yaml` as a factory does, in [the Open Factory Spec 0.2.0](the-factory-spec.md#the-factory-spec):
 
 ```yaml
-schemaVersion: "0.1"
+schemaVersion: "0.2.0"
 name: Flaky tests
 description: What it does, for the list that hive do prints
 repositories: []

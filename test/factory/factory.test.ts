@@ -1,6 +1,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -340,7 +341,7 @@ for (const [what, end, problem] of NO_ROUTINE) {
   test(`a routine with ${what} is refused`, (t) => {
     const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
     t.after(() => rmSync(folder, { recursive: true }));
-    writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.1"\nname: A routine\nrepositories: []\nworkerDefaults: { model: opus }\n${end}\n`);
+    writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: A routine\nrepositories: []\nworkerDefaults: { model: opus }\n${end}\n`);
     mkdirSync(path.join(folder, "workers/one"), { recursive: true });
     writeFileSync(path.join(folder, "workers/one/worker.md"), "You look.");
     assert.throws(() => readRoutine(folder), (error) => {
@@ -350,6 +351,76 @@ for (const [what, end, problem] of NO_ROUTINE) {
     });
   });
 }
+
+const SPEC_HEAD = 'schemaVersion: "0.2.0"\nname: A factory\nrepositories: []\n';
+const DEFAULTS = "workerDefaults: { model: opus }\n";
+const HOOKS = "[{ format: cursor, path: /hooks }]";
+const NOT_RUN = "it has hooks, which hive can't run yet";
+
+/**
+ * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
+ * factory.yaml and the top of its worker one's worker.md, and the one problem
+ * that hive gives for it, since it reads only that version and carries out none
+ * of what the version adds.
+ */
+const NOT_YET: [what: string, spec: string, worker: string, problem: string][] = [
+  ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
+  ["schemaVersion 0.1, a number", `${SPEC_HEAD.replace('"0.2.0"', "0.1")}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is 0.1, and hive reads only "0.2.0", so change it to "0.2.0"'],
+  ...[HOOKS, "[]"].flatMap((hooks): [string, string, string, string][] => [
+    [`hooks: ${hooks}`, `${SPEC_HEAD}hooks: ${hooks}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: ${NOT_RUN}`],
+    [`hooks: ${hooks} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, hooks: ${hooks} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_RUN}`],
+    [`hooks: ${hooks} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `hooks: ${hooks}\n`, `workers/one: ${NOT_RUN}`],
+  ]),
+  ["extends and no workerDefaults", `${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
+  ["agentDefaults and no workerDefaults", `${SPEC_HEAD}agentDefaults: { model: opus }\n${blueprint("to: end")}`, "", "factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults"],
+  ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet"],
+  ["a step that extends", `${SPEC_HEAD}${DEFAULTS}blueprint: { worker: one, start: { to: look }, stages: { look: { extends: shared/flow, to: end } } }`, "", "factory.yaml look: it extends a shared blueprint, which hive can't read yet"],
+  ["a worker that extends", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "extends: shared/one\n", "workers/one: it extends a shared worker, which hive can't read yet"],
+];
+
+for (const [what, spec, worker, problem] of NOT_YET) {
+  test(`a factory or a routine with ${what} is refused`, (t) => {
+    const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+    t.after(() => rmSync(folder, { recursive: true }));
+    writeFileSync(path.join(folder, "factory.yaml"), `${spec}\n`);
+    mkdirSync(path.join(folder, "workers/one"), { recursive: true });
+    writeFileSync(path.join(folder, "workers/one/worker.md"), worker === "" ? "You look." : `---\n${worker}---\nYou look.`);
+    for (const read of [readFactory, readRoutine]) {
+      assert.throws(() => read(folder), (error) => {
+        assert.ok(error instanceof FactoryError, String(error));
+        assert.deepEqual(error.problems, [problem]);
+        return true;
+      });
+    }
+  });
+}
+
+/** The git blob hash of each file that schemas/ofs-0.2.0 copies from OFS, as the card that brought them gives it. */
+const SCHEMA_FILES: Record<string, string> = {
+  "common.schema.json": "206fb4ff231ff3441cbcbc8fcdd4477cffefb026",
+  "factory.schema.json": "77bfb995401537c6120b498dfec5c2add2e1bcfe",
+  "worker.schema.json": "e3a1e4e1bb1bbcac15f52502db9eebb889c1f6fa",
+  "import.schema.json": "4608cead5576e46b53f787cf3782eb369db725dd",
+  LICENSE: "a279af8db574102f4cf33648c1f8fa8095cf2fd7",
+};
+
+test("schemas/ofs-0.2.0 holds OFS's files byte for byte, as SOURCE.md lists them, and the schemas of 0.1 are gone", () => {
+  const hive = path.join(import.meta.dirname, "../..");
+  const folder = path.join(hive, "schemas/ofs-0.2.0");
+  assert.deepEqual(readdirSync(folder).sort(), [...Object.keys(SCHEMA_FILES), "SOURCE.md"].sort());
+  const listed = Object.fromEntries([...readFileSync(path.join(folder, "SOURCE.md"), "utf8").matchAll(/^\| `([^`]+)` \| `([0-9a-f]{40})` \|$/gm)].map(([, file, hash]) => [file!, hash!]));
+  assert.deepEqual(listed, SCHEMA_FILES, "SOURCE.md lists the hash of each file");
+  for (const file of Object.keys(SCHEMA_FILES)) {
+    const bytes = readFileSync(path.join(folder, file));
+    const blob = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+    assert.equal(blob, listed[file], `${file} is as OFS has it`);
+  }
+  const old = ["ofs", "0.1"].join("-");
+  assert.equal(existsSync(path.join(hive, "schemas", old)), false);
+  const naming = ["src", "test", "docs"].flatMap((top) => readdirSync(path.join(hive, top), { recursive: true, encoding: "utf8" }).map((file) => path.join(top, file)))
+    .filter((file) => statSync(path.join(hive, file)).isFile() && readFileSync(path.join(hive, file), "utf8").includes(old));
+  assert.deepEqual(naming, [], `nothing names schemas/${old}`);
+});
 
 for (const [what, file, from, to, problem] of BROKEN) {
   test(`a factory with ${what} is refused`, (t) => {

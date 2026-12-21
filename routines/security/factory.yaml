@@ -1,4 +1,4 @@
-schemaVersion: "0.1"
+schemaVersion: "0.2.0"
 name: Security
 description: Looks through the repo for security vulnerabilities on the latest commit of the default branch, and gives one card that lists each with how it could be used and how bad it is
 repositories: []                # none, since it works in any repo
