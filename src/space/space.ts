@@ -71,6 +71,21 @@ export function spaceOfRepos(folder: string): SpaceOfRepos | null {
   return repos.length > 1 ? { space, repos } : null;
 }
 
+/** Whether the space in `space` has more than one repo, a repo that is linked twice counting once. A link that leads to no git checkout doesn't count, and neither does one that can't be followed, such as one that leads to itself, so that a card under way never fails on it. */
+export function hasSeveralRepos(space: string): boolean {
+  const mains = new Set<string>();
+  for (const link of linkNames(space)) {
+    let main: string;
+    try {
+      main = realpathSync.native(path.join(space, "repos", link));
+    } catch {
+      continue;
+    }
+    if (checkoutOf(main) !== null) mains.add(main);
+  }
+  return mains.size > 1;
+}
+
 /** The folder of the space whose folder is `folder`, as it is in ~/.hive/spaces, or null when `folder` is no space's folder. */
 function spaceAt(folder: string): string | null {
   const all = ifThere(() => realpathSync.native(path.join(homedir(), ".hive/spaces")));
@@ -120,11 +135,14 @@ export function otherReposOf(checkout: string): OtherRepo[] {
   }
 }
 
-/** Each link in the `repos` of the space in `space`, by name, with the main folder that it leads to, or null when it leads nowhere. Names that start with a dot, such as a stray .DS_Store, are left out. */
+/** Each link in the `repos` of the space in `space`, by name, with the main folder that it leads to, or null when it leads nowhere. */
 function linksOf(space: string): { link: string; main: string | null }[] {
-  const repos = path.join(space, "repos");
-  const links = (ifThere(() => readdirSync(repos)) ?? []).filter((name) => !name.startsWith(".")).sort();
-  return links.map((link) => ({ link, main: ifThere(() => realpathSync.native(path.join(repos, link))) }));
+  return linkNames(space).map((link) => ({ link, main: ifThere(() => realpathSync.native(path.join(space, "repos", link))) }));
+}
+
+/** The name of each link in the `repos` of the space in `space`, in order. Names that start with a dot, such as a stray .DS_Store, are left out. */
+function linkNames(space: string): string[] {
+  return (ifThere(() => readdirSync(path.join(space, "repos"))) ?? []).filter((name) => !name.startsWith(".")).sort();
 }
 
 /** What the space of a repo has to say to every agent on its cards, as spaceGuidance gives it. */

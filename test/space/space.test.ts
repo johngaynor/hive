@@ -7,11 +7,11 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
-import { factoryOf, reposOfSpaces } from "../../src/space/space.ts";
+import { factoryOf, hasSeveralRepos, reposOfSpaces } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { clonedRepo, fakeClaude, inSpace, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { clonedRepo, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import "../leftovers.ts";
 
@@ -402,6 +402,26 @@ test("a space's other keys, a second link to the repo, and what else is among th
   writeFileSync(stray, "");
   assert.equal(factoryOf(checkout), FACTORY);
 });
+
+/** Each row is how many repos a space links to, what else is in its repos/, by name, and whether the space has several repos. `loop` is a link that leads to itself, which the file system refuses to follow, and `again` a second link to the first repo. Loops come both first and last by name, so that one is met whatever the order. */
+const SEVERAL: [what: string, repos: number, others: Record<string, "loop" | "again">, several: boolean][] = [
+  ["one repo, among links that can't be followed", 1, { "0": "loop", zz: "loop" }, false],
+  ["two repos, among links that can't be followed", 2, { "0": "loop", zz: "loop" }, true],
+  ["one repo that is linked twice", 1, { again: "again" }, false],
+];
+
+for (const [what, count, others, several] of SEVERAL) {
+  test(`a space has ${several ? "several repos" : "not several repos"}, with ${what}`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout);
+    if (count === 2) linkSecondRepo(t, space, checkout);
+    for (const [name, leads] of Object.entries(others)) {
+      const link = path.join(space, "repos", name);
+      symlinkSync(leads === "loop" ? link : checkout, link);
+    }
+    assert.equal(hasSeveralRepos(space), several);
+  });
+}
 
 test("reposOfSpaces gives the main folder of each repo that any space links to, once each, and leaves out a link that leads to no checkout and a repo in no space", (t) => {
   const [first, second] = [clonedRepo(t).checkout, clonedRepo(t).checkout];

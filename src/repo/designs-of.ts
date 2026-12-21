@@ -11,7 +11,7 @@ import type { Latest } from "../git/origin.ts";
 import { readRepo } from "./commands.ts";
 import { repoNamed, spaceNamed } from "./design.ts";
 import type { NamedDesigns } from "./design.ts";
-import { spaceDesigns, spaceOf, spaceOfRepos } from "../space/space.ts";
+import { hasSeveralRepos, spaceDesigns, spaceOf } from "../space/space.ts";
 
 /** The designs of the repo that `checkout` is of, as its hive.yaml in `latest`, the newest commit on origin's default branch, which is asked for unless it is given, and the hive.yaml of its space name them, kind by kind: the space's winning where the space has one repo, and the repo's where it has several. A repo in no space, or in more than one, has only its own. It throws a HiveError when either file can't be used. */
 export function designsOf(checkout: string, latest?: Latest): NamedDesigns {
@@ -25,6 +25,6 @@ export function designsOf(checkout: string, latest?: Latest): NamedDesigns {
   }
   const designs = spaceDesigns(space);
   // The space's link that loses isn't told as overridden, since the space's other repos may go by it.
-  if (spaceOfRepos(space) !== null) return { ...spaceNamed(space, designs, {}), ...own };
+  if (hasSeveralRepos(space)) return { ...spaceNamed(space, designs, {}), ...own };
   return spaceNamed(space, designs, own);
 }

@@ -315,12 +315,13 @@ function saveDesignFile(checkout: string, kind: string, folder = path.join(check
 /** What hive design says of a kind that is named: its link, what it says of its files, and, where the space's hive.yaml names it, so, with the link of the repo's that it overrides, if any. */
 type ToldDesign = [link: string, said: RegExp, space?: { overrides?: string }];
 
-/** Where a test runs hive: in the repo's checkout, which is the default, with the repo as the one repo of its space, with a second repo linked beside it, or with a link beside it that leads to no git checkout, or in the folder of its space, with the repo as its one repo, or with a second repo linked beside it. */
-type RunsIn = "checkout" | "checkout beside a second repo" | "checkout beside a dead link" | "space with one repo" | "space with two repos";
+/** Where a test runs hive: in the repo's checkout, which is the default, with the repo as the one repo of its space, with a second repo linked beside it, or with a link beside it that leads to no git checkout or that can't be followed, or in the folder of its space, with the repo as its one repo, or with a second repo linked beside it. */
+type RunsIn = "checkout" | "checkout beside a second repo" | "checkout beside a dead link" | "checkout beside a loop" | "space with one repo" | "space with two repos";
 
 /** Links into `space` what `runsIn` says is beside the repo in `checkout`, and gives the folder to run hive in, and the main folder of each repo of a space that has two. */
 function placeOf(t: TestContext, runsIn: RunsIn, space: string | null, checkout: string): { from: string; repos: string[] } {
   if (runsIn === "checkout beside a dead link") symlinkSync(path.dirname(checkout), path.join(space!, "repos/dead")); // A folder that is there, but is no git checkout.
+  if (runsIn === "checkout beside a loop") symlinkSync("zz", path.join(space!, "repos/zz")); // Last by name, since hive finds no space for the repo when it meets the loop before the repo's own link.
   const repos = runsIn === "space with two repos" || runsIn === "checkout beside a second repo" ? linkSecondRepo(t, space!, checkout) : [];
   return { from: runsIn.startsWith("checkout") ? checkout : space!, repos };
 }
@@ -405,6 +406,15 @@ const DESIGNS: [what: string, yaml: string, saved: string[], recorded: object | 
     { system: [SYSTEM, /^ +Nothing is saved there yet\./, { overrides: OTHER_SYSTEM }], prototypes: null },
     `design:\n  system: ${SYSTEM}\n`,
     "checkout beside a dead link",
+  ],
+  [
+    "system, as the hive.yaml of its space does too, which has one repo and a link that leads to itself",
+    `design:\n  system: ${OTHER_SYSTEM}`,
+    [],
+    null,
+    { system: [SYSTEM, /^ +Nothing is saved there yet\./, { overrides: OTHER_SYSTEM }], prototypes: null },
+    `design:\n  system: ${SYSTEM}\n`,
+    "checkout beside a loop",
   ],
 ];
 
