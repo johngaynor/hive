@@ -1490,6 +1490,14 @@ When only [some areas](#the-tests) of the tests ran, both lines have their names
 A line for a step that ended also has how many seconds it took, its Claude Code session, and what it cost in dollars.
 The cost is Claude Code's own estimate, which isn't what you pay on a subscription. After a watch is stopped in the middle of a step, the next cost can come out too low.
 
+The `done`, `needs-human` or `failed` line of [a step that gives its findings](#asking-a-step-for-its-findings) has `findings` when it gave any: one item for each, in the order given, with its `grade` and its `class`, as the step's prompt has them. The default factory's review step gives one for each finding of its round, and one with the grade `Not met` for each Done when item that it found not met. A line with none, a `crashed` or `killed` line, and lines from before hive kept them have no `findings`:
+
+```json
+{"time":"2026-12-21T10:02:11.000Z","card":"lab-12-a-card","run":"2026-12-21T09:01:40.000Z","step":"review","event":"done","next":"build","seconds":412,"cost":1.84,"session":"5f0c2a9e-7d1b-4c3a-9e8f-2b6d4a1c0e7f","findings":[{"grade":"Important","class":"missing error check"},{"grade":"Not met","class":"test not seen to fail"}]}
+```
+
+So `jq -c 'select(.findings)' .git/hive-log.jsonl` shows each such line.
+
 To see how often each step ran, how long it took and what it cost, run `hive log` from any checkout of the repo, a card's worktree too. It prints a line for each step that has ended, the tests of a step such as `build/tests` among them, sorted by name, with every line of it that has a time:
 
 ```
@@ -1855,6 +1863,21 @@ It can still change files, run `hive test`, run `git restore` and `git rm`, and 
 - **Only the main agent writes and pushes.** Only the blueprint's worker may change files, commit, push or open a pull request, and any other agent can only read. So hive refuses a factory with `x-push: true` on a step of any other worker, and says which step, as `factory.yaml review: its x-push can only be true for a step of foreman, the blueprint's worker, since any other agent can only read`. `x-push: false` there, or no key, is taken.
 - **The repo can still allow such a command.** One that [its `hive.yaml` names](#more-commands-for-the-agents), such as a `git push`, runs in every step.
 - **It doesn't hold the tests.** The agent can write a test and run it, and [a test can do anything that you can](#what-an-agent-can-do).
+
+### Asking a step for its findings
+
+A step in `factory.yaml` gives the grade and class of each of its findings when it has `x-findings: true`, hive's own key as `x-model` is:
+
+```yaml
+review:
+  worker: reviewer
+  x-findings: true
+```
+
+Its agent is then asked for a list, `findings`, beside its hand-off, of at most 50 items. Each has a `grade` and a `class`, each one line of at most 100 characters. It is told to give one for each finding that the step's own rules say to give there, and that the list goes to hive's log and no one reads it in place of the hand-off, which still says all of it. With `false`, or without the key, it is asked for none. hive refuses a factory where it is anything else. The default factory has it on `review` alone.
+
+- **The step's prompt says what a finding is.** hive names no grade and no class. The default factory's `review.md` has the grades `Critical`, `Important` and `Minor` for a finding, and `Not met` for a Done when item, with its classes, and says not to give again the findings of an earlier round.
+- **Only [the log](#the-log) keeps them.** The step's end line has them as `findings`, whatever its status, but for a `crashed` or `killed` line. They change nothing about where the card goes.
 
 ### Bringing up a step's services
 
