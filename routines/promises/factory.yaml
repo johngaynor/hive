@@ -1,0 +1,17 @@
+schemaVersion: "0.2.0"
+name: Promises
+description: Reads what the repo's README.md promises, on the latest commit of the default branch, and gives one card that lists each promise that the code breaks or that no test shows
+repositories: []                # none, since it works in any repo
+workerDefaults:
+  harness: { type: claude-code, model: "" }
+blueprint:
+  worker: verifier
+  start: { to: verify }
+  stages:
+    verify:
+      worker: verifier
+      x-model: opus
+      x-card: Flow/research      # its research step checks the findings and asks which to fix, so the routine doesn't
+      prompt: { file: stages/verify.md }
+      outputs: How many promises README.md makes and how each stands, then each that is broken, kept and not shown, or not settled, with its line and its sentence, and a line for each that is kept and shown.
+      to: end
