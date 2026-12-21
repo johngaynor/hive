@@ -24,7 +24,7 @@
 
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
-import { partOf, sourceOf } from "../card/card.ts";
+import { partOf, sourceOf } from "../card/source.ts";
 import type { Run } from "../card/run-types.ts";
 import { save } from "../files.ts";
 import { ignoreFolder, sharedFile } from "../git/git.ts";

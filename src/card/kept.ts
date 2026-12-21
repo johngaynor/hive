@@ -10,7 +10,7 @@ import type { Stack } from "../spec/services.ts";
 import { isWorktree } from "../git/worktree.ts";
 import { issueOf } from "../watch/watch-common.ts";
 import { readRun, runnerOf, savedAt } from "./run-file.ts";
-import { keepsServices } from "./run.ts";
+import { keepsServices } from "./position.ts";
 import type { Run } from "./run-types.ts";
 
 /** Whether `run` ended after a step that keeps the card's services up while its pull request is open. A factory that can't be read any more, or has lost the step, keeps none. */

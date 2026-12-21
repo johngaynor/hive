@@ -16,7 +16,7 @@ import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { END } from "../../src/spec/factory.ts";
-import type { Handoff } from "../../src/card/step.ts";
+import type { Handoff } from "../../src/card/run-types.ts";
 import { SERVICES_YAML, answered, clonedRepo, didOf, fakeClaude, fakeDocker, fakeGh, newRun, until } from "../fake-claude.ts";
 import { handoff } from "../fake-watch.ts";
 

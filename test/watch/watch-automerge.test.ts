@@ -4,7 +4,7 @@ import { existsSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import type { Handoff } from "../../src/card/step.ts";
+import type { Handoff } from "../../src/card/run-types.ts";
 import { git } from "../../src/git/git.ts";
 import { holdOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
