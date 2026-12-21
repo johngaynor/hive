@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { usedOf } from "../../herdr/mods/hive/used.js";
-import { graphOf, readFactory } from "../../src/spec/factory.ts";
+import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
 (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own.
