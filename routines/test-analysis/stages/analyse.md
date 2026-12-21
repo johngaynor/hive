@@ -1,6 +1,6 @@
 # Find where the test runs lose time
 
-Run the tests 3 times at once, and say where those runs lose time: a long tail, a slow start, processors left idle, and the slowest test files. Give the numbers of each, and say whether each is a finding.
+Run the tests 3 times at once, and say where those runs lose time: a long tail, a slow start, processors left idle, and the slowest test files. Then say, from the repo's earlier runs that hive gave you, whether a machine is slower than the others and how long runs wait in line. Give the numbers of each, and say whether each is a finding.
 
 Look for no fix, and propose no code, neither in the report nor in the card. Whoever works on the card does that.
 
@@ -54,15 +54,31 @@ Then, where the output of the runs, `.hive-runs/run-N.txt`, gives each test's ti
 
 A file is a finding when its median seconds are 20% or more of the median of the runs' seconds, since that file alone then sets how short a run can be. Its cost is its median seconds.
 
+### The machines
+
+This and the next heading come from the history in `.hive-uses/uses.jsonl`, as you were told above, and not from your 3 runs. Say first how many lines it has, and the days of the first and the last.
+
+Take the full runs that passed: the lines with no `areas` and with `passed` true. Group them by `on`, where a line with no `on` ran on the computer that runs hive. For each machine with 10 or more such runs, give how many, the median of their `seconds`, and the median of their `cpu` over `seconds`, which is how many processors a run kept busy. Name each machine with fewer than 10, with how many, and leave it out of the rest.
+
+The fastest machine is the one with the lowest median seconds. It is a finding for each machine whose median seconds are 25% or more over the fastest machine's. Its cost is its median seconds less the fastest machine's. With fewer than 2 machines that have 10 or more, there is nothing to compare, and it is no finding.
+
+### Waiting in line
+
+Take every line of the history that has `waited`. Give how many, the share of them whose `waited` is 60 or more, and the median and the 90th percentile of `waited`. The 90th percentile is the lowest `waited` that 90% of those lines are at or under.
+
+It is a finding when that share is 10% or more. Its cost is the median of `waited` over the lines whose `waited` is 60 or more.
+
 ### When the facts are missing
 
 Where the facts of a heading are missing, such as no `run-N-files.txt` in any run, since the tests report no files, or no `run-N-load.txt`, since a run came from a machine with an older hive, say so under that heading, and which runs lack which file. Give the numbers of the runs that have them. With too few such runs, as above, it is no finding.
 
+So too for the history: where it has no line, or none that a heading can use, such as no full run that passed or no line with `waited`, say so under that heading, and it is no finding.
+
 ## 3. Report
 
-Your report has these four headings, in this order: **The tail**, **Before the tests**, **Processors left idle** and **The slowest**. Under each, give the numbers of each run, a line each or a small table, and then say in one line whether it is a finding, with the threshold it was held against, or why it can't be one.
+Your report has these six headings, in this order: **The tail**, **Before the tests**, **Processors left idle**, **The slowest**, **The machines** and **Waiting in line**. Under each, give its numbers, a line each or a small table, and then say in one line whether it is a finding, with the threshold it was held against, or why it can't be one.
 
-Name the machines as `.hive-runs/runs.txt` does. Write each path from the repo's root.
+Name the machines as `.hive-runs/runs.txt` and the history do. Write each path from the repo's root.
 
 ## 4. The card
 
@@ -71,8 +87,9 @@ When at least one heading has a finding, make one card for all of them. When non
 Its title says that the repo's test runs lose time, and names the finding when there is only one, such as "The test runs lose time in a long tail". Its text has, in this order:
 
 1. How many runs there were, and on which commit.
-2. Each finding, the one that costs the most seconds first, by the cost that its heading above gives: what it is, the threshold it passed, and its numbers in each run. For the tail, the files that ran in it. For a slow file, its seconds in each run.
+2. How many lines of history there were, and from which days.
+3. Each finding, the one that costs the most seconds first, by the cost that its heading above gives: what it is, the threshold it passed, and its numbers in each run, or in the history. For the tail, the files that ran in it. For a slow file, its seconds in each run. For a slow machine, its runs and median seconds beside the fastest machine's.
 
 Say no cause and no fix. Its run starts at research, which looks for those and asks the human which to make.
 
-**The card's issue can be public.** So write each path from the repo's root, and leave out a home folder and a user name, also where the output printed them. Call the machines `machine A`, `machine B` and on, in the order that they first ran a run, in place of their names.
+**The card's issue can be public.** So write each path from the repo's root, and leave out a home folder and a user name, also where the output printed them. Call the machines `machine A`, `machine B` and on, in place of their names, also the computer that runs hive: first those of your runs, in the order that they first ran one, and then those of the history that are not among them, in the order of their first line. A machine keeps its letter wherever the card names it.

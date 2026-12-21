@@ -298,6 +298,8 @@ export interface Routine {
   agent: Agent;
   /** How many of the repo's merged pull requests hive gives its agent, as files, before it starts. 0 when it gives none. */
   pulls: number;
+  /** Over how many days hive gives its agent the repo's runs of the tests, as a file, before it starts. 0 when it gives none. */
+  uses: number;
 }
 
 /** Reads the routine in `folder`, or throws a FactoryError that lists every problem it has. */
@@ -310,9 +312,13 @@ export function readRoutine(folder: string): Routine {
   if (Object.hasOwn(spec, PULLS) && !(Number.isInteger(pulls) && (pulls as number) >= 1 && (pulls as number) <= MOST_PULLS)) {
     problems.push(`${SPEC}: its ${PULLS} must be a whole number from 1 to ${MOST_PULLS}`);
   }
+  const uses = (spec as { [USES]?: unknown })[USES] ?? 0;
+  if (Object.hasOwn(spec, USES) && !(Number.isInteger(uses) && (uses as number) >= 1 && (uses as number) <= MOST_USES)) {
+    problems.push(`${SPEC}: its ${USES} must be a whole number from 1 to ${MOST_USES}`);
+  }
   const work = readWork(folder, problems);
   if (work === null || problems.length > 0) throw new FactoryError(folder, problems);
-  return { name: path.basename(folder), description: spec.description?.trim() ?? "", ...work, pulls: pulls as number };
+  return { name: path.basename(folder), description: spec.description?.trim() ?? "", ...work, pulls: pulls as number, uses: uses as number };
 }
 
 /** The one step of the routine in `folder` and its agent, or null when its spec can't be read as a factory's. Why hive can't run it is added to `problems`. */
@@ -434,6 +440,10 @@ const TEST_RUNS = "x-test-runs";
 /** hive's own key of a routine's spec: how many of the repo's merged pull requests its agent is given. */
 const PULLS = "x-pulls";
 const MOST_PULLS = 1000;
+
+/** hive's own key of a routine's spec: over how many days its agent is given the repo's runs of the tests. */
+const USES = "x-uses";
+const MOST_USES = 365;
 
 /** hive's own key on an edge of the start: the label of the cards that take it. */
 const LABEL = "x-label";

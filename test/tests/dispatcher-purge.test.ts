@@ -11,7 +11,7 @@ import { HiveError } from "../../src/error.ts";
 import { plain } from "../../src/plain.ts";
 import { PURGED } from "../../src/tests/dispatcher.ts";
 import { NO_DISPATCHER, purgeRuns } from "../../src/tests/purge.ts";
-import { CLI, LIMIT, NAMED, butTurns, cardAt, didFor, dispatcherIn, hasBegun, isGoing, letEnd, ownHome, rowsIn, startAll, startNamed, startTest, startedBy, statuses, test, until } from "../dispatching.ts";
+import { CLI, LIMIT, NAMED, butTurns, cardAt, didFor, dispatcherIn, hasBegun, isGoing, letEnd, ownHome, portOf, rowsIn, startAll, startNamed, startTest, startUnfit, startedBy, statuses, test, until } from "../dispatching.ts";
 import type { Named, Started } from "../dispatching.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { HEADING } from "../last-part.ts";
@@ -67,10 +67,13 @@ test("hive dispatcher purge cancels the runs that wait and the one that runs, ea
 
 test("a hive test that runs in shards says once that they were purged, and each of its shards is cancelled", async (t) => {
   const home = ownHome(t, NAMED);
-  await dispatcherIn(home);
+  const { said } = await dispatcherIn(home);
+  // Two more machines that are free when hive test asks, so that it splits the run in 3, but that can't start a run. So their shards wait for the dispatcher's own worker.
+  await startUnfit(t, home, portOf(home), said, "mini");
+  await startUnfit(t, home, portOf(home), said, "studio");
   const run = startTest(t, cardAt(t, "a", 3).folder);
   const stdout = stdoutOf(run);
-  await until("one shard runs on the only worker and the others wait", () => hasBegun(home, "a") && rowsIn(home).length === 3);
+  await until("one shard runs on the only worker and the others wait",() => hasBegun(home, "a") && rowsIn(home).length === 3);
 
   assert.deepEqual(purge("purge"), { status: 0, stdout: `a-card: 3 runs cancelled\n3 ${TOTAL}\n`, stderr: "" });
   assert.equal(await run.ended, 1, run.said());

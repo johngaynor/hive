@@ -140,14 +140,18 @@ for (const [how, end, code] of ENDS) {
   });
 }
 
-/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer, when there is one, and then does `then`. `headers` has what else is in the answer to a request. A worker that only says how it stands is heard. */
-async function standIn(t: TestContext, begins: string | null, then: (answer: ServerResponse, request: IncomingMessage) => void, headers: (request: IncomingMessage) => Record<string, string> = () => ({})): Promise<void> {
+/** Says that the dispatcher's own worker and one called mini are free, and that no run waits. */
+const TWO_FREE = (answer: ServerResponse) => answer.writeHead(200).end(JSON.stringify({ workers: [{ name: "mini", state: "idle", why: null, since: 5, checkout: null }], waiting: [] }));
+
+/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer, when there is one, and then does `then`. `headers` has what else is in the answer to a request. A worker that only says how it stands is heard, and `state` answers who asks how the machines stand. */
+async function standIn(t: TestContext, begins: string | null, then: (answer: ServerResponse, request: IncomingMessage) => void, headers: (request: IncomingMessage) => Record<string, string> = () => ({}), state = TWO_FREE): Promise<void> {
   const home = ownHome(t, "exit 0");
   mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
   t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
   const server = createServer((request, answer) => {
     request.resume().on("end", () => {
       if (request.url!.startsWith("/work?") && !request.url!.includes("ready=")) return void answer.writeHead(204).end();
+      if (request.method === "GET" && request.url!.split("?")[0] === "/state") return void state(answer);
       if (begins !== null) answer.writeHead(200, { "x-take": "1", "x-lease": "30000", "x-checkout": "here", ...headers(request) }).write(begins);
       then(answer, request);
     });
@@ -215,6 +219,19 @@ test("hive test cancels its shards and says why when a dispatcher of an older hi
   assert.equal(await ended, 1);
   assert.match(said(), /The dispatcher runs an older hive, which can't run the tests in shards\. Start the dispatcher again, then run the tests again\.\n$/);
   assert.ok(asked.includes("DELETE /runs/7"), asked.join(", "));
+});
+
+test("with test-shards, a run of all the tests goes as one when the dispatcher can't say which machines are free, and hive test says why", async (t) => {
+  const asked: URL[] = [];
+  const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+    if (method === "POST") asked.push(new URL(url!, "http://dispatcher"));
+    answer.end();
+  };
+  await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7" }), (answer) => answer.writeHead(500).end());
+  const { said, ended } = startTest(t, repoWithFile(t, 2).checkout);
+  assert.equal(await ended, 0, said());
+  assert.deepEqual(said().match(/^The tests run as .*$/gm), ["The tests run as one, since the dispatcher can't say which machines are free: The dispatcher didn't say how its machines stand. It answered with 500."]);
+  assert.deepEqual(asked.map(({ pathname, searchParams }) => [pathname, searchParams.get("shard")]), [["/runs", null]], "one run reached the queue, and it is no shard");
 });
 
 test("a worker that is stopped while it is still being sent a run ends with no error", async (t) => {

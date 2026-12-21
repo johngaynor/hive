@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { AGAIN, HERE, LOST, NAMED, RESTARTED, SAYS_SHARD, WAITS, cardAt, dispatcherIn, hasBegun, letEnd, portOf, runsOn, shardsIn, startDispatcher, startTest, statuses, uses } from "../dispatching.ts";
+import { AGAIN, HERE, LOST, NAMED, RESTARTED, SAYS_SHARD, WAITS, cardAt, dispatcherIn, hasBegun, letEnd, portOf, runsOn, shardsIn, startDispatcher, startTest, startUnfit, statuses, uses } from "../dispatching.ts";
 import { remember } from "../leftovers.ts";
 import { finish, keepAllBusy, test, until } from "./dispatcher-restart-shared.ts";
 
@@ -76,11 +76,13 @@ for (const [how, end] of ENDS) {
 }
 
 test("when the dispatcher is started again, a shard that ran starts again as the same shard, and one that waited keeps its own", async (t) => {
-  const { home, process: dispatcher } = await startDispatcher(t, `${SAYS_SHARD}\n${NAMED}`);
+  const { home, process: dispatcher, said } = await startDispatcher(t, `${SAYS_SHARD}\n${NAMED}`);
   const port = portOf(home);
+  await startUnfit(t, home, port, said);
   const { folder } = cardAt(t, "a", 2);
   const run = startTest(t, folder);
-  await until("a shard runs, and the other waits", () => hasBegun(home, "a") && statuses(home).length === 2);
+  await until("a shard runs, and the other waits", () => hasBegun(home, "a") && statuses(home).length === 2 && statuses(home).includes("waiting"));
+  const [ran] = shardsIn(home);
   remember();
   const ended = once(dispatcher, "exit");
   process.kill(-dispatcher.pid!, "SIGINT");
@@ -90,6 +92,7 @@ test("when the dispatcher is started again, a shard that ran starts again as the
   await until("the shard that ran starts again", () => hasBegun(home, "a"));
   letEnd(home, "a");
   assert.equal(await run.ended, 0, run.said());
-  assert.deepEqual(shardsIn(home), ["1/2", "1/2", "2/2"]);
+  // The shard that ran starts again as itself, and the one that waited keeps its own, in whichever order the restarted dispatcher gives them its worker.
+  assert.deepEqual(shardsIn(home).sort(), [ran, ran, ran === "1/2" ? "2/2" : "1/2"].sort());
   assert.deepEqual(statuses(home), ["passed", "passed"]);
 });
