@@ -9,7 +9,7 @@
 
 ## Which test areas a change needs
 
-`hive test runner card` runs only those two areas, and `hive test` runs them all. An area is a path under `test/`, either a folder or a file without `.test.ts`. So `watch` is every test file under `test/watch/`, `runner` is every test file under `test/runner/`, and `cli` is `test/cli.test.ts`. Give each name in full, since hive refuses a `*`. An area deeper down, such as `watch/watch-main` for `test/watch/watch-main.test.ts`, has a `/` in it, and the agents' guard refuses such a name, so an agent names the folder that holds it, such as `watch`. `hive test --changed` may still pick an area with a `/` itself.
+`hive test runner card` runs only those two areas, and `hive test` runs them all. An area is a path under `test/`, either a folder or a file without `.test.ts`. So `watch` is every test file under `test/watch/`, `runner` is every test file under `test/runner/`, and `cli` is `test/cli.test.ts`. Give each name in full, since hive refuses a `*`. An area deeper down, such as `watch/watch-main` for `test/watch/watch-main.test.ts`, has a `/` in it, and an agent can name it.
 
 Run `hive test --changed` while you work. It picks the areas of what changed against origin's default branch, committed or not, and says which and why before it runs them:
 
