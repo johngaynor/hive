@@ -25,7 +25,9 @@ all:
 #
 # commands: gives the modules that src/cli.ts calls for each command it
 # handles, by its one or two words. A command whose code is in its group's file
-# in src/cli/, such as src/cli/space.ts, has that file first. A changed source
+# in src/cli/, such as src/cli/space.ts, has that file first. That file brings
+# the command's tests when it changes itself, not through what it imports,
+# since the modules after it say what the command reaches. A changed source
 # file runs each test that starts a command whose modules are that file or
 # reach it through imports. A change to src/cli.ts, or to a file under src/cli/
 # that no command here names, such as src/cli/out.ts, runs every test that
@@ -45,24 +47,24 @@ commands:
   resume: [src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/spec/commands.ts, src/spec/factory.ts]
   stop: [src/card/hold.ts, src/card/run-file.ts, src/card/go-on.ts]
   test: [src/tests/tests.ts, src/tests/changed.ts]
-  dispatcher: [src/tests/dispatcher.ts, src/tests/worker.ts, src/launchd.ts]
-  dispatcher purge: [src/tests/purge.ts, src/tests/reach.ts]
-  worker: [src/tests/worker.ts, src/tests/reach.ts, src/git/code.ts]
-  install worker: [src/launchd.ts, src/tests/reach.ts]
-  install dispatcher: [src/launchd.ts, src/tests/reach.ts]
-  install notifier: [src/launchd.ts, src/tests/reach.ts]
-  install watch: [src/launchd.ts, src/git/worktree.ts]
-  uninstall worker: [src/launchd.ts, src/tests/reach.ts]
-  uninstall dispatcher: [src/launchd.ts, src/tests/reach.ts]
-  uninstall notifier: [src/launchd.ts, src/tests/reach.ts]
-  uninstall watch: [src/launchd.ts, src/git/worktree.ts]
-  machine off: [src/tests/off.ts, src/tests/stands.ts]
-  machine on: [src/tests/off.ts, src/tests/stands.ts]
-  machine tier: [src/tests/tiers.ts, src/tests/stands.ts]
-  notifier: [src/notify/run.ts, src/tests/reach.ts, src/launchd.ts]
-  notifier pair: [src/notify/run.ts, src/tests/reach.ts]
-  notifier unpair: [src/notify/run.ts]
-  notifier test: [src/notify/run.ts]
+  dispatcher: [src/cli/install.ts, src/tests/dispatcher.ts, src/tests/worker.ts, src/launchd.ts]
+  dispatcher purge: [src/cli/install.ts, src/tests/purge.ts, src/tests/reach.ts]
+  worker: [src/cli/install.ts, src/tests/worker.ts, src/tests/reach.ts, src/git/code.ts]
+  install worker: [src/cli/install.ts, src/launchd.ts, src/tests/reach.ts]
+  install dispatcher: [src/cli/install.ts, src/launchd.ts, src/tests/reach.ts]
+  install notifier: [src/cli/install.ts, src/launchd.ts, src/tests/reach.ts]
+  install watch: [src/cli/install.ts, src/launchd.ts, src/git/worktree.ts]
+  uninstall worker: [src/cli/install.ts, src/launchd.ts, src/tests/reach.ts]
+  uninstall dispatcher: [src/cli/install.ts, src/launchd.ts, src/tests/reach.ts]
+  uninstall notifier: [src/cli/install.ts, src/launchd.ts, src/tests/reach.ts]
+  uninstall watch: [src/cli/install.ts, src/launchd.ts, src/git/worktree.ts]
+  machine off: [src/cli/install.ts, src/tests/off.ts, src/tests/stands.ts]
+  machine on: [src/cli/install.ts, src/tests/off.ts, src/tests/stands.ts]
+  machine tier: [src/cli/install.ts, src/tests/tiers.ts, src/tests/stands.ts]
+  notifier: [src/cli/install.ts, src/notify/run.ts, src/tests/reach.ts, src/launchd.ts]
+  notifier pair: [src/cli/install.ts, src/notify/run.ts, src/tests/reach.ts]
+  notifier unpair: [src/cli/install.ts, src/notify/run.ts]
+  notifier test: [src/cli/install.ts, src/notify/run.ts]
   do: [src/routine/report-card.ts, src/card/issue-start.ts, src/routine/routine.ts, src/routine/ended.ts, src/card/card.ts, src/card/start.ts, src/card/detach.ts, src/spec/space.ts, src/spec/factory.ts]
   compute: [src/tests/compute.ts]
   log: [src/card/log-summary.ts, src/card/log.ts]
