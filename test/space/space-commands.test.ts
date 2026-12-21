@@ -1029,9 +1029,10 @@ const ASKS_OPS = (old: string, now: string): object[] => RENAMES_LABEL(old, now,
 /** The same of the team LAB. */
 const ASKS_LAB = (old: string, now: string): object[] => RENAMES_LABEL(old, now).slice(0, 3);
 
-/** Each row is what the space's two repos are, what the second's hive.yaml says where the first's names LAB, the name of its link, what Linear answers in turn, what it is asked, by the variables of each request, and what hive says that it left as it is, with `<old>` for the space's name, or null for nothing. */
-const TWO_REPOS: [what: string, second: string, link: string, answers: (old: string, now: string) => object[], asks: (old: string, now: string) => object[], left: string | null][] = [
+/** Each row is what the space's two repos are, what the second's hive.yaml says where the first's names LAB, the name of its link, what Linear answers in turn, what it is asked, by the variables of each request, and what hive says that it left as it is, with `<old>` for the space's name, or null for nothing, and whether a hive watch runs for each repo, which it then says to start again. */
+const TWO_REPOS: [what: string, second: string, link: string, answers: (old: string, now: string) => object[], asks: (old: string, now: string) => object[], left: string | null, watched?: true][] = [
   ["name the same team", "issues: LAB\n", "api", RENAMES_LABEL, (old, now) => [{ key: "LAB" }, { name: old }, { name: now }, { id: `label-${old}`, name: now }], null],
+  ["name the same team, and a hive watch runs for each", "issues: LAB\n", "api", RENAMES_LABEL, (old, now) => [{ key: "LAB" }, { name: old }, { name: now }, { id: `label-${old}`, name: now }], null, true],
   [
     "name two teams",
     "issues: OPS\n",
@@ -1071,14 +1072,16 @@ const TWO_REPOS: [what: string, second: string, link: string, answers: (old: str
   ],
 ];
 
-for (const [what, second, link, answers, asks, left] of TWO_REPOS) {
+for (const [what, second, link, answers, asks, left, watched] of TWO_REPOS) {
   test(`when the space's two repos ${what}, hive space rename --label asks each team first, and renames the label and then the folder`, (t) => {
-    const { checkout, old, now, from, to } = twoToRename(t, "issues: LAB\n", second, link);
+    const { checkout, old, now, from, to, repos } = twoToRename(t, "issues: LAB\n", second, link);
+    if (watched) for (const repo of repos) t.after(lockWatch(repo)!);
     const asked = linearInTurn(t, answers(old, now));
     const { status, stdout, stderr } = hive(checkout, "space", "rename", old, now, "--label");
     assert.equal(stderr, "");
     assert.equal(status, 0);
-    const says = left === null ? "" : `Left as it is:\n  ${left.replaceAll("<old>", old)}\n`;
+    const notes = [...(left === null ? [] : [left.replaceAll("<old>", old)]), ...(watched ? repos.map((repo) => `A hive watch runs for ${repo}. Start it again, so that it goes by the space's new name.`) : [])];
+    const says = notes.length === 0 ? "" : `Left as it is:\n${notes.map((note) => `  ${note}\n`).join("")}`;
     assert.equal(stdout, `Renamed the space ${old} to ${now}: ${from} → ${to}\nRenamed the label Space/${old} to Space/${now} in Linear.\n${says}`);
     assert.deepEqual(asked().map(({ variables }) => variables), asks(old, now));
     assert.equal(existsSync(from), false);
@@ -1176,29 +1179,73 @@ test("a card under way through the space's own factory stops hive space rename a
   assert.ok(existsSync(space));
 });
 
-/** Each row is what the space's two repos name, the hive.yaml of the second, where the first's names LAB, the teams whose issues Linear is asked for, and what hive says of each, with `<old>` and `<now>` for the names, `<both>` for the two repos, and `<LAB>` and `<OPS>` for the repo of each. */
-const TWO_COUNTED: [what: string, second: string, teams: string[], says: string[]][] = [
-  ["the same team", "issues: LAB\n", ["LAB"], ["1 open issue of the Linear team LAB still has the label Space/<old>, so the watches of <both> won't start it from Todo until it has Space/<now>."]],
+/** A page of open issues, as Linear gives it: one with the label Space/<old>, and one with another. */
+const ONE_LEFT = (old: string) => ({ issues: { nodes: [openIssue(1, [old]), openIssue(2, ["other"])], pageInfo: { hasNextPage: false } } });
+
+/** The same, with two that have the label. */
+const TWO_LEFT = (old: string) => ({ issues: { nodes: [openIssue(3, [old]), openIssue(4, [old])], pageInfo: { hasNextPage: false } } });
+
+/** What hive says when Linear has ONE_LEFT for LAB, which one repo names, and when it has TWO_LEFT for OPS. */
+const SAYS_LAB = "1 open issue of the Linear team LAB still has the label Space/<old>, so the watch of <first> won't start it from Todo until it has Space/<now>.";
+const SAYS_OPS = "2 open issues of the Linear team OPS still have the label Space/<old>, so the watch of <second> won't start them from Todo until they have Space/<now>.";
+const SAYS_BOTH = "1 open issue of the Linear team LAB still has the label Space/<old>, so the watches of <both> won't start it from Todo until it has Space/<now>.";
+
+/** Each row is how the space's two repos are, the hive.yaml of the second, where the first's names LAB, what Linear answers in turn, with null for no answer, the teams whose issues it is asked for, the first line of each note of what hive left, with `<old>` and `<now>` for the names and `<first>`, `<second>` and `<both>` for the repos, `<both>` in the order of their folders, and what else is done to the space first, if anything. */
+const TWO_COUNTED: [what: string, second: string, answers: (old: string) => (object | null)[], teams: string[], says: string[], prepare?: (t: TestContext, space: string, repos: string[]) => void][] = [
+  ["name the same team", "issues: LAB\n", (old) => [ONE_LEFT(old)], ["LAB"], [SAYS_BOTH]],
+  ["name two teams", "issues: OPS\n", (old) => [ONE_LEFT(old), TWO_LEFT(old)], ["LAB", "OPS"], [SAYS_LAB, SAYS_OPS]],
   [
-    "two teams",
+    "name a team and have a hive.yaml that can't be read",
+    "issues: [\n",
+    (old) => [ONE_LEFT(old)],
+    ["LAB"],
+    ["The hive.yaml of <second> on origin couldn't be read, so hive can't tell whether open issues in Linear still have the label Space/<old>, which the watch of <second> won't start from Todo until they have Space/<now>: hive.yaml on origin's default branch can't be used:", SAYS_LAB],
+  ],
+  [
+    "name the same team, which Linear gives no answer for",
+    "issues: LAB\n",
+    () => [null],
+    ["LAB"],
+    ["How many open issues of the Linear team LAB still have the label Space/<old> couldn't be read, and the watches of <both> start none of them from Todo until they have Space/<now>: Linear couldn't list the open issues of the team LAB: it gave no answer"],
+  ],
+  [
+    "name two teams, and Linear gives no answer for the first",
     "issues: OPS\n",
+    (old) => [null, TWO_LEFT(old)],
     ["LAB", "OPS"],
-    [
-      "1 open issue of the Linear team LAB still has the label Space/<old>, so the watch of <LAB> won't start it from Todo until it has Space/<now>.",
-      "2 open issues of the Linear team OPS still have the label Space/<old>, so the watch of <OPS> won't start them from Todo until they have Space/<now>.",
-    ],
+    ["How many open issues of the Linear team LAB still have the label Space/<old> couldn't be read, and the watch of <first> starts none of them from Todo until they have Space/<now>: Linear couldn't list the open issues of the team LAB: it gave no answer", SAYS_OPS],
+  ],
+  [
+    "name the same team, beside a stray .DS_Store and a link that leads nowhere",
+    "issues: LAB\n",
+    (old) => [ONE_LEFT(old)],
+    ["LAB"],
+    [SAYS_BOTH],
+    (_, space) => {
+      writeFileSync(path.join(space, "repos/.DS_Store"), "");
+      symlinkSync(path.join(space, "nowhere"), path.join(space, "repos/gone"));
+    },
+  ],
+  [
+    "name the same team, and a hive watch runs for each",
+    "issues: LAB\n",
+    (old) => [ONE_LEFT(old)],
+    ["LAB"],
+    [SAYS_BOTH, ...["<one>", "<other>"].map((repo) => `A hive watch runs for ${repo}. Start it again, so that it goes by the space's new name.`)],
+    (t, _, repos) => repos.forEach((repo) => t.after(lockWatch(repo)!)),
   ],
 ];
 
-for (const [what, second, teams, says] of TWO_COUNTED) {
-  test(`when the space's two repos name ${what}, hive space rename counts the issues with the old label once for each team`, (t) => {
-    const { checkout, old, now, repos } = twoToRename(t, "issues: LAB\n", second);
-    const page = (...issues: object[]) => ({ issues: { nodes: issues, pageInfo: { hasNextPage: false } } });
-    const asked = linearInTurn(t, [page(openIssue(1, [old]), openIssue(2, ["other"])), page(openIssue(3, [old]), openIssue(4, [old]))]);
+for (const [what, second, answers, teams, says, prepare] of TWO_COUNTED) {
+  test(`when the space's two repos ${what}, hive space rename counts the issues with the old label once for each team, and says what it couldn't read`, (t) => {
+    const { checkout, space, old, now, repos } = twoToRename(t, "issues: LAB\n", second);
+    prepare?.(t, space, repos);
+    const asked = linearInTurn(t, answers(old));
     const stdout = renames(checkout, old, now);
-    const other = repos.find((one) => one !== checkout)!;
-    const lines = says.map((one) => `  ${one.replaceAll("<old>", old).replaceAll("<now>", now).replaceAll("<both>", repos.join(" and ")).replaceAll("<LAB>", checkout).replaceAll("<OPS>", other)}\n`);
-    assert.ok(stdout.endsWith(`\nLeft as it is:\n${lines.join("")}`), stdout);
+    const names = { old, now, first: checkout, second: repos.find((one) => one !== checkout)!, both: repos.join(" and "), one: repos[0]!, other: repos[1]! };
+    const expected = says.map((one) => Object.entries(names).reduce((text, [name, value]) => text.replaceAll(`<${name}>`, value), `  ${one}`));
+    const [, left = ""] = stdout.split("\nLeft as it is:\n");
+    assert.deepEqual(left.split("\n").filter((line) => line.startsWith("  ")), expected, stdout); // The other lines go on with a note.
     assert.deepEqual(asked().map(({ variables }) => (variables as { team: string }).team), teams);
   });
 }
