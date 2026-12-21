@@ -222,19 +222,26 @@ export interface RepoInSpace {
   label: string | null;
 }
 
-/** The repo that `checkout` is of, in its space, with the space's other repos. Links that lead to no git checkout don't count, and a second link to a repo makes no second repo. It throws as spaceOf does. */
-export function repoInSpace(checkout: string): RepoInSpace {
-  const space = spaceOf(checkout);
-  const { repo } = worktreesOf(checkout);
+/** The repos of the space in `space`, by name. Links that lead to no git checkout don't count, and a second link to a repo makes no second repo. */
+export function linkedRepos(space: string): LinkedRepo[] {
   const repos = new Map<string, LinkedRepo>();
   for (const { link, main } of checkoutsOf(linksOf(space))) {
     const known = repos.get(main!);
     if (known === undefined) repos.set(main!, { name: link, folder: main!, links: [link] });
     else known.links.push(link);
   }
-  const own = repos.get(realpathSync.native(repo));
+  return [...repos.values()];
+}
+
+/** The repo that `checkout` is of, in its space, with the space's other repos, as linkedRepos gives them. It throws as spaceOf does. */
+export function repoInSpace(checkout: string): RepoInSpace {
+  const space = spaceOf(checkout);
+  const { repo } = worktreesOf(checkout);
+  const repos = linkedRepos(space);
+  const main = realpathSync.native(repo);
+  const own = repos.find(({ folder }) => folder === main);
   if (own === undefined) throw new HiveError(noSpace(repo, path.dirname(space))); // Its link went just now.
-  const others = [...repos.values()].filter((one) => one !== own);
+  const others = repos.filter((one) => one !== own);
   return { space: path.basename(space), own, others, label: others.length > 0 ? `Repo/${own.name}` : null };
 }
 

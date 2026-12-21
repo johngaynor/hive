@@ -1,0 +1,17 @@
+schemaVersion: "0.2.0"
+name: Guard
+description: Reads what keeps hive's agents in bounds, on the latest commit of the default branch, and gives one card that lists each promise of docs/what-an-agent-can-do.md that doesn't hold
+repositories: []                # none, though it finds something to check only in hive's own repo
+workerDefaults:
+  harness: { type: claude-code, model: "" }
+blueprint:
+  worker: checker
+  start: { to: check }
+  stages:
+    check:
+      worker: checker
+      x-model: opus
+      x-card: Flow/research      # its research step checks the findings and asks which to fix, so the routine doesn't
+      prompt: { file: stages/check.md }
+      outputs: How many promises there are and how many hold, then each hole, each promise that nothing keeps and each that no test shows, and last each promise that is kept and shown, with the place that keeps it and its test's file.
+      to: end
