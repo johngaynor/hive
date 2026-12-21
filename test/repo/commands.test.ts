@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { heldBackOf, parseHiveFile, readAutomerge, readRepo } from "../../src/spec/commands.ts";
+import { heldBackOf, parseHiveFile, readAutomerge, readRepo } from "../../src/repo/commands.ts";
 import { HiveError } from "../../src/error.ts";
 import { latestOf } from "../../src/git/origin.ts";
-import type { Services } from "../../src/spec/services.ts";
+import type { Services } from "../../src/services/services.ts";
 import { TAMPERED, clonedRepo, cutOffGit, tamperedRepo } from "../fake-claude.ts";
 
 test("a repo's commands are those on origin's default branch, whatever the checkout's own file says", (t) => {
@@ -109,7 +109,7 @@ function filesUnder(folder: string): string[] {
     .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"));
 }
 
-test("hive's own repo lets its agents check the Herdr panel, keeps their settings, its workflows and all of its own code for a human to merge, and only those, has a routine's card made an issue of its Linear team, names no design of its own, and runs all its tests as one", () => {
+test("hive's own repo lets its agents check the Herdr panel, keeps their settings, its workflows and all of its own code for a human to merge, and only those, has a routine's card made an issue of its Linear team, names no design of its own, and runs all its tests in 4 shards", () => {
   const { commands, except, issues, design, shards } = parseHiveFile(readFileSync(path.join(import.meta.dirname, "../../hive.yaml"), "utf8"));
   assert.ok(commands.includes("herdr-app check herdr/mods/hive"));
   const CODE = ["src", "herdr", "schemas"];
@@ -123,7 +123,7 @@ test("hive's own repo lets its agents check the Herdr panel, keeps their setting
   assert.deepEqual(heldBackOf(["test/cli.test.ts", "README.md"], except), []);
   assert.equal(issues, "LAB");
   assert.deepEqual(design, {});
-  assert.equal(shards, null);
+  assert.equal(shards, 4);
 });
 
 const NOT_PLAIN = "has to be one exact command, in plain words with one space between them";

@@ -1,12 +1,12 @@
 // The hive space commands: each reads what follows its word, has
-// src/spec/space-edit.ts make the change, and says what it did, for a person
+// src/space/edit.ts make the change, and says what it did, for a person
 // or with --json for a program.
 
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { HiveError } from "../error.ts";
-import { changeRepo, newSpace, removeSpace, renameSpace, setDesign, setFactory } from "../spec/space-edit.ts";
-import type { SpaceChange, SpaceRemoval } from "../spec/space-edit.ts";
+import { changeRepo, newSpace, removeSpace, renameSpace, setDesign, setFactory } from "../space/edit.ts";
+import type { SpaceChange, SpaceRemoval } from "../space/edit.ts";
 import { fail, say } from "./out.ts";
 import { USAGE } from "./usage.ts";
 

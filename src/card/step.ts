@@ -7,9 +7,9 @@ import { linked, startHint } from "./card.ts";
 import { sourceOf } from "./source.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "../agent/claude.ts";
 import type { SessionSpec } from "../agent/claude.ts";
-import { COMMANDS_FILE, readRepo } from "../spec/commands.ts";
-import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, copyOwnDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, linksOfNamed, repoDesignPrompt, splitDesignLinks } from "../spec/design.ts";
-import { designsOf } from "../spec/designs-of.ts";
+import { COMMANDS_FILE, readRepo } from "../repo/commands.ts";
+import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, copyOwnDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, linksOfNamed, repoDesignPrompt, splitDesignLinks } from "../repo/design.ts";
+import { designsOf } from "../repo/designs-of.ts";
 import { END, REVIEW_ROLE } from "../factory/factory.ts";
 import type { Agent, Factory, Step } from "../factory/factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
@@ -17,9 +17,9 @@ import { git, ignoreFolder, works } from "../git/git.ts";
 import type { CardStart, CaseCard, Finding, Handoff, Run, Slice, Told } from "./run-types.ts";
 import { freeKeptSlot } from "./kept.ts";
 import { gatesOf } from "./position.ts";
-import { appLine, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
-import { otherReposOf, spaceGuidance } from "../spec/space.ts";
-import type { OtherRepo, SpaceGuidance } from "../spec/space.ts";
+import { appLine, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../services/services.ts";
+import { otherReposOf, spaceGuidance } from "../space/space.ts";
+import type { OtherRepo, SpaceGuidance } from "../space/space.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 
 /** Whether hive has seen to all of the card: it is put in an issue, or left in the hand-off, and the card of an issue that it made was started, or that was tried. */

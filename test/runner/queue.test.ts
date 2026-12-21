@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { openQueue } from "../../src/runner/queue.ts";
 
-/** Each row is what happens, where a letter is a run of that queue that is handed in, "next" is the worker asking for one, "back" is the run that was given out last going back, and "reopen" is the dispatcher starting again, and the queues whose runs it gets, the oldest first in each. */
+/** Each row is what happens, where a letter is a run of that queue that is handed in, and one with a ! after it a run that is marked first, "next" is the worker asking for one, "back" is the run that was given out last going back, and "reopen" is the dispatcher starting again, and the queues whose runs it gets, the oldest first in each. */
 const TURNS: [what: string, happens: string[], gets: string[]][] = [
   ["two runs of A wait, and then one of B", ["A", "A", "B", "next", "next", "next"], ["A1", "B1", "A2"]],
   ["A was served before another run of it waits, and then one of B", ["A", "next", "A", "B", "next", "next"], ["A1", "B1", "A2"]],
@@ -15,6 +15,12 @@ const TURNS: [what: string, happens: string[], gets: string[]][] = [
   ["a run goes back, which is the oldest of its queue again, and that queue has the turn that it had", ["A", "A", "B", "next", "back", "next", "next", "next"], ["A1", "A1", "B1", "A2"]],
   ["the dispatcher starts again while all of them wait", ["A", "A", "B", "reopen", "next", "next", "next"], ["A1", "B1", "A2"]],
   ["the dispatcher starts again once A was served", ["A", "next", "A", "B", "reopen", "next", "next", "next"], ["A1", "B1", "A2", "none"]],
+  ["a first run comes after several runs of other queues that wait", ["A", "A", "B", "C", "F!", "next", "next", "next", "next", "next", "next"], ["F1", "A1", "B1", "C1", "A2", "none"]],
+  ["runs of two queues are first, and wait with one that isn't", ["A", "F!", "G!", "F!", "next", "next", "next", "next", "next"], ["F1", "G1", "F2", "A1", "none"]],
+  ["a queue whose first run was served has another first run when a first run of a second queue comes", ["F!", "next", "F!", "G!", "A", "next", "next", "next", "next"], ["F1", "G1", "F2", "A1", "none"]],
+  ["a queue has a first run after one that isn't", ["A", "B", "A!", "next", "next", "next"], ["A2", "B1", "A1"]],
+  ["a first run goes back, and is still first", ["A", "F!", "next", "back", "next", "next"], ["F1", "F1", "A1"]],
+  ["a first run comes while another runs, and the dispatcher starts again", ["A", "next", "F!", "B", "reopen", "next", "next", "next"], ["A1", "F1", "B1", "none"]],
 ];
 
 for (const [what, happens, gets] of TURNS) {
@@ -49,15 +55,16 @@ for (const [what, happens, gets] of TURNS) {
         got.push(id === null ? "none" : names.get(id)!);
         continue;
       }
-      counts.set(one, (counts.get(one) ?? 0) + 1);
-      names.set(queue.add(one), `${one}${counts.get(one)}`);
+      const agent = one.replace("!", "");
+      counts.set(agent, (counts.get(agent) ?? 0) + 1);
+      names.set(queue.add(agent, "", [], "", one.endsWith("!")), `${agent}${counts.get(agent)}`);
     }
     assert.deepEqual(got, gets);
     for (const { at, order } of told) assert.deepEqual(order.length > 0 ? order : ["none"], got.slice(at, at + Math.max(1, order.length)));
   });
 }
 
-test("a table from before a run outlasted its dispatcher can be opened, and then takes runs", (t) => {
+test("a table from before a run outlasted its dispatcher can be opened, and then takes runs, where those that it had are not first", (t) => {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-queue-"));
   t.after(() => rmSync(folder, { recursive: true }));
   const file = path.join(folder, "runs.db");
@@ -68,17 +75,21 @@ test("a table from before a run outlasted its dispatcher can be opened, and then
     status TEXT NOT NULL CHECK (status IN ('waiting', 'running', 'passed', 'failed', 'timed out', 'cancelled')),
     worker_id TEXT, lease_expires_at INTEGER, started_at INTEGER, created_at INTEGER NOT NULL)`);
   older.exec("INSERT INTO runs (agent_id, status, worker_id, started_at, created_at) VALUES ('A', 'running', 'this Mac', 1, 1)");
+  older.exec("INSERT INTO runs (agent_id, status, created_at) VALUES ('D', 'waiting', 1)");
   older.close();
   const queue = openQueue(file);
   t.after(queue.close);
-  const added = queue.add("B", "/b", ["tests", "step"]);
+  const added = queue.add("B", "/b", ["tests", "step"], "", true);
+  assert.deepEqual(queue.order(), [added, 2], "the run that waited is not first");
   assert.equal(queue.next("mini", [], "a process", "a take"), added);
   const shard = queue.add("C", "/c", [], "2/4");
   assert.deepEqual(queue.left(), [
     { id: 1, checkout: null, areas: [], shard: "", by: { worker: "this Mac", process: "", take: "" } },
+    { id: 2, checkout: null, areas: [], shard: "", by: null },
     { id: added, checkout: "/b", areas: ["tests", "step"], shard: "", by: { worker: "mini", process: "a process", take: "a take" } },
     { id: shard, checkout: "/c", areas: [], shard: "2/4", by: null },
   ]);
+  assert.equal(queue.next("mini"), 2, "it goes out before C, whose queue came later");
 });
 
 test("how long a run has gone on counts from when a worker got it, and again from the start once it has been back in the queue", (t) => {

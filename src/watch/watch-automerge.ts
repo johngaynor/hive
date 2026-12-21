@@ -7,7 +7,7 @@
 // whose pull request the human's review asks changes of, nor lets GitHub do so.
 
 import path from "node:path";
-import { heldBackOf } from "../spec/commands.ts";
+import { heldBackOf } from "../repo/commands.ts";
 import { REVIEW_ROLE, readFactory } from "../factory/factory.ts";
 import { mergePull, requiresCheck, turnOffAutoMerge, turnOnAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";

@@ -193,11 +193,11 @@ until [ -e "$HOME/go-$n" ]; do sleep 0.05; done
 kill $started
 echo "$n is done"`;
 
-/** A card's worktree where a step is running, with a file that has `name`, which isn't committed, in a repo whose tests run in that many shards, when it is given a number. The card is "A card" unless it is given another, which the Dispatcher tab then calls by its worktree, as a-card. */
-export function cardAt(t: TestContext, name: string, shards?: number, card = "A card"): { repo: string; folder: string } {
+/** A card's worktree where a step is running, the default factory's first or else `start`, with a file that has `name`, which isn't committed, in a repo whose tests run in that many shards, when it is given a number. The card is "A card" unless it is given another, which the Dispatcher tab then calls by its worktree, as a-card. */
+export function cardAt(t: TestContext, name: string, shards?: number, card = "A card", start?: string): { repo: string; folder: string } {
   const { checkout: repo } = repoWithFile(t, shards);
   const { folder } = makeWorktree(repo, card);
-  saveRun(newRun("A card", folder));
+  saveRun({ ...newRun("A card", folder), ...(start === undefined ? {} : { start }) });
   t.after(lockRun(folder)!);
   writeFileSync(path.join(folder, "name"), name);
   return { repo, folder };
@@ -254,6 +254,16 @@ export async function finish({ name, ended, said }: Named, home: string): Promis
 export function tableIn(home: string, readOnly: boolean): DatabaseSync {
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
   return new DatabaseSync(path.join(home, ".hive/dispatcher/runs.db"), { readOnly, timeout: 5000 });
+}
+
+/** Whether each of the dispatcher's runs is marked first, the oldest first. */
+export function firstIn(home: string): boolean[] {
+  const table = tableIn(home, true);
+  try {
+    return table.prepare("SELECT first FROM runs ORDER BY id").all().map(({ first }) => first === "yes");
+  } finally {
+    table.close();
+  }
 }
 
 /** The dispatcher's rows, as the queue of each run and how it stands. */

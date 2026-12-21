@@ -1,6 +1,6 @@
 // Cancels every run that the dispatcher of this computer has, waiting or
-// running, for hive dispatcher purge. The dispatcher tells each run's hive test
-// why, and that ends as failed.
+// running, for hive dispatcher purge, or with --waiting only the runs that wait.
+// The dispatcher tells each run's hive test why, and that ends as failed.
 
 import { once } from "node:events";
 import type { IncomingMessage } from "node:http";
@@ -14,15 +14,15 @@ const LIMIT = 10_000;
 /** Why nothing is purged when no dispatcher runs. */
 export const NO_DISPATCHER = "No dispatcher runs on this computer, so there is nothing to purge.";
 
-/** Has the dispatcher cancel every run that it has, and says how many of each name. It throws a HiveError when none runs, or it can't. */
-export async function purgeRuns(limit = LIMIT): Promise<string> {
+/** Has the dispatcher cancel every run that it has, or with `waiting` only those that no machine has, and says how many of each name. It throws a HiveError when none runs, or it can't. */
+export async function purgeRuns(waiting = false, limit = LIMIT): Promise<string> {
   const dispatcher = dispatcherHere();
   if (dispatcher === null) throw new HiveError(NO_DISPATCHER);
   const signal = AbortSignal.timeout(limit);
   let status: number | undefined;
   let said: string;
   try {
-    const request = ask(dispatcher, "POST", "/purge", {}, signal);
+    const request = ask(dispatcher, "POST", "/purge", waiting ? { waiting: "" } : {}, signal);
     request.end();
     const [answer] = (await once(request, "response")) as [IncomingMessage];
     status = answer.statusCode;

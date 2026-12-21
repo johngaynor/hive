@@ -7,7 +7,7 @@ import { git } from "../../src/git/git.ts";
 import { outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run, Slice } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { spaceLabel } from "../../src/spec/space.ts";
+import { spaceLabel } from "../../src/space/space.ts";
 import { STATES, ghIssue, ghLink, leaveSpace, linearInTurn, linearIssue, newRun } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { CLI, FACTORY, QUESTION, cardsIn, hive, leftSliced, stops, twoSlices } from "../fake-cli.ts";

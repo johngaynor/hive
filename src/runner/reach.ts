@@ -92,8 +92,8 @@ export function dispatcherOf(): { pid: number; since: Date } | null {
 /** What is so while the notifier's lock is held. */
 export const NOTIFYING = "a notifier is running on this computer";
 
-/** One of the notifier's files, in a folder of their own: its lock, the chat that is paired, the code that pairs one, where the updates go on from, the last event that it has seen to, and the messages that it sent of events. */
-export function notifierFile(name: "lock" | "chat" | "code" | "offset" | "events" | "sent"): string {
+/** One of the notifier's files, in a folder of their own: its lock, the chat that is paired, the user who paired it, the code that pairs one, where the updates go on from, the last event that it has seen to, and the messages that it sent of events. */
+export function notifierFile(name: "lock" | "chat" | "user" | "code" | "offset" | "events" | "sent"): string {
   return path.join(homedir(), ".hive", "notifier", name);
 }
 

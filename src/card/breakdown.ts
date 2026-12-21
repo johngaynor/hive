@@ -6,9 +6,9 @@
 import path from "node:path";
 import { afterStarts, breakDown, linked, partsOf } from "./card.ts";
 import { sourceOf } from "./source.ts";
-import { keepDesign, linksOfNamed } from "../spec/design.ts";
-import { designsOf } from "../spec/designs-of.ts";
-import { spaceLabel } from "../spec/space.ts";
+import { keepDesign, linksOfNamed } from "../repo/design.ts";
+import { designsOf } from "../repo/designs-of.ts";
+import { spaceLabel } from "../space/space.ts";
 import { HiveError } from "../error.ts";
 import { isFinished } from "./position.ts";
 import { readRun, saveRun } from "./run-file.ts";

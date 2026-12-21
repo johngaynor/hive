@@ -56,22 +56,24 @@ function asks(home: string, port: number, method: "GET" | "POST", route: string,
   return { answer: () => answer };
 }
 
-test("runs that waited go out in the order and the rotation that they had, also when their hive tests come back in another", async (t) => {
+test("runs that waited go out in the order and the rotation that they had, also when their hive tests come back in another, and one that is first is still first", async (t) => {
   const home = ownHome(t, NAMED);
   const first = await dispatchHere(t, {});
   const a = startNamed(t, "a");
   await until("a keeps the worker here busy", () => hasBegun(home, "a"));
   const asksForWork = (port: number, worker: string) => asks(home, port, "GET", "/work", { worker, id: worker, version: String(PROTOCOL), ready: "yes" });
-  const handed: [queue: string, name: string][] = [["one", "one 1"], ["one", "one 2"], ["one", "one 3"], ["two", "two 1"], ["three", "three 1"]];
   const ids = new Map<string, string>();
-  for (const [queue, name] of handed) {
-    const { answer } = asks(home, first.port, "POST", "/runs", { queue, checkout: name }, "files");
+  const handIn = async (queue: string, name: string, mark: Record<string, string> = {}) => {
+    const { answer } = asks(home, first.port, "POST", "/runs", { queue, checkout: name, ...mark }, "files");
     await until("it has the run", () => answer() !== null);
     ids.set(name, String(answer()!.headers["x-run"]));
-  }
+  };
+  // These are handed in as a hive test of an older hive does, with no mark.
+  for (const [queue, name] of [["one", "one 1"], ["one", "one 2"], ["one", "one 3"], ["two", "two 1"]] as const) await handIn(queue, name);
   const given = (answer: () => IncomingMessage | null) => decodeURIComponent(String(answer()?.headers["x-checkout"]));
   const before = asksForWork(first.port, "m0");
   await until("queue one has had its turn", () => given(before.answer) === "one 1");
+  await handIn("three", "three 1", { first: "yes" });
 
   await first.stop();
   writeFileSync(process.env.SHELL!, "#!/bin/sh\nexit 1\n"); // So that the worker here takes none of them.
@@ -93,7 +95,7 @@ test("runs that waited go out in the order and the rotation that they had, also 
     got.push(given(work.at(-1)!.answer));
     work.push(asksForWork(port, `m${i + 1}`));
   }
-  assert.deepEqual(got, [a.checkout, "two 1", "three 1", "one 2"], "a has its turn back, as its worker stopped");
+  assert.deepEqual(got, ["three 1", a.checkout, "two 1", "one 2"], "three 1 is still first, and then a has its turn back, as its worker stopped");
   assert.equal(rowsIn(home)[1]![1], "running", "the one that was out stays out");
 });
 

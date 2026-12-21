@@ -39,6 +39,7 @@ test("the default factory reads as plan, build, review, qa, pr, with research fi
   assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/research"]], "only pr gives cards, which start at research");
   assert.deepEqual(steps.map(({ services }) => services), ["none", "data", "none", "data", "all", "all", "all"], "fast and build have the data, and review, qa and pr the whole stack, which stays up across them");
   assert.deepEqual(graphOf(factory).steps.map(({ services }) => services), ["none", "data", "none", "data", "all", "all", "all"], "the graph has them too");
+  assert.deepEqual(steps.filter(({ testsFirst }) => testsFirst).map(({ name }) => name), ["fast"], "only the fast track's runs of the tests go out before the others");
   const gate = { name: "approve-plan", prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: "The card has the label approve-plan of the group Flow.", label: "Flow/approve-plan" };
   assert.deepEqual(factory.steps.plan!.gates, [gate], "plan asks only a card with the label Flow/approve-plan");
   assert.deepEqual(graphOf(factory).steps.find(({ name }) => name === "plan")!.gates, [gate], "the graph gives the gate its label");
@@ -254,6 +255,13 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["a word for a step's services that isn't one", "factory.yaml", "x-services: none\n", "x-services: database\n", "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
   ["a number for a step's services", "factory.yaml", "x-services: none\n", "x-services: 2\n", "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
   ["a list of a step's services that has more than names", "factory.yaml", "x-services: none\n", 'x-services: [db, 2, ""]\n', "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
+  ...[["last", '"last"'], ["true", "true"], ["2", "2"], ["null", "null"]].map(([value, said]): [string, string, string, string, string] => [
+    `x-tests: ${value} on a step`,
+    "factory.yaml",
+    "to: build\n",
+    `to: build\n      x-tests: ${value}\n`,
+    `factory.yaml plan: its x-tests can only be first, not ${said}`,
+  ]),
   ["an agent hive can't run", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: codex }", "workers/reviewer: it runs on codex, and hive can only run claude-code"],
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
 ];

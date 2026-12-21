@@ -1,5 +1,5 @@
 // The hive design commands: each reads the designs that the hive.yaml of the
-// repo or of its space names, through src/spec/design.ts, and says what it
+// repo or of its space names, through src/repo/design.ts, and says what it
 // found or recorded.
 
 import { mkdirSync } from "node:fs";
@@ -7,11 +7,11 @@ import path from "node:path";
 import { HiveError } from "../error.ts";
 import { checkoutOf } from "../git/git.ts";
 import { worktreesOf } from "../git/worktree.ts";
-import { DESIGN_KINDS, isSaved, ownDesignFiles, ownDesignFolder, recordSaved, savedDesign, spaceNamed, whenSaved } from "../spec/design.ts";
-import type { DesignKind, NamedDesign, NamedDesigns } from "../spec/design.ts";
-import { designsOf } from "../spec/designs-of.ts";
-import { spaceDesigns, spaceOfRepos } from "../spec/space.ts";
-import type { SpaceOfRepos } from "../spec/space.ts";
+import { DESIGN_KINDS, isSaved, ownDesignFiles, ownDesignFolder, recordSaved, savedDesign, spaceNamed, whenSaved } from "../repo/design.ts";
+import type { DesignKind, NamedDesign, NamedDesigns } from "../repo/design.ts";
+import { designsOf } from "../repo/designs-of.ts";
+import { spaceDesigns, spaceOfRepos } from "../space/space.ts";
+import type { SpaceOfRepos } from "../space/space.ts";
 import { checkout } from "./out.ts";
 
 /** Lists the designs that the hive.yaml of the repo this is in or that of its space names, the space's winning, each with its link, the folder to save its files into, when they were saved there from that link, and which file names it. In the folder of a space with more than one repo, it lists only the space's, since no repo is meant. */
