@@ -248,6 +248,11 @@ export interface State {
   waiting: string[];
 }
 
+/** What the dispatcher answers to `POST /purge`, as JSON: how many runs of each name it cancelled, sorted by name. Only hive on its own computer can ask for it. */
+export interface Purged {
+  cancelled: { name: string; runs: number }[];
+}
+
 /** A worker, with one that has gone until it asks again or the dispatcher ends. */
 export interface WorkerState {
   name: string;
