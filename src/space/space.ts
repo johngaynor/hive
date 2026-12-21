@@ -18,10 +18,10 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
 import { HiveError } from "../error.ts";
-import { parseDesigns } from "./design.ts";
-import type { Designs } from "./design.ts";
-import { FactoryError, graphOf, readFactory } from "./factory.ts";
-import type { FactoryGraph } from "./factory.ts";
+import { parseDesigns } from "../spec/design.ts";
+import type { Designs } from "../spec/design.ts";
+import { FactoryError, graphOf, readFactory } from "../spec/factory.ts";
+import type { FactoryGraph } from "../spec/factory.ts";
 import { checkoutOf } from "../git/git.ts";
 import { worktreesOf } from "../git/worktree.ts";
 

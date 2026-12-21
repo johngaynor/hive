@@ -18,8 +18,8 @@ import type { CardStart, CaseCard, Handoff, Run, Slice, Told } from "./run-types
 import { freeKeptSlot } from "./kept.ts";
 import { gatesOf } from "./position.ts";
 import { appLine, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
-import { otherReposOf, spaceGuidance } from "../spec/space.ts";
-import type { OtherRepo, SpaceGuidance } from "../spec/space.ts";
+import { otherReposOf, spaceGuidance } from "../space/space.ts";
+import type { OtherRepo, SpaceGuidance } from "../space/space.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 
 /** Whether hive has seen to all of the card: it is put in an issue, or left in the hand-off, and the card of an issue that it made was started, or that was tried. */

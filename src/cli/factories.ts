@@ -4,7 +4,7 @@
 import { homedir } from "node:os";
 import path from "node:path";
 import type { Factory } from "../spec/factory.ts";
-import type { SpaceListing } from "../spec/space.ts";
+import type { SpaceListing } from "../space/space.ts";
 
 export function show(factory: Factory): string {
   const lines = [`${factory.name}, for ${factory.repos.join(", ") || "any repo"}`, `Starts at ${factory.first}`];

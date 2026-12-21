@@ -28,7 +28,7 @@ import { routines } from "../../../src/routine/routine.ts";
 import { readRuns } from "../../../src/tests/runs.ts";
 import { standsHere } from "../../../src/tests/stands.ts";
 import { HiveError } from "../../../src/error.ts";
-import { repoOfSpace, spaceLabel } from "../../../src/spec/space.ts";
+import { repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
 import { checkoutOf } from "../../../src/git/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";

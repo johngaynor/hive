@@ -9,7 +9,7 @@ import { hasCard } from "../card/breakdown.ts";
 import type { Closed, Dependent } from "../card/card.ts";
 import { noteDid } from "../card/log.ts";
 import type { Merged } from "../card/run-types.ts";
-import { factoryOf, spaceLabel } from "../spec/space.ts";
+import { factoryOf, spaceLabel } from "../space/space.ts";
 import type { Todo } from "../trackers/tracker.ts";
 import type { Watch } from "./watch-types.ts";
 import { leaveIssue, startIssue, stillBlocks, tell } from "./watch-carry.ts";

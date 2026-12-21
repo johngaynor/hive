@@ -19,7 +19,7 @@ import { NOTIFYING, notifierFile } from "../tests/reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
-import { reposOfSpaces } from "../spec/space.ts";
+import { reposOfSpaces } from "../space/space.ts";
 import { accountsOf, briefOf, cardsOfRepos, isBrief, neededOf } from "./brief.ts";
 import { HELPING, MERGING, buttonsOf, cardDataOf, helpingOf, messageOf, pressOf, runIn, standOf, wayOf } from "./cards.ts";
 import type { Asked, Letter, Listed, Sent } from "./cards.ts";
