@@ -2,7 +2,7 @@
 
 Plan is the first step, except on a card that asks a question and was researched first. It takes a card that holds a title and a sentence or two, and leaves a Plan of about one page that says what is wanted, how anyone can tell it is done, and how it will be built.
 
-Everything after this step is checked against the Plan. The build step follows it and the reviewer starts with nothing else, so the Plan has to be exact enough to build from cold. The human isn't asked to approve it, so a doubt you don't raise here is one they find in the pull request. A vague Plan doesn't slow an agent down. It gets built as whatever the agent guessed.
+Everything after this step is checked against the Plan. The build step follows it and the reviewer starts with nothing else, so the Plan has to be exact enough to build from cold. The human isn't asked to approve it, unless the card has the label `Flow/approve-plan`, so a doubt you don't raise here is one they may find only in the pull request. Where they are asked, the end of this step says so. A vague Plan doesn't slow an agent down. It gets built as whatever the agent guessed.
 
 Plan only reads. It writes no code.
 
@@ -188,7 +188,7 @@ The slices of a card that you cut need neither, since each gets a worktree of it
 
 ### Hand off the slices
 
-The human doesn't approve the slices, so don't ask them only because you cut the card. With no doubt to raise, hand off as done, with the slices in `slices`, where the end of this step has a place for them. In place of the Plan, hand off what the smallest version that works end to end is and why you cut the rest where you did, then the card's type, its Done when list and the approach in a sentence or two. Then give each slice a line that says why it needs each slice it names, or why it needs none, so that the human can see whether the order is right. These reasons go only here, not in a slice's text.
+The human doesn't approve the slices, unless the card has the label `Flow/approve-plan`, when they approve them with the Plan after you hand off. Either way, don't ask them only because you cut the card. With no doubt to raise, hand off as done, with the slices in `slices`, where the end of this step has a place for them. In place of the Plan, hand off what the smallest version that works end to end is and why you cut the rest where you did, then the card's type, its Done when list and the approach in a sentence or two. Then give each slice a line that says why it needs each slice it names, or why it needs none, so that the human can see whether the order is right. These reasons go only here, not in a slice's text.
 
 With a doubt, ask first, as section 9 says, and name the slices you would make in a line each. Hand them off once the human has answered.
 
@@ -219,7 +219,7 @@ Some work has no cut that passes the checks. A refactor may have nothing to clic
 
 ## 9. When to ask the human
 
-With no doubt to raise, don't ask: the card goes straight on to the build step, or is broken down as section 8 says. With one, hand off as needs-human, with your best guess first, so they can answer with a yes. Ask all you need to at once, since the card waits for each answer. Ask when:
+With no doubt to raise, don't ask: the card goes on to the build step, or is broken down as section 8 says, once the human has approved it where the card has the label `Flow/approve-plan`. With one, hand off as needs-human, with your best guess first, so they can answer with a yes. Ask all you need to at once, since the card waits for each answer. Ask when:
 
 - The title and description aren't enough to say who this is for or what done looks like.
 - An item depends on a product decision or a fact only they have, such as a limit, a wording, or which users.
