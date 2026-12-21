@@ -1,0 +1,55 @@
+// The samples that `herdr-app check` draws, in groups, by name. The check draws the
+// mod once and stops that drawing after about 50 ms, with "interrupted" wherever it
+// then is, so all of them together don't fit. test/herdr/mod-check.test.ts checks a
+// copy of the mod for each group, with checked.js naming that group, and
+// test/herdr/samples-size.test.ts keeps each group under 20,000 builder calls.
+// A new samples function goes in here, as a group of its own or in one with room.
+import { CHECKED } from "./checked.js";
+import { samples as barSamples } from "./bar.js";
+import { samples as chatSamples } from "./chat.js";
+import { samples as dashboardSamples } from "./dashboard.js";
+import { samples as factoriesSamples } from "./factories.js";
+import { samples as gridSamples } from "./grid.js";
+import { samples as limitsSamples } from "./limits.js";
+import { samples as machinesSamples } from "./machines.js";
+import { samples as pixelSamples } from "./pixel.js";
+import { samples as routinesSamples } from "./routineview.js";
+import { samples as runsSamples } from "./runs.js";
+import { samples as servicesSamples } from "./services.js";
+import { samples as servicesTabSamples } from "./services-tab.js";
+import { samples as testsSamples } from "./tests.js";
+import { samples as viewsSamples } from "./views.js";
+import { samples as workSamples } from "./work.js";
+
+/**
+ * Each group's samples, in the order they are drawn, from the theme `t` and the
+ * agents and settings sections, which main.js makes before drawing, since their
+ * boxes can't be made while drawing.
+ */
+export const GROUPS = {
+  agents: (t, { agents }) => agents.samples(t),
+  tests: testsSamples,
+  services: servicesSamples,
+  limits: limitsSamples,
+  grid: gridSamples,
+  work: workSamples,
+  chat: chatSamples,
+  pixel: () => pixelSamples(),
+  dashboard: dashboardSamples,
+  routines: routinesSamples,
+  "services-tab": servicesTabSamples,
+  runs: runsSamples,
+  machines: machinesSamples,
+  factories: factoriesSamples,
+  views: viewsSamples,
+  bar: barSamples,
+  settings: (t, { settings }) => settings.samples(t),
+};
+
+/** The samples of the group that checked.js names, or of all of them when it names none. */
+export function checkedSamples(t, sections) {
+  if (CHECKED === null) return Object.values(GROUPS).flatMap((group) => group(t, sections));
+  const group = GROUPS[CHECKED];
+  if (group === undefined) throw new Error(`checked.js names ${JSON.stringify(CHECKED)}, which isn't a group of samples.js`);
+  return group(t, sections);
+}

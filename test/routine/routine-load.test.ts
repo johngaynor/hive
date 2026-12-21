@@ -9,6 +9,7 @@ import type { TestContext } from "node:test";
 import { readLines } from "../../src/card/log.ts";
 import type { Use } from "../../src/tests/compute.ts";
 import { markReader } from "../../src/tests/marks.ts";
+import type { Marks } from "../../src/tests/marks.ts";
 import { keepRun } from "../../src/tests/runs.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { git } from "../../src/git/git.ts";
@@ -24,10 +25,28 @@ const uses = () => readLines<Use>(path.join(process.env.HOME!, ".hive/compute.js
 /** A just that keeps two processors busy for 4 seconds, then stops them for 2 and ends them. So every process lives until the end, and all of their time is seen. */
 const BUSY = "while :; do :; done & a=$!; while :; do :; done & b=$!; sleep 4; kill -STOP $a $b; sleep 2; kill -KILL $a $b; wait; exit 0";
 
-/** Each row is where the tests run, and what has them run there. */
-const WHERE: [where: string, start: (t: TestContext) => Promise<unknown>][] = [
+/**
+ * A just that reports test files as they start and end, in the report that
+ * HIVE_TESTS_REPORT names: a.test.ts for 2 seconds, then one with a mark in its
+ * name for 3, then c.test.ts, which never ends. It notes in `noted` the second
+ * that it began, and then the second of each line that it reports, a line each.
+ */
+function filesJust(noted: string): string {
+  const say = (line: string) => `printf '${line}\\n' >> "$HIVE_TESTS_REPORT"; date +%s >> '${noted}/lines'`;
+  return [`date +%s > '${noted}/began'`, say("started a.test.ts"), "sleep 2", say("ended a.test.ts"), say("started b\\036.test.ts"), "sleep 3", say("ended b\\036.test.ts"), say("started c.test.ts"), "exit 0"].join("; ");
+}
+
+/** A folder for filesJust to note in. */
+function notedIn(t: TestContext): string {
+  const noted = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-noted-")));
+  t.after(() => rmSync(noted, { recursive: true }));
+  return noted;
+}
+
+/** Each row is where the tests run, and what has them run there, with `just` as the tests. */
+const WHERE: [where: string, start: (t: TestContext, just: string) => Promise<unknown>][] = [
   ["with no dispatcher", async () => {}],
-  ["through the dispatcher", (t) => startDispatcher(t, BUSY)],
+  ["through the dispatcher", (t, just) => startDispatcher(t, just)],
 ];
 
 /** What the answer of a routine's agent that finds nothing says. */
@@ -39,7 +58,7 @@ const GIT_FILES = 'ls "$(git rev-parse --git-dir)" > "$here/git-files"';
 for (const [where, start] of WHERE) {
   test(`${where}, a routine's run of the tests keeps how much processor time it had taken each second, beside its output and in the report's folder, and its agent is told of it`, { timeout: LIMIT }, async (t) => {
     setEnv(t, "HIVE_LOAD_EVERY", "1");
-    await start(t);
+    await start(t, BUSY);
     const folder = commands(t, { just: BUSY, claude: `here=$(dirname "$0"); cat > "$here/message"; hive test >> "$here/said" 2>&1; cp -R .hive-runs "$here/given"; printf '%s' '${NOTHING}'` });
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("justfile");
@@ -65,12 +84,41 @@ for (const [where, start] of WHERE) {
     const { cpu } = uses().at(-1)!;
     assert.ok(last <= cpu && last >= 0.9 * cpu, `the last sample, ${last}, is within 10% of the run's cpu, ${cpu}`);
     assert.ok(readFileSync(path.join(folder, "message"), "utf8").includes("run-1-load.txt"), "the agent is told of the file");
+    for (const where of [path.dirname(report.file), path.join(folder, "given")]) assert.ok(!readdirSync(where).includes("run-1-files.txt"), `tests that report no files keep none in ${where}`);
+  });
+
+  test(`${where}, a routine's run of the tests keeps when each test file that ended ran, beside its output and in the report's folder, and its agent is told of it`, { timeout: LIMIT }, async (t) => {
+    const noted = notedIn(t);
+    const just = filesJust(noted);
+    await start(t, just);
+    const folder = commands(t, { just, claude: `here=$(dirname "$0"); cat > "$here/message"; hive test >> "$here/said" 2>&1; cp -R .hive-runs "$here/given"; printf '%s' '${NOTHING}'` });
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("justfile");
+    const report = (await runRoutine(FLAKY, checkout))!;
+    assert.ok(report.text.startsWith("1 run on "), report.text);
+
+    const kept = readFileSync(path.join(path.dirname(report.file), "run-1-files.txt"), "utf8");
+    assert.equal(readFileSync(path.join(folder, "given/run-1-files.txt"), "utf8"), kept, "the agent's copy is the report's");
+    const lines = kept.trimEnd().split("\n").map((line) => {
+      const [, start, end, file] = /^(\d+) (\d+) (.+)$/.exec(line) ?? assert.fail(`a line is <start> <end> <file>: ${kept}`);
+      return { start: Number(start), end: Number(end), file };
+    });
+    assert.deepEqual(lines.map(({ file }) => file), ["a.test.ts", "b␞.test.ts"], "only the files that ended, in the order they started, with no mark in a name");
+    const began = Number(readFileSync(path.join(noted, "began"), "utf8"));
+    const [aStart, aEnd, bStart, bEnd] = readFileSync(path.join(noted, "lines"), "utf8").trimEnd().split("\n").map((second) => Number(second) - began) as [number, number, number, number];
+    const truth = [[aStart, aEnd], [bStart, bEnd]];
+    lines.forEach(({ start, end }, i) => {
+      assert.ok(Math.abs(start - truth[i]![0]!) <= 5 && Math.abs(end - truth[i]![1]!) <= 5, `${kept} is within 5 seconds of ${JSON.stringify(truth)}`);
+      assert.ok(start <= end, kept);
+    });
+    assert.ok(readFileSync(path.join(folder, "message"), "utf8").includes("run-1-files.txt"), "the agent is told of the file");
   });
 
   test(`${where}, a run that isn't a routine's keeps no load and prints no mark of it`, { timeout: LIMIT }, async (t) => {
     setEnv(t, "HIVE_LOAD_EVERY", "1");
-    await start(t);
-    commands(t, { just: BUSY });
+    const just = filesJust(notedIn(t));
+    await start(t, just);
+    commands(t, { just });
     const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
     commitToOrigin("justfile");
     git(checkout, "pull", "--quiet");
@@ -84,7 +132,7 @@ for (const [where, start] of WHERE) {
 test("a routine's run of the tests that its agent stops keeps no load, as it keeps no output, and leaves no file of it in git's folder", { timeout: LIMIT }, async (t) => {
   setEnv(t, "HIVE_LOAD_EVERY", "1");
   const folder = commands(t, {
-    just: 'touch "$(dirname "$0")/began"; while :; do sleep 0.05; done',
+    just: `printf 'started a.test.ts\\nended a.test.ts\\n' >> "$HIVE_TESTS_REPORT"; touch "$(dirname "$0")/began"; while :; do sleep 0.05; done`,
     claude: `here=$(dirname "$0"); hive test > /dev/null 2>&1 & tests=$!
 until [ -e "$here/began" ]; do sleep 0.05; done; sleep 2; kill -TERM $tests; wait $tests
 ${GIT_FILES}; mkdir -p .hive-runs; ls .hive-runs > "$here/given"; printf '%s' '${NOTHING}'`,
@@ -96,38 +144,47 @@ ${GIT_FILES}; mkdir -p .hive-runs; ls .hive-runs > "$here/given"; printf '%s' '$
   assert.doesNotMatch(readFileSync(path.join(folder, "git-files"), "utf8"), /hive-routine-load-/);
 });
 
-/** Each row is what a run hands keepRun of its load, with its cpu, and what is kept of that. */
-const LOADS: [what: string, load: string | undefined, cpu: number | undefined, kept: string | undefined][] = [
-  ["an old worker's run, which hands none", undefined, 3, undefined],
-  ["a run whose samples pass its cpu, which go down to that", "processors 4\n1 2.00\n2 9.50\n", 8, "processors 4\n1 2.00\n2 8.00\n"],
-  ["a run whose cpu isn't known", "processors 4\n1 2.00\n", undefined, "processors 4\n1 2.00\n"],
+/** Each row is what a run hands keepRun of its load and of when its test files ran, with its cpu, and what is kept of each. */
+const LOADS: [what: string, load: string | undefined, files: string | undefined, cpu: number | undefined, kept: string | undefined][] = [
+  ["an old worker's run, which hands none", undefined, undefined, 3, undefined],
+  ["a run whose samples pass its cpu, which go down to that", "processors 4\n1 2.00\n2 9.50\n", "0 2 a.test.ts\n1 3 b c.test.ts\n", 8, "processors 4\n1 2.00\n2 8.00\n"],
+  ["a run whose cpu isn't known", "processors 4\n1 2.00\n", undefined, undefined, "processors 4\n1 2.00\n"],
 ];
 
-for (const [what, load, cpu, kept] of LOADS) {
-  test(`keepRun keeps the output of ${what}, and ${kept === undefined ? "no load" : "its load beside it"}`, async (t) => {
+for (const [what, load, files, cpu, kept] of LOADS) {
+  test(`keepRun keeps the output of ${what}, and ${kept === undefined ? "no load" : "its load beside it"}, and ${files === undefined ? "no times of its files" : "when its files ran"}`, async (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
     t.after(() => rmSync(folder, { recursive: true }));
-    const { run } = await keepRun(checkout, folder, async (out, give) => {
+    const { run } = await keepRun(checkout, folder, async (out, give, giveFiles) => {
       writeSync(out, "printed\n");
       if (load !== undefined) give(load);
+      if (files !== undefined) giveFiles(files);
       return { code: 0, stopped: false, seconds: 1, cpu };
     });
     assert.equal(run?.n, 1);
     for (const where of [folder, path.join(checkout, ".hive-runs")]) {
       assert.equal(readFileSync(path.join(where, "run-1.txt"), "utf8"), "printed\n");
-      const file = path.join(where, "run-1-load.txt");
-      assert.equal(kept === undefined ? readdirSync(where).includes("run-1-load.txt") : readFileSync(file, "utf8"), kept ?? false, where);
+      for (const [name, wanted] of [["run-1-load.txt", kept], ["run-1-files.txt", files]] as const) {
+        assert.equal(wanted === undefined ? readdirSync(where).includes(name) : readFileSync(path.join(where, name), "utf8"), wanted ?? false, `${name} in ${where}`);
+      }
     }
   });
 }
 
-test("markReader takes the load out of what the tests printed, also when it comes a byte at a time, and hands it on whole", () => {
-  const loads: string[] = [];
-  const { read, rest } = markReader({ count: () => {}, load: (text) => loads.push(text) });
-  const load = "processors 10\n1 0.50\n2 1.25\n";
-  let text = "";
-  for (const byte of Buffer.from(`before\n\x1eload\n${load}\x1eafter\n`)) text += read(Buffer.from([byte]));
-  assert.equal(text + rest(), "before\nafter\n");
-  assert.deepEqual(loads, [load]);
-});
+/** Each row is a mark that markReader takes out, what it is told of it by, and what that is told. */
+const MARKS: [name: keyof Marks & ("load" | "files"), mark: string, told: string][] = [
+  ["load", "\x1eload\nprocessors 10\n1 0.50\n2 1.25\n\x1e", "processors 10\n1 0.50\n2 1.25\n"],
+  ["files", "\x1efiles\n0 2 a.test.ts\n3 7 test/b␞ é.test.ts\n\x1e", "0 2 a.test.ts\n3 7 test/b␞ é.test.ts\n"],
+];
+
+for (const [name, mark, told] of MARKS) {
+  test(`markReader takes the ${name} mark out of what the tests printed, also when it comes a byte at a time, and hands it on whole`, () => {
+    const heard: string[] = [];
+    const { read, rest } = markReader({ count: () => {}, [name]: (text: string) => heard.push(text) });
+    let text = "";
+    for (const byte of Buffer.from(`before\n${mark}after\n`)) text += read(Buffer.from([byte]));
+    assert.equal(text + rest(), "before\nafter\n");
+    assert.deepEqual(heard, [told]);
+  });
+}

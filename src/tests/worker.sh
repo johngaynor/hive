@@ -12,7 +12,8 @@
 # file that HIVE_TESTS_REPORT names.
 # Once they have ended, it puts there how much processor time they took, and which
 # failed with what is said of each, and then their load: how much processor time
-# they had taken every few seconds, as overdue.sh notes it.
+# they had taken every few seconds, as overdue.sh notes it, and when each test
+# file that ended ran, when they report those.
 # When all have reported and the run still goes on a minute later, or when none
 # has reported for 5 minutes, it ends the run, which has then failed. In the
 # second case it also says which test files were still running, when the tests
@@ -197,7 +198,7 @@ tests_failed() {
 }
 
 # Says so every second that it has changed, and ends the run when it is overdue.
-# It notes the load of the run too, for the end of this script.
+# It notes the load of the run too, and when its test files ran, for the end of this script.
 keep_counting() {
   local before= count overdue
   exec 5>&2 2> /dev/null
@@ -213,6 +214,8 @@ keep_counting() {
     sample
     keep "$spent" spent
     keep "$load" load
+    note_files "$report"
+    keep "$timed_read$nl$timed" timed # In one file, so that the two agree when this is killed partway.
     if [ "$overdue" = 0 ]; then
       ! stop_run "$report" || : > "$book/overdue"
       return
@@ -329,6 +332,13 @@ spent=$(cat "$book/spent" 2> /dev/null)
 load=$(cat "$book/load" 2> /dev/null)
 sample end
 load_mark
+# When each test file ran, as the counter last noted it, with what came since.
+timed=$(cat "$book/timed" 2> /dev/null)
+timed_read=${timed%%"$nl"*}
+case $timed in *"$nl"*) timed=${timed#*"$nl"} ;; *) timed= ;; esac
+case $timed_read in '' | *[!0-9]*) timed_read=0 timed= ;; esac
+note_files "$report"
+files_mark
 [ "$code" != 255 ] || code=1
 [ "$code" != 254 ] || code=1
 [ ! -e "$book/overdue" ] || code=254
