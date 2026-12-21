@@ -47,20 +47,24 @@ interface Runs {
  * all is put in RUNS_FOLDER. A run that was stopped isn't kept. `work` hands
  * over the load of the run, as markReader gives it, when it has one, and that is
  * kept beside its output, with no sample above the processor time of the run.
- * A worker from before hive noted the load hands over none.
+ * A worker from before hive noted the load hands over none. So it is with when
+ * each test file that ended ran, which is kept beside the output too, when the
+ * tests reported their files and one of them ended.
  */
-export async function keepRun(checkout: string, folder: string, work: (out: number, load: (lines: string) => void) => Promise<Tested>): Promise<{ tested: Tested; run: Ended | null }> {
+export async function keepRun(checkout: string, folder: string, work: (out: number, load: (lines: string) => void, files: (lines: string) => void) => Promise<Tested>): Promise<{ tested: Tested; run: Ended | null }> {
   const output = fileOf(checkout, `hive-routine-output-${process.pid}.txt`);
   const out = openOwn(output, "w"); // One file for all of it, so that it stays in order, and a process that is left over holds up nothing.
   let load: string | undefined;
+  let files: string | undefined;
   try {
-    const tested = await work(out, (lines) => (load = lines));
+    const tested = await work(out, (lines) => (load = lines), (lines) => (files = lines));
     if (tested.stopped) return { tested, run: null };
     return await alone(checkout, () => {
       const { ended, problem } = readRuns(checkout);
       const run = { n: ended.length + 1, passed: tested.code === 0, seconds: tested.seconds, on: tested.on };
       renameSync(output, path.join(folder, outputOf(run.n)));
       if (load !== undefined) writeOwn(path.join(folder, loadOf(run.n)), cappedAt(load, tested.cpu));
+      if (files !== undefined && files !== "") writeOwn(path.join(folder, filesOf(run.n)), files);
       const all = [...ended, run];
       saveRuns(checkout, { ended: all, problem });
       give(checkout, folder, all);
@@ -100,11 +104,11 @@ function cappedAt(load: string, cpu: number | undefined): string {
   return load.replace(/^(\d+) (\d+\.\d\d)$/gm, (line, second: string, spent: string) => (Number(spent) > cpu ? `${second} ${cpu.toFixed(2)}` : line));
 }
 
-/** Puts the list of the runs and a copy of what each printed, and of its load where it has one, where the agent can read them. The agent may wait for the newest run's file, so that comes last, and each is there only once it is whole. */
+/** Puts the list of the runs and a copy of what each printed, and of its load and when its test files ran where it has those, where the agent can read them. The agent may wait for the newest run's file, so that comes last, and each is there only once it is whole. */
 function give(checkout: string, folder: string, runs: Ended[]): void {
   const given = path.join(checkout, RUNS_FOLDER);
-  const loads = (n: number) => (existsSync(path.join(folder, loadOf(n))) ? [loadOf(n)] : []);
-  const names = [RUNS_LIST, ...runs.flatMap(({ n }) => [...loads(n), outputOf(n)])];
+  const beside = (n: number) => [loadOf(n), filesOf(n)].filter((name) => existsSync(path.join(folder, name)));
+  const names = [RUNS_LIST, ...runs.flatMap(({ n }) => [...beside(n), outputOf(n)])];
   // The tests may have changed it, when they ran in the checkout.
   if (!lstatSync(given, { throwIfNoEntry: false })?.isDirectory()) rmSync(given, { force: true });
   mkdirSync(given, { recursive: true, mode: 0o700 });
@@ -142,6 +146,11 @@ export function outputOf(n: number): string {
 /** The name of the file that has the load of run `n`: how much processor time it had taken, every few seconds. */
 export function loadOf(n: number): string {
   return `run-${n}-load.txt`;
+}
+
+/** The name of the file that has when each test file of run `n` that ended ran. */
+export function filesOf(n: number): string {
+  return `run-${n}-files.txt`;
 }
 
 /** Such as `Run 1 passed, in 12 seconds, on this Mac: run-1.txt`. */

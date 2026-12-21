@@ -6,37 +6,53 @@ import { registerHooks } from "node:module";
 
 const NO_CX = "cx is no longer valid: it was captured during an earlier call and used later. Use cx.spawn or take cx from the callback arguments instead.";
 
-/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `asked` what each was given, `hcs` what each `hc` was given, which starts a terminal "t1", `hcEnds` how each `hc` ends instead, or null, `written` what each `writeTextFile` was given, `unwritable` what that fails with, or null when it works, `runs` what Herdr was asked to do, `answer` what gives the answer of each, or null when each gives none, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `spaces` all the spaces when there isn't just that one, `panes` and `terminals` those of Herdr, `layout` the layout, and `visible` whether the window can be seen. */
+/** What the stand-ins keep, for a test to set and look at. `reads` has what ends each `exec`, `asked` what each was given, `hcs` what each `hc` was given, which starts a terminal "t1", `hcEnds` how each `hc` ends instead, or null, `written` what each `writeTextFile` was given, `unwritable` what that fails with, or null when it works, `runs` what Herdr was asked to do, `answer` what gives the answer of each, or null when each gives none, `kept` and `sets` what is shared, `space` the id of the active space, `tabs` the tabs in it, `spaces` all the spaces when there isn't just that one, `panes` and `terminals` those of Herdr, `layout` the layout, `visible` whether the window can be seen, `elements` how many elements were made, and `calls` how many builder calls were made: each element made, and each method called on one. */
 export const world: any = {};
 
 /** Starts a test with nothing read or kept, in the space s1, with a window that can be seen. `more` is what differs. */
 export function newWorld(more: object = {}): void {
-  Object.assign(world, { reads: [], asked: [], hcs: [], hcEnds: null, written: [], unwritable: null, runs: [], answer: null, sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, visible: true }, more);
+  Object.assign(world, { reads: [], asked: [], hcs: [], hcEnds: null, written: [], unwritable: null, runs: [], answer: null, sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, visible: true, elements: 0, calls: 0 }, more);
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, whether it is bold, background, border colour as `edge`, width, height, id, opacity, tooltip, what a click does and what the pointer coming onto it or leaving it does, as `hover`. */
+/** `method`, counted in `world.calls` each time it is called. */
+function counted(method: (...args: any[]) => any): (...args: any[]) => any {
+  return (...args) => {
+    world.calls = (world.calls ?? 0) + 1;
+    return method(...args);
+  };
+}
+
+/** An element that takes every method of the kit's, and keeps its text, colour, whether it is bold, background, border colour as `edge`, width, height, place as `atLeft` and `atTop`, id, opacity, tooltip, what a click does and what the pointer coming onto it or leaving it does, as `hover`. */
 function element(): any {
+  world.elements = (world.elements ?? 0) + 1;
+  world.calls = (world.calls ?? 0) + 1;
   const node: any = { texts: [], kids: [] };
   const proxy: any = new Proxy(node, {
     get(target, name: string) {
       if (name in target) return target[name];
-      if (name === "child") return (kid: any) => (target.kids.push(kid), proxy);
-      if (name === "children") return (kids: any[]) => (target.kids.push(...kids), proxy);
-      if (name === "when") return (condition: boolean, build: (el: any) => any) => (condition ? build(proxy) : proxy);
-      if (name === "id") return (id: string) => ((target.elementId = id), proxy);
-      if (name === "opacity") return (value: number) => ((target.alpha = value), proxy);
-      if (name === "text_color") return (color: string) => ((target.color = color), proxy);
-      if (name === "font_semibold") return () => ((target.bold = true), proxy);
-      if (name === "bg") return (color: string) => ((target.fill = color), proxy);
-      if (name === "w") return (width: number | string) => ((target.wide = width), proxy);
-      if (name === "h") return (height: number | string) => ((target.high = height), proxy);
-      if (name === "tooltip") return (text: string) => ((target.tip = text), proxy);
-      if (name === "on_click") return (click: (event: object, cx: object) => void) => ((target.click = click), proxy);
-      if (name === "on_hover") return (hover: (hovered: boolean, cx: object) => void) => ((target.hover = hover), proxy);
-      if (name === "border_color") return (color: string) => ((target.edge = color), proxy);
-      return () => proxy;
+      return counted(method(target, name));
     },
   });
+  /** What the method `name` of the element does. */
+  function method(target: any, name: string): (...args: any[]) => any {
+    if (name === "child") return (kid: any) => (target.kids.push(kid), proxy);
+    if (name === "children") return (kids: any[]) => (target.kids.push(...kids), proxy);
+    if (name === "when") return (condition: boolean, build: (el: any) => any) => (condition ? build(proxy) : proxy);
+    if (name === "id") return (id: string) => ((target.elementId = id), proxy);
+    if (name === "opacity") return (value: number) => ((target.alpha = value), proxy);
+    if (name === "text_color") return (color: string) => ((target.color = color), proxy);
+    if (name === "font_semibold") return () => ((target.bold = true), proxy);
+    if (name === "bg") return (color: string) => ((target.fill = color), proxy);
+    if (name === "w") return (width: number | string) => ((target.wide = width), proxy);
+    if (name === "h") return (height: number | string) => ((target.high = height), proxy);
+    if (name === "left") return (left: number) => ((target.atLeft = left), proxy);
+    if (name === "top") return (top: number) => ((target.atTop = top), proxy);
+    if (name === "tooltip") return (text: string) => ((target.tip = text), proxy);
+    if (name === "on_click") return (click: (event: object, cx: object) => void) => ((target.click = click), proxy);
+    if (name === "on_hover") return (hover: (hovered: boolean, cx: object) => void) => ((target.hover = hover), proxy);
+    if (name === "border_color") return (color: string) => ((target.edge = color), proxy);
+    return () => proxy;
+  }
   return proxy;
 }
 
