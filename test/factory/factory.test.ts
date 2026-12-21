@@ -34,7 +34,8 @@ test("the default factory reads as plan, build, review, qa, pr, with research fi
   assert.deepEqual(steps.map(({ model }) => model), ["opus", "opus", "opus", "opus", "opus", "opus", "sonnet"], "only pr, the mechanical step, runs on a smaller model");
   assert.equal(factory.steps.fast!.outputs, factory.steps.build!.outputs, "fast hands off what build does");
   assert.deepEqual(steps.filter(({ web }) => web).map(({ name }) => name), ["research"], "no step that builds or pushes reads strangers' pages");
-  assert.deepEqual(steps.filter(({ push }) => !push).map(({ name }) => name), ["research"], "the step that reads them may not push");
+  assert.deepEqual(steps.map(({ name, may }) => [name, may]), [["research", "edit"], ["fast", "change"], ["plan", "change"], ["build", "change"], ["review", "read"], ["qa", "change"], ["pr", "change"]], "the step that reads them may not push, and the reviewer may only read");
+  assert.deepEqual(graphOf(factory).steps.map(({ may }) => may), steps.map(({ may }) => may), "the graph has them too");
   assert.deepEqual(steps.filter(({ findings }) => findings).map(({ name }) => name), ["review"], "only review gives its findings to the log");
   assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/research"]], "only pr gives cards, which start at research");
   assert.deepEqual(steps.map(({ services }) => services), ["none", "data", "none", "data", "all", "all", "all"], "fast and build have the data, and review, qa and pr the whole stack, which stays up across them");
@@ -164,10 +165,17 @@ test("a step runs on its own model, or else its agent's, or else the factory's",
   assert.deepEqual(models(), ["opus", "opus", "opus", "haiku", "fable", "opus", "opus"]);
 });
 
-test("a step of an agent that isn't the main one can have x-push: false", (t) => {
+test("without x-may, a step of the main agent may change and a step of any other may only read", (t) => {
   const folder = copyOfDefault(t);
-  swap(folder, "factory.yaml", "worker: reviewer ", "x-push: false\n      worker: reviewer ");
-  assert.equal(readFactory(folder).steps.review!.push, false);
+  const file = path.join(folder, "factory.yaml");
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^ +x-may: .*\n/gm, ""));
+  assert.deepEqual(Object.values(readFactory(folder).steps).map(({ name, may }) => [name, may]), [["research", "change"], ["fast", "change"], ["plan", "change"], ["build", "change"], ["review", "read"], ["qa", "change"], ["pr", "change"]]);
+});
+
+test("a step of the main agent can have x-may: read", (t) => {
+  const folder = copyOfDefault(t);
+  swap(folder, "factory.yaml", "x-may: edit ", "x-may: read ");
+  assert.equal(readFactory(folder).steps.research!.may, "read");
 });
 
 /** Each row is what the reviewer's worker.md has in place of `workerRole: review`, and the role that its agent then has. A missing or null role is custom, as OFS says. */
@@ -247,9 +255,27 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["nothing for whether a step has the web", "factory.yaml", "to: build\n", "to: build\n      x-web: null\n", "factory.yaml plan: its x-web must be true or false"],
   ["text for whether a step gives its findings", "factory.yaml", "to: build\n", 'to: build\n      x-findings: "true"\n', "factory.yaml plan: its x-findings must be true or false"],
   ["nothing for whether a step gives its findings", "factory.yaml", "to: build\n", "to: build\n      x-findings: null\n", "factory.yaml plan: its x-findings must be true or false"],
-  ["text for whether a step may push", "factory.yaml", "to: build\n", 'to: build\n      x-push: "false"\n', "factory.yaml plan: its x-push must be true or false"],
-  ["nothing for whether a step may push", "factory.yaml", "to: build\n", "to: build\n      x-push: null\n", "factory.yaml plan: its x-push must be true or false"],
-  ["x-push: true on a step of an agent that isn't the main one", "factory.yaml", "worker: reviewer ", "x-push: true\n      worker: reviewer ", "factory.yaml review: its x-push can only be true for a step of foreman, the blueprint's worker, since any other agent can only read"],
+  ...["write", "null", '"push"', "true", "[edit]"].map((value): [string, string, string, string, string] => [
+    `x-may: ${value} on a step`,
+    "factory.yaml",
+    "x-may: change\n      x-services: none\n",
+    `x-may: ${value}\n      x-services: none\n`,
+    "factory.yaml plan: its x-may must be read, edit or change",
+  ]),
+  ...["edit", "change"].map((value): [string, string, string, string, string] => [
+    `x-may: ${value} on a step of an agent that isn't the main one`,
+    "factory.yaml",
+    "x-may: read ",
+    `x-may: ${value} `,
+    "factory.yaml review: its x-may can only be read for a step of reviewer, since only foreman, the blueprint's worker, may change files",
+  ]),
+  ...["false", "true"].map((value): [string, string, string, string, string] => [
+    `x-push: ${value} on a step`,
+    "factory.yaml",
+    "x-web: true ",
+    `x-push: ${value}\n      x-web: true `,
+    "factory.yaml research: x-push is gone: write x-may: edit in place of x-push: false, and take out x-push: true",
+  ]),
   ["text for whether a step keeps its services up", "factory.yaml", "to: build\n", 'to: build\n      x-keep-services: "true"\n', "factory.yaml plan: its x-keep-services must be true or false"],
   ["nothing for whether a step keeps its services up", "factory.yaml", "to: build\n", "to: build\n      x-keep-services: null\n", "factory.yaml plan: its x-keep-services must be true or false"],
   ["a word for a step's services that isn't one", "factory.yaml", "x-services: none\n", "x-services: database\n", "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
@@ -297,6 +323,8 @@ const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["two steps", blueprint("to: tell }, tell: { worker: one, prompt: Tell., to: end"), "factory.yaml: it has 2 steps, and hive runs only one in a routine"],
   ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
   ["the web", blueprint("to: end, x-web: true"), "factory.yaml look: it has x-web, and a routine's agent can't use the web"],
+  ...["read", "edit", "change"].map((value): [string, string, string] => [`x-may: ${value}`, blueprint(`to: end, x-may: ${value}`), "factory.yaml look: it has x-may, and what a routine's agent may do is fixed"]),
+  ["x-push", blueprint("to: end, x-push: false"), "factory.yaml look: x-push is gone: write x-may: edit in place of x-push: false, and take out x-push: true"],
   ["an empty label for its card", blueprint('to: end, x-card: " "'), "factory.yaml look: its x-card must be the name of a label"],
   ["nothing for its card's label", blueprint("to: end, x-card: null"), "factory.yaml look: its x-card must be the name of a label"],
   ["a list for its card's label", blueprint("to: end, x-card: [Flow/research]"), "factory.yaml look: its x-card must be the name of a label"],

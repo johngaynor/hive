@@ -15,7 +15,7 @@ blueprint:
       worker: foreman
       x-model: opus
       x-web: true               # the only step that can search the web and read pages
-      x-push: false             # so a page that steers it can't have it commit, push or open a pull request
+      x-may: edit               # it may change files, but not commit, push or open a pull request, so a page that steers it can't have it push: read, edit or change
       x-services: none          # the repo's services that are up while it runs: none, data, all, or a list of their names
       prompt: { file: stages/research.md }
       outputs: The Research section, with what the human approved and turned down at its end.
@@ -25,6 +25,7 @@ blueprint:
     fast:                       # plans, builds and runs the tests of what changed, in one step, with no review or qa after it
       worker: foreman
       x-model: opus
+      x-may: change             # it may change files, commit, push and open a pull request
       x-services: data          # as build has
       x-tests: first            # its runs of the tests go out before every other run that waits in the dispatcher's queue
       prompt: { file: stages/fast.md }
@@ -33,6 +34,7 @@ blueprint:
     plan:
       worker: foreman
       x-model: opus
+      x-may: change
       x-services: none
       prompt: { file: stages/plan.md }
       outputs: The plan, on one page.
@@ -42,6 +44,7 @@ blueprint:
     build:
       worker: foreman
       x-model: opus
+      x-may: change
       x-services: data          # the repo's databases and caches, such as postgres and redis
       prompt: { file: stages/build.md }
       outputs: What changed, and how each Done when item is met.
@@ -49,6 +52,7 @@ blueprint:
     review:
       worker: reviewer          # a separate agent
       x-model: opus
+      x-may: read               # the only one that a worker other than the blueprint's can have
       x-services: all           # the whole stack, to check the change running
       x-findings: true          # the grade and class of each finding go to hive's log
       prompt: { file: stages/review.md }
@@ -60,6 +64,7 @@ blueprint:
     qa:
       worker: foreman
       x-model: opus
+      x-may: change
       x-services: all           # as review has, so that the stack stays up from review to pr
       prompt: { file: stages/qa.md }
       outputs: Each Done when item that shows in the app, seen to work or not, and the folder that hive test kept, or why there was nothing to try.
@@ -69,6 +74,7 @@ blueprint:
     pr:
       worker: foreman
       x-model: sonnet
+      x-may: change
       x-card: Flow/research     # for a failed check that the change doesn't explain, since research looks for the cause
       x-services: all           # as review and qa have, so that the stack stays up across them
       x-keep-services: true     # the stack stays up while the pull request waits, and gives up its slot to a card that needs one

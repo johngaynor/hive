@@ -218,7 +218,7 @@ Each subject has a doc of its own in `docs/`:
 - [What an agent can do](docs/what-an-agent-can-do.md): what each step's agent may read, run and change.
 - [Designs on claude.ai](docs/designs-on-claude-ai.md): designs that a card, a repo or a space names.
 - [Local services](docs/local-services.md): the services that a repo's cards need, such as a database or its app.
-- [A step's keys](docs/step-keys.md): the keys of a step or a gate in `factory.yaml`: `x-model`, `x-web`, `x-push`, `x-findings`, `x-services` and `x-label`.
+- [A step's keys](docs/step-keys.md): the keys of a step or a gate in `factory.yaml`: `x-model`, `x-web`, `x-may`, `x-findings`, `x-services` and `x-label`.
 - [The code](docs/the-code.md): how hive's own code is laid out.
 
 ## The default factory
@@ -233,7 +233,7 @@ Each subject has a doc of its own in `docs/`:
 
 **A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. [A chat in Herdr](docs/your-cards-in-herdr.md#your-cards-in-herdr) does that for a card that it makes. hive makes neither the label nor the group. The card then starts at one more step, before plan:
 
-- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. It lists what is worth doing, and changes nothing. No other step can use the web, and plan starts a session of its own, with only what research handed off. Research [can't commit, push or open a pull request](docs/step-keys.md#keeping-a-step-from-pushing).
+- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. It lists what is worth doing, and changes nothing. No other step can use the web, and plan starts a session of its own, with only what research handed off. Research has [`x-may: edit`](docs/step-keys.md#what-a-steps-agent-may-do), so it can't commit, push or open a pull request.
 - **It always asks you which of those things to do:** all, some by number, or none. `hive answer "Do 1 and 3"` has plan go on with those alone. You can also have it look further, as often as you like.
 - **With nothing approved the run ends there,** with no pull request, so the card shows as **No PR**. Its worktree and its issue are then yours to clear away and close.
 

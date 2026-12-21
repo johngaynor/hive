@@ -230,7 +230,12 @@ const handoff = (step: string, next: string | null, more: Partial<Handoff> = {})
 /** The default factory with a step after pr that only the reviewer runs, and that can't push. */
 const checked: Factory = {
   ...factory,
-  steps: { ...factory.steps, pr: { ...factory.steps.pr!, next: [{ step: "check", when: "" }] }, check: { ...factory.steps.review!, name: "check", push: false, next: [{ step: END, when: "" }] } },
+  steps: { ...factory.steps, pr: { ...factory.steps.pr!, next: [{ step: "check", when: "" }] }, check: { ...factory.steps.review!, name: "check", may: "read", next: [{ step: END, when: "" }] } },
+};
+/** The default factory with a step after pr that the main agent runs, and that may change files but not push them. */
+const edited: Factory = {
+  ...factory,
+  steps: { ...factory.steps, pr: { ...factory.steps.pr!, next: [{ step: "tidy", when: "" }] }, tidy: { ...factory.steps.pr!, name: "tidy", may: "edit", next: [{ step: END, when: "" }] } },
 };
 const NOTE = { note: { problem: "conflicts with main", commit: "c1", text: "The pull request conflicts." } };
 
@@ -238,10 +243,11 @@ const NOTE = { note: { problem: "conflicts with main", commit: "c1", text: "The 
 const SENT_BACK: [what: string, factory: Factory, handoffs: Handoff[], step: string][] = [
   ["the default factory, which ends at pr", factory, [handoff("build", "review"), handoff("review", "pr"), handoff("pr", END, NOTE)], "pr"],
   ["a factory whose last step is the reviewer's", checked, [handoff("review", "pr"), handoff("pr", "check"), handoff("check", END, NOTE)], "pr"],
+  ["a factory whose last step is the main agent's with x-may: edit", edited, [handoff("review", "pr"), handoff("pr", "tidy"), handoff("tidy", END, NOTE)], "pr"],
   ["a factory where no step of the main agent that pushes ran", checked, [handoff("review", END, NOTE)], "review"],
 ];
 for (const [what, from, handoffs, step] of SENT_BACK) {
-  test(`what the watch saw sends a card back to the last step of the main agent that pushes, in ${what}`, () => {
+  test(`what the watch saw sends a card back to the last step of the main agent with x-may: change, in ${what}`, () => {
     assert.equal(position(from, { ...newRun("A card", "."), handoffs }).next, step);
   });
 }

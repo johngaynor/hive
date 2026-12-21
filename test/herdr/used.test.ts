@@ -326,7 +326,7 @@ for (const [what, part, file, name] of VIEWS) {
 /** A factory's graph of one step, as graphOf gives it, and what its flowchart says below its name. */
 const ONE = {
   name: "One",
-  steps: [{ name: "build", agent: "foreman", main: true, model: "opus", web: false, push: true, card: "", gates: [] }],
+  steps: [{ name: "build", agent: "foreman", main: true, model: "opus", web: false, may: "change", card: "", gates: [] }],
   starts: [{ step: "build" }],
   edges: [{ from: "build", to: "end" }],
 };
@@ -374,11 +374,11 @@ const FACTORIES: [what: string, label: string | null, said: object, texts: strin
       "hive's default",
       "start",
       "end",
-      ...["research", "foreman", "main session", "opus", "web", "push: false"],
+      ...["research", "foreman", "main session", "opus", "web", "may: edit"],
       ...["fast", "foreman", "main session", "opus"],
       ...["plan", "foreman", "main session", "opus"],
       ...["build", "foreman", "main session", "opus"],
-      ...["review", "reviewer", "fresh session", "opus"],
+      ...["review", "reviewer", "fresh session", "opus", "may: read"],
       ...["qa", "foreman", "main session", "opus"],
       ...["pr", "foreman", "main session", "sonnet", "card Flow/research"],
       "Flow/research",
@@ -464,13 +464,13 @@ for (const [what, label, said, texts, red] of FACTORIES) {
 const SMALL = {
   name: "Small",
   steps: [
-    { name: "draft", agent: "writer", main: true, model: "sonnet", web: false, push: true, card: "", gates: [] },
-    { name: "check", agent: "checker", main: false, model: "opus", web: false, push: true, card: "", gates: [] },
+    { name: "draft", agent: "writer", main: true, model: "sonnet", web: false, may: "change", card: "", gates: [] },
+    { name: "check", agent: "checker", main: false, model: "opus", web: false, may: "read", card: "", gates: [] },
   ],
   starts: [{ step: "draft" }],
   edges: [{ from: "draft", to: "check" }, { from: "check", to: "end", when: "It passed." }],
 };
-const SMALL_DRAWN = ["space's small", "start", "end", "draft", "writer", "main session", "sonnet", "check", "checker", "fresh session", "opus", "It passed."];
+const SMALL_DRAWN = ["space's small", "start", "end", "draft", "writer", "main session", "sonnet", "check", "checker", "fresh session", "opus", "may: read", "It passed."];
 /** The current space acme, with its own small and broken and hive's default in use, and other, which uses the same default of hive's. */
 const CLICKED = (mine = [factory("small", "space", { graph: SMALL }), factory("broken", "space", { graph: undefined, problems: ["factory.yaml: isn't YAML"] })]) =>
   says({ spaces: [space("acme", { factories: [...mine, factory("default", "hive", { used: true })] }), space("other")] });

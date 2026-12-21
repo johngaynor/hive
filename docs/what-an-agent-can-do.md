@@ -13,9 +13,9 @@ The main agent carries its session on from step to step. It starts a new one aft
 - **`git`** with `status`, `log`, `diff`, `show`, `add`, `commit`, `fetch`, `merge`, `push`, `checkout`, `restore`, `rm` or `mv`, and any arguments after that.
 - **`gh`** with `pr create`, `pr edit`, `pr view`, `pr list`, `pr checks`, `pr diff`, `run view`, `run list`, `issue view` or `issue list`, and any arguments after that.
 
-At a step with [`x-push: false`](step-keys.md#keeping-a-step-from-pushing), such as research, it can still change files, but gets none of `git add`, `git commit`, `git fetch`, `git merge`, `git push`, `git checkout`, `git mv`, `gh pr create` and `gh pr edit`.
+That is at a step with [`x-may: change`](step-keys.md#what-a-steps-agent-may-do), or with no `x-may`. At a step with `x-may: edit`, such as research, it can still change files, but gets none of `git add`, `git commit`, `git fetch`, `git merge`, `git push`, `git checkout`, `git mv`, `gh pr create` and `gh pr edit`. At a step with `x-may: read`, it can only read, as any other agent, and still carries its session on.
 
-Any other agent gets a fresh session each time and can only read.
+Any other agent gets a fresh session each time and can only read, since its step can only have `x-may: read`.
 Both can also run commands that only read, as Claude Code judges them, and those that [the repo's `hive.yaml` names](more-commands-for-the-agents.md#more-commands-for-the-agents).
 Any other command that changes something is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
 Only an agent at a step with [`x-web: true`](step-keys.md#letting-a-step-use-the-web) can search the web and read pages.
