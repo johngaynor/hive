@@ -567,23 +567,31 @@ for (const [what, between, comments] of AGAIN) {
   });
 }
 
-test("a hive that was stopped before it had put all of a hand-off's cards in issues puts the rest before it waits for them, and none again", async (t) => {
-  const checkout = repoWith(t, "issues: LAB\n");
-  const changes = trackerLinear(t);
-  const issue = { id: "id-7", name: "LAB-7", title: TIMER.title, link: linearLink(7) };
-  const cards: CaseCard[] = [{ ...TIMER, put: { issue, how: "made", labelled: true, readsLabels: true } }, { ...CLOCK }];
-  const text = `${OWN}${cardsShown(cards, "Flow/research")}`;
-  const run: Run = { ...newRun(LINEAR_CARD, checkout), start: "pr", handoffs: [{ step: "pr", text, next: null, needsHuman: true, cards, session: "main", answers: [] }] };
-  saveRun(run);
+/** Each row is what a hand-off has after its cards: nothing, or the line of a reviewer's with where the app is on the tailnet, which stays last. */
+const AFTER_CARDS: [what: string, tail: string][] = [
+  ["", ""],
+  [", with the line of where the app is on the tailnet last,", "\n\nRunning on the tailnet: web at http://[::1]:56009"],
+];
 
-  assert.equal(await runCard(factory, run), "end");
-  const [question, others] = ownOrNot(changes());
-  assert.deepEqual(others.map(([name, { title }]) => `${name} ${title}`), [`issueCreate ${CLOCK.title}`], "the card that was put already isn't");
-  assert.deepEqual(question, [], "nothing is asked");
-  assert.deepEqual(blocksIn(changes()), ["id-12 by id-7", "id-12 by id-21"], "the card's issue is blocked by both, once both are put");
-  const kept = readRun(checkout)!.handoffs.at(-1)!;
-  assert.equal(kept.text, `${OWN}\n\n${madeShown("Card 1 of 2", TIMER.title, "LAB-7", linearLink(7))}\n\n${madeShown("Card 2 of 2", CLOCK.title, "LAB-21", linearLink(21))}`);
-});
+for (const [what, tail] of AFTER_CARDS) {
+  test(`a hive that was stopped before it had put all of a hand-off's cards${what} in issues puts the rest before it waits for them, and none again`, async (t) => {
+    const checkout = repoWith(t, "issues: LAB\n");
+    const changes = trackerLinear(t);
+    const issue = { id: "id-7", name: "LAB-7", title: TIMER.title, link: linearLink(7) };
+    const cards: CaseCard[] = [{ ...TIMER, put: { issue, how: "made", labelled: true, readsLabels: true } }, { ...CLOCK }];
+    const text = `${OWN}${cardsShown(cards, "Flow/research")}${tail}`;
+    const run: Run = { ...newRun(LINEAR_CARD, checkout), start: "pr", handoffs: [{ step: "pr", text, next: null, needsHuman: true, cards, session: "main", answers: [] }] };
+    saveRun(run);
+
+    assert.equal(await runCard(factory, run), "end");
+    const [question, others] = ownOrNot(changes());
+    assert.deepEqual(others.map(([name, { title }]) => `${name} ${title}`), [`issueCreate ${CLOCK.title}`], "the card that was put already isn't");
+    assert.deepEqual(question, [], "nothing is asked");
+    assert.deepEqual(blocksIn(changes()), ["id-12 by id-7", "id-12 by id-21"], "the card's issue is blocked by both, once both are put");
+    const kept = readRun(checkout)!.handoffs.at(-1)!;
+    assert.equal(kept.text, `${OWN}\n\n${madeShown("Card 1 of 2", TIMER.title, "LAB-7", linearLink(7))}\n\n${madeShown("Card 2 of 2", CLOCK.title, "LAB-21", linearLink(21))}${tail}`);
+  });
+}
 
 /** Starts no card, but notes each issue whose card it is asked to start, with the label, and gives back `answer`. With `questions`, each note ends with how many questions there were by then. */
 function starter(answer: CardStart, questions?: () => number): { calls: string[]; startCard: StartCard } {

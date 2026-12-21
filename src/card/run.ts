@@ -10,7 +10,7 @@ import { firstLine, newPull, noteCardEvent } from "./events.ts";
 import { END } from "../spec/factory.ts";
 import type { Factory, Gate, Step } from "../spec/factory.ts";
 import { logStep } from "../log.ts";
-import { servicesDown } from "../spec/services.ts";
+import { servicesDown, splitAppLine } from "../spec/services.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import type { CardPut, CardStart, CaseCard, Handoff, Note } from "./step.ts";
 import { hearInterrupt } from "./stop.ts";
@@ -242,11 +242,12 @@ async function putCards(factory: Factory, run: Run, start?: StartCard): Promise<
   const cards = handoff.cards!;
   const label = factory.steps[handoff.step]?.card ?? "";
   const shown = cardsShown(cards, label);
-  // The agent's own text, before the cards. Were it changed some other way, the cards are left at its end as they are.
-  const own = handoff.text.endsWith(shown) ? handoff.text.slice(0, handoff.text.length - shown.length) : null;
+  // The agent's own text, before the cards, and the line of where the app is on the tailnet after them, which a reviewer's has. Were it changed some other way, the cards are left as they are.
+  const { body, tail } = splitAppLine(handoff.text);
+  const own = body.endsWith(shown) ? body.slice(0, body.length - shown.length) : null;
   const note = (card: CaseCard, put: CardPut) => {
     card.put = put;
-    if (own !== null) handoff.text = `${own}${cardsShown(cards, label)}`;
+    if (own !== null) handoff.text = `${own}${cardsShown(cards, label)}${tail}`;
     saveRun(run);
   };
 

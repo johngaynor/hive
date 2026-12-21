@@ -661,11 +661,21 @@ ${apps.map(({ name, url }) => `- ${name} at ${url}`).join("\n")}
 Put ${apps.length === 1 ? "this URL" : "these URLs"} in any pull request that you open or edit, so that whoever reads it can open the running app.`;
 }
 
+/** How the line that appLine gives starts. */
+const APP_LINE = "Running on the tailnet: ";
+
 /** The line that ends a reviewer's hand-off, with where each command service is on the tailnet, or nothing when none is. */
 export function appLine(addresses: ServiceUp[]): string {
   const apps = appsOf(addresses);
   if (apps.length === 0) return "";
-  return `Running on the tailnet: ${apps.map(({ name, url }) => `${name} at ${url}`).join(", ")}`;
+  return `${APP_LINE}${apps.map(({ name, url }) => `${name} at ${url}`).join(", ")}`;
+}
+
+/** A hand-off's text split into what comes before the line of appLine at its end, and that line with the blank line before it, which is empty when it has none. */
+export function splitAppLine(text: string): { body: string; tail: string } {
+  const at = text.lastIndexOf(`\n\n${APP_LINE}`);
+  if (at === -1 || text.indexOf("\n", at + 2) !== -1) return { body: text, tail: "" };
+  return { body: text.slice(0, at), tail: text.slice(at) };
 }
 
 /** A variable of SERVICES_FILE, as servicesFor writes it. */

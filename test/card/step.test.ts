@@ -12,7 +12,7 @@ import { HiveError } from "../../src/error.ts";
 import { END, readFactory } from "../../src/spec/factory.ts";
 import type { StepServices } from "../../src/spec/factory.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
-import { runStep } from "../../src/card/step.ts";
+import { cardsShown, runStep } from "../../src/card/step.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { API_KEY, KEY, SERVICES_YAML, answered, breakPs, clonedRepo, commitAll, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeDocker, fakeKeychain, fickleOrigin, fakeLinear, inSpace, leaveSpace, linearIssue, newRun, ownSpaceFolder, setAccount, setApiKey, setBilling, setEnv, swap } from "../fake-claude.ts";
 import type { OriginDoes } from "../fake-claude.ts";
@@ -1613,24 +1613,26 @@ for (const [wanted, address, names, hosts, file, said, url] of SERVICES_UP) {
   });
 }
 
-/** Each row is a step of the default factory, its x-services, what ~/.hive/address holds, and the line that its hand-off ends with, or null when it ends as the agent gave it. */
-const APP_LINES: [step: string, wanted: StepServices, address: string | null, line: string | null][] = [
-  ["review", "all", "::1\n", "Running on the tailnet: web at http://[::1]:56009"],
-  ["review", "all", null, null],
-  ["review", "data", "::1\n", null],
-  ["plan", "all", "::1\n", null],
+/** Each row is a step of the default factory, its x-services, what ~/.hive/address holds, whether it gives a card beside what it asks, and the line that its hand-off ends with, or null when it ends as the agent gave it, and with the card. */
+const APP_LINES: [step: string, wanted: StepServices, address: string | null, gives: boolean, line: string | null][] = [
+  ["review", "all", "::1\n", false, "Running on the tailnet: web at http://[::1]:56009"],
+  ["review", "all", "::1\n", true, "Running on the tailnet: web at http://[::1]:56009"],
+  ["review", "all", null, false, null],
+  ["review", "data", "::1\n", false, null],
+  ["plan", "all", "::1\n", false, null],
 ];
 
-for (const [step, wanted, address, line] of APP_LINES) {
-  test(`the hand-off of ${step}, with x-services ${String(wanted)} and ${address === null ? "no ~/.hive/address" : "a tailnet address"}, ${line === null ? "says nothing of the app" : "ends with where the app is on the tailnet"}`, async (t) => {
+for (const [step, wanted, address, gives, line] of APP_LINES) {
+  test(`the hand-off of ${step}, with x-services ${String(wanted)} and ${address === null ? "no ~/.hive/address" : "a tailnet address"}${gives ? ", which gives a card," : ""} ${line === null ? "says nothing of the app" : "ends with where the app is on the tailnet"}`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", SERVICES_YAML);
     holdAddress(t, address);
     fakeDocker(t);
-    fakeClaude(t, [answered("s1", { status: "done", handoff: "Looked at it.\n" })]);
+    fakeClaude(t, [answered("s1", { status: gives ? "needs-human" : "done", handoff: "Looked at it.\n", ...(gives && { cards: [timer] }) })]);
     const run = { ...newRun("A card", checkout), handoffs: step === "plan" ? [] : [{ step: "build", text: "Built.", next: "review", session: "s0", answers: [] }] };
-    const ended = await runStep(factory, { ...factory.steps[step]!, services: wanted }, run);
-    assert.equal(ended.text, line === null ? "Looked at it." : `Looked at it.\n\n${line}`);
+    const ended = await runStep(factory, { ...factory.steps[step]!, services: wanted, ...(gives && { card: "Flow/research" }) }, run);
+    const own = `Looked at it.${gives ? cardsShown([timer], "Flow/research") : ""}`;
+    assert.equal(ended.text, line === null ? own : `${own}\n\n${line}`);
   });
 }
 

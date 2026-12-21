@@ -32,7 +32,7 @@ export interface Handoff {
   needsHuman?: boolean;
   /** What it breaks the card down into, to be made sub-issues. The card then ends there. */
   slices?: Slice[];
-  /** The cards that it gave beside what it asks the human. The end of `text` shows them, as cardsShown has them. */
+  /** The cards that it gave beside what it asks the human. The end of `text` shows them, as cardsShown has them, but for a reviewer's line of where the app is on the tailnet, which comes after them. */
   cards?: CaseCard[];
   /** The Claude Code session that ran it. */
   session: string;
@@ -190,12 +190,13 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const asks = status === "needs-human" || (status === "done" && step.gates.length > 0);
   const short = asks && brief !== undefined ? briefOf(brief) : "";
   const yes = status === "needs-human" && recommends === true ? { recommends: true as const } : {};
-  // A reviewer's hand-off ends with where the human can open the running app, by its role, as with the designs.
+  // A reviewer's hand-off ends with where the human can open the running app, by its role, as with the designs. It comes after the cards too.
   const app = agent.role === "review" ? appLine(up) : "";
-  const ended: Handoff = { step: step.name, text: app === "" ? handoff.trim() : `${handoff.trim()}\n\n${app}`,...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, answers: [] };
+  const tail = app === "" ? "" : `\n\n${app}`;
+  const ended: Handoff = { step: step.name, text: `${handoff.trim()}${tail}`, ...(short !== "" && { brief: short }), ...yes, next: status === "done" ? next : null, needsHuman: status === "needs-human", session: id, sessionCost: cost, ...commit, answers: [] };
   if (status === "needs-human" && cards.length > 0) {
     const tidied = cards.map((card) => ({ title: card.title.trim(), text: card.text.trim(), case: card.case.trim() }));
-    return { ...ended, text: `${ended.text}${cardsShown(tidied, step.card)}`, cards: tidied };
+    return { ...ended, text: `${handoff.trim()}${cardsShown(tidied, step.card)}${tail}`, cards: tidied };
   }
   if (status !== "done" || slices.length === 0) return ended;
 
