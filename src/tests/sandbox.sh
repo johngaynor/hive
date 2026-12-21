@@ -20,6 +20,9 @@
 #   the path can be written, and with allow, all can again. deny-start is all whose
 #   path starts so, and allow-file one file. A later rule goes before an earlier
 #   one. A worker has none, since its tests have a repo of their own.
+# - ${writable-}: the folders of the run that the tests can write, one full path to a line: on a worker the run's own
+#   folder, and in the checkout the checkout and its git folders. Besides these they can write only the temporary
+#   folders, /dev and the package caches in the home folder, as sandbox_args has them.
 
 # The real path of $1, which is a full one, with no links in it, as the sandbox goes by those. One that isn't there is
 # where it would be. Only the shell's own commands and readlink, as the PATH may have no others.
@@ -125,6 +128,14 @@ sandbox_args() {
     esac
   done <<< "${hidden_places-}"
   args=(-p "$sandbox_profile")
+  # All that the tests can write: the folders of their run, the temporary folders, /dev, and the caches of npm and of
+  # other tools in the home folder.
+  set --
+  while IFS= read -r place; do
+    if [ -n "$place" ]; then set -- "$@" "$place"; fi
+  done <<< "${writable-}"
+  if [ -n "${TMPDIR-}" ]; then set -- "$@" "${TMPDIR%/}"; fi
+  args+=(-D "WRITABLE=$(places "$@" /private/tmp /private/var/tmp /private/var/folders /dev "$HOME/.npm" "$HOME/.cache" "$HOME/Library/Caches")")
   args+=(-D "UNREADABLE=$(places ${unreadable[@]+"${unreadable[@]}"} "$HOME/Library/Keychains" "$sealed")")
   args+=(-D "UNREADABLE_START=$(places ${starts[@]+"${starts[@]}"} | while IFS= read -r place; do echo "^$(plain_regex "$place")"; done)")
   set --

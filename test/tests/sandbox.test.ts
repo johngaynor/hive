@@ -20,7 +20,7 @@ function ownFolder(t: TestContext, prefix: string): string {
 /** `text` as a regular expression that matches only itself, as sandbox.sh's plain_regex has it. */
 const plain = (text: string) => text.replace(/[.\\^$|?*+()[\]{}]/g, "\\$&");
 
-/** The real path of `place`, which may be a link to what isn't there, or not be there at all. */
+/** The real path of `place`, which may be a link to what isn't there, or not be there at all, nor its folders, as /private on Linux, as sandbox.sh's real_path has it. */
 function realOf(place: string): string {
   try {
     return realpathSync(place);
@@ -29,7 +29,8 @@ function realOf(place: string): string {
     try {
       stat = lstatSync(place);
     } catch {
-      return path.join(realpathSync(path.dirname(place)), path.basename(place));
+      const folder = path.dirname(place);
+      return folder === place ? place : path.join(realOf(folder), path.basename(place));
     }
     if (!stat.isSymbolicLink()) throw new Error(`${place} can't be resolved`);
     return realOf(path.resolve(path.dirname(place), readlinkSync(place)));
@@ -72,6 +73,46 @@ for (const [how, hasAgent] of AGENTS) {
 
 /** What sandbox.sh's places gives for `place`: the real path of its folder with its own name, and its own real path, which differ where it is a link. */
 const placesOf = (place: string) => [path.join(realOf(path.dirname(place)), path.basename(place)), realOf(place)];
+
+/** Each row is whose run it is, and the folders that it makes writable for the tests, under `base`, each a link to a folder elsewhere or a folder itself, by name. */
+const WRITABLES: [whose: string, folders: [name: string, isLink: boolean][]][] = [
+  ["a worker's run, whose own folder is a link", [["hive-tests/1000000000-1", true]]],
+  [
+    "a run in the checkout, whose shared git folder is a link",
+    [
+      ["checkout", false],
+      ["checkout/.git/worktrees/card", false],
+      ["shared", true],
+    ],
+  ],
+];
+
+for (const [whose, folders] of WRITABLES) {
+  test(`for ${whose}, the sandbox is given what the tests can write, by real paths, those of the links and of where they lead: the run's own folders, the temporary ones, /dev and the package caches in the home folder`, (t) => {
+    const home = ownFolder(t, "hive-home-");
+    const base = ownFolder(t, "hive-run-");
+    const elsewhere = ownFolder(t, "hive-elsewhere-");
+    mkdirSync(path.join(home, "Library"));
+    const writable = folders.map(([name, isLink]) => {
+      const place = path.join(base, name);
+      mkdirSync(path.dirname(place), { recursive: true });
+      if (isLink) {
+        mkdirSync(path.join(elsewhere, path.basename(name)));
+        symlinkSync(path.join(elsewhere, path.basename(name)), place);
+      } else mkdirSync(place, { recursive: true });
+      return place;
+    });
+    const settings = `sandbox_profile=profile\nhive_checkout=${quoted(path.join(home, "hive"))}\nsealed=${quoted(path.join(home, "sealed"))}\nwritable=${quoted(writable.join("\n"))}\n${scriptText("sandbox.sh")}`;
+    const tmp = path.join(home, "tmp");
+    const said = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_args\nfor arg in "\${args[@]}"; do case $arg in WRITABLE=*) printf '%s' "\${arg#WRITABLE=}" ;; esac; done`], {
+      encoding: "utf8",
+      env: { HOME: home, PATH: process.env.PATH, TMPDIR: `${tmp}/` },
+    });
+    assert.equal(said.status, 0, said.stderr);
+    const fixed = [tmp, "/private/tmp", "/private/var/tmp", "/private/var/folders", "/dev", ...[".npm", ".cache", "Library/Caches"].map((cache) => path.join(home, cache))];
+    assert.deepEqual(said.stdout.split("\n"), [...writable, ...fixed].flatMap(placesOf));
+  });
+}
 
 test("the tests can't read what the agents can't, at its default place in the home folder and where GH_CONFIG_DIR, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR moved it, by its real paths, nor the keychains or the sealed file", (t) => {
   const home = ownFolder(t, "hive-home-");

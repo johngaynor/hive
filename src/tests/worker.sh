@@ -230,6 +230,8 @@ just_test() {
   fi
   local command="exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK $sharding just test $areas"
   if [ "$sandboxing" = own ]; then
+    # Of the home folder, the tests can write only the run's own folder, with their checkout and report, and the caches.
+    writable=$own
     sandbox_args
     HIVE_SANDBOX=$sealed "$sandbox" "${args[@]}" "${SHELL:-bash}" -lc "$command" 3<&- 4<&-
   else
