@@ -10,7 +10,7 @@ import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./card/brea
 import { headOf, linked, putInIssue, readCard, settleQuestion, startHint } from "./card/card.ts";
 import type { Card, NewIssue } from "./card/card.ts";
 import { SessionError } from "./agent/claude.ts";
-import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./code.ts";
+import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./git/code.ts";
 import { readRepo } from "./spec/commands.ts";
 import { changedAreas } from "./tests/changed.ts";
 import { compute } from "./tests/compute.ts";

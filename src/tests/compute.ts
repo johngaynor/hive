@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { appendLine, linesIn, readLines } from "../log.ts";
+import { appendLine, linesIn, readLines } from "../card/log.ts";
 import { isOwnName, ownName } from "./reach.ts";
 import { hiveFolder } from "../files.ts";
 import { worktreesOf } from "../git/worktree.ts";

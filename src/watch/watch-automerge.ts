@@ -11,7 +11,7 @@ import { heldBackOf } from "../spec/commands.ts";
 import { readFactory } from "../spec/factory.ts";
 import { mergePull, requiresCheck, turnOffAutoMerge, turnOnAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
-import { noteDid } from "../log.ts";
+import { noteDid } from "../card/log.ts";
 import { filesChanged, onlyMergedSince } from "../git/origin.ts";
 import type { Latest } from "../git/origin.ts";
 import { holdOf } from "../card/run-file.ts";

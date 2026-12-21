@@ -36,7 +36,7 @@ import { allKept, forget, keep, keptOf } from "./kept.ts";
 import type { Kept } from "./kept.ts";
 import { FROM_LAUNCHD } from "../launchd.ts";
 import { everyTick } from "./lease.ts";
-import { noteDispatched } from "../log.ts";
+import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";

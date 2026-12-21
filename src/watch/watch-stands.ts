@@ -10,7 +10,7 @@ import { END, readFactory } from "../spec/factory.ts";
 import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import { keepUnmerged } from "../card/hold.ts";
-import { linesOf, noteDid, stepsLogged } from "../log.ts";
+import { linesOf, noteDid, stepsLogged } from "../card/log.ts";
 import { MOST_TIMES, fixedAt, isFinished, position, ranTooOften, sentFor, waitsFor } from "../card/run.ts";
 import { holdOf, isLocked, readRun, savedAt } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";

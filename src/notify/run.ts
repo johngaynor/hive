@@ -12,7 +12,7 @@ import { AlreadyRuns } from "../tests/dispatcher.ts";
 import { HiveError } from "../error.ts";
 import { EVENTS } from "../card/events.ts";
 import type { Event } from "../card/events.ts";
-import { readLines } from "../log.ts";
+import { readLines } from "../card/log.ts";
 import { NOTIFYING, notifierFile } from "../tests/reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";

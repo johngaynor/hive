@@ -10,7 +10,7 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import type { Slice } from "../src/card/card.ts";
-import { readDid } from "../src/log.ts";
+import { readDid } from "../src/card/log.ts";
 import { PATIENCE } from "../src/git/origin.ts";
 import type { CaseCard } from "../src/card/step.ts";
 import { git } from "../src/git/git.ts";
