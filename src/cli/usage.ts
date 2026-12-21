@@ -26,7 +26,7 @@ export const USAGE = `Usage:
   hive space repo <space> --remove [--dry-run] [--json]
                               Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out.
                               With --add, keep those links and add the repo to them, named after its folder. Once the space has several repos,
-                              each of its issues needs the label of its repo to start, as Repo/<name>, and hive prints each.
+                              an issue needs the label of its repo, Repo/<name>, to start from Todo or by a merge, and hive prints each label.
                               Each check is made first, and a refusal changes nothing. A watch of any of these repos has to be started again
   hive space rename <space> <new name> [--label] [--dry-run] [--json]
                               Rename the space's folder, unless a card is under way through one of its own factories. Say how many

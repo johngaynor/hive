@@ -341,7 +341,7 @@ function lstatIn(file: string): Stats | null {
   }
 }
 
-/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out. With `add`, it keeps those links and makes one more. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has, and with `add` also a repo that the space has and one whose name a link there has. It notes each watch that runs for a repo that it takes out, puts in or, with `add`, keeps, since that watch has to be started again, and with `add` the label that an issue of each repo needs once the space has several. */
+/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out. With `add`, it keeps those links and makes one more. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has, and with `add` also a repo that the space has and one whose name a link there has. It notes each watch that runs for a repo that it takes out, puts in or, with `add`, keeps, since that watch has to be started again, and with `add` the label that an issue of each repo needs to start from Todo or by a merge, once the space has several. */
 export function changeRepo({ space: name, repo: given, add = false, dryRun = false }: { space: string; repo: string | null; add?: boolean; dryRun?: boolean }): SpaceChange {
   const all = path.join(homedir(), ".hive/spaces");
   const folder = path.join(all, name);

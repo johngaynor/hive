@@ -497,8 +497,8 @@ test("hive space repo --add adds the repo and keeps the space's links, and says 
   assert.deepEqual(spacesAndRepos()[name], { yaml: "factory: default\n", repos: { [path.basename(old)]: a, repo: b } });
 });
 
-/** Each row is what the space's repos has before a repo is added, how it comes about, the links that are kept, and the repos that the line on the labels names beside the new one, or null when there is no such line. */
-const COUNTED: [what: string, set: (it: { a: string; space: string; old: string }) => void, kept: (it: { a: string; old: string }) => Record<string, string>, named: ((it: { a: string; old: string }) => [string, string][]) | null][] = [
+/** Each row is what the space's repos has before a repo is added, how it comes about, the links that are kept, and the repos that the line on the labels names, in order, or null when there is no such line. */
+const COUNTED: [what: string, set: (it: { a: string; space: string; old: string }) => void, kept: (it: { a: string; space: string; old: string }) => Record<string, string>, named: ((it: { a: string; b: string }) => [string, string][]) | null][] = [
   ["isn't there", ({ space }) => rmSync(path.join(space, "repos"), { recursive: true }), () => ({}), null],
   [
     "has only a link that leads nowhere",
@@ -509,17 +509,46 @@ const COUNTED: [what: string, set: (it: { a: string; space: string; old: string 
     ({ a }) => ({ broken: path.join(a, "gone") }),
     null,
   ],
-  ["has two links to one repo", ({ a, space }) => symlinkSync(a, path.join(space, "repos/again")), ({ a, old }) => ({ again: a, [path.basename(old)]: a }), ({ a }) => [["again", a]]],
+  [
+    "has only a link to a folder in no checkout",
+    ({ a, space, old }) => {
+      rmSync(path.join(space, old));
+      symlinkSync(path.dirname(a), path.join(space, "repos/plain")); // The folder that the checkout is in, which is in none itself.
+    },
+    ({ a }) => ({ plain: path.dirname(a) }),
+    null,
+  ],
+  [
+    "has only a link to a file",
+    ({ space, old }) => {
+      rmSync(path.join(space, old));
+      symlinkSync(path.join(space, "hive.yaml"), path.join(space, "repos/file"));
+    },
+    ({ space }) => ({ file: path.join(space, "hive.yaml") }),
+    null,
+  ],
+  [
+    "has two links to one repo",
+    ({ a, space }) => symlinkSync(a, path.join(space, "repos/again")),
+    ({ a, old }) => ({ again: a, [path.basename(old)]: a }),
+    ({ a, b }) => [["again", a], ["repo", b]],
+  ],
+  [
+    "has a repo whose name comes after the new one's",
+    ({ space, old }) => renameSync(path.join(space, old), path.join(space, "repos/web")),
+    ({ a }) => ({ web: a }),
+    ({ a, b }) => [["repo", b], ["web", a]],
+  ],
 ];
 
 for (const [what, set, kept, named] of COUNTED) {
-  test(`when the space's repos ${what}, hive space repo --add ${named === null ? "says nothing of labels" : "names each repo once"}`, (t) => {
+  test(`when the space's repos ${what}, hive space repo --add ${named === null ? "says nothing of labels" : "names each repo once, by name"}`, (t) => {
     const it = twoRepos(t);
     const { b, space, name } = it;
     set(it);
     const { status, stdout, stderr } = hive(b, "space", "repo", name, b, "--add");
     assert.equal(status, 0, stderr);
-    const note = named === null ? "" : `Left as it is:\n  ${labelsNote(name, [...named(it), ["repo", b]])}\n`;
+    const note = named === null ? "" : `Left as it is:\n  ${labelsNote(name, named(it))}\n`;
     assert.equal(stdout, `Added a repo to the space ${name} in ${space}:\n  repos/repo → ${b}\n${note}`);
     assert.deepEqual(spacesAndRepos()[name]?.repos, { ...kept(it), repo: b });
   });
@@ -592,7 +621,7 @@ test("hive space repo --dry-run says what it would write, and writes nothing, al
 });
 
 /** Each row is what is wrong, how it comes about for repo A in the space `name` in `space` and repo B in none, the space and arguments that hive space repo is then given, and what hive says of it, which may name those repos and that space. */
-const REPO_REFUSED: [what: string, ask: (t: TestContext, it: { a: string; b: string; space: string; name: string }) => string[], says: string | ((it: { a: string; b: string; name: string }) => string)][] = [
+const REPO_REFUSED: [what: string, ask: (t: TestContext, it: { a: string; b: string; space: string; name: string }) => string[], says: string | ((it: { a: string; b: string; name: string; old: string }) => string)][] = [
   ["the space isn't there", (_, { b }) => ["nosuch", b], "there is no such space in"],
   ["the space isn't there, with --remove", () => ["nosuch", "--remove"], "there is no such space in"],
   ["the space's name is empty", (_, { b }) => ["", b], "there is no such space in"],
@@ -651,10 +680,13 @@ const REPO_REFUSED: [what: string, ask: (t: TestContext, it: { a: string; b: str
     },
     ({ b, name }) => `The repo of the space ${name} can't be changed, since the space ${name} has the repo ${b} already, as repos/repo`,
   ],
+  ["the space has the repo already, under another name than its folder's, with --add", (_, { a, name }) => [name, a, "--add"], ({ a, name, old }) => `The repo of the space ${name} can't be changed, since the space ${name} has the repo ${a} already, as ${old}`],
   [
     "another repo of the space has the name, with --add",
     (t, { b, space, name }) => {
-      symlinkSync(b, path.join(space, "repos/repo"));
+      const alias = path.join(path.dirname(b), "alias"); // hive names the repo's main folder, and not this link to it.
+      symlinkSync(b, alias);
+      symlinkSync(alias, path.join(space, "repos/repo"));
       return [name, clonedRepo(t, { space: false }).checkout, "--add"];
     },
     ({ b, name }) => `The repo of the space ${name} can't be changed, since the space ${name} has a repo named repo already, which is ${b}. A repo is named after its folder, so rename one of the two folders.`,
@@ -666,6 +698,14 @@ const REPO_REFUSED: [what: string, ask: (t: TestContext, it: { a: string; b: str
       return [name, b, "--add"];
     },
     ({ a, name }) => `The repo of the space ${name} can't be changed, since the space ${name} has a repo named repo already, which is ${a}/gone. A repo is named after its folder, so rename one of the two folders.`,
+  ],
+  [
+    "a link to a folder in no checkout has the name, with --add",
+    (_, { a, b, space, name }) => {
+      symlinkSync(path.dirname(a), path.join(space, "repos/repo"));
+      return [name, b, "--add"];
+    },
+    ({ a, name }) => `The repo of the space ${name} can't be changed, since the space ${name} has a repo named repo already, which is ${path.dirname(a)}. A repo is named after its folder, so rename one of the two folders.`,
   ],
   ["another space has the repo, with --add", (t, { b, name }) => (inSpace(t, b, { name: `${name}-other` }), [name, b, "--add"]), "already, and no card starts in a repo that is in more than one"],
   [
