@@ -11,7 +11,7 @@ import { text } from "node:stream/consumers";
 import { END } from "../src/factory/factory.ts";
 import { uninstallKind } from "../src/launchd.ts";
 import type { Kind } from "../src/launchd.ts";
-import { dispatcherOf } from "../src/tests/reach.ts";
+import { dispatcherOf } from "../src/runner/reach.ts";
 import { git } from "../src/git/git.ts";
 import { isLocked, saveRun } from "../src/card/run-file.ts";
 import { watchOf } from "../src/watch/file.ts";

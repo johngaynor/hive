@@ -118,7 +118,7 @@ test("hive's own repo lets its agents check the Herdr panel, keeps their setting
   const covered = except.filter((entry) => !CODE.includes(entry) && CODE.some((folder) => entry.startsWith(`${folder}/`)));
   assert.deepEqual(covered, [], "no entry is a path that the folders of hive's code cover");
   const code = CODE.flatMap(filesUnder);
-  for (const file of ["src/agent/hidden.ts", "src/tests/sandbox.sb", "herdr/mods/hive/keys.ts"]) assert.ok(code.includes(file), file);
+  for (const file of ["src/agent/hidden.ts", "src/runner/sandbox.sb", "herdr/mods/hive/keys.ts"]) assert.ok(code.includes(file), file);
   assert.deepEqual(heldBackOf(code, except), code, "every file of hive's code waits for a human");
   assert.deepEqual(heldBackOf(["test/cli.test.ts", "README.md"], except), []);
   assert.equal(issues, "LAB");

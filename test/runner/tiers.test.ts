@@ -4,8 +4,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { OWN } from "../../src/tests/reach.ts";
-import { inTierOrder, tierIn, tierLines, tiered } from "../../src/tests/tiers.ts";
+import { OWN } from "../../src/runner/reach.ts";
+import { inTierOrder, tierIn, tierLines, tiered } from "../../src/runner/tiers.ts";
 
 const set = (name: string, tier: number) => `${name} is in tier ${tier} for test runs.`;
 const already = (name: string, tier: number) => `${name} was in tier ${tier} for test runs already.`;

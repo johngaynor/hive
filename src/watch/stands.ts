@@ -14,7 +14,7 @@ import { noteDid } from "../card/log.ts";
 import { MOST_TIMES, fixedAt, position, sentFor, waitsFor } from "../card/position.ts";
 import { holdOf, isLocked, readRun, savedAt } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
-import { standsHere } from "../tests/stands.ts";
+import { standsHere } from "../runner/stands.ts";
 import type { Status, Watch } from "./types.ts";
 import { mergeItself, seeToAutoMerge, turnOffUnchecked, whyHeld } from "./automerge.ts";
 import type { AsksRequired } from "./automerge.ts";

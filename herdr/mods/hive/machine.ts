@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { cpus, totalmem, uptime } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { onMachine } from "../../../src/tests/tests.ts";
+import { onMachine } from "../../../src/runner/tests.ts";
 import { cpu, memory, usedOf } from "./load.ts";
 
 const run = promisify(execFile);

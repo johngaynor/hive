@@ -4,7 +4,7 @@
 // hive's own code writes the mark. It prints why on stderr, and ends with 1,
 // when it couldn't, such as for a name that the dispatcher doesn't list.
 
-import { switchMachine } from "../../../src/tests/off.ts";
+import { switchMachine } from "../../../src/runner/off.ts";
 
 const [how, name, ...rest] = process.argv.slice(2);
 try {

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { importersIn } from "../src/tests/changed.ts";
+import { importersIn } from "../src/runner/changed.ts";
 
 /** A file at the root of src/, which holds hive's shared utilities. */
 const ROOT = /^src\/[^/]+\.ts$/;

@@ -10,8 +10,8 @@ import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
-import { HOST, ask } from "../../src/tests/reach.ts";
-import type { State } from "../../src/tests/reach.ts";
+import { HOST, ask } from "../../src/runner/reach.ts";
+import type { State } from "../../src/runner/reach.ts";
 import { CLI, LIMIT, NAMED, dispatcherIn, hasBegun, keepBusy, letEnd, otherComputer, ownHome, ownTokenOf, portOf, runsOn, startDispatcher, startNamed, startWorker, tokenOf, until } from "../dispatching.ts";
 
 /** A test that fails when it isn't done in time. Each one here starts many processes. */

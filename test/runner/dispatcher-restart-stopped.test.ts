@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { dispatcherOf } from "../../src/tests/reach.ts";
+import { dispatcherOf } from "../../src/runner/reach.ts";
 import { NAMED, hasBegun, isGoing, startNamed, startedBy } from "../dispatching.ts";
 import { STOPS } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";

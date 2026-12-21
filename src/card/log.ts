@@ -11,14 +11,14 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { SessionError } from "../agent/claude.ts";
-import { dispatcherFile, ownName } from "../tests/reach.ts";
+import { dispatcherFile, ownName } from "../runner/reach.ts";
 import type { Finding, Handoff } from "./run-types.ts";
 import { whenKilled } from "./stop.ts";
 import { save, writeOwn } from "../files.ts";
 import { fileOf, git, gitIndexed, sharedFile } from "../git/git.ts";
 import { holdOf } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
-import { countTests, failedTests } from "../tests/tests-report.ts";
+import { countTests, failedTests } from "../runner/tests-report.ts";
 
 /** One line of the log. */
 export interface Entry {

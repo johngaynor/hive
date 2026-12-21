@@ -6,11 +6,11 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
-import { noteInUse } from "../../src/tests/in-use.ts";
+import { noteInUse } from "../../src/runner/in-use.ts";
 import { logTests } from "../../src/card/log.ts";
 import { lock } from "../../src/lock.ts";
 import { lockRun, saveRun } from "../../src/card/run-file.ts";
-import { noteTests, reportTests } from "../../src/tests/tests-report.ts";
+import { noteTests, reportTests } from "../../src/runner/tests-report.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { breakPs, clonedRepo, newRun, setEnv } from "../fake-claude.ts";
 

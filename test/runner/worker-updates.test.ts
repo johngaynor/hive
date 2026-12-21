@@ -7,9 +7,9 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { codeIn } from "../../src/git/code.ts";
-import { HOST } from "../../src/tests/reach.ts";
+import { HOST } from "../../src/runner/reach.ts";
 import { git } from "../../src/git/git.ts";
-import { work } from "../../src/tests/worker.ts";
+import { work } from "../../src/runner/worker.ts";
 import { KEY_NAMES, LIMIT, NAMED, dispatchHere, hasBegun, isGoing, letEnd, network, otherComputer, ownHome, portOf, startDispatcher, startNamed, startWorker, tokenOf } from "../dispatching.ts";
 import { clonedHive, commands, until as untilIn } from "../fake-claude.ts";
 import "../leftovers.ts";
@@ -25,7 +25,7 @@ const REFUSED = "The dispatcher refuses this machine, since its hive doesn't mat
 const STARTS_AGAIN = "hive is updated here, so this worker starts again.";
 
 /** The file with the number by which a worker and a dispatcher match. */
-const REACH = "src/tests/reach.ts";
+const REACH = "src/runner/reach.ts";
 
 /** A clone of hive that doesn't match this one, with an origin that has this one's code since. `latest` is the newest commit there. */
 function behindHive(t: TestContext) {
@@ -97,7 +97,7 @@ const noNpm = ({ checkout }: Repo) => path.join(checkout, "../no-npm");
 
 /** Each row is why hive can't be updated, what makes it so, how that is put right, and the reason given. */
 const CANNOT: [why: string, spoil: (repo: Repo) => void, mend: (repo: Repo) => void, reason: RegExp][] = [
-  ["an edit is in the way", ({ checkout }) => writeFileSync(path.join(checkout, REACH), "Mine"), ({ checkout }) => git(checkout, "checkout", "--quiet", "--", REACH), /main isn't up to date, since git can't pull it: .*src\/tests\/reach\.ts/],
+  ["an edit is in the way", ({ checkout }) => writeFileSync(path.join(checkout, REACH), "Mine"), ({ checkout }) => git(checkout, "checkout", "--quiet", "--", REACH), /main isn't up to date, since git can't pull it: .*src\/runner\/reach\.ts/],
   ["the checkout is on another branch", ({ checkout }) => git(checkout, "switch", "--quiet", "--create", "mine"), ({ checkout }) => git(checkout, "switch", "--quiet", "main"), /the checkout in \S+ is on mine, and not on main\.$/],
   [
     "the checkout is on another branch, and main has the latest",
