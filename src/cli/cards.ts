@@ -38,11 +38,11 @@ import { HIVE, checkout, commands, complain, fail, goToPicked, pickedRepo, say, 
 /** How what runs a card's steps prints. */
 const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };
 
-/** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. That one is run in the repo that `repo` gives. */
-export async function outliving(work: () => Promise<void>, repo: () => string = checkout): Promise<void> {
+/** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. That one is run in the repo that `repo` gives, or with `named`, when --repo named the repo, in the folder that this one is run in. There it picks the repo by the same rules, and goes there itself. */
+export async function outliving(work: () => Promise<void>, repo: () => string = checkout, named = false): Promise<void> {
   if (!isInChat()) return work();
-  // Or it fails here, and says so. From a space's folder, the hive apart runs in its repo.
-  process.exitCode = tellApart(await startApart(repo(), process.argv.slice(2)));
+  const folder = repo(); // Or it fails here, and says so.
+  process.exitCode = tellApart(await startApart(folder, process.argv.slice(2), named ? process.cwd() : folder));
 }
 
 /** Prints what a hive that was started apart has said, and gives back the exit code for this one. */
@@ -60,7 +60,7 @@ export async function run(text: string, name?: string): Promise<void> {
   await outliving(async () => {
     const from = goToPicked("card", name);
     await start(factoryOf(from), text, from);
-  }, () => pickedRepo("card", name));
+  }, () => pickedRepo("card", name), name !== undefined);
 }
 
 /** Starts the card in the repo that `from` is of, through the factory in `folder`. */
@@ -135,7 +135,7 @@ export async function doRoutine(name?: string, repo?: string): Promise<void> {
   if (folder === undefined) return fail(`There is no routine ${name}.\n${listRoutines()}`);
   await outliving(async () => {
     if (await runToReport(folder, name, goToPicked("routine", repo), tell)) process.exitCode = 130;
-  }, () => pickedRepo("routine", repo));
+  }, () => pickedRepo("routine", repo), repo !== undefined);
 }
 
 /** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */

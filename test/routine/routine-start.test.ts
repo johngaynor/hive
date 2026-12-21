@@ -136,6 +136,23 @@ for (const [what, has, spoil, why, how, left, place, named] of NOT_STARTED) {
   });
 }
 
+test("in a chat in the folder of a space of two repos, hive do --repo does the routine on a repo that is in another space too, as in a terminal, and says why its card isn't started and how to start it from there", async (t) => {
+  const { checkout, folder, hold } = withPlace(t);
+  const space = path.join(homedir(), ".hive/spaces/acme");
+  linkSecondRepo(t, space, checkout);
+  inSpace(t, checkout, { name: "other" });
+  const letGo = hold();
+  const { file, pid } = await doneApart(checkout, { from: space, name: path.basename(path.dirname(checkout)) });
+  letGo();
+  await until("the routine has ended", () => !isGoing(pid), 60);
+
+  const said = readFileSync(file, "utf8");
+  assert.ok(afterReport(said).after.startsWith(MADE), said);
+  assert.match(said, /hive couldn't start the card\. \S+ is in more than one space/);
+  assert.ok(said.endsWith(`To start it:\n  cd "${checkout}"${RUN_IT}`), said);
+  assert.equal(existsSync(folder), false);
+});
+
 /** Each row is how far another start of the routine's card has got, such as by a watch, and what does that. */
 const OVERTAKEN: [what: string, other: (checkout: string, name: string) => void][] = [
   ["is still going", (checkout, name) => void lockStart(checkout, name)],

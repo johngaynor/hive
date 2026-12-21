@@ -81,7 +81,7 @@ export function severalHere(): SpaceOfRepos | null {
   return checkoutOf(process.cwd()) === null ? spaceOfRepos(process.cwd()) : null;
 }
 
-/** The commands that carry on the run in `folder`, to copy. They work only in the card's worktree, so from elsewhere they start by going there. So they do after goToPicked went to a repo, also in a hive that a chat's hive started there, which can't tell where the person is. */
+/** The commands that carry on the run in `folder`, to copy. They work only in the card's worktree, so from elsewhere they start by going there. So they do after goToPicked went to a repo, since the person may have stayed elsewhere. */
 export function commands(folder: string, ...own: string[]): string {
   const there = !hasGone && checkoutHere() === folder ? [] : [`cd "${folder}"`];
   return [...there, ...own.map((command) => `${HIVE} ${command}`)].map((line) => `  ${line}`).join("\n");
