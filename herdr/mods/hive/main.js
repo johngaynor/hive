@@ -32,24 +32,25 @@ import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
 import { AgentsSection } from "./agents.js";
-import { BarSection, applyBar, samples as barSamples } from "./bar.js";
-import { ChatHead, NoChat, samples as chatSamples } from "./chat.js";
-import { Dashboard, samples as dashboardSamples } from "./dashboard.js";
-import { FactoriesView, samples as factoriesSamples } from "./factories.js";
-import { LimitsSection, samples as limitsSamples } from "./limits.js";
-import { MachinesGrid, samples as gridSamples } from "./grid.js";
-import { MachinesView, samples as machinesSamples } from "./machines.js";
-import { PixelHive, samples as pixelSamples, togglePixel } from "./pixel.js";
-import { RoutinesView, samples as routinesSamples } from "./routineview.js";
-import { RunsView, samples as runsSamples } from "./runs.js";
+import { BarSection, applyBar } from "./bar.js";
+import { ChatHead, NoChat } from "./chat.js";
+import { Dashboard } from "./dashboard.js";
+import { FactoriesView } from "./factories.js";
+import { LimitsSection } from "./limits.js";
+import { MachinesGrid } from "./grid.js";
+import { MachinesView } from "./machines.js";
+import { PixelHive, togglePixel } from "./pixel.js";
+import { RoutinesView } from "./routineview.js";
+import { RunsView } from "./runs.js";
 import { tell } from "./seen.js";
-import { ServicesSection, samples as servicesSamples } from "./services.js";
-import { ServicesView, samples as servicesTabSamples } from "./services-tab.js";
+import { ServicesSection } from "./services.js";
+import { ServicesView } from "./services-tab.js";
 import { Settings } from "./settings.js";
 import { closeIdle } from "./tabs.js";
-import { TestsSection, machines, samples as testsSamples, waiting } from "./tests.js";
-import { ViewsHead, samples as viewsSamples } from "./views.js";
-import { WorkSection, samples as workSamples } from "./work.js";
+import { TestsSection, machines, waiting } from "./tests.js";
+import { ViewsHead } from "./views.js";
+import { WorkSection } from "./work.js";
+import { checkedSamples } from "./samples.js"; // After the files it draws, so that they load in the order above.
 import { applyLayout } from "./layout.js";
 import { openTerminals } from "./terminals.js";
 import { GAP, SIDE, TOP, WORD, lineOf, pixelsOf, rectanglesOf } from "./wordmark.js";
@@ -173,10 +174,12 @@ export default class Hive extends View {
     const t = theme();
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
     const narrow = this.width < NARROW;
-    // `herdr-app check` draws this once, and stops it after about 50 ms, with "interrupted" wherever it then is. The samples
-    // share that time, so keep them few. A view of their own for each section isn't drawn there, so a mistake in one would pass.
+    // `herdr-app check` draws this once, and stops it after about 50 ms, with "interrupted" wherever it then is. All the
+    // samples together don't fit in that, so the check runs once for each group of samples.js, which checked.js names in a
+    // copy of the mod. A new samples function goes in samples.js, and each group stays under the 20,000 builder calls that
+    // test/herdr/samples-size.test.ts allows. A view of their own for each section isn't drawn there, so a mistake in one would pass.
     const part = this.section === null ? this.top(narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
-    return v_flex().id("hive").size_full().child(part).children(checking() ? [...this.agents.samples(t), ...testsSamples(t), ...servicesSamples(t), ...limitsSamples(t), ...gridSamples(t), ...workSamples(t), ...chatSamples(t), ...pixelSamples(), ...dashboardSamples(t), ...routinesSamples(t), ...servicesTabSamples(t), ...runsSamples(t), ...machinesSamples(t), ...factoriesSamples(t),...viewsSamples(t), ...barSamples(t), ...this.settings.samples(t)] : [])
+    return v_flex().id("hive").size_full().child(part).children(checking() ? checkedSamples(t, this) : [])
       .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;
         this.height = height / settings().zoom;

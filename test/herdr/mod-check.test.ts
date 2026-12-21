@@ -1,18 +1,21 @@
 // Starts hive: none
-// Runs Herdr's own check of hive's mod, `herdr-app check herdr/mods/hive`, where
-// herdr-app is on the PATH. It hangs in the agents' sandbox, and runs here since
-// hive test runs outside that one. herdr/CLAUDE.md says so to the agents.
+// Runs Herdr's own check of hive's mod, `herdr-app check`, once for each group of
+// samples in herdr/mods/hive/samples.js, where herdr-app is on the PATH. It hangs
+// in the agents' sandbox, and runs here since hive test runs outside that one.
+// herdr/CLAUDE.md says so to the agents.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fakeHerdr, newWorld } from "../fake-herdr.ts";
 
 /** The checkout, whose herdr/mods/hive the check reads. */
 const ROOT = path.join(import.meta.dirname, "../..");
 
-/** How long the real check has, well under each test's 2 minutes in run.sh. */
+/** How long each real check has, well under each test's 2 minutes in run.sh. */
 const LIMIT = 60_000;
 
 /** Whether `name` is a program in one of the folders of `PATH`. */
@@ -76,9 +79,35 @@ async function until<T>(look: () => T, done: (found: T) => boolean): Promise<T> 
   return found;
 }
 
-test("the Herdr mod check passes", { skip: !onPath("herdr-app") && "herdr-app isn't on the PATH, so the Herdr mod check was skipped" }, async (t) => {
-  const { said } = await check("herdr-app", ["check", "herdr/mods/hive"], LIMIT);
-  t.diagnostic(`herdr-app check herdr/mods/hive passed:\n${said.trim()}`);
+/** The names of the groups of samples.js, each of which is drawn by a check of its own. */
+async function groups(): Promise<string[]> {
+  newWorld();
+  fakeHerdr();
+  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
+  return Object.keys((await import("../../herdr/mods/hive/samples.js")).GROUPS);
+}
+
+// Herdr stops the one drawing that the check makes after about 50 ms, and all the samples together don't fit in that.
+// So each group is checked in a copy of the mod of its own, whose checked.js names it, one at a time, so that no check slows another.
+test("the Herdr mod check passes for each group of samples", { skip: !onPath("herdr-app") && "herdr-app isn't on the PATH, so the Herdr mod check was skipped" }, async (t) => {
+  const copies = mkdtempSync(path.join(tmpdir(), "hive-mod-check-"));
+  try {
+    for (const group of await groups()) {
+      // As mods/hive, so that what it names by that path, such as mods/hive/hive.svg, keeps its shape.
+      const mod = path.join(copies, group, "mods", "hive");
+      cpSync(path.join(ROOT, "herdr/mods/hive"), mod, { recursive: true });
+      writeFileSync(path.join(mod, "checked.js"), `export const CHECKED = ${JSON.stringify(group)};\n`);
+      const said = await check("herdr-app", ["check", mod], LIMIT).then(
+        (done) => done.said,
+        (error: Error) => {
+          throw new Error(`The Herdr mod check of the samples' group ${group} failed. ${error.message}`);
+        },
+      );
+      t.diagnostic(`herdr-app check of the samples' group ${group} passed:\n${said.trim()}`);
+    }
+  } finally {
+    rmSync(copies, { recursive: true, force: true });
+  }
 });
 
 test("a mod check that fails or never ends fails the test", async (t) => {
