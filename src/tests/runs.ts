@@ -3,7 +3,7 @@
 // own folder, where the agent can't change it. The report counts from that.
 // Several runs can go on at once, each in a hive of its own.
 
-import { chmodSync, closeSync, copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { HiveError } from "../error.ts";
@@ -44,18 +44,23 @@ interface Runs {
  * Does `work`, which runs the tests in `checkout` and has all that they print
  * go to the open file it is given. Once they have ended by themselves, that is
  * kept as the next run in `folder`, which is the report's, and a copy of them
- * all is put in RUNS_FOLDER. A run that was stopped isn't kept.
+ * all is put in RUNS_FOLDER. A run that was stopped isn't kept. `work` hands
+ * over the load of the run, as markReader gives it, when it has one, and that is
+ * kept beside its output, with no sample above the processor time of the run.
+ * A worker from before hive noted the load hands over none.
  */
-export async function keepRun(checkout: string, folder: string, work: (out: number) => Promise<Tested>): Promise<{ tested: Tested; run: Ended | null }> {
+export async function keepRun(checkout: string, folder: string, work: (out: number, load: (lines: string) => void) => Promise<Tested>): Promise<{ tested: Tested; run: Ended | null }> {
   const output = fileOf(checkout, `hive-routine-output-${process.pid}.txt`);
   const out = openOwn(output, "w"); // One file for all of it, so that it stays in order, and a process that is left over holds up nothing.
+  let load: string | undefined;
   try {
-    const tested = await work(out);
+    const tested = await work(out, (lines) => (load = lines));
     if (tested.stopped) return { tested, run: null };
     return await alone(checkout, () => {
       const { ended, problem } = readRuns(checkout);
       const run = { n: ended.length + 1, passed: tested.code === 0, seconds: tested.seconds, on: tested.on };
       renameSync(output, path.join(folder, outputOf(run.n)));
+      if (load !== undefined) writeOwn(path.join(folder, loadOf(run.n)), cappedAt(load, tested.cpu));
       const all = [...ended, run];
       saveRuns(checkout, { ended: all, problem });
       give(checkout, folder, all);
@@ -89,10 +94,17 @@ export async function whenFree(lock: () => (() => void) | null, look: number): P
   }
 }
 
-/** Puts the list of the runs and a copy of what each printed where the agent can read them. The agent may wait for the newest run's file, so that comes last, and each is there only once it is whole. */
+/** The load of a run, as markReader gives it, with no sample above `cpu`, when that is known. Some processes may not have been waited for, so the samples can have more than the shell's count. */
+function cappedAt(load: string, cpu: number | undefined): string {
+  if (cpu === undefined) return load;
+  return load.replace(/^(\d+) (\d+\.\d\d)$/gm, (line, second: string, spent: string) => (Number(spent) > cpu ? `${second} ${cpu.toFixed(2)}` : line));
+}
+
+/** Puts the list of the runs and a copy of what each printed, and of its load where it has one, where the agent can read them. The agent may wait for the newest run's file, so that comes last, and each is there only once it is whole. */
 function give(checkout: string, folder: string, runs: Ended[]): void {
   const given = path.join(checkout, RUNS_FOLDER);
-  const names = [RUNS_LIST, ...runs.map(({ n }) => outputOf(n))];
+  const loads = (n: number) => (existsSync(path.join(folder, loadOf(n))) ? [loadOf(n)] : []);
+  const names = [RUNS_LIST, ...runs.flatMap(({ n }) => [...loads(n), outputOf(n)])];
   // The tests may have changed it, when they ran in the checkout.
   if (!lstatSync(given, { throwIfNoEntry: false })?.isDirectory()) rmSync(given, { force: true });
   mkdirSync(given, { recursive: true, mode: 0o700 });
@@ -125,6 +137,11 @@ function saveRuns(checkout: string, runs: Runs): void {
 /** The name of the file that has what run `n` printed. */
 export function outputOf(n: number): string {
   return `run-${n}.txt`;
+}
+
+/** The name of the file that has the load of run `n`: how much processor time it had taken, every few seconds. */
+export function loadOf(n: number): string {
+  return `run-${n}-load.txt`;
 }
 
 /** Such as `Run 1 passed, in 12 seconds, on this Mac: run-1.txt`. */
