@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import path from "node:path";
 import { test as anyTest } from "node:test";
@@ -242,8 +242,17 @@ function withSpace({ home }: Mac, links: Record<string, string>): string {
 /** All that hive install watch says when the space that withSpace makes has no repo. */
 const noRepoIn = ({ home }: Mac) => `Nothing is installed, since the space ${home}/.hive/spaces/acme has no repo.\n`;
 
-/** Each row is what hive doesn't install, why, what makes it so, what it is given, what it says, and the calls that change something. */
-const REFUSED: [kind: "worker" | "watch", why: string, set: (mini: Mac, t: TestContext) => void, args: string[], says: string | ((mini: Mac) => string), changes: (mini: Mac) => string[]][] = [
+/** Has nobody read `folder` or reach what is in it. Gives back what undoes that, or the home folder couldn't be cleared away. */
+function shut(folder: string): () => void {
+  chmodSync(folder, 0o000);
+  return () => chmodSync(folder, 0o755);
+}
+
+/** What hive install watch says of `folder` in the home folder when it can't read the spaces, up to which read failed. */
+const unreadIn = (folder: string) => ({ home }: Mac) => `Nothing is installed, since hive can't tell which repos ${home}/${folder} stands for: EACCES: permission denied, `;
+
+/** Each row is what hive doesn't install, why, what makes it so, which may give back a function that undoes it, what it is given, what it says, and the calls that change something. */
+const REFUSED: [kind: "worker" | "watch", why: string, set: (mini: Mac, t: TestContext) => unknown, args: string[], says: string | ((mini: Mac) => string), changes: (mini: Mac) => string[]][] = [
   ["worker", "the address is none", () => {}, ["http://mac.local", "mini"], "http://mac.local is no address of a dispatcher.", () => []],
   ["worker", "no worker can have the name", () => {}, ["mac.local", "my mini"], "A worker can't be called my mini.", () => []],
   ["worker", "a login shell finds no node, though this terminal does", noNode, ["mac.local", "mini"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
@@ -257,13 +266,17 @@ const REFUSED: [kind: "worker" | "watch", why: string, set: (mini: Mac, t: TestC
   ["watch", "a space after a good folder has no repo", (mini) => (withRepo(mini), withSpace(mini, {})), ["repo", ".hive/spaces/acme"], noRepoIn, () => []],
   ["watch", "a space's only link leads to no checkout", (mini) => (withRepo(mini), withSpace(mini, { web: path.join(mini.home, "launchd") })), ["repo", ".hive/spaces/acme"], noRepoIn, () => []],
   ["watch", "a folder among the spaces doesn't exist", (mini) => (withRepo(mini), withSpace(mini, {})), ["repo", ".hive/spaces/gone"], "gone is in no git checkout", () => []],
+  ["watch", "the repos of a space can't be read", (mini) => (withRepo(mini), shut(path.join(withSpace(mini, {}), "repos"))), ["repo", ".hive/spaces/acme"], unreadIn(".hive/spaces/acme"), () => []],
+  ["watch", "a space's folder can't be looked at", (mini) => (withRepo(mini), shut(path.dirname(withSpace(mini, {})))), ["repo", ".hive/spaces/acme"], unreadIn(".hive/spaces/acme"), () => []],
+  ["watch", "a folder is in no checkout, and hive can't look for the spaces", (mini) => (withRepo(mini), withSpace(mini, {}), shut(path.join(mini.home, ".hive"))), ["repo", "launchd"], unreadIn("launchd"), () => []],
 ];
 
 for (const [kind, why, set, args, says, changes] of REFUSED) {
   test(`hive install ${kind} says why and installs nothing when ${why}`, async (t) => {
     const mini = mac(t);
-    set(mini, t);
+    const undo = set(mini, t);
     const { status, stdout, stderr } = mini.hive("install", kind, ...args);
+    if (typeof undo === "function") undo();
     assert.deepEqual([status, stdout], [1, ""]);
     assert.ok(stderr.includes(typeof says === "string" ? says : says(mini)) && !stderr.includes("    at "), stderr);
     assert.deepEqual(installedOn(mini), []);

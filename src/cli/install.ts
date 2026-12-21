@@ -19,7 +19,7 @@ import { purgeRuns } from "../runner/purge.ts";
 import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "../runner/reach.ts";
 import { setTier } from "../runner/tiers.ts";
 import { keepAwake, sandboxNote, work } from "../runner/worker.ts";
-import { allReposOfSpace } from "../space/space.ts";
+import { SpacesUnread, allReposOfSpace } from "../space/space.ts";
 import { HIVE, complain, fail, say } from "./out.ts";
 
 /** hive machine off and hive machine on: switches the machine `name` off or on, and says what came of it. */
@@ -191,7 +191,7 @@ export async function removeKind(kind: Kind): Promise<void> {
 export function addWatches(folders: string[]): void {
   const spaces = new Set<string>();
   const named = folders.flatMap((folder) => {
-    const its = checkoutOf(folder) === null ? allReposOfSpace(folder) : null;
+    const its = checkoutOf(folder) === null ? spaceIn(folder) : null;
     if (its === null) return [folder];
     if (its.repos.length === 0) throw new HiveError(`Nothing is installed, since the space ${its.space} has no repo.`);
     spaces.add(its.space);
@@ -201,6 +201,16 @@ export function addWatches(folders: string[]): void {
   const logs = installWatches(repos);
   const later = [...spaces].map((space) => `\nA repo that is added to the space ${path.basename(space)} later gets no watch by this. Run this again then.`).join("");
   say(`From the next login on, a watch starts at each login for each of these repos. What it says goes to the file after it:\n${repos.map((repo, i) => `  ${repo}: ${logs[i]}`).join("\n")}\nNone was started now. To start one before that, run ${HIVE} watch in the repo. To have them start at login no more:\n  ${HIVE} uninstall watch ${repos.map((repo) => `"${repo}"`).join(" ")}${later}`);
+}
+
+/** What allReposOfSpace gives for `folder`. When the spaces can't be read, it throws a HiveError that says so in words of hive install watch. */
+function spaceIn(folder: string): ReturnType<typeof allReposOfSpace> {
+  try {
+    return allReposOfSpace(folder);
+  } catch (error) {
+    if (!(error instanceof SpacesUnread)) throw error;
+    throw new HiveError(`Nothing is installed, since hive can't tell which repos ${path.resolve(folder)} stands for: ${error.why}`);
+  }
 }
 
 /** Has no watch start at login any more for the repo of each folder, or for any when there is none. */
