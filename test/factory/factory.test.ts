@@ -373,21 +373,22 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
 ];
 
-/** Each row is a routine that hive has, with its one step, the agent of that, what the step's prompt says of running the tests, what no prompt of it may name, how many merged pull requests hive gives its agent, and over how many days it gives the repo's runs of the tests. */
-const ROUTINES: [routine: string, step: string, agent: string, runs: RegExp, never: RegExp | null, pulls: number, uses: number][] = [
-  ["flaky-tests", "judge", "judge", /Run `hive test` 10 times, and start all 10 runs at once/, null, 0, 0],
-  ["security", "audit", "auditor", /Run no tests/, /hive/i, 0, 0],
-  ["guard", "check", "checker", /Run no tests/, null, 0, 0],
-  ["lessons", "read", "reader", /Run no tests/, null, 100, 0],
-  ["test-analysis", "analyse", "analyst", /Run `hive test` 3 times, and start all 3 runs at once/, null, 0, 30],
+/** Each row is a routine that hive has, with its one step, the agent of that, what the step's prompt says of running the tests, what no prompt of it may name, how many merged pull requests hive gives its agent, over how many days it gives the repo's runs of the tests, and whether its agent may start subagents. */
+const ROUTINES: [routine: string, step: string, agent: string, runs: RegExp, never: RegExp | null, pulls: number, uses: number, subagents: boolean][] = [
+  ["flaky-tests", "judge", "judge", /Run `hive test` 10 times, and start all 10 runs at once/, null, 0, 0, false],
+  ["security", "audit", "auditor", /Run no tests/, /hive/i, 0, 0, false],
+  ["guard", "check", "checker", /Run no tests/, null, 0, 0, false],
+  ["lessons", "read", "reader", /Run no tests/, null, 100, 0, false],
+  ["test-analysis", "analyse", "analyst", /Run `hive test` 3 times, and start all 3 runs at once/, null, 0, 30, false],
+  ["doc-promises", "map", "mapper", /Run no tests/, /hive/i, 0, 0, true],
 ];
 
-for (const [routine, step, agent, runs, never, pulls, uses] of ROUTINES) {
+for (const [routine, step, agent, runs, never, pulls, uses, mayStart] of ROUTINES) {
   test(`the ${routine} routine has one step, with a prompt for it, which says how many runs to make, and for its agent`, () => {
     const folder = path.join(import.meta.dirname, "../../routines", routine);
     assert.deepEqual([readRoutine(folder).name, readRoutine(folder).pulls, readRoutine(folder).uses], [routine, pulls, uses]);
     const { steps, agents } = readFactory(folder);
-    assert.deepEqual(Object.values(steps).map(({ name, agent, model, card, web }) => [name, agent, model, card, web]), [[step, agent, "opus", "Flow/research", false]]);
+    assert.deepEqual(Object.values(steps).map(({ name, agent, model, card, web, subagents }) => [name, agent, model, card, web, subagents]), [[step, agent, "opus", "Flow/research", false, mayStart]]);
     assert.match(steps[step]!.prompt, runs);
     for (const { name, prompt } of [steps[step]!, agents[agent]!]) {
       assert.notEqual(prompt, "", `${name} has a prompt`);
@@ -406,7 +407,7 @@ const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
   ["the web", blueprint("to: end, x-web: true"), "factory.yaml look: it has x-web, and a routine's agent can't use the web"],
   ...["read", "edit", "change"].map((value): [string, string, string] => [`x-may: ${value}`, blueprint(`to: end, x-may: ${value}`), "factory.yaml look: it has x-may, and what a routine's agent may do is fixed"]),
-  ...["true", "false"].map((value): [string, string, string] => [`x-subagents: ${value}`, blueprint(`to: end, x-subagents: ${value}`), "factory.yaml look: it has x-subagents, and a routine's agent can start no subagents"]),
+  ["x-subagents: maybe", blueprint("to: end, x-subagents: maybe"), "factory.yaml look: its x-subagents must be true or false"],
   ["x-push", blueprint("to: end, x-push: false"), "factory.yaml look: x-push is gone: write x-may: edit in place of x-push: false, and take out x-push: true"],
   ["an empty label for its card", blueprint('to: end, x-card: " "'), "factory.yaml look: its x-card must be the name of a label"],
   ["nothing for its card's label", blueprint("to: end, x-card: null"), "factory.yaml look: its x-card must be the name of a label"],

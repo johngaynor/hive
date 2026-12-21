@@ -22,6 +22,7 @@ automerge-except:
   - test/run.sh
   - test/run.ts
   - test/count.ts
+  - test/shards.ts
   - test/report.ts
   # What picks which tests hive test --changed runs.
   - test/changed.yaml

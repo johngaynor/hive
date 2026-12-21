@@ -113,7 +113,7 @@ test("hive's own repo lets its agents check the Herdr panel, keeps their setting
   const { commands, except, issues, design, shards } = parseHiveFile(readFileSync(path.join(import.meta.dirname, "../../hive.yaml"), "utf8"));
   assert.ok(commands.includes("herdr-app check herdr/mods/hive"));
   const CODE = ["src", "herdr", "schemas"];
-  const KEPT = [".github/workflows", "justfile", "test/run.sh", "test/run.ts", "test/count.ts", "test/report.ts", "test/changed.yaml", "package.json", "package-lock.json", ".npmrc", ".claude", ".mcp.json", "CLAUDE.md", "REVIEW.md", "factories", "routines", "bin"];
+  const KEPT = [".github/workflows", "justfile", "test/run.sh", "test/run.ts", "test/count.ts", "test/shards.ts", "test/report.ts", "test/changed.yaml", "package.json", "package-lock.json", ".npmrc", ".claude", ".mcp.json", "CLAUDE.md", "REVIEW.md", "factories", "routines", "bin"];
   for (const entry of [...CODE, ...KEPT]) assert.ok(except.includes(entry), entry);
   const covered = except.filter((entry) => !CODE.includes(entry) && CODE.some((folder) => entry.startsWith(`${folder}/`)));
   assert.deepEqual(covered, [], "no entry is a path that the folders of hive's code cover");

@@ -1,9 +1,10 @@
 // Sums up the log of a repo's cards for hive log: how often each step ran, how
 // long it took and what it cost, as the jq line in the README did, and how
-// often review sent a card back to build, how many findings the steps logged
-// and of which kinds, who found them first, how often a step asked the human
-// and a run of the tests failed, and how many runs of the tests were flaky. It
-// reads the log and changes nothing.
+// often cards were sent back from each step to an earlier one, whatever the
+// steps are called, how many findings the steps logged and of which kinds, who
+// found them first, how often a step asked the human and a run of the tests
+// failed, and how many runs of the tests were flaky. It reads the log and
+// changes nothing.
 
 import { readFileSync } from "node:fs";
 import type { Entry } from "./log.ts";
@@ -29,12 +30,14 @@ export function logSummary(checkout: string): string {
  * its name, with how many lines of it have seconds, the minutes and the
  * dollars, as the README's jq line gave them, but with the dollars always in
  * cents. A step with lines that say how long the tests waited for a machine
- * also has how many of its minutes that was. Then the times that review sent a card back to build, the findings
- * that any step logged with their kinds and who found them first, as findingLines gives them, the times that a step
- * asked the human and that a run of the tests failed, each with how many cards
- * that was on, a card being its name and when its run began, and the flaky
- * runs, as flaky finds them, with how many cards they were on when there are
- * any. A line that is no such entry is left out, and a note says how many were.
+ * also has how many of its minutes that was. Then the times that cards were
+ * sent back to an earlier step, as sentBackLines gives them, the findings that
+ * any step logged with their kinds and who found them first, as findingLines
+ * gives them, the times that a step asked the human and that a run of the tests
+ * failed, each with how many cards that was on, a card being its name and when
+ * its run began, and the flaky runs, as flaky finds them, with how many cards
+ * they were on when there are any. A line that is no such entry is left out,
+ * and a note says how many were.
  */
 export function summary(text: string): string {
   const entries: Entry[] = [];
@@ -47,19 +50,49 @@ export function summary(text: string): string {
   }
   const note = skipped === 0 ? [] : ["", `${skipped} ${skipped === 1 ? "line" : "lines"} of the log couldn't be read, and ${skipped === 1 ? "was" : "were"} skipped.`];
   if (entries.length === 0) return [NOTHING_LOGGED, ...note].join("\n");
-  const sentBack = entries.filter(({ step, event, next }) => step === "review" && event === "done" && next === "build");
   const asked = entries.filter(({ step, event }) => !step.includes("/") && event === "needs-human");
   const failedTests = entries.filter(({ step, event }) => step.endsWith("/tests") && event === "failed");
   return [
     ...stepLines(entries),
     "",
-    `Sent back from review to build: ${times(sentBack.length)}, on ${cards(sentBack)}`,
+    ...sentBackLines(entries),
     ...findingLines(entries),
     `Asked the human: ${times(asked.length)}, on ${cards(asked)}`,
     `Test runs that failed: ${failedTests.length}, on ${cards(failedTests)}`,
     flakyLine(flaky(entries)),
     ...note,
   ].join("\n");
+}
+
+/**
+ * A line for each pair of steps where a card was sent back from the one to the
+ * other, with how often and on how many cards, or one line that says 0 when
+ * none was. They go by count, largest first, and then by the names of the two
+ * steps. A done line is a send-back when the same card, by its name and when
+ * its run began, first finished the step it goes to before it first finished
+ * the step it leaves. Going by the first finishes leaves out the way forward
+ * again after a send-back. It names no step: it reads only what the lines have.
+ */
+function sentBackLines(entries: Entry[]): string[] {
+  /** Where in `done` each step of each card was first done, by the card, its run and the step. */
+  const firstDone = new Map<string, number>();
+  const pairs = new Map<string, { from: string; to: string; on: Entry[] }>();
+  const done = entries.filter(({ card, event }) => typeof card === "string" && event === "done");
+  for (const [i, entry] of done.entries()) {
+    const { card, run, step: from, next: to } = entry;
+    const of = (step: string) => `${card}\n${run}\n${step}`;
+    if (!firstDone.has(of(from))) firstDone.set(of(from), i);
+    if (typeof to !== "string") continue;
+    const reached = firstDone.get(of(to));
+    if (reached === undefined || reached >= firstDone.get(of(from))!) continue;
+    const pair = pairs.get(`${from}\n${to}`);
+    if (pair === undefined) pairs.set(`${from}\n${to}`, { from, to, on: [entry] });
+    else pair.on.push(entry);
+  }
+  if (pairs.size === 0) return [`Sent back to an earlier step: ${times(0)}, on ${cards([])}`];
+  return [...pairs.values()]
+    .sort((a, b) => b.on.length - a.on.length || order(a.from, b.from) || order(a.to, b.to))
+    .map(({ from, to, on }) => `Sent back from ${from} to ${to}: ${times(on.length)}, on ${cards(on)}`);
 }
 
 /** The most kinds of finding that findingLines shows. */
@@ -103,7 +136,6 @@ function findingLines(entries: Entry[]): string[] {
     }
   }
   if (n === 0) return ["Findings: 0"];
-  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   const sorted = [...kinds.values()].sort(
     (a, b) => b.count - a.count || order(a.grade.toLowerCase(), b.grade.toLowerCase()) || order(a.class.toLowerCase(), b.class.toLowerCase()),
   );
@@ -186,6 +218,11 @@ function stepLines(entries: Entry[]): string[] {
 function waiting(ran: Entry[]): string {
   const waits = ran.flatMap(({ waited }) => (typeof waited === "number" ? [waited] : []));
   return waits.length === 0 ? "" : ` ${Math.round(waits.reduce((sum, waited) => sum + waited, 0) / 60)} of them waiting,`;
+}
+
+/** Which of two texts sorts first, as a sort wants it. */
+function order(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function times(n: number): string {
