@@ -217,6 +217,37 @@ for (const [what, rule] of FAST) {
   });
 }
 
+/** Each row is what the build step is told of its last run of the tests, and the rule that says so. */
+const BUILD: [what: string, rule: RegExp][] = [
+  ["to bring the branch up to date with origin's default branch, then run hive test --changed as its last run", /bring the card's branch up to date with origin's default branch, and then run `hive test --changed`, as your last run/],
+  ["to run hive test --changed again as its last run after a fix", /commit the fix, bring the branch up to date again, and run `hive test --changed` again, as your last run/],
+  ["not to run all the tests, which the pull request's checks do", /Don't run `hive test` with no areas\. The pull request's checks run all of the tests instead\./],
+  ["to let hive test --changed run all of the tests where it can't pick areas", /Where it can't pick them, it runs all of the tests by itself, and says why[^\n]*Let it/],
+  ["to hand off which areas hive test --changed ran and that it passed, or what hive said when it ran them all", /\n- Which areas `hive test --changed` ran as your last run, and that it passed on the last commit, or what hive said when it ran all of the tests\./],
+  ["to hand off that the run of all the tests is left to the pull request's checks", /\n- That the run of all the tests is left to the pull request's checks\./],
+];
+for (const [what, rule] of BUILD) {
+  test(`the build step is told ${what}`, () => {
+    assert.match(readFactory(DEFAULT).steps.build!.prompt, rule);
+  });
+}
+
+test("the build step is nowhere told to run hive test with no areas", () => {
+  assert.doesNotMatch(readFactory(DEFAULT).steps.build!.prompt, /(?<!Don't run )`hive test` (?:with|and) no areas/);
+});
+
+test("the review step is told that build ended with hive test --changed passing, and that the pull request's checks run all of the tests", () => {
+  assert.match(readFactory(DEFAULT).steps.review!.prompt, /The build step ended with `hive test --changed` passing on these commits, and the pull request's checks run all of the tests/);
+});
+
+test("no step but fast and build is told that the build step ran all of the tests", () => {
+  for (const { name, prompt } of Object.values(readFactory(DEFAULT).steps)) {
+    if (name === "fast" || name === "build") continue;
+    const said = prompt.split(/(?<=[.:?!])\s+/).filter((sentence) => /\bbuild step\b/i.test(sentence) && /`hive test`|no areas/.test(sentence));
+    assert.deepEqual(said, [], `${name} says so`);
+  }
+});
+
 test("the pr step opens the pull request of a card that came from the fast step, and its description says what was left out", () => {
   assert.match(readFactory(DEFAULT).steps.pr!.prompt, /A card that came from the fast step has no review hand-off and no run of all the tests to name[^\n]*description says so/);
 });
