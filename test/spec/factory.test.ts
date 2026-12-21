@@ -19,7 +19,7 @@ test("the default factory reads as plan, build, review, pr, with research first 
     steps.map((step) => [step.name, step.agent, step.gates.map((gate) => gate.name), step.next.map((next) => next.step)]),
     [
       ["research", "foreman", [], ["plan", "end"]],
-      ["plan", "foreman", [], ["build"]],
+      ["plan", "foreman", ["approve-plan"], ["build"]],
       ["build", "foreman", [], ["review"]],
       ["review", "reviewer", [], ["pr", "build"]],
       ["pr", "foreman", [], ["end", "review"]],
@@ -32,6 +32,9 @@ test("the default factory reads as plan, build, review, pr, with research first 
   assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/research"]], "only pr gives cards, which start at research");
   assert.deepEqual(steps.map(({ services }) => services), ["none", "none", "data", "all", "all"], "build has the data, and review and pr the whole stack, which stays up between the two");
   assert.deepEqual(graphOf(factory).steps.map(({ services }) => services), ["none", "none", "data", "all", "all"], "the graph has them too");
+  const gate = { name: "approve-plan", prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: "The card has the label approve-plan of the group Flow.", label: "Flow/approve-plan" };
+  assert.deepEqual(factory.steps.plan!.gates, [gate], "plan asks only a card with the label Flow/approve-plan");
+  assert.deepEqual(graphOf(factory).steps.find(({ name }) => name === "plan")!.gates, [gate], "the graph gives the gate its label");
 });
 
 /** Each row is what the pr step is told of a failed check that the card's change may not explain, and the rule that says so. */
@@ -168,6 +171,9 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["an empty label for a first step", "factory.yaml", "x-label: Flow/research", 'x-label: " "', "factory.yaml start: the x-label of its edge to research must be the name of a label"],
   ["no text for a first step's label", "factory.yaml", "x-label: Flow/research", "x-label: null", "factory.yaml start: the x-label of its edge to research must be the name of a label"],
   ["a list for a first step's label", "factory.yaml", "x-label: Flow/research", "x-label: [Flow/research]", "factory.yaml start: the x-label of its edge to research must be the name of a label"],
+  ["an empty label for a gate", "factory.yaml", "x-label: Flow/approve-plan", 'x-label: ""', "factory.yaml plan: the x-label of its gate approve-plan must be the name of a label"],
+  ["no text for a gate's label", "factory.yaml", "x-label: Flow/approve-plan", "x-label: null", "factory.yaml plan: the x-label of its gate approve-plan must be the name of a label"],
+  ["a list for a gate's label", "factory.yaml", "x-label: Flow/approve-plan", "x-label: [Flow/approve-plan]", "factory.yaml plan: the x-label of its gate approve-plan must be the name of a label"],
   ["a prompt that isn't there", "factory.yaml", "stages/pr.md", "stages/ship.md", "factory.yaml pr: its prompt stages/ship.md doesn't exist"],
   ["a prompt outside the factory", "factory.yaml", "stages/pr.md", "../../README.md", "factory.yaml pr: its prompt ../../README.md is outside the factory"],
   ["a list for a step's model", "factory.yaml", "worker: foreman\n      x-model: opus", "worker: foreman\n      x-model: [opus]", "factory.yaml research: its x-model must be the name of a model"],
