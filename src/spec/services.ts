@@ -21,6 +21,8 @@ import { ignoreFile } from "../git/git.ts";
 import { isGoing, thisProcess } from "../lock.ts";
 import { nth } from "../plain.ts";
 import { clearServicesWait, noteServicesWait } from "./services-wait.ts";
+import { clearApp, noteApp } from "./services-app.ts";
+import type { AppUrl } from "./services-app.ts";
 
 /** The recipes that hive knows how to run. */
 export const RECIPES = ["postgres", "redis", "command"] as const;
@@ -294,6 +296,8 @@ export interface ServiceUp {
   recipe: Recipe;
   host: string;
   port: number;
+  /** Where a command service, such as the repo's app, is reached on this Mac's tailnet address, when it is published on one. */
+  url?: string;
 }
 
 /** The Compose project of the card in `folder`, named by its worktree's folder, so that no two cards share one. */
@@ -358,16 +362,20 @@ export function servicesFor(folder: string, services: Services, names: string[])
   const listed = docker(folder, ["compose", "-p", project, "ps", "--format", "json"]);
   if (!listed.ok) throw failed("came up, but Docker didn't say the port of each", listed.said || "It said nothing.");
   const portOf = publishedPorts(listed.said);
+  const tailnet = hosts.find((host) => host !== LOOPBACK);
   const addresses: ServiceUp[] = [];
   for (const name of names) {
     const service = services[name]!;
     const inside = service.recipe === "command" ? service.port : CATALOG[service.recipe].port;
     const port = portOf(name, inside);
     if (port === undefined) throw failed("came up, but Docker didn't say the port of each", `It said nothing of ${name} on ${LOOPBACK}:\n${listed.said}`);
-    addresses.push({ name, recipe: service.recipe, host: LOOPBACK, port });
+    // Only a command service, such as the app, is for the human to open from another device.
+    const outside = service.recipe === "command" && tailnet !== undefined ? portOf(name, inside, tailnet) : undefined;
+    addresses.push({ name, recipe: service.recipe, host: LOOPBACK, port, ...(outside === undefined ? {} : { url: `http://${isIPv6(tailnet!) ? `[${tailnet}]` : tailnet}:${outside}` }) });
   }
   ignoreFile(folder, SERVICES_FILE); // With it showing as a change, a merged card's worktree couldn't be removed.
   writeFileSync(path.join(folder, SERVICES_FILE), addresses.map(({ name, host, port }) => `${envName(name)}_HOST=${host}\n${envName(name)}_PORT=${port}\n`).join(""));
+  noteApp(folder, appsOf(addresses));
   upIn.set(folder, { names, addresses });
   return addresses;
 }
@@ -379,12 +387,13 @@ interface Listed {
 }
 
 /**
- * What finds the port on 127.0.0.1 that Docker published a service's port in
- * its container on, from what `docker compose ps --format json` said, which
- * some versions of Compose print as an object a line, and others as an array.
- * It finds none where Docker said none, or said something it can't read.
+ * What finds the port on `host`, 127.0.0.1 unless it says another, that Docker
+ * published a service's port in its container on, from what `docker compose ps
+ * --format json` said, which some versions of Compose print as an object a
+ * line, and others as an array. It finds none where Docker said none, or said
+ * something it can't read.
  */
-export function publishedPorts(said: string): (name: string, inside: number) => number | undefined {
+export function publishedPorts(said: string): (name: string, inside: number, host?: string) => number | undefined {
   const all: Listed[] = [];
   const take = (text: string) => {
     try {
@@ -396,9 +405,10 @@ export function publishedPorts(said: string): (name: string, inside: number) => 
   };
   if (said.trimStart().startsWith("[")) take(said);
   else for (const line of said.split("\n")) if (line.trim() !== "") take(line);
-  return (name, inside) => {
+  return (name, inside, host = LOOPBACK) => {
+    const isHost = (url: string | undefined) => url === host || (url !== undefined && isIP(url) !== 0 && isIP(host) !== 0 && isAmong(url, [host]));
     for (const one of all.filter((one) => one.Service === name)) {
-      const found = (one.Publishers ?? []).find((publisher) => publisher.TargetPort === inside && publisher.URL === LOOPBACK && typeof publisher.PublishedPort === "number" && publisher.PublishedPort > 0);
+      const found = (one.Publishers ?? []).find((publisher) => publisher.TargetPort === inside && isHost(publisher.URL) && typeof publisher.PublishedPort === "number" && publisher.PublishedPort > 0);
       if (found !== undefined) return found.PublishedPort;
     }
     return undefined;
@@ -407,7 +417,8 @@ export function publishedPorts(said: string): (name: string, inside: number) => 
 
 /**
  * Brings down the services that are up for the card in `folder`, with their
- * volumes, and removes the file that says where they are. It runs no Docker
+ * volumes, and removes the file that says where they are, and the note of
+ * where the app is on the tailnet. It runs no Docker
  * when none are, which that file shows, also of a hive that has ended since.
  * It never throws, and keeps the file when Docker fails, so that a later try
  * still knows to bring them down.
@@ -418,6 +429,16 @@ export function servicesDown(folder: string): void {
   if (!docker(folder, ["compose", "-p", projectOf(folder), "down", "-v"]).ok) return;
   upIn.delete(folder);
   rmSync(file, { force: true });
+  dropApp(folder);
+}
+
+/** Takes away the note of where the app is on the tailnet, for the card in `folder`. It never throws, as when the worktree is gone, which takes the note with it. */
+function dropApp(folder: string): void {
+  try {
+    clearApp(folder);
+  } catch {
+    // No git folder, and so no note.
+  }
 }
 
 /** The file in ~/.hive that sets how many cards on this Mac may have their services up at once. */
@@ -603,7 +624,7 @@ export function hiveStacks(folder: string): Stack[] | { why: string } {
 /**
  * Brings down `stack`, with its volumes, with Docker run in `folder`, since its
  * worktree may be gone, and removes the file in the worktree that says where its
- * services were. Gives Docker's reason when it fails, and null when it worked.
+ * services were, and the note of where its app was on the tailnet. Gives Docker's reason when it fails, and null when it worked.
  * It never throws.
  */
 export function stackDown(folder: string, { project, worktree }: Stack): string | null {
@@ -611,6 +632,7 @@ export function stackDown(folder: string, { project, worktree }: Stack): string 
   if (!down.ok) return down.said || "Docker said nothing of why.";
   upIn.delete(worktree);
   rmSync(path.join(worktree, SERVICES_FILE), { force: true });
+  if (existsSync(worktree)) dropApp(worktree);
   return null;
 }
 
@@ -625,7 +647,41 @@ hive has brought these up for this step, in containers of this card's own, on po
 
 ${lines.join("\n")}
 
-The same are in \`${SERVICES_FILE}\` at the root of the worktree, as \`${envName(first!.name)}_HOST\` and \`${envName(first!.name)}_PORT\` and so on for each. Git leaves that file alone, and hive brings the services down, and removes it, once no step needs them. Your commands can connect to these at ${LOOPBACK}, though to no other host, and \`hive test\` runs the tests on this Mac with the variables in that file.`;
+The same are in \`${SERVICES_FILE}\` at the root of the worktree, as \`${envName(first!.name)}_HOST\` and \`${envName(first!.name)}_PORT\` and so on for each. Git leaves that file alone, and hive brings the services down, and removes it, once no step needs them. Your commands can connect to these at ${LOOPBACK}, though to no other host, and \`hive test\` runs the tests on this Mac with the variables in that file.${appPrompt(appsOf(addresses))}`;
+}
+
+/** The command services that are up on the tailnet, each with its URL there. */
+export function appsOf(addresses: ServiceUp[]): AppUrl[] {
+  return addresses.flatMap(({ name, url }) => (url === undefined ? [] : [{ name, url }]));
+}
+
+/** What the agent is told of the URLs on the tailnet, which are for the human, or nothing when there are none. */
+function appPrompt(apps: AppUrl[]): string {
+  if (apps.length === 0) return "";
+  return `
+
+The human can open ${apps.length === 1 ? "this" : "these"} from any device on this Mac's tailnet, such as their phone, though your commands can't reach ${apps.length === 1 ? "it" : "them"} there:
+
+${apps.map(({ name, url }) => `- ${name} at ${url}`).join("\n")}
+
+Put ${apps.length === 1 ? "this URL" : "these URLs"} in any pull request that you open or edit, so that whoever reads it can open the running app.`;
+}
+
+/** How the line that appLine gives starts. */
+const APP_LINE = "Running on the tailnet: ";
+
+/** The line that ends a reviewer's hand-off, with where each command service is on the tailnet, or nothing when none is. */
+export function appLine(addresses: ServiceUp[]): string {
+  const apps = appsOf(addresses);
+  if (apps.length === 0) return "";
+  return `${APP_LINE}${apps.map(({ name, url }) => `${name} at ${url}`).join(", ")}`;
+}
+
+/** A hand-off's text split into what comes before the line of appLine at its end, and that line with the blank line before it, which is empty when it has none. */
+export function splitAppLine(text: string): { body: string; tail: string } {
+  const at = text.lastIndexOf(`\n\n${APP_LINE}`);
+  if (at === -1 || text.indexOf("\n", at + 2) !== -1) return { body: text, tail: "" };
+  return { body: text.slice(0, at), tail: text.slice(at) };
 }
 
 /** A variable of SERVICES_FILE, as servicesFor writes it. */

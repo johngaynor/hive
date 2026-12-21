@@ -66,8 +66,8 @@ export const NOT_RUN = 255;
 /** What is so while the dispatcher's lock is held. */
 export const DISPATCHING = "a dispatcher is running on this computer";
 
-/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs. */
-export function dispatcherFile(name: "lock" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off"): string {
+/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs, and `tiers` gives the tier of each machine that isn't in tier 1. */
+export function dispatcherFile(name: "lock" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off" | "tiers"): string {
   return path.join(homedir(), ".hive", "dispatcher", name);
 }
 
@@ -243,6 +243,8 @@ export interface WorkerState {
   why: string | null;
   /** Whether it is switched off for test runs, which a busy one can be too. A dispatcher of an older hive leaves it out. */
   isOff?: boolean | undefined;
+  /** Its tier, from 1 up: it gets a run only when no machine of a lower tier is free. A dispatcher of an older hive leaves it out. */
+  tier?: number | undefined;
   /** Since when it stands so, in milliseconds since 1970. */
   since: number;
   /** The checkout whose tests it runs, or null when it isn't busy. */

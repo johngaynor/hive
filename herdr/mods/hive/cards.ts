@@ -33,6 +33,8 @@ import { routineRunning } from "../../../src/routine/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
 import type { Run } from "../../../src/card/run-types.ts";
 import { readServicesWait } from "../../../src/spec/services-wait.ts";
+import { readApp } from "../../../src/spec/services-app.ts";
+import type { AppUrl } from "../../../src/spec/services-app.ts";
 import { isTesting, readTests, testersIn } from "../../../src/tests/tests-report.ts";
 import { readLook, readSeen, watchOf } from "../../../src/watch/watch-file.ts";
 import type { Need } from "../../../src/watch/watch-file.ts";
@@ -113,6 +115,8 @@ export interface Card extends Stand {
   said: Said | null;
   /** The commands that clear it away, for the human to run, or null when its start wasn't cut off. */
   clear: string[] | null;
+  /** The first command service, such as its app, that is up for it on this Mac's tailnet address, with its http:// URL there, or null when none is. */
+  app: AppUrl | null;
 }
 
 /** All that a step said as it ended, or why its session gave no answer. */
@@ -329,10 +333,11 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, app: null };
   try {
     const running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
+    card.app = readApp(folder); // Noted while its stack is up, and taken away as the run or the watch brings it down.
     const run = readRun(folder);
     if (run === null) {
       const cut = cutOffStart(repo, worktree);
