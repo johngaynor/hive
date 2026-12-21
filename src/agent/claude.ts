@@ -430,7 +430,7 @@ function pointersTo(folder: string, own: string, shared: string): string[] {
 export const ALLOWED = {
   /** Each exactly as it is here. Any other git branch could delete another card's. */
   exact: ["git branch --show-current"],
-  /** Each with any arguments. Tests run only through hive, which marks and logs them, and knows where to run them. It takes only the names of areas, refusing one that isn't plain, or --changed alone. */
+  /** Each with any arguments. Tests run only through hive, which marks and logs them, and knows where to run them. It takes only the names of areas, refusing one with a part between its slashes that isn't a plain name, or --changed alone. */
   withAny: [
     TESTS,
     ...["status", "log", "diff", "show", "add", "commit", "fetch", "merge", "push", "checkout", "restore", "rm", "mv"].map((command) => `git ${command}`),

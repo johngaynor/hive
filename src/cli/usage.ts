@@ -97,7 +97,8 @@ export const USAGE = `Usage:
                               each with on how many cards
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
   hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
-                              of the Linear team that the repo's hive.yaml names
+                              of the Linear team that the repo's hive.yaml names.
+                              In the folder of a space with several repos, say so for each of them
   hive design                 List the designs on claude.ai that the hive.yaml of the repo's space or the repo's own names, each with
                               the folder that a chat saves its files into, and when they were saved there. Where both name one,
                               the space's wins in a space with one repo, and the repo's in a space with several.
