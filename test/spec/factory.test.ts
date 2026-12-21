@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -9,7 +9,7 @@ import { copyOfDefault, copyWithNoModels, swap } from "../fake-claude.ts";
 
 const DEFAULT = path.join(import.meta.dirname, "../../factories/default");
 
-test("the default factory reads as plan, build, review, pr, with research first for a card with its label", () => {
+test("the default factory reads as plan, build, review, qa, pr, with research first for a card with its label", () => {
   const factory = readFactory(DEFAULT);
   assert.equal(factory.first, "plan");
   assert.deepEqual(factory.labelled, [{ label: "Flow/research", step: "research" }]);
@@ -21,20 +21,49 @@ test("the default factory reads as plan, build, review, pr, with research first 
       ["research", "foreman", [], ["plan", "end"]],
       ["plan", "foreman", ["approve-plan"], ["build"]],
       ["build", "foreman", [], ["review"]],
-      ["review", "reviewer", [], ["pr", "build"]],
+      ["review", "reviewer", [], ["qa", "build"]],
+      ["qa", "foreman", [], ["pr", "build"]],
       ["pr", "foreman", [], ["end", "review"]],
     ],
   );
   for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);
-  assert.deepEqual(steps.map(({ model }) => model), ["opus", "opus", "opus", "opus", "sonnet"], "only pr, the mechanical step, runs on a smaller model");
+  assert.deepEqual(steps.map(({ model }) => model), ["opus", "opus", "opus", "opus", "opus", "sonnet"], "only pr, the mechanical step, runs on a smaller model");
   assert.deepEqual(steps.filter(({ web }) => web).map(({ name }) => name), ["research"], "no step that builds or pushes reads strangers' pages");
   assert.deepEqual(steps.filter(({ push }) => !push).map(({ name }) => name), ["research"], "the step that reads them may not push");
   assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/research"]], "only pr gives cards, which start at research");
-  assert.deepEqual(steps.map(({ services }) => services), ["none", "none", "data", "all", "all"], "build has the data, and review and pr the whole stack, which stays up between the two");
-  assert.deepEqual(graphOf(factory).steps.map(({ services }) => services), ["none", "none", "data", "all", "all"], "the graph has them too");
+  assert.deepEqual(steps.map(({ services }) => services), ["none", "none", "data", "all", "all", "all"], "build has the data, and review, qa and pr the whole stack, which stays up across them");
+  assert.deepEqual(graphOf(factory).steps.map(({ services }) => services), ["none", "none", "data", "all", "all", "all"], "the graph has them too");
   const gate = { name: "approve-plan", prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: "The card has the label approve-plan of the group Flow.", label: "Flow/approve-plan" };
   assert.deepEqual(factory.steps.plan!.gates, [gate], "plan asks only a card with the label Flow/approve-plan");
   assert.deepEqual(graphOf(factory).steps.find(({ name }) => name === "plan")!.gates, [gate], "the graph gives the gate its label");
+});
+
+/** Each row is what the qa step is told, and the rule that says so. */
+const QA: [what: string, rule: RegExp][] = [
+  ["to write a Playwright check for each Done when item that a user sees in the app", /Write a Playwright check for each Done when item that a user sees in the app/],
+  ["to drive the app at its 127.0.0.1 URL from .hive-services.env, as a user would", /`127\.0\.0\.1` URL[^\n]*`\.hive-services\.env`[^\n]*as a user would/],
+  ["to take a screenshot at each item", /a screenshot at each item/],
+  ["to run the checks with hive test, naming an area only where the repo's instructions let one run just those checks", /Run them with `hive test`[^\n]*name an area only where the repo's instructions let one area run just those checks/],
+  ["to remove every file it wrote, so that git status is as it was", /remove every file you wrote[^\n]*`git status` shows what it showed before you began/],
+  ["to make no commit", /Make no commit/],
+  ["to change no source file", /Change no source file/],
+  ["to hand off each item, seen to work or not", /each Done when item that shows in the app, seen to work or not/],
+  ["to name the folder that hive test kept", /`Kept Playwright's output of this run in <folder>`[^\n]*name that folder/],
+  ["to go on to pr with no .hive-services.env", /\*\*Go on to the pr step at once\*\*[^\n]*\n\n(?:- [^\n]*\n)*- [^\n]*no `\.hive-services\.env`/],
+  ["to go on to pr with no command service up", /\*\*Go on to the pr step at once\*\*[^\n]*\n\n(?:- [^\n]*\n)*- [Nn]o `command` service is up/],
+  ["to go on to pr when the repo's tests don't run Playwright", /\*\*Go on to the pr step at once\*\*[^\n]*\n\n(?:- [^\n]*\n)*- [^\n]*tests don't run Playwright/],
+  ["to say why it went on to pr", /\*\*Go on to the pr step at once\*\*, saying why in your hand-off/],
+  ["to send the card back to build with what failed when an item didn't work", /\*\*An item didn't work\.\*\*[^\n]*back to the build step[^\n]*what failed/],
+];
+for (const [what, rule] of QA) {
+  test(`the qa step is told ${what}`, () => {
+    assert.match(readFactory(DEFAULT).steps.qa!.prompt, rule);
+  });
+}
+
+test("the pr step lists under Proof the folder that qa kept and the items that qa saw work", () => {
+  const { prompt } = readFactory(DEFAULT).steps.pr!;
+  assert.match(prompt, /\*\*Proof:\*\*[^\n]*a folder where `hive test` kept Playwright's output[^\n]*For the folder of the qa step[^\n]*list each Done when item that it saw work/);
 });
 
 /** Each row is what the pr step is told of a failed check that the card's change may not explain, and the rule that says so. */
@@ -93,11 +122,11 @@ test("a step runs on its own model, or else its agent's, or else the factory's",
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: null\n");
   const models = () => Object.values(readFactory(folder).steps).map(({ model }) => model);
-  assert.deepEqual(models(), ["opus", "opus", "opus", "sonnet", "opus"]);
+  assert.deepEqual(models(), ["opus", "opus", "opus", "sonnet", "opus", "opus"]);
 
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-model: haiku\n");
   swap(folder, "factory.yaml", "worker: reviewer ", "x-model: fable\n      worker: reviewer ");
-  assert.deepEqual(models(), ["opus", "opus", "haiku", "fable", "opus"]);
+  assert.deepEqual(models(), ["opus", "opus", "haiku", "fable", "opus", "opus"]);
 });
 
 test("a step of an agent that isn't the main one can have x-push: false", (t) => {
@@ -136,15 +165,16 @@ const UNSAFE: [what: string, swaps: [from: string, to: string][], lines: string[
   ],
   ["a step named done", renamed("build", "done"), ['  plan --> step3["done"]', '  step3["done"] --> review', '  research -->|"The human approved nothing."| done((end))']],
   ["a step named as a Mermaid keyword", renamed("build", "graph"), ['  plan --> step3["graph"]', '  step3["graph"] --> review']],
-  ["a when with a quote, a bar and a line break", [["when: Nothing must be fixed. }", String.raw`when: "Nothing \"must\" |\n  be fixed." }`]], ['  review -->|"Nothing #quot;must#quot; | be fixed."| pr']],
+  ["a when with a quote, a bar and a line break", [["when: Nothing must be fixed. }", String.raw`when: "Nothing \"must\" |\n  be fixed." }`]], ['  review -->|"Nothing #quot;must#quot; | be fixed."| qa']],
 ];
 
 /** The swaps that rename the default factory's step `from` to `to`, at each place it is named. */
 function renamed(from: string, to: string): [string, string][] {
+  const edges = readFileSync(path.join(DEFAULT, "factory.yaml"), "utf8").split(`stage: ${from},`).length - 1;
   return [
     [`    ${from}:\n`, `    ${to}:\n`],
     [`to: ${from}\n`, `to: ${to}\n`],
-    [`stage: ${from},`, `stage: ${to},`],
+    ...Array.from({ length: edges }, (): [string, string] => [`stage: ${from},`, `stage: ${to},`]),
   ];
 }
 
@@ -163,7 +193,7 @@ for (const [what, swaps, lines] of UNSAFE) {
 const BROKEN: [what: string, file: string, from: string, to: string, problem: string][] = [
   ["a key OFS doesn't have", "factory.yaml", "outputs: The plan, on one page.", "output: The plan.", "factory.yaml blueprint.stages.plan: must NOT have additional properties: output"],
   ["an agent that isn't there", "factory.yaml", "worker: reviewer", "worker: critic", "factory.yaml review: there is no agent critic in workers/"],
-  ["a step that isn't there", "factory.yaml", "stage: pr,", "stage: ship,", "factory.yaml review: it goes to ship, which isn't a step"],
+  ["a step that isn't there", "factory.yaml", "stage: pr,", "stage: ship,", "factory.yaml qa: it goes to ship, which isn't a step"],
   ["a first step that isn't there", "factory.yaml", "stage: plan, when: Any other", "stage: end, when: Any other", "factory.yaml start: it goes to end, which isn't a step"],
   ["a first step for a label that isn't there", "factory.yaml", "stage: research,", "stage: ship,", "factory.yaml start: it goes to ship, which isn't a step"],
   ["a label for each first step", "factory.yaml", "Any other card.", "Any other card., x-label: Flow/plan", "factory.yaml start: it needs exactly one edge without an x-label, for a card with none of the labels, and has 0"],

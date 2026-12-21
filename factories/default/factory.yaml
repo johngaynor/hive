@@ -45,13 +45,22 @@ blueprint:
       inputs: The card, the plan and the change, not the chat.
       outputs: Each Done when item, met or not, and any defects.
       to:
-        - { stage: pr, when: Nothing must be fixed. }
+        - { stage: qa, when: Nothing must be fixed. }
         - { stage: build, when: Something must be fixed. }
+    qa:
+      worker: foreman
+      x-model: opus
+      x-services: all           # as review has, so that the stack stays up from review to pr
+      prompt: { file: stages/qa.md }
+      outputs: Each Done when item that shows in the app, seen to work or not, and the folder that hive test kept, or why there was nothing to try.
+      to:
+        - { stage: pr, when: "Every item that shows in the app was seen to work, or there was nothing to try." }
+        - { stage: build, when: An item didn't work. }
     pr:
       worker: foreman
       x-model: sonnet
       x-card: Flow/research     # for a failed check that the change doesn't explain, since research looks for the cause
-      x-services: all           # as review has, so that the stack stays up between the two
+      x-services: all           # as review and qa have, so that the stack stays up across them
       x-keep-services: true     # the stack stays up while the pull request waits, and gives up its slot to a card that needs one
       prompt: { file: stages/pr.md }
       outputs: The link to the pull request, or a fix for the reviewer to check.
