@@ -140,7 +140,8 @@ test("when the dispatcher is started again, a shard that ran starts again as the
   await until("the shard that ran starts again", () => hasBegun(home, "a"));
   letEnd(home, "a");
   assert.equal(await run.ended, 0, run.said());
-  assert.deepEqual(shardsIn(home), [ran, ran, ran === "1/2" ? "2/2" : "1/2"]);
+  // The shard that ran starts again as itself, and the one that waited keeps its own, in whichever order the restarted dispatcher gives them its worker.
+  assert.deepEqual(shardsIn(home).sort(), [ran, ran, ran === "1/2" ? "2/2" : "1/2"].sort());
   assert.deepEqual(statuses(home), ["passed", "passed"]);
 });
 
