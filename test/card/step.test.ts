@@ -1383,6 +1383,28 @@ test("each step runs on the account that ~/.hive/account names as it starts, wha
   }
 });
 
+/** Each row is a step that starts after the one above it: what ~/.hive/billing has then, what ~/.hive/account has, or null when it isn't there, and the CLAUDE_CODE_RETRY_WATCHDOG of hive's own environment. */
+const WATCHDOG: [billing: string, account: string | null, own: string | undefined][] = [
+  ["subscription", null, undefined],
+  ["subscription", null, "0"],
+  ["subscription", "second", undefined],
+  ["subscription", "second", "0"],
+  ["api", null, undefined],
+  ["api", null, "0"],
+];
+
+test("each step's session has Claude Code's retry watchdog on, so that it waits out a usage limit, whatever hive's own environment says", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
+  fakeKeychain(t, API_KEY);
+  for (const [i, [billing, account, own]] of WATCHDOG.entries()) {
+    setBilling(t, billing);
+    setAccount(t, account, "second");
+    setEnv(t, "CLAUDE_CODE_RETRY_WATCHDOG", own);
+    await runStep(factory, factory.steps.plan!, newRun("A card", claude.folder));
+    assert.equal(claude.calls()[i]!.watchdog, "1", `row ${i}`);
+  }
+});
+
 /** Each row is what a step starts with and the human changes meanwhile: what ~/.hive/billing has, the command that changes a file, the key and the account that both sessions get, and how often the keychain is asked. */
 const CHANGED: [what: string, billing: string, change: string, key: string, account: string, asked: number][] = [
   ["billing", "api", 'echo subscription > "$HOME/.hive/billing"', API_KEY, "", 1],
