@@ -284,6 +284,22 @@ function guard({ folder, push }: SessionSpec, { own, shared }: GitFolders): obje
 /** What runs the tests. It is the one command that a routine's agent can run, exactly as it is here, beside those that only read. */
 export const TESTS = "hive test";
 
+/** The value of a variable of `env` that names a folder, without a trailing `/`, or undefined when it is unset, empty or not an absolute path, which gh, git and Claude Code don't go by either. */
+function folderIn(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const value = env[name];
+  return value !== undefined && path.isAbsolute(value) ? value.replace(/(?<=.)\/+$/, "") : undefined;
+}
+
+/** Where the user has moved gh's folder, git's stored passwords and Claude Code's folder, by GH_CONFIG_DIR, XDG_CONFIG_HOME and their own CLAUDE_CONFIG_DIR in hive's environment, each where that is set. */
+function movedIn(env: NodeJS.ProcessEnv): { gh?: string; gitCredentials?: string; claude?: string } {
+  const xdg = folderIn(env, "XDG_CONFIG_HOME");
+  return {
+    gh: folderIn(env, "GH_CONFIG_DIR") ?? (xdg && path.join(xdg, "gh")),
+    gitCredentials: xdg && path.join(xdg, "git", "credentials"),
+    claude: folderIn(env, "CLAUDE_CONFIG_DIR"),
+  };
+}
+
 /**
  * Where keys, sign-ins and what the user typed are, which no command in the
  * sandbox may read: hive's own; those of ssh and gh; git's stored passwords
@@ -292,7 +308,20 @@ export const TESTS = "hive test";
  * transcripts; and the shell's history. Git in the sandbox could otherwise
  * read them by an option that names a file, which the guard also refuses. The
  * sandbox covers only commands, so SECRETS keeps the Read tool from the keys.
+ * Where the user has moved them, as hive's environment says, they are hidden
+ * there too: gh's folder at `GH_CONFIG_DIR`, or else `$XDG_CONFIG_HOME/gh`;
+ * git's `$XDG_CONFIG_HOME/git/credentials`; and the sign-in, `.claude.json`,
+ * history and transcripts in the user's own `CLAUDE_CONFIG_DIR`. That is
+ * hive's, not the account's folder that a session may get, which is in
+ * `~/.hive`.
  */
+function hidden(env: NodeJS.ProcessEnv = process.env): string[] {
+  const { gh, gitCredentials, claude } = movedIn(env);
+  const own = claude === undefined ? [] : [".credentials.json*", ".claude.json", "history.jsonl", "projects"].map((file) => path.join(claude, file));
+  return [...HIDDEN, ...(gh === undefined ? [] : [gh]), ...(gitCredentials === undefined ? [] : [gitCredentials]), ...own];
+}
+
+/** Those of hidden at their default places. */
 const HIDDEN = [
   "~/.hive",
   "~/.ssh",
@@ -319,8 +348,17 @@ const HIDDEN = [
  * working folders. These rules count where one of those folders holds the
  * keys. Not all of `~/.hive`, since an account's folder there is where Claude
  * Code reads back its own output and memory. `node test/real-claude.ts` shows
- * that they hold.
+ * that they hold. Where hive's environment has moved gh's folder or Claude
+ * Code's, by `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` or the user's own
+ * `CLAUDE_CONFIG_DIR`, they keep it from those there too. An absolute path
+ * starts with `//` in a rule.
  */
+function secrets(env: NodeJS.ProcessEnv = process.env): string[] {
+  const { gh, claude } = movedIn(env);
+  return [...SECRETS, ...(gh === undefined ? [] : [`Read(/${gh}/**)`]), ...(claude === undefined ? [] : [`Read(/${path.join(claude, ".credentials.json*")})`])];
+}
+
+/** Those of secrets at their default places. */
 const SECRETS = [
   "Read(~/.ssh/**)",
   "Read(~/.config/gh/**)",
@@ -367,7 +405,7 @@ function sandboxOf(repo: unknown, { folder, may, push, services, others = [] }: 
     excludedCommands: [...tests, ...git, ...gh],
     ...(services === true ? { network: { allowLocalBinding: true } } : {}),
     filesystem: {
-      denyRead: [...HIDDEN, ...pathsIn(denyRead), ...others.flatMap(shieldedIn)],
+      denyRead: [...hidden(), ...pathsIn(denyRead), ...others.flatMap(shieldedIn)],
       allowWrite: [shared], // For commits. Claude Code allows the folder itself.
       // What would have git run a program, outside the sandbox when it fetches or pushes, or when hive runs it: its settings and hooks, and what says where git finds them.
       // The other repos too, which Claude Code would let commands write as folders that the session may work in.
@@ -431,7 +469,7 @@ function sessionSettings(repo: Settings, spec: SessionSpec, folders: GitFolders)
   const { deny, ask } = Object(permissions) as Settings;
   const others = spec.others ?? [];
   settings.permissions = {
-    deny: [...(Array.isArray(deny) ? deny : []), ...SECRETS, ...others.flatMap(otherRepoRules)],
+    deny: [...(Array.isArray(deny) ? deny : []), ...secrets(), ...others.flatMap(otherRepoRules)],
     ask,
     ...(others.length > 0 ? { additionalDirectories: others } : {}),
   };

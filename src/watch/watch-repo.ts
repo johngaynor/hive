@@ -6,11 +6,9 @@
 import path from "node:path";
 import { readRepo } from "../spec/commands.ts";
 import { noteDid } from "../log.ts";
-import { HiveError } from "../error.ts";
 import { readRun, runnerOf } from "../card/run-file.ts";
-import { keepsServices } from "../card/run.ts";
+import { keeps } from "../card/kept.ts";
 import type { Run } from "../card/run-types.ts";
-import { readFactory } from "../spec/factory.ts";
 import { readSeen } from "./watch-file.ts";
 import { hiveStacks, stackDown } from "../spec/services.ts";
 import type { Status, Watch } from "./watch.ts";
@@ -90,15 +88,5 @@ function sweepStacks(watch: Watch, asks: () => Asks, stop?: AbortSignal): void {
     else watch.servicesSaid = null;
   } catch (error) {
     said(wrongWith(error), "Couldn't look for services that no card needs");
-  }
-}
-
-/** Whether `run` ended after a step that keeps the card's services up while its pull request is open. A factory that can't be read any more, or has lost the step, keeps none. */
-function keeps(run: Run): boolean {
-  try {
-    return keepsServices(readFactory(run.factory), run);
-  } catch (error) {
-    if (error instanceof HiveError) return false;
-    throw error;
   }
 }

@@ -66,8 +66,8 @@ export const NOT_RUN = 255;
 /** What is so while the dispatcher's lock is held. */
 export const DISPATCHING = "a dispatcher is running on this computer";
 
-/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. */
-export function dispatcherFile(name: "lock" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl"): string {
+/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs. */
+export function dispatcherFile(name: "lock" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off"): string {
   return path.join(homedir(), ".hive", "dispatcher", name);
 }
 
@@ -237,9 +237,12 @@ export interface State {
 /** A worker, with one that has gone until it asks again or the dispatcher ends. */
 export interface WorkerState {
   name: string;
-  state: "busy" | "idle" | "unreachable";
+  /** `off` is one that is switched off for test runs and has no run, whether or not its worker is there. */
+  state: "busy" | "idle" | "unreachable" | "off";
   /** Why it is unreachable, which is that it has gone or can't do runs, and null otherwise. It may have written that itself. */
   why: string | null;
+  /** Whether it is switched off for test runs, which a busy one can be too. A dispatcher of an older hive leaves it out. */
+  isOff?: boolean | undefined;
   /** Since when it stands so, in milliseconds since 1970. */
   since: number;
   /** The checkout whose tests it runs, or null when it isn't busy. */

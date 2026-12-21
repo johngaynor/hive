@@ -3,8 +3,8 @@
 // change and has nothing that no reviewer saw, the watch has GitHub merge it
 // once the required checks pass where the default branch requires a check, and
 // merges it itself, as a squash, once every check on it has passed where the
-// default branch requires none. It neither merges a card that was stopped nor
-// lets GitHub do so.
+// default branch requires none. It neither merges a card that was stopped, or
+// whose pull request the human's review asks changes of, nor lets GitHub do so.
 
 import path from "node:path";
 import { heldBackOf } from "../spec/commands.ts";
@@ -125,14 +125,16 @@ async function turnOffUnchecked({ repo }: Watch, card: Worktree, run: Run, pull:
  * when the repo asks for it and its default branch requires a check, or off when
  * this one is the human's to merge, or the watch's own. Gives back whether it
  * is on, or else why not, which is empty when the repo doesn't ask for it,
- * `failed` says why, or `merges` is on, which says that the default branch
+ * `holds` says why, or `merges` is on, which says that the default branch
  * requires no check, so that the watch merges the pull request itself once its
- * checks have passed. `stays` is when it is on, shouldn't be, and can't be
- * turned off. GitHub is asked what the branch requires only when nothing else
- * keeps it off, and when the watch is stopped meanwhile, auto-merge stays as it
- * is.
+ * checks have passed. `holds` is what keeps anything from merging it, such as
+ * a last step that failed or the human's review that asks for changes, and
+ * then neither GitHub nor the watch merges it. `stays` is when it is on,
+ * shouldn't be, and can't be turned off. GitHub is asked what the branch
+ * requires only when nothing else keeps it off, and when the watch is stopped
+ * meanwhile, auto-merge stays as it is.
  */
-async function seeToAutoMerge({ repo }: Watch, card: Worktree, run: Run, pull: Pull, failed: string | null, asks: Asks, required: AsksRequired): Promise<{ on: boolean; why: string; stays?: true; merges?: true }> {
+async function seeToAutoMerge({ repo }: Watch, card: Worktree, run: Run, pull: Pull, holds: string | null, asks: Asks, required: AsksRequired): Promise<{ on: boolean; why: string; stays?: true; merges?: true }> {
   if (asks.why !== null) return { on: false, why: asks.why };
   if (!asks.automerge) return { on: false, why: "" };
   let why = "";
@@ -141,14 +143,14 @@ async function seeToAutoMerge({ repo }: Watch, card: Worktree, run: Run, pull: P
     why = whyYours(repo, run, pull, asks.latest, asks.except);
     const isHeld = () => holdOf(card.folder).isOn();
     if (isHeld()) why = JUST_STOPPED;
-    if (why === "" && failed === null) {
+    if (why === "" && holds === null) {
       const checked = await required(asks.latest.branch);
       if (isHeld()) why = JUST_STOPPED; // It may have been stopped while GitHub was asked.
       else if (checked === "none") merges = true;
       else why = whyUnchecked(checked);
       if (why === "" && checked === "stopped") return { on: pull.autoMerge, why };
     }
-    if (why === "" && failed === null && !merges) {
+    if (why === "" && holds === null && !merges) {
       if (!pull.autoMerge) await turnOnAutoMerge(card, pull);
       return { on: true, why: "" };
     }
@@ -161,7 +163,7 @@ async function seeToAutoMerge({ repo }: Watch, card: Worktree, run: Run, pull: P
     await turnOffAutoMerge(card, pull);
     return off;
   } catch (error) {
-    return { on: false, why: `${why || failed || whyUnchecked("none")}, but ${wrongWith(error)}`, stays: true };
+    return { on: false, why: `${why || holds || whyUnchecked("none")}, but ${wrongWith(error)}`, stays: true };
   }
 }
 

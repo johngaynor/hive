@@ -14,6 +14,7 @@ import type { Agent, Factory, Step } from "../spec/factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
 import type { Run, Told } from "./run-types.ts";
+import { freeKeptSlot } from "./kept.ts";
 import { appLine, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
 import { otherReposOf, spaceGuidance } from "../spec/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../spec/space.ts";
@@ -107,7 +108,7 @@ export interface Question {
   settled?: boolean;
 }
 
-/** Something wrong with a card's pull request. */
+/** Something wrong with a card's pull request, or a review of it by the human that asks for changes. */
 export interface Note {
   /** What it is, in a word or two. Together with the commit, it says whether the card was sent back for it before. */
   problem: string;
@@ -115,10 +116,13 @@ export interface Note {
   commit: string;
   /** What the step's agent is told. */
   text: string;
+  /** GitHub's id of the human's review, when that is what it is, so that no review sends the card back twice. */
+  review?: string;
 }
 
 /** Runs `step` next in `run`, and tells `doing` what its agent does. The main agent carries on the session of its last step, unless that was another step and had the web. Any other agent starts a fresh one. */
-export async function runStep(factory: Factory, step: Step, { card, issue, folder, handoffs, told }: Run, doing?: (text: string) => void): Promise<Handoff> {
+export async function runStep(factory: Factory, step: Step, run: Run, doing?: (text: string) => void): Promise<Handoff> {
+  const { card, issue, folder, handoffs, told } = run;
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
   // Once a later step has begun on the card, there is work that breaking it down would leave behind. A step that only a label leads to comes before that.
@@ -152,8 +156,8 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const designReview = agent.role === "review" ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
   // Last before the session, since what is up stays so until the run stops or a step needs others.
   const wanted = wantedServices(services, step.services);
-  // A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead.
-  const leave = wanted.length === 0 ? () => {} : await takeSlot(folder);
+  // A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead. A stack kept for a pull request gives up its slot instead.
+  const leave = wanted.length === 0 ? () => {} : await takeSlot(folder, (up) => freeKeptSlot(run, up));
   let up: ReturnType<typeof servicesFor>;
   try {
     up = servicesFor(folder, services, wanted);
@@ -453,14 +457,16 @@ ${card}`,
       for (const told of toldAt(i)) parts.push(`**The human had said what to do differently:** ${told.text}`);
       parts.push(text);
       for (const answer of answers) parts.push(`**The human answered:** ${answer}`);
-      if (note !== undefined) parts.push(`**The watch saw:** ${note.text}`);
+      if (note !== undefined) parts.push(`${note.review === undefined ? "**The watch saw:**" : "**The human reviewed the pull request and asked for changes:**"} ${note.text}`);
     }
   }
   parts.push(`# The ${step.name} step`);
   const times = handoffs.filter((handoff) => handoff.step === step.name).length;
   if (times > 0) parts.push(`This step has run ${times === 1 ? "once" : `${times} times`} on this card already.`);
   const last = handoffs.at(-1);
-  if (last?.note !== undefined) {
+  if (last?.note?.review !== undefined) {
+    parts.push("The human reviewed the card's pull request on GitHub and asked for changes, and hive sent the card back to this step with what their review says. Make the changes that it asks for, and hand off the whole of the step again, not only what changed.");
+  } else if (last?.note !== undefined) {
     parts.push("hive watches the card's pull request, and sent the card back to this step for what it saw. Put right what the watch saw, and hand off the whole of the step again, not only what changed.");
   } else if (last?.step === step.name && last.answers.length > 0) {
     parts.push(

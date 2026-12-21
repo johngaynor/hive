@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { age, cellsOf, headingOf, heightOf, keepReadings, levelOf, memoryLevel } from "../../herdr/mods/hive/cells.js";
+import { age, cellsOf, headingOf, heightOf, keepReadings, levelOf, memoryLevel, pageOf } from "../../herdr/mods/hive/cells.js";
 
 const NOW = 1_000_000_000_000;
 const MINUTE = 60_000;
@@ -41,14 +41,15 @@ for (const [what, memory, pressure, level] of MEMORY) {
   test(`the memory of ${what} is ${level}`, () => assert.equal(memoryLevel({ memory, pressure } as Parameters<typeof memoryLevel>[0]), level));
 }
 
-/** Each row is how many machines are named, the cells they make, and how high the section is with the sidebar 320 wide, as the layout has it for one row. */
+/** Each row is how many machines are named, the cells they make, and how high the section is with the sidebar 320 wide, as the layout has it for one row. From five on, there are pages of four, and it is two rows high on each. */
 const GRID: [count: number, cells: number, height: number][] = [
   [0, 1, 182],
   [1, 1, 182],
   [2, 2, 182],
   [3, 3, 329],
   [4, 4, 329],
-  [5, 5, 476],
+  [5, 5, 329],
+  [9, 9, 329],
 ];
 
 for (const [count, cells, height] of GRID) {
@@ -58,6 +59,25 @@ for (const [count, cells, height] of GRID) {
     assert.deepEqual(made.map(({ name }) => name), count === 0 ? ["this Mac"] : rows.map(({ name }) => name));
     assert.equal(heightOf(made.length, 320, false), height);
     assert.equal(made.length, cells);
+  });
+}
+
+/** Each row is how many cells there are, the page asked for, and the page shown, how many pages there are, and the names of the cells on it. A page past the last shows the last. */
+const PAGES: [count: number, asked: number, page: number, pages: number, names: string[]][] = [
+  [1, 0, 0, 1, ["this Mac"]],
+  [4, 0, 0, 1, ["this Mac", "mini-1", "mini-2", "mini-3"]],
+  [4, 1, 0, 1, ["this Mac", "mini-1", "mini-2", "mini-3"]],
+  [5, 0, 0, 2, ["this Mac", "mini-1", "mini-2", "mini-3"]],
+  [5, 1, 1, 2, ["mini-4"]],
+  [9, 2, 2, 3, ["mini-8"]],
+  [6, 2, 1, 2, ["mini-4", "mini-5"]],
+];
+
+for (const [count, asked, page, pages, names] of PAGES) {
+  test(`of ${count} cells, page ${asked + 1} asked for shows page ${page + 1} of ${pages}, with ${names.join(", ")}`, () => {
+    const cells = cellsOf(Array.from({ length: count }, (_, i) => row(i === 0 ? "this Mac" : `mini-${i}`, "idle")), {}, 0, null, NOW);
+    const shown = pageOf(cells, asked);
+    assert.deepEqual([shown.page, shown.pages, shown.cells.map(({ name }) => name)], [page, pages, names]);
   });
 }
 

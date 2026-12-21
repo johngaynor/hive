@@ -20,6 +20,9 @@ import type { OriginDoes } from "../fake-claude.ts";
 
 const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));
 
+// These move where gh's, git's and Claude Code's sign-ins are, which a session then hides too. Whoever runs the tests may have them set, as an agent's session has CLAUDE_CONFIG_DIR, so the tests start without them, as if the sign-ins were at their default places.
+for (const name of ["GH_CONFIG_DIR", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"]) delete process.env[name];
+
 /** The rules that keep every session's file tools from the keys and sign-ins. Not all of ~/.hive, where an account's folder is Claude Code's own. */
 const SECRETS = ["Read(~/.ssh/**)", "Read(~/.config/gh/**)", "Read(~/.hive/dispatcher/**)", "Read(~/.hive/notifier/**)", "Read(~/.hive/accounts/*/.credentials.json*)", "Read(~/.claude/.credentials.json*)"];
 
@@ -459,6 +462,29 @@ for (const [what, set, routine] of NO_OTHERS) {
     assert.doesNotMatch(prompt, /The card's space has other repos/);
   });
 }
+
+/** Each row is what hive's environment has of GH_CONFIG_DIR, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR, and what that adds to the paths that commands can't read and to the Read rules. */
+const MOVED: [what: string, gh: string | undefined, xdg: string | undefined, claude: string | undefined, hidden: string[], secrets: string[]][] = [
+  ["none", undefined, undefined, undefined, [], []],
+  ["GH_CONFIG_DIR", "/moved/gh", undefined, undefined, ["/moved/gh"], ["Read(//moved/gh/**)"]],
+  ["XDG_CONFIG_HOME", undefined, "/moved/xdg/", undefined, ["/moved/xdg/gh", "/moved/xdg/git/credentials"], ["Read(//moved/xdg/gh/**)"]],
+  ["both", "/moved/gh", "/moved/xdg", undefined, ["/moved/gh", "/moved/xdg/git/credentials"], ["Read(//moved/gh/**)"]],
+  ["CLAUDE_CONFIG_DIR", undefined, undefined, "/moved/claude", ["/moved/claude/.credentials.json*", "/moved/claude/.claude.json", "/moved/claude/history.jsonl", "/moved/claude/projects"], ["Read(//moved/claude/.credentials.json*)"]],
+  ["values that are empty or not absolute", "", "relative/xdg", "~/claude", [], []],
+];
+
+test("the keys and sign-ins are hidden where GH_CONFIG_DIR, XDG_CONFIG_HOME or the user's own CLAUDE_CONFIG_DIR moved them, as well as at their default places", async (t) => {
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
+  for (const [i, [what, gh, xdg, own, hidden, secrets]] of MOVED.entries()) {
+    setEnv(t, "GH_CONFIG_DIR", gh);
+    setEnv(t, "XDG_CONFIG_HOME", xdg);
+    setEnv(t, "CLAUDE_CONFIG_DIR", own);
+    await runStep(factory, factory.steps.plan!, newRun("A card", claude.folder));
+    const settings = settingsIn(claude.calls()[i]!.args);
+    assert.deepEqual(settings.sandbox.filesystem.denyRead, [...HIDDEN, ...hidden], `${what}: commands can't read them`);
+    assert.deepEqual(settings.permissions.deny, [...SECRETS, ...secrets], `${what}: the Read tool can't read the keys`);
+  }
+});
 
 /** Each row is a Bash command of a card's main agent on its branch, and what the guard says: nothing, so that it runs, that it is refused, or the command that runs in its place. */
 const GUARDED: [command: string, says: string][] = [

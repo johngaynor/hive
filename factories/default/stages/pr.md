@@ -1,6 +1,6 @@
 # Open the pull request
 
-The pr step comes after the review step has passed the work. It brings the card's branch up to date, pushes it and opens the pull request. hive watches the pull request from there, and runs this step again when a check on it fails or it comes into conflict, as section 4 says.
+The pr step comes after the review step has passed the work. It brings the card's branch up to date, pushes it and opens the pull request. hive watches the pull request from there, and runs this step again when a check on it fails, it comes into conflict, or the human's review asks for changes, as section 4 says.
 
 The human reads the pull request, not this session. So the pull request has to open with a Try it walkthrough that says how to try the whole card by hand, end to end, and what to expect once it merges, and say, for each Done when item, how the review step showed that it is met and what is left to the human to check.
 
@@ -53,7 +53,7 @@ Don't wait for the checks on it. hive's watch does. It tells the human once ever
 
 ## 4. When the watch sends the card back
 
-This step runs again when the watch saw something wrong with the open pull request. What it saw is under the hand-off it came after. Before a failed check reaches you, the watch may have merged the default branch into the card's branch on GitHub, so the worktree can lack commits that the pull request has. Do what **Before you push anything** says, which takes them in, then put right what the watch saw, and nothing else.
+This step runs again when the watch saw something wrong with the open pull request, or the human's review of it asks for changes. What it saw, or what the review says, is under the hand-off it came after. Before a failed check reaches you, the watch may have merged the default branch into the card's branch on GitHub, so the worktree can lack commits that the pull request has. Do what **Before you push anything** says, which takes them in, then put right what the watch saw, or make what the review asks for, and nothing else.
 
 **It conflicts with the default branch.** The default branch has moved on, and GitHub can't merge the two as they are. Merge it in as section 2 says.
 
@@ -64,6 +64,8 @@ This step runs again when the watch saw something wrong with the open pull reque
 - **You cannot tell.** Hand off as needs-human too, with the pull request, the check, and the case when you know it, changing and pushing nothing, saying why you cannot tell, as when the job's log names no case. Give no card.
 
 When you can't fix it, hand off as failed, with the check, the case and what you tried, and leave the pull request open.
+
+**The human's review asks for changes.** The human reviewed the pull request on GitHub, and hive sent the card back with what the review says: its text, and each comment on a line with the file and the line it is on. It is from the human, so act on it as on an answer of theirs. Make each change that it asks for, with a test where the change is to behaviour, as the build step would. Run `hive test` and see it pass. Commit the changes on the card's branch, by the repo's rules for commits, without skipping its commit hooks. Push nothing yet: the review step checks the changes first, so hand off with them next. Give no card. Don't answer or resolve the review's threads on GitHub. When a change that it asks for would contradict a Done when item, or you can't tell what it asks for, change nothing for that part and hand off as needs-human, saying which, with what you recommend first.
 
 ### The card for a case that the change does not explain
 
@@ -91,13 +93,14 @@ Once the review step has passed the fix, this step runs again to push it. Do wha
 2. Add a line for the fix at the end of the pull request's description, and leave its title and the rest as they are. Give the whole description, with that line in it, with `gh pr edit --body-file - <<'EOF'`, on stdin and with no file, as section 3 says. Put the heading in the first time:
    - **Brought up to date:** for a conflict. The merge commit, and the files that conflicted.
    - **Fixed after a failed check:** for a failed check. The check, the case that failed, the commit that fixed it and what the fix changed.
+   - **Changed after your review:** for the human's review. What it asked for, and the commits that changed it, with what each changed.
 
 When the branch had no pull request yet, as for a conflict before the first push, go on with section 3 instead.
 
 ## 5. Hand off
 
 - **With a fix for the review step to check,** hand off what was wrong, the commits of the fix, and what each changed. For a merge, name the files that conflicted and say how you settled each. The review step comes next.
-- **With everything pushed,** hand off the link to the pull request, what is left to the human in it, and Try it in short form. When the watch sent the card back, open with what was wrong and what you did about it. Don't say who merges it: that is the human's, or GitHub's or hive's watch's once the checks have passed, and you can't tell which.
+- **With everything pushed,** hand off the link to the pull request, what is left to the human in it, and Try it in short form. When the watch sent the card back, open with what was wrong, or what the review asked for, and what you did about it. Don't say who merges it: that is the human's, or GitHub's or hive's watch's once the checks have passed, and you can't tell which.
 - **With a failed check that the change does not explain,** hand off as needs-human, as section 4 says, with the cards in `cards`, where the end of this step has a place for them. Ask the human what to do with the pull request meanwhile, with what you recommend first.
 
 ## If something goes wrong
