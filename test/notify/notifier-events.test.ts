@@ -519,8 +519,8 @@ for (const [what, way, user, sender, line] of MEMBERS) {
     assert.equal(sent.body.chat_id, GROUP);
     if (line === null) {
       act(GROUP, sender);
-      assert.equal(await editedTo(telegram), `${textOf(sent)}\n\n${way.says}`, notifier.said());
-      await until("the command has run", () => way.done(card), 30);
+      assert.equal(await editedTo(telegram, notifier, card.folder), `${textOf(sent)}\n\n${way.says}`, notifier.said());
+      await waitOr("the command has run", () => way.done(card), 30, () => whyNot(telegram, notifier, card.folder));
       await until("the run has settled", () => way.done(card));
     } else {
       const before = JSON.stringify(card.state());
