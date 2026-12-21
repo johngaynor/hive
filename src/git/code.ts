@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
-import { git } from "./git/git.ts";
+import { git } from "./git.ts";
 
 /** The folder of a hive, and the commit that its code is from. */
 export interface Code {
@@ -15,7 +15,7 @@ export interface Code {
 }
 
 /** The folder that this hive is in. */
-export const HIVE = path.join(import.meta.dirname, "..");
+export const HIVE = path.join(import.meta.dirname, "..", "..");
 
 /** What a hive loads once, as it starts. It reads the rest, such as a factory, each time that it needs it. */
 const LOADED = ["src", "schemas"];

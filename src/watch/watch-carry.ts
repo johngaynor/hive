@@ -9,7 +9,7 @@ import type { Slice } from "../card/card.ts";
 import { startCarrying } from "../card/detach.ts";
 import { END, readFactory } from "../spec/factory.ts";
 import type { Factory } from "../spec/factory.ts";
-import { noteDid } from "../log.ts";
+import { noteDid } from "../card/log.ts";
 import { isFinished, position, waitsFor } from "../card/run.ts";
 import { carriedIn, handRun, holdOf, lockRun, readRun } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";

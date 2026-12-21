@@ -9,7 +9,7 @@ import { HiveError } from "../error.ts";
 import { firstLine, newPull, noteCardEvent } from "./events.ts";
 import { END } from "../spec/factory.ts";
 import type { Factory, Gate, Step } from "../spec/factory.ts";
-import { logStep } from "../log.ts";
+import { logStep } from "./log.ts";
 import { servicesDown, splitAppLine } from "../spec/services.ts";
 import { cardsShown, isSeenTo, runStep } from "./step.ts";
 import type { CardPut, CardStart, CaseCard, Handoff, Note } from "./step.ts";

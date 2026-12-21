@@ -4,7 +4,7 @@ import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { HIVE } from "../../src/code.ts";
+import { HIVE } from "../../src/git/code.ts";
 import { holdOf, lockStart, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { StoppedBy } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";

@@ -1,7 +1,7 @@
 // Says how far the tests that run in a checkout have got, for the watch and
 // the Herdr panel to show. hive knows it only when the repo's tests report it.
 
-import { testsBefore } from "../log.ts";
+import { testsBefore } from "../card/log.ts";
 import type { Tally } from "./reach.ts";
 import { countTests, readTests } from "./tests-report.ts";
 

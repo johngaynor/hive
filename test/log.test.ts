@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { SessionError } from "../src/agent/claude.ts";
 import { readFactory } from "../src/spec/factory.ts";
-import type { Entry } from "../src/log.ts";
+import type { Entry } from "../src/card/log.ts";
 import { runCard } from "../src/card/run.ts";
 import { git } from "../src/git/git.ts";
 import { readRun } from "../src/card/run-file.ts";
