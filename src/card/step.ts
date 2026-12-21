@@ -3,17 +3,18 @@
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { linked, startHint } from "./card.ts";
+import { linked, sourceOf, startHint } from "./card.ts";
 import type { Slice } from "./card.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "../agent/claude.ts";
 import { COMMANDS_FILE, readRepo } from "../spec/commands.ts";
-import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, linksOfNamed, repoDesignPrompt, splitDesignLinks } from "../spec/design.ts";
+import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, copyOwnDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, linksOfNamed, repoDesignPrompt, splitDesignLinks } from "../spec/design.ts";
 import { designsOf } from "../spec/designs-of.ts";
 import { END } from "../spec/factory.ts";
 import type { Agent, Factory, Step } from "../spec/factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
 import type { Run, Told } from "./run-types.ts";
+import { freeKeptSlot } from "./kept.ts";
 import { servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
 import { otherReposOf, spaceGuidance } from "../spec/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../spec/space.ts";
@@ -120,7 +121,8 @@ export interface Note {
 }
 
 /** Runs `step` next in `run`, and tells `doing` what its agent does. The main agent carries on the session of its last step, unless that was another step and had the web. Any other agent starts a fresh one. */
-export async function runStep(factory: Factory, step: Step, { card, issue, folder, handoffs, told }: Run, doing?: (text: string) => void): Promise<Handoff> {
+export async function runStep(factory: Factory, step: Step, run: Run, doing?: (text: string) => void): Promise<Handoff> {
+  const { card, issue, folder, handoffs, told } = run;
   const agent = factory.agents[step.agent]!;
   const isMain = step.agent === factory.mainAgent;
   // Once a later step has begun on the card, there is work that breaking it down would leave behind. A step that only a label leads to comes before that.
@@ -143,6 +145,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const design = linksOfNamed(named);
   copyDesigns(folder, named); // A design saved since the worktree was made, as after a step asked for it.
   copyKeptDesign(folder, card); // What was kept of the card's parent since, or in a worktree made before hive kept it.
+  copyOwnDesign(folder, card); // What a chat saved for the card's issue since, or saved again, over the copy of before.
   // An artboard of the named prototypes doc is copied in by hive, so only the card's other designs wait for a chat, and those that its parent kept are told of with what was kept.
   const kept = keptLinks(folder);
   const { prototypes, others: cardDesigns } = splitDesignLinks(links, design);
@@ -154,8 +157,8 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
   const designReview = agent.role === "review" ? designReviewPrompt(design, artboardFiles(prototypes)) : "";
   // Last before the session, since what is up stays so until the run stops or a step needs others.
   const wanted = wantedServices(services, step.services);
-  // A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead.
-  const leave = wanted.length === 0 ? () => {} : await takeSlot(folder);
+  // A card whose stack isn't up waits for a slot first, and holds its place until its stack is up, when its containers count instead. A stack kept for a pull request gives up its slot instead.
+  const leave = wanted.length === 0 ? () => {} : await takeSlot(folder, (up) => freeKeptSlot(run, up));
   let up: ReturnType<typeof servicesFor>;
   try {
     up = servicesFor(folder, services, wanted);
@@ -175,7 +178,7 @@ export async function runStep(factory: Factory, step: Step, { card, issue, folde
     folder,
     resume: before?.session,
     model: step.model === "" && hadModel ? "default" : step.model,
-    prompt: `${agent.prompt}\n\n${reads} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${space === null ? "" : `\n\n${spacePrompt(space)}`}${otherRepos === "" ? "" : `\n\n${otherRepos}`}${designs.length === 0 ? "" : `\n\n${designPrompt(designs)}`}${keptDesign === "" ? "" : `\n\n${keptDesign}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}${servicesUp === "" ? "" : `\n\n${servicesUp}`}`,
+    prompt: `${agent.prompt}\n\n${reads} ${step.web ? `${WEB} ` : ""}${moreCommands(commands)}\n\n${guidance(folder, isMain ? undefined : latest?.commit)}${space === null ? "" : `\n\n${spacePrompt(space)}`}${otherRepos === "" ? "" : `\n\n${otherRepos}`}${designs.length === 0 ? "" : `\n\n${designPrompt(designs, sourceOf(card)?.name)}`}${keptDesign === "" ? "" : `\n\n${keptDesign}`}${artboards === "" ? "" : `\n\n${artboards}`}${repoDesigns === "" ? "" : `\n\n${repoDesigns}`}${designReview === "" ? "" : `\n\n${designReview}`}${servicesUp === "" ? "" : `\n\n${servicesUp}`}`,
     message: stepMessage(step, card, handoffs, told ?? [], canSlice),
     answer: answerShape(step, canSlice),
     may: !isMain ? "read" : step.push ? "change" : "edit",

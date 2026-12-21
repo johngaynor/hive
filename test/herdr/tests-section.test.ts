@@ -55,11 +55,12 @@ test("the Tests section has the dispatcher's machines though SSH reads none, and
   assert.equal(panel.waiting(), 0, "none waits while the dispatcher can't say");
 
   const HOW = "Run hive dispatcher here and hive worker on other machines, and they show here.";
-  for (const [state, text, heading] of [["idle", "idle", "0 of 1 busy, 0 in queue"], ["busy", "a-card · build", "1 of 1 busy, 0 in queue"]] as const) {
+  // One that is switched off shows so only here, and is idle for the Machines section, the tab and the bar until they show it too.
+  for (const [state, text, heading, shared] of [["idle", "idle", "0 of 1 busy, 0 in queue", "idle"], ["busy", "a-card · build", "1 of 1 busy, 0 in queue", "busy"], ["off", "off", "0 of 1 busy, 0 in queue", "idle"]] as const) {
     tick("tests.ts");
     await answer("tests.ts", says({ dispatcher: false, waiting: 0, rows: [row("this Mac", state, text)] }));
     assert.deepEqual(words(), ["Tests", heading, "this Mac", text, "", "", HOW]);
-    assert.deepEqual(panel.machines().map(({ name, state }: any) => [name, state]), [["this Mac", state]]);
+    assert.deepEqual(panel.machines().map(({ name, state }: any) => [name, state]), [["this Mac", shared]]);
     assert.deepEqual(panel.otherNames(), []);
   }
 });

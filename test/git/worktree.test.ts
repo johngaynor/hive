@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { keepDesign, keptDesignFolder } from "../../src/spec/design.ts";
+import { keepDesign, keptDesignFolder, ownDesignFolder } from "../../src/spec/design.ts";
 import { HiveError } from "../../src/error.ts";
 import { git, ignoreFolder } from "../../src/git/git.ts";
 import { cardName, dropWorktree, makeWorktree, pullDefaultBranch } from "../../src/git/worktree.ts";
@@ -123,6 +123,33 @@ for (const [what, card, copied] of KEPT_COPIES) {
     assert.equal(existsSync(path.join(folder, ".hive-design/kept.json")), copied);
     assert.equal(existsSync(path.join(folder, ".hive-design")), copied);
     assert.equal(git(folder, "status", "--porcelain", "--untracked-files=all"), "");
+  });
+}
+
+/** Each row is the card of a worktree that is made, while a chat has saved files for LAB-1 with hive design card, and whether it gets a copy of them. */
+const OWN_COPIES: [what: string, card: string, copied: boolean][] = [
+  ["a card that came from LAB-1", `LAB-1 Add a tab\n\nLink: https://linear.app/acme/issue/LAB-1/add-a-tab\n\nSee ${DESIGN}.`, true],
+  ["a card that came from another issue", `LAB-2 Add a tab\n\nLink: https://linear.app/acme/issue/LAB-2/add-a-tab\n\nSee ${DESIGN}.`, false],
+  ["a card that is only text", `Add a tab\n\nSee ${DESIGN}.`, false],
+];
+
+for (const [what, card, copied] of OWN_COPIES) {
+  test(`the worktree of ${what} ${copied ? "gets a copy of the files saved for its issue, with their paths" : "gets none of the files saved for LAB-1"}, and git leaves them alone`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const own = ownDesignFolder(checkout, "LAB-1");
+    assert.equal(own, path.join(checkout, ".git/hive-design/own/LAB-1"), "in the folder that all of the repo's worktrees share");
+    for (const [file, text] of [["project/A.dc.html", "<html>A</html>"], ["project/styles.css", "a {}"]] as const) {
+      mkdirSync(path.dirname(path.join(own, file)), { recursive: true });
+      writeFileSync(path.join(own, file), text);
+    }
+
+    const { folder } = makeWorktree(checkout, card);
+    const copy = (file: string) => path.join(folder, ".hive-design", file);
+    assert.equal(existsSync(copy("project/A.dc.html")) && readFileSync(copy("project/A.dc.html"), "utf8"), copied && "<html>A</html>");
+    assert.equal(existsSync(copy("project/styles.css")) && readFileSync(copy("project/styles.css"), "utf8"), copied && "a {}");
+    assert.equal(existsSync(path.join(folder, ".hive-design")), copied);
+    assert.equal(git(folder, "status", "--porcelain", "--untracked-files=all"), "");
+    assert.ok(existsSync(path.join(own, "project/A.dc.html")), "what was saved stays for the card's next steps");
   });
 }
 

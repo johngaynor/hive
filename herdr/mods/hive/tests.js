@@ -42,6 +42,7 @@ const SAMPLES = [
       row("mini-2", "busy", "running tests"),
       row("mini-3", "idle", "idle", { since: null }),
       row("mini-4", "unreachable", "unreachable", { more: "can't run the tests: Operation timed out" }),
+      row("mini-5", "off", "off", { more: "switched off for test runs" }),
     ],
   },
 ];
@@ -88,8 +89,8 @@ export function otherNames() {
   return machines().slice(1).map(({ name }) => name);
 }
 
-/** How a machine stands, as the pixel hive, the grid and the tab have it, with how far its run is for the bar's Machines widget. */
-const stands = ({ name, state, text, more, since, id = null, tests = null }) => ({ name, state, text, more, since, id, tests });
+/** How a machine stands, as the pixel hive, the grid and the tab have it, with how far its run is for the bar's Machines widget. Only the Tests section shows a machine that is switched off as such, and these show it as idle. */
+const stands = ({ name, state, text, more, since, id = null, tests = null }) => (state === "off" ? { name, state: "idle", text: "idle", more: null, since, id, tests } : { name, state, text, more, since, id, tests });
 
 function tell(rows = []) {
   const now = rows.map(stands);
@@ -227,7 +228,7 @@ function section(t, narrow, at) {
 /** One machine: what it does, and below that how far its run is. Every bar is as long, whether or not there is a count beside it. */
 function machine(t, { name, state, text, more, since, tests }, width) {
   const failed = tests?.failed ?? 0;
-  const color = { busy: t.muted, idle: t.dim, unreachable: t.ansi1 }[state];
+  const color = { busy: t.muted, idle: t.dim, off: t.dim, unreachable: t.ansi1 }[state];
   return v_flex().id(`machine-${name}`).flex_none().w_full().pt(2).pb(6).gap(2).tooltip(`${name}: ${more ?? text}`)
     .child(h_flex().gap(6).items_center()
       .child(light(t, { state }))
@@ -249,7 +250,7 @@ export function light(t, { state }) {
 function bar(t, state, tests) {
   const track = h_flex().flex_1().h(4).rounded(2).overflow_hidden();
   if (state === "unreachable") return track.bg(t.dim).opacity(0.17);
-  if (state === "idle") return track.bg(t.surface);
+  if (state === "idle" || state === "off") return track.bg(t.surface);
   if (tests === null || tests.all === null) return track.bg(t.surface).child(div().size_full().opacity(0.5).child(paint(STRIPES, t.accent)));
   return track.bg(t.surface).child(div().h_full().w(`${(100 * tests.ended) / tests.all}%`).rounded(2).bg(t.accent));
 }
