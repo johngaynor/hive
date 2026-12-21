@@ -1,0 +1,86 @@
+// Starts hive: log
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { NOTHING_LOGGED, summary } from "../../src/card/log-summary.ts";
+import type { Entry } from "../../src/card/log.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
+import { clonedRepo } from "../fake-claude.ts";
+
+const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
+
+/** A line of the log, with the time that every line has. */
+function line(entry: Partial<Entry> & Pick<Entry, "step" | "event">): string {
+  return JSON.stringify({ time: "2026-12-20T09:00:00.000Z", ...entry });
+}
+
+/** No send-back, question or failed run of the tests. */
+const NONE = ["", "Sent back from review to build: 0 times, on 0 cards", "Asked the human: 0 times, on 0 cards", "Test runs that failed: 0, on 0 cards"];
+
+/** Each row is what the log has, and what hive log says of it. The steps' lines are what the README's jq line gave, with the dollars always in cents. */
+const LOGS: [what: string, lines: string[], said: string[]][] = [
+  [
+    "steps with and without a cost, one of 0 seconds, lines that only started, the tests of a step, and minutes and cents that are a half",
+    [
+      line({ card: "a", run: "1", step: "plan", event: "started" }),
+      line({ card: "a", run: "1", step: "plan", event: "done", next: "build", seconds: 90, cost: 0.125 }),
+      line({ card: "a", run: "1", step: "plan", event: "done", next: "build", seconds: 0, cost: 0.25 }),
+      line({ card: "a", run: "1", step: "build", event: "started" }),
+      line({ card: "a", run: "1", step: "build/tests", event: "started" }),
+      line({ card: "a", run: "1", step: "build/tests", event: "passed", seconds: 600, tests: 12 }),
+      line({ card: "a", run: "1", step: "build", event: "killed", seconds: 29 }),
+      line({ card: "a", run: "1", step: "review", event: "done", next: "pr", seconds: 120, cost: 1 }),
+    ],
+    ["build: 1 runs, 0 minutes, $0.00", "build/tests: 1 runs, 10 minutes, $0.00", "plan: 2 runs, 2 minutes, $0.38", "review: 1 runs, 2 minutes, $1.00", ...NONE],
+  ],
+  [
+    "send-backs, questions and failed tests, on two runs of one card name and a routine",
+    [
+      line({ card: "a", run: "1", step: "review", event: "done", next: "build", seconds: 60, cost: 0.5 }),
+      line({ card: "a", run: "2", step: "review", event: "done", next: "build", seconds: 60, cost: 0.5 }),
+      line({ card: "a", run: "2", step: "review", event: "done", next: "pr", seconds: 60, cost: 0.5 }),
+      line({ card: "b", run: "1", step: "plan", event: "needs-human", seconds: 60 }),
+      line({ card: "b", run: "1", step: "build", event: "needs-human", seconds: 60 }),
+      line({ card: "a", run: "1", step: "build/tests", event: "failed", seconds: 60 }),
+      line({ step: "flaky-tests/tests", event: "failed", seconds: 60 }),
+    ],
+    [
+      "build: 1 runs, 1 minutes, $0.00",
+      "build/tests: 1 runs, 1 minutes, $0.00",
+      "flaky-tests/tests: 1 runs, 1 minutes, $0.00",
+      "plan: 1 runs, 1 minutes, $0.00",
+      "review: 3 runs, 3 minutes, $1.50",
+      "",
+      "Sent back from review to build: 2 times, on 2 cards",
+      "Asked the human: 2 times, on 1 card",
+      "Test runs that failed: 2, on 1 card",
+    ],
+  ],
+  ["no line", [], [NOTHING_LOGGED]],
+  ["only blank lines", ["", "  ", ""], [NOTHING_LOGGED]],
+  ["only a line that was cut off", ['{"time":"2026-12-1'], [NOTHING_LOGGED, "", "1 line of the log couldn't be read, and was skipped."]],
+  [
+    "lines that are no entry, beside one that is",
+    ['{"time":"2026-12-1', "[1]", '"text"', "null", '{"step":1,"event":"done"}', line({ card: "a", run: "1", step: "plan", event: "done", seconds: 60, cost: 2 })],
+    ["plan: 1 runs, 1 minutes, $2.00", ...NONE, "", "5 lines of the log couldn't be read, and were skipped."],
+  ],
+];
+
+for (const [what, lines, said] of LOGS) {
+  test(`hive log sums up a log with ${what}`, () => {
+    assert.equal(summary([...lines, ""].join("\n")), said.join("\n"));
+  });
+}
+
+test("hive log, in a card's worktree, says that nothing is logged until there is a log in git's common folder, and then sums it up", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  const log = () => spawnSync(process.execPath, [CLI, "log"], { cwd: folder, encoding: "utf8" });
+  const before = log();
+  assert.deepEqual([before.status, before.stdout], [0, `${NOTHING_LOGGED}\n`]);
+  writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), `${line({ card: "a-card", run: "1", step: "plan", event: "needs-human", seconds: 120, cost: 0.5 })}\n`);
+  const { status, stdout } = log();
+  assert.deepEqual([status, stdout.split("\n")], [0, ["plan: 1 runs, 2 minutes, $0.50", "", "Sent back from review to build: 0 times, on 0 cards", "Asked the human: 1 time, on 1 card", "Test runs that failed: 0, on 0 cards", ""]]);
+});

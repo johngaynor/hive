@@ -14,6 +14,7 @@ import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./git/code.t
 import { readRepo } from "./spec/commands.ts";
 import { changedAreas } from "./tests/changed.ts";
 import { compute } from "./tests/compute.ts";
+import { logSummary } from "./card/log-summary.ts";
 import { DESIGN_KINDS, isSaved, recordSaved, savedDesign, spaceNamed, whenSaved } from "./spec/design.ts";
 import { designsOf } from "./spec/designs-of.ts";
 import type { DesignKind, NamedDesign, NamedDesigns } from "./spec/design.ts";
@@ -37,7 +38,7 @@ import type { Stop } from "./card/run.ts";
 import { checkoutOf } from "./git/git.ts";
 import { carriedIn, holdOf, readRun, saveEnding, saveRun } from "./card/run-file.ts";
 import type { Run } from "./card/run-types.ts";
-import { RECIPES, composeFile, serviceLines, servicesDown } from "./spec/services.ts";
+import { RECIPES, composeFile, serviceAddresses, serviceLines, servicesDown } from "./spec/services.ts";
 import { lockWatch, watchOf } from "./watch/watch-file.ts";
 import { holdRun, isStartedElsewhere, startCard } from "./card/start.ts";
 import { factoryOf, listSpaces, repoOfSpace, spaceDesigns, spaceLabel, spaceOf, spaceOfRepos, whoseFactory } from "./spec/space.ts";
@@ -129,6 +130,8 @@ const USAGE = `Usage:
                               or add to the open one it made before.
                               With no name, list the routines there are
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
+  hive log                    Sum up the log of the repo you are in: for each step its runs, minutes and dollars, then how often
+                              review sent a card back to build, a step asked you and a run of the tests failed, each with on how many cards
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
   hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
                               of the Linear team that the repo's hive.yaml names
@@ -189,6 +192,7 @@ try {
   else if (command === "uninstall" && args[0] === "watch") removeWatches(args.slice(1));
   else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
+  else if (command === "log" && args.length === 0) say(logSummary(checkout()));
   else if (command === "watch" && args.length === 0) await watch();
   else if (command === "watching" && args.length === 0) say(watching());
   else if (command === "design" && args.length === 0) say(design());
@@ -233,6 +237,7 @@ function show(factory: Factory): string {
     if (step.web) lines.push("  can search the web and read pages");
     if (!step.push) lines.push("  may not commit, push or open a pull request");
     if (step.services !== "none") lines.push(`  brings up services: ${typeof step.services === "string" ? step.services : step.services.join(", ")}`);
+    if (step.keepServices) lines.push("  keeps its services up while its pull request is open");
     for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}`);
     for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
   }
@@ -763,8 +768,10 @@ function services(): string {
   const { services: named } = readRepo(repo);
   if (Object.keys(named).length === 0) return `The hive.yaml of ${repo} names no service. Name each one under services, with its recipe: ${RECIPES.join(", ")}.`;
   const lines = serviceLines(named).map((line) => `#   ${line}`);
-  const note = "# The Compose file that hive would run for them, with each host port left to Docker:";
-  return [`# The services that the hive.yaml of ${repo} names:`, ...lines, note, composeFile(named, here).trimEnd()].join("\n");
+  const { hosts, why } = serviceAddresses();
+  if (why !== undefined) console.error(why); // Not with the rest, which is the Compose file as it stands.
+  const note = `# The Compose file that hive would run for them, with each port published on ${hosts.join(" and ")}, and each host port left to Docker:`;
+  return [`# The services that the hive.yaml of ${repo} names:`, ...lines, note, composeFile(named, here, hosts).trimEnd()].join("\n");
 }
 
 async function watch(): Promise<void> {

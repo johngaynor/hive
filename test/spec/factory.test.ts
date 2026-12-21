@@ -170,6 +170,8 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["nothing for whether a step has the web", "factory.yaml", "to: build\n", "to: build\n      x-web: null\n", "factory.yaml plan: its x-web must be true or false"],
   ["text for whether a step may push", "factory.yaml", "to: build\n", 'to: build\n      x-push: "false"\n', "factory.yaml plan: its x-push must be true or false"],
   ["nothing for whether a step may push", "factory.yaml", "to: build\n", "to: build\n      x-push: null\n", "factory.yaml plan: its x-push must be true or false"],
+  ["text for whether a step keeps its services up", "factory.yaml", "to: build\n", 'to: build\n      x-keep-services: "true"\n', "factory.yaml plan: its x-keep-services must be true or false"],
+  ["nothing for whether a step keeps its services up", "factory.yaml", "to: build\n", "to: build\n      x-keep-services: null\n", "factory.yaml plan: its x-keep-services must be true or false"],
   ["a word for a step's services that isn't one", "factory.yaml", "x-services: none\n", "x-services: database\n", "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
   ["a number for a step's services", "factory.yaml", "x-services: none\n", "x-services: 2\n", "factory.yaml plan: its x-services must be none, data, all or a list of service names"],
   ["a list of a step's services that has more than names", "factory.yaml", "x-services: none\n", 'x-services: [db, 2, ""]\n', "factory.yaml plan: its x-services must be none, data, all or a list of service names"],

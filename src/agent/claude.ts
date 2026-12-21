@@ -183,7 +183,7 @@ function short(text: string): string {
   return line.length <= 100 ? line : `${line.slice(0, 99)}…`;
 }
 
-/** This environment, with this hive as its `hive`, and less the keys that hive reads cards with, which no agent needs. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there. */
+/** This environment, with this hive as its `hive`, and less the keys that hive reads cards with, which no agent needs. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there. Claude Code's retry watchdog is always on. */
 function sessionEnv({ key, folder }: Payer): NodeJS.ProcessEnv {
   const bin = path.join(import.meta.dirname, "../../bin");
   const env: NodeJS.ProcessEnv = {
@@ -191,6 +191,8 @@ function sessionEnv({ key, folder }: Payer): NodeJS.ProcessEnv {
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
     BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. The hook of unlimited gives it to the tests.
     HIVE_FOR_AGENT: "yes", // So that hive test keeps a run that failed short enough for Claude Code to show it whole.
+    // No one is at the keyboard, so at a usage limit, a rate limit or an overload the session waits until it resets and goes on, whatever the shell says. A limit then costs time, not the step.
+    CLAUDE_CODE_RETRY_WATCHDOG: "1",
   };
   if (key !== null) env[ANTHROPIC_KEY] = key;
   if (folder !== null) {
@@ -243,15 +245,18 @@ function guard({ folder, push }: SessionSpec, { own, shared }: GitFolders): obje
 /** What runs the tests. It is the one command that a routine's agent can run, exactly as it is here, beside those that only read. */
 export const TESTS = "hive test";
 
-/** Where keys are, which no command in the sandbox may read: hive's own, those of ssh and of gh. The sandbox covers only commands, so SECRETS keeps the file tools from them. */
+/** Where keys are, which no command in the sandbox may read: hive's own, those of ssh and of gh. The sandbox covers only commands, so SECRETS keeps the Read tool from them. */
 const HIDDEN = ["~/.hive", "~/.ssh", "~/.config/gh"];
 
 /**
- * The rules that keep the file tools (Read, and Grep and Glob through it) from
- * the keys and sign-ins: those of ssh and gh, the dispatcher's and the
- * notifier's, and Claude Code's sign-in of every account. Not all of `~/.hive`,
- * since an account's folder there is where Claude Code reads back its own
- * output and memory.
+ * The rules that keep the Read tool, the only tool of these sessions that reads
+ * files, since Grep and Glob aren't in them, from the keys and sign-ins: those
+ * of ssh and gh, the dispatcher's and the notifier's, and Claude Code's sign-in
+ * of every account. Claude Code itself refuses a Read outside the session's
+ * working folders. These rules count where one of those folders holds the
+ * keys. Not all of `~/.hive`, since an account's folder there is where Claude
+ * Code reads back its own output and memory. `node test/real-claude.ts` shows
+ * that they hold.
  */
 const SECRETS = [
   "Read(~/.ssh/**)",
@@ -354,7 +359,7 @@ function rulesFor({ exact, withAny }: typeof ALLOWED): string[] {
  * The settings that a session gets: the repo's own, the sandbox, the guard,
  * and the hook of unlimited for an agent that may run the tests. Of what the
  * repo says on permissions and the sandbox, only what it refuses or asks for is
- * kept. The rest could allow more than hive does. The file tools may never
+ * kept. The rest could allow more than hive does. The Read tool may never
  * read what SECRETS names. The other repos of the card's space are folders that
  * the agent may read, but for what SHIELDED has, and change nothing in.
  */

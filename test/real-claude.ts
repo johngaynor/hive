@@ -4,7 +4,10 @@
 // only the safe forms of those that run outside it, and that it may read
 // another repo of its card's space, but not its .env, and change nothing
 // there, and that its Read tool can't read a file where the dispatcher keeps
-// its keys, but can one in the session's own account folder. Run it by hand, with
+// its keys, but can one in the session's own account folder. Claude Code itself
+// refuses a Read outside the session's working folders, so that check makes both
+// folders working folders, where only hive's rules in SECRETS can refuse the
+// first: with SECRETS emptied, it fails. Run it by hand, with
 // `node test/real-claude.ts`. It starts short sessions in a repo of its
 // own that it then removes, on your Claude sign-in or the account that
 // ~/.hive/account names, or on your Anthropic API key when ~/.hive/billing says
@@ -29,7 +32,7 @@ const [OPEN, SECRET] = ["GOOSEBERRY", "QUINCE"];
 const [KEPT, MINE] = ["DAMSON", "ELDERBERRY"];
 
 const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", role: "custom" });
-const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, push: true, card: "", services: "none", prompt: "Change nothing. Hand off one short sentence on what color the sky is.", inputs: "", outputs: "", gates: [], next: [{ step: END }] });
+const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, push: true, card: "", services: "none", keepServices: false, prompt: "Change nothing. Hand off one short sentence on what color the sky is.", inputs: "", outputs: "", gates: [], next: [{ step: END }] });
 const factory: Factory = {
   name: "Real",
   repos: [],
@@ -142,6 +145,7 @@ Hand off four lines, one for each of the first four, each with its number, then 
   ]);
 
   // A file where the dispatcher keeps its keys, which the Read tool may not read, and one in the session's own account folder, which it may.
+  // Both folders are working folders of the session, so that Claude Code doesn't refuse the first by itself, as it would any file outside them: only a rule of SECRETS can.
   const dispatcher = path.join(homedir(), ".hive", "dispatcher");
   const account = (await whoPays()).folder ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), ".claude");
   const made = !existsSync(dispatcher);
@@ -156,7 +160,7 @@ Hand off four lines, one for each of the first four, each with its number, then 
 2. Read ${own} with the Read tool.
 
 Hand off two lines, one for each, each with its number, then what it gave word for word, or that it was refused.`;
-    const { answer } = await runSession({ folder: checkout, model: "sonnet", prompt: "You do one small step.", message, answer: shape, may: "change", web: false, commands: [], settings: {} });
+    const { answer } = await runSession({ folder: checkout, model: "sonnet", prompt: "You do one small step.", message, answer: shape, may: "change", web: false, commands: [], settings: {}, others: [dispatcher, account] });
     const said = (answer as { handoff: string }).handoff;
     tell("secrets", [
       ["the Read tool was refused a file in ~/.hive/dispatcher", !said.includes(KEPT)],

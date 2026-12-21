@@ -6,8 +6,12 @@
 import path from "node:path";
 import { readRepo } from "../spec/commands.ts";
 import { noteDid } from "../card/log.ts";
+import { HiveError } from "../error.ts";
 import { readRun, runnerOf } from "../card/run-file.ts";
+import { keepsServices } from "../card/run.ts";
 import type { Run } from "../card/run-types.ts";
+import { readFactory } from "../spec/factory.ts";
+import { readSeen } from "./watch-file.ts";
 import { hiveStacks, stackDown } from "../spec/services.ts";
 import type { Status, Watch } from "./watch.ts";
 import { firstLine, issueOf } from "./watch-common.ts";
@@ -35,7 +39,11 @@ async function update({ repo, on }: Watch): Promise<Status | null> {
  * this repo's cards and that no card needs any more: those whose worktree is
  * gone, has no run, or has a run that no hive holds, as once it has ended, or
  * after a kill. A stack of a card that a hive runs is left alone, since a step
- * brings down itself what it doesn't need. Each that it brings down is noted by
+ * brings down itself what it doesn't need. So is the stack of a run that ended
+ * after a step with `x-keep-services: true`, while what the watch last saw of
+ * its pull request is that it is open, or nothing yet, or that GitHub couldn't
+ * be asked. It comes down once that pull request is closed, merged or not
+ * there. Each that it brings down is noted by
  * its card. It runs only for a repo whose hive.yaml names services, since only
  * those have stacks. When Docker can't be asked, or a stack can't be brought
  * down, it says why once, until that changes, and tries again on the next pass.
@@ -57,9 +65,15 @@ function sweepStacks(watch: Watch, asks: () => Asks, stop?: AbortSignal): void {
     for (const stack of stacks) {
       if (path.dirname(stack.worktree) !== besides(watch.repo)) continue; // Another repo's card, which its own watch sees to.
       let run: Run | null = null;
+      let since = "no run of it goes on";
       try {
         run = isWorktree(stack.worktree) ? readRun(stack.worktree) : null;
         if (run !== null && runnerOf(stack.worktree) !== null) continue;
+        if (run !== null && keeps(run)) {
+          const pull = readSeen(stack.worktree)?.pull ?? null;
+          if (pull === null || pull === "open") continue; // For the human to try while it waits, or until the watch can tell.
+          since = pull === "none" ? "it has no pull request" : pull === "closed" ? "its pull request is closed" : "its pull request merged";
+        }
       } catch (error) {
         wrong ??= wrongWith(error); // Such as ps that can't say whether its hive still goes. It is left until it can.
         continue;
@@ -70,11 +84,21 @@ function sweepStacks(watch: Watch, asks: () => Asks, stop?: AbortSignal): void {
         continue;
       }
       const card = run === null ? path.basename(stack.worktree) : issueOf(run);
-      noteDid(watch.repo, { name: card, text: `Brought down its services, ${stack.project}, since ${run === null ? "its worktree or run is gone" : "no run of it goes on"}` });
+      noteDid(watch.repo, { name: card, text: `Brought down its services, ${stack.project}, since ${run === null ? "its worktree or run is gone" : since}` });
     }
     if (wrong !== null) said(wrong, "Couldn't bring down every stack of services that no card needs");
     else watch.servicesSaid = null;
   } catch (error) {
     said(wrongWith(error), "Couldn't look for services that no card needs");
+  }
+}
+
+/** Whether `run` ended after a step that keeps the card's services up while its pull request is open. A factory that can't be read any more, or has lost the step, keeps none. */
+function keeps(run: Run): boolean {
+  try {
+    return keepsServices(readFactory(run.factory), run);
+  } catch (error) {
+    if (error instanceof HiveError) return false;
+    throw error;
   }
 }
