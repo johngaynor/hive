@@ -380,7 +380,7 @@ const FACTORIES: [what: string, label: string | null, said: object, texts: strin
       ...["build", "foreman", "main session", "opus"],
       ...["review", "reviewer", "fresh session", "opus", "may: read"],
       ...["qa", "foreman", "main session", "opus"],
-      ...["pr", "foreman", "main session", "sonnet", "card Flow/research"],
+      ...["pr", "foreman", "main session", "sonnet", "card Flow/fast"],
       "Flow/research",
       "Flow/fast",
       "The human approved something.",

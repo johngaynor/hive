@@ -243,17 +243,20 @@ export function issueLabels(checkout: string): string[] {
   return [spaceLabel(checkout), ...(label === null ? [] : [label])];
 }
 
-/** Which repo an issue is for: this one, `other` with which, one that its `Repo/` label names and the space doesn't have, or no one can tell, since it has no `Repo/` label and the space has several repos. */
-export type IssueRepo = { is: "own" } | { is: "other"; repo: LinkedRepo } | { is: "unknown"; label: string } | { is: "unlabelled" };
+/** Which repo an issue is for: this one, `other` with which, one that its `Repo/` label names and the space doesn't have, or no one can tell, since it has no `Repo/` label and the space has several repos. `label` is that label as the issue has it, which may name the repo by another link than the first. */
+export type IssueRepo = { is: "own" } | { is: "other"; repo: LinkedRepo; label: string } | { is: "unknown"; label: string } | { is: "unlabelled" };
 
 /** Which repo of the space of `repo` an issue with `labels`, each as `Group/name`, is for, by its `Repo/` label. That names a repo by any of its links. */
 export function repoOfIssue(labels: string[], { own, others }: RepoInSpace): IssueRepo {
   const named = labels.filter((one) => one.startsWith("Repo/"));
   if (named.length === 0) return others.length > 0 ? { is: "unlabelled" } : { is: "own" };
-  const isNamed = ({ links }: LinkedRepo) => links.some((link) => named.includes(`Repo/${link}`));
-  if (isNamed(own)) return { is: "own" };
-  const other = others.find(isNamed);
-  return other === undefined ? { is: "unknown", label: named[0]! } : { is: "other", repo: other };
+  const labelOf = ({ links }: LinkedRepo) => named.find((label) => links.some((link) => label === `Repo/${link}`));
+  if (labelOf(own) !== undefined) return { is: "own" };
+  for (const repo of others) {
+    const label = labelOf(repo);
+    if (label !== undefined) return { is: "other", repo, label };
+  }
+  return { is: "unknown", label: named[0]! };
 }
 
 /** Why the watch of `repo` doesn't start an issue that is for `whose`, as repoOfIssue gives it, in words that come after `since`, or null when it is for that repo. */

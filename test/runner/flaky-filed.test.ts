@@ -14,9 +14,9 @@ printf "failed a test\\n  test/a.test.ts:3\\n  it broke\\n" >> "$HIVE_TESTS_REPO
 exit 1`;
 
 const TITLE = "Fix the flaky test: a test";
-/** What gh prints when asked for the open issues of acme/api, which has none, for the repo with its label Flow/research, and once it has made the issue 21. */
+/** What gh prints when asked for the open issues of acme/api, which has none, for the repo with its label Flow/fast, and once it has made the issue 21. */
 const NO_OPEN = JSON.stringify({ data: { repository: { nameWithOwner: "acme/api", viewerPermission: "WRITE", issues: { nodes: [], pageInfo: { hasNextPage: false } } } } });
-const HOME = JSON.stringify({ data: { repository: { id: "home", nameWithOwner: "acme/api", viewerPermission: "WRITE", label: { id: "research", name: "Flow/research" } } } });
+const HOME = JSON.stringify({ data: { repository: { id: "home", nameWithOwner: "acme/api", viewerPermission: "WRITE", label: { id: "fast", name: "Flow/fast" } } } });
 /** The issue's title as GitHub has it once someone has put control characters in it. */
 const MADE = JSON.stringify({ data: { createIssue: { issue: { id: "id-21", number: 21, title: `${TITLE}\x1b[2J`, url: ghLink(21), state: "OPEN" } } } });
 

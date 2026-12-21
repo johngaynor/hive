@@ -69,7 +69,7 @@ When you can't fix it, hand off as failed, with the check, the case and what you
 
 ### The card for a case that the change does not explain
 
-Don't look for the cause of the failure, and give none, neither in the hand-off nor in the card. Whoever works on the card does that.
+Don't look for the cause of the failure, and give none, neither in the hand-off nor in the card. The card goes the fast track: its one fast step finds the cause before it changes anything, and fixes it, and its pull request then waits for the human to merge it.
 
 The card's title says which test is to be fixed. Its text has, in this order:
 
