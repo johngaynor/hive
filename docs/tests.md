@@ -303,7 +303,7 @@ Both work over SSH too. When nobody is signed in on a Mac's screen, the worker s
 - **Automatic login on a Mac,** for the worker to be back after a reboot with nobody there. Turn it on in System Settings, under Users & Groups. macOS doesn't offer it while FileVault is on.
 - **No other worker with that name.** Stop one that you started by hand first, such as in a `screen` session, since two can't have the same name.
 - **The Tailscale address of the dispatcher's computer,** or its address in another VPN. An address on the local network, when that is the one [named for the dispatcher](#listening-on-one-address), works only once `node` is allowed under Privacy & Security, Local Network, in System Settings on the worker's Mac. macOS wants that for what launchd starts at login, though not for what you start in Terminal. Without it, the worker says that the dispatcher can't be reached, with `EHOSTUNREACH`.
-- **`node` on the `PATH` of a login shell,** as `just` has to be. The install says so when it isn't there. On Linux, bash sets that `PATH` in `~/.profile`.
+- **`node` on the `PATH` of a login shell,** as `just` has to be. The install says so when it isn't there. On Linux with bash, set that `PATH` in `~/.profile`. When there is a `~/.bash_profile` or a `~/.bash_login`, a login bash reads that in its place, so set it there then.
 - **The checkout of hive to stay where it is,** since that is the one that starts. Once you have moved it, install the worker again.
 
 On Linux, the worker is a unit of your own systemd, in `~/.config/systemd/user/hive.worker.service`, and needs no root:
@@ -311,7 +311,7 @@ On Linux, the worker is a unit of your own systemd, in `~/.config/systemd/user/h
 - **It runs only while you are signed in,** also over SSH. Once you sign out everywhere, systemd stops it. For it to start at boot and run with nobody signed in, run `sudo loginctl enable-linger <user>` once, with the name of your account there. The install tells you that command, and doesn't run it.
 - **Stopping it is as Ctrl-C.** `hive uninstall worker`, a shutdown and `systemctl --user stop hive.worker.service` each give it a SIGINT, so its run goes back at once. What hasn't ended after 30 seconds is killed.
 - **`systemctl --user status hive.worker.service`** says whether it runs.
-- **When `systemctl` isn't there or can't start it,** the install says why, with what `systemctl` said, and leaves nothing behind.
+- **When the install can't have it start,** it says why, with what `systemctl` said when that failed, and removes the unit that it wrote, and the log when there was none before. A worker that you installed before stays as it was when `systemctl` isn't there, can't reach your systemd or can't stop that worker, or when hive can't write its files. When systemd can't start the new one, the one before is gone too, and hive says so.
 
 What the worker says goes to `~/.hive/worker.log`, which only you can read. To start it again, such as after an update of hive, run the same `hive install worker` again.
 

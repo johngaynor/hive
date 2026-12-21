@@ -7,7 +7,7 @@
 // stand-in for it on the PATH.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "./error.ts";
@@ -22,53 +22,116 @@ const unitFile = () => path.join(homedir(), ".config/systemd/user", UNIT);
 /** The PATH that a login shell starts with here, as systemd has it. A Mac's has no /usr/local/bin, where node may be. */
 const BARE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
-/** Installs the worker, with `args` after its command, in place of the one before, if any, and starts it. Gives back the file that gets its output. When it throws, this one isn't installed. The one before then stays only when there is no node or no systemd to start this one with, or when it can't be stopped. */
-export function installWorker(args: string[]): string {
-  const shell = loginShell("for bash is set in ~/.profile", BARE_PATH);
-  const unreachable = systemctl("show", "--property=Version"); // It changes nothing, and also says when there is no systemctl.
-  if (unreachable !== null) throw new HiveError(`Nothing is installed, since hive can't reach your systemd: ${unreachable}`);
-  const unit = unitFile();
-  if (existsSync(unit)) stop(); // Starting a unit whose worker runs would leave that one as it is.
+/** Where a login shell's PATH is set, for the error that says that node isn't on it. A login bash reads only the first that is there of ~/.bash_profile, ~/.bash_login and ~/.profile. */
+const PATH_IS_SET = "for bash is set in ~/.profile, or in ~/.bash_profile or ~/.bash_login when one of those is there";
 
-  const log = path.join(hiveFolder(), "worker.log");
-  const hadLog = existsSync(log);
+/**
+ * Installs the worker, with `args` after its command, in place of the one before, if
+ * any, and starts it. Gives back the file that gets its output. When it throws, this
+ * one isn't installed. The one before is stopped only once all is written that this
+ * one needs, so it stays unless it is systemd that then can't start this one, or the
+ * unit that can't be put in place.
+ */
+export function installWorker(args: string[]): string {
+  const shell = loginShell(PATH_IS_SET, BARE_PATH);
+  const before = installed("Nothing is installed");
+  const unit = unitFile();
+  const log = path.join(homedir(), ".hive/worker.log");
+  const hadLog = isThere(log, "Nothing is installed, since hive can't tell whether the worker has a log");
+  const own = [`${unit}.new`, ...(hadLog ? [] : [log])];
   try {
-    writeOwn(log, "", "a"); // systemd would make one that all can read.
-    mkdirSync(path.dirname(unit), { recursive: true });
-    writeFileSync(`${unit}.new`, asUnit(shell, args, log), { mode: 0o644 });
-    renameSync(`${unit}.new`, unit);
-    const failed = systemctl("daemon-reload") ?? systemctl("enable", "--now", UNIT);
+    withFiles("Nothing is installed, since hive can't write what the worker needs", () => {
+      hiveFolder();
+      writeOwn(log, "", "a"); // systemd would make one that all can read.
+      mkdirSync(path.dirname(unit), { recursive: true });
+      writeFileSync(`${unit}.new`, asUnit(shell, args, log), { mode: 0o644 });
+    });
+    stop(before); // Starting a unit whose worker runs would leave that one as it is.
+  } catch (error) {
+    throw withLeft(error, remove(own));
+  }
+  try {
+    withFiles("The worker isn't installed, since hive can't write its unit", () => renameSync(`${unit}.new`, unit));
+    const failed = systemctl("daemon-reload").failed ?? systemctl("enable", "--now", UNIT).failed;
     if (failed !== null) throw new HiveError(`systemd couldn't start the worker, so it isn't installed: ${failed}`);
   } catch (error) {
-    systemctl("disable", "--now", UNIT); // What failed first is what is told, so what this and the next give back doesn't count.
-    for (const file of [unit, `${unit}.new`, ...(hadLog ? [] : [log])]) rmSync(file, { force: true });
+    systemctl("disable", "--now", UNIT); // What failed first is what is told, so what this and the last give back doesn't count.
+    const left = remove([unit, ...own]);
     systemctl("daemon-reload");
-    throw error;
+    throw withLeft(error, left, before.hasUnit || before.runs ? "\nThe one that was installed before was stopped, and doesn't start by itself any more." : "");
   }
   return log;
 }
 
 /** Stops the worker that is installed, and removes it. */
 export function uninstallWorker(): void {
-  const unit = unitFile();
-  if (!existsSync(unit)) throw new HiveError("No worker is installed on this computer, so there is none to remove.");
-  stop();
-  rmSync(unit, { force: true });
+  const before = installed("Nothing is removed");
+  if (!before.hasUnit && !before.runs) throw new HiveError("No worker is installed on this computer, so there is none to remove.");
+  stop(before);
+  withFiles("The worker has stopped, and doesn't start by itself any more, but hive can't remove its unit", () => rmSync(unitFile(), { force: true }));
   systemctl("daemon-reload"); // The worker is gone already, so it doesn't count when this fails.
 }
 
-/** Has systemd stop the worker and start it no more, and waits until it has ended. */
-function stop(): void {
-  const failed = systemctl("disable", "--now", UNIT);
+/** What there is of a worker: its unit's file, and whether systemd runs it or is about to, which it also can with that file gone. */
+interface Installed {
+  hasUnit: boolean;
+  runs: boolean;
+}
+
+/** Looks what there is of a worker, and changes nothing. When it can't tell, it throws a HiveError that says so after `so`, which is what comes of that. */
+function installed(so: string): Installed {
+  const { failed, said } = systemctl("show", "--property=ActiveState", UNIT); // It also answers for a unit that it doesn't have.
+  if (failed !== null) throw new HiveError(`${so}, since hive can't reach your systemd: ${failed}`);
+  const hasUnit = isThere(unitFile(), `${so}, since hive can't tell whether a worker is installed`);
+  return { hasUnit, runs: !["ActiveState=inactive", "ActiveState=failed"].includes(said) };
+}
+
+/** Has systemd stop the worker, if there is one, and start it no more, and waits until it has ended. */
+function stop({ hasUnit, runs }: Installed): void {
+  if (!hasUnit && !runs) return;
+  const { failed } = hasUnit ? systemctl("disable", "--now", UNIT) : systemctl("stop", UNIT); // It disables no unit whose file is gone.
   if (failed !== null) throw new HiveError(`systemd couldn't stop the worker that is installed, so that one is still there: ${failed}`);
 }
 
-/** Runs systemctl for the user's own systemd, and gives back why it failed, or null when it didn't. */
-function systemctl(...args: string[]): string | null {
-  const { error, status, stderr } = spawnSync("systemctl", ["--user", ...args], { encoding: "utf8" });
+/** Whether the file is there. When that can't be told, such as in a folder that the user can't enter, it throws a HiveError that says why after `so`. */
+function isThere(file: string, so: string): boolean {
+  return withFiles(so, () => statSync(file, { throwIfNoEntry: false }) !== undefined);
+}
+
+/** Does `work` on files. When one of them can't be read or written, it throws a HiveError that says why after `so`. */
+function withFiles<T>(so: string, work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === undefined) throw error;
+    throw new HiveError(`${so}: ${(error as Error).message}`);
+  }
+}
+
+/** Removes each of the files that is there, and gives back why for each that it can't remove. */
+function remove(files: string[]): string[] {
+  return files.flatMap((file) => {
+    try {
+      rmSync(file, { force: true });
+      return [];
+    } catch (error) {
+      return [(error as Error).message];
+    }
+  });
+}
+
+/** The error that ended an install, which also says `more`, and which of the files that it wrote couldn't be removed, if any. */
+function withLeft(error: unknown, left: string[], more = ""): unknown {
+  if (!(error instanceof HiveError)) return error;
+  return new HiveError(`${error.message}${more}${left.map((why) => `\nhive can't remove what it wrote for it: ${why}`).join("")}`);
+}
+
+/** Runs systemctl for the user's own systemd, and gives back what it said, and why it failed, or null when it didn't. */
+function systemctl(...args: string[]): { failed: string | null; said: string } {
+  const { error, status, stdout, stderr } = spawnSync("systemctl", ["--user", ...args], { encoding: "utf8" });
   if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") throw new HiveError("On Linux, hive has systemd start the worker, and there is no systemctl here.");
   if (error !== undefined) throw error;
-  return status === 0 ? null : stderr.trim() || `systemctl --user ${args[0]} ended with ${status}`;
+  return { failed: status === 0 ? null : stderr.trim() || `systemctl --user ${args[0]} ended with ${status}`, said: stdout.trim() };
 }
 
 /**
