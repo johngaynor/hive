@@ -217,6 +217,37 @@ for (const [what, rule] of FAST) {
   });
 }
 
+/** Each row is what the build step is told of its last run of the tests, and the rule that says so. */
+const BUILD: [what: string, rule: RegExp][] = [
+  ["to bring the branch up to date with origin's default branch, then run hive test --changed as its last run", /bring the card's branch up to date with origin's default branch, and then run `hive test --changed`, as your last run/],
+  ["to run hive test --changed again as its last run after a fix", /commit the fix, bring the branch up to date again, and run `hive test --changed` again, as your last run/],
+  ["not to run all the tests, which the pull request's checks do", /Don't run `hive test` with no areas\. The pull request's checks run all of the tests instead\./],
+  ["to let hive test --changed run all of the tests where it can't pick areas", /Where it can't pick them, it runs all of the tests by itself, and says why[^\n]*Let it/],
+  ["to hand off which areas hive test --changed ran and that it passed, or what hive said when it ran them all", /\n- Which areas `hive test --changed` ran as your last run, and that it passed on the last commit, or what hive said when it ran all of the tests\./],
+  ["to hand off that the run of all the tests is left to the pull request's checks", /\n- That the run of all the tests is left to the pull request's checks\./],
+];
+for (const [what, rule] of BUILD) {
+  test(`the build step is told ${what}`, () => {
+    assert.match(readFactory(DEFAULT).steps.build!.prompt, rule);
+  });
+}
+
+test("the build step is nowhere told to run hive test with no areas", () => {
+  assert.doesNotMatch(readFactory(DEFAULT).steps.build!.prompt, /(?<!Don't run )`hive test` (?:with|and) no areas/);
+});
+
+test("the review step is told that build ended with hive test --changed passing, and that the pull request's checks run all of the tests", () => {
+  assert.match(readFactory(DEFAULT).steps.review!.prompt, /The build step ended with `hive test --changed` passing on these commits, and the pull request's checks run all of the tests/);
+});
+
+test("no step but fast and build is told that the build step ran all of the tests", () => {
+  for (const { name, prompt } of Object.values(readFactory(DEFAULT).steps)) {
+    if (name === "fast" || name === "build") continue;
+    const said = prompt.split(/(?<=[.:?!])\s+/).filter((sentence) => /\bbuild step\b/i.test(sentence) && /`hive test`|no areas/.test(sentence));
+    assert.deepEqual(said, [], `${name} says so`);
+  }
+});
+
 test("the pr step opens the pull request of a card that came from the fast step, and its description says what was left out", () => {
   assert.match(readFactory(DEFAULT).steps.pr!.prompt, /A card that came from the fast step has no review hand-off and no run of all the tests to name[^\n]*description says so/);
 });
@@ -436,6 +467,7 @@ const ROUTINES: [routine: string, step: string, agent: string, runs: RegExp, nev
   ["security", "audit", "auditor", /Run no tests/, /hive/i, 0, 0, false],
   ["guard", "check", "checker", /Run no tests/, null, 0, 0, false],
   ["lessons", "read", "reader", /Run no tests/, null, 100, 0, false],
+  ["promises", "verify", "verifier", /Run no tests/, /hive/i, 0, 0, false],
   ["test-analysis", "analyse", "analyst", /Run `hive test` 3 times, and start all 3 runs at once/, null, 0, 30, false],
   ["doc-promises", "map", "mapper", /Run no tests/, /hive/i, 0, 0, true],
 ];
@@ -451,6 +483,36 @@ for (const [routine, step, agent, runs, never, pulls, uses, mayStart] of ROUTINE
       assert.notEqual(prompt, "", `${name} has a prompt`);
       if (never !== null) assert.doesNotMatch(prompt, never, `the prompt of ${name} works in any repo`);
     }
+  });
+}
+
+/** Each row is a state of README.md in which the promises routine reads none of it, and the rule that gives its whole report for that. */
+const UNREAD: [what: string, rule: RegExp][] = [
+  ["isn't there", /\n- \*\*It isn't there:\*\* `This repo has no README\.md at its root\.`\n/],
+  ["is a link that leads out of the repo", /\n- \*\*It is a link that leads out of the repo:\*\* `This repo's README\.md is a link that leads out of the repo, so it wasn't read\.`\n/],
+  ["is a link that leads nowhere", /\n- \*\*It is a link that leads nowhere:\*\* `This repo's README\.md is a link that leads nowhere, so there was nothing to read\.`\n/],
+  ["can't be read", /\n- \*\*It can't be read,\*\* [^\n]*folder[^\n]*: `This repo's README\.md can't be read: <why>\.` Give why in a few words, with no path in it\.\n/],
+];
+for (const [what, rule] of UNREAD) {
+  test(`the promises routine is told what its whole report is when README.md ${what}, with no card`, () => {
+    const { prompt } = readFactory(path.join(import.meta.dirname, "../../routines/promises")).steps.verify!;
+    assert.match(prompt, rule);
+    assert.match(prompt, /before you open it[^]*In each of these cases, don't read it[^\n]*your whole report is the line given here, there is no card, and you are done:\n\n- /);
+  });
+}
+
+/** Each row is what the promises routine is told of links and of files that it can't read, and the rule that says so. */
+const LINKS: [what: string, rule: RegExp][] = [
+  ["to follow a README.md that is a link to where it ends, also through a second link or a linked folder", /`ls -l README\.md`, which shows where a link leads\. Follow a link step by step in the same way, also where a folder on its path is a link, until you know where it ends\./],
+  ["to read a README.md that is a link to a file in the repo", /\bOne that ends at a file in the repo is read like any other\./],
+  ["to open no file of the code or the tests that is a link out of the repo", /don't open a file of the code or the tests that is a link that leads out of it\b/],
+  ["to open or search nothing below a folder that is a link out of the repo", /\bnor open or search anything below a folder that is such a link\./],
+  ["to see where a link in the code leads before it opens it", /\bSee where a link leads before you open it, as for `README\.md`\./],
+  ["that a promise that rests on such a file, or on one that can't be read, is not settled, and to say which file", /When a promise rests on such a file, or on one that can't be read, it is not settled, and you say which file that is\./],
+];
+for (const [what, rule] of LINKS) {
+  test(`the promises routine is told ${what}`, () => {
+    assert.match(readFactory(path.join(import.meta.dirname, "../../routines/promises")).steps.verify!.prompt, rule);
   });
 }
 
