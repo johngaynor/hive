@@ -22,7 +22,7 @@ const REPO = path.join(import.meta.dirname, "..", "..");
 const REAL = readFileSync(path.join(REPO, "hive.yaml"), "utf8");
 /** The files that guard hive, which its own hive.yaml has to list, with one file for each folder there. They are written out here, so that one taken off the list fails. */
 const GUARDS = [
-  ...["justfile", "test/run.sh", "test/run.ts", "test/count.ts", "test/report.ts"],
+  ...["justfile", "test/run.sh", "test/run.ts", "test/count.ts", "test/shards.ts", "test/report.ts"],
   ...["package.json", "package-lock.json"],
   ...["CLAUDE.md", "factories/default/factory.yaml", "routines/flaky-tests/factory.yaml"],
   ...["herdr/bees.ts", "bin/hive"],

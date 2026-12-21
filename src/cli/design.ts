@@ -5,14 +5,13 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
-import { checkoutOf } from "../git/git.ts";
 import { worktreesOf } from "../git/worktree.ts";
 import { DESIGN_KINDS, isSaved, ownDesignFiles, ownDesignFolder, recordSaved, savedDesign, spaceNamed, whenSaved } from "../repo/design.ts";
 import type { DesignKind, NamedDesign, NamedDesigns } from "../repo/design.ts";
 import { designsOf } from "../repo/designs-of.ts";
-import { spaceDesigns, spaceOfRepos } from "../space/space.ts";
+import { spaceDesigns } from "../space/space.ts";
 import type { SpaceOfRepos } from "../space/space.ts";
-import { checkout } from "./out.ts";
+import { checkout, severalHere } from "./out.ts";
 
 /** Lists the designs that the hive.yaml of the repo this is in or that of its space names, the space's winning where it has one repo and the repo's where it has several, each with its link, the folder to save its files into, when they were saved there from that link, and which file names it. In the folder of a space with more than one repo, it lists only the space's, since no repo is meant. */
 export function design(): string {
@@ -57,11 +56,6 @@ function designLines(designs: NamedDesigns): string[] {
     const over = one.overrides === undefined ? "" : `\n    The repo's hive.yaml also names a ${kind} design, ${one.overrides}, which the space's overrides. It can be removed from the repo's hive.yaml.`;
     return `  ${kind}: ${one.link}\n    save its files in ${one.folder}\n    ${state}\n    ${by}${over}`;
   });
-}
-
-/** The space whose folder hive is run in, when it has more than one repo, or null where hive is in a checkout or anywhere else. */
-function severalHere(): SpaceOfRepos | null {
-  return checkoutOf(process.cwd()) === null ? spaceOfRepos(process.cwd()) : null;
 }
 
 /** Records that a chat has just saved the files of the design of `kind`, from the link that the hive.yaml of the repo's space or the repo's own names now, beside the folder that `hive design` gives. In the folder of a space with more than one repo, only the space's designs can be recorded. */
