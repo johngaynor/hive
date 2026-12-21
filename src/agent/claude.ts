@@ -492,6 +492,9 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
     // Commands that only read always run. Whatever else isn't allowed here is refused, since there is no one to ask.
     "--permission-prompts=none",
     ...(allowed.length === 0 ? [] : [`--allowedTools=${allowed.join(",")}`]),
-    ...(may === "change" || may === "edit" ? ["--permission-mode=acceptEdits"] : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit"]),
+    // No agent may schedule a wakeup: its session would stay open after it hands off, and a later turn would come after its answer.
+    ...(may === "change" || may === "edit"
+      ? ["--permission-mode=acceptEdits", "--disallowedTools=ScheduleWakeup"]
+      : ["--permission-mode=manual", "--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup"]),
   ];
 }
