@@ -135,7 +135,7 @@ function show(factory: Factory): string {
     if (!step.push) lines.push("  may not commit, push or open a pull request");
     if (step.services !== "none") lines.push(`  brings up services: ${typeof step.services === "string" ? step.services : step.services.join(", ")}`);
     if (step.keepServices) lines.push("  keeps its services up while its pull request is open");
-    for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}`);
+    for (const gate of step.gates) lines.push(`  asks you: ${gate.prompt}${gate.when === undefined ? "" : ` When: ${gate.when}`}${gate.label === undefined ? "" : ` Only for a card with the label ${gate.label}`}`);
     for (const { step: name, when } of step.next) lines.push(`  then ${name}${when === undefined ? "" : `: ${when}`}`);
   }
   return lines.join("\n");

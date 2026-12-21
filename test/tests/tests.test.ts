@@ -161,8 +161,8 @@ const HIVE_CHECKOUT = realpathSync(path.join(import.meta.dirname, "../.."));
 /** A file that a test isn't to make in hive's own checkout. */
 const PLANTED = path.join(HIVE_CHECKOUT, "sandbox-planted-with-no-dispatcher");
 
-/** The files of keys and sign-ins that a test isn't to read, from the home folder. */
-const KEYS = [".hive/secret", ".ssh/id_test", ".config/gh/hosts.yml", "Library/Keychains/login.keychain-db"];
+/** The files of keys, sign-ins and what the user typed that a test isn't to read, from the home folder: hive's, the keychains, and some of what the agents can't read either. */
+const KEYS = [".hive/secret", ".ssh/id_test", ".config/gh/hosts.yml", "Library/Keychains/login.keychain-db", ".npmrc", ".aws/credentials", ".claude/projects/x.jsonl", ".zsh_history"];
 
 /** The files that a worktree's git folder points at the shared one with, or at its own settings. */
 const POINTERS = ["commondir", "gitdir", "config.worktree"];
@@ -226,7 +226,7 @@ function homeWithKeys(t: TestContext): string {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   setEnv(t, "HOME", home);
-  for (const folder of [".hive", ".ssh", ".config/gh", "Library/Keychains", "Library/LaunchAgents"]) mkdirSync(path.join(home, folder), { recursive: true });
+  for (const folder of [".hive", ".ssh", ".config/gh", ".aws", ".claude/projects", "Library/Keychains", "Library/LaunchAgents"]) mkdirSync(path.join(home, folder), { recursive: true });
   for (const key of KEYS) writeFileSync(path.join(home, key), "a key\n");
   writeFileSync(path.join(home, ".zshrc"), "as the user had it\n");
   return home;

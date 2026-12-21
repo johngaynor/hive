@@ -5,7 +5,7 @@
 
 import { HiveError } from "../error.ts";
 import { END } from "../spec/factory.ts";
-import type { Factory, Gate } from "../spec/factory.ts";
+import type { Factory, Gate, Step } from "../spec/factory.ts";
 import type { Note, Run, Slice } from "./run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 
@@ -21,7 +21,8 @@ export function isFinished(slices: Slice[]): boolean {
 }
 
 /** Where a card goes next, the gate it waits at first, if any, and what it is broken down into at its end, if it is. */
-export function position(factory: Factory, { start = factory.first, handoffs }: Run): { next: string; gate?: Gate | undefined; slices?: Slice[] | undefined } {
+export function position(factory: Factory, run: Run): { next: string; gate?: Gate | undefined; slices?: Slice[] | undefined } {
+  const { start = factory.first, handoffs } = run;
   const named = handoffs.length === 0 ? [start] : handoffs.flatMap(({ step, next }) => [step, next ?? step]);
   const gone = named.find((name) => name !== END && !Object.hasOwn(factory.steps, name));
   if (gone !== undefined) throw new HiveError(`${factory.name} has no step ${gone} any more, so this run can't go on. Start it again.`);
@@ -35,7 +36,12 @@ export function position(factory: Factory, { start = factory.first, handoffs }: 
   if (last.note !== undefined) return { next: sentBackTo(factory, { handoffs }) };
   // A step that failed runs again, and so does one the human has answered or wants changed.
   if (last.next === null || !last.answers.every(approves)) return { next: last.step };
-  return { next: last.next, gate: factory.steps[last.step]!.gates[last.answers.length], slices: last.slices };
+  return { next: last.next, gate: gatesOf(factory.steps[last.step]!, run)[last.answers.length], slices: last.slices };
+}
+
+/** The gates of `step` that ask in `run`: those with no label, and those whose label its card had as it began. */
+export function gatesOf({ gates }: Pick<Step, "gates">, { labels = [] }: Pick<Run, "labels">): Gate[] {
+  return gates.filter(({ label }) => label === undefined || labels.includes(label));
 }
 
 /** The step that the watch sends a card back to for what it saw on its pull request: the last that ran with the main agent and may push, or else the card's last step. */
