@@ -5,8 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { FactoryError, firstStep, graphOf, mermaid, readFactory, readRoutine } from "../../src/factory/factory.ts";
-import { copyOfDefault, copyWithNoModels, swap } from "../fake-claude.ts";
+import { FactoryError, REVIEW_ROLE, firstStep, graphOf, mermaid, readFactory, readRoutine } from "../../src/factory/factory.ts";
+import { DOCS, copyOfDefault, copyWithNoModels, swap } from "../fake-claude.ts";
 
 const DEFAULT = path.join(import.meta.dirname, "../../factories/default");
 
@@ -47,6 +47,62 @@ test("the default factory reads as plan, build, review, qa, pr, with research fi
   assert.deepEqual(factory.steps.plan!.gates, [gate], "plan asks only a card with the label Flow/approve-plan");
   assert.deepEqual(graphOf(factory).steps.find(({ name }) => name === "plan")!.gates, [gate], "the graph gives the gate its label");
 });
+
+test("the docs factory reads as draft, proofread, publish, with a reviewer of its own, and shares no step or worker name with the default one", () => {
+  const factory = readFactory(DOCS);
+  assert.deepEqual([factory.name, factory.repos, factory.first, factory.labelled, factory.mainAgent], ["Docs", [], "draft", [], "writer"]);
+  assert.deepEqual(Object.values(factory.agents).map(({ name, role }) => [name, role === REVIEW_ROLE]), [["editor", true], ["writer", false]]);
+  const steps = Object.values(factory.steps);
+  assert.deepEqual(
+    steps.map(({ name, agent, model, may, next }) => [name, agent, model, may, next]),
+    [
+      ["draft", "writer", "sonnet", "change", [{ step: "proofread" }]],
+      ["proofread", "editor", "opus", "read", [{ step: "publish", when: "Nothing must be fixed." }, { step: "draft", when: "Something must be fixed." }]],
+      [
+        "publish",
+        "writer",
+        "sonnet",
+        "change",
+        [
+          { step: "end", when: "The pull request is open and has all of the work." },
+          { step: "proofread", when: "You settled a conflict or fixed a failed check, and have not pushed it." },
+        ],
+      ],
+    ],
+  );
+  for (const { name, gates, web, subagents, findings, card, services, testsFirst, keepServices } of steps) {
+    assert.deepEqual({ gates, web, subagents, findings, card, services, testsFirst, keepServices }, { gates: [], web: false, subagents: false, findings: false, card: "", services: "none", testsFirst: false, keepServices: false }, name);
+  }
+  for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);
+  const names = ({ steps, agents }: typeof factory) => [...Object.keys(steps), ...Object.keys(agents)];
+  const others = names(readFactory(DEFAULT));
+  assert.deepEqual(names(factory).filter((name) => others.includes(name)), []);
+});
+
+/** Each row is a step of the docs factory, what it is told, and the rule that says so. */
+const DOCS_RULES: [step: string, what: string, rule: RegExp][] = [
+  ...["draft", "publish"].flatMap((step): [string, string, RegExp][] => [
+    [step, "to change only docs", /\*\*Change only docs\.\*\*/],
+    [step, "to hand a card that needs a change to code back to the human", /needs a change to code[^\n]*hand off as needs-human/],
+    [step, "not to run hive test with no areas, whatever the repo's instructions say", /Don't run `hive test` with no areas, even where the repo's instructions ask for it/],
+  ]),
+  ["proofread", "to check the whole change again after a publish step, with the commits taken in from GitHub", /Check the whole change each time[^\n]*after a publish step[^\n]*commits that someone pushed to the branch on GitHub/],
+  ["proofread", "to ask the human about a commit from GitHub that changes anything but docs", /pushed to the branch on GitHub[^\n]*changes anything but docs[^\n]*hand off as needs-human/],
+  ["publish", "to name the commits that it took in from the branch on GitHub", /name each commit that you took in from the branch on GitHub/],
+  ["proofread", "that a change to anything but docs must be fixed", /changes anything but docs[^\n]*must be fixed/],
+  ["proofread", "to hand a card that needs a change to code back to the human", /needs a change to code[^\n]*hand off as needs-human/],
+  ["proofread", "to run no tests", /Run no tests/],
+  ["publish", "never to merge a pull request", /never merge a pull request/],
+  ["publish", "never to turn on auto-merge", /never turn on auto-merge/],
+  ["publish", "never to force a push", /never forced/],
+  ["publish", "never to run a failed check again to get past it", /Never run a failed check again to get past it/],
+  ["publish", "to have a fix proofread before it pushes it", /Push nothing yet[^\n]*proofread step/],
+];
+for (const [step, what, rule] of DOCS_RULES) {
+  test(`the ${step} step of the docs factory is told ${what}`, () => {
+    assert.match(readFactory(DOCS).steps[step]!.prompt, rule);
+  });
+}
 
 /** Each row is what the qa step is told, and the rule that says so. */
 const QA: [what: string, rule: RegExp][] = [
