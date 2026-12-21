@@ -38,7 +38,8 @@ const SAMPLES = [
     dispatcher: true, waiting: 3,
     rows: [
       row("john-ms-m5m", "busy", "add-a-json-flag · build", { tests: { ended: 212, failed: 1, all: 580 } }),
-      row("you@mini-1", "busy", "export-orders · build", { tests: { ended: 87, failed: 0, all: null } }),
+      row("you@mini-1", "busy", "export-orders · build", { tests: { ended: 87, failed: 0, all: null }, areas: [], shard: "2/4" }),
+      row("mini-6", "busy", "fix-the-watch · build", { tests: { ended: 40, failed: 2, all: 120 }, areas: ["tests", "herdr", "watch"], shard: "" }),
       row("mini-2", "busy", "running tests"),
       row("mini-3", "idle", "idle", { since: null }),
       row("mini-4", "unreachable", "unreachable", { more: "can't run the tests: Operation timed out" }),
@@ -226,19 +227,31 @@ function section(t, narrow, at) {
 }
 
 /** One machine: what it does, and below that how far its run is. Every bar is as long, whether or not there is a count beside it. */
-function machine(t, { name, state, text, more, since, tests }, width) {
+function machine(t, { name, state, text, more, since, tests, areas, shard }, width) {
   const failed = tests?.failed ?? 0;
+  const of = tag(areas, shard);
   const color = { busy: t.muted, idle: t.dim, off: t.dim, unreachable: t.ansi1 }[state];
   return v_flex().id(`machine-${name}`).flex_none().w_full().pt(2).pb(6).gap(2).tooltip(`${name}: ${more ?? text}`)
     .child(h_flex().gap(6).items_center()
       .child(light(t, { state }))
       .child(div().flex_none().w(width).truncate().text_color(t.foreground).child(short(name)))
       .child(div().flex_1().min_w(0).truncate().text_color(color).child(text))
+      .when(of !== "", (el) => el.child(div().flex_none().text_color(t.dim).child(of)))
       .when(failed > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`${failed} failed`)))
       .child(div().flex_none().text_color(t.dim).child(age(since))))
     .child(h_flex().h(14).pl(12).gap(8).items_center()
       .child(bar(t, state, tests))
       .child(h_flex().flex_none().w(60).justify_end().text_color(t.dim).child(count(tests))));
+}
+
+/** The most characters of a run's areas that its tag has. Past that, it has one fewer and an ellipsis. */
+const TAG_MOST = 12;
+
+/** Which of the tests a run is of: its shard, such as 2/4, or the names of its areas, or "" for all the tests as one run, and when nothing is known of it. The tooltip has them in full. */
+function tag(areas = [], shard = "") {
+  if (shard !== "") return shard;
+  const names = areas.join(" ");
+  return names.length > TAG_MOST ? `${names.slice(0, TAG_MOST - 1)}…` : names;
 }
 
 /** A shape for each state, so that it can be told without its colour. The Machines section and the Machines tab draw it too. */
