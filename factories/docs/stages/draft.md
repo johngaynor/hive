@@ -31,6 +31,8 @@ Ask the human only when the card can't be written as it is: when it doesn't say 
 
 Run `hive test --changed`, since a repo's tests can check its docs. It is the one command that picks and runs them, and it sets up what they need. Wait for it, however long it takes. When a test fails because of what you wrote, fix the docs. When it can pass only with a change to code or to a test, hand off as needs-human, naming the test. When it fails for a reason that isn't your change, change nothing for it, and name it in your hand-off.
 
+Don't run `hive test` with no areas, even where the repo's instructions ask for it before a commit: the run of all the tests is left to the pull request's checks. `hive test --changed` can still run them all by itself, where it can't tell which ones the change needs.
+
 Commit on the card's branch by the repo's own rules for commits. Where the repo has none, write a Conventional Commits message, such as `docs: say how to export orders`. Don't skip the repo's commit hooks. Leave nothing behind: `git status` shows no changes when you are done.
 
 ## 4. Hand off

@@ -84,7 +84,11 @@ const DOCS_RULES: [step: string, what: string, rule: RegExp][] = [
   ...["draft", "publish"].flatMap((step): [string, string, RegExp][] => [
     [step, "to change only docs", /\*\*Change only docs\.\*\*/],
     [step, "to hand a card that needs a change to code back to the human", /needs a change to code[^\n]*hand off as needs-human/],
+    [step, "not to run hive test with no areas, whatever the repo's instructions say", /Don't run `hive test` with no areas, even where the repo's instructions ask for it/],
   ]),
+  ["proofread", "to check the whole change again after a publish step, with the commits taken in from GitHub", /Check the whole change each time[^\n]*after a publish step[^\n]*commits that someone pushed to the branch on GitHub/],
+  ["proofread", "to ask the human about a commit from GitHub that changes anything but docs", /pushed to the branch on GitHub[^\n]*changes anything but docs[^\n]*hand off as needs-human/],
+  ["publish", "to name the commits that it took in from the branch on GitHub", /name each commit that you took in from the branch on GitHub/],
   ["proofread", "that a change to anything but docs must be fixed", /changes anything but docs[^\n]*must be fixed/],
   ["proofread", "to hand a card that needs a change to code back to the human", /needs a change to code[^\n]*hand off as needs-human/],
   ["proofread", "to run no tests", /Run no tests/],

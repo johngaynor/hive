@@ -6,13 +6,14 @@ It has two workers: `writer`, the main agent, whose session goes on from draft t
 
 1. **draft** reads the card and the docs that it names, writes the change, runs `hive test --changed` and commits. It runs on Sonnet.
 2. **proofread** checks each Done when item, and each link, command and file that the docs name, against the repo. It may only read, and runs no tests. It sends the card back to draft when something must be fixed. It runs on Opus.
-3. **publish** brings the branch up to date with origin's default branch, pushes it and opens the pull request. It runs on Sonnet. It runs again when `hive watch` sees a conflict or a failed check, or when [your review asks for changes](watching-the-cards.md#reviewing-a-pull-request-on-github), and has proofread check what it did before it pushes that.
+3. **publish** brings the branch up to date with origin's default branch, pushes it and opens the pull request. It runs on Sonnet. It runs again when `hive watch` sees a conflict, or a failed check that [an update of the branch](watching-the-cards.md#watching-the-cards) doesn't put right, or when [your review asks for changes](watching-the-cards.md#reviewing-a-pull-request-on-github). It has proofread check a conflict that it settled, a fix, or a change that you asked for before it pushes it.
 
 - **A card that needs a change to code comes back to you.** The step changes no code, and asks you what to do.
 - **It asks you nothing else on the way,** unless a step needs an answer: it has no gate. It has one way in, so the labels `Flow/research`, `Flow/fast` and `Flow/approve-plan` change nothing.
-- **No step runs all the tests, brings up the repo's services or tries the app.** The pull request's checks are the run of all the tests, where the repo has such a check.
+- **draft and publish test with `hive test --changed` alone,** publish only after a fix or a change that your review asked for. That runs the areas of what changed, or [all the tests where it can't pick them](tests.md#test-areas), as in a repo with no `test/changed.yaml`. Neither step is to run `hive test` with no areas, also where the repo's `CLAUDE.md` asks for it, so the rest is left to the pull request's checks.
+- **No step brings up the repo's services or tries the app.**
 - **A failed check that the change doesn't explain comes back to you too,** with no card for the test that failed, as the default factory's pr step gives.
-- **Its pull request merges as any other does.** `editor` is a reviewer, so where the repo [asks for auto-merge](merging-without-you.md#merging-without-you), a commit that proofread didn't see keeps the pull request waiting for you.
+- **Its pull request merges as any other does.** `editor` is a reviewer, so where the repo [asks for auto-merge](merging-without-you.md#merging-without-you), a commit that proofread didn't see keeps the pull request waiting for you, other than a merge of the default branch that git made by itself. After a fix, proofread checks the whole change again, with any commit that someone pushed to the branch on GitHub meanwhile, and asks you about one that changes anything but docs.
 
 ## Using it
 

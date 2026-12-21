@@ -12,7 +12,7 @@ The human merges, or GitHub or hive's watch does where the repo has asked for th
 2. Run `git branch --show-current`. If you are on the repo's default branch, push nothing and hand off as failed, saying where you are.
 3. Run `git status`. If the worktree has changes, push nothing and hand off as failed, naming the files.
 4. Run `git fetch origin`, then `git log --oneline origin/main..HEAD`, with the repo's own default branch in place of `main` here and below. If it shows nothing, there is nothing to open: hand off as failed, saying so.
-5. When this step has pushed the branch before, run `git log --oneline HEAD..origin/<branch>`, with the card's own branch. If it lists commits, hive's watch or a human has added to the branch on GitHub. Take them in with `git merge origin/<branch>`, and settle a conflict as section 1 says.
+5. When this step has pushed the branch before, run `git log --oneline HEAD..origin/<branch>`, with the card's own branch. If it lists commits, hive's watch or a human has added to the branch on GitHub. Take them in with `git merge origin/<branch>`, and settle a conflict as section 1 says. Note each commit that isn't the watch's merge of the default branch, for your hand-off.
 
 ## 1. Bring the branch up to date
 
@@ -43,11 +43,13 @@ What the watch saw, or what the human's review says, is under the hand-off that 
 - **A check failed, and the change doesn't explain it,** or you can't tell. Change nothing and push nothing. Hand off as needs-human, with the pull request, the check, the test that failed and why the change doesn't explain it, with your recommendation first.
 - **The human's review asks for changes.** Make each change that it asks for, run `hive test --changed`, and commit. Don't answer or resolve its threads on GitHub. When you can't tell what it asks for, or it contradicts a Done when item, hand off as needs-human.
 
+Don't run `hive test` with no areas, even where the repo's instructions ask for it before a commit: the run of all the tests is left to the pull request's checks. `hive test --changed` can still run them all by itself, where it can't tell which ones the change needs.
+
 Push nothing yet after a fix, or after changes that the review asked for: hand off to the proofread step, which checks them first. Once it has passed them, this step runs again and pushes them.
 
 ## 4. Hand off
 
-- **With something for the proofread step to check,** say what was wrong or asked for, the commits, and what each changed.
+- **With something for the proofread step to check,** say what was wrong or asked for, the commits, and what each changed. Also name each commit that you took in from the branch on GitHub, since no step has checked it.
 - **With everything pushed,** give the link to the pull request, and what the human should read in it. Don't say who merges it, since you can't tell.
 
 When `gh` is missing or not signed in, or the repo has no `origin`, push nothing and hand off as failed, with what it said. When the pull request was closed without merging, don't reopen it or open another: hand off as needs-human, asking whether to stop here. If anything else fails, hand off as failed, with what went wrong and what you already tried. Don't work around it.
