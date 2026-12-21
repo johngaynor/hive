@@ -5,6 +5,7 @@
 // test/herdr/samples-size.test.ts keeps each group under 20,000 builder calls.
 // A new samples function goes in here, as a group of its own or in one with room.
 import { CHECKED } from "./checked.js";
+import { samples as allSpacesSamples } from "./all-spaces.js";
 import { samples as barSamples } from "./bar.js";
 import { samples as chatSamples } from "./chat.js";
 import { samples as dashboardSamples } from "./dashboard.js";
@@ -36,6 +37,7 @@ export const GROUPS = {
   chat: chatSamples,
   pixel: () => pixelSamples(),
   dashboard: dashboardSamples,
+  "all-spaces": allSpacesSamples,
   routines: routinesSamples,
   "services-tab": servicesTabSamples,
   runs: runsSamples,

@@ -40,7 +40,7 @@ test("in Work, the row of tabs has one tab, Terminal, which looks as a selected 
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const named = (ids: Map<string, any>) => [...ids.keys()].filter((id) => typeof id === "string");
   const vibe = draw().ids;
-  assert.deepEqual(named(vibe), ["view-dashboard", "view-routines", "view-services-tab", "view-machines", "view-factories", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-runs", "view-work", "view-pixel", "view-settings"]);
+  assert.deepEqual(named(vibe), ["view-dashboard", "view-all-spaces", "view-routines", "view-services-tab", "view-machines", "view-factories", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-runs", "view-work", "view-pixel", "view-settings"]);
   assert.deepEqual(lit(vibe), ["view-layout-vibe"]);
 
   world.kept["hive-layout"] = "work";

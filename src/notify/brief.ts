@@ -35,6 +35,12 @@ const COUNTS: Partial<Record<Card["status"], "working" | "waiting" | "stuck">> =
   "No PR": "stuck",
 };
 
+/** The line of Agents of `cards`: how many work, wait for the human, or are stuck or failed. The brief starts with it, and so does Herdr's All spaces tab. */
+export function agentsLine(cards: Pick<Card, "status">[]): string {
+  const count = (kind: string) => cards.filter(({ status }) => COUNTS[status] === kind).length;
+  return `Agents: ${count("working")} working, ${count("waiting")} wait for you, ${count("stuck")} stuck or failed`;
+}
+
 /** The cards of each of `repos`, as `read` gives them, which is the Dashboard's cardsOf by default. A repo whose cards can't be read is left out, and `says` is told why. */
 export async function cardsOfRepos(repos: string[], says: (line: string) => void, read?: (folders: string[]) => { cards: Card[] }): Promise<Card[]> {
   const cardsOf = read ?? (await import("../../herdr/mods/hive/cards.ts")).cardsOf;
@@ -84,8 +90,7 @@ export function usageLine({ name, limits, problem }: Pick<Account, "name" | "lim
 
 /** The text of the brief of `cards` and `usage`: the counts of Agents, then the line of each account, or why they can't be read, then the line of each card that needs the human, by status as the Dashboard puts them and then the newest first, at most MOST_LINES of them. */
 export function briefOf(cards: Pick<Card, "id" | "name" | "title" | "status" | "since">[], usage: Account[] | string, now = Date.now()): string {
-  const count = (kind: string) => cards.filter(({ status }) => COUNTS[status] === kind).length;
-  const agents = `Agents: ${count("working")} working, ${count("waiting")} wait for you, ${count("stuck")} stuck or failed`;
+  const agents = agentsLine(cards);
   const accounts = typeof usage === "string" ? [usage] : usage.map((account) => usageLine(account, now));
   const needs = needsOf(cards);
   const lines = neededOf(cards).map((card) => `${card.id ?? card.name}: ${card.title}, ${NEEDS[card.status]}`);
