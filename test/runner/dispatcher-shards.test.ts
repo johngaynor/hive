@@ -8,6 +8,8 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { NAMED, SAYS_SHARD, WAITS, cardAt, didFor, dispatchHere, firstIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownHome, portOf, repoWithFile, shardsIn, startDispatcher, startTest, startUnfit, startWorker, startedBy, statuses, tokenOf, uses } from "../dispatching.ts";
+import { hiveFolder, save } from "../../src/files.ts";
+import { OWN, dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { setEnv, until } from "../fake-claude.ts";
 import { NONE_FOR_LONG, clock } from "../fake-machines.ts";
@@ -154,11 +156,13 @@ const ENDED_EARLY: [what: string, says: string, status: string, set: (t: TestCon
     "timed out",
     async (t) => {
       const home = ownHome(t, STUCK);
+      hiveFolder("dispatcher");
+      save(dispatcherFile("tiers"), `2 ${OWN}\n`); // So mini always gets the first shard, and the one that the hour ends is the second to start.
       const began = Date.now();
       t.mock.timers.enable({ apis: ["Date"], now: began }); // The dispatcher is in this process, and all else goes by the real time.
       const { port, said } = await dispatchHere(t, {});
       await startUnfit(t, home, port, said);
-      return { home, end: () => t.mock.timers.setTime(began + 60 * MINUTE) };
+      return { home, end: () => t.mock.timers.setTime(began + 60 * MINUTE + 1000) }; // Each start has a time of its own, so the second at the same frozen moment is 1 ms after it.
     },
   ],
   [
@@ -184,7 +188,8 @@ for (const [what, says, status, set] of ENDED_EARLY) {
     await setTimeout(2500); // What watches over the run has seen its report.
     remember();
     end();
-    assert.equal(await run.ended, 1);
+    const code = await Promise.race([run.ended, setTimeout(30_000, "still going after 30 seconds", { ref: false })]);
+    assert.equal(code, 1, `hive test: ${code}. The runs: ${statuses(home).join(", ")}. It said:\n${run.said()}`);
     assert.ok(run.said().includes(says), run.said());
     await until("the other shard is cancelled", () => statuses(home).includes("cancelled"));
     assert.deepEqual(statuses(home).sort(), [status, "cancelled"].sort());
