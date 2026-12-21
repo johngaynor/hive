@@ -8,9 +8,10 @@ import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
 import { git } from "../src/git/git.ts";
+import { fromOfCase } from "../src/card/card.ts";
 import { readRun } from "../src/card/run-file.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
-import { DOCS, KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeGhIssue, ghIssue, inSpace, linearIssue, linkSecondRepo, setEnv, standInForLinear, swap } from "./fake-claude.ts";
+import { DOCS, KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, inSpace, linearIssue, linkSecondRepo, setEnv, standInForLinear, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import "./leftovers.ts";
 
@@ -313,7 +314,7 @@ type RunFrom = "the folder of a space with two repos" | "a checkout in a space w
 
 /** The space acme, with a factory of its own, for a repo that is linked by its `own` name. Unless the space has one repo, that is linked again as web, and gone is a link that leads nowhere. `other` is the main folder of the repo api, where the space has it, and `from` where to run hive. */
 function acme(t: TestContext, where: RunFrom) {
-  const { checkout } = clonedRepo(t, { space: false });
+  const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
   const folder = path.dirname(checkout);
   const space = inSpace(t, checkout, { factories: ["default"] });
   const other = where === "the folder of a space with one repo" ? null : linkSecondRepo(t, space, checkout)[0]!;
@@ -330,7 +331,7 @@ function acme(t: TestContext, where: RunFrom) {
     "the folder of a space with one repo": space,
     "a folder that is neither a checkout nor a space's": folder,
   }[where];
-  return { checkout, other, own: path.basename(folder), from };
+  return { checkout, commitToOrigin, other, own: path.basename(folder), from };
 }
 
 /** Each row is where hive run --repo is run, the name that it is given, by the name of the repo's first link, the card, and the name of its worktree. */
@@ -388,26 +389,30 @@ for (const [what, where, args, reads, says] of REPO_REFUSED) {
   });
 }
 
-/** Each row is the card that hive run is given in the folder of a space with two repos, the name in the Repo label of LAB-12, or null for none, by the name of the repo's first link, and whether LAB-12 is closed. Then comes the repo that the card starts in, or what hive says when it starts nowhere, by that list of the space's repos. */
-const BY_LABEL: [what: string, card: string, label: (own: string) => string | null, closed: boolean, ends: "own" | "api" | ((list: string) => string)][] = [
-  ["the Repo label of one repo", "LAB-12", () => "api", false, "api"],
-  ["the Repo label of the other repo, by its link,", "https://linear.app/acme/issue/LAB-12", (own) => own, false, "own"],
-  ["a Repo label after a repo's second link", "LAB-12", () => "web", false, "own"],
-  ["no Repo label", "LAB-12", () => null, false, (list) => `LAB-12 has no Repo label, and the space acme has several repos, so hive can't tell which one it is for:\n${list}\nGive it the label Repo/<name> of its repo, or name the repo:\n  hive run --repo <name> LAB-12`],
-  ["a Repo label that names no repo of the space", "LAB-12", () => "shop", false, (list) => `LAB-12 has the label Repo/shop, and the space acme has no repo of that name:\n${list}`],
-  ["no Repo label that is closed", "LAB-12", () => null, true, () => "LAB-12 Export orders is closed, so hive doesn't start it: https://linear.app/acme/issue/LAB-12\nIf it is to be built after all, reopen it, and then start this again."],
-  ["a name on GitHub", "#12", () => "api", false, (list) => `The space acme has several repos, so hive can't tell which one this card is for:\n${list}\nName the repo: hive run --repo <name> "<card>"`],
-  ["a link on GitHub", "https://github.com/acme/api/issues/12", () => "api", false, (list) => `The space acme has several repos, so hive can't tell which one this card is for:\n${list}\nName the repo: hive run --repo <name> "<card>"`],
+/** Each row is the card that hive run is given in the folder of a space with two repos, the name in the Repo label of LAB-12, or null for none, by the name of the repo's first link, and how the read of LAB-12 goes: it is open or closed, or hive has no key for Linear or can't reach it. Then comes the repo that the card starts in, or what hive says when it starts nowhere, by that list of the space's repos. */
+const BY_LABEL: [what: string, card: string, label: (own: string) => string | null, read: "open" | "closed" | "no key" | "unreachable", ends: "own" | "api" | ((list: string) => string)][] = [
+  ["the Repo label of one repo", "LAB-12", () => "api", "open", "api"],
+  ["the Repo label of the other repo, by its link,", "https://linear.app/acme/issue/LAB-12", (own) => own, "open", "own"],
+  ["a Repo label after a repo's second link", "LAB-12", () => "web", "open", "own"],
+  ["no Repo label", "LAB-12", () => null, "open", (list) => `LAB-12 has no Repo label, and the space acme has several repos, so hive can't tell which one it is for:\n${list}\nGive it the label Repo/<name> of its repo, or name the repo:\n  hive run --repo <name> LAB-12`],
+  ["a Repo label that names no repo of the space, by its link,", "https://linear.app/acme/issue/LAB-12", () => "shop", "open", (list) => `LAB-12 has the label Repo/shop, and the space acme has no repo of that name:\n${list}`],
+  ["no Repo label that is closed", "LAB-12", () => null, "closed", () => "LAB-12 Export orders is closed, so hive doesn't start it: https://linear.app/acme/issue/LAB-12\nIf it is to be built after all, reopen it, and then start this again."],
+  ["a Repo label and no key to read it with", "LAB-12", () => "api", "no key", () => "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear. It goes to Linear with one. Create a key in Linear's settings, under Security & access, and put it in either of the two.\nIf LAB-12 isn't an issue but what you want done, say it in a few more words."],
+  ["a Repo label while Linear can't be reached", "https://linear.app/acme/issue/LAB-12", () => "api", "unreachable", () => "Couldn't reach Linear. Check your connection, and try again."],
+  ["a name on GitHub", "#12", () => "api", "open", (list) => `The space acme has several repos, so hive can't tell which one this card is for:\n${list}\nName the repo: hive run --repo <name> "<card>"`],
+  ["a link on GitHub", "https://github.com/acme/api/issues/12", () => "api", "open", (list) => `The space acme has several repos, so hive can't tell which one this card is for:\n${list}\nName the repo: hive run --repo <name> "<card>"`],
 ];
 
-for (const [what, card, label, closed, ends] of BY_LABEL) {
+for (const [what, card, label, read, ends] of BY_LABEL) {
   test(`from the folder of a space with two repos, hive run of an issue with ${what} ${typeof ends === "string" ? "starts it in that repo" : "is refused, and nothing is made or moved"}`, (t) => {
     const gh = fakeGhIssue(t, ghIssue({ number: 12, title: "Export orders" }));
     const claude = fakeClaude(t, [asks]);
     const { checkout, other, own, from } = acme(t, "the folder of a space with two repos");
     const api = other!;
     const name = label(own);
-    const asked = standInForLinear(t, checkout, linearIssue({ number: 12, title: "Export orders", ...(closed ? { closed } : { state: "unstarted" }), labels: name === null ? [] : [{ name, group: "Repo" }] }));
+    const issue = linearIssue({ number: 12, title: "Export orders", ...(read === "closed" ? { closed: true } : { state: "unstarted" }), labels: name === null ? [] : [{ name, group: "Repo" }] });
+    const asked = standInForLinear(t, checkout, read === "unreachable" ? null : issue);
+    if (read === "no key") setEnv(t, "LINEAR_API_KEY", undefined);
     const isMove = (body: string) => body.includes("issueUpdate");
     const stands = (repo: string) => [git(repo, "for-each-ref"), git(repo, "worktree", "list")];
     const before = [checkout, api].map(stands);
@@ -432,6 +437,22 @@ for (const [what, card, label, closed, ends] of BY_LABEL) {
     assert.equal(reads.length, 1, "the issue is read once to start it");
   });
 }
+
+test("a card that starts by its issue's Repo label from the folder of a space with two repos runs its steps in that repo, so that gh puts a step's card in an issue there", (t) => {
+  const { checkout, commitToOrigin, from } = acme(t, "the folder of a space with two repos");
+  commitToOrigin("hive.yaml", "issues: github\n");
+  swap(path.join(from, "factories/default"), "factory.yaml", "to: build\n", "to: build\n      x-card: Flow/fast\n");
+  const timer = { title: "Fix the timer test", text: "It timed out.", case: "test/timer.test.ts > the timer ends" };
+  const open = { id: "id-7", number: 7, title: timer.title, url: "https://github.com/acme/api/issues/7", state: "OPEN", body: fromOfCase("repo", timer.case), viewerDidAuthor: true };
+  const gh = fakeGhIssues(t, [JSON.stringify({ data: { repository: { nameWithOwner: "acme/api", viewerPermission: "WRITE", issues: { nodes: [open], pageInfo: { hasNextPage: false } } } } }), "{}"]);
+  fakeClaude(t, [answered("main", { status: "needs-human", handoff: "Go on?", cards: [timer] })]);
+  standInForLinear(t, checkout, linearIssue({ number: 12, title: "Export orders", labels: [{ name: "web", group: "Repo" }] }));
+
+  const { status, stdout, stderr } = hive(from, "run", "LAB-12");
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.includes(`hive added it as a comment to the open issue for its case: #7 ${timer.title}, ${open.url}\n`), stdout);
+  assert.deepEqual(gh.calls().map(({ cwd }) => cwd), [checkout, checkout], "gh finds the repo by the folder that it is run in");
+});
 
 for (const args of [["--repo"], ["--repo", "web"], ["--repo", "web", "A card", "more"]]) {
   test(`hive run ${args.join(" ")} prints the usage, with exit 2, and makes nothing`, (t) => {

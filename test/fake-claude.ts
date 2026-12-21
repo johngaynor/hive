@@ -232,11 +232,11 @@ globalThis.fetch = async (_, { body }) => {
   return () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
 }
 
-/** Has something stand in for Linear in hive's own process, where the test can't, which answers with `issue`, and gives back what it was asked. One answer has what a read, and a move to In Progress, each look for. */
-export function standInForLinear(t: TestContext, checkout: string, issue: object): () => string[] {
+/** Has something stand in for Linear in hive's own process, where the test can't, which answers with `issue`, or can't be reached when that is null, and gives back what it was asked. One answer has what a read, and a move to In Progress, each look for. */
+export function standInForLinear(t: TestContext, checkout: string, issue: object | null): () => string[] {
   const [linear, asked] = ["linear.mjs", "asked"].map((file) => path.join(path.dirname(checkout), file)) as [string, string];
   const answer = JSON.stringify({ data: { issue, team: { states: { nodes: [{ id: "progress", name: "In Progress", position: 1 }] } }, issueUpdate: { success: true } } });
-  writeFileSync(linear, `import { appendFileSync } from "node:fs";\nglobalThis.fetch = async (url, { body }) => {\n  appendFileSync(${JSON.stringify(asked)}, body + "\\n");\n  return new Response(${JSON.stringify(answer)});\n};\n`);
+  writeFileSync(linear, `import { appendFileSync } from "node:fs";\nglobalThis.fetch = async (url, { body }) => {\n  appendFileSync(${JSON.stringify(asked)}, body + "\\n");\n  ${issue === null ? 'throw new TypeError("fetch failed")' : `return new Response(${JSON.stringify(answer)})`};\n};\n`);
   setEnv(t, "NODE_OPTIONS", `--import=${pathToFileURL(linear)}`);
   setEnv(t, "LINEAR_API_KEY", KEY);
   return () => (existsSync(asked) ? readFileSync(asked, "utf8").trim().split("\n") : []);

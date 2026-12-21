@@ -66,7 +66,8 @@ export async function run(text: string, name?: string): Promise<void> {
     });
   await outliving(async () => {
     const from = await repo();
-    if (name !== undefined) process.chdir(from); // gh reads an issue such as #12 of the repo that hive is in.
+    // gh works on the repo of the folder that hive is in, both to read an issue such as #12 and to put a step's card in an issue. A card that was read here was picked by its label.
+    if (name !== undefined || card !== null) process.chdir(from);
     await start(factoryOf(from), text, from, card);
   }, repo);
 }
