@@ -8,17 +8,17 @@
 // why a card has stopped, and leaves one whose hive was killed to the human. It
 // decides nothing by the other two files.
 
-import { mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { SessionError } from "../agent/claude.ts";
 import { dispatcherFile, ownName } from "../tests/reach.ts";
 import type { Handoff } from "./run-types.ts";
 import { whenKilled } from "./stop.ts";
 import { save, writeOwn } from "../files.ts";
-import { git, sharedFile } from "../git/git.ts";
+import { fileOf, git, gitIndexed, sharedFile } from "../git/git.ts";
 import { holdOf } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
-import { countTests } from "../tests/tests-report.ts";
+import { countTests, failedTests } from "../tests/tests-report.ts";
 
 /** One line of the log. */
 export interface Entry {
@@ -50,12 +50,28 @@ export interface Entry {
   on?: string | undefined;
   /** How many tests there were, when they report it. */
   tests?: number | undefined;
+  /** How many whole seconds the tests waited in line for a machine, which seconds counts too. Only a run that went through the dispatcher can wait, so one that ran here with none has no wait, and lines from before hive kept it have none either. */
+  waited?: number | undefined;
+  /** The processor time that the tests took, with all that they started, in seconds, when it is known. */
+  cpu?: number | undefined;
   /** The full hash of the commit that the checkout was on when the tests started. */
   commit?: string;
   /** Whether the checkout had changes then that weren't committed, so that the tests ran on other code than the commit's. With none, the line doesn't say. */
   uncommitted?: true | undefined;
+  /** The hash of the git tree of what the checkout had when the tests started, with its changes that weren't committed and its new files, but none that git ignores. Two runs on the same content have the same tree, whether it was committed or not. With none, it couldn't be made, or the line is from before hive kept it. */
+  tree?: string | undefined;
+  /** The tests that failed, as their report names them, on a line of tests that failed, when it names any. Each has its full name, and its file from the repo's root when the report says it. */
+  failedTests?: FailedTest[] | undefined;
   /** The areas of the tests that ran, when that wasn't all of them. */
   areas?: string[] | undefined;
+}
+
+/** A test that failed in a run, as the log has it. */
+export interface FailedTest {
+  /** Its full name, as hive prints it at the end of a run that failed. */
+  name: string;
+  /** Its file, from the repo's root, when the report says it. */
+  file?: string;
 }
 
 /** Does `work`, which runs `step` next in `run`, and logs when it starts and how it ends. */
@@ -93,18 +109,31 @@ export interface Tested {
   seconds: number;
   /** How many tests ended, when they went through the dispatcher. Otherwise the report in their checkout says it, which is of one run at a time. */
   tests?: number;
-  /** How long passed from when the run was started until it had the machine that ran them to their end, in whole seconds, rounded down. */
+  /** How long passed from when the run was started until it had the machine that ran them to their end, in whole seconds, rounded down. With none, no dispatcher had the run, and they ran here at once. */
   waited?: number;
   /** The processor time they took, with all that they started, in seconds. It may not be known when they were stopped. */
   cpu?: number | undefined;
+  /** The report of the tests, or its part on those that failed, as hive prints them at the end of a run that failed. */
+  report?: string;
 }
 
 /** Does `work`, which runs the tests in `checkout`, and logs when it starts and how it ends. They are run by `name`, which is a step of the card in `run`, or a routine when that is null. `areas` has those that run, when that isn't all of them. */
 export async function logTests(checkout: string, run: Run | null, name: string, work: () => Promise<Tested>, areas?: string[]): Promise<Tested> {
   const { write, seconds } = begin(checkout, run, `${name}/tests`, { ...codeIn(checkout), areas });
   const tested = await work();
-  if (!tested.stopped) write({ event: tested.code === 0 ? "passed" : "failed", seconds: seconds(), on: tested.on ?? ownName() ?? undefined, tests: endedIn(checkout, tested) });
+  if (tested.stopped) return tested;
+  const passed = tested.code === 0;
+  write({ event: passed ? "passed" : "failed", seconds: seconds(), on: tested.on ?? ownName() ?? undefined, tests: endedIn(checkout, tested), waited: tested.waited, cpu: tested.cpu, failedTests: passed ? undefined : failedIn(tested.report ?? "") });
   return tested;
+}
+
+/** The tests that `report` names as failed, each with its file when the first line below it is one, which ends in its line and maybe its column. Undefined when it names none. */
+function failedIn(report: string): FailedTest[] | undefined {
+  const failed = failedTests(report).map(({ name, about }): FailedTest => {
+    const file = /^(.+?):\d+(?::\d+)?$/.exec(about.split("\n")[0]!.trim())?.[1];
+    return file === undefined ? { name } : { name, file };
+  });
+  return failed.length > 0 ? failed : undefined;
 }
 
 /** How many tests ended in a run in `checkout` that has just ended, or undefined when they didn't report it. */
@@ -112,10 +141,32 @@ export function endedIn(checkout: string, { tests }: Tested): number | undefined
   return (tests ?? countTests(checkout).ended) || undefined;
 }
 
-/** Which code `checkout` has now: its commit, and whether there are changes that aren't committed. Files that git ignores don't count, and new ones do, whatever the user's own settings for git say. */
-function codeIn(checkout: string): Pick<Entry, "commit" | "uncommitted"> {
+/** Which code `checkout` has now: its commit, whether there are changes that aren't committed, and the tree of all that it has. Files that git ignores don't count, and new ones do, whatever the user's own settings for git say. */
+function codeIn(checkout: string): Pick<Entry, "commit" | "uncommitted" | "tree"> {
   const changes = git(checkout, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal");
-  return { commit: git(checkout, "rev-parse", "HEAD"), uncommitted: changes !== "" || undefined };
+  return { commit: git(checkout, "rev-parse", "HEAD"), uncommitted: changes !== "" || undefined, tree: treeIn(checkout) };
+}
+
+/**
+ * The hash of the tree of all that `checkout` has now, as a commit of all its
+ * changes and new files would have it, or undefined when it can't be made. It
+ * is staged in a copy of the checkout's index, which keeps git from hashing again
+ * what hasn't changed, so that the checkout's own index and files are left alone.
+ * Each process has its own copy, since a routine's runs can start at once.
+ */
+function treeIn(checkout: string): string | undefined {
+  const index = fileOf(checkout, `hive-tree-index-${process.pid}`);
+  try {
+    const own = fileOf(checkout, "index");
+    if (existsSync(own)) copyFileSync(own, index);
+    gitIndexed(checkout, index, "add", "--all", "--", ":/");
+    return gitIndexed(checkout, index, "write-tree");
+  } catch {
+    return undefined; // The tests run all the same, and the line only says less.
+  } finally {
+    rmSync(index, { force: true });
+    rmSync(`${index}.lock`, { force: true });
+  }
 }
 
 /** How many tests the last run of them that passed had, for any card of the repo that `checkout` is of, or undefined when the log doesn't say. One that failed may have ended early, one of some areas had only theirs, and a routine's don't count. */
