@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { END } from "../../src/spec/factory.ts";
 import type { CaseCard, Handoff } from "../../src/card/step.ts";
-import { git } from "../../src/git.ts";
+import { git } from "../../src/git/git.ts";
 import { holdOf, readRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import type { Watch } from "../../src/watch/watch.ts";
