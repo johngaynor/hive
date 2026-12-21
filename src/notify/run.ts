@@ -5,7 +5,7 @@
 // notifier's files, whether or not it runs.
 
 import { randomInt, randomUUID } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { AlreadyRuns } from "../tests/dispatcher.ts";
@@ -418,12 +418,11 @@ async function take(service: Notifier, token: string, update: Update, on: Told):
   if (update.chat === null) return;
   const chat = read("chat");
   if (update.chat === chat) {
-    const user = read("user");
-    const person = user ?? (/^\d+$/.test(chat) ? chat : null);
-    if (update.from !== null && update.from === person) return fromPaired(service, token, chat, update, on);
+    const paired = pairedPerson(chat);
+    if (update.from !== null && "person" in paired && update.from === paired.person) return fromPaired(service, token, chat, update, on);
     if (update.from === null) return void on.says(`Ignored an update in chat ${chat} that no one person sent.`);
-    if (person === null) return void on.says(`Ignored an update from user ${update.from} in chat ${chat}, which an older hive paired without keeping who paired it. To act from it, pair it again:\n  hive notifier unpair\n  hive notifier pair`);
-    return void on.says(`Ignored an update from user ${update.from} in chat ${chat}, who didn't pair it.`);
+    if ("person" in paired) return void on.says(`Ignored an update from user ${update.from} in chat ${chat}, who didn't pair it.`);
+    return void on.says(`Ignored an update from user ${update.from} in chat ${chat}, ${paired.not} To act from it, pair it again:\n  hive notifier unpair\n  hive notifier pair`);
   }
   if (update.press !== null) return void on.says(`Ignored an update from chat ${update.chat}, which isn't paired.`);
   const code = read("code");
@@ -445,6 +444,20 @@ async function take(service: Notifier, token: string, update: Update, on: Told):
   on.says(`Ignored an update from chat ${update.chat}, which isn't paired.`);
 }
 
+/**
+ * The one person whom the paired `chat` acts for: the user kept in `user`, or,
+ * with no such file, as a hive pairs that kept none, the chat's own id when it
+ * is a private chat's, which is its person's. Else why it acts for no one: a
+ * group paired so, or a `user` file that can't be read or is empty.
+ */
+function pairedPerson(chat: string): { person: string } | { not: string } {
+  const user = read("user");
+  if (user !== null) return { person: user };
+  if (existsSync(notifierFile("user"))) return { not: `since who paired it can't be read from ~/.hive/notifier/user.` };
+  if (/^\d+$/.test(chat)) return { person: chat };
+  return { not: "which an older hive paired without keeping who paired it." };
+}
+
 /** Makes the code that pairs a chat, in place of any before, and gives it back. Throws when a chat is paired already. */
 export async function pair(): Promise<string> {
   await findToken(notifier());
@@ -461,7 +474,7 @@ export async function unpair(): Promise<string | null> {
   await findToken(notifier());
   const chat = read("chat");
   rmSync(notifierFile("chat"), { force: true });
-  rmSync(notifierFile("user"), { force: true });
+  rmSync(notifierFile("user"), { force: true, recursive: true }); // Also when something unreadable, such as a folder, is in its place.
   return chat;
 }
 
