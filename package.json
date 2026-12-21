@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "description": "A software factory, built from scratch and kept as simple as it can be.",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "bin": {
     "hive": "src/cli.ts"
