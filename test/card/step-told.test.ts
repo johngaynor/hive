@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { readFactory } from "../../src/spec/factory.ts";
+import { readFactory } from "../../src/factory/factory.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";

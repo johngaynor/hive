@@ -79,6 +79,8 @@ export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<
     else interrupt(pid);
   } catch (error) {
     if (!wasOn) hold.lift();
+    const gone = await goneMeanwhile(checkout); // Before any git, which can't run in a worktree that has gone.
+    if (gone !== null) throw gone;
     if (runnerOf(checkout) !== pid) throw notRunning(checkout); // It ended by itself just now.
     throw new HiveError(`This card couldn't be stopped: ${(error as Error).message.split("\n")[0]}`);
   }
@@ -98,10 +100,15 @@ export async function stopRun(checkout: string, by: StoppedBy = "you"): Promise<
     }
     servicesDown(checkout); // The hive that ran the card brings them down as it stops, unless it was only its agent that was stopped.
   } catch (error) {
-    await setTimeout(100); // Git may be only partway through removing the worktree.
-    if (existsSync(checkout)) throw error;
-    throw new HiveError("This card's worktree has gone meanwhile, as when its pull request has merged, so there is nothing left to stop.");
+    throw (await goneMeanwhile(checkout)) ?? error;
   }
+}
+
+/** Says that the worktree `checkout` has gone, as when the watch cleared the card away while it was being stopped, or gives null when it is still there. */
+async function goneMeanwhile(checkout: string): Promise<HiveError | null> {
+  await setTimeout(100); // Git may be only partway through removing the worktree.
+  if (existsSync(checkout)) return null;
+  return new HiveError("This card's worktree has gone meanwhile, as when its pull request has merged, so there is nothing left to stop.");
 }
 
 /** Gives a function that interrupts the agent at work in `checkout`, if there is one, and each agent only once. It leaves the agent's process group alone, which is that of the hive that runs it. */

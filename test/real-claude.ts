@@ -20,8 +20,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { whoPays } from "../src/agent/billing.ts";
-import { END } from "../src/spec/factory.ts";
-import type { Factory, Step } from "../src/spec/factory.ts";
+import { END } from "../src/factory/factory.ts";
+import type { Factory, Step } from "../src/factory/factory.ts";
 import { runSession } from "../src/agent/claude.ts";
 import { runStep } from "../src/card/step.ts";
 import { git, works } from "../src/git/git.ts";

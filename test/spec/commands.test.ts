@@ -1,9 +1,9 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { parseHiveFile, readAutomerge, readRepo } from "../../src/spec/commands.ts";
+import { heldBackOf, parseHiveFile, readAutomerge, readRepo } from "../../src/spec/commands.ts";
 import { HiveError } from "../../src/error.ts";
 import { latestOf } from "../../src/git/origin.ts";
 import type { Services } from "../../src/services/services.ts";
@@ -101,10 +101,26 @@ for (const [what, text, problem] of BAD_SETTINGS) {
   });
 }
 
-test("hive's own repo lets its agents check the Herdr panel, keeps their settings and its workflows for a human to merge, has a routine's card made an issue of its Linear team, names no design of its own, and runs all its tests as one", () => {
+/** Every file under the repo's own folder `folder`, as a path from the repo's root. */
+function filesUnder(folder: string): string[] {
+  const root = path.join(import.meta.dirname, "../..");
+  return readdirSync(path.join(root, folder), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"));
+}
+
+test("hive's own repo lets its agents check the Herdr panel, keeps their settings, its workflows and all of its own code for a human to merge, and only those, has a routine's card made an issue of its Linear team, names no design of its own, and runs all its tests as one", () => {
   const { commands, except, issues, design, shards } = parseHiveFile(readFileSync(path.join(import.meta.dirname, "../../hive.yaml"), "utf8"));
   assert.ok(commands.includes("herdr-app check herdr/mods/hive"));
-  for (const folder of [".claude", ".github/workflows"]) assert.ok(except.includes(folder), folder);
+  const CODE = ["src", "herdr", "schemas"];
+  const KEPT = [".github/workflows", "justfile", "test/run.sh", "test/run.ts", "test/count.ts", "test/report.ts", "test/changed.yaml", "package.json", "package-lock.json", ".npmrc", ".claude", ".mcp.json", "CLAUDE.md", "REVIEW.md", "factories", "routines", "bin"];
+  for (const entry of [...CODE, ...KEPT]) assert.ok(except.includes(entry), entry);
+  const covered = except.filter((entry) => !CODE.includes(entry) && CODE.some((folder) => entry.startsWith(`${folder}/`)));
+  assert.deepEqual(covered, [], "no entry is a path that the folders of hive's code cover");
+  const code = CODE.flatMap(filesUnder);
+  for (const file of ["src/agent/hidden.ts", "src/tests/sandbox.sb", "herdr/mods/hive/keys.ts"]) assert.ok(code.includes(file), file);
+  assert.deepEqual(heldBackOf(code, except), code, "every file of hive's code waits for a human");
+  assert.deepEqual(heldBackOf(["test/cli.test.ts", "README.md"], except), []);
   assert.equal(issues, "LAB");
   assert.deepEqual(design, {});
   assert.equal(shards, null);

@@ -8,7 +8,7 @@ import type { Card } from "./card.ts";
 import { HiveError } from "../error.ts";
 import { noteCardEvent } from "./events.ts";
 import { designsOf } from "../spec/designs-of.ts";
-import { firstStep, gateLabels, readFactory } from "../spec/factory.ts";
+import { firstStep, gateLabels, readFactory } from "../factory/factory.ts";
 import { spaceOf } from "../spec/space.ts";
 import { agentLeft } from "./stop.ts";
 import { agentLeftIn, lockRun, lockStart, readRun, saveRun } from "./run-file.ts";

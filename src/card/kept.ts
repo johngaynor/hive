@@ -4,7 +4,7 @@
 
 import { HiveError } from "../error.ts";
 import { noteDid } from "./log.ts";
-import { readFactory } from "../spec/factory.ts";
+import { readFactory } from "../factory/factory.ts";
 import { hiveStacks, stackDown } from "../services/services.ts";
 import type { Stack } from "../services/services.ts";
 import { isWorktree } from "../git/worktree.ts";

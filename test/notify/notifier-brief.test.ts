@@ -12,13 +12,14 @@ import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { clock } from "../../src/agent/resets.ts";
-import { END } from "../../src/spec/factory.ts";
+import { END } from "../../src/factory/factory.ts";
 import { lockWatch, saveSeen } from "../../src/watch/watch-file.ts";
 import { CLI, LIMIT, test } from "../dispatching.ts";
 import { PLAN_GATE, answered, clonedRepo, copyOfDefault, fakeClaude, newRun, ownSpaceFolder, setEnv, swap, until } from "../fake-claude.ts";
 import { FACTORY, asks } from "../fake-cli.ts";
 import { fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram } from "../fake-telegram.ts";
+import { kept } from "./notifier-shared.ts";
 
 const PAIRED = 111;
 const OTHER = 222;
@@ -100,11 +101,13 @@ function cardIn(checkout: string, title: string, handoffs: Run["handoffs"], fact
   return folder;
 }
 
-/** Has the paired chat send /brief, and gives back the brief once it is sent. */
+/** Has the paired chat send /brief, and gives back the brief once it is sent, and, when it lists a card, the notifier has kept it, so that its buttons can be tapped. A brief that lists none has no buttons, and isn't kept. */
 async function briefed(telegram: FakeTelegram): Promise<Asked> {
   telegram.send(PAIRED, "/brief");
   await until("the brief is sent", () => sentOf(telegram).length === 1);
-  return sentOf(telegram)[0]!;
+  const brief = sentOf(telegram)[0]!;
+  if (rowsOf(brief).length > 0) await kept(1);
+  return brief;
 }
 
 const QUESTION: Run["handoffs"] = [{ step: "plan", text: "Text or a number?", next: null, needsHuman: true, recommends: true, session: "main", answers: [] }];
@@ -250,6 +253,7 @@ test("a tap on a card's button under the brief sends that card's message as it s
   assert.equal(textOf(message), "ask-me: Ask me\nAsking: plan asks: Text or a number?");
   assert.deepEqual(rowsOf(message).flat().map(({ text }) => text), ["Yes"]);
   assert.deepEqual(editsOf(telegram), [], "the brief isn't edited");
+  await kept(2);
   telegram.press(PAIRED, 2, rowsOf(message)[0]![0]!.callback_data!);
   await until("the message is edited", () => editsOf(telegram).length > 0, 30);
   assert.equal(textOf(editsOf(telegram)[0]!), `${textOf(message)}\n\nSent: hive answer yes`, notifier.said());
