@@ -63,10 +63,18 @@ export class NotACard extends HiveError {
  */
 export async function readCard(text: string, stillBlocks: (blocker: IssueName) => boolean = () => false): Promise<Card> {
   const found = await findIssue(text.trim());
-  if (found === null) return { card: text, labels: [] };
+  return found === null ? { card: text, labels: [] } : cardToStart(found, stillBlocks);
+}
 
-  const { tracker } = found;
-  const issue = withCanceled(found.issue, stillBlocks);
+/** As readCard, but only for an issue in a tracker whose labels hive reads. Anything else gives null, such as typed text or a GitHub issue, and no tracker is asked for it. */
+export async function readLabelled(text: string): Promise<Card | null> {
+  const found = await lookUp(text.trim(), TRACKERS.filter(({ readsLabels }) => readsLabels));
+  return found === null ? null : cardToStart(found, () => false);
+}
+
+/** The card of an issue that was found. It throws a NotACard as readCard says. */
+function cardToStart({ tracker, issue: read }: { tracker: Tracker; issue: Issue }, stillBlocks: (blocker: IssueName) => boolean): Card {
+  const issue = withCanceled(read, stillBlocks);
   if (issue.subIssues.length > 0) throw new NotACard(brokenDown(issue), "it has sub-issues of its own");
   // It is easy to mistype a number, and get an issue that was done long ago.
   if (issue.closed) throw new NotACard(`${title(issue)} is closed, so hive doesn't start it: ${issue.link}\nIf it is to be built after all, reopen it, and then start this again.`, "it is closed");
@@ -502,10 +510,10 @@ function isMadeOf(slices: Slice[], id: string): boolean {
 
 const LINK = /^https?:\/\/\S+$/i;
 
-/** The issue that has `given` as its link or its name, or null when no tracker knows `given` as either. */
-async function lookUp(given: string): Promise<{ tracker: Tracker; issue: Issue } | null> {
+/** The issue that has `given` as its link or its name, or null when none of `trackers` knows `given` as either. */
+async function lookUp(given: string, trackers = TRACKERS): Promise<{ tracker: Tracker; issue: Issue } | null> {
   const isLink = LINK.test(given);
-  for (const tracker of isLink && !URL.canParse(given) ? [] : TRACKERS) {
+  for (const tracker of isLink && !URL.canParse(given) ? [] : trackers) {
     const issue = await (isLink ? tracker.read(new URL(given)) : tracker.readNamed(given));
     if (issue !== null) return { tracker, issue };
   }
