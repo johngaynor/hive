@@ -10,7 +10,7 @@ import { parse } from "yaml";
 import { git } from "../src/git/git.ts";
 import { readRun } from "../src/card/run-file.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
-import { KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeGhIssue, ghIssue, inSpace, linearIssue, linkSecondRepo, setEnv, swap } from "./fake-claude.ts";
+import { DOCS, KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeGhIssue, ghIssue, inSpace, linearIssue, linkSecondRepo, setEnv, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import "./leftovers.ts";
 
@@ -59,6 +59,79 @@ test("show --mermaid prints every way in and every edge of the factory as a flow
   assert.equal(other.status, 2);
   assert.equal(other.stdout, "");
   assert.match(other.stderr, /\n  hive show <factory> --mermaid\s+\S/);
+});
+
+/** Each row is a way to show hive's factory docs from hive's own folder, and all that it prints. */
+const SHOWS_DOCS: [args: string[], lines: string[]][] = [
+  [
+    [],
+    [
+      "Docs, for any repo",
+      "Starts at draft",
+      "",
+      "draft (writer, the main agent)",
+      "  runs on sonnet",
+      "  then proofread",
+      "",
+      "proofread (editor, a fresh session)",
+      "  runs on opus",
+      "  may only read",
+      "  then publish: Nothing must be fixed.",
+      "  then draft: Something must be fixed.",
+      "",
+      "publish (writer, the main agent)",
+      "  runs on sonnet",
+      "  then end: The pull request is open and has all of the work.",
+      "  then proofread: You settled a conflict or fixed a failed check, and have not pushed it.",
+      "",
+    ],
+  ],
+  [
+    ["--mermaid"],
+    [
+      "flowchart LR",
+      '  start((start)) -->|"any other card"| draft',
+      "  draft --> proofread",
+      '  proofread -->|"Nothing must be fixed."| publish',
+      '  proofread -->|"Something must be fixed."| draft',
+      '  publish -->|"The pull request is open and has all of the work."| done((end))',
+      '  publish -->|"You settled a conflict or fixed a failed check, and have not pushed it."| proofread',
+      "",
+    ],
+  ],
+];
+
+for (const [args, lines] of SHOWS_DOCS) {
+  test(`${["show factories/docs", ...args].join(" ")} prints the docs factory's ${args.length === 0 ? "steps" : "flowchart"}`, () => {
+    const { status, stdout, stderr } = hive(path.join(DOCS, "../.."), "show", "factories/docs", ...args);
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(stdout.split("\n"), lines);
+  });
+}
+
+test("a card goes through hive's factory docs to its end, sent back once on the way, with the writer's session carried on and a fresh one for each proofread", (t) => {
+  const done = (session: string, next?: string) => answered(session, { status: "done", handoff: `From ${session}.`, ...(next === undefined ? {} : { next }) });
+  const claude = fakeClaude(t, [done("writer"), done("editor-1", "draft"), done("writer"), done("editor-2", "publish"), done("writer", "end")]);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "fix-the-docs");
+
+  const { status, stdout, stderr } = hive(checkout, "run", DOCS, "Fix the docs");
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/fix-the-docs, through hive's factory docs.\nRunning draft, with writer.`), stdout);
+  const commit = git(folder, "rev-parse", "HEAD");
+  assert.deepEqual(
+    readRun(folder)!.handoffs.map(({ step, next, commit }) => [step, next, commit]),
+    [
+      ["draft", "proofread", undefined],
+      ["proofread", "draft", commit],
+      ["draft", "proofread", undefined],
+      ["proofread", "publish", commit],
+      ["publish", "end", undefined],
+    ],
+    "only a proofread keeps the commit that it saw",
+  );
+  const resumed = claude.calls().map(({ args }) => args.filter((arg) => arg.startsWith("--resume")));
+  assert.deepEqual(resumed, [[], [], ["--resume=writer"], [], ["--resume=writer"]]);
 });
 
 test("a card runs in a worktree of its own, and starting it twice is refused", (t) => {

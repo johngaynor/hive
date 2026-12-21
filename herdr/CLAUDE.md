@@ -2,7 +2,7 @@
 
 ## The mod check
 
-Herdr's own check of the mod, `herdr-app check herdr/mods/hive`, runs as a test: `test/herdr/mod-check.test.ts`, in the area `herdr`. So every step sees it through `hive test herdr`, and through `hive test --changed` for a change under `herdr/`. Name the area `herdr` alone: the agents' guard refuses an area with a `/` in it, such as `herdr/mod-check`, though `hive test --changed` may pick that one itself. The run shows what the check printed when it passed, and fails when it fails or hasn't ended within 60 seconds.
+Herdr's own check of the mod, `herdr-app check herdr/mods/hive`, runs as a test: `test/herdr/mod-check.test.ts`, in the area `herdr`. So every step sees it through `hive test herdr`, and through `hive test --changed` for a change under `herdr/`. An agent can also name the check's own area, `herdr/mod-check`. The run shows what the check printed when it passed, and fails when it fails or hasn't ended within 60 seconds.
 
 - **The check runs once for each group of samples.** Herdr stops the one drawing that the check makes after about 50 ms, with "interrupted", and all the samples together don't fit in that. So `mods/hive/samples.js` holds the samples in groups, by name, and the test checks a copy of the mod for each group, one at a time, with that copy's `mods/hive/checked.js` naming the group. Keep `checked.js` at `null` in the repo, which draws every group.
 - **A new `samples` function goes in a group of `mods/hive/samples.js`,** of its own or one with room, and not in `main.js`.

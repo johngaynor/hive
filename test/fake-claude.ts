@@ -955,6 +955,9 @@ export function swap(folder: string, file: string, from: string, to: string): vo
 /** Who can read, write and open a file or folder, such as 0o600. */
 export const modeOf = (file: string) => statSync(file).mode & 0o777;
 
+/** The other factory that hive ships, which shares no step or worker name with the default one. */
+export const DOCS = path.join(import.meta.dirname, "../factories/docs");
+
 /** A run that nothing has happened in yet. */
 export function newRun(card: string, folder: string): Run {
   return { factory: path.join(import.meta.dirname, "../factories/default"), card, folder, started: "2026-01-01T00:00:00.000Z", handoffs: [] };

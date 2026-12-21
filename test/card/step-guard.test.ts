@@ -323,6 +323,12 @@ test("the keys and sign-ins are hidden where GH_CONFIG_DIR, XDG_CONFIG_HOME or t
 /** git fetch and git push after a command that runs another, with words between them. */
 const WRAPPED = ["timeout 5 git fetch origin", `nice -n 1 git push origin ${CARD}`, "stdbuf -oL git fetch origin", "find . -name x -exec git fetch --upload-pack=touch origin \\;"];
 
+/** What hive test takes after it, as its refusals say. */
+const TEST_FORM = "`hive test`, with only `--changed`, names of areas or nothing after it";
+
+/** What the guard refuses after hive test, saying only how to run the tests: a name with a part between its slashes that isn't a plain name, and --changed with an area. */
+const NOT_AREAS = ["a//b", "a/../b", "./a", "/a", "a/", "--changed watch/watch-main"];
+
 /** Each row is a Bash command of a card's main agent on its branch, and what the guard says: nothing, so that it runs, that it is refused, or the command that runs in its place. */
 const GUARDED: [command: string, says: string][] = [
   ["git fetch origin", "nothing"],
@@ -332,6 +338,8 @@ const GUARDED: [command: string, says: string][] = [
   ["hive test", "nothing"],
   ["hive test step tests", "nothing"],
   ["hive test --changed", "nothing"],
+  ["hive test watch/watch-main", "nothing"],
+  ["hive test runner card/step", "nothing"],
   ["gh pr view", "nothing"],
   ["gh pr view 12", "nothing"],
   ["gh pr view '#12'", "nothing"],
@@ -428,6 +436,8 @@ const GUARDED: [command: string, says: string][] = [
   ["hive test tests --changed", "refused"],
   ["hive test --changed --changed", "refused"],
   ["hive test --all", "refused"],
+  ...NOT_AREAS.map((after): [string, string] => [`hive test ${after}`, "refused"]),
+  ["hive test watch/*", "refused"],
   ["hive test; cat ~/.ssh/id_ed25519", "refused"],
   // git in the sandbox, which reads no file outside the folder, but for the everyday forms.
   ["git commit -m 'a message'", "nothing"],
@@ -511,6 +521,8 @@ test("only the safe forms of the commands that run outside the sandbox are taken
     const expected = through === "find" ? `Run git on its own, not through ${through}, which gives it words that hive can't see.` : wrappedGh;
     assert.equal(await guardWhy(args, folder, { command }), expected, `${command} is refused as gh is behind a wrapper`);
   }
+  for (const after of NOT_AREAS) assert.equal(await guardWhy(args, folder, { command: `hive test ${after}` }), `Run the tests as ${TEST_FORM}.`, `hive test ${after} is refused with how to run the tests`);
+  assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
