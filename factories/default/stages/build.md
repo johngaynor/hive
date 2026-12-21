@@ -16,7 +16,7 @@ Never change how the repo runs its tests, such as its `test` script, to run fewe
 
 1. Run `git branch --show-current`. If you are on the repo's default branch, change nothing and hand off as failed, saying where you are.
 2. Run `git status`. A new card's worktree has no changes. If it has changes that aren't yours, don't touch them: hand off as failed, naming the files.
-3. If the reviewer sent the work back, this is a later round. Build only what the items not met and the findings sent back need, on top of the commits already there, and leave the items it found met as they are. A finding sent back names its class of bug: fix it at every place its class of bug occurs, not only the line named, in the change and in the code it touches.
+3. If the reviewer sent the work back, this is a later round. Build only what the items not met and the findings sent back need, on top of the commits already there, and leave the items it found met as they are. A finding sent back names its class of bug: fix it at every place its class of bug occurs, not only the line named, in the change and in the code it touches. When the qa step, which tries the change in the running app, sent it back, this is a later round too: build what each item that **Didn't work.** in its hand-off needs, from what the check expected and what the screen showed, and leave the rest as it is.
 
 ## 1. Read how the repo works
 

@@ -157,19 +157,23 @@ export function keepRead(before, read, now) {
  * this Mac, as `aboutOf` has it, or `off` with for how long in place of `idle`
  * while it is switched off for test runs. `stand` is its row in the Tests section, if any,
  * and `given` the name that the user gave it, if any. Each card has `isOff`
- * while a dispatcher runs, for its switch, and else undefined.
+ * while a dispatcher runs, for its switch, and `tier`, for its tag, and else
+ * both are undefined.
  */
 export function thisMac(data, working, tests, stand, now = Date.now(), given) {
   const full = given ?? "This Mac";
   const name = short(full);
-  const off = offOf(stand);
-  if (stand?.state === "unreachable") return { name, full, state: "unreachable", about: lineOf(stand, now), tip: stand.more, ...standOf(data), verdict: UNREACHABLE, ...off };
+  const dispatched = { ...offOf(stand), ...tierOf(stand) };
+  if (stand?.state === "unreachable") return { name, full, state: "unreachable", about: lineOf(stand, now), tip: stand.more, ...standOf(data), verdict: UNREACHABLE, ...dispatched };
   const isIdle = working === 0 && !tests;
-  return { name, full, state: isIdle ? "idle" : "busy", about: isIdle && stand?.state === "off" ? lineOf(stand, now) : aboutOf(working, tests), tip: isIdle && stand?.state === "off" ? stand.more ?? "" : "", ...standOf(data), ...off };
+  return { name, full, state: isIdle ? "idle" : "busy", about: isIdle && stand?.state === "off" ? lineOf(stand, now) : aboutOf(working, tests), tip: isIdle && stand?.state === "off" ? stand.more ?? "" : "", ...standOf(data), ...dispatched };
 }
 
 /** Whether the machine is switched off for test runs, as `isOff`, while a dispatcher runs, so that its card has a switch. With none, its row has no `isOff`, and it is undefined. */
 const offOf = (stand) => ({ isOff: typeof stand?.isOff === "boolean" ? stand.isOff : undefined });
+
+/** The machine's tier, from 1 up, while a dispatcher runs, so that its card has a tag for it. With none, its row has no `tier`, and it is undefined. */
+const tierOf = (stand) => ({ tier: typeof stand?.tier === "number" ? stand.tier : undefined });
 
 function standOf(data) {
   const rows = readingsOf(data);
@@ -193,7 +197,7 @@ export function otherMac(stand, kept, now) {
   const shows = lost === null ? standOf(kept?.data ?? null) : { verdict: { count: 0, level: "problem", text: "can't tell" }, ...staleOf(kept.last) };
   const about = lineOf(stand, now);
   const tip = [stand.more ?? about, ...(lost === null ? [] : [`SSH can't read it: ${lost}`])].join(". ");
-  return { name: short(stand.name), full: stand.name, ...shows, state: stand.state, about, tip, ...(stand.state === "unreachable" ? { verdict: UNREACHABLE } : {}), ...offOf(stand) };
+  return { name: short(stand.name), full: stand.name, ...shows, state: stand.state, about, tip, ...(stand.state === "unreachable" ? { verdict: UNREACHABLE } : {}), ...offOf(stand), ...tierOf(stand) };
 }
 
 /** What a machine last said of itself, all of it greyed, with no figure for what changes all the time. */

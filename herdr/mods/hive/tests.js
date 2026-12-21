@@ -89,8 +89,8 @@ export function otherNames() {
   return machines().slice(1).map(({ name }) => name);
 }
 
-/** How a machine stands, as the pixel hive, the grid and the tab have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`, which each shows as idle with the word off. While a dispatcher runs, each has `isOff`, also while it has a run, for the Machines tab's switch. */
-const stands = ({ name, state, text, more, since, id = null, tests = null, isOff }) => ({ name, state, text, more, since, id, tests, ...(typeof isOff === "boolean" ? { isOff } : {}) });
+/** How a machine stands, as the pixel hive, the grid and the tab have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`, which each shows as idle with the word off. While a dispatcher runs, each has `isOff`, also while it has a run, for the Machines tab's switch, and `tier`, for its tag. */
+const stands = ({ name, state, text, more, since, id = null, tests = null, isOff, tier }) => ({ name, state, text, more, since, id, tests, ...(typeof isOff === "boolean" ? { isOff } : {}), ...(typeof tier === "number" ? { tier } : {}) });
 
 function tell(rows = []) {
   const now = rows.map(stands);
