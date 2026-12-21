@@ -79,6 +79,22 @@ test("the panel gets each machine's tier from the dispatcher, and tier 1 for one
   assert.deepEqual((await lineNow()).rows.map(({ name, tier }) => [name, tier]), [[OWN, 1], ["mini-1", 2], ["mini-2", 3], ["mini-3", 1]]);
 });
 
+/** Each row is what the dispatcher says of the areas and the shard of a busy machine's run, which one of an older hive doesn't, and what hovering its row says then, with the areas and the shard that the row has. */
+const OF_RUN: [what: string, says: Pick<WorkerState, "areas" | "shard">, more: string, has: [areas?: string[], shard?: string]][] = [
+  ["a shard", { areas: [], shard: "2/4" }, "mini, shard 2 of 4 of all the tests, in /code/mini", [[], "2/4"]],
+  ["a run of some areas", { areas: ["tests", "herdr", "card", "watch"], shard: "" }, "mini, the areas tests herdr card watch, in /code/mini", [["tests", "herdr", "card", "watch"], ""]],
+  ["a run of all the tests as one", { areas: [], shard: "" }, "mini, all the tests, in /code/mini", [[], ""]],
+  ["a run that a dispatcher of an older hive has", {}, "mini, in /code/mini", []],
+];
+
+for (const [what, says, more, has] of OF_RUN) {
+  test(`hovering the row of ${what} says ${JSON.stringify(more)}`, async (t) => {
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN), { ...busy("mini"), ...says }], waiting: [] })));
+    const row = (await lineNow()).rows.find(({ name }) => name === "mini")!;
+    assert.deepEqual([row.more, ...("areas" in row || "shard" in row ? [row.areas, row.shard] : [])], [more, ...has]);
+  });
+}
+
 /** Each row is how what listens on the dispatcher's port answers, or null when it doesn't, and what is said then. */
 const ANSWERS: [what: string, answer: { status: number; body?: string } | null, says: RegExp][] = [
   ["is of an older hive", { status: 404 }, /^The dispatcher is of an older hive, so it can't say which machines run the tests\. Stop it, then start it again\.$/],

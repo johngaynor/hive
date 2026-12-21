@@ -22,8 +22,9 @@ test("show prints where a card starts, by its label, the gate that asks only a c
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   const { status, stdout, stderr } = hive(folder, "show", folder);
   assert.equal(status, 0, stderr);
-  assert.ok(stdout.startsWith("Default, for any repo\nStarts at plan\nStarts at research, for a card with the label Flow/research\n\n"), stdout);
+  assert.ok(stdout.startsWith("Default, for any repo\nStarts at plan\nStarts at research, for a card with the label Flow/research\nStarts at fast, for a card with the label Flow/fast\n\n"), stdout);
   assert.ok(stdout.includes("\nresearch (foreman, the main agent)\n  can search the web and read pages\n  may not commit, push or open a pull request\n  then plan: "), stdout);
+  assert.ok(stdout.includes("\nfast (foreman, the main agent)\n  brings up services: data\n  then pr\n"), stdout);
   assert.ok(stdout.includes("\nplan (foreman, the main agent)\n  runs on opus\n  can search the web and read pages\n  brings up services: db, cache\n  asks you: Approve the plan, or say what to change. When: The card has the label approve-plan of the group Flow. Only for a card with the label Flow/approve-plan\n  then build\n"), stdout);
   assert.ok(stdout.includes("\nbuild (foreman, the main agent)\n  brings up services: data\n  then review\n"), stdout);
   assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on sonnet\n  brings up services: all\n"), stdout);
@@ -37,9 +38,11 @@ test("show --mermaid prints every way in and every edge of the factory as a flow
   assert.deepEqual(stdout.split("\n"), [
     "flowchart LR",
     '  start((start)) -->|"Flow/research"| research',
+    '  start -->|"Flow/fast"| fast',
     '  start -->|"any other card"| plan',
     '  research -->|"The human approved something."| plan',
     '  research -->|"The human approved nothing."| done((end))',
+    "  fast --> pr",
     "  plan --> build",
     "  build --> review",
     '  review -->|"Nothing must be fixed."| qa',

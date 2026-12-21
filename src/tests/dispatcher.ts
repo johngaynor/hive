@@ -662,7 +662,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const take = [...takes.values()].find(({ worker }) => worker === name);
     if (take !== undefined) {
       const run = runs.get(take.run);
-      return { name, state: "busy", why: null, isOff: isOff(name), tier: tierOf(name), since: take.since, checkout: run?.checkout ?? null, tests: run?.kept.tests() };
+      return { name, state: "busy", why: null, isOff: isOff(name), tier: tierOf(name), since: take.since, checkout: run?.checkout ?? null, tests: run?.kept.tests(), ...(run === undefined ? {} : { areas: run.areas, shard: run.shard }) };
     }
     if (isOff(name)) return { name, state: "off", why: null, isOff: true, tier: tierOf(name), since, checkout: null };
     return { name, state: isGone || why !== null ? "unreachable" : "idle", why, isOff: false, tier: tierOf(name), since, checkout: null };

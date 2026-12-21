@@ -1,0 +1,269 @@
+// Starts hive: dispatcher, test
+// Runs that end before their tests do: timed out, cut short by their hive test,
+// left by a dispatcher that ends or is of an older hive, or by a worker that dies.
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import type { TestContext } from "node:test";
+import { setTimeout } from "node:timers/promises";
+import { dispatch } from "../../src/tests/dispatcher.ts";
+import { DISPATCHING, HOST, asText, dispatcherFile } from "../../src/tests/reach.ts";
+import { lock } from "../../src/lock.ts";
+import { HERE, LOST, NAMED, RUNS_HERE, WAITS, cardAt, didFor, didIn, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, repoWithFile, rowsIn, startDispatcher, startTest, startedBy, uses } from "../dispatching.ts";
+import type { Named } from "../dispatching.ts";
+import { setEnv, until } from "../fake-claude.ts";
+import { remember } from "../leftovers.ts";
+import { MINUTE, butTurns, startAll, test } from "./dispatcher-shared.ts";
+
+/**
+ * NAMED, where the tests called a also start a process that leaves another one,
+ * in a group of its own, and ends. They note that one too before they say that
+ * they began. They report nothing, so no other rule ends them.
+ */
+const LEAVES = `if [ "$(cat name)" = a ]; then
+  "${process.execPath}" -e 'const left = require("node:child_process").spawn("sleep", ["300"], { detached: true, stdio: "ignore" }); left.unref(); console.log(left.pid); setTimeout(() => {}, 3000)' > "$HOME/left.new"
+  mv "$HOME/left.new" "$HOME/left"
+fi
+${NAMED}`;
+
+test("a run that a worker has had for 1 hour is ended as timed out, with all that it started, and the next one has an hour from when it starts", async (t) => {
+  const home = ownHome(t, LEAVES);
+  const began = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: began }); // The dispatcher is in this process, and all else goes by the real time.
+  const stop = new AbortController();
+  let port = 0;
+  t.after(() => stop.abort());
+  const running = dispatch(0, { listening: (own) => (port = own) }, stop.signal);
+  await until("it can take runs", () => port > 0);
+  const [a, b] = (await startAll(t, home, ["a", "b"])) as [Named, Named];
+  const left = [startedBy(home, "a"), startedBy(home, "left")];
+  remember(...left.map(Number));
+
+  t.mock.timers.setTime(began + 59 * MINUTE);
+  await setTimeout(2500); // The dispatcher has looked again.
+  assert.deepEqual([a.process.exitCode, ...left.map(isGoing)], [null, true, true]);
+
+  t.mock.timers.setTime(began + 60 * MINUTE);
+  await until("the run ends", () => a.process.exitCode !== null);
+  assert.equal(await a.ended, 1);
+  assert.equal(butTurns(a.said()), "The run went on for 1 hour. So hive ended it as failed, with all that it started.\n");
+  await until("the next one runs", () => existsSync(path.join(home, "b")));
+  assert.deepEqual(left.map(isGoing), [false, false]);
+  assert.deepEqual(logOf(a.repo).map(({ event }) => event), ["started", "failed"]);
+  assert.equal(uses().length, 0, "it isn't counted");
+
+  await setTimeout(2500);
+  assert.equal(b.process.exitCode, null, "its hour in the queue doesn't count");
+  letEnd(home, "b");
+  assert.equal(await b.ended, 0, b.said());
+  assert.deepEqual(rowsIn(home).map(([, status]) => status), ["timed out", "passed"]);
+  const did = ["Started on this Mac", "Timed out on this Mac, after 1 hour", "Started on this Mac", "Passed on this Mac"];
+  assert.deepEqual(didFor(home, "a-card"), did.map((text) => `a-card: ${text}`));
+  stop.abort();
+  await running;
+});
+
+/** Each row is how hive test ends early, where its run is then, and whose that is. */
+const CUT_SHORT: ["SIGTERM" | "SIGKILL", which: "waits" | "runs", whose: "by hand" | "for an agent"][] = [
+  ["SIGTERM", "waits", "by hand"],
+  ["SIGKILL", "waits", "by hand"],
+  ["SIGTERM", "runs", "by hand"],
+  ["SIGTERM", "runs", "for an agent"],
+  ["SIGKILL", "runs", "by hand"],
+];
+
+for (const [signal, which, whose] of CUT_SHORT) {
+  test(`${signal} for a hive test ${whose} that ${which} cancels its run, and the worker goes on to the next one`, async (t) => {
+    const home = ownHome(t, NAMED);
+    setEnv(t, "HIVE_FOR_AGENT", whose === "for an agent" ? "yes" : undefined);
+    await dispatchHere(t, signal === "SIGKILL" ? { alone: 2000 } : {}); // One that is stopped says so, and needs no such time.
+    const [a, b, c] = (await startAll(t, home, ["a", "b", "c"])) as [Named, Named, Named];
+    const [own, others] = which === "runs" ? [a, [b, c]] : [b, [a, c]];
+    remember();
+    own.process.kill(signal);
+    assert.equal(await own.ended, signal === "SIGTERM" ? 1 : null);
+    assert.equal(butTurns(own.said()), "", "it ends with no error of its own");
+    if (signal === "SIGTERM") assert.ok(!existsSync(path.join(own.repo, ".git/worktrees/a-card/hive-tests.lock")), "it has cleared up after itself");
+    if (which === "runs") await until("its tests have stopped", () => !isGoing(startedBy(home, "a")));
+    await until("its run is cancelled", () => rowsIn(home)[which === "runs" ? 0 : 1]![1] === "cancelled");
+    for (const { name, ended, said } of others) {
+      await until(`${name} runs`, () => existsSync(path.join(home, name)));
+      letEnd(home, name);
+      assert.equal(await ended, 0);
+      assert.ok(said().endsWith(`${name} is done\n`), said());
+    }
+    assert.equal(existsSync(path.join(home, "b")), which === "runs", "a run that was cancelled as it waited never starts");
+    assert.deepEqual(rowsIn(home).map(([, status]) => status), [a, b, c].map((run) => (run === own ? "cancelled" : "passed")));
+    const [started, passed, cancelled] = ["Started on this Mac", "Passed on this Mac", "Cancelled, since its hive test has ended"].map((text) => `a-card: ${text}`);
+    const did = which === "runs" ? [started, cancelled, started, passed, started, passed] : [started, cancelled, passed, started, passed];
+    assert.deepEqual(didFor(home, "a-card"), did);
+    assert.deepEqual(logOf(own.repo).map(({ event }) => event), ["started"]);
+    assert.equal(uses().length, 2, "it isn't counted");
+    assert.deepEqual(readdirSync(path.join(home, "hive-tests")), []);
+  });
+}
+
+/** Each row is how the dispatcher ends. Ctrl-C reaches all that runs in its terminal. */
+const ENDS: [how: string, end: (pid: number) => void, code: number | null][] = [
+  ["is stopped with Ctrl-C", (pid) => process.kill(-pid, "SIGINT"), 130],
+  ["is killed", (pid) => process.kill(pid, "SIGKILL"), null],
+];
+
+for (const [how, end, code] of ENDS) {
+  test(`when the dispatcher ${how}, each hive test waits for it until it is stopped, nothing is left running, and one that starts then runs the tests itself`, async (t) => {
+    const { home, process: dispatcher, worker } = await startDispatcher(t, NAMED);
+    const runs = await startAll(t, home, ["a", "b"]);
+    const left = [worker(), startedBy(home, "a")];
+    assert.deepEqual(left.map(isGoing), [true, true]);
+    remember();
+    const ended = once(dispatcher, "exit");
+    end(dispatcher.pid!);
+    for (const { said } of runs) await until("it waits", () => butTurns(said()) === LOST);
+    assert.equal((await ended)[0], code);
+    await until("nothing is left", () => !left.some(isGoing) && readdirSync(path.join(home, "hive-tests")).length === 0);
+    assert.ok(!existsSync(path.join(home, "b")));
+
+    letEnd(home, "c");
+    assert.deepEqual(hiveTest(cardAt(t, "c").folder), { status: 0, stdout: "c is done\n", stderr: RUNS_HERE });
+    for (const run of runs) {
+      run.process.kill("SIGTERM");
+      assert.equal(await run.ended, 1);
+      assert.equal(butTurns(run.said()), LOST, "it ends with no error of its own");
+    }
+    assert.equal(uses().length, 1, "only the one that ran to its end is counted");
+  });
+}
+
+/** Has this process pass for the dispatcher, in a home folder of its own, where it sends `begins` as the start of each answer, when there is one, and then does `then`. `headers` has what else is in the answer to a request. A worker that only says how it stands is heard. */
+async function standIn(t: TestContext, begins: string | null, then: (answer: ServerResponse, request: IncomingMessage) => void, headers: (request: IncomingMessage) => Record<string, string> = () => ({})): Promise<void> {
+  const home = ownHome(t, "exit 0");
+  mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
+  t.after(lock(dispatcherFile("lock"), DISPATCHING)!);
+  const server = createServer((request, answer) => {
+    request.resume().on("end", () => {
+      if (request.url!.startsWith("/work?") && !request.url!.includes("ready=")) return void answer.writeHead(204).end();
+      if (begins !== null) answer.writeHead(200, { "x-take": "1", "x-lease": "30000", "x-checkout": "here", ...headers(request) }).write(begins);
+      then(answer, request);
+    });
+  });
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  await once(server.listen(0, HOST), "listening");
+  writeFileSync(dispatcherFile("token"), "a token");
+  writeFileSync(dispatcherFile("port"), String((server.address() as AddressInfo).port));
+}
+
+/** Each row is when the connection to the dispatcher is reset, what that has answered by then, what hive test then says, and its exit code. */
+const RESETS: [when: string, begins: string | null, says: string, code: number][] = [
+  ["before it has answered that it has the run, so the tests run here", null, RUNS_HERE, 0],
+  ["once an older one, which can't go on with a run, has it", asText({ waiting: true }), `${WAITS}The dispatcher has ended, and so the tests were stopped. Run them again.\n`, 1],
+];
+
+for (const [when, begins, says, code] of RESETS) {
+  test(`the connection to the dispatcher is reset ${when}`, async (t) => {
+    let reset: (() => void) | undefined;
+    await standIn(t, begins, (answer) => (reset = () => void answer.socket!.resetAndDestroy()));
+    const { said, ended } = startTest(t);
+    await until("it has heard what there is", () => reset !== undefined && said() === (begins === null ? "" : WAITS));
+    reset!();
+    assert.equal(await ended, code);
+    assert.equal(said(), says);
+  });
+}
+
+const TOO_OLD = "The dispatcher runs an older hive, which can't run the tests by area. Start the dispatcher again, then run the tests again.\n";
+
+/** Each row is when the dispatcher is one that knows no areas, the requests whose answer says that it does, what hive test then says, and what it has asked for. */
+const OLDER: [when: string, knows: string[], says: string, asks: string[]][] = [
+  ["takes a run", [], TOO_OLD, ["POST /runs", "DELETE /runs/7"]],
+  ["is there after a newer one that took a run", ["POST"], `${WAITS}${LOST}${TOO_OLD}`, ["POST /runs", "GET /runs/7", "DELETE /runs/7"]],
+];
+
+for (const [when, knows, says, asks] of OLDER) {
+  test(`hive test with areas cancels its run and says why when a dispatcher of an older hive ${when}`, async (t) => {
+    const asked: string[] = [];
+    const sent = new Set<string | undefined>();
+    const answers = (answer: ServerResponse, { method, url, headers }: IncomingMessage) => {
+      asked.push(`${method} ${url!.split("?")[0]}`);
+      sent.add(headers.authorization);
+      answer.end();
+    };
+    await standIn(t, asText({ waiting: true }), answers, ({ method }) => ({ "x-run": "7", ...(knows.includes(method!) ? { "x-areas": "yes" } : {}) }));
+    const { said, ended } = startTest(t, undefined, "tests", "step");
+    assert.equal(await ended, 1);
+    assert.deepEqual([said(), asked], [says, asks]);
+    assert.deepEqual([...sent], ["Bearer a token"], "the only token that an older dispatcher has");
+  });
+}
+
+test("hive test cancels its shards and says why when a dispatcher of an older hive takes them", async (t) => {
+  const asked: string[] = [];
+  const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+    asked.push(`${method} ${url!.split("?")[0]}`);
+    answer.end();
+  };
+  await standIn(t, asText({ waiting: true }), answers, () => ({ "x-run": "7", "x-areas": "yes" }));
+  const { said, ended } = startTest(t, repoWithFile(t, 2).checkout);
+  assert.equal(await ended, 1);
+  assert.match(said(), /The dispatcher runs an older hive, which can't run the tests in shards\. Start the dispatcher again, then run the tests again\.\n$/);
+  assert.ok(asked.includes("DELETE /runs/7"), asked.join(", "));
+});
+
+test("a worker that is stopped while it is still being sent a run ends with no error", async (t) => {
+  let sending = false;
+  await standIn(t, "half of the files", () => (sending = true));
+  const worker = spawn(process.execPath, [path.join(import.meta.dirname, "../../src/tests/own-worker.ts")], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
+  let said = "";
+  for (const output of [worker.stdout!, worker.stderr!]) output.on("data", (chunk: Buffer) => (said += chunk));
+  // Not its own "close", which node never gives when it is this side that disconnects.
+  const ended = Promise.all([once(worker, "exit"), once(worker.stdout!, "close"), once(worker.stderr!, "close")]);
+  await until("it is being sent a run", () => sending);
+  await setTimeout(500); // It has the start of the answer.
+  worker.disconnect();
+  const [how] = await ended;
+  assert.deepEqual([how, said], [[0, null], ""]);
+});
+
+/** Each row is whose run it is, what hive test is given for that, and how many starts of the tests it shows the output of. */
+const DIES: [whose: string, forAgent: string | undefined, shows: number][] = [
+  ["by hand", undefined, 2],
+  ["of an agent's", "yes", 1],
+];
+
+for (const [whose, forAgent, shows] of DIES) {
+  test(`when the dispatcher's own worker dies, its run ${whose} goes back with why, and starts again with another worker before the next one`, async (t) => {
+    const { home, said, worker } = await startDispatcher(t, `echo "$(cat name) begins"; ${NAMED}`);
+    setEnv(t, "HIVE_FOR_AGENT", forAgent);
+    const [a, b] = (await startAll(t, home, ["a", "b"])) as [Named, Named];
+    const begins = "a begins\n";
+    if (forAgent === undefined) await until("a's output shows", () => a.said().includes(begins));
+    const [first, began] = [worker(), startedBy(home, "a")];
+    remember();
+    process.kill(first, "SIGKILL");
+    const why = "The worker on this Mac has died: SIGKILL ended it";
+    await until("a runs again", () => startedBy(home, "a") !== began, 30);
+    assert.ok(a.said().replaceAll(begins, "").endsWith(`${HERE}${why}, so the run goes back in the queue.\n${HERE}`), a.said());
+    assert.ok(said().includes(`${why}.\n`), said());
+    const vanished = "this Mac: Vanished: its worker has died: SIGKILL ended it";
+    const did = didIn(home);
+    assert.deepEqual(did.slice(did.indexOf(vanished)), [vanished, `a-card: Back in the queue: ${why}`, "this Mac: Takes runs", "a-card: Started on this Mac"]);
+    assert.ok(!isGoing(began), "one run at a time, also then");
+    assert.equal(b.said(), WAITS);
+    for (const { name, ended } of [a, b]) {
+      letEnd(home, name);
+      assert.equal(await ended, 0);
+    }
+    assert.ok(a.said().endsWith(`${begins}a is done\n`), a.said());
+    assert.equal(a.said().split(begins).length - 1, shows, a.said());
+    assert.notEqual(worker(), first);
+    assert.deepEqual(rowsIn(home).map(([, status]) => status), ["passed", "passed"]);
+  });
+}

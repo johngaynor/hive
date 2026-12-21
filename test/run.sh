@@ -1,7 +1,7 @@
 # Runs hive's own tests: those of the areas it is given, or all of them when it is
 # given none. An area is a path under test/: a folder, where the area watch is every
-# test file under test/watch/, or else a file without .test.ts, where the area card/step
-# is test/card/step.test.ts. It is run in the folder that has test/ in it. An area with
+# test file under test/watch/, or else a file without .test.ts, where the area card/run
+# is test/card/run.test.ts. It is run in the folder that has test/ in it. An area with
 # no folder and no file fails the run before any test starts.
 # With TEST_SHARD, such as 1/4, it runs only that shard of those files, as CI does
 # in each of its jobs. Each file is in one shard.

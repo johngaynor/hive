@@ -6,7 +6,7 @@ const row = (name: string, state: string, text: string, more: object = {}) => ({
 const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
 const FAILS = { code: 1, stdout: "", stderr: "" };
 
-/** The section, as it is when Herdr starts. `answer` ends what it has run of a script, `tick` is its timer for that script, and `words` is what it draws. */
+/** The section, as it is when Herdr starts, as `view`. `answer` ends what it has run of a script, `tick` is its timer for that script, and `words` is what it draws. */
 async function section() {
   fakeHerdr();
   newWorld();
@@ -23,7 +23,7 @@ async function section() {
     await new Promise(setImmediate);
   };
   const tick = (script: string) => start.timers[script === "tests.ts" ? 0 : 1]!.tick(context());
-  return { panel, answer, tick, words: () => drawn(view.draw(THEME, false)).texts.map(({ text }) => text) };
+  return { panel, view, answer, tick, words: () => drawn(view.draw(THEME, false)).texts.map(({ text }) => text) };
 }
 
 test("the Tests section has the dispatcher's machines though SSH reads none, and this Mac alone, with how to have others, once the dispatcher has ended", async () => {
@@ -64,6 +64,30 @@ test("the Tests section has the dispatcher's machines though SSH reads none, and
     assert.deepEqual(panel.otherNames(), []);
   }
 });
+
+/** Each row is the areas and the shard of a busy machine's run, which nothing says when nothing is known of it, what its tooltip has as tests.ts says it, how many of its tests failed, and its tag, or null for none. */
+const TAGS: [what: string, of: { areas?: string[]; shard?: string }, more: string, failed: number, tag: string | null][] = [
+  ["a shard", { areas: [], shard: "2/4" }, "a-card · build, shard 2 of 4 of all the tests, in /code/a-card", 0, "2/4"],
+  ["a shard with tests that failed", { areas: [], shard: "1/4" }, "a-card · build, shard 1 of 4 of all the tests, in /code/a-card", 3, "1/4"],
+  ["a run of two areas", { areas: ["tests", "herdr"], shard: "" }, "a-card · build, the areas tests herdr, in /code/a-card", 0, "tests herdr"],
+  ["a run of areas that are 12 characters in all", { areas: ["routine", "card"], shard: "" }, "a-card · build, the areas routine card, in /code/a-card", 0, "routine card"],
+  ["a run of areas that are more than 12 characters in all", { areas: ["tests", "herdr", "card"], shard: "" }, "a-card · build, the areas tests herdr card, in /code/a-card", 0, "tests herdr…"],
+  ["a run of all the tests as one", { areas: [], shard: "" }, "a-card · build, all the tests, in /code/a-card", 0, null],
+  ["a run that nothing is known of", {}, "a-card · build, in /code/a-card", 0, null],
+];
+
+for (const [what, of, more, failed, tag] of TAGS) {
+  test(`the row of ${what} has ${tag === null ? "no tag" : `the tag ${tag}`} after what it does${failed > 0 ? " and before how many failed" : ""}, and hovering it or its light says its tooltip`, async () => {
+    const { answer, words, view } = await section();
+    await answer("tests.ts", says({ dispatcher: true, waiting: 0, rows: [row("mini", "busy", "a-card · build", { more, tests: { ended: 2, failed, all: 9 }, ...of })] }));
+    await answer("macs.ts", FAILS);
+    assert.deepEqual(words(), ["Tests", "1 of 1 busy, 0 in queue", "mini", "a-card · build", ...(tag === null ? [] : [tag]), ...(failed > 0 ? [`${failed} failed`] : []), "", "2 of 9"]);
+    const { texts, ids } = drawn(view.draw(THEME, false));
+    if (tag !== null) assert.equal(texts.find(({ text }) => text === tag)!.color, "dim", "the tag has the colour of the time");
+    assert.equal(ids.get("machine-mini").tip, `mini: ${more}`);
+    assert.equal(drawn(view.draw(THEME, true)).ids.get("light-mini").tip, `mini: ${more}`, "the narrow panel's light says the same");
+  });
+}
 
 test("a name that this computer gets, changes or loses shows at the next look in Tests, Machines and the Machines tab, also while there are no rows, and its cell keeps its readings and agents", async () => {
   const { answer, tick, words } = await section();
