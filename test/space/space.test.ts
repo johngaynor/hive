@@ -189,8 +189,8 @@ for (const [runs, dot] of [[false, false], [true, false], [true, true]] as const
   });
 }
 
-/** Each row is a space that hive can't act on from its folder, how it comes to that, and what hive then says, given the space's folder and its repo's main folder. */
-const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[]][] = [
+/** Each row is a space that hive can't act on from its folder, how it comes to that, what hive then says, given the space's folder and its repo's main folder, and the arguments of hive run, when it says so only with a factory. */
+const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[], run?: string[]][] = [
   [
     "two repos",
     (t, space) => symlinkSync(clonedRepo(t, { space: false }).checkout, path.join(space, "repos/api")),
@@ -200,6 +200,12 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
       `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`,
       "Run this from the main folder of the repo that you mean.",
     ],
+    [FACTORY, "A card"],
+  ],
+  [
+    "one repo that is linked twice",
+    (_, space, checkout) => symlinkSync(checkout, path.join(space, "repos/again")),
+    (space, checkout) => [`The space ${space} has more than one repo`, `\n  again → ${checkout}\n`, `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`],
   ],
   [
     "no links",
@@ -221,13 +227,13 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
   ],
 ];
 
-for (const [what, make, says] of NO_ONE_REPO) {
-  test(`from the folder of a space with ${what}, hive run, watching, watch and do say what to do and make nothing`, (t) => {
+for (const [what, make, says, run = ["A card"]] of NO_ONE_REPO) {
+  test(`from the folder of a space with ${what}, hive run${run.length > 1 ? " with a factory" : ""}, watching, watch and do say what to do and make nothing`, (t) => {
     const claude = fakeClaude(t, [asks]);
     const { checkout } = clonedRepo(t);
     const space = ownSpaceFolder(checkout);
     make(t, space, checkout);
-    for (const args of [["run", "A card"], ["watching"], ["watch"], ["do", "flaky-tests"]]) {
+    for (const args of [["run", ...run], ["watching"], ["watch"], ["do", "flaky-tests"]]) {
       const { status, stdout, stderr } = hive(space, ...args);
       assert.equal(status, 1, `${args.join(" ")}: ${stderr}`);
       assert.equal(stdout, "");
