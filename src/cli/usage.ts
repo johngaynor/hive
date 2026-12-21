@@ -38,6 +38,9 @@ export const USAGE = `Usage:
                               With --dry-run, say what would be removed and remove nothing. With --json, for a program
   hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
                               The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
+  hive run --repo <name> <card>
+                              The same in the repo of that name, from the folder of a space with several repos.
+                              The name is that of the repo's link in the space's repos
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
   hive answer <text>          In a card's worktree, answer what its run asks you,
                               or tell a step that failed or stopped what to do differently
