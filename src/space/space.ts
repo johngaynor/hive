@@ -130,7 +130,9 @@ export function reposToWatch(folder: string): SpaceOfRepos | null {
   const seen = new Set<string>();
   const repos: SpaceOfRepos["repos"] = [];
   const closed: string[] = [];
-  for (const { link, main } of linksOf(space)) {
+  // Not linksOf, which leaves out a repo that can't be opened when its link's name starts with a dot.
+  for (const link of linkNames(space)) {
+    const main = ifThere(() => realpathSync.native(path.join(space, "repos", link)));
     if (main === null || seen.has(main)) continue;
     seen.add(main);
     try {
@@ -152,7 +154,7 @@ function whyClosed(main: string, error: unknown): string | null {
     lstatSync(path.join(main, ".git"));
   } catch (unread) {
     const { code, message } = unread as NodeJS.ErrnoException;
-    return code === "ENOENT" || code === "ENOTDIR" ? null : message;
+    return code === "ENOENT" || code === "ENOTDIR" ? null : message; // ENOTDIR is of a stray file, such as .DS_Store.
   }
   return saidBy(error);
 }

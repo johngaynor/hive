@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -100,6 +100,8 @@ test("hive watch in the folder of a space with two repos starts each issue in th
   symlinkSync(repos[0].checkout, path.join(space, "repos/zz-again")); // A second link to a repo makes no second watch.
   symlinkSync(path.join(space, "gone"), path.join(space, "repos/zz-gone")); // Nor does a link that leads nowhere, or to a folder that is no checkout, keep the others from theirs.
   symlinkSync(path.dirname(repos[0].checkout), path.join(space, "repos/zz-plain"));
+  writeFileSync(path.join(space, "repos/.DS_Store"), ""); // Nor does a stray file, or a link that leads to a file.
+  symlinkSync(path.join(space, "hive.yaml"), path.join(space, "repos/zz-file"));
   const { pid, printed, ended, all } = watchIn(space);
   await until("both cards ask", () => repos.every(({ name }) => printed.stdout.includes(`${name}: plan needs you.`)), 40);
   remember();
@@ -198,6 +200,15 @@ const UNTOLD: [why: string, set: (t: TestContext, space: string, repos: Repo[]) 
     "git refuses one repo, as for its owner",
     (t, _, [, one]) => gitIn(t, one!, "echo 'fatal: detected dubious ownership' >&2; exit 128"),
     (_, [, one]) => `hive can't open these repos of the space acme, so it starts a watch for none:\n  ${one!.name}: fatal: detected dubious ownership\n`,
+    1,
+  ],
+  [
+    "git refuses one repo, whose link has a name that starts with a dot",
+    (t, space, [, one]) => {
+      renameSync(path.join(space, "repos", one!.name), path.join(space, "repos/.dotfiles"));
+      gitIn(t, one!, "echo 'fatal: detected dubious ownership' >&2; exit 128");
+    },
+    () => "hive can't open these repos of the space acme, so it starts a watch for none:\n  .dotfiles: fatal: detected dubious ownership\n",
     1,
   ],
   [
