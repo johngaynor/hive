@@ -19,6 +19,13 @@ import { services } from "./cli/services.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
 import { compute, runTests, testChanged } from "./cli/tests.ts";
 import { USAGE } from "./cli/usage.ts";
+import { nodeFits, oldNode } from "./node.ts";
+
+// Before anything else, so that no command runs on a Node that hive can't run on.
+if (!nodeFits(process.versions.node)) {
+  complain(oldNode(process.versions.node, process.execPath));
+  process.exit(1);
+}
 
 process.on("uncaughtException", crash); // Such as one thrown in a callback, which the catch below doesn't get.
 
