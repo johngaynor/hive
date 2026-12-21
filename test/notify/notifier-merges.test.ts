@@ -25,8 +25,12 @@ const URL = "https://gh.test/1";
 const LINEAR = "https://linear.app/acme/issue/LAB-12/a-card";
 const CARD = `LAB-12 A card\n\nLink: ${LINEAR}`;
 
-/** The notifier's own folder and the events file, each fresh for the test, with a chat paired, and the fake Telegram. */
-function fresh(t: TestContext): FakeTelegram {
+/** A group, whose ids Telegram makes negative, and a member of it who didn't pair it. */
+const GROUP = -1001234567890;
+const MEMBER = 333;
+
+/** The notifier's own folder and the events file, each fresh for the test, with a chat paired, and the fake Telegram. With `group`, the chat GROUP is paired, by the user PAIRED, and else the private chat PAIRED, as a hive from before it kept who paired it pairs it. */
+function fresh(t: TestContext, group = false): FakeTelegram {
   const folder = path.join(homedir(), ".hive/notifier");
   const clear = () => {
     rmSync(folder, { recursive: true, force: true });
@@ -35,7 +39,8 @@ function fresh(t: TestContext): FakeTelegram {
   clear();
   t.after(clear);
   mkdirSync(folder, { recursive: true });
-  writeFileSync(path.join(folder, "chat"), `${PAIRED}\n`);
+  writeFileSync(path.join(folder, "chat"), `${group ? GROUP : PAIRED}\n`);
+  if (group) writeFileSync(path.join(folder, "user"), `${PAIRED}\n`);
   return fakeTelegram(t);
 }
 
@@ -121,16 +126,16 @@ for (const [what, held, lines] of HELD) {
   });
 }
 
-/** Sends the message of a card whose pull request waits for the human, and gives back how to press its buttons. */
-async function sent(t: TestContext) {
-  const telegram = fresh(t);
+/** Sends the message of a card whose pull request waits for the human, and gives back how to press its buttons, as the user who paired the chat by default. With `group`, the chat is a group, as `fresh` has it. */
+async function sent(t: TestContext, group = false) {
+  const telegram = fresh(t, group);
   const card = waiting(t); // First, so that the notifier has its gh.
   const notifier = await startNotifier(t, telegram);
   const { id: _id, time: _time, event: name, ...fields } = card.event(); // noteEvent gives it an id and a time of its own.
   noteEvent(name, () => fields);
   await until("the message is sent", () => sentOf(telegram).length === 1);
   const message = sentOf(telegram)[0]!;
-  const press = (letter: string) => telegram.press(PAIRED, 1, `1:${letter}`);
+  const press = (letter: string, sender = PAIRED) => telegram.press(group ? GROUP : PAIRED, 1, `1:${letter}`, sender);
   const edited = async (count: number) => {
     await until(`the message is edited ${count} times`, () => editsOf(telegram).length >= count, 30);
     return editsOf(telegram)[count - 1]!;
@@ -161,6 +166,19 @@ for (const [what, letter] of MERGES) {
     assert.equal(editsOf(telegram).length, 1);
   });
 }
+
+test("in a paired group, a tap on Merge by a member who didn't pair it merges nothing, and only the user's and the chat's ids are noted", async (t) => {
+  const { telegram, notifier, card, message, press } = await sent(t, true);
+  assert.equal(message.body.chat_id, GROUP);
+  assert.deepEqual(actionsOf(message).filter((action) => action === "Merge"), ["Merge"]);
+  press("m", MEMBER);
+  await until("the tap is taken", () => notifier.said().includes(`Ignored an update from user ${MEMBER} in chat ${GROUP}, who didn't pair it.`));
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.deepEqual(card.gh.merges(), []);
+  assert.deepEqual(telegram.asked().filter(({ method }) => method === "editMessageText" || method === "answerCallbackQuery"), []);
+  assert.equal(sentOf(telegram).length, 1);
+  assert.equal(await notifier.stop(), 130);
+});
 
 test("Cancel under an older message's question puts the message back, and its Merge then merges in one tap", async (t) => {
   const { notifier, card, message, press, edited } = await sent(t);

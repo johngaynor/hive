@@ -58,14 +58,19 @@ function signedIn(t: TestContext, usual: string, others: Record<string, string |
   setEnv(t, "PATH", `${bin}${path.delimiter}${process.env.PATH}`);
 }
 
-/** The notifier's own folder, fresh for the test, with the chat PAIRED paired, and the fake, with one account signed in, which has used 20% unless `others` or `usual` say otherwise. */
-function fresh(t: TestContext, others: Record<string, string | null> = {}, usual = used("me@acme.test", 20, LATER)): FakeTelegram {
+/** A group, whose ids Telegram makes negative, and a member of it who didn't pair it. */
+const GROUP = -1001234567890;
+const MEMBER = 333;
+
+/** The notifier's own folder, fresh for the test, with the chat PAIRED paired, as a hive from before it kept who paired it pairs it, or with `group`, the chat GROUP paired by the user PAIRED, and the fake, with one account signed in, which has used 20% unless `others` or `usual` say otherwise. */
+function fresh(t: TestContext, others: Record<string, string | null> = {}, usual = used("me@acme.test", 20, LATER), group = false): FakeTelegram {
   const folder = path.join(homedir(), ".hive/notifier");
   const clear = () => rmSync(folder, { recursive: true, force: true });
   clear();
   t.after(clear);
   mkdirSync(folder, { recursive: true });
-  writeFileSync(path.join(folder, "chat"), `${PAIRED}\n`);
+  writeFileSync(path.join(folder, "chat"), `${group ? GROUP : PAIRED}\n`);
+  if (group) writeFileSync(path.join(folder, "user"), `${PAIRED}\n`);
   signedIn(t, usual, others);
   return fakeTelegram(t);
 }
@@ -100,9 +105,9 @@ function cardIn(checkout: string, title: string, handoffs: Run["handoffs"], fact
   return folder;
 }
 
-/** Has the paired chat send /brief, and gives back the brief once it is sent. */
-async function briefed(telegram: FakeTelegram): Promise<Asked> {
-  telegram.send(PAIRED, "/brief");
+/** Has the paired chat send /brief, by the user PAIRED, and gives back the brief once it is sent. */
+async function briefed(telegram: FakeTelegram, chat = PAIRED): Promise<Asked> {
+  telegram.send(chat, "/brief", PAIRED);
   await until("the brief is sent", () => sentOf(telegram).length === 1);
   return sentOf(telegram)[0]!;
 }
@@ -148,6 +153,29 @@ test("a chat that isn't paired gets no brief, and only its id is noted", async (
   assert.doesNotMatch(notifier.said(), /brief/);
   assert.equal(await notifier.stop(), 130);
 });
+
+/** Each row is what a member of a paired group who didn't pair it does, after the brief that the user who paired it asked for, with `brief`. */
+const MEMBERS: [what: string, brief: boolean, does: (telegram: FakeTelegram, brief: Asked | null) => void][] = [
+  ["sends /brief", false, (telegram) => telegram.send(GROUP, "/brief", MEMBER)],
+  ["taps Help all under the brief", true, (telegram, brief) => telegram.press(GROUP, 1, rowsOf(brief!).flat().find(({ text }) => text === "Help all")!.callback_data!, MEMBER)],
+];
+for (const [what, brief, does] of MEMBERS) {
+  test(`in a paired group, a member who didn't pair it ${what}, which does nothing, and only the user's and the chat's ids are noted`, async (t) => {
+    const telegram = fresh(t, {}, used("me@acme.test", 20, LATER), true);
+    const { runs } = threeCards(t, []);
+    const before = runs();
+    const notifier = await startNotifier(t, telegram);
+    const sent = brief ? await briefed(telegram, GROUP) : null;
+    if (sent !== null) assert.equal(sent.body.chat_id, GROUP);
+    does(telegram, sent);
+    await until("it is taken", () => notifier.said().includes(`Ignored an update from user ${MEMBER} in chat ${GROUP}, who didn't pair it.`));
+    await wait(1200);
+    assert.equal(sentOf(telegram).length, brief ? 1 : 0);
+    assert.deepEqual(telegram.asked().filter(({ method }) => method === "editMessageText" || method === "answerCallbackQuery"), []);
+    assert.equal(runs(), before);
+    assert.equal(await notifier.stop(), 130);
+  });
+}
 
 for (const listing of [false, true]) {
   test(`a reply to the brief${listing ? " that lists a card, which is kept," : ""} does nothing: the brief isn't edited, and nothing more is sent`, async (t) => {

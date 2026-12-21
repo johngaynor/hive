@@ -9,7 +9,7 @@ import { PAIRED, TEST_MESSAGE } from "../../src/notify/run.ts";
 import { CLI, LIMIT, otherComputer, test, until } from "../dispatching.ts";
 import { fakeKeychain } from "../fake-claude.ts";
 import { TOKEN, fakeTelegram } from "../fake-telegram.ts";
-import type { Fails, FakeTelegram } from "../fake-telegram.ts";
+import type { Fails, FakeTelegram, Sender } from "../fake-telegram.ts";
 
 /** A computer of its own, with no token but what the fake gives, and the fake. */
 function computer(t: TestContext, options: Parameters<typeof fakeTelegram>[1] = {}) {
@@ -71,25 +71,30 @@ test("with no token in its variable, hive notifier test takes the one in the key
 });
 
 const [A, B] = [111, 222];
+/** A group, whose ids Telegram makes negative. */
+const GROUP = -1001234567890;
 
-/** One thing that is done while the notifier runs: hive notifier pair, which is to refuse with `refused`, hive notifier unpair, or a chat that sends the bot what `text` gives of the codes made so far. */
-type Step = ["pair"] | ["pair refused"] | ["unpair"] | ["send", number, (codes: string[]) => string];
+/** One thing that is done while the notifier runs: hive notifier pair, which is to refuse with `refused`, hive notifier unpair, or a chat that sends the bot what `text` gives of the codes made so far, sent by `sender`, which is the chat's own id when it is left out. */
+type Step = ["pair"] | ["pair refused"] | ["unpair"] | ["send", number, (codes: string[]) => string, Sender?];
 const last = (codes: string[]) => codes.at(-1)!;
 const paired = (chat: number) => `Paired with chat ${chat}.`;
 const ignored = (chat: number) => `Ignored an update from chat ${chat}, which isn't paired.`;
+const anonymous = (chat: number) => `Ignored the code from chat ${chat}, since it was sent as a chat, as an anonymous admin's is, and not by one person. Send it as yourself.`;
 
-/** Each row is what is done, the chat that is paired then, the messages that the bot sent, and the notifier's lines about chats. */
-const PAIRINGS: [what: string, steps: Step[], chat: number | null, sent: [number, string][], lines: string[]][] = [
-  ["the right code pairs its chat", [["pair"], ["send", A, last]], A, [[A, PAIRED]], [paired(A)]],
-  ["/start with the code pairs its chat", [["pair"], ["send", A, (codes) => `/start ${last(codes)}`]], A, [[A, PAIRED]], [paired(A)]],
-  ["a wrong code pairs nothing and gets no answer", [["pair"], ["send", A, () => "WRONGCOD"]], null, [], [ignored(A)]],
-  ["a second chat that sends the same code after pairing gets no answer", [["pair"], ["send", A, last], ["send", B, last]], A, [[A, PAIRED]], [paired(A), ignored(B)]],
-  ["a stranger after pairing gets no answer, and only its chat is noted", [["pair"], ["send", A, last], ["send", B, () => "my secret words"]], A, [[A, PAIRED]], [paired(A), ignored(B)]],
-  ["unpair forgets the chat, the old code is spent, and a new code pairs another", [["pair"], ["send", A, last], ["unpair"], ["pair"], ["send", A, (codes) => codes[0]!], ["send", B, last]], B, [[A, PAIRED], [B, PAIRED]], [paired(A), ignored(A), paired(B)]],
-  ["pair refuses while a chat is paired", [["pair"], ["send", A, last], ["pair refused"], ["send", B, last]], A, [[A, PAIRED]], [paired(A), ignored(B)]],
+/** Each row is what is done, the chat that is paired then and the user who paired it, the messages that the bot sent, and the notifier's lines about chats. */
+const PAIRINGS: [what: string, steps: Step[], chat: number | null, user: number | null, sent: [number, string][], lines: string[]][] = [
+  ["the right code pairs its chat", [["pair"], ["send", A, last]], A, A, [[A, PAIRED]], [paired(A)]],
+  ["/start with the code pairs its chat", [["pair"], ["send", A, (codes) => `/start ${last(codes)}`]], A, A, [[A, PAIRED]], [paired(A)]],
+  ["a wrong code pairs nothing and gets no answer", [["pair"], ["send", A, () => "WRONGCOD"]], null, null, [], [ignored(A)]],
+  ["a second chat that sends the same code after pairing gets no answer", [["pair"], ["send", A, last], ["send", B, last]], A, A, [[A, PAIRED]], [paired(A), ignored(B)]],
+  ["a stranger after pairing gets no answer, and only its chat is noted", [["pair"], ["send", A, last], ["send", B, () => "my secret words"]], A, A, [[A, PAIRED]], [paired(A), ignored(B)]],
+  ["unpair forgets the chat, the old code is spent, and a new code pairs another", [["pair"], ["send", A, last], ["unpair"], ["pair"], ["send", A, (codes) => codes[0]!], ["send", B, last]], B, B, [[A, PAIRED], [B, PAIRED]], [paired(A), ignored(A), paired(B)]],
+  ["pair refuses while a chat is paired", [["pair"], ["send", A, last], ["pair refused"], ["send", B, last]], A, A, [[A, PAIRED]], [paired(A), ignored(B)]],
+  ["a member who sends the code in a group pairs it, and is kept as who paired it", [["pair"], ["send", GROUP, last, A]], GROUP, A, [[GROUP, PAIRED]], [paired(GROUP)]],
+  ["the code sent as a group, as an anonymous admin sends it, pairs nothing, and a member can still pair with it", [["pair"], ["send", GROUP, last, "anonymous"], ["send", GROUP, last, A]], GROUP, A, [[GROUP, PAIRED]], [anonymous(GROUP), paired(GROUP)]],
 ];
 
-for (const [what, steps, chat, sent, lines] of PAIRINGS) {
+for (const [what, steps, chat, user, sent, lines] of PAIRINGS) {
   test(`pairing: ${what}`, async (t) => {
     const mac = computer(t);
     const notifier = await startNotifier(t, mac);
@@ -115,15 +120,17 @@ for (const [what, steps, chat, sent, lines] of PAIRINGS) {
         assert.deepEqual([status, stderr], [0, ""]);
         assert.ok(stdout.startsWith("The chat "), stdout);
         assert.equal(mac.saved("chat"), null);
+        assert.equal(mac.saved("user"), null);
       } else {
         const text = step[2](codes);
         texts.push(text);
-        mac.telegram.send(step[1], text);
+        mac.telegram.send(step[1], text, step[3]);
         const offset = String(100 + mac.telegram.count());
         await until("the notifier has taken the update", () => mac.saved("offset") === offset);
       }
     }
     assert.equal(mac.saved("chat"), chat === null ? null : String(chat));
+    assert.equal(mac.saved("user"), user === null ? null : String(user));
     assert.deepEqual(mac.telegram.asked().filter(({ method }) => method === "sendMessage").map(({ body }) => [body.chat_id, body.text]), sent);
     assert.deepEqual(notifier.said().split("\n").filter((line) => /^(Paired|Ignored)/.test(line)), lines);
     for (const text of texts) assert.ok(!notifier.said().includes(text), `${text} is not in what the notifier said`);
