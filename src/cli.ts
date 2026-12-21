@@ -3,42 +3,28 @@
 // group's file in src/cli/ or of its own here, which calls the engine and
 // prints what it gives back.
 
-import { mkdirSync } from "node:fs";
-import { isIPv6 } from "node:net";
-import { homedir, hostname } from "node:os";
+import { homedir } from "node:os";
 import path from "node:path";
 import { inspect, styleText } from "node:util";
-import { linked, putInIssue, readCard, settleQuestion, startHint } from "./card/card.ts";
-import type { NewIssue } from "./card/card.ts";
+import { readCard, settleQuestion } from "./card/card.ts";
 import { STUCK, afterwards, goOn, runSteps, runsOn } from "./card/go-on.ts";
 import type { Tell } from "./card/go-on.ts";
-import { begin, startIssueCard } from "./card/issue-start.ts";
-import type { IssueStart } from "./card/issue-start.ts";
-import { HIVE as THIS_HIVE, codeIn, startAgain, whenChanged } from "./git/code.ts";
+import { begin } from "./card/issue-start.ts";
+import { startAgain } from "./git/code.ts";
 import { readRepo } from "./spec/commands.ts";
 import { changedAreas } from "./tests/changed.ts";
 import { compute } from "./tests/compute.ts";
-import { switchMachine } from "./tests/off.ts";
-import { setTier } from "./tests/tiers.ts";
 import { logSummary } from "./card/log-summary.ts";
-import { DESIGN_KINDS, isSaved, ownDesignFiles, ownDesignFolder, recordSaved, savedDesign, spaceNamed, whenSaved } from "./spec/design.ts";
-import { designsOf } from "./spec/designs-of.ts";
-import type { DesignKind, NamedDesign, NamedDesigns } from "./spec/design.ts";
-import { CARRY_ON, isInChat, routineUnderWay, startApart, takeHanded } from "./card/detach.ts";
+import { CARRY_ON, isInChat, startApart, takeHanded } from "./card/detach.ts";
 import type { Apart } from "./card/detach.ts";
-import { AlreadyRuns, dispatch, portIn } from "./tests/dispatcher.ts";
-import { noteCard } from "./routine/ended.ts";
+import { runToReport } from "./routine/report-card.ts";
 import { HiveError } from "./error.ts";
 import { graphOf, mermaid, readFactory, readRoutine } from "./spec/factory.ts";
 import type { Factory } from "./spec/factory.ts";
 import { stopCard } from "./card/hold.ts";
-import { FROM_LAUNCHD, installKind, installWatches, uninstallKind, uninstallWatches } from "./launchd.ts";
-import type { Kind } from "./launchd.ts";
 import { plain } from "./plain.ts";
-import { notify, pair, sendTest, unpair } from "./notify/run.ts";
-import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "./tests/reach.ts";
-import { routines, runRoutine } from "./routine/routine.ts";
-import type { ReportCard } from "./card/card.ts";
+import { pair, sendTest, unpair } from "./notify/run.ts";
+import { routines } from "./routine/routine.ts";
 import { answerGate, resumeRun } from "./card/run.ts";
 import { position } from "./card/position.ts";
 import { checkoutOf } from "./git/git.ts";
@@ -47,22 +33,23 @@ import type { Handoff, Run } from "./card/run-types.ts";
 import { RECIPES, composeFile, serviceAddresses, serviceLines } from "./spec/services.ts";
 import { lockWatch, watchOf } from "./watch/watch-file.ts";
 import { holdRun } from "./card/start.ts";
-import { factoryOf, listSpaces, spaceDesigns, spaceLabel, spaceOf, spaceOfRepos, whoseFactory } from "./spec/space.ts";
-import type { SpaceListing, SpaceOfRepos } from "./spec/space.ts";
+import { factoryOf, listSpaces, spaceLabel, spaceOf, whoseFactory } from "./spec/space.ts";
+import type { SpaceListing } from "./spec/space.ts";
 import { hearInterrupt } from "./card/stop.ts";
 import { keepWatch, newWatch } from "./watch/watch.ts";
 import type { Status } from "./watch/watch-types.ts";
 import { leftOpen } from "./watch/watch-close.ts";
 import { runTests } from "./tests/tests.ts";
 import { TRACKERS } from "./trackers/index.ts";
-import { keepAwake, sandboxNote, work } from "./tests/worker.ts";
 import { worktreesOf, wrongWith } from "./git/worktree.ts";
+import { design, designCard, designSaved } from "./cli/design.ts";
 import { HIVE, checkout, checkoutHere, commands, complain, fail, say } from "./cli/out.ts";
+import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, unpaired, worker } from "./cli/install.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
 import { USAGE } from "./cli/usage.ts";
 
 /** How what runs a card's steps prints. Here, before the command is read, since it is a const. */
-const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), hive: HIVE };
+const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };
 
 /** Says why this hive ends to the watch that started it for a card, if one did. */
 let tellWatch: (why: string) => void = () => {};
@@ -96,8 +83,8 @@ try {
   else if (command === "install" && args[0] === "dispatcher" && args.length === 1) await addDispatcher();
   else if (command === "install" && args[0] === "notifier" && args.length === 1) await addNotifier();
   else if (command === "uninstall" && (args[0] === "worker" || args[0] === "dispatcher" || args[0] === "notifier") && args.length === 1) await removeKind(args[0]);
-  else if (command === "machine" && (args[0] === "off" || args[0] === "on") && args.length === 2) say(await switchMachine(args[1]!, args[0] === "off"));
-  else if (command === "machine" && args[0] === "tier" && args.length === 3) say(await setTier(args[1]!, args[2]!));
+  else if (command === "machine" && (args[0] === "off" || args[0] === "on") && args.length === 2) await machineSwitch(args[1]!, args[0] === "off");
+  else if (command === "machine" && args[0] === "tier" && args.length === 3) await machineTier(args[1]!, args[2]!);
   else if (command === "notifier" && args.length === 0) await runNotifier();
   else if (command === "notifier" && args.length === 1 && args[0] === "pair") say(paired(await pair()));
   else if (command === "notifier" && args.length === 1 && args[0] === "unpair") say(unpaired(await unpair()));
@@ -254,81 +241,9 @@ async function doRoutine(name?: string): Promise<void> {
   const folder = routines().find((folder) => path.basename(folder) === name);
   if (name === undefined) return say(listRoutines());
   if (folder === undefined) return fail(`There is no routine ${name}.\n${listRoutines()}`);
-  await outliving(() => runToReport(folder, name));
-}
-
-/** Does the routine called `name`, in `folder`, prints its report, and sees to its card. */
-async function runToReport(folder: string, name: string): Promise<void> {
-  const from = checkout();
-  let left = "";
-  try {
-    const report = await runRoutine(folder, from, {
-      start: ({ step, agent }) => say(`Running ${step.name}, with ${agent.name}. This can take a while, since the agent may run the tests many times.`),
-      started: () => routineUnderWay(from, name),
-      doing: showDoing,
-      left: (own, why) => (left = `The routine's own checkout is still there, since it can't be removed: ${why}\nTo remove it:\n  git worktree remove --force --force "${own}"`),
-    });
-    if (report === null) process.exitCode = 130;
-    else {
-      say(`\n${report.text}\nThe report is kept in ${report.file}${report.runs === 0 ? "" : "\nThe output of each run is beside it."}`);
-      const { card } = report;
-      if (card === null) say("\nThere is no card to make.");
-      else if (card !== undefined) await giveCard(card, report.file);
-      if (report.problem !== null) fail(report.problem);
-    }
-  } finally {
-    if (left !== "") complain(left);
-  }
-}
-
-/** Puts a routine's card in an issue where the repo says to: a new one, with the label of the repo's space where there is one, which hive then starts, or a comment on the routine's open one, which it doesn't. Where the repo says nothing, or that can't be done, the card is printed, for the human to make. What became of it is noted for the Dashboard, with the routine whose report is in `file`. */
-async function giveCard({ place, ...card }: ReportCard, file: string): Promise<void> {
-  const printed = `\nThe card to make, with the label ${card.label}:\n\n${card.title}\n\n${card.text}`;
-  if (place === null) {
-    noteCard(file, { what: "printed" });
-    return say(printed);
-  }
-  let space: string | null;
-  try {
-    space = spaceLabel(checkout());
-  } catch {
-    space = null; // The repo is in no space, or in more than one, which startMade says once the issue is made.
-  }
-  let put: Awaited<ReturnType<typeof putInIssue>>;
-  try {
-    put = await putInIssue(place, card, space);
-  } catch (error) {
-    noteCard(file, { what: "failed", why: wrongWith(error) });
-    say(printed);
-    return fail(`hive couldn't put the card in an issue, so do that yourself, as a comment if this routine has an open one. ${wrongWith(error)}`);
-  }
-  const { issue } = put;
-  const { name, title, link } = issue;
-  const became = { what: put.isNew ? "made" : "added", issue: { name, title, link } } as const;
-  noteCard(file, became); // Before it starts, so that the issue is known also when hive is killed meanwhile.
-  if (!put.isNew) return say(`\nhive added what it found to the routine's open issue, as a comment: ${linked(issue)}`);
-  const missing = put.labelled ? "" : `\nIt has no label, since there is no label ${card.label} there, and hive makes none.`;
-  say(`\nhive made the card an issue: ${linked(issue)}${missing}`);
-  const why = startMade(checkout(), put, card.label, await startIssueCard(checkout(), put, card.label));
-  if (why !== null) noteCard(file, { ...became, why });
-}
-
-/** Says what came of the start of the card of an issue that hive do has just made in the repo that `from` is of, as `started` has it. When it couldn't be started, it says how to start it, and gives back why, or else null. */
-function startMade(from: string, { issue, labelled, readsLabels }: NewIssue, label: string, started: IssueStart): string | null {
-  for (const line of started.said) say(line);
-  if (started.became === "elsewhere") {
-    say("Something else, such as hive watch, has started the card already, so hive do leaves it to that.");
-    return null;
-  }
-  const code = started.apart === undefined ? undefined : tellApart(started.apart); // It prints why, when that isn't 0.
-  if (started.became === "started") return null;
-  const { why, folder } = started;
-  if (folder === undefined) {
-    fail(`hive couldn't start the card. ${why}\nTo start it${startHint({ labelled, readsLabels }, label)}:\n${commands(from, `run ${issue.link}`)}`);
-    return why;
-  }
-  fail(`The card has its worktree, but hive couldn't run it there.${code === undefined ? ` ${why}` : ""} Its issue is ${linked(issue)}\nOnce that is put right, go on with it:\n${commands(folder, "resume")}`);
-  return why;
+  await outliving(async () => {
+    if (await runToReport(folder, name, checkout(), tell)) process.exitCode = 130;
+  });
 }
 
 /** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */
@@ -358,87 +273,6 @@ function watching(): string {
     return `A hive watch runs for ${repo}, but starts none of the issues in Todo of the Linear team ${issues}:\n${wrongWith(error)}`; // hive run would be refused for the same reason, so this doesn't send anyone there.
   }
   return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the label ${label} and that nothing blocks, through ${whoseFactory(factory)}.`;
-}
-
-/** Lists the designs that the hive.yaml of the repo this is in or that of its space names, the space's winning, each with its link, the folder to save its files into, when they were saved there from that link, and which file names it. In the folder of a space with more than one repo, it lists only the space's, since no repo is meant. */
-function design(): string {
-  const several = severalHere();
-  if (several !== null) return spaceDesign(several);
-  const { repo } = worktreesOf(checkout());
-  const designs = designsOf(repo);
-  const named = DESIGN_KINDS.filter((kind) => designs[kind] !== undefined);
-  if (named.length === 0) return `Neither the hive.yaml of ${repo} nor that of its space names a design, so the repo names no design. Name one under design, as system or prototypes, with its link on claude.ai, in either.`;
-  return [`The designs named for ${repo}:`, ...designLines(designs), designNote()].join("\n");
-}
-
-/** What hive design says of the designs of a space with more than one repo, from its folder: those that the space's hive.yaml names, and where to find those that each repo names for itself. */
-function spaceDesign({ space, repos }: SpaceOfRepos): string {
-  const file = path.join(space, "hive.yaml");
-  const designs = spaceNamed(space, spaceDesigns(space), {});
-  const each = repos.map(({ name, main }) => `  ${name}: ${main}`).join("\n");
-  if (DESIGN_KINDS.every((kind) => designs[kind] === undefined)) {
-    return `The hive.yaml of the space ${space}, ${file}, names no design. Name one under design there, as system or prototypes, with its link on claude.ai, for all of the space's repos. A repo can also name its own in its hive.yaml. To list those, run hive design in its repo:\n${each}`;
-  }
-  const others = `A design that a repo names for itself in its own hive.yaml isn't listed here. To list those, run hive design in its repo:\n${each}`;
-  return [`The designs named in the hive.yaml of the space ${space}, for all of its repos:`, ...designLines(designs), designNote(), others].join("\n");
-}
-
-/** What hive design says under the designs that it lists. A function, since the command runs before a const this far down would be set. */
-function designNote(): string {
-  return "Save each file under the path that it has in the design. Each card's worktree gets a copy in .hive-design/ as hive makes it, of each design that is saved.";
-}
-
-/** Each design that is named, with its link, the folder to save its files into, when they were saved there from that link, and which file names it. */
-function designLines(designs: NamedDesigns): string[] {
-  return DESIGN_KINDS.filter((kind) => designs[kind] !== undefined).map((kind) => {
-    const one = designs[kind]!;
-    const saved = savedDesign(kind, one);
-    const state =
-      saved !== null
-        ? `Its files were saved there on ${whenSaved(saved.at)}.`
-        : isSaved(one.folder)
-          ? `Its files there aren't recorded as saved for this link. Save them again, then run hive design saved ${kind}.` // As when the link has changed since.
-          : `Nothing is saved there yet. Save its files there, then run hive design saved ${kind}.`;
-    const by = one.from === "space" ? `Named in the space's hive.yaml, ${one.file}.` : "Named in the repo's hive.yaml.";
-    const over = one.overrides === undefined ? "" : `\n    The repo's hive.yaml also names a ${kind} design, ${one.overrides}, which the space's overrides. It can be removed from the repo's hive.yaml.`;
-    return `  ${kind}: ${one.link}\n    save its files in ${one.folder}\n    ${state}\n    ${by}${over}`;
-  });
-}
-
-/** The space whose folder hive is run in, when it has more than one repo, or null where hive is in a checkout or anywhere else. */
-function severalHere(): SpaceOfRepos | null {
-  return checkoutOf(process.cwd()) === null ? spaceOfRepos(process.cwd()) : null;
-}
-
-/** Records that a chat has just saved the files of the design of `kind`, from the link that the hive.yaml of the repo's space or the repo's own names now, beside the folder that `hive design` gives. In the folder of a space with more than one repo, only the space's designs can be recorded. */
-function designSaved(kind: string): string {
-  if (!(DESIGN_KINDS as readonly string[]).includes(kind)) throw new HiveError(`hive design saved takes ${DESIGN_KINDS.join(" or ")}, not ${kind}.`);
-  const several = severalHere();
-  let one: NamedDesign | undefined;
-  if (several === null) {
-    const { repo } = worktreesOf(checkout());
-    one = designsOf(repo)[kind as DesignKind];
-    if (one === undefined) throw new HiveError(`Neither the hive.yaml of ${repo} nor that of its space names a ${kind} design, so the repo names no ${kind} design, and there is nothing to record. Name it under design, with its link on claude.ai, in either.`);
-  } else {
-    const { space } = several;
-    one = spaceNamed(space, spaceDesigns(space), {})[kind as DesignKind];
-    if (one === undefined) throw new HiveError(`The hive.yaml of the space ${space}, ${path.join(space, "hive.yaml")}, names no ${kind} design, so there is nothing to record here. Run hive design saved ${kind} in the repo that names it, or name it under design in the space's hive.yaml, with its link on claude.ai.`);
-  }
-  if (!isSaved(one.folder)) throw new HiveError(`No file of the ${kind} design is saved in ${one.folder}. Save its files there first, then run this again.`);
-  const { at } = recordSaved(kind as DesignKind, one);
-  return `Recorded that the ${kind} design, ${one.link}, was saved in ${one.folder} on ${whenSaved(at)}. Each card's worktree that hive makes from now on gets a copy of it.`;
-}
-
-/** Makes the folder, shared by the worktrees of the repo this is in, that a chat saves the files of the design that `issue` links itself into, and says where it is and which files are saved there already. */
-function designCard(issue: string): string {
-  const name = issue.replace(/[^A-Za-z0-9-]/g, "");
-  if (name === "") throw new HiveError(`hive design card takes the name of an issue, such as LAB-123, with letters, digits or -, not ${issue}.`);
-  const { repo } = worktreesOf(checkout());
-  const folder = ownDesignFolder(repo, name);
-  mkdirSync(folder, { recursive: true });
-  const files = ownDesignFiles(repo, name);
-  const saved = files.length === 0 ? "Nothing is saved there yet." : `Saved there already:\n${files.map((file) => `  ${file.split(path.sep).join("/")}`).join("\n")}`;
-  return `Save the files of ${name}'s own design in ${folder}, each under the path that it has in the design, such as project/Name.dc.html, with the stylesheets that it links beside it. The card's worktree gets a copy of them in .hive-design/ as hive makes it, and again as each of its steps starts.\n${saved}`;
 }
 
 /** Lists the services that the hive.yaml of the repo this is in names, as comments, then the Compose file that would run them in this checkout, so that all of it can be saved as that file. */
@@ -500,202 +334,6 @@ async function watch(): Promise<void> {
   }
   if (again) startAgain();
   process.exit(130);
-}
-
-/** Runs the dispatcher until it is stopped or its own code has changed, and then until its tests have stopped. With new code it then starts again. One that launchd started ends with 0 after a stop, and also when another one runs already, since launchd would start it again after any other code. */
-async function dispatcher(): Promise<void> {
-  const port = portIn(process.env);
-  const isFromLaunchd = process.env[FROM_LAUNCHD] !== undefined; // It stays in this process's environment, also when the new code takes its place.
-  try {
-    await untilStopped((stop) => untilChanged("the dispatcher", stop, (ending) => dispatch(
-      port,
-      {
-        listening: (own, address) => {
-          say(`Running what hive test hands in, one run at a time here${othersAt(own, address)} Stop it with Ctrl-C, which stops its tests here too. Each hive test then waits until it runs again.${sandboxNote()}`);
-          if (port === 0) process.env.HIVE_DISPATCHER_PORT = String(own); // Or the workers would lose it when it starts again.
-        },
-        says: complain,
-      },
-      ending,
-    )), isFromLaunchd ? 0 : 130);
-  } catch (error) {
-    if (!isFromLaunchd || !(error instanceof AlreadyRuns)) throw error;
-    fail(error.message, 0);
-  }
-}
-
-/** Does `work`, which is to end on its signal: on `stop`, or once hive's own code has changed, which it says that `what` starts again for. Gives back whether that is why it ended. */
-async function untilChanged(what: string, stop: AbortSignal, work: (ending: AbortSignal) => Promise<void>): Promise<boolean> {
-  let changed = false;
-  const ending = new AbortController();
-  stop.addEventListener("abort", () => ending.abort());
-  const looking = whenChanged(() => {
-    say(`\nhive itself has changed, so ${what} starts again.`);
-    changed = true;
-    ending.abort();
-  }, ending.signal);
-  try {
-    await work(ending.signal);
-  } finally {
-    ending.abort(); // It may have failed, and then nothing else ends the looking.
-    await looking;
-  }
-  return changed;
-}
-
-/** Reads what is sent to hive's bot until it is stopped. With new code of its own it starts again. One that launchd started ends as the dispatcher does. */
-async function runNotifier(): Promise<void> {
-  const isFromLaunchd = process.env[FROM_LAUNCHD] !== undefined;
-  try {
-    await untilStopped((stop) => untilChanged("the notifier", stop, (ending) => notify(
-      {
-        listening: (bot) => say(`Reading what is sent to the bot ${bot}. Pair a chat with it with ${HIVE} notifier pair. Stop it with Ctrl-C.`),
-        says: say,
-      },
-      ending,
-    )), isFromLaunchd ? 0 : 130);
-  } catch (error) {
-    if (!isFromLaunchd || !(error instanceof AlreadyRuns)) throw error;
-    fail(error.message, 0);
-  }
-}
-
-/** What hive notifier pair says of the code it made. */
-function paired(code: string): string {
-  const runs = notifierOf() !== null ? "" : `\nNo notifier runs on this computer, so the bot reads it only once one does. Start one with:\n  ${HIVE} notifier`;
-  return `Send this code to the bot in Telegram, from the chat that is to be paired:\n  ${code}\nThe first chat that sends it is paired, and it works only once. A new ${HIVE} notifier pair replaces it.${runs}`;
-}
-
-/** What hive notifier unpair says of the chat it forgot, or of none. */
-function unpaired(chat: string | null): string {
-  return chat === null ? "No chat is paired, so none was forgotten." : `The chat ${chat} is no longer paired. To pair one again:\n  ${HIVE} notifier pair`;
-}
-
-/** Has the notifier start by itself from now on. */
-async function addNotifier(): Promise<void> {
-  const before = notifierOf();
-  const { starts, log } = await installKind("notifier", [], "after an error");
-  const goesOn = before !== null && notifierOf()?.pid === before.pid; // As with the dispatcher.
-  const again = "again each time that it crashes or ends with an error";
-  const how =
-    goesOn ? `A notifier runs already on this computer, so that one goes on. From the next login, the notifier starts by itself, and ${again}.`
-    : starts === "now" ? `The notifier has started, and starts again at each login and each time that it crashes or ends with an error.`
-    : `Nobody is signed in on this computer's screen, so the notifier starts at the next login, and ${again}.`;
-  say(`${how} It reads the bot's token from the keychain item hive-telegram. ${afterInstall("notifier", log)}`);
-}
-
-/** How other computers can take runs from the dispatcher at `port`, which listens only on `address`, and on HOST alone when that is null. */
-function othersAt(port: number, address: string | null): string {
-  if (address === HOST) return `. It listens on ${HOST} alone, so no other computer can take any.`;
-  if (address === null) return `. It listens on ${HOST} alone, so no other computer can reach it. For other computers to take runs too, put an IP address of this one, such as its Tailscale address, in ${addressFile()}, and start the dispatcher again.`;
-  const and = ", and as many on each computer that runs hive worker";
-  return `${and} ${isIPv6(address) ? `[${address}]` : address}:${port}. It listens on that address alone, and on ${HOST} for this computer.`;
-}
-
-/** Takes runs from the dispatcher at `address` until it is stopped, and then until its tests have stopped. Once it has updated its hive, it starts again with that. */
-async function worker(address: string, given?: string): Promise<void> {
-  const { at, name } = workerIn(address, given);
-  const hive = ownCode();
-  await untilStopped((stop) => {
-    keepAwake();
-    return work({ name, reach: () => ({ ...at, token: tokenHere() }), say: complain, stop, hive });
-  });
-}
-
-/** The code that this worker runs, or null when its hive isn't in a checkout of its own, or git can't say, so that it can't update it. */
-function ownCode(): ReturnType<typeof codeIn> | null {
-  try {
-    return checkoutOf(THIS_HIVE) === THIS_HIVE ? codeIn(THIS_HIVE) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The dispatcher and the name that a worker is given, which is its hostname when that is none. It throws when either can't be. */
-function workerIn(address: string, name = hostname()): { at: ReturnType<typeof addressIn>; name: string } {
-  const at = addressIn(address);
-  if (!isName(name)) throw new HiveError(`A worker can't be called ${name}. Give it a name with no spaces, such as the one that ssh knows this computer by, after the address.`);
-  return { at, name };
-}
-
-/** Has the worker start by itself from now on. With no name given, it looks up its hostname at each start. */
-async function addWorker(address: string, given?: string): Promise<void> {
-  const { name } = workerIn(address, given);
-  const { starts, log } = await installKind("worker", [address, ...(given === undefined ? [] : [given])], "always");
-  const how =
-    starts === "now" ? `The worker ${name} has started, and starts again at each login and each time that it ends.`
-    : `Nobody is signed in on this computer's screen, so the worker ${name} starts at the next login, and again each time that it ends.`;
-  say(`${how} ${afterInstall("worker", log)}`);
-}
-
-/** Has the dispatcher start by itself from now on. */
-async function addDispatcher(): Promise<void> {
-  const before = dispatcherOf();
-  const { starts, log } = await installKind("dispatcher", [], "after an error");
-  const goesOn = before !== null && dispatcherOf()?.pid === before.pid; // The install stops one that launchd started, so this is another.
-  const again = "again each time that it crashes or ends with an error";
-  const how =
-    goesOn ? `A dispatcher runs already on this computer, so that one goes on. From the next login, the dispatcher starts by itself, and ${again}.`
-    : starts === "now" ? `The dispatcher has started, and starts again at each login and each time that it crashes or ends with an error.`
-    : `Nobody is signed in on this computer's screen, so the dispatcher starts at the next login, and ${again}.`;
-  say(`${how} ${afterInstall("dispatcher", log)}`);
-}
-
-/** Where the output of what was installed goes, and how to remove it. */
-function afterInstall(kind: Kind, log: string): string {
-  return `What it says goes to ${log}. To stop it and have it start no more:\n  ${HIVE} uninstall ${kind}`;
-}
-
-async function removeKind(kind: Kind): Promise<void> {
-  await uninstallKind(kind);
-  const goesOn = (kind === "dispatcher" && dispatcherOf() !== null) || (kind === "notifier" && notifierOf() !== null);
-  say(goesOn ? `The ${kind} doesn't start by itself any more. One that launchd didn't start still runs, and goes on.` : `The ${kind} has stopped, and doesn't start by itself any more.`);
-}
-
-/** Has a watch start at login for the repo of each folder, or for none when one of them can't have it. */
-function addWatches(folders: string[]): void {
-  const repos = reposOf(folders, "Nothing is installed", "the watch runs there");
-  const logs = installWatches(repos);
-  say(`From the next login on, a watch starts at each login for each of these repos. What it says goes to the file after it:\n${repos.map((repo, i) => `  ${repo}: ${logs[i]}`).join("\n")}\nNone was started now. To start one before that, run ${HIVE} watch in the repo. To have them start at login no more:\n  ${HIVE} uninstall watch ${repos.map((repo) => `"${repo}"`).join(" ")}`);
-}
-
-/** Has no watch start at login any more for the repo of each folder, or for any when there is none. */
-function removeWatches(folders: string[]): void {
-  const repos = [...new Set(folders.map((folder) => mainFolderOf(folder) ?? path.resolve(folder)))]; // The folder may have gone since.
-  uninstallWatches(repos);
-  say(`${repos.length === 0 ? "No watch starts at login any more." : `No watch starts at login any more for:\n${repos.map((repo) => `  ${repo}`).join("\n")}`}\nOne that runs now goes on until you stop it.`);
-}
-
-/** The main folder of the repo of each folder, each once. When one has none that is a checkout, it throws with `so`, which is what comes of that, and `needs`, which is why it has to be one. */
-function reposOf(folders: string[], so: string, needs: string): string[] {
-  return [...new Set(folders.map((folder) => {
-    const repo = mainFolderOf(folder);
-    if (repo === null) throw new HiveError(`${so}, since ${path.resolve(folder)} is in no git checkout.`);
-    if (checkoutOf(repo) === null) throw new HiveError(`${so}, since the main folder of the repo of ${path.resolve(folder)}, ${repo}, is no checkout, and ${needs}.`);
-    return repo;
-  }))];
-}
-
-/** The main folder of the repo that `folder` is in, or null when it is in no checkout. */
-function mainFolderOf(folder: string): string | null {
-  const its = checkoutOf(folder);
-  return its === null ? null : worktreesOf(its).repo;
-}
-
-/** Does `work` until it ends after a stop, such as Ctrl-C, and ends hive with `code` then. A second stop doesn't wait for that. When `work` gives back true, hive starts again, unless it was stopped meanwhile. */
-async function untilStopped(work: (stop: AbortSignal) => Promise<boolean | void>, code = 130): Promise<never> {
-  const stop = new AbortController();
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-    process.on(signal, () => {
-      if (stop.signal.aborted) process.exit(code);
-      stop.abort();
-    });
-  }
-  process.chdir(homedir()); // The folder it was started in may be a card's, which goes once the card has merged.
-  const again = await work(stop.signal);
-  if (again) await hearInterrupt(); // Nothing may come between this and the new code, which wouldn't know of a stop.
-  if (again && !stop.signal.aborted) startAgain();
-  process.exit(code);
 }
 
 /** How the cards stand, with those that wait for the human first. */
