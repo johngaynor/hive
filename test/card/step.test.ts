@@ -249,7 +249,7 @@ async function guardOutput(args: string[], cwd: string, input: object): Promise<
   child.stderr.on("data", (data: Buffer) => (printed += data.toString()));
   // Claude Code runs a command that its hook never answers for, so a guard that takes too long lets it through.
   let late = false;
-  const timer = setTimeout(() => {
+  const timer = globalThis.setTimeout(() => {
     late = true;
     process.kill(-child.pid!, "SIGKILL");
   }, 30_000);
