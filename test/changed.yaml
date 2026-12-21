@@ -46,6 +46,7 @@ commands:
   stop: [src/card/hold.ts, src/card/run-file.ts, src/card/go-on.ts]
   test: [src/tests/tests.ts, src/tests/changed.ts]
   dispatcher: [src/tests/dispatcher.ts, src/tests/worker.ts, src/launchd.ts]
+  dispatcher purge: [src/tests/purge.ts, src/tests/reach.ts]
   worker: [src/tests/worker.ts, src/tests/reach.ts, src/git/code.ts]
   install worker: [src/launchd.ts, src/tests/reach.ts]
   install dispatcher: [src/launchd.ts, src/tests/reach.ts]

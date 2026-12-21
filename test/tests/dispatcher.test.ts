@@ -17,7 +17,7 @@ import { DISPATCHING, HOST, PROTOCOL, asText, dispatcherFile } from "../../src/t
 import { lock } from "../../src/lock.ts";
 import { saveRun } from "../../src/card/run-file.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
-import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, SAYS_SHARD, WAITS, answerAt, cardAt, didFor, didIn, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownAddresses, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, shardsIn, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, tokenOf, uses } from "../dispatching.ts";
+import { CLI, HERE, LIMIT, LOST, NAMED, RUNS_HERE, SAYS_SHARD, WAITS, answerAt, butTurns, cardAt, didFor, didIn, dispatchHere, dispatcherIn, hasBegun, hiveTest, isGoing, letEnd, logOf, otherComputer, ownAddresses, ownHome, ownTokenOf, portOf, repoWithFile, rowsIn, runsOn, shardsIn, startAll, startDispatcher, startNamed, startTest, startWorker, startedBy, statuses, tokenOf, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
 import { KEY, commitAll, newRun, setEnv, until } from "../fake-claude.ts";
 import { NONE_FOR_LONG, clock } from "../fake-machines.ts";
@@ -28,20 +28,6 @@ import { remember } from "../leftovers.ts";
 const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: LIMIT }, work);
 
 const MINUTE = 60_000;
-
-/** Starts a run for each name, one after another. The first has begun by then, and the others wait. */
-async function startAll(t: TestContext, home: string, names: string[]): Promise<Named[]> {
-  const runs: Named[] = [];
-  for (const name of names) {
-    const run = startNamed(t, name);
-    await until(`${name} ${runs.length === 0 ? "runs" : "waits"}`, () => (runs.length === 0 ? existsSync(path.join(home, name)) : run.said() === WAITS));
-    runs.push(run);
-  }
-  return runs;
-}
-
-/** What it said without the lines on its turn. It may have had to wait, when the worker hadn't asked for a run yet. */
-const butTurns = (said: string) => said.replace(WAITS, "").replace(HERE, "");
 
 /** Notes that `checkout` is of the routine flaky-tests, as hive do does, whose report is in `home`. */
 function ofRoutine(home: string, checkout: string): void {
@@ -720,6 +706,7 @@ type Heard = "own" | "either" | "workers";
 const ROUTES: [method: string, route: string, heard: Heard, harmless: string, status: number, body?: string][] = [
   ["POST", "/runs?queue=mine&checkout=/tmp", "own", "/runs?queue=mine", 400, "files"],
   ["GET", "/state", "own", "/state", 200],
+  ["POST", "/purge", "own", "/purge?then=no", 400],
   ["GET", "/runs/none", "own", "/runs/none", 404],
   ["PUT", "/runs/1", "own", "/runs/1", 404],
   ["GET", "/runs/1?from=0", "either", "/runs/1?from=none", 400],
