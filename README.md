@@ -218,7 +218,7 @@ Each subject has a doc of its own in `docs/`:
 - [What an agent can do](docs/what-an-agent-can-do.md): what each step's agent may read, run and change.
 - [Designs on claude.ai](docs/designs-on-claude-ai.md): designs that a card, a repo or a space names.
 - [Local services](docs/local-services.md): the services that a repo's cards need, such as a database or its app.
-- [The factory spec](docs/the-factory-spec.md): the version of the Open Factory Spec that hive reads, its schemas, and what of it hive refuses.
+- [The factory spec](docs/the-factory-spec.md): the version of the Open Factory Spec that hive reads, its schemas, what of it hive refuses, and how hive fetches what a factory imports.
 - [A step's keys](docs/step-keys.md): the keys of a step or a gate in `factory.yaml`: `x-model`, `x-web`, `x-may`, `x-findings`, `x-services` and `x-label`.
 - [The code](docs/the-code.md): how hive's own code is laid out.
 

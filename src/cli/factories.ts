@@ -1,10 +1,30 @@
-// The hive show and hive factories commands: each says what a factory, or each
-// space with its factories, holds, for a person.
+// The hive show, hive factories and hive imports commands. The first two say what
+// a factory, or each space with its factories, holds, for a person. The last
+// fetches what a factory imports, and says where it is.
 
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { Factory } from "../factory/factory.ts";
+import { fetchImport, readImports } from "../factory/imports.ts";
 import type { SpaceListing } from "../space/space.ts";
+import { fail, say } from "./out.ts";
+
+/** Fetches each import of the factory or routine in `folder` that isn't fetched yet, unless anything is wrong with its import files, and prints where each is. */
+export function fetchImports(folder: string): void {
+  if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return fail(`There is no folder ${folder}.`);
+  const { imports, problems } = readImports(folder);
+  const lines: string[] = [];
+  if (problems.length === 0) {
+    for (const one of imports) {
+      const fetched = fetchImport(one);
+      if ("problem" in fetched) problems.push(fetched.problem);
+      else lines.push(`${one.alias}: ${one.owner}/${one.repo} at ${one.commit}${one.path === undefined ? "" : `, its folder ${one.path}`}, in ${fetched.folder}`);
+    }
+  }
+  if (problems.length > 0) fail(`${folder}'s imports can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
+  else say(lines.length === 0 ? `${folder} imports nothing.` : lines.join("\n"));
+}
 
 export function show(factory: Factory): string {
   const lines = [`${factory.name}, for ${factory.repos.join(", ") || "any repo"}`, `Starts at ${factory.first}`];
