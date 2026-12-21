@@ -193,10 +193,10 @@ until [ -e "$HOME/go-$n" ]; do sleep 0.05; done
 kill $started
 echo "$n is done"`;
 
-/** A card's worktree where a step is running, the default factory's first or else `start`, with a file that has `name`, which isn't committed, in a repo whose tests run in that many shards, when it is given a number. */
-export function cardAt(t: TestContext, name: string, shards?: number, start?: string): { repo: string; folder: string } {
+/** A card's worktree where a step is running, the default factory's first or else `start`, with a file that has `name`, which isn't committed, in a repo whose tests run in that many shards, when it is given a number. The card is "A card" unless it is given another, which the Dispatcher tab then calls by its worktree, as a-card. */
+export function cardAt(t: TestContext, name: string, shards?: number, card = "A card", start?: string): { repo: string; folder: string } {
   const { checkout: repo } = repoWithFile(t, shards);
-  const { folder } = makeWorktree(repo, "A card");
+  const { folder } = makeWorktree(repo, card);
   saveRun({ ...newRun("A card", folder), ...(start === undefined ? {} : { start }) });
   t.after(lockRun(folder)!);
   writeFileSync(path.join(folder, "name"), name);
@@ -213,6 +213,20 @@ export function startNamed(t: TestContext, name: string, ...areas: string[]): Na
   const { repo, folder } = cardAt(t, name);
   return { name, repo, ...startTest(t, folder, ...areas) };
 }
+
+/** Starts a run for each name, one after another, with `start`. The first has begun by then, and the others wait. */
+export async function startAll(t: TestContext, home: string, names: string[], start: (t: TestContext, name: string) => Named = startNamed): Promise<Named[]> {
+  const runs: Named[] = [];
+  for (const name of names) {
+    const run = start(t, name);
+    await until(`${name} ${runs.length === 0 ? "runs" : "waits"}`, () => (runs.length === 0 ? existsSync(path.join(home, name)) : run.said() === WAITS));
+    runs.push(run);
+  }
+  return runs;
+}
+
+/** What it said without the lines on its turn. It may have had to wait, when the worker hadn't asked for a run yet. */
+export const butTurns = (said: string) => said.replace(WAITS, "").replace(HERE, "");
 
 export const isGoing = (pid: string | number) => spawnSync("kill", ["-0", String(pid)]).status === 0;
 
@@ -340,11 +354,11 @@ export interface Working {
  * to wait for the dispatcher's own worker, as when another run takes a machine
  * between the question and the hand-in. `said` is what the dispatcher has said.
  */
-export async function startUnfit(t: TestContext, home: string, port: number, said: () => string): Promise<void> {
+export async function startUnfit(t: TestContext, home: string, port: number, said: () => string, name = "mini"): Promise<void> {
   const mini = otherComputer(t, tokenOf(home));
   writeFileSync(path.join(mini.home, "hive-tests"), "a file where its folder goes");
-  startWorker(mini, port, "mini");
-  await until("mini takes runs", () => said().includes("mini: takes runs.\n"));
+  startWorker(mini, port, name);
+  await until(`${name} takes runs`, () => said().includes(`${name}: takes runs.\n`));
 }
 
 /** Runs hive worker on that computer, in a process group of its own, as in a terminal. `at` is the dispatcher's whole address, or only its port. */

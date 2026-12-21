@@ -52,7 +52,7 @@ for (const [what, at, shards, areas, others, marks] of MARKED) {
       startWorker(otherComputer(t, tokenOf(home)), portOf(home), name);
       await until(`${name} takes runs`, () => said().includes(`${name}: takes runs.\n`));
     }
-    const folder = at === "by hand" || at === "routine" ? repoWithFile(t, shards).checkout : cardAt(t, "a", shards, at).folder;
+    const folder = at === "by hand" || at === "routine" ? repoWithFile(t, shards).checkout : cardAt(t, "a", shards, undefined, at).folder;
     if (at === "routine") ofRoutine(home, folder);
     const { status, stdout, stderr } = hiveTest(folder, ...areas);
     assert.equal(status, 0, stdout + stderr);

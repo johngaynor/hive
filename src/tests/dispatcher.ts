@@ -41,7 +41,7 @@ import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
 import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere } from "./reach.ts";
-import type { Line, State, WorkerState } from "./reach.ts";
+import type { Line, Purged, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { readRun } from "../card/run-file.ts";
@@ -80,6 +80,9 @@ const UPDATED = "The dispatcher was started again with another version of hive, 
 
 /** What the hive test of a run that has reached it says. */
 const TIMED_OUT = "The run went on for 1 hour. So hive ended it as failed, with all that it started.\n";
+
+/** What the hive test of each run that `hive dispatcher purge` cancelled says. */
+export const PURGED = "The dispatcher's runs were purged, so this run was cancelled. Run the tests again.";
 
 /** How often the dispatcher looks for such a run, in milliseconds. */
 const LOOK = 1000;
@@ -275,6 +278,8 @@ interface Desk {
   leave: (to: ServerResponse, query: URLSearchParams) => void;
   /** Says how the workers stand, and which runs wait. */
   tellState: (to: ServerResponse) => void;
+  /** Cancels every run, waiting or running, and says how many of each name. Each hive test is told why. */
+  purge: (to: ServerResponse, query: URLSearchParams) => void;
   /** Something that calls itself by the name of a worker has no token, or a wrong one. */
   refused: (name: string, hasToken: boolean) => void;
   /** The worker that this dispatcher started has died, which `how` says after its name. */
@@ -299,7 +304,7 @@ function serve(tokens: Tokens, desk: Desk): Server {
   };
   /** Whether the request may do what its route does. `isOfRun` is whether that is about a run that was handed in, for which an older hive test sends the workers' token. */
   const isKnown = (request: IncomingMessage, pathname: string, isOfRun: boolean) => {
-    if (!/^\/(?:runs(?:\/.*)?|state)$/.test(pathname)) return has(request, tokens.workers);
+    if (!/^\/(?:runs(?:\/.*)?|state|purge)$/.test(pathname)) return has(request, tokens.workers);
     return FROM_HERE.includes(request.socket.remoteAddress ?? "") && (has(request, tokens.own) || (isOfRun && has(request, tokens.workers)));
   };
   const handle = async (request: IncomingMessage, to: ServerResponse) => {
@@ -316,6 +321,7 @@ function serve(tokens: Tokens, desk: Desk): Server {
     else if (route === "GET /work") desk.giveWork(to, searchParams);
     else if (route === "POST /leave") desk.leave(to, searchParams);
     else if (route === "GET /state") desk.tellState(to);
+    else if (route === "POST /purge") desk.purge(to, searchParams);
     else if (what === "output") await desk.takeOutput(request, to, take!, searchParams);
     else if (what === "heartbeat") desk.heartbeat(to, take!, searchParams);
     else refuse(to, 404);
@@ -347,7 +353,7 @@ function nameOf(checkout: string): string {
 
 /** How a run ended, for those notes. `worker` is the one that had it, if any, and `last` the last line that its hive test is told. */
 function howEnded(how: End, worker?: string, last?: Line): string {
-  if (how === "cancelled") return "Cancelled, since its hive test has ended";
+  if (how === "cancelled") return last === undefined ? "Cancelled, since its hive test has ended" : "Cancelled, since the dispatcher's runs were purged";
   const on = worker === undefined ? "" : ` on ${shownName(worker)}`;
   if (how === "timed out") return `Timed out${on}, after 1 hour`;
   return `${how === "passed" ? "Passed" : "Failed"}${on}${last !== undefined && "failed" in last ? `: ${last.failed}` : ""}`;
@@ -810,6 +816,20 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       dropNamesakes();
       const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: queue.order().flatMap((id) => runs.get(id)?.checkout ?? []) };
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
+    },
+    purge: (to, query) => {
+      if (closed) return refuse(to, 503);
+      if (query.size > 0) return refuse(to, 400);
+      const counts = new Map<string, number>();
+      for (const [id, run] of [...runs]) {
+        const [, take] = takeOf(id) ?? [];
+        end(id, "cancelled", { failed: PURGED }); // Kept in over, so that its hive test reads why, also one that comes back.
+        take?.stop();
+        counts.set(run.name!, (counts.get(run.name!) ?? 0) + 1);
+      }
+      settle();
+      const purged: Purged = { cancelled: [...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, runs]) => ({ name, runs })) };
+      to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(purged));
     },
     refused: (name, hasToken) => {
       if (isName(name)) refuseOnce(name, hasToken ? "its token isn't this dispatcher's." : "it has no token.", false);
