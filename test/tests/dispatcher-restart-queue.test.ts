@@ -1,0 +1,134 @@
+// Starts hive: worker, test
+// After the dispatcher is started again, its log and its queues are as they
+// were, and a run goes back in its queue when it can't go on.
+
+import assert from "node:assert/strict";
+import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
+import path from "node:path";
+import { keep, keptOf } from "../../src/tests/kept.ts";
+import { HOST, PROTOCOL, ask, dispatcherFile } from "../../src/tests/reach.ts";
+import type { Line } from "../../src/tests/reach.ts";
+import { AGAIN, LOST, NAMED, RESTARTED, didIn, dispatchHere, hasBegun, letEnd, ownHome, ownTokenOf, rowsIn, startNamed, statuses, tableIn, tokenOf } from "../dispatching.ts";
+import type { Working } from "../dispatching.ts";
+import { remember } from "../leftovers.ts";
+import { finish, keepAllBusy, test, until } from "./dispatcher-restart-shared.ts";
+
+test("a line of the log that the dispatcher was killed partway through is dropped, and only the output of the last worker counts, with the tests that have ended by it", async (t) => {
+  ownHome(t, "exit 0");
+  const before = keep(1, Buffer.from("files"));
+  const out = (text: string): Line => ({ out: Buffer.from(text).toString("base64") });
+  const none = { ended: 0, failed: 0, total: null };
+  // The marks of a count, which come split too, also where a worker is lost or the dispatcher is killed.
+  const first: Line[] = [{ running: true }, out("a\x1e4 2 9\x1eb\x1e5 ")];
+  const again: Line = { running: true, on: "mini" };
+  const then: Line[] = [out("2 9\x1e"), out("\x1e1 0 0\x1ec\x1e2 "), { err: "Yw==" }, out("1 5\x1e"), out("d\x1e3 1")];
+  const lines: Line[] = [...first, { back: "why" }, again, ...then];
+  assert.deepEqual(before.tests(), none);
+  for (const line of first) before.add(line);
+  assert.deepEqual(before.tests(), { ended: 6, failed: 2, total: 9 });
+  before.add({ back: "why" });
+  before.add(again);
+  assert.deepEqual(before.tests(), none);
+  const counts = then.map((line) => {
+    before.add(line);
+    return before.tests();
+  });
+  const [one, three] = [{ ended: 1, failed: 0, total: null }, { ended: 3, failed: 1, total: 5 }];
+  assert.deepEqual(counts, [none, one, one, three, three]);
+  appendFileSync(path.join(dispatcherFile("runs"), "1", "log"), '{"out":"cut o');
+  const kept = keptOf(1)!;
+  assert.deepEqual([kept.size(), kept.printed(), kept.ended(), kept.tests()], [before.size(), 5, null, three]);
+  lines.push(out(" 5\x1e"));
+  kept.add(lines.at(-1)!);
+  assert.deepEqual(kept.tests(), { ended: 4, failed: 1, total: 5 });
+  kept.add({ code: 0 });
+  assert.equal(kept.read(0).toString(), [...lines, { code: 0 }].map((line) => `${JSON.stringify(line)}\n`).join(""));
+  assert.deepEqual([keptOf(1)!.ended(), kept.files().toString()], [{ code: 0 }, "files"]);
+});
+
+/** Begins a request to the dispatcher on `port`, as hive test or a worker does, with the token that the route is for unless one is given. `answer` is null until it has one. */
+function asks(home: string, port: number, method: "GET" | "POST", route: string, query: Record<string, string>, body?: string, token = (route.startsWith("/runs") ? ownTokenOf : tokenOf)(home)): { answer: () => IncomingMessage | null } {
+  const request = ask({ host: HOST, port, token }, method, route, query);
+  let answer: IncomingMessage | null = null;
+  request.on("response", (response: IncomingMessage) => (answer = response.on("error", () => {}).resume()));
+  request.end(body);
+  return { answer: () => answer };
+}
+
+test("runs that waited go out in the order and the rotation that they had, also when their hive tests come back in another", async (t) => {
+  const home = ownHome(t, NAMED);
+  const first = await dispatchHere(t, {});
+  const a = startNamed(t, "a");
+  await until("a keeps the worker here busy", () => hasBegun(home, "a"));
+  const asksForWork = (port: number, worker: string) => asks(home, port, "GET", "/work", { worker, id: worker, version: String(PROTOCOL), ready: "yes" });
+  const handed: [queue: string, name: string][] = [["one", "one 1"], ["one", "one 2"], ["one", "one 3"], ["two", "two 1"], ["three", "three 1"]];
+  const ids = new Map<string, string>();
+  for (const [queue, name] of handed) {
+    const { answer } = asks(home, first.port, "POST", "/runs", { queue, checkout: name }, "files");
+    await until("it has the run", () => answer() !== null);
+    ids.set(name, String(answer()!.headers["x-run"]));
+  }
+  const given = (answer: () => IncomingMessage | null) => decodeURIComponent(String(answer()?.headers["x-checkout"]));
+  const before = asksForWork(first.port, "m0");
+  await until("queue one has had its turn", () => given(before.answer) === "one 1");
+
+  await first.stop();
+  writeFileSync(process.env.SHELL!, "#!/bin/sh\nexit 1\n"); // So that the worker here takes none of them.
+  const token = tokenOf(home);
+  rmSync(path.join(home, ".hive/dispatcher/own-token")); // As if the first was of an older hive, which has only the workers' token.
+  const { port } = await dispatchHere(t, {});
+  assert.equal(tokenOf(home), token, "no worker needs another");
+  assert.notEqual(ownTokenOf(home), token);
+  const work = [asksForWork(port, "m1")];
+  for (const name of ["three 1", "one 3", "one 2", "two 1", "one 1"]) {
+    assert.equal(work[0]!.answer(), null, "nothing goes out before they are all back");
+    const { answer } = asks(home, port, "GET", `/runs/${ids.get(name)}`, { from: "0" }, undefined, name === "one 2" ? token : ownTokenOf(home)); // One is of an older hive test.
+    await until(`${name} is back`, () => answer()?.statusCode === 200);
+  }
+  await until("a is back too", () => a.said().includes(AGAIN));
+  const got: string[] = [];
+  for (let i = 1; i <= 4; i++) {
+    await until("a run goes out", () => work.at(-1)!.answer() !== null);
+    got.push(given(work.at(-1)!.answer));
+    work.push(asksForWork(port, `m${i + 1}`));
+  }
+  assert.deepEqual(got, [a.checkout, "two 1", "three 1", "one 2"], "a has its turn back, as its worker stopped");
+  assert.equal(rowsIn(home)[1]![1], "running", "the one that was out stays out");
+});
+
+/** Each row is why the run of another computer goes back after a restart, what happens while the dispatcher is off, and what hive test says. */
+const GOES_BACK: [why: string, meanwhile: (home: string, worker: Working) => void, says: string][] = [
+  ["its worker is gone for a whole lease", (_, { process: { pid } }) => process.kill(pid!, "SIGKILL"), "The worker on mini hasn't been heard from for 6 seconds, so the run goes back in the queue.\n"],
+  ["the workers talk to a new dispatcher in another way", (home) => usedBy(home, PROTOCOL - 1), "The dispatcher was started again with another version of hive, so the run starts from the beginning.\n"],
+];
+
+/** Has the runs of that home folder be those of a dispatcher with another PROTOCOL. */
+function usedBy(home: string, protocol: number): void {
+  const table = tableIn(home, false);
+  table.exec(`PRAGMA user_version = ${protocol}`);
+  table.close();
+}
+
+for (const [why, meanwhile, says] of GOES_BACK) {
+  test(`after a restart, a run goes back in its queue when ${why}`, async (t) => {
+    const home = ownHome(t, NAMED);
+    const first = await dispatchHere(t, { lease: 6000 });
+    const { a, b, c, mini, worker } = await keepAllBusy(t, home, first.port);
+    remember();
+    await first.stop();
+    meanwhile(home, worker);
+    await dispatchHere(t, { lease: 6000 }, first.port);
+    const began = Date.now();
+    await until("b goes back", () => b.said().includes(`${LOST}${AGAIN}${says}`));
+    if (why.includes("lease")) assert.ok(Date.now() - began > 4000, "not before the lease is over");
+    const did = didIn(home);
+    const start = did.lastIndexOf("this Mac: The dispatcher started");
+    assert.deepEqual(did.slice(start - 1, start + 2), ["this Mac: The dispatcher stopped", "this Mac: The dispatcher started", `a-card: Back in the queue: ${RESTARTED.trim()}`]);
+    assert.ok(did.slice(start + 2).includes(`a-card: Back in the queue: ${says.split(", so the run goes back")[0]!.trim()}`), did.join("\n"));
+    for (const run of [a, b, c]) letEnd(mini.home, run.name);
+    for (const run of [a, b, c]) await finish(run, 0, home);
+    assert.deepEqual(statuses(home), ["passed", "passed", "passed"]);
+    assert.ok(b.said().endsWith("b is done\n"));
+  });
+}
