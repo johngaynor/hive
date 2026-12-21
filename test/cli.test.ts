@@ -10,7 +10,7 @@ import { parse } from "yaml";
 import { git } from "../src/git/git.ts";
 import { readRun } from "../src/card/run-file.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
-import { KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeGhIssue, ghIssue, inSpace, linearIssue, setEnv, swap } from "./fake-claude.ts";
+import { KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeGhIssue, ghIssue, inSpace, linearIssue, linkSecondRepo, setEnv, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import "./leftovers.ts";
 
@@ -315,15 +315,18 @@ function saveDesignFile(checkout: string, kind: string, folder = path.join(check
 /** What hive design says of a kind that is named: its link, what it says of its files, and, where the space's hive.yaml names it, so, with the link of the repo's that it overrides, if any. */
 type ToldDesign = [link: string, said: RegExp, space?: { overrides?: string }];
 
-/** Where a test runs hive: in the repo's checkout, which is the default, or in the folder of its space, with the repo as its one repo, or with a second repo linked beside it. */
-type RunsIn = "checkout" | "space with one repo" | "space with two repos";
+/** Where a test runs hive: in the repo's checkout, which is the default, with the repo as the one repo of its space, with a second repo linked beside it, or with a link beside it that leads to no git checkout or that can't be followed, or in the folder of its space, with the repo as its one repo, or with a second repo linked beside it. */
+type RunsIn = "checkout" | "checkout beside a second repo" | "checkout beside a dead link" | "checkout beside a loop" | "space with one repo" | "space with two repos";
 
-/** Links a second repo into `space`, as api, so that hive in its folder can't tell which repo is meant, and gives the main folder of each of its repos. */
-function linkSecondRepo(t: TestContext, space: string, checkout: string): string[] {
-  const other = clonedRepo(t, { space: false }).checkout;
-  symlinkSync(other, path.join(space, "repos/api"));
-  return [other, checkout];
+/** Links into `space` what `runsIn` says is beside the repo in `checkout`, and gives the folder to run hive in, and the main folder of each repo of a space that has two. */
+function placeOf(t: TestContext, runsIn: RunsIn, space: string | null, checkout: string): { from: string; repos: string[] } {
+  if (runsIn === "checkout beside a dead link") symlinkSync(path.dirname(checkout), path.join(space!, "repos/dead")); // A folder that is there, but is no git checkout.
+  if (runsIn === "checkout beside a loop") symlinkSync("zz", path.join(space!, "repos/zz")); // Last by name, since hive finds no space for the repo when it meets the loop before the repo's own link.
+  const repos = runsIn === "space with two repos" || runsIn === "checkout beside a second repo" ? linkSecondRepo(t, space!, checkout) : [];
+  return { from: runsIn.startsWith("checkout") ? checkout : space!, repos };
 }
+
+const OTHER_SYSTEM = "https://claude.ai/design/p/abc/artifact/other-system";
 
 /** Each row is the design that origin's hive.yaml names, the kinds whose files are saved, what saved.json records, what hive design then says of each kind, or that it isn't named, what the hive.yaml of the repo's space says beside its factory, where it says more, and where hive runs. A kind that the space names is saved and recorded in the space's folder. */
 const DESIGNS: [what: string, yaml: string, saved: string[], recorded: object | null, told: Record<string, ToldDesign | null>, space?: string, runsIn?: RunsIn][] = [
@@ -386,20 +389,48 @@ const DESIGNS: [what: string, yaml: string, saved: string[], recorded: object | 
     "space with two repos",
   ],
   ["prototypes, while the space's hive.yaml names only its factory, from the space's folder with two repos", `design:\n  prototypes: ${PROTOTYPES}`, [], null, { system: null, prototypes: null }, "", "space with two repos"],
+  [
+    "system, saved and recorded, while the hive.yaml of its space, which has two repos, names another system and prototypes",
+    `design:\n  system: ${SYSTEM}`,
+    ["system"],
+    { system: { link: SYSTEM, at: AT } },
+    { system: [SYSTEM, /^ +Its files were saved there on 2026-12-19 16:46 UTC\./], prototypes: [PROTOTYPES, /^ +Nothing is saved there yet\./, {}] },
+    `design:\n  system: ${OTHER_SYSTEM}\n  prototypes: ${PROTOTYPES}\n`,
+    "checkout beside a second repo",
+  ],
+  [
+    "system, as the hive.yaml of its space does too, which has one repo and a link that leads to no git checkout",
+    `design:\n  system: ${OTHER_SYSTEM}`,
+    [],
+    null,
+    { system: [SYSTEM, /^ +Nothing is saved there yet\./, { overrides: OTHER_SYSTEM }], prototypes: null },
+    `design:\n  system: ${SYSTEM}\n`,
+    "checkout beside a dead link",
+  ],
+  [
+    "system, as the hive.yaml of its space does too, which has one repo and a link that leads to itself",
+    `design:\n  system: ${OTHER_SYSTEM}`,
+    [],
+    null,
+    { system: [SYSTEM, /^ +Nothing is saved there yet\./, { overrides: OTHER_SYSTEM }], prototypes: null },
+    `design:\n  system: ${SYSTEM}\n`,
+    "checkout beside a loop",
+  ],
 ];
 
 for (const [what, yaml, saved, recorded, told, spaceSays, runsIn = "checkout"] of DESIGNS) {
   test(`hive design lists the designs that hive.yaml names, with their folders and when they were saved, when it names ${what}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t, { space: spaceSays === undefined });
     const space = spaceSays === undefined ? null : inSpace(t, checkout, { file: `factory: default\n${spaceSays}` });
-    const repos = runsIn === "space with two repos" ? linkSecondRepo(t, space!, checkout) : [];
+    const { from, repos } = placeOf(t, runsIn, space, checkout);
     commitToOrigin("hive.yaml", yaml);
     writeFileSync(path.join(checkout, "hive.yaml"), `design:\n  system: https://claude.ai/artifacts/mine\n`); // The checkout's own file doesn't count.
     const folderOf = (kind: string) => (told[kind]?.[2] !== undefined ? path.join(space!, "design") : path.join(checkout, ".git/hive-design"));
     for (const kind of saved) saveDesignFile(checkout, kind, folderOf(kind));
     if (recorded !== null) for (const kind of Object.keys(recorded)) writeFileSync(path.join(folderOf(kind), "saved.json"), JSON.stringify(recorded));
-    const { status, stdout, stderr } = hive(runsIn === "checkout" ? checkout : space!, "design");
+    const { status, stdout, stderr } = hive(from, "design");
     assert.equal(status, 0, stderr);
+    if (runsIn === "checkout beside a second repo") assert.ok(!stdout.includes(OTHER_SYSTEM), `the space's link that the repo's wins over isn't told: ${stdout}`);
     if (Object.values(told).every((one) => one === null)) assert.match(stdout, /names no design/);
     if (runsIn === "space with two repos") {
       // The designs that a repo names for itself are listed in that repo, which hive names, with its hive.yaml.
@@ -516,16 +547,24 @@ const SAVES: [what: string, yaml: string, saved: string[], kind: string, refused
     `design:\n  prototypes: ${PROTOTYPES}\n`,
     "space with two repos",
   ],
+  [
+    "a design that the repo names over that of its space with two repos, and that is saved in the repo's folder",
+    `design:\n  prototypes: ${PROTOTYPES}`,
+    ["prototypes"],
+    "prototypes",
+    null,
+    `design:\n  prototypes: https://claude.ai/public/artifacts/old\n`,
+    "checkout beside a second repo",
+  ],
 ];
 
 for (const [what, yaml, saved, kind, refused, spaceSays, runsIn = "checkout"] of SAVES) {
   test(`hive design saved, given ${what}, ${refused === null ? "records the link and the time" : "is refused and records nothing"}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t, { space: spaceSays === undefined });
     const space = spaceSays === undefined ? null : inSpace(t, checkout, { file: `factory: default\n${spaceSays}` });
-    if (runsIn === "space with two repos") linkSecondRepo(t, space!, checkout);
-    const from = runsIn === "checkout" ? checkout : space!;
+    const { from } = placeOf(t, runsIn, space, checkout);
     commitToOrigin("hive.yaml", yaml);
-    const designs = space === null ? path.join(checkout, ".git/hive-design") : path.join(space, "design");
+    const designs = space === null || runsIn === "checkout beside a second repo" ? path.join(checkout, ".git/hive-design") : path.join(space, "design");
     for (const one of saved) saveDesignFile(checkout, one, designs);
     if (space !== null && refused !== null) saveDesignFile(checkout, kind); // The repo's own folder doesn't count for the space's design.
     const record = path.join(designs, "saved.json");
@@ -533,6 +572,7 @@ for (const [what, yaml, saved, kind, refused, spaceSays, runsIn = "checkout"] of
     const before = Date.now();
     const { status, stdout, stderr } = hive(from, "design", "saved", kind);
     assert.equal(record === repoRecord || !existsSync(repoRecord), true, "nothing is recorded in the repo's folder for the space's design");
+    if (space !== null && record === repoRecord) assert.equal(existsSync(path.join(space, "design/saved.json")), false, "nothing is recorded in the space's folder for the repo's design");
     if (refused !== null) {
       assert.equal(status, 1, stdout);
       assert.match(stderr, refused);
