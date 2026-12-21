@@ -101,13 +101,13 @@ for (const [what, text, problem] of BAD_SETTINGS) {
   });
 }
 
-test("hive's own repo lets its agents check the Herdr panel, keeps their settings and its workflows for a human to merge, has a routine's card made an issue of its Linear team, names no design of its own, and runs all its tests in 4 shards", () => {
+test("hive's own repo lets its agents check the Herdr panel, keeps their settings and its workflows for a human to merge, has a routine's card made an issue of its Linear team, names no design of its own, and runs all its tests as one", () => {
   const { commands, except, issues, design, shards } = parseHiveFile(readFileSync(path.join(import.meta.dirname, "../../hive.yaml"), "utf8"));
   assert.ok(commands.includes("herdr-app check herdr/mods/hive"));
   for (const folder of [".claude", ".github/workflows"]) assert.ok(except.includes(folder), folder);
   assert.equal(issues, "LAB");
   assert.deepEqual(design, {});
-  assert.equal(shards, 4);
+  assert.equal(shards, null);
 });
 
 const NOT_PLAIN = "has to be one exact command, in plain words with one space between them";
