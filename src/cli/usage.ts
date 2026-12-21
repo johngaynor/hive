@@ -101,6 +101,6 @@ export const USAGE = `Usage:
   hive install watch <repo or space folder>...
                               On a Mac, have a watch of each of these repos start at each login, and only then.
                               The folder of a space stands for each repo that the space has now
-  hive uninstall watch [<repo folder>...]
+  hive uninstall watch [<repo or space folder>...]
                               Have the watches of these repos start at login no more, or with none named, all of them.
-                              One that runs goes on`;
+                              The folder of a space stands for each repo that the space has now. A watch that runs goes on`;
