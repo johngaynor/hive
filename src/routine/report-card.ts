@@ -9,7 +9,7 @@ import type { Tell } from "../card/go-on.ts";
 import { startIssueCard } from "../card/issue-start.ts";
 import type { IssueStart } from "../card/issue-start.ts";
 import { wrongWith } from "../git/worktree.ts";
-import { spaceLabel } from "../spec/space.ts";
+import { spaceLabel } from "../space/space.ts";
 import { noteCard } from "./ended.ts";
 import { runRoutine } from "./routine.ts";
 

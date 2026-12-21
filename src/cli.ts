@@ -8,7 +8,7 @@ import { CARRY_ON } from "./card/detach.ts";
 import { HiveError } from "./error.ts";
 import { graphOf, mermaid, readFactory } from "./factory/factory.ts";
 import { pair, sendTest, unpair } from "./notify/run.ts";
-import { factoryOf, listSpaces } from "./spec/space.ts";
+import { factoryOf, listSpaces } from "./space/space.ts";
 import { wrongWith } from "./git/worktree.ts";
 import { answer, carryOn, doRoutine, log, outliving, resume, start, stop, watch, watching } from "./cli/cards.ts";
 import { design, designCard, designSaved } from "./cli/design.ts";

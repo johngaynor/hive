@@ -19,7 +19,7 @@ import { firstLine, isStopped, issueOf, nameOf } from "./watch-common.ts";
 import { readSeen } from "./watch-file.ts";
 import { NotACard, readCard, whoPutThere } from "../card/card.ts";
 import { isStartedElsewhere, startCard } from "../card/start.ts";
-import { whoseFactory } from "../spec/space.ts";
+import { whoseFactory } from "../space/space.ts";
 import type { IssueName, PutThere } from "../trackers/tracker.ts";
 import { dropWorktree, isWorktree, wrongWith } from "../git/worktree.ts";
 
