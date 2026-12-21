@@ -19,19 +19,19 @@ const who = (account: object) => answer({ account }, "who");
 const limits = (rate_limits: object) => answer({ rate_limits_available: true, rate_limits });
 const window = (utilization: number, resets: Date) => ({ utilization, resets_at: resets.toISOString() });
 
-test("each limit has how much is used, and when it starts again", () => {
+test("the weekly limit has how much is used, and when it starts again, and is the only limit read", () => {
   const asOf = new Date(2026, 11, 14, 9, 28);
-  const at = [new Date(2026, 11, 14, 14, 0), new Date(2026, 11, 20, 9, 0)] as const;
-  const output = limits({ five_hour: window(7.5, at[0]), seven_day: window(56, at[1]), seven_day_breakdown: { as_of: asOf.toISOString() } });
+  const at = new Date(2026, 11, 20, 9, 0);
+  const output = limits({ seven_day: window(56, at), seven_day_breakdown: { as_of: asOf.toISOString() } });
   assert.deepEqual(limitsIn(output, NOW), {
     asOf: asOf.getTime(),
-    fiveHour: { used: 7.5, resetsAt: at[0].getTime(), resets: "2pm" },
-    weekly: { used: 56, resetsAt: at[1].getTime(), resets: "Sun 9am" },
+    weekly: { used: 56, resetsAt: at.getTime(), resets: "Sun 9am" },
   });
 });
 
-test("a limit that Claude Code gives no figure for is null, and so are both with no time of their own", () => {
-  assert.deepEqual(limitsIn(limits({ five_hour: null, seven_day: { utilization: null, resets_at: null } }), NOW), { asOf: NOW.getTime(), fiveHour: null, weekly: null });
+test("the weekly limit is null when Claude Code gives no figure for it, or no time of its own", () => {
+  assert.deepEqual(limitsIn(limits({ seven_day: { utilization: null, resets_at: null } }), NOW), { asOf: NOW.getTime(), weekly: null });
+  assert.deepEqual(limitsIn(limits({ seven_day: null }), NOW), { asOf: NOW.getTime(), weekly: null });
 });
 
 const RESETS: [at: Date, said: string][] = [
@@ -99,7 +99,7 @@ test("the panel gets the email and the limits as JSON, and asks no model for the
   home(t);
   const { calls } = fakeClaude(t, [used("me@acme.test", 20)]);
   const { billing, accounts: [account, ...others] } = read();
-  assert.deepEqual([account!.name, account!.limits!.fiveHour, account!.limits!.weekly!.used, account!.problem, others], ["me@acme.test", null, 20, null, []]);
+  assert.deepEqual([account!.name, Object.keys(account!.limits!), account!.limits!.weekly!.used, account!.problem, others], ["me@acme.test", ["asOf", "weekly"], 20, null, []]);
   assert.equal(billing, "subscription", "with no file that says who pays for hive's agents");
   const [{ args, message }] = calls() as [ReturnType<typeof calls>[number]];
   assert.ok(args.includes("--setting-sources=") && args.includes("--no-session-persistence"));
@@ -214,11 +214,11 @@ const SIGN_IN = "CLAUDE_CONFIG_DIR=~/.hive/accounts/gone claude auth login";
 const PAYS = (name: string, missing = false): Reading["apiKey"] => ({ name, missing });
 const DEFAULT = PAYS("default");
 
-/** What limits.ts prints of accounts that have used this much of both limits, of the agents' account, and of the API key that they are billed to in API mode. The first is signed in to by claude itself and the folder `again`, the second by the folders `b` and `b2`, and the next by `folder-2` and so on. */
+/** What limits.ts prints of accounts that have used this much of the weekly limit, of the agents' account, and of the API key that they are billed to in API mode. The first is signed in to by claude itself and the folder `again`, the second by the folders `b` and `b2`, and the next by `folder-2` and so on. */
 function printed(billing: string | null, accounts: Record<string, number | null>, account = OWN, apiKey: Reading["apiKey"] = DEFAULT) {
   const limit = (used: number | null) => (used === null ? null : { used, resets: "3pm", resetsAt: new Date(2100, 0, 1).getTime() });
   const folders = (i: number) => [[null, "again"], ["b", "b2"]][i] ?? [`folder-${i}`];
-  const all = Object.entries(accounts).map(([name, used], i) => ({ name: name || null, folders: folders(i), limits: { asOf: Date.now(), fiveHour: limit(used), weekly: limit(used) }, problem: null }));
+  const all = Object.entries(accounts).map(([name, used], i) => ({ name: name || null, folders: folders(i), limits: { asOf: Date.now(), weekly: limit(used) }, problem: null }));
   return { code: 0, stdout: JSON.stringify({ billing, account, apiKey, accounts: all }), stderr: "" };
 }
 
@@ -261,12 +261,13 @@ for (const [billing, account, says, color, tip, apiKey = DEFAULT] of BILLINGS) {
     assert.deepEqual(billed(section), [{ text: says, color }]);
     assert.ok(wide.ids.get("limits-billing-0").tip.includes(tip), wide.ids.get("limits-billing-0").tip);
     assert.equal(wide.ids.has("limits-1"), false);
-    assert.deepEqual(figures(section), ["me@acme.test", "20%", "20%"]);
+    assert.deepEqual(figures(section), ["me@acme.test", "20%"]);
 
     const { ids } = drawn(section.draw(THEME, true));
     const usage = ids.get("limits-0").tip.replace(wide.ids.get("limits-billing-0").tip, "");
     assert.notEqual(usage, ids.get("limits-0").tip, "the narrow tooltip has the same");
-    assert.match(usage, /me@acme\.test.*5-hour: 20%.*Weekly: 20%/);
+    assert.match(usage, /me@acme\.test.*Weekly: 20%/);
+    assert.doesNotMatch(usage, /5-hour/);
     assert.doesNotMatch(usage, /b@acme\.test|40%/);
     assert.equal(ids.has("limits-1"), false);
 
@@ -278,7 +279,7 @@ for (const [billing, account, says, color, tip, apiKey = DEFAULT] of BILLINGS) {
       world.reads.shift()(printed(billing, accounts, account, apiKey));
       await Promise.all(later.spawned);
     }
-    assert.deepEqual(world.runs, [["layout.resize", { id: "hive-limits", px: 64 }]]);
+    assert.deepEqual(world.runs, [["layout.resize", { id: "hive-limits", px: 48 }]]);
   });
 }
 
@@ -502,8 +503,9 @@ test("a click on the second account in the settings has the section show it at o
   const click = context();
   drawn(settings.draw(THEME)).ids.get("settings-usage-1").click({}, click);
   const { wide, tip } = shows(section);
-  assert.deepEqual(wide, ["b@acme.test", "40%", "40%"]);
-  assert.match(tip, /b@acme\.test.*5-hour: 40%.*Weekly: 40%/);
+  assert.deepEqual(wide, ["b@acme.test", "40%"]);
+  assert.match(tip, /b@acme\.test.*Weekly: 40%/);
+  assert.doesNotMatch(tip, /5-hour/);
   assert.doesNotMatch(tip, /me@acme\.test|20%/);
   assert.deepEqual(billed(section).map(({ text }) => text), ["Agents: me@acme.test"], "the billing line stays");
   assert.deepEqual([world.kept["hive-account"], ran("account.ts")], [OWN, 1], "the agents' account stays, and was only read");
@@ -523,17 +525,17 @@ test("a click on the second account as the agents' has the section name it at on
   world.reads.shift()({ code: 0, stdout: JSON.stringify(IN("b")), stderr: "" });
   await Promise.all(click.spawned);
   assert.deepEqual(billed(section).map(({ text }) => text), ["Agents: b@acme.test"]);
-  assert.deepEqual(shows(section).wide, ["me@acme.test", "20%", "20%"]);
+  assert.deepEqual(shows(section).wide, ["me@acme.test", "20%"]);
   assert.deepEqual([world.kept[PICK], rows(settings)], [undefined, [[true, true], [true, false]]]);
   assert.equal(ran("limits.ts"), 1, "the section hasn't read again");
 });
 
 /** Each row is the pick that Herdr kept from its last run, the accounts read, which one the section shows and with what figure, and of each dialog row whether it can be clicked and is marked. */
 const KEPT: [pick: string | undefined, accounts: Record<string, number>, shown: string[], rows: [boolean, boolean][]][] = [
-  [undefined, { "me@acme.test": 20, "b@acme.test": 40 }, ["me@acme.test", "20%", "20%"], [[true, true], [true, false]]],
-  ["b@acme.test", { "me@acme.test": 20, "b@acme.test": 40 }, ["b@acme.test", "40%", "40%"], [[true, false], [true, true]]],
-  ["gone@acme.test", { "me@acme.test": 20, "b@acme.test": 40 }, ["me@acme.test", "20%", "20%"], [[true, true], [true, false]]],
-  ["b@acme.test", { "me@acme.test": 20 }, ["me@acme.test", "20%", "20%"], [[false, false]]], // With one account, there is nothing to pick.
+  [undefined, { "me@acme.test": 20, "b@acme.test": 40 }, ["me@acme.test", "20%"], [[true, true], [true, false]]],
+  ["b@acme.test", { "me@acme.test": 20, "b@acme.test": 40 }, ["b@acme.test", "40%"], [[true, false], [true, true]]],
+  ["gone@acme.test", { "me@acme.test": 20, "b@acme.test": 40 }, ["me@acme.test", "20%"], [[true, true], [true, false]]],
+  ["b@acme.test", { "me@acme.test": 20 }, ["me@acme.test", "20%"], [[false, false]]], // With one account, there is nothing to pick.
 ];
 for (const [pick, accounts, shown, marked] of KEPT) {
   test(`with ${pick ?? "no"} pick kept and ${Object.keys(accounts).length} accounts, the section shows ${shown[0]} as Herdr starts`, async () => {
@@ -561,7 +563,7 @@ for (const [used, color] of BARS) {
     world.reads.shift()(printed("subscription", { "me@acme.test": used }));
     await Promise.all(start.spawned);
     const { texts, fills } = drawn(section.draw(THEME, false));
-    assert.equal(texts.filter(({ text }) => text === (used === null ? "–" : `${used}%`)).length, 2, "both limits are drawn");
-    assert.deepEqual(fills.filter((fill) => fill !== "chrome" && fill !== "surface"), [color, color]); // Without the section's own, and the bars' tracks.
+    assert.equal(texts.filter(({ text }) => text === (used === null ? "–" : `${used}%`)).length, 1, "only the weekly limit is drawn");
+    assert.deepEqual(fills.filter((fill) => fill !== "chrome" && fill !== "surface"), [color]); // Without the section's own, and the bar's track.
   });
 }
