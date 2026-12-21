@@ -201,14 +201,18 @@ export function chainsBody(t, state, search, cards, starts) {
  * by how many steps they wait, as graphOf in graph.js places them, with those that have no relations in rows under
  * the graph. `width` is the panel's, which those rows wrap to. `lit` has the id of the issue that the pointer is on, or
  * null, as `id`, and what the pointer coming onto a card and leaving it do with the card's id, as `enter` and `leave`.
- * That card, its lines and the cards at their other ends are in the accent colour.
+ * That card, its lines, the cards at their other ends and the cards of its sub-issues are in the accent colour.
  */
 export function dependenciesBody(t, state, search, cards, _starts, width, lit = { id: null, enter() {}, leave() {} }) {
   const { shown, el } = noted(t, state, search);
   const graph = graphOf(shown, state.all ?? [], state.label ?? null, width - 12);
   const litLinks = new Set(graph.links.filter(({ from, to }) => lit.id !== null && (from === lit.id || to === lit.id)));
   const litCards = new Set([...litLinks].flatMap(({ from, to }) => [from, to]));
-  if (graph.cards.some(({ issue }) => issue.id === lit.id) || graph.free.some(({ issue }) => issue.id === lit.id)) litCards.add(lit.id);
+  const showing = [...graph.cards, ...graph.free].map(({ issue }) => issue);
+  if (showing.some(({ id }) => id === lit.id)) {
+    litCards.add(lit.id);
+    for (const { id, parent } of showing) if (parent?.id === lit.id) litCards.add(id);
+  }
   // The repo's card of each issue, by its identifier, as cardedBy in groups.js tells it. One with no number is of no issue.
   const byIdentifier = new Map(cards.filter(({ id }) => id != null).map((one) => [one.id, one]));
   const card = (one) => depCard(t, one, byIdentifier.get(one.issue.identifier) ?? null, litCards.has(one.issue.id), lit);

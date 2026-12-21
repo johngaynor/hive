@@ -257,8 +257,9 @@ export const slicing = answered("main", { status: "done", handoff: "Too big.", s
 /**
  * What `tracker` is asked for then, when the card came from issue 13 in the repo
  * of `checkout`. Linear makes each sub-issue in the team's first status to do,
- * with the label of the repo's space as the fake Linear has it, or with none
- * when `checkout` is null, for a repo that is in no space by then.
+ * with the label of the repo's space, which has no other repo, as the fake Linear
+ * has it, or with none when `checkout` is null, for a repo that is in no space by
+ * then.
  */
 export const slicedIn = (tracker: Chained, checkout: string | null) => {
   const linear = (labels: string[]) => (tracker === LINEAR ? { state: "todo", labels } : {});

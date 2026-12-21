@@ -274,10 +274,10 @@ function oneLine(error: unknown): string {
  * makes one again that a human has renamed, closed or deleted since. `before`
  * are the slices the card was to be broken down into at first, if a human sent
  * it back. What was made of those is never taken for one of these. Each new
- * sub-issue gets `space`, the label of the repo's space, where the tracker has
- * it and reads it, and none when it is null.
+ * sub-issue gets each of `labels`, as issueLabels gives them, that the tracker
+ * has, where it reads them.
  */
-export async function breakDown(link: string, slices: Slice[], before: Slice[], save: () => void, space: string | null): Promise<Issue> {
+export async function breakDown(link: string, slices: Slice[], before: Slice[], save: () => void, labels: string[]): Promise<Issue> {
   const { tracker, issue } = (await findIssue(link))!;
   const open = ({ made }: Slice) => issue.subIssues.find((sub) => sub.id === made?.id && !sub.closed);
   for (const slice of slices.filter(({ linked }) => !linked)) {
@@ -285,7 +285,7 @@ export async function breakDown(link: string, slices: Slice[], before: Slice[], 
       // When hive was stopped before it noted one that it made, the title tells.
       let sub = issue.subIssues.find(({ id, title }) => title === slice.title && !isMadeOf([...before, ...slices], id));
       if (sub === undefined) {
-        sub = { ...(await tracker.addSubIssue(issue, slice.title, slice.text, space)), closed: false, blockers: [] };
+        sub = { ...(await tracker.addSubIssue(issue, slice.title, slice.text, labels)), closed: false, blockers: [] };
         issue.subIssues.push(sub);
       }
       slice.made = { id: sub.id, name: sub.name, title: sub.title, link: sub.link };
@@ -326,20 +326,20 @@ export function startHint({ labelled, readsLabels }: Pick<NewIssue, "labelled" |
  * Puts a routine's card, or a step's for a failed case, in an issue in `place`, as the repo's hive.yaml has it.
  * That is a comment on the open issue with the line `from`, which says where a
  * card came from. With no such issue, it is a new one, with that line as its
- * last. `labelled` is false when the label isn't there, since hive makes none.
- * A new issue also gets `space`, the label of the repo's space, where the
- * tracker has it and reads it, and none when it is null. A comment gets neither.
+ * last. `labelled` is false when `label` isn't there, since hive makes none.
+ * A new issue also gets each of `labels`, as issueLabels gives them, that the
+ * tracker has, where it reads them. A comment gets none of these.
  * Throws a HiveError that says why when it can't, and never makes an issue then,
  * since that could be a second one.
  */
-export async function putInIssue(place: string, { title, text, from, label }: Omit<ReportCard, "place">, space: string | null): Promise<Put> {
+export async function putInIssue(place: string, { title, text, from, label }: Omit<ReportCard, "place">, labels: string[]): Promise<Put> {
   const tracker = TRACKERS.find((tracker) => tracker.isPlace(place))!; // hive.yaml is refused when there is none.
   const open = await tracker.findOpen(place, from);
   if (open !== null) {
     await tracker.addComment(open, text);
     return { issue: open, isNew: false };
   }
-  return { ...(await tracker.addIssue(place, title, `${text}\n\n${from}`, label, space)), isNew: true, readsLabels: tracker.readsLabels };
+  return { ...(await tracker.addIssue(place, title, `${text}\n\n${from}`, label, labels)), isNew: true, readsLabels: tracker.readsLabels };
 }
 
 /**

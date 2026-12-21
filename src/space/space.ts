@@ -237,6 +237,12 @@ export function repoInSpace(checkout: string): RepoInSpace {
   return { space: path.basename(space), own, others, label: others.length > 0 ? `Repo/${own.name}` : null };
 }
 
+/** The labels that an issue made for the repo that `checkout` is of needs for the repo's watch to start it from Todo: its space's, and its own where the space has several repos. It throws as spaceOf does. */
+export function issueLabels(checkout: string): string[] {
+  const { label } = repoInSpace(checkout);
+  return [spaceLabel(checkout), ...(label === null ? [] : [label])];
+}
+
 /** Which repo an issue is for: this one, `other` with which, one that its `Repo/` label names and the space doesn't have, or no one can tell, since it has no `Repo/` label and the space has several repos. `label` is that label as the issue has it, which may name the repo by another link than the first. */
 export type IssueRepo = { is: "own" } | { is: "other"; repo: LinkedRepo; label: string } | { is: "unknown"; label: string } | { is: "unlabelled" };
 
