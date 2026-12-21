@@ -12,7 +12,7 @@ import type { IssueName } from "../trackers/tracker.ts";
 import { hasCard, howStand, madeSoFar, makeSlices, startFree } from "./breakdown.ts";
 import { headOf } from "./card.ts";
 import { keepOutput, startApart, underWay } from "./detach.ts";
-import type { Kept } from "./detach.ts";
+import type { Apart, Kept } from "./detach.ts";
 import { startStepsCard } from "./issue-start.ts";
 import { MOST_TIMES, isFinished, issuesShown, position, waitsFor } from "./position.ts";
 import { runCard } from "./run.ts";
@@ -34,6 +34,8 @@ export type Tell = {
   doing: (text: string) => void;
   /** Prints a step's hand-off. */
   handoff: (handoff: Handoff) => void;
+  /** Prints what a hive that was started apart has said, as it said it, on stdout or stderr, and gives back the exit code for this one. */
+  apart: (apart: Apart) => number;
   /** How hive is run, to start a command to copy with. */
   hive: string;
 };
