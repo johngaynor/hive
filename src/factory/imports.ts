@@ -41,9 +41,9 @@ export function readImports(folder: string): { imports: Import[]; problems: stri
   try {
     names = readdirSync(path.join(folder, FOLDER));
   } catch (error) {
-    // A link that leads nowhere is ENOENT too, but the factory does mean to import something.
-    const isLink = lstatSync(path.join(folder, FOLDER), { throwIfNoEntry: false }) !== undefined;
-    if ((error as NodeJS.ErrnoException).code === "ENOENT" && !isLink) return { imports: [], problems: [] };
+    // A link that leads nowhere is ENOENT too, but the factory does mean to import something. After any other error, such as in a folder that the user can't open, lstat could fail as well.
+    const isGone = (error as NodeJS.ErrnoException).code === "ENOENT" && lstatSync(path.join(folder, FOLDER), { throwIfNoEntry: false }) === undefined;
+    if (isGone) return { imports: [], problems: [] };
     return { imports: [], problems: [`${FOLDER}: it can't be read: ${(error as Error).message}`] };
   }
   const files = names

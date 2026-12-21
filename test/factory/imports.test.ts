@@ -1,6 +1,6 @@
 // Starts hive: imports
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -61,8 +61,18 @@ for (const [what, files, problems] of WRONG) {
   });
 }
 
-/** Each row is something in a factory's folder that can't be read, how it is made there, and the start of its problem. */
-const UNREADABLE: [what: string, make: (folder: string) => void, start: string][] = [
+/** Takes from the user what `mode` leaves out for a file or folder, and gives it back, for the test to open again. */
+function closed(file: string, mode = 0o000): string {
+  chmodSync(file, mode);
+  return file;
+}
+
+/** Each row is something of a factory's folder that can't be read, how it is made there, which gives what it closed by its mode, and the start of its problem. */
+const UNREADABLE: [what: string, make: (folder: string) => string | void, start: string][] = [
+  ["a factory's folder that is closed", (folder) => closed(folder), "imports: it can't be read: EACCES"],
+  ["a factory's folder that can be listed but not opened", (folder) => closed(withImports(folder, { "base.yaml": RIGHT }), 0o600), "imports: it can't be read: EACCES"],
+  ["an imports that is closed", (folder) => closed(path.join(withImports(folder, {}), "imports")), "imports: it can't be read: EACCES"],
+  ["an import file that is closed", (folder) => closed(path.join(withImports(folder, { "base.yaml": RIGHT }), "imports/base.yaml")), "imports/base.yaml: it can't be read: EACCES"],
   ["an import file that is a folder", (folder) => mkdirSync(path.join(folder, "imports/base.yaml"), { recursive: true }), "imports/base.yaml: it can't be read: EISDIR"],
   ["an import file that is a link to nothing", (folder) => symlinkSync("nowhere", path.join(withImports(folder, {}), "imports/base.yaml")), "imports/base.yaml: it can't be read: ENOENT"],
   ["an imports that is a file", (folder) => writeFileSync(path.join(folder, "imports"), ""), "imports: it can't be read: ENOTDIR"],
@@ -72,10 +82,16 @@ const UNREADABLE: [what: string, make: (folder: string) => void, start: string][
 for (const [what, make, start] of UNREADABLE) {
   test(`${what} is a problem`, (t) => {
     const folder = tempFolder(t);
-    make(folder);
-    const { imports, problems } = readImports(folder);
-    assert.deepEqual(imports, []);
-    assert.deepEqual(problems.map((problem) => problem.slice(0, start.length)), [start]);
+    const shut = make(folder);
+    try {
+      const { imports, problems } = readImports(folder);
+      assert.deepEqual(imports, []);
+      assert.deepEqual(problems.map((problem) => problem.slice(0, start.length)), [start]);
+      // As hive factories needs it, to go on with the other factories.
+      assert.throws(() => readFactory(folder), (error) => error instanceof FactoryError && error.problems.includes(problems[0]!));
+    } finally {
+      if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
+    }
   });
 }
 
