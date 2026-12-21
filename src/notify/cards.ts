@@ -16,8 +16,8 @@ import type { Button, Sending } from "./notifier.ts";
 /** The events that the human is pinged for, with sound. The others come with none. */
 export const PINGS: EventName[] = ["needs-human", "failed", "waiting-on-you"];
 
-/** What a button does, by the letter that its data ends with. No button is made with `g` or `x` any more: they are the Merge and Cancel under the question that Merge asked before it merged in one tap, which older messages may still show. */
-const ACTIONS = { y: "Yes", a: "Approve", r: "Resume", s: "Stop", m: "Merge", g: "Merge", x: "Cancel" } as const;
+/** What a button does, by the letter that its data ends with. No button of an event's message is made with `g` or `x` any more: they are the Merge and Cancel under the question that Merge asked before it merged in one tap, which older messages may still show. The brief's Help all is `h`, which asks first, and the Help all under that question is `d`, beside its Cancel, `x`. */
+const ACTIONS = { y: "Yes", a: "Approve", r: "Resume", s: "Stop", m: "Merge", g: "Merge", x: "Cancel", h: "Help all", d: "Help all" } as const;
 export type Letter = keyof typeof ACTIONS;
 
 /** The letters of the buttons that merge, or of an older message's Cancel, which act on the pull request and run no command. */
@@ -59,9 +59,29 @@ export interface Sent {
   merge?: Omit<Offer, "held">;
   /** Set once a tap on its Merge has merged, so that another tap is passed over. */
   merged?: true;
-  /** Of the brief: the worktree and name of each card that it lists, in its order, which its buttons hold the index of. A brief is of no card itself, so its `worktree` is null. */
-  cards?: { worktree: string; name: string }[];
+  /** Of the brief: each card that it lists, in its order, which its buttons hold the index of. A brief is of no card itself, so its `worktree` is null. */
+  cards?: Listed[];
+  /** Of the brief: set once its Help all has run, so that another tap is passed over. */
+  helped?: true;
 }
+
+/** A card that the brief lists, as it is kept. */
+export interface Listed {
+  worktree: string;
+  name: string;
+  /** What its button is named: the card's issue, or else its name. A brief from before hive kept it has none. */
+  label?: string;
+  /** Its keys and the one safe action that Help all takes on it, from the message that it had as the brief was sent. A card with none has no `action`. */
+  keys?: Keys;
+  action?: Helping;
+}
+
+/** The letters of the actions that Help all takes: Yes, Approve and Resume. It never merges, and never stops a card. */
+export type Helping = "y" | "a" | "r";
+export const HELPING: Helping[] = ["y", "a", "r"];
+
+/** What Help all says it would do with the letter `action`, such as `Yes on LAB-12`. */
+export const helpingOf = (action: Helping, label: string): string => `${ACTIONS[action]} on ${label}`;
 
 /** How the card in `worktree` stands now, as the Dashboard reads it, or null when there is none there or it can't be read. The Dashboard's code is loaded only then, so that a hive with no panel beside it runs as ever until an event of a card comes. */
 export async function standOf(worktree: string): Promise<Card | null> {
@@ -112,7 +132,7 @@ export const cardDataOf = (n: number, index: number): string => `${n}:c${index}`
 
 /** What a press's data asks of which message: a button that acts, or one of the brief's, by the index of its card. Null when it is no such data. */
 export function pressOf(data: string): { n: number; letter: Letter } | { n: number; card: number } | null {
-  const [, n, letter] = /^(\d+):([yarsmgx])$/.exec(data) ?? [];
+  const [, n, letter] = /^(\d+):([yarsmgxhd])$/.exec(data) ?? [];
   if (n !== undefined) return { n: Number(n), letter: letter as Letter };
   const [, of, card] = /^(\d+):c(\d+)$/.exec(data) ?? [];
   return of === undefined ? null : { n: Number(of), card: Number(card) };
@@ -122,7 +142,7 @@ export function pressOf(data: string): { n: number; letter: Letter } | { n: numb
 export type Asked = { letter: Letter } | { reply: string };
 
 /** The command that does what was asked of `sent`, in the card's worktree, and how it is shown, or why it isn't run, as the card stands now. */
-export function wayOf(sent: Sent, asked: Asked, card: Card | null): { command: string[]; shown: string } | { not: string } {
+export function wayOf(sent: Pick<Sent, "worktree" | "keys">, asked: Asked, card: Card | null): { command: string[]; shown: string } | { not: string } {
   if (sent.worktree === null) return { not: "Not sent: this message is of no card." };
   if (card === null) return { not: "Not sent: the card is no longer there." };
   const stands = `${card.status}${card.text === "" ? "" : `: ${card.text}`}`;

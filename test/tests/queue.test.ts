@@ -73,9 +73,11 @@ test("a table from before a run outlasted its dispatcher can be opened, and then
   t.after(queue.close);
   const added = queue.add("B", "/b", ["tests", "step"]);
   assert.equal(queue.next("mini", [], "a process", "a take"), added);
+  const shard = queue.add("C", "/c", [], "2/4");
   assert.deepEqual(queue.left(), [
-    { id: 1, checkout: null, areas: [], by: { worker: "this Mac", process: "", take: "" } },
-    { id: added, checkout: "/b", areas: ["tests", "step"], by: { worker: "mini", process: "a process", take: "a take" } },
+    { id: 1, checkout: null, areas: [], shard: "", by: { worker: "this Mac", process: "", take: "" } },
+    { id: added, checkout: "/b", areas: ["tests", "step"], shard: "", by: { worker: "mini", process: "a process", take: "a take" } },
+    { id: shard, checkout: "/c", areas: [], shard: "2/4", by: null },
   ]);
 });
 

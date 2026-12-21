@@ -21,11 +21,14 @@
 # stdin stays open for as long as the worker wants the run, so the run stops when
 # stdin ends, which it also does when the worker is killed.
 #
-# It exits as the tests did. 255 says they didn't run.
+# It exits as the tests did. 255 says they didn't run, and 254 that it ended them
+# itself, as above. Tests that exit with either have failed, and it exits with 1.
 #
 # With run as $2, it runs the tests: those of the areas that come after it, or
-# all of them when none do. With check as $2, it only says whether this machine
-# can take a run, by how it exits.
+# all of them when none do. With $shard set before this script, such as to 2/4,
+# they get TEST_SHARD=2/4, and run only that shard of the files. Without it, they
+# get no TEST_SHARD, even when the worker has one. With check as $2, it only says
+# whether this machine can take a run, by how it exits.
 # No $2 is a run of all the tests. A hive that was updated while it goes on, such
 # as a worker, gives none, as it reads this file anew for each run.
 #
@@ -60,6 +63,7 @@ book=$books/$this_run
 name=$1
 what=${2-run}
 areas=${*:3}
+shard=${shard-}
 watcher=
 counter=
 testing=
@@ -225,14 +229,22 @@ keep() {
 # times says how much processor time this shell has taken, and then, in a line of
 # its own, how much all that it has waited for has.
 # The areas are in the text of the command, since shells such as fish have no $@.
-# hive lets through only names that mean nothing to a shell (see AREA in tests.ts).
+# hive lets through only names that mean nothing to a shell (see AREA in tests.ts),
+# and only a shard such as 2/4 (see IS_SHARD in reach.ts), which this checks again.
 # env takes out hive's keys, which the shell's profile may have set. The worker
 # says which in keyless, but for one from before an update. unset isn't in fish.
 just_test() {
   export HIVE_TESTS_REPORT=$report
   # Nor does it give the tests what reaches GitHub, which a profile may set again.
-  local command="exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK just test $areas"
+  local sharding="-u TEST_SHARD"
+  if [ -n "$shard" ]; then
+    [[ $shard =~ ^[0-9]+/[0-9]+$ ]] || return 255
+    sharding="TEST_SHARD=$shard"
+  fi
+  local command="exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK $sharding just test $areas"
   if [ "$sandboxing" = own ]; then
+    # Of the home folder, the tests can write only the run's own folder, with their checkout and report, and the caches.
+    writable=$own
     sandbox_args
     HIVE_SANDBOX=$sealed "$sandbox" "${args[@]}" "${SHELL:-bash}" -lc "$command" 3<&- 4<&-
   else
@@ -318,5 +330,6 @@ load=$(cat "$book/load" 2> /dev/null)
 sample end
 load_mark
 [ "$code" != 255 ] || code=1
-[ ! -e "$book/overdue" ] || [ "$code" != 0 ] || code=1
+[ "$code" != 254 ] || code=1
+[ ! -e "$book/overdue" ] || code=254
 exit "$code"
