@@ -1,8 +1,8 @@
-// The types of a card's saved run. Only types are here, so that what imports
-// them gets nothing of card.ts and step.ts when it runs.
+// The types of a card's saved run, with its hand-offs, and what they hold. Only
+// types are here, and they import only those of trackers/tracker.ts, so that
+// any module can import them without importing anything that imports it back.
 
-import type { Closing } from "./card.ts";
-import type { Handoff } from "./step.ts";
+import type { IssueName } from "../trackers/tracker.ts";
 
 /** A card on its way through a factory. Where it has got to follows from its hand-offs. */
 export interface Run {
@@ -58,4 +58,124 @@ export interface Told {
 export interface Merged extends Pick<Run, "factory" | "card"> {
   /** The issues above its own that were closed too, so that what they blocked is to be started as well. */
   parents: Pick<Closing, "name" | "link">[];
+}
+
+/** How a step ended. */
+export interface Handoff {
+  step: string;
+  /** What the step hands on, what it asks the human, or why it failed. */
+  text: string;
+  /** What the human needs to know at a glance, in at most five lines that aren't empty: what the card set out to do, what has happened so far, and what it needs from them. Only a step that stopped for the human, or that was done at a step with a gate, has one, and only when it gave one. */
+  brief?: string;
+  /** Where the card goes next, or null when the step isn't done. */
+  next: string | null;
+  /** Whether it stopped to ask the human something. It runs again with their answer. */
+  needsHuman?: boolean;
+  /** What it breaks the card down into, to be made sub-issues. The card then ends there. */
+  slices?: Slice[];
+  /** The cards that it gave beside what it asks the human. The end of `text` shows them, as cardsShown has them, but for a reviewer's line of where the app is on the tailnet, which comes after them. */
+  cards?: CaseCard[];
+  /** The Claude Code session that ran it. */
+  session: string;
+  /** What that session had cost by then, in US dollars, with the steps it ran before. */
+  sessionCost?: number;
+  /** The newest commit in the worktree as the step began, when its agent isn't the factory's main one. The watch takes that as what was reviewed. A hand-off saved before hive kept this has none. */
+  commit?: string;
+  /** What the human said to what it asked, or at each of the step's gates, in turn. */
+  answers: string[];
+  /** What the watch saw go wrong since, which sends the card back to this step. */
+  note?: Note;
+  /** Whether the watch has seen since that what the card was sent back for is put right. */
+  settled?: boolean;
+  /** Whether the human had the run go on from here after it stopped. */
+  resumed?: boolean;
+  /** The question that hive posted on the card's issue as it stopped here, the last one when it stopped more than once. */
+  question?: Question;
+  /** That hive has tried to mark the card's issue as blocked by the issues that its cards are in, as it waits for them, with why that failed, if it did. Not there until it was tried, and it is tried only once. */
+  blocking?: { why?: string };
+  /** That the watch has ended the wait for the issues that its cards are in, with those that were closed by then. With `fixed`, each was closed as done, so the card goes on by itself. Without it, the card asks the human. */
+  waited?: { closed: IssueName[]; fixed?: true };
+  /** Whether the step, which asked the human, said that a plain yes takes the answer it recommends. A hand-off that doesn't say so has none. */
+  recommends?: true;
+  /** How many answers there were when hive last wrote in the events file that the run waits for the human here, so that the same stop isn't written twice. */
+  noted?: number;
+}
+
+/** A card that a step's agent wrote for a case that failed, which hive puts in an issue where the repo says to, or else leaves for the human to make. */
+export interface CaseCard {
+  title: string;
+  text: string;
+  /** The test's file from the repo's root and its full name, just as the log prints it. */
+  case: string;
+  /** What became of it, once hive has seen to it. Not there until then, as when hive was stopped first. */
+  put?: CardPut;
+}
+
+/**
+ * What became of a card that a step gave: hive made an issue of it, added it to
+ * the open issue for its case as a comment, or found that this run had put it in
+ * an issue already. Or it is only in the hand-off, since the repo names no place
+ * for it, or with why it couldn't be put in one.
+ */
+export type CardPut =
+  | { issue: IssueName; how: "made"; labelled: boolean; readsLabels: boolean; start?: CardStart }
+  | { issue: IssueName; how: "added" | "before" }
+  | { printed: true }
+  | { why: string };
+
+/**
+ * What came of the start of the card of an issue that hive made: it started at
+ * the step `started`, with the line `runs` that says where it runs and through
+ * whose factory, something else such as a watch started it first, or it
+ * couldn't be started, with why, and its worktree when it got one. Not there
+ * until the start was tried. Once it is there, the start isn't tried again. One
+ * saved before hive kept `runs` has none.
+ */
+export type CardStart = { started: string; runs?: string | undefined } | { elsewhere: true } | { why: string; folder?: string };
+
+/** What a step asked, or a gate after it, as a comment on the card's issue. */
+export interface Question {
+  /** The comment's id, in the issue's tracker. */
+  comment: string;
+  /** How many answers the hand-off had when it was asked, so that a gate after one that was answered is a question of its own. */
+  answers: number;
+  /** Whether its thread has been seen to since it was answered. */
+  settled?: boolean;
+}
+
+/** Something wrong with a card's pull request, or a review of it by the human that asks for changes. */
+export interface Note {
+  /** What it is, in a word or two. Together with the commit, it says whether the card was sent back for it before. */
+  problem: string;
+  /** The pull request's newest commit when it was seen. */
+  commit: string;
+  /** What the step's agent is told. */
+  text: string;
+  /** GitHub's id of the human's review, when that is what it is, so that no review sends the card back twice. */
+  review?: string;
+}
+
+/** A part of a card that is broken down, to be made a sub-issue and then a card of its own. */
+export interface Slice {
+  title: string;
+  text: string;
+  /** The slices that have to be merged before it, by their numbers, where the first is 1. */
+  needs: number[];
+  /** The sub-issue it was made, once it is. */
+  made?: IssueName;
+  /** Whether that is marked as blocked by those it needs too, so that nothing is left to do. */
+  linked?: boolean;
+  /** What came of its start, once the breakdown has seen to that: it has a card, or it was left, to the human or to a merge. Neither is tried again. */
+  start?: "started" | "left";
+}
+
+/** What became of the issue that a card came from, or of one above that, once the card had merged. */
+export interface Closing {
+  /** What its tracker calls it, such as `#12`. */
+  name: string;
+  link: string;
+  /** Whether hive closed it just then, or it was closed before that. Null when it is still open. */
+  closed: "now" | "before" | null;
+  /** Why hive couldn't close it, when it couldn't. */
+  why?: string;
 }

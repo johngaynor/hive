@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import type { Closing } from "../../src/card/card.ts";
+import type { Closing } from "../../src/card/run-types.ts";
 import { readDid } from "../../src/card/log.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { holdOf, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";

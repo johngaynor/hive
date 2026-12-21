@@ -3,8 +3,8 @@
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { linked, sourceOf, startHint } from "./card.ts";
-import type { Slice } from "./card.ts";
+import { linked, startHint } from "./card.ts";
+import { sourceOf } from "./source.ts";
 import { ALLOWED, ALLOWED_NO_PUSH, TESTS, runSession } from "../agent/claude.ts";
 import type { SessionSpec } from "../agent/claude.ts";
 import { COMMANDS_FILE, readRepo } from "../spec/commands.ts";
@@ -14,111 +14,16 @@ import { END } from "../spec/factory.ts";
 import type { Agent, Factory, Step } from "../spec/factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
-import type { Run, Told } from "./run-types.ts";
+import type { CardStart, CaseCard, Handoff, Run, Slice, Told } from "./run-types.ts";
 import { freeKeptSlot } from "./kept.ts";
 import { appLine, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../spec/services.ts";
 import { otherReposOf, spaceGuidance } from "../spec/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../spec/space.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 
-/** How a step ended. */
-export interface Handoff {
-  step: string;
-  /** What the step hands on, what it asks the human, or why it failed. */
-  text: string;
-  /** What the human needs to know at a glance, in at most five lines that aren't empty: what the card set out to do, what has happened so far, and what it needs from them. Only a step that stopped for the human, or that was done at a step with a gate, has one, and only when it gave one. */
-  brief?: string;
-  /** Where the card goes next, or null when the step isn't done. */
-  next: string | null;
-  /** Whether it stopped to ask the human something. It runs again with their answer. */
-  needsHuman?: boolean;
-  /** What it breaks the card down into, to be made sub-issues. The card then ends there. */
-  slices?: Slice[];
-  /** The cards that it gave beside what it asks the human. The end of `text` shows them, as cardsShown has them, but for a reviewer's line of where the app is on the tailnet, which comes after them. */
-  cards?: CaseCard[];
-  /** The Claude Code session that ran it. */
-  session: string;
-  /** What that session had cost by then, in US dollars, with the steps it ran before. */
-  sessionCost?: number;
-  /** The newest commit in the worktree as the step began, when its agent isn't the factory's main one. The watch takes that as what was reviewed. A hand-off saved before hive kept this has none. */
-  commit?: string;
-  /** What the human said to what it asked, or at each of the step's gates, in turn. */
-  answers: string[];
-  /** What the watch saw go wrong since, which sends the card back to this step. */
-  note?: Note;
-  /** Whether the watch has seen since that what the card was sent back for is put right. */
-  settled?: boolean;
-  /** Whether the human had the run go on from here after it stopped. */
-  resumed?: boolean;
-  /** The question that hive posted on the card's issue as it stopped here, the last one when it stopped more than once. */
-  question?: Question;
-  /** That hive has tried to mark the card's issue as blocked by the issues that its cards are in, as it waits for them, with why that failed, if it did. Not there until it was tried, and it is tried only once. */
-  blocking?: { why?: string };
-  /** That the watch has ended the wait for the issues that its cards are in, with those that were closed by then. With `fixed`, each was closed as done, so the card goes on by itself. Without it, the card asks the human. */
-  waited?: { closed: IssueName[]; fixed?: true };
-  /** Whether the step, which asked the human, said that a plain yes takes the answer it recommends. A hand-off that doesn't say so has none. */
-  recommends?: true;
-  /** How many answers there were when hive last wrote in the events file that the run waits for the human here, so that the same stop isn't written twice. */
-  noted?: number;
-}
-
-/** A card that a step's agent wrote for a case that failed, which hive puts in an issue where the repo says to, or else leaves for the human to make. */
-export interface CaseCard {
-  title: string;
-  text: string;
-  /** The test's file from the repo's root and its full name, just as the log prints it. */
-  case: string;
-  /** What became of it, once hive has seen to it. Not there until then, as when hive was stopped first. */
-  put?: CardPut;
-}
-
-/**
- * What became of a card that a step gave: hive made an issue of it, added it to
- * the open issue for its case as a comment, or found that this run had put it in
- * an issue already. Or it is only in the hand-off, since the repo names no place
- * for it, or with why it couldn't be put in one.
- */
-export type CardPut =
-  | { issue: IssueName; how: "made"; labelled: boolean; readsLabels: boolean; start?: CardStart }
-  | { issue: IssueName; how: "added" | "before" }
-  | { printed: true }
-  | { why: string };
-
-/**
- * What came of the start of the card of an issue that hive made: it started at
- * the step `started`, with the line `runs` that says where it runs and through
- * whose factory, something else such as a watch started it first, or it
- * couldn't be started, with why, and its worktree when it got one. Not there
- * until the start was tried. Once it is there, the start isn't tried again. One
- * saved before hive kept `runs` has none.
- */
-export type CardStart = { started: string; runs?: string | undefined } | { elsewhere: true } | { why: string; folder?: string };
-
 /** Whether hive has seen to all of the card: it is put in an issue, or left in the hand-off, and the card of an issue that it made was started, or that was tried. */
 export function isSeenTo({ put }: CaseCard): boolean {
   return put !== undefined && !("how" in put && put.how === "made" && put.start === undefined);
-}
-
-/** What a step asked, or a gate after it, as a comment on the card's issue. */
-export interface Question {
-  /** The comment's id, in the issue's tracker. */
-  comment: string;
-  /** How many answers the hand-off had when it was asked, so that a gate after one that was answered is a question of its own. */
-  answers: number;
-  /** Whether its thread has been seen to since it was answered. */
-  settled?: boolean;
-}
-
-/** Something wrong with a card's pull request, or a review of it by the human that asks for changes. */
-export interface Note {
-  /** What it is, in a word or two. Together with the commit, it says whether the card was sent back for it before. */
-  problem: string;
-  /** The pull request's newest commit when it was seen. */
-  commit: string;
-  /** What the step's agent is told. */
-  text: string;
-  /** GitHub's id of the human's review, when that is what it is, so that no review sends the card back twice. */
-  review?: string;
 }
 
 /** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web. Any other agent starts a fresh one. */
