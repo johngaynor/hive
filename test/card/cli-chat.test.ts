@@ -13,14 +13,27 @@ import { git } from "../../src/git/git.ts";
 import { isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, modeOf, newRun, ownSpaceFolder, setEnv, until } from "../fake-claude.ts";
+import { IN_CHAT, clonedRepo, fakeClaude, fromChat, fromShell, ghIssue, linkSecondRepo, modeOf, newRun, ownSpaceFolder, setEnv, until } from "../fake-claude.ts";
 import { FACTORY, asks, hive, twoSlices, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
 /** Each row is a command that goes on with a card, the hand-offs that the card has by then, and where the command is run, given the repo's main folder and the card's worktree. With null, the command starts the card. */
-const FROM_CHAT: [args: string[], handoffs: Run["handoffs"] | null, where: [name: string, (checkout: string, folder: string) => string]][] = [
+const FROM_CHAT: [args: string[], handoffs: Run["handoffs"] | null, where: [name: string, (checkout: string, folder: string, t: TestContext) => string]][] = [
   [["run", FACTORY, "A card"], null, ["the repo's main folder", (checkout) => checkout]],
   [["run", "A card"], null, ["its space's folder", ownSpaceFolder]],
+  [
+    ["run", "--repo", "web", "A card"],
+    null,
+    [
+      "the folder of its space with several repos",
+      (checkout, _, t) => {
+        const space = ownSpaceFolder(checkout);
+        linkSecondRepo(t, space, checkout);
+        symlinkSync(checkout, path.join(space, "repos/web")); // The link that it has already is named at random.
+        return space;
+      },
+    ],
+  ],
   [["answer", "A number."], [{ step: "plan", text: "Which?", next: null, needsHuman: true, session: "main", answers: [] }], ["the card's worktree", (_, folder) => folder]],
   [["resume"], [{ step: "plan", text: "No.", next: null, session: "main", answers: [] }], ["the card's worktree", (_, folder) => folder]],
 ];
@@ -34,7 +47,7 @@ for (const [args, handoffs, [where, from]] of FROM_CHAT) {
       saveRun({ ...newRun("A card", folder), handoffs });
     }
 
-    const { chat, printed } = await fromChat(from(checkout, folder), ...args);
+    const { chat, printed } = await fromChat(from(checkout, folder, t), ...args);
     remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
     const says = `${handoffs === null ? `The card runs in ${folder}, on the branch card/a-card, through hive's factory default.\n` : ""}Running plan, with foreman.`;
     assert.ok(printed.startsWith(says), printed);
@@ -179,7 +192,17 @@ function leftOutputs(checkout: string): string[] {
 const NO_STEP: [what: string, args: string[], where: (t: TestContext, checkout: string, folder: string) => string, code: number, says: RegExp][] = [
   ["run of a card that was started before", ["run", FACTORY, "A card"], (_, checkout) => checkout, 1, /^There is a branch card\/a-card already\./],
   ["run with a link that can't be read", ["run", FACTORY, "https://example.com/orders"], (_, checkout) => checkout, 1, /^hive can't read a card from /],
-  ["resume in a checkout with no run", ["resume"], (_, checkout) => checkout, 1, /^This checkout has no run\./],
+  [
+    "run with no --repo, in the folder of a space with several repos,",
+    ["run", "Another card"],
+    (t, checkout) => {
+      linkSecondRepo(t, ownSpaceFolder(checkout), checkout);
+      return ownSpaceFolder(checkout);
+    },
+    1,
+    /^The space \S+ has several repos, so hive can't tell which one this card is for:\n[^]*\nName the repo: hive run --repo <name> "<card>"\n$/,
+  ],
+  ["resume in a checkout with no run",["resume"], (_, checkout) => checkout, 1, /^This checkout has no run\./],
   [
     "answer to a card that is running",
     ["answer", "yes"],
