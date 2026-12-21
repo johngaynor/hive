@@ -19,6 +19,7 @@ import { clonedRepo, fakeGh, ghPull, newRun } from "../fake-claude.ts";
 import { fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram } from "../fake-telegram.ts";
 import { commitFiles } from "../fake-watch.ts";
+import { kept } from "./notifier-shared.ts";
 
 const PAIRED = 111;
 const URL = "https://gh.test/1";
@@ -131,10 +132,12 @@ async function sent(t: TestContext, group = false) {
   const telegram = fresh(t, group);
   const card = waiting(t); // First, so that the notifier has its gh.
   const notifier = await startNotifier(t, telegram);
+  telegram.slow(500); // As on a busy machine: the notifier keeps the message well after the fake has it.
   const { id: _id, time: _time, event: name, ...fields } = card.event(); // noteEvent gives it an id and a time of its own.
   noteEvent(name, () => fields);
   await until("the message is sent", () => sentOf(telegram).length === 1);
   const message = sentOf(telegram)[0]!;
+  await kept(1);
   const press = (letter: string, sender = PAIRED) => telegram.press(group ? GROUP : PAIRED, 1, `1:${letter}`, sender);
   const edited = async (count: number) => {
     await until(`the message is edited ${count} times`, () => editsOf(telegram).length >= count, 30);
