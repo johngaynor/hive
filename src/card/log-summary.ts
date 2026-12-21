@@ -69,18 +69,30 @@ function flakyLine(runs: Entry[]): string {
  * nor a line with no tree, as those from before hive kept it.
  */
 function flaky(entries: Entry[]): Entry[] {
+  return flakyPairs(entries).flatMap(({ failed }) => failed);
+}
+
+/** A flaky run: a passed line, and the failed lines of the runs before it that it makes flaky, as flaky finds them. */
+export interface FlakyPair {
+  passed: Entry;
+  failed: Entry[];
+}
+
+/** Each passed line of `entries` that makes a run before it flaky, as flaky says, with the failed lines that it does, in the log's order. */
+export function flakyPairs(entries: Entry[]): FlakyPair[] {
   const full = (entry: Entry) => entry.step.endsWith("/tests") && entry.areas === undefined && typeof entry.tree === "string";
   /** What a run is of: a card's run, or a routine by its name. */
   const of = ({ card, run, step }: Entry) => (typeof card === "string" ? `card ${card}\n${run}` : `routine ${step}`);
   /** The failed runs not yet followed by a pass, by what they are of and their tree. */
   const waiting = new Map<string, Entry[]>();
-  const found: Entry[] = [];
+  const found: FlakyPair[] = [];
   for (const entry of entries) {
     if (!full(entry)) continue;
     const key = `${of(entry)}\n${entry.tree}`;
     if (entry.event === "failed") waiting.set(key, [...(waiting.get(key) ?? []), entry]);
     else if (entry.event === "passed") {
-      found.push(...(waiting.get(key) ?? []));
+      const failed = waiting.get(key) ?? [];
+      if (failed.length > 0) found.push({ passed: entry, failed });
       waiting.delete(key);
     }
   }

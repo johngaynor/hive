@@ -1,0 +1,66 @@
+// Files the tests of a flaky run of a card as cards: when a run of all the
+// tests passes on the same code as a run of them that failed in the same run of
+// the card, as hive log counts it, each test that failed goes to the repo's
+// place for issues, as the pr step's cards for a case that the change doesn't
+// explain do. Each is a case of its own, so the open issue for it gets a comment.
+
+import path from "node:path";
+import { fromOfCase, headOf, putInIssue } from "./card.ts";
+import type { FailedTest } from "./log.ts";
+import { linesOf, logOf, readLog } from "./log.ts";
+import { flakyPairs } from "./log-summary.ts";
+import type { Run } from "./run-types.ts";
+import { readRepo } from "../spec/commands.ts";
+import { readFactory } from "../spec/factory.ts";
+import { worktreesOf, wrongWith } from "../git/worktree.ts";
+
+/**
+ * Files each test that failed in the runs that the newest passed run of all the
+ * tests of `run`, in `checkout`, makes flaky, and says on stderr where each went.
+ * It files nothing when that run makes none flaky, when those named no test, or
+ * when the repo's hive.yaml names no place for issues. When filing fails, it says
+ * why once on stderr and files no more. It never throws.
+ */
+export async function fileFlaky(checkout: string, run: Run): Promise<void> {
+  try {
+    const lines = linesOf(run, readLog(logOf(checkout)));
+    const last = lines.findLast(({ step, event }) => step.endsWith("/tests") && (event === "passed" || event === "failed"));
+    const pair = flakyPairs(lines).at(-1);
+    if (last === undefined || pair?.passed !== last) return; // The newest run didn't pass, or made no run flaky.
+    const tests = new Map<string, FailedTest>();
+    for (const { failedTests } of pair.failed) for (const test of failedTests ?? []) tests.set(caseOf(test), test);
+    if (tests.size === 0) return;
+    const place = readRepo(checkout).issues;
+    if (place === null) return;
+    const repo = path.basename(worktreesOf(checkout).repo);
+    const label = Object.values(readFactory(run.factory).steps).find(({ card }) => card !== "")?.card ?? "";
+    const step = last.step.slice(0, -"/tests".length);
+    const { id } = headOf(run.card);
+    for (const [testCase, { name }] of tests) {
+      const title = `Fix the flaky test: ${name}`;
+      const text = cardText({ step, card: id, testCase, commit: last.commit, uncommitted: last.uncommitted === true });
+      const put = await putInIssue(place, { title, text, label, from: fromOfCase(repo, testCase) }, null);
+      const { name: issue, title: its, link } = put.issue;
+      const how = put.isNew ? "hive made it an issue" : "hive added it as a comment to the open issue for its case";
+      console.error(`The tests failed on this same code in an earlier run, so ${testCase} is flaky, and ${how}: ${issue} ${its}, ${link}`);
+    }
+  } catch (error) {
+    console.error(`hive couldn't file the tests that failed on this same code in an earlier run as cards: ${wrongWith(error)}`);
+  }
+}
+
+/** The case of a test that failed, as the pr step's cards have it: its file from the repo's root and its full name, or the name alone when the report gave no file. */
+function caseOf({ name, file }: FailedTest): string {
+  return file === undefined ? name : `${file} > ${name}`;
+}
+
+/** The text of the card for a test of a flaky run, in the form of factories/default/stages/pr.md for a case that the change doesn't explain. It names no folder or machine, since the issue can be public. */
+function cardText({ step, card, testCase, commit, uncommitted }: { step: string; card: string | null; testCase: string; commit: string | undefined; uncommitted: boolean }): string {
+  const where = card === null ? `the ${step} step of a card` : `the ${step} step of the card ${card}`;
+  const on = commit === undefined ? "" : `It ran on the commit ${commit}${uncommitted ? ", with changes that weren't committed yet" : ""}.\n\n`;
+  return [
+    `A run of all the tests failed in ${where}, and the next run of all of them passed on the same code.`,
+    `The case:\n\n\`\`\`\n${testCase}\n\`\`\``,
+    `${on}The same code passed in the next run, with nothing changed in between, so the card's change doesn't explain the failure.`,
+  ].join("\n\n");
+}
