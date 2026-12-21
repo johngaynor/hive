@@ -14,6 +14,7 @@ import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { dispatch } from "../../src/tests/dispatcher.ts";
 import { openQueue } from "../../src/tests/queue.ts";
 import { DISPATCHING, HOST, PROTOCOL, asText, dispatcherFile } from "../../src/tests/reach.ts";
+import { standsHere } from "../../src/tests/stands.ts";
 import { lock } from "../../src/lock.ts";
 import { saveRun } from "../../src/card/run-file.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
@@ -126,6 +127,26 @@ for (const [what, shards, areas, routine, dispatcher] of AS_ONE) {
     assert.equal(status, 0, stdout + stderr);
     assert.deepEqual(shardsIn(home), ["none"]);
     if (dispatcher) assert.deepEqual(statuses(home), ["passed"]);
+  });
+}
+
+/** Each row is a run: how many shards its repo's hive.yaml splits the tests into, the areas that it runs, and the areas and shard that the dispatcher says of the machine that runs it. */
+const SAYS_OF_RUN: [what: string, shards: number | undefined, areas: string[], says: [areas: string[], shard: string]][] = [
+  ["a shard", 2, [], [[], "1/2"]],
+  ["a run of some areas", 2, ["tests"], [["tests"], ""]],
+  ["a run of all the tests as one", undefined, [], [[], ""]],
+];
+
+for (const [what, shards, areas, says] of SAYS_OF_RUN) {
+  test(`the dispatcher says the areas and the shard of ${what} on the machine that runs it`, async (t) => {
+    const { home } = await startDispatcher(t, NAMED);
+    const { folder } = cardAt(t, "a", shards);
+    const run = startTest(t, folder, ...areas);
+    await until("a runs", () => hasBegun(home, "a"));
+    const busy = (await standsHere())!.machines.find(({ state }) => state === "busy")!;
+    assert.deepEqual([busy.areas, busy.shard], says);
+    letEnd(home, "a");
+    assert.equal(await run.ended, 0, run.said());
   });
 }
 

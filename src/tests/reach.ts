@@ -265,6 +265,10 @@ export interface WorkerState {
   checkout: string | null;
   /** How far its run is. It is left out when it isn't busy, and by a dispatcher of an older hive. */
   tests?: Tally | undefined;
+  /** The areas of the tests that its run is of, or none when it is of them all. It is left out when it isn't busy, and by a dispatcher of an older hive. */
+  areas?: string[] | undefined;
+  /** The shard of all the tests that its run is, such as 2/4, or "" when it is no shard. It is left out as `areas` is. */
+  shard?: string | undefined;
 }
 
 /** How many tests of a run have ended, how many of those failed, and how many there are in all, or null when they don't say. */
