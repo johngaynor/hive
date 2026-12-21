@@ -25,21 +25,22 @@ export function spaceNew(rest: string[]): void {
   );
 }
 
-/** hive space repo, with what follows `repo`: puts the repo whose main folder it is given in the space in place of the links that it has, or with --remove takes them out, or only the one that a name after the space names, and says what it wrote, as spaceNew does. */
+/** hive space repo, with what follows `repo`: puts the repo whose main folder it is given in the space in place of the links that it has, or with --add beside them, or with --remove takes them out, or only the one that a name after the space names, and says what it wrote, as spaceNew does. */
 export function spaceRepo(rest: string[]): void {
   let parsed;
   try {
-    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { remove: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { add: { type: "boolean" }, remove: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
   } catch {
     return fail(USAGE, 2);
   }
   const { positionals, values } = parsed;
-  const remove = values.remove === true;
-  if (positionals.length !== 2 && !(remove && positionals.length === 1)) return fail(USAGE, 2);
+  const [add, remove] = [values.add === true, values.remove === true];
+  if ((add && remove) || (positionals.length !== 2 && !(remove && positionals.length === 1))) return fail(USAGE, 2);
   const [name, second] = [positionals[0]!, positionals[1]]; // With --remove, second is undefined when no name is given, and never when an empty one is.
   const dryRun = values["dry-run"] === true;
-  sayChange(values.json === true, () => changeRepo(remove ? { space: name, repo: null, only: second, dryRun } : { space: name, repo: second!, dryRun }), ({ space, folder, written }) => {
+  sayChange(values.json === true, () => changeRepo(remove ? { space: name, repo: null, only: second, dryRun } : { space: name, repo: second!, add, dryRun }), ({ space, folder, written }) => {
     if (remove && second !== undefined) return written ? `Took the repo ${second} out of the space ${space} in ${folder}:` : `The repo ${second} of the space ${space} would be taken out in ${folder}, but --dry-run writes nothing:`;
+    if (add) return written ? `Added a repo to the space ${space} in ${folder}:` : `A repo would be added to the space ${space} in ${folder}, but --dry-run writes nothing:`;
     if (remove) return written ? `Took the repo out of the space ${space} in ${folder}:` : `The repo of the space ${space} would be taken out in ${folder}, but --dry-run writes nothing:`;
     return written ? `Changed the repo of the space ${space} in ${folder}:` : `The repo of the space ${space} would be changed in ${folder}, but --dry-run writes nothing:`;
   });

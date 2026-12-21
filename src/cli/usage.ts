@@ -22,10 +22,13 @@ export const USAGE = `Usage:
                               artifact in its path, or with --remove take it out. The file's comments and other keys stay as they were,
                               and cards under way keep their copy. Each check is made first, and a refusal writes nothing. --dry-run and --json as above
   hive space repo <space> <main folder> [--dry-run] [--json]
+  hive space repo <space> <main folder> --add [--dry-run] [--json]
   hive space repo <space> --remove [<name>] [--dry-run] [--json]
                               Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out,
-                              or with a name only the link repos/<name>, and keep the rest. Each check is made first, and a refusal
-                              changes nothing. A watch of a repo that the space had, or that it gets, has to be started again
+                              or with a name only the link repos/<name>, and keep the rest.
+                              With --add, keep those links and add the repo to them, named after its folder. Once the space has several repos,
+                              an issue needs the label of its repo, Repo/<name>, to start from Todo or by a merge, and hive prints each label.
+                              Each check is made first, and a refusal changes nothing. A watch of any of these repos has to be started again
   hive space rename <space> <new name> [--label] [--dry-run] [--json]
                               Rename the space's folder, unless a card is under way through one of its own factories. Say how many
                               open issues still have the old label Space/<space>, and when a watch has to be started again.
@@ -36,6 +39,9 @@ export const USAGE = `Usage:
                               With --dry-run, say what would be removed and remove nothing. With --json, for a program
   hive run <card>             Run a card of the repo you are in, in a new worktree, through the factory that the repo's space names.
                               The card is its text, or the issue that holds it: a link, LAB-123 or "#12"
+  hive run --repo <name> <card>
+                              The same in the repo of that name, from the folder of a space with several repos.
+                              The name is that of the repo's link in the space's repos
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
   hive answer <text>          In a card's worktree, answer what its run asks you,
                               or tell a step that failed or stopped what to do differently
@@ -85,7 +91,8 @@ export const USAGE = `Usage:
                               With no name, list the routines there are
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
   hive log                    Sum up the log of the repo you are in: for each step its runs, minutes and dollars, then how often
-                              review sent a card back to build, a step asked you and a run of the tests failed, each with on how many cards
+                              a card was sent back from each step to an earlier one, a step asked you and a run of the tests failed,
+                              each with on how many cards
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
   hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
                               of the Linear team that the repo's hive.yaml names

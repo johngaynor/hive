@@ -57,6 +57,57 @@ export function repoOfSpace(folder: string): string | null {
   throw new HiveError(`The space ${space} has no repo, so hive can't tell which one this is for.${leads}\nTo add one, name the repo's main folder:\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`);
 }
 
+/**
+ * The checkout or main folder of the repo to start a card in from `folder`, or
+ * null when `folder` is in no checkout and is no space's folder. In a checkout,
+ * and in the folder of a space with one repo, it is that repo, and in the folder
+ * of a space with several, the one that `name` is a link to. It throws a
+ * HiveError that says what to do when `name` is another repo's or none's, when
+ * it is missing where the space has several repos, and as repoOfSpace does for
+ * any other space.
+ */
+export function pickRepo(folder: string, name?: string): string | null {
+  const checkout = checkoutOf(folder);
+  if (checkout !== null) {
+    if (name !== undefined) {
+      const { space, own, others } = repoInSpace(checkout);
+      refuseOtherName(name, space, own, others);
+    }
+    return checkout;
+  }
+  const space = spaceAt(folder);
+  if (space === null) return null;
+  const called = path.basename(space);
+  const repos = linkedRepos(space);
+  if (repos.length > 1) {
+    if (name === undefined) throw new HiveError(`The space ${called} has several repos, so hive can't tell which one this card is for:\n${listOf(repos)}\nName the repo: hive run --repo <name> "<card>"`);
+    const named = repos.find(({ links }) => links.includes(name));
+    if (named === undefined) throw new HiveError(noRepoNamed(name, called, repos));
+    return named.folder;
+  }
+  const main = repoOfSpace(folder);
+  if (name !== undefined) refuseOtherName(name, called, repos[0]!, []); // repoOfSpace throws when there is none.
+  return main;
+}
+
+/** Throws a HiveError that says where to go instead when `name` isn't one of the links of the repo `own`, which hive is run in. */
+function refuseOtherName(name: string, space: string, own: LinkedRepo, others: LinkedRepo[]): void {
+  if (own.links.includes(name)) return;
+  const not = `This is the repo ${own.name}, and not ${name}.`;
+  const other = others.find(({ links }) => links.includes(name));
+  if (other !== undefined) throw new HiveError(`${not} Run this from ${other.folder}, or from the space's folder.`);
+  throw new HiveError(`${not} ${noRepoNamed(name, space, [own, ...others])}`);
+}
+
+function noRepoNamed(name: string, space: string, repos: LinkedRepo[]): string {
+  return `The space ${space} has no repo named ${name}:\n${listOf(repos)}`;
+}
+
+/** A line for each of `repos`, by the first of its links, in order. */
+function listOf(repos: LinkedRepo[]): string {
+  return repos.map(({ name, folder }) => `  repos/${name} → ${folder}`).sort().join("\n");
+}
+
 /** A space whose folder hive is run in, when it has more than one repo: its folder, and the main folder of each repo, by its link in `repos`. */
 export interface SpaceOfRepos {
   space: string;
@@ -221,19 +272,26 @@ export interface RepoInSpace {
   label: string | null;
 }
 
-/** The repo that `checkout` is of, in its space, with the space's other repos. Links that lead to no git checkout don't count, and a second link to a repo makes no second repo. It throws as spaceOf does. */
-export function repoInSpace(checkout: string): RepoInSpace {
-  const space = spaceOf(checkout);
-  const { repo } = worktreesOf(checkout);
+/** The repos of the space in `space`, by name. Links that lead to no git checkout don't count, and a second link to a repo makes no second repo. */
+export function linkedRepos(space: string): LinkedRepo[] {
   const repos = new Map<string, LinkedRepo>();
   for (const { link, main } of checkoutsOf(linksOf(space))) {
     const known = repos.get(main!);
     if (known === undefined) repos.set(main!, { name: link, folder: main!, links: [link] });
     else known.links.push(link);
   }
-  const own = repos.get(realpathSync.native(repo));
+  return [...repos.values()];
+}
+
+/** The repo that `checkout` is of, in its space, with the space's other repos, as linkedRepos gives them. It throws as spaceOf does. */
+export function repoInSpace(checkout: string): RepoInSpace {
+  const space = spaceOf(checkout);
+  const { repo } = worktreesOf(checkout);
+  const repos = linkedRepos(space);
+  const main = realpathSync.native(repo);
+  const own = repos.find(({ folder }) => folder === main);
   if (own === undefined) throw new HiveError(noSpace(repo, path.dirname(space))); // Its link went just now.
-  const others = [...repos.values()].filter((one) => one !== own);
+  const others = repos.filter((one) => one !== own);
   return { space: path.basename(space), own, others, label: others.length > 0 ? `Repo/${own.name}` : null };
 }
 
