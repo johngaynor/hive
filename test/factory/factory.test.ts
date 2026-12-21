@@ -347,6 +347,7 @@ const ROUTINES: [routine: string, step: string, agent: string, runs: RegExp, nev
   ["flaky-tests", "judge", "judge", /Run `hive test` 10 times, and start all 10 runs at once/, null, 0, 0],
   ["security", "audit", "auditor", /Run no tests/, /hive/i, 0, 0],
   ["lessons", "read", "reader", /Run no tests/, null, 100, 0],
+  ["promises", "verify", "verifier", /Run no tests/, /hive/i, 0, 0],
   ["test-analysis", "analyse", "analyst", /Run `hive test` 3 times, and start all 3 runs at once/, null, 0, 30],
 ];
 

@@ -8,6 +8,7 @@ From any checkout of the repo, or [its space's folder](spaces.md#spaces), list t
 hive do
 hive do flaky-tests
 hive do security
+hive do promises
 hive do lessons
 hive do test-analysis
 ```
@@ -39,6 +40,17 @@ The agent of `security` looks through the repo for security vulnerabilities. It 
 The report has each finding, the worst first, with its file and line, how it could be used and by whom, and how bad it is: critical, high, medium or low. Below those is a line for each thing that it looked at and found sound. The agent reads the code and tries nothing out, so a finding can be wrong, and a report with none doesn't prove that there are none.
 
 Last comes one card for all the findings, with all that the report says of each. Its run starts at research too, which checks them and asks you which to fix. With no finding, there is no card. The agent is told to leave the values of keys and tokens out of both. Before you run it in a public repo, read [who can see the card](#where-a-routines-card-goes).
+
+The agent of `promises` reads the `README.md` at the repo's root, and not the files that it links to, and checks each promise in it against the code and the tests. A promise is a sentence, or an item of a list, that says what the repo's code does, refuses, prints, keeps or never does, in a case that it names. How to install something, what the reader should do, what another service does, an opinion and a plan for later are none. Each promise stands in one of four ways:
+
+- **Kept and shown:** the code does it, and a test shows it.
+- **Kept, not shown:** the code does it, and no test shows it.
+- **Broken:** the code does something else.
+- **Not settled:** reading the code can't settle it, as when it rests on an outside service.
+
+It runs no tests, so its report starts with `No runs of the tests on abc1234.` Below that is how many promises there are and how many stand in each way. Then come the broken ones, those kept and not shown, and those not settled, each with its line in the README, its sentence, and the code's place or what would settle it. A broken one also has what the code does instead. Last is a line for each that is kept and shown, with its test. With no `README.md` at the root, the report says only that, and there is no card. The agent reads the code and runs nothing, so a finding can be wrong.
+
+After the report comes one card, with every broken promise and at most 20 of those kept and not shown, the ones that would do the most harm if they stopped holding first, and how many more the report has. It doesn't say whether the README or the code is the one that is wrong. Its run starts at research, which checks the findings and asks you which to fix. When no promise is broken, or kept and not shown, there is no card.
 
 The agent of `lessons` finds the kinds of fault that keep coming back in the repo, from the descriptions of its last 100 merged pull requests. hive reads those itself before the agent starts, with your `gh` sign-in, as `gh pr list --state merged` lists them, the newest first, and puts each in the routine's checkout as a file. The agent gets no `gh` and no web, as no routine's agent does, so what hive gave it is all that it reads of GitHub. It looks in each description for three signs:
 
