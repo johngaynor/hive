@@ -88,6 +88,7 @@ test("a gate in the spec asks after its step every time, and only approving goes
 const LABELLED: [string[], string, string[], string[], string[]][] = [
   [[], "plan", [plan, noGitHub], [], ["plan", "build"]],
   [["Flow/research"], "plan", [plan, noGitHub], [], ["plan", "build"]],
+  [["Flow/fast"], "plan", [plan, noGitHub], [], ["plan", "build"]],
   [["Flow/approve-plan"], "plan", [plan, plan, noGitHub], ["Print a bare number.", "approve"], ["plan", "plan", "build"]],
   [["Flow/research", "Flow/approve-plan"], "research", [answered("main", { status: "done", handoff: "Do 1.", next: "plan" }), plan, noGitHub], ["approve"], ["research", "plan", "build"]],
 ];
@@ -109,18 +110,19 @@ for (const [labels, start, outputs, answers, steps] of LABELLED) {
   });
 }
 
-/** Each row is the labels of a card as it starts, and those that its run keeps: only those that a gate of the default factory asks for. */
-const KEPT: [labels: string[], kept: string[] | undefined][] = [
-  [["Flow/approve-plan", "Bug", "Flow/research"], ["Flow/approve-plan"]],
-  [["Bug", "Flow/research"], undefined],
-  [[], undefined],
+/** Each row is the labels of a card as it starts, the step of the default factory that it starts at, and the labels that its run keeps: only those that a gate asks for. */
+const KEPT: [labels: string[], start: string, kept: string[] | undefined][] = [
+  [["Flow/approve-plan", "Bug", "Flow/research"], "research", ["Flow/approve-plan"]],
+  [["Bug", "Flow/research"], "research", undefined],
+  [["Bug", "Flow/fast"], "fast", undefined],
+  [[], "plan", undefined],
 ];
-for (const [labels, kept] of KEPT) {
-  test(`a card that starts with ${labels.join(", ") || "no labels"} keeps ${kept?.join(", ") ?? "no labels"} with its run`, (t) => {
+for (const [labels, start, kept] of KEPT) {
+  test(`a card that starts with ${labels.join(", ") || "no labels"} starts at ${start} and keeps ${kept?.join(", ") ?? "no labels"} with its run`, (t) => {
     const { checkout } = clonedRepo(t);
     const { run, free } = startCard(checkout, path.join(import.meta.dirname, "../../factories/default"), { card: "A card", labels });
     free();
-    assert.equal(run.start, labels.includes("Flow/research") ? "research" : "plan");
+    assert.equal(run.start, start);
     assert.deepEqual(readRun(run.folder)!.labels, kept);
     assert.equal("labels" in readRun(run.folder)!, kept !== undefined);
   });
