@@ -36,6 +36,7 @@ const NAMES_SHIPPED: Record<string, string> = {
   "watch/watch-fixes.test.ts": "the card that hive starts for a failed check, which goes through the factory that its space names",
   "watch/watch-protected.test.ts": "a path that is only an example",
   "watch/watch-todo.test.ts": "cards that the watch starts, which go through the factory that their space names",
+  "watch/watching-space.test.ts": "what hive watching says of a repo that goes through hive's factory, beside one that goes through the space's own",
 };
 
 /** How a file names a factory that hive ships: by its folder, or as hive calls it in what it prints. */
