@@ -178,7 +178,7 @@ export const GH_COMMANDS = Object.keys(GH);
 /** A word of a command, as far as it can be told without running anything. */
 interface Word {
   kind: "word";
-  /** Its text with the quotes and escapes taken off. A substitution or a variable is left as it is written. */
+  /** Its text with the quotes and escapes taken off. A variable is left as it is written, and in the place of an expansion that runs a command is OUTPUT, since a program that gets the word sees what the command printed, and never the command. */
   text: string;
   /** As it is written. */
   raw: string;
@@ -202,7 +202,8 @@ interface Redir {
   text: string;
   /** The file descriptor before it, as the `3` of `3<`, when it has one. */
   fd?: string | undefined;
-  heredoc?: { delimiter: string; body: string; quoted: boolean };
+  /** `body` is its text as it is written, and `seen` is as a program gets it, as the text of a word is. */
+  heredoc?: { delimiter: string; body: string; seen: string; quoted: boolean };
   target?: Word;
   /** The commands that the substitutions in its word or its text run. */
   inner: string[];
@@ -222,62 +223,91 @@ function unescaped(text: string, start: number, find: string): number {
   throw new Unreadable();
 }
 
+/** What an expansion is in, where a `'` starts no quote: double quotes, or the text of a heredoc. */
+type Quoted = false | "quotes" | "heredoc";
+
+/** What stands in a text for the output of a command that an expansion runs, which can't be told: a variable, so that it could be anything. */
+const OUTPUT = "${_}";
+
 /**
  * Where the expansion ends that starts at `at`, with a `$` or a backtick, or
  * `at` itself when none does. The commands that it runs are added to `inner`.
- * `quoted` is whether it is in double quotes or in a heredoc. A rare form that
- * the shells read in more than one way is Unreadable, so that a command with it
- * is refused.
+ * `nested` is whether it is in a `${…}`. A rare form that the shells read in
+ * more than one way is Unreadable, so that a command with it is refused.
  */
-function expansionEnd(text: string, at: number, quoted: boolean, inner: string[]): number {
+function expansionEnd(text: string, at: number, quoted: Quoted, inner: string[], nested = false): number {
   if (text[at] === "`") {
     const end = unescaped(text, at + 1, "`");
-    const command = text.slice(at + 1, end).replace(/\\([\\`$])/g, "$1");
+    const command = text.slice(at + 1, end).replace(quoted === "quotes" ? /\\([\\`$"])/g : /\\([\\`$])/g, "$1");
     inner.push(command);
-    if (quoted && command.includes('\\"')) inner.push(command.replaceAll('\\"', '"'));
+    if (quoted === "heredoc" && command.includes('\\"')) inner.push(command.replaceAll('\\"', '"')); // Some shells take these off there too.
     return end + 1;
   }
   const next = text[at + 1];
   if (next === "(") {
-    if (text[at + 2] === "(") return arithmeticEnd(text, at + 3, ")", inner);
+    if (text[at + 2] === "(") return arithmeticEnd(text, at + 3, false, inner);
     const { end } = read(text, at + 2, true);
     inner.push(text.slice(at + 2, end - 1));
     return end;
   }
-  if (next === "[") return arithmeticEnd(text, at + 2, "]", inner);
-  if (next === "{") return braceEnd(text, at + 2, quoted, inner);
+  if (next === "[") throw new Unreadable(); // Arithmetic to bash and zsh, and plain text to others.
+  if (next === "{") return braceEnd(text, at + 2, quoted, inner, nested);
   if (next === "'" && !quoted) return unescaped(text, at + 2, "'") + 1;
   return at;
 }
 
 /** Where the text in double quotes ends that starts at `start`, just after its closing quote. It is Unreadable with a character of `never` in it, but for one in an expansion. */
-function quotedEnd(text: string, start: number, never: string, inner: string[]): number {
+function quotedEnd(text: string, start: number, never: string, inner: string[], nested = false): number {
   let i = start;
   while (i < text.length) {
     const char = text[i]!;
     if (char === '"') return i + 1;
     if (never.includes(char)) break;
     if (char === "\\") i += 2;
-    else i = Math.max(i + 1, char === "$" || char === "`" ? expansionEnd(text, i, true, inner) : 0);
+    else i = Math.max(i + 1, char === "$" || char === "`" ? expansionEnd(text, i, "quotes", inner, nested) : 0);
   }
   throw new Unreadable();
 }
 
-/** Where arithmetic ends whose text starts at `start`: a `$((…))` or a `((…))`, or with `]` for `close`, a `$[…]`. In it, a `#` starts no comment and a `<<` no heredoc. One that is really a `(` with a `(…)` first is Unreadable. */
-function arithmeticEnd(text: string, start: number, close: ")" | "]", inner: string[]): number {
-  let depth = close === ")" ? 2 : 1;
+/**
+ * Where arithmetic ends whose text starts at `start`, a `$((…))`, or with
+ * `command` a `((…))`. In it, a `#` starts no comment and a `<<` no heredoc.
+ * It is Unreadable when it is really a `(` with a `(…)` first, and with an
+ * escape or a substitution in single quotes, since bash expands a subscript
+ * again. A `((…))` is two subshells to a shell such as dash, so one that could
+ * be a command there is Unreadable too: with two words side by side, a word
+ * that is put together, a path, or the name of a guarded program.
+ */
+function arithmeticEnd(text: string, start: number, command: boolean, inner: string[]): number {
+  let depth = 2;
   let i = start;
+  let plain = ""; // The text, with `§` for each expansion and each quoted part.
   while (i < text.length) {
     const char = text[i]!;
-    if (char === "'") break;
+    if (char === "\\" && text[i + 1] !== "\n") break;
     if (char === "\\") i += 2;
-    else if (char === '"') i = quotedEnd(text, i + 1, "()[]", inner);
-    else if (char === "$" || char === "`") i = Math.max(i + 1, expansionEnd(text, i, true, inner));
-    else {
+    else if (char === "'") {
+      const end = text.indexOf("'", i + 1);
+      if (end < 0 || /[\\$`"()[\]]/.test(text.slice(i + 1, end))) break;
+      plain += "§";
+      i = end + 1;
+    } else if (char === '"') {
+      plain += "§";
+      i = quotedEnd(text, i + 1, "\\()[]", inner);
+    } else if (char === "$" || char === "`") {
+      plain += "§";
+      const end = expansionEnd(text, i, "quotes", inner);
+      i = end > i ? end : i + (/^\$(\w+|[@*#?$!-])?/.exec(text.slice(i, i + 200))?.[0].length ?? 1);
+    } else {
       i++;
-      if (char === (close === ")" ? "(" : "[")) depth++;
-      else if (char === close && --depth === 0) return i;
-      else if (char === ")" && close === ")" && depth === 1 && text[i] !== ")") break;
+      if (char === "(") depth++;
+      else if (char === ")") depth--;
+      if (depth === 0) {
+        if (command && (/[\w§)\]]\s+[\w§]|§[\w§]|\w§|(^|[^\w§)\]\s])\s*\//.test(plain) || NAMES_GUARDED.test(plain))) break;
+        return i;
+      }
+      if (char === ")" && depth === 1 && text[i] !== ")") break;
+      plain += char;
     }
   }
   throw new Unreadable();
@@ -290,15 +320,15 @@ function arithmeticEnd(text: string, start: number, close: ")" | "]", inner: str
  * There it is read only where both come to the same, with nothing between two
  * of them that would count without them.
  */
-function braceEnd(text: string, start: number, quoted: boolean, inner: string[]): number {
+function braceEnd(text: string, start: number, quoted: Quoted, inner: string[], nested: boolean): number {
   if (/[\s|]/.test(text[start] ?? "")) throw new Unreadable(); // `${ command; }`, which newer shells run.
   let i = start;
   while (i < text.length) {
     const char = text[i]!;
     if (char === "}") return i + 1;
     if (char === "{") {
-      if (!text.startsWith("{}}", i)) break;
-      return i + 3; // As in `${X:-{}}`: whether a shell ends it at the first `}` or the second, the word goes on after both.
+      if (nested || !text.startsWith("{}}", i)) break;
+      return i + 3; // As in `${X:-{}}`: whether a shell ends it at the first `}` or the second, the word goes on after both. In another `${…}`, the second could end that one.
     }
     const ansi = char === "$" && text[i + 1] === "'";
     if (char === "\\") i += 2;
@@ -307,8 +337,8 @@ function braceEnd(text: string, start: number, quoted: boolean, inner: string[])
       const end = ansi ? unescaped(text, from, "'") : text.indexOf("'", from);
       if (end < 0 || (quoted && /["`{}]|\$\(/.test(text.slice(from, end)))) break;
       i = end + 1;
-    } else if (char === "$" || char === "`") i = Math.max(i + 1, expansionEnd(text, i, quoted, inner));
-    else if (char === '"') i = quotedEnd(text, i + 1, quoted ? "}'" : "", inner);
+    } else if (char === "$" || char === "`") i = Math.max(i + 1, expansionEnd(text, i, quoted, inner, true));
+    else if (char === '"') i = quotedEnd(text, i + 1, quoted ? "}'" : "", inner, true);
     else if (!quoted && (char === "<" || char === ">") && text[i + 1] === "(") {
       const { end } = read(text, i + 2, true);
       inner.push(text.slice(i + 2, end - 1));
@@ -318,14 +348,23 @@ function braceEnd(text: string, start: number, quoted: boolean, inner: string[])
   throw new Unreadable();
 }
 
-/** The commands that the substitutions in a heredoc's text run, where a quote doesn't keep the shell from running one. */
-function substitutionsIn(text: string): string[] {
-  const found: string[] = [];
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === "\\") i++;
-    else if (text[i] === "$" || text[i] === "`") i = Math.max(i, expansionEnd(text, i, true, found) - 1);
+/** The text of a heredoc whose delimiter isn't quoted, as a program gets it: without the escapes that the shell takes off, and with OUTPUT for each expansion that runs a command, where a quote doesn't keep the shell from running it. Those commands are added to `inner`. */
+function heredocSeen(text: string, inner: string[]): string {
+  let seen = "";
+  for (let i = 0; i < text.length; ) {
+    const char = text[i]!;
+    if (char === "\\") {
+      const next = text[i + 1] ?? "";
+      seen += next === "\n" ? "" : "\\$`".includes(next) ? next || char : char + next;
+      i += 2;
+      continue;
+    }
+    const before = inner.length;
+    const end = Math.max(i + 1, char === "$" || char === "`" ? expansionEnd(text, i, "heredoc", inner) : 0);
+    seen += inner.length > before ? OUTPUT : text.slice(i, end);
+    i = end;
   }
-  return found;
+  return seen;
 }
 
 /** The text of a heredoc that starts at `start`, and where the command goes on after it. In a substitution, its last line may end with the `)` that closes that. */
@@ -358,8 +397,8 @@ export function lex(command: string): Token[] {
 /** The words of the shell after which a command starts, when they are themselves where one could. */
 const BEFORE_COMMAND = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "coproc"]);
 
-/** The words of the shell after which a command may start one word later, as after the name in `function f {`. */
-const BEFORE_NAME = new Set(["time", "coproc", "function"]);
+/** Whether a command that starts with this word clearly takes the words after it as arguments, so that a `case` among them isn't the shell's own. That isn't so after a word of any shell, as in zsh's `repeat 1 case …`, or after a variable. */
+const takesArguments = (first: string | null) => first !== null && /^[\w./][\w./-]*$/.test(first) && first !== "for" && !RUNS_ANOTHER.has(first);
 
 /**
  * What a `)` in a substitution belongs to: a `(`, the `(` of a list as in
@@ -378,6 +417,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
   const open: Open[] = [];
   let begins = true; // Whether a command starts at the next word, so that a word of the shell counts as one.
+  let first: string | null = null; // The word that the command started with.
   let word: Word | null = null;
   let i = start;
   const current = (): Word => {
@@ -390,9 +430,11 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
     if (last?.kind === "redir" && last.heredoc === undefined && last.target === undefined) {
       last.target = word;
       last.inner.push(...word.inner);
+      begins = false;
     } else {
       if (inSubstitution) keyword(word.raw);
       begins = begins && BEFORE_COMMAND.has(word.raw);
+      first = begins ? null : (first ?? word.raw);
       tokens.push(word);
     }
     word = null;
@@ -406,24 +448,23 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       open.splice(-1, 1, "pattern");
     } else if (top === "pattern") {
       if (raw === "esac") open.pop();
-    } else if (raw === "case" || (raw === "esac" && top === "commands")) {
-      const before = tokens.slice(-2).map((token) => (token.kind === "word" ? token.raw : ""));
+    } else if (top !== "list" && (raw === "case" || (raw === "esac" && top === "commands"))) {
       if (begins) raw === "case" ? open.push("subject") : open.pop();
-      // An argument, but for a few places where a shell may take it for its own word.
-      else if (tokens.at(-1)?.kind === "redir" || BEFORE_COMMAND.has(before.at(-1) ?? "") || (before.length === 2 && BEFORE_NAME.has(before[0]!))) throw new Unreadable();
+      else if (!takesArguments(first)) throw new Unreadable();
     }
   };
-  /** Adds the text from `i` to `to` to the word as it is, as something that the shell changes. */
-  const expansion = (w: Word, to: number) => {
-    w.text += command.slice(i, to);
+  /** Adds the text from `i` to `to` to the word, as something that the shell changes, and that runs a command when `runs` says so. */
+  const expansion = (w: Word, to: number, runs: boolean) => {
+    w.text += runs ? OUTPUT : command.slice(i, to);
     w.raw += command.slice(i, to);
     w.expands = true;
     i = to;
   };
   /** Reads a `$…` or a backtick substitution at `i` into the word. */
-  const dollar = (w: Word, quoted: boolean) => {
+  const dollar = (w: Word, quoted: Quoted) => {
+    const before = w.inner.length;
     const to = expansionEnd(command, i, quoted, w.inner);
-    if (to > i) return expansion(w, to);
+    if (to > i) return expansion(w, to, w.inner.length > before);
     const next = command[i + 1];
     if (next !== undefined && /[\w@*#?$!-]/.test(next)) w.expands = true;
     w.text += "$";
@@ -443,28 +484,35 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       for (const redir of waiting.splice(0)) {
         const { body, next } = heredocAt(command, i, redir, inSubstitution);
         redir.heredoc!.body = body;
-        if (!redir.heredoc!.quoted) redir.inner.push(...substitutionsIn(body));
+        redir.heredoc!.seen = redir.heredoc!.quoted ? body : heredocSeen(body, redir.inner);
         i = next;
       }
       tokens.push({ kind: "op", text: "\n" });
-      begins = open.at(-1) !== "list";
+      if (open.at(-1) !== "list") {
+        begins = true;
+        first = null;
+      }
     } else if (char === "#" && word === null) {
       const at = command.indexOf("\n", i);
       tokens.push({ kind: "op", text: "#" });
       i = at < 0 ? command.length : at;
     } else if (command.startsWith("((", i) && word === null && open.at(-1) !== "pattern" && (begins || isWord(tokens.at(-1), "for"))) {
       const w: Word = { kind: "word", text: ":", raw: ":", quoted: false, expands: false, inner: [] }; // Arithmetic runs nothing but its substitutions.
-      i = arithmeticEnd(command, i + 2, ")", w.inner);
-      tokens.push(w);
-      begins = false;
+      i = arithmeticEnd(command, i + 2, true, w.inner);
+      tokens.push(w, { kind: "op", text: ";" }); // A command can follow it with nothing between them, as in `for ((…)) do`.
+      begins = true;
+      first = null;
     } else if (";|()".includes(char) || (char === "&" && command[i + 1] !== ">")) {
       const list = isWord(word, /^[A-Za-z_]\w*(\[.*\])?\+?=$/);
+      const last = tokens.at(-1);
+      const leads = word === null && !(last?.kind === "op" && last.text === "("); // Whether a `(` in a pattern of `case` is the one that may come before it.
       end();
       const text = [";;&", "&&", "||", ";;", ";&", ";|", "|&"].find((op) => command.startsWith(op, i)) ?? char;
       if (inSubstitution) {
         const top = open.at(-1);
-        if (char === "(" && top !== "pattern") open.push(list ? "list" : "(");
-        else if (char === ")") {
+        if (char === "(") {
+          if (top !== "pattern" || !leads) open.push(list ? "list" : "(");
+        } else if (char === ")") {
           if (top === undefined) {
             if (waiting.length > 0) throw new Unreadable();
             return { tokens, end: i + 1 };
@@ -473,15 +521,17 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
           else if (top === "(" || top === "list") open.pop();
           else throw new Unreadable();
         } else if (top === "commands" && [";;", ";&", ";;&", ";|"].includes(text)) open.splice(-1, 1, "pattern");
-      }
-      begins = open.at(-1) !== "list";
+        // In a list, and after the `)` that ends one, the command that the list is a part of goes on.
+        begins = open.at(-1) !== "list" && !(char === ")" && top === "list");
+      } else begins = true;
+      if (begins) first = null;
       tokens.push({ kind: "op", text });
       i += text.length;
     } else if ((char === "<" || char === ">") && command[i + 1] === "(") {
       const w = current();
       const { end: to } = read(command, i + 2, true);
       w.inner.push(command.slice(i + 2, to - 1));
-      expansion(w, to);
+      expansion(w, to, true);
     } else if (char === "<" || char === ">" || char === "&") {
       const before = word as Word | null; // The functions above change it, which TypeScript doesn't see.
       const fd = char !== "&" && before !== null && /^(\d+|\{\w+\})$/.test(before.raw) ? before.raw : undefined; // The number of a file descriptor, or the variable that gets it.
@@ -500,7 +550,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
         const raw = command.slice(from, i);
         const delimiter = raw.replace(/['"\\]/g, "");
         if (!/^(?:[^'"\\$`]|\\.|'[^'\\]*'|"[^"\\$`]*")+$/.test(raw) || delimiter === "") throw new Unreadable(); // As one with a space in its quotes.
-        redir.heredoc = { delimiter, body: "", quoted: delimiter !== raw };
+        redir.heredoc = { delimiter, body: "", seen: "", quoted: delimiter !== raw };
         waiting.push(redir);
       }
     } else if (char === "'") {
@@ -524,7 +574,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
           w.text += next === "\n" ? "" : '$`"\\'.includes(next) ? next : `\\${next}`;
           w.raw += command.slice(i, i + 2);
           i += 2;
-        } else if (inside === "$" || inside === "`") dollar(w, true);
+        } else if (inside === "$" || inside === "`") dollar(w, "quotes");
         else {
           w.text += inside;
           w.raw += inside;
@@ -929,6 +979,7 @@ const gitsIn = (words: Word[]) => programsIn(words, (name) => name === "git");
 function programsIn(words: Word[], wanted: (name: string) => boolean): number[] {
   const found: number[] = [];
   let program = "";
+  let finding = false; // Whether these are words that `find -exec` runs, after which more of its own can come.
   let takes: string | undefined = "";
   let skip = 0; // How many words that aren't options the program takes before the command.
   let maybe = false; // Whether the word may be the value of a long option before it.
@@ -941,26 +992,33 @@ function programsIn(words: Word[], wanted: (name: string) => boolean): number[] 
   for (let at = 0; at < words.length; at++) {
     const { text } = words[at]!;
     const name = path.basename(text);
-    if (program === "find") {
+    if (finding && (text === ";" || text === "+")) enter("find");
+    else if (program === "find") {
       if (!/^-(exec|ok)(dir)?$/.test(text)) continue;
-      const start = at + 1;
-      while (at + 1 < words.length && ![";", "+"].includes(words[at + 1]!.text)) at++;
-      for (const inside of programsIn(words.slice(start, at + 1), wanted)) found.push(start + inside);
+      enter("");
+      takes = "";
+      finding = true;
     } else if (takes === undefined) {
       if (wanted(name)) found.push(at);
     } else if (text.startsWith("-")) {
-      if (program === "command" && /^-\w*[vV]/.test(text)) break;
+      if (program === "command" && /^-\w*[vV]/.test(text)) {
+        if (!finding) break;
+        enter("find");
+        continue;
+      }
       maybe = /^--[^=]+$/.test(text);
       const letter = text.startsWith("--") ? -1 : [...text].findIndex((char) => takes!.includes(char));
       if (letter > 0 && letter === text.length - 1) at++; // Its value is the next word.
     } else if (wanted(name)) {
       found.push(at);
-      if (!maybe) break;
-      maybe = false;
+      if (maybe) maybe = false;
+      else if (finding) enter("find");
+      else break;
     } else if (RUNS_ANOTHER.has(name)) enter(name);
-    else if (SETS.test(text) || /^[$`]/.test(text)) continue;
+    else if (SETS.test(text) || text.startsWith("$")) continue;
     else if (maybe) maybe = false;
     else if (skip > 0) skip--;
+    else if (finding) enter("find");
     else break;
   }
   return found;
@@ -983,10 +1041,11 @@ function mayVanish({ raw, quoted, expands }: Word): boolean {
   return true;
 }
 
-/** Whether the word names a command's own stdin, or what another descriptor has, in any spelling, or could by a glob, or is what a `<(cat)` gives. */
+/** Whether the word names a command's own stdin, or what another descriptor has, in any spelling, or could by a glob or a variable, or is what a `<(cat)` gives. A folder of another name, as in `~/dev/x.sh`, isn't `/dev`. */
 function namesStdin({ text, expands, inner }: Word): boolean {
   const file = path.posix.normalize(text);
-  return /(^|\/)(dev\/(stdin|fd\/)|proc\/[^/]+\/fd\/)/.test(file) || (expands && /(^|\/)(dev|proc)\//.test(file)) || inner.some((command) => GIVES_STDIN.test(command));
+  const could = expands && (/^\/(dev|proc|[^/]*[$*?[{][^/]*)\//.test(file) || /\/(stdin|fd\/[^/]*)$/.test(file));
+  return could || /(^|\/)(dev\/(stdin|fd\/)|proc\/[^/]+\/fd\/)/.test(file) || inner.some((command) => GIVES_STDIN.test(command));
 }
 
 /** The command that the shell at `at` is given by `-c`, if any, and whether it takes commands from its stdin. It does unless it clearly has a script or a command that doesn't, or is only asked its version. An option that isn't known here could take the word after it, so then it does too. */
@@ -1003,7 +1062,7 @@ function shellAt(words: Word[], at: number): { command?: Word | undefined; stdin
       break;
     }
     if (!/^[-+]./.test(text)) break;
-    if (/^--(version|help)$/.test(text)) return { stdin: false };
+    if (/^--(version|help)$/.test(text)) return { stdin }; // Unless it is the value of an option before it.
     const attached = fish ? /^(?:-[ilnP]*c|--command=)([\s\S]+)$/.exec(text)?.[1] : undefined;
     if (attached !== undefined) return { command: { ...word, text: attached }, stdin: commandReadsStdin(attached) };
     if (text.startsWith("--")) {
@@ -1021,17 +1080,38 @@ function shellAt(words: Word[], at: number): { command?: Word | undefined; stdin
   return { stdin: stdin || next === undefined || mayVanish(next) || namesStdin(next) };
 }
 
+/** The command that the `script` at `at` is given by `-c`, if any, and whether it takes commands from its stdin. It starts a shell that does when it is given none, by `-c` or after the name of its file. */
+function scriptAt(run: Word[], at: number): { command?: string; stdin: boolean } {
+  let words = 0;
+  for (let i = at + 1; i < run.length; i++) {
+    const { text } = run[i]!;
+    const command = ATTACHED_NEXT.test(text) ? (run[i + 1]?.text ?? "") : /^(?:-[a-zA-Z]*?c|--c[a-z]*=)([\s\S]+)$/.exec(text)?.[1];
+    if (command !== undefined) return { command, stdin: commandReadsStdin(command) };
+    if (/^-[a-zA-Z]*[tTIOBmoE]$/.test(text)) i++; // Its value.
+    else if (!text.startsWith("-") && ++words === 2) return { stdin: false };
+  }
+  return { stdin: true };
+}
+
+/** Whether a variable is set for the program at a place in the words, by a word before it. */
+function setIn(run: Word[]): (at: number) => boolean {
+  const first = run.findIndex((word) => SETS.test(word.text));
+  return (at) => first >= 0 && first < at;
+}
+
 /** Whether a program in the words of a command takes commands from its stdin, and whether a variable is set for it, or null when none does. */
 function readerOfStdin(words: Word[]): { set: boolean } | null {
   const run = withSplit(words);
-  const setBefore = (at: number) => run.slice(0, at).some((word) => SETS.test(word.text));
-  const script = run.findIndex((word) => path.basename(word.text) === "script");
+  const setBefore = setIn(run);
   for (const at of programsIn(run, (name) => SHELLS.has(name) || name === "." || name === "source")) {
     const shell = SHELLS.has(path.basename(run[at]!.text));
-    const alone = script >= 0 && script < at && ATTACHED_NEXT.test(run[at - 1]!.text); // As in `script -c sh /dev/null`, where the word after it isn't the shell's.
-    if (shell ? alone || shellAt(run, at).stdin : run[at + 1] !== undefined && namesStdin(run[at + 1]!)) return { set: setBefore(at) };
+    if (shell ? shellAt(run, at).stdin : run[at + 1] !== undefined && namesStdin(run[at + 1]!)) return { set: setBefore(at) };
   }
-  for (const at of programsIn(run, (name) => name === "parallel")) if (!run.slice(at).some((word) => word.text.startsWith(":::"))) return { set: setBefore(at) };
+  const script = programsIn(run, (name) => name === "script")[0];
+  if (script !== undefined && scriptAt(run, script).stdin) return { set: setBefore(script) };
+  // With a command, as in `parallel echo`, it takes only arguments there.
+  const parallel = programsIn(run, (name) => name === "parallel")[0];
+  if (parallel !== undefined && !run.slice(parallel + 1).some((word) => /^([A-Za-z./]|:::)/.test(word.text))) return { set: setBefore(parallel) };
   const again = run.findIndex((word) => READS_AGAIN.has(path.basename(word.text)) && !SHELLS.has(path.basename(word.text)));
   if (again < 0) return null;
   const after = run.slice(again + 1);
@@ -1039,8 +1119,12 @@ function readerOfStdin(words: Word[]): { set: boolean } | null {
   return reads ? { set: setBefore(again) } : null;
 }
 
-/** Whether the command is given a stdin of its own, by a redirection of its own, from a text or from a file that isn't the stdin that it had. */
-const hasOwnStdin = (part: Token[]) => part.some((token) => token.kind === "redir" && (token.fd ?? "0") === "0" && (token.heredoc !== undefined || token.text === "<<<" || (token.text === "<" && token.target !== undefined && !token.target.expands && !namesStdin(token.target))));
+/** Whether the command is given a stdin of its own: whether its last redirection of descriptor 0, which is the one that counts, is a text with no substitution in it, which could pass on the stdin that it had, or a plain file that isn't that stdin. */
+function hasOwnStdin(part: Token[]): boolean {
+  const last = part.findLast((token): token is Redir => token.kind === "redir" && token.text.startsWith("<") && (token.fd ?? "0") === "0");
+  if (last === undefined || last.inner.length > 0) return false;
+  return last.heredoc !== undefined || last.text === "<<<" || (last.text === "<" && last.target !== undefined && !last.target.expands && !namesStdin(last.target));
+}
 
 /** Whether a command in a text, as in one that a shell is given by `-c` or that a substitution runs, takes commands from the stdin that all of it is given. */
 function commandReadsStdin(text: string): boolean {
@@ -1053,11 +1137,11 @@ function commandReadsStdin(text: string): boolean {
   }
 }
 
-/** The texts that the command is given, by a heredoc or a `<<<`, on any descriptor. The shell takes the escapes off that of a heredoc whose delimiter isn't quoted. */
+/** The texts that the command is given, by a heredoc or a `<<<`, on any descriptor. */
 function textsOf(part: Token[]): string[] {
   return part.flatMap((token) => {
     if (token.kind !== "redir") return [];
-    if (token.heredoc !== undefined) return [token.heredoc.quoted ? token.heredoc.body : token.heredoc.body.replace(/\\([\\$`\n])/g, (_, char: string) => (char === "\n" ? "" : char))];
+    if (token.heredoc !== undefined) return [token.heredoc.seen];
     return token.text === "<<<" && token.target !== undefined ? [token.target.text] : [];
   });
 }
@@ -1090,18 +1174,18 @@ function onStdin(tokens: Token[]): Given[] {
 /** The words of the command that a shell, `eval`, `script` or `fish` among the words reads again, as one text for each, and whether a variable is set for it. */
 function givenIn(run: Word[]): Given[] {
   const found: Given[] = [];
-  const add = (at: number, text: string) => found.push({ text, set: run.slice(0, at).some((word) => SETS.test(word.text)), sure: true });
+  const setBefore = setIn(run);
+  const add = (at: number, text: string) => found.push({ text, set: setBefore(at), sure: true });
   for (const at of programsIn(run, (name) => SHELLS.has(name))) {
     const { command } = shellAt(run, at);
     if (command !== undefined) add(at, command.text);
   }
-  const textOf = (words: Word[]) => words.map((word) => word.text).join(" ");
-  for (const at of programsIn(run, (name) => name === "eval")) add(at, textOf(run.slice(at + 1)));
-  for (const at of programsIn(run, (name) => name === "script")) {
-    for (const text of attachedIn(run.slice(at))) add(at, text);
-    const option = run.findIndex((word, i) => i > at && ATTACHED_NEXT.test(word.text));
-    if (option > 0 && run[option + 1] !== undefined) add(at, run[option + 1]!.text);
-  }
+  // The text of the first `eval` holds that of any other, so that the work stays in the budget.
+  const again = programsIn(run, (name) => name === "eval")[0];
+  if (again !== undefined) add(again, run.slice(again + 1).map((word) => word.text).join(" "));
+  const script = programsIn(run, (name) => name === "script")[0];
+  const command = script === undefined ? undefined : scriptAt(run, script).command;
+  if (command !== undefined) add(script!, command);
   return found;
 }
 
