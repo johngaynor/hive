@@ -17,21 +17,22 @@
 // away. Routines need nothing from you, so the tab has no count.
 //
 // In the folder of a space with several repos, the rows are those of the routines
-// that run and ended on all of them, each with its repo's name as a Tag, and there
-// is none yet for the routines that can be started. A repo of a space whose
-// routines can't be read is named in red over those of the others, with why.
+// that can be started, run and ended on all of them, each with its repo's name as
+// a Tag. Start then runs `hive do --repo <repo> <name>` in the space's folder. A
+// repo of a space whose routines can't be read is named in red over those that run
+// and ended on the others, with why.
 //
 // As on the Dashboard, another space shows its own repo here, and going to
 // another tab of the same space shows your terminals again.
 import { div } from "gpui-kit";
 import { TextView, h_flex, v_flex } from "gpui-base";
 import { exec, spaces } from "herdr";
-import { noCardsNote, unreadNote, unreadRepos } from "./agents.js";
+import { noCardsNote, unreadRepos } from "./agents.js";
 import { panel } from "./dashboard.js";
 import { endedLine, reportOf } from "./ended.js";
 import { routineRows, startRows } from "./routines.js";
 import { presses, seen } from "./seen.js";
-import { pressKey, startWith } from "./starting.js";
+import { pressKey, startWith, startsIn } from "./starting.js";
 import { repoTag, small, stopRunning } from "./switch.js";
 import { closedHere } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
@@ -51,8 +52,8 @@ const CAN = [
   { name: "security", description: "Looks through the repo for security vulnerabilities on the latest commit of the default branch, and gives one card that lists each with how it could be used and how bad it is", card: true },
 ];
 const START = ["node", "/hive/src/cli.ts", "do"];
-/** Presses of Start: one that runs, one that failed, and one whose end couldn't be seen. */
-const STARTS = (repo, ...presses) => new Map(presses.map(([name, press]) => [pressKey(repo, name), press]));
+/** Presses of Start in the folder, each by the id of its row: one that runs, one that failed, and one whose end couldn't be seen. */
+const STARTS = (folder, ...presses) => new Map(presses.map(([id, press]) => [pressKey(folder, id), press]));
 const NO_ORIGIN = "A routine works on the default branch of the repo's origin, and this repo has no remote called origin.";
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
@@ -103,14 +104,16 @@ const SAMPLES = [
 
 /** The folder of a space with two repos, one with a long name. A routine of each has the same id. */
 const LONG = "a-repo-with-a-long-name-".repeat(4);
-const SEVERAL = { repo: null, repos: [{ name: "api", folder: "/code/api" }, { name: LONG, folder: "/code/long" }], noRepo: NO_REPO, cards: [], space: "s1" };
-const across = (more) => ({ ...SEVERAL, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [], ...more } });
+const SEVERAL = { repo: null, repos: [{ name: "api", folder: "/code/api" }, { name: LONG, folder: "/code/long" }], noRepo: NO_REPO, across: { folder: "/spaces/acme", teams: ["LAB"], repos: [], unread: [] }, cards: [], space: "s1" };
+/** The routines that can be started there. Only api's hive.yaml names a place for a routine's card. */
+const CAN_ACROSS = [["api", "LAB"], [LONG, null]].flatMap(([repo, issues]) => CAN.map((routine) => ({ ...routine, repo, issues })));
+const across = (more) => ({ ...SEVERAL, routines: { running: [], ended: [], can: CAN_ACROSS, start: START, issues: null, unread: [], ...more } });
 const ON_LONG = { ...ENDED[0], repo: LONG, file: "/code/long/.git/hive-reports/0/report.md" };
 const UNREAD = [{ name: "web", why: "fatal: detected dubious ownership in repository at '/code/web'" }];
 const ACROSS_SAMPLES = [
   [across({ running: [{ ...FLAKY, repo: "api" }, { ...RUNNING[0], pid: 12, repo: LONG }], ended: [{ ...ENDED[0], repo: "api" }, ON_LONG, { ...ENDED[8], repo: "api" }] }), { reports: new Map([[ON_LONG.file, REPORTS.get(ENDED[0].file)]]) }],
-  [across({}), {}],
-  [across({ running: [{ ...FLAKY, repo: "api" }], unread: UNREAD }), {}],
+  [across({}), { starts: STARTS(SEVERAL.across.folder, ["api flaky-tests", {}], [`${LONG} flaky-tests`, { ended: NOW, why: NO_ORIGIN }]) }],
+  [across({ running: [{ ...FLAKY, repo: "api" }], unread: UNREAD }), { space: "s2" }],
 ];
 
 const drawn = (t, name, all) => all.map(([at, state], i) => div().id(`${name}-sample-${i}`).h(400).flex_none().child(page(t, at, { reports: new Map(), presses: NO_STOPS, starts: new Map(), space: "s1", now: NOW, ...state })));
@@ -127,25 +130,25 @@ export function acrossSamples(t) {
 export class RoutinesView {
   /** The reports that show, by their file, since two repos can each have a routine with the same id: each its text, or a note in place of that. */
   reports = new Map();
-  /** The last press of Start on each routine, by pressKey of the repo and the routine's name, as startState in routines.js has them. */
+  /** The last press of Start on each routine, by pressKey of the folder that hive do runs in and the row's id, as startRows in routines.js has them. */
   starts = new Map();
   /** The space and the tab that this was last drawn over, and how often a view had been asked for by then. */
   over = {};
 
   /**
-   * Runs hive do for the routine called `name` in the repo that was read as `at`, unless no routine can be started
-   * there now, or this one is starting already, since a click can come before the button is drawn as dimmed.
+   * Runs hive do for the routine whose row has this `id`, as startRows gives it for what was read as `at`, unless no
+   * routine can be started there now, or this one is starting already, since a click can come before the button is
+   * drawn as dimmed.
    */
-  start(at, name, cx) {
+  start(at, id, cx) {
     if (cantStart(at, spaces().find((space) => space.active)?.id) !== null) return;
-    const key = pressKey(at.repo, name);
-    const row = startRows(at, this.starts, null).find((row) => row.name === name);
+    const row = startRows(at, this.starts, null).find((row) => row.id === id);
     if (!row?.can) return;
     const press = {};
-    this.starts.set(key, press);
+    this.starts.set(pressKey(startsIn(at), id), press);
     cx.notify();
     cx.spawn(async (cx) => {
-      const why = await startIn(at, name);
+      const why = await startIn(at, row);
       Object.assign(press, { ended: Date.now(), why });
       cx.notify();
     });
@@ -172,21 +175,23 @@ export class RoutinesView {
     this.over = now;
     if (shown() === "routines" && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     const at = seen();
-    return page(t, at, { reports: this.reports, presses: presses(), starts: this.starts, space: now.space, now: Date.now(), toggle: this.toggle.bind(this), start: (name, cx) => this.start(at, name, cx) });
+    return page(t, at, { reports: this.reports, presses: presses(), starts: this.starts, space: now.space, now: Date.now(), toggle: this.toggle.bind(this), start: (id, cx) => this.start(at, id, cx) });
   }
 }
 
-/** Why no routine can be started in the repo that was read as `at`, when `space` is the active one, or null. Just after you go to another space, what was read is still of the one before. */
+/** Why no routine can be started in the repo, or the space with several, that was read as `at`, when `space` is the active one, or null. Just after you go to another space, what was read is still of the one before. */
 function cantStart(at, space) {
   const looking = "Looking for cards.";
   if (at.space !== space) return looking;
-  return unreadNote(at) ?? (at.routines?.start ? null : looking); // Just after an update of the panel, there can still be no `start`.
+  return noCardsNote(at) ?? (at.routines?.start ? null : looking); // Just after an update of the panel, there can still be no `start`.
 }
 
-/** Runs hive do for the routine in the repo that was read as `at`, and gives back why it couldn't start it, or null. */
-async function startIn(at, name) {
+/** Runs hive do for the routine called `name` where startsIn has it for what was read as `at`, on the space's repo called `repo` when it has several, and gives back why it couldn't start it, or null. */
+async function startIn(at, { name, repo }) {
+  const folder = startsIn(at);
+  const which = repo === null ? [name] : ["--repo", repo, name];
   try {
-    const { code, stderr } = await exec(...startWith([...at.routines.start, name], at.repo), { cwd: at.repo, timeout: START_MS });
+    const { code, stderr } = await exec(...startWith([...at.routines.start, ...which], folder), { cwd: folder, timeout: START_MS });
     return code === 0 ? null : stderr.trim() || `Couldn't start it: hive do ended with ${code}`;
   } catch (error) {
     // The hive that it started may still go on.
@@ -214,17 +219,19 @@ function page(t, at, on) {
       .when(ended.length > 0, (el) => el.child(endedBox(t, ended, on))));
 }
 
-/** A routine that can be started, as startRows says it, with its Start, the card it can make, and below that whether it is starting or why it couldn't. */
-function startRow(t, { name, description, line, can, starting, why }, start) {
-  const click = can && start ? ["Run hive do for it here, as a chat does, so that it runs on by itself", (_event, cx) => start(name, cx)] : [];
+/** A routine that can be started, as startRows says it, with its repo when the space has several, its Start, the card it can make, and below that whether it is starting or why it couldn't. */
+function startRow(t, { id, name, repo, description, line, can, starting, why }, start) {
+  const click = can && start ? [`Run hive do for it ${repo === null ? "here" : `on ${repo}`}, as a chat does, so that it runs on by itself`, (_event, cx) => start(id, cx)] : [];
   const below = starting ? "starting…" : why;
-  return h_flex().id(`routine-can-${name}`).flex_none().w_full().px(10).py(5).gap(10).items_start()
+  return h_flex().id(`routine-can-${id}`).flex_none().w_full().px(10).py(5).gap(10).items_start()
     .child(v_flex().flex_1().min_w(0).gap(2)
-      .child(div().w_full().truncate().font_semibold().child(name))
+      .child(h_flex().w_full().gap(10)
+        .when(repo !== null, (el) => el.items_center().child(repoTag(t, `routine-can-repo-${id}`, repo)))
+        .child(div().flex_1().min_w(0).truncate().font_semibold().child(name)))
       .child(div().w_full().text_size(12).text_color(t.muted).child(description))
       .when(line !== null, (el) => el.child(div().w_full().text_size(12).text_color(t.muted).child(line)))
       .when(below !== null, (el) => el.child(div().w_full().text_size(12).text_color(starting ? t.muted : t.ansi1).child(below))))
-    .child(div().flex_none().child(small(t, `routine-start-${name}`, "Start", ...click)));
+    .child(div().flex_none().child(small(t, `routine-start-${id}`, "Start", ...click)));
 }
 
 /** The routines that ended, a row for each, with its report below it once that was clicked. One that left no report can't be. */
