@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { fileOf } from "../../src/git/git.ts";
+import { throwawayOf } from "../../src/git/worktree.ts";
 import { readEnded } from "../../src/routine/ended.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { API_KEY, answered, clonedRepo, commands, event, fakeClaude, fakeKeychain, inSpace, linkSecondRepo, ownSpaceFolder, setAccount, setBilling, setEnv, subagentEvent, subagentStarted, swap } from "../fake-claude.ts";
@@ -151,13 +153,22 @@ for (const [key, refused] of SUBAGENTS) {
   });
 }
 
-test("a line on what a subagent of a routine's agent does starts with its description", async (t) => {
+test("a line on what a subagent of a routine's agent does starts with its description, and hive notes no open subagent", async (t) => {
   const use = { type: "tool_use", name: "Bash", input: { command: "git log" } };
   fakeClaude(t, [[subagentStarted("one", "Read the docs"), subagentEvent("one", "Read the docs", "assistant", use), event("assistant", use), answered("s1", { report: "Found.", card: null })].join("")]);
+  const { checkout } = clonedRepo(t);
+  const own = throwawayOf(checkout, `flaky-tests-${process.pid}`);
   const seen: string[] = [];
-  const report = await runRoutine(FLAKY, clonedRepo(t).checkout, { doing: (line) => seen.push(line) });
+  const noted: boolean[] = []; // Looked at while the subagent is open, since the routine's checkout goes as it ends.
+  const report = await runRoutine(FLAKY, checkout, {
+    doing: (line) => {
+      seen.push(line);
+      noted.push(existsSync(fileOf(own, "hive-subagents.txt")));
+    },
+  });
   assert.equal(report?.problem, null);
   assert.deepEqual(seen, ["[Read the docs] Bash git log", "Bash git log"]);
+  assert.deepEqual(noted, [false, false]);
 });
 
 test("the agent of a routine with x-pulls is given that many merged pull requests, which hive reads with gh before it starts, a file each that git ignores, and told where they are", async (t) => {

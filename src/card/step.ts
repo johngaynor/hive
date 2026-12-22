@@ -101,6 +101,7 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
     others: others.map(({ folder }) => folder),
     doing,
     waiting,
+    noteSubagents: true,
   });
   const { status, handoff, brief, recommends, next = step.next[0]!.step, slices = [], cards = [], findings = [] } = answer as { status: (typeof STATUSES)[number]; handoff: string; brief?: string; recommends?: boolean; next?: string; slices?: Slice[]; cards?: CaseCard[]; findings?: Finding[] };
   // Only the log reads them, so they go on every way that the step can end.
