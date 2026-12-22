@@ -407,15 +407,18 @@ function takeRenting(): (() => void) | null {
   }
 }
 
-/** Whether a machine of a name that hive gives has a price, as each keeps that hive has rented. When the prices can't be read, one may have. */
-export function mayHaveRented(): boolean {
+/** The names that hive gives whose machine has a price, as each keeps that hive has rented, also one that was given back. When the prices can't be read, any of them may have one. */
+export function mayBeRented(): string[] {
   try {
     const priceOf = pricesIn(pricesText());
-    return NAMES.some((name) => priceOf(workerOn(name)) !== null);
+    return NAMES.filter((name) => priceOf(workerOn(name)) !== null);
   } catch {
-    return true;
+    return NAMES;
   }
 }
+
+/** Whether hive may have rented a machine, by mayBeRented. */
+export const mayHaveRented = () => mayBeRented().length > 0;
 
 /** The lowest names that no rented machine and no connected worker has, nor one of `taken` or one that it `avoids`, as many as `counted` says for the machines that are rented now, or fewer when not so many are left. It throws a HiveError when there would be more than 32 machines. */
 async function freeNames(counted: (rented: Instance[]) => number, { taken = () => [], avoids = () => false, stop }: Renting): Promise<string[]> {
