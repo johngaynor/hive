@@ -51,7 +51,7 @@ hive run LAB-123
 `#12` is the issue of that number in the GitHub repo you run hive from, so one in another repo needs its link. In a fork with a remote called `upstream`, it is the issue in that repo. Keep the quotes, since some shells drop whatever comes after a bare `#`.
 `LAB-123` is an issue in the Linear workspace that your key is for.
 
-The card is then the issue's title, link and description, not its comments. hive reads the title, description and, in Linear, labels once, when the run starts, so no later change to these reaches it. It goes back to mark what blocks the issue, break the card down, add a routine's card as a comment, and close it once the card merges. In Linear, it also moves it as the card starts or goes on, posts questions, reads replies and, on each pass of the watch, the status, and archives closed issues of the team in `hive.yaml`.
+The card is then the issue's title, link and description, not its comments. hive reads the title, description and, in Linear, labels once, when the run starts, so no later change reaches the card. It goes back to mark what blocks the issue, break the card down, add a routine's card as a comment, and close it once the card merges. In Linear, it also moves it as the card starts or goes on, posts questions, reads replies and, on each pass of the watch, the status, and archives closed issues of the team in `hive.yaml`.
 A label can have [a card start at another step](docs/step-keys.md#starting-at-another-step-by-a-label).
 An issue that is part of another has its parent's title, link and description in its card too, so that the agents know what it is for.
 The folder and the branch start with the issue's own name, such as `card/12-export-orders` or `card/lab-123-export-orders`.
