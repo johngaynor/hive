@@ -32,6 +32,7 @@
 26.1 test/factory/expand.test.ts
 4.4 test/factory/factory.test.ts
 9.7 test/factory/imports.test.ts
+0.5 test/factory/parameters.test.ts
 7.2 test/fake-gh.test.ts
 0.5 test/fixture.test.ts
 0.1 test/git/code.test.ts
