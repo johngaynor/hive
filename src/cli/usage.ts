@@ -97,7 +97,7 @@ export const USAGE = `Usage:
                               a card was sent back from each step to an earlier one, a step asked you and a run of the tests failed,
                               each with on how many cards.
                               In the folder of a space with several repos, do so for each of them
-  hive watch                Watch every card of the repo you are in, and its pull request, until you stop it
+  hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
   hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
                               of the Linear team that the repo's hive.yaml names.
                               In the folder of a space with several repos, say so for each of them
