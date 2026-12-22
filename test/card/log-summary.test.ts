@@ -1,7 +1,7 @@
 // Starts hive: log
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -12,6 +12,11 @@ import { clonedRepo, commands, inSpace, linkSecondRepo } from "../fake-claude.ts
 import { hive } from "../fake-cli.ts";
 
 const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
+
+/** Runs hive log in `cwd`, as a person would. */
+function hiveLog(cwd: string, ...args: string[]) {
+  return spawnSync(process.execPath, [CLI, "log", ...args], { cwd, encoding: "utf8" });
+}
 
 /** A line of the log, with the time that every line has. */
 function line(entry: Partial<Entry> & Pick<Entry, "step" | "event">): string {
@@ -316,8 +321,7 @@ for (const [what, lines, said] of LOGS) {
 test("hive log, in a card's worktree, says that nothing is logged until there is a log in git's common folder, and then sums it up", (t) => {
   const { checkout } = clonedRepo(t);
   const { folder } = makeWorktree(checkout, "A card");
-  const log = () => spawnSync(process.execPath, [CLI, "log"], { cwd: folder, encoding: "utf8" });
-  const before = log();
+  const before = hiveLog(folder);
   assert.deepEqual([before.status, before.stdout], [0, `${NOTHING_LOGGED}\n`]);
   const lines = [
     line({ card: "a-card", run: "1", step: "plan", event: "needs-human", seconds: 120, cost: 0.5 }),
@@ -325,7 +329,7 @@ test("hive log, in a card's worktree, says that nothing is logged until there is
     line({ card: "a-card", run: "1", step: "review", event: "done", next: "build", seconds: 60, cost: 1, findings: [{ grade: "Minor", class: "unclear name", by: "defects" }] }),
   ];
   writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), `${lines.join("\n")}\n`);
-  const { status, stdout } = log();
+  const { status, stdout } = hiveLog(folder);
   assert.deepEqual([status, stdout.split("\n")], [0, ["plan: 1 runs, 2 minutes, $0.50", "review: 1 runs, 1 minutes, $1.00", "", "Sent back from review to build: 1 time, on 1 card", "Findings: 1, on 1 card", "  1 Minor: unclear name", "  Found first by defects: 1 Minor, on 1 card", "Asked the human: 1 time, on 1 card", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0", ""]]);
 });
 
@@ -424,5 +428,83 @@ for (const [what, set, why] of UNREAD) {
     } finally {
       undo?.(); // So that the folders can be cleared away.
     }
+  });
+}
+
+/** Where hive log is run: in the space's folder, in the main folder of its repo web, in a worktree of it or in none of these, and whether the space has the repo api too. */
+type RunFrom = "the folder of a space with two repos" | "a checkout in a space with two repos" | "a worktree in a space with two repos" | "the folder of a space with one repo" | "a folder that is neither a checkout nor a space's";
+
+/** The space acme, with the main folder of its repo web, and unless the space has one repo, that of api. Each has a log of its own. Unless the space has one repo, web is linked again as web-too, and gone is a link that leads nowhere. `from` is where to run hive. */
+function acme(t: TestContext, where: RunFrom) {
+  const { checkout: web } = clonedRepo(t, { space: false });
+  const space = inSpace(t, web);
+  const repos = path.join(space, "repos");
+  renameSync(path.join(repos, path.basename(path.dirname(web))), path.join(repos, "web")); // The link that it is given is named at random.
+  const api = where === "the folder of a space with one repo" ? null : linkSecondRepo(t, space, web)[0]!;
+  const logs = (repo: string, step: string) => writeFileSync(path.join(repo, ".git/hive-log.jsonl"), `${line({ card: "a", run: "1", step, event: "done", seconds: 60, cost: 1 })}\n`);
+  logs(web, "web-step");
+  if (api !== null) {
+    logs(api, "api-step");
+    symlinkSync(web, path.join(repos, "web-too"));
+    symlinkSync(path.join(path.dirname(web), "gone"), path.join(repos, "gone"));
+  }
+  const from = {
+    "the folder of a space with two repos": space,
+    "a checkout in a space with two repos": web,
+    "a worktree in a space with two repos": where === "a worktree in a space with two repos" ? makeWorktree(web, "A card").folder : "",
+    "the folder of a space with one repo": space,
+    "a folder that is neither a checkout nor a space's": path.dirname(web),
+  }[where];
+  return { web, api, from };
+}
+
+/** Each row is where hive log is for the repo web, and its arguments there. */
+const FOR_WEB: [where: RunFrom, args: string[]][] = [
+  ["the folder of a space with two repos", ["--repo", "web"]],
+  ["the folder of a space with two repos", ["--repo", "web-too"]],
+  ["a checkout in a space with two repos", ["--repo", "web"]],
+  ["a checkout in a space with two repos", ["--repo", "web-too"]],
+  ["a worktree in a space with two repos", ["--repo", "web"]],
+  ["the folder of a space with one repo", ["--repo", "web"]],
+  ["the folder of a space with one repo", []],
+];
+
+for (const [where, args] of FOR_WEB) {
+  test(`${["hive log", ...args].join(" ")} from ${where} prints just what hive log prints in the main folder of web`, (t) => {
+    const { web, from } = acme(t, where);
+    const there = hiveLog(web);
+    assert.deepEqual([there.status, there.stdout], [0, `${["web-step: 1 runs, 1 minutes, $1.00", ...NONE].join("\n")}\n`]);
+    const { status, stdout, stderr } = hiveLog(from, ...args);
+    assert.deepEqual([status, stdout, stderr], [0, there.stdout, ""]);
+  });
+}
+
+/** What hive says in a folder that is neither a checkout nor a space's. */
+const NOWHERE = "Run this from a checkout of the card's repo. This folder isn't in one.\n";
+
+/** Each row is the arguments that hive log refuses, where, and all that hive then says, by the main folders of web and of api. */
+const REFUSED: [args: string[], where: RunFrom, says: (web: string, api: string) => string][] = [
+  [["--repo", "web"], "a folder that is neither a checkout nor a space's", () => NOWHERE],
+  [[], "a folder that is neither a checkout nor a space's", () => NOWHERE],
+  [["--repo", "gone"], "the folder of a space with two repos", (web, api) => `The space acme has no repo named gone:\n  repos/api → ${api}\n  repos/web → ${web}\n`],
+  [["--repo", "shop"], "the folder of a space with two repos", (web, api) => `The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/web → ${web}\n`],
+  [["--repo", "api"], "a checkout in a space with two repos", (_, api) => `This is the repo web, and not api. Run this from ${api}, or from the space's folder.\n`],
+  [["--repo", "shop"], "a checkout in a space with two repos", (web, api) => `This is the repo web, and not shop. The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/web → ${web}\n`],
+  [["--repo", "shop"], "the folder of a space with one repo", (web) => `This is the repo web, and not shop. The space acme has no repo named shop:\n  repos/web → ${web}\n`],
+];
+
+for (const [args, where, says] of REFUSED) {
+  test(`${["hive log", ...args].join(" ")} from ${where} is refused, with exit 1`, (t) => {
+    const { web, api, from } = acme(t, where);
+    const { status, stdout, stderr } = hiveLog(from, ...args);
+    assert.deepEqual([status, stdout, stderr], [1, "", says(web, api ?? "")]);
+  });
+}
+
+for (const args of [["--repo"], ["--repo", "web", "more"]]) {
+  test(`hive log ${args.join(" ")} prints the usage, with exit 2`, (t) => {
+    const { status, stdout, stderr } = hiveLog(acme(t, "the folder of a space with two repos").from, ...args);
+    assert.deepEqual([status, stdout], [2, ""]);
+    assert.match(stderr, /^Usage:\n/);
   });
 }

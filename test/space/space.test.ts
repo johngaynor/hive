@@ -9,6 +9,7 @@ import type { TestContext } from "node:test";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { factoryOf, hasSeveralRepos, reposOfSpaces } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
+import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { DOCS, clonedRepo, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
@@ -35,7 +36,7 @@ const unusable =
 /** Makes the space acme, whose hive.yaml says `file`, with a factory of its own by each name in `factories`. */
 const acme = (file: string, factories: string[]) => (t: TestContext, checkout: string) => void inSpace(t, checkout, { file, factories });
 
-/** Each row is a way that a repo has no space that can be used, how it comes to that, what hive then says, and whether no card starts with a factory or a --repo that is given either. */
+/** Each row is a way that a repo has no space that can be used, how it comes to that, what hive then says, and whether no card starts with a factory or a --repo that is given either, and hive log --repo says the same. */
 const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void, says: (checkout: string) => string[], givenToo?: true][] = [
   ["there are no spaces", () => {}, noSpace, true],
   ["the only space is another repo's", (t) => void clonedRepo(t), noSpace, true],
@@ -104,19 +105,25 @@ const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void,
 ];
 
 for (const [what, make, says, givenToo] of UNUSABLE) {
-  test(`when ${what}, hive run with no factory${givenToo ? ", or with one, or with --repo," : ""} says what to do, reads no card and makes nothing`, (t) => {
+  test(`when ${what}, hive run with no factory${givenToo ? ", or with one, or with --repo, and hive log --repo," : ""} says what to do, reads no card and makes nothing${givenToo ? ", and hive log with no --repo needs no space" : ""}`, (t) => {
     setEnv(t, "LINEAR_API_KEY", undefined); // With no key, a card that is read before the space gives another error.
     const claude = fakeClaude(t, [asks]);
     const { checkout } = clonedRepo(t, { space: false });
     make(t, checkout);
-    for (const given of givenToo ? [[], [FACTORY], ["--repo", path.basename(path.dirname(checkout))]] : [[]]) {
-      const { status, stdout, stderr } = hive(checkout, "run", ...given, "LAB-123");
-      assert.equal(status, 1, stderr);
+    const named = ["--repo", path.basename(path.dirname(checkout))];
+    const given = [["run", FACTORY, "LAB-123"], ["run", ...named, "LAB-123"], ["log", ...named]];
+    for (const args of [["run", "LAB-123"], ...(givenToo ? given : [])]) {
+      const { status, stdout, stderr } = hive(checkout, ...args);
+      assert.equal(status, 1, `${args.join(" ")}: ${stderr}`);
       assert.equal(stdout, "");
       for (const part of says(checkout)) assert.ok(stderr.includes(part), `${part} is in ${stderr}`);
       assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
       assert.ok(!existsSync(`${checkout}-worktrees`));
       assert.deepEqual(claude.calls(), []);
+    }
+    if (givenToo) {
+      const { status, stdout, stderr } = hive(checkout, "log");
+      assert.deepEqual([status, stdout, stderr], [0, `${NOTHING_LOGGED}\n`, ""]);
     }
   });
 }
@@ -190,7 +197,7 @@ for (const [runs, dot] of [[false, false], [true, false], [true, true]] as const
   });
 }
 
-/** Each row is a space that hive can't act on from its folder, how it comes to that, what hive then says, given the space's folder and its repo's main folder, the arguments of hive run, when it says so only with a factory, and whether hive watching, hive watch and hive log are for each repo there, as test/watch/watching-space.test.ts, test/watch/watch-space.test.ts and test/card/log-summary.test.ts show. Where hive run says so only with a factory, hive do says something else too, as test/routine/routine-agent.test.ts shows, and so do hive answer, resume and stop, as test/cli.test.ts shows. */
+/** Each row is a space that hive can't act on from its folder, how it comes to that, what hive then says, given the space's folder and its repo's main folder, the arguments of hive run, when it says so only with a factory, and whether hive watching, hive watch and hive log are for each repo there, as test/watch/watching-space.test.ts, test/watch/watch-space.test.ts and test/card/log-summary.test.ts show. Where hive run says so only with a factory, hive do says something else too, as test/routine/routine-agent.test.ts shows, and so do hive log --repo, as test/card/log-summary.test.ts shows, and hive answer, resume and stop, as test/cli.test.ts shows. */
 const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[], run?: string[], watches?: "each"][] = [
   [
     "two repos",
@@ -235,8 +242,8 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
 ];
 
 for (const [what, make, says, run, watches] of NO_ONE_REPO) {
-  const others = [...(run === undefined ? [["do", "flaky-tests"], ["answer", "x"], ["resume"], ["stop"]] : []), ...(watches === "each" ? [] : [["watching"], ["watch"], ["log"]])];
-  test(`from the folder of a space with ${what}, hive run${run === undefined ? ", also with --repo" : " with a factory"}${others.map(([command]) => `, and ${command}`).join("")}, say what to do and make nothing`, (t) => {
+  const others = [...(run === undefined ? [["log", "--repo", "again"], ["do", "flaky-tests"], ["answer", "x"], ["resume"], ["stop"]] : []), ...(watches === "each" ? [] : [["watching"], ["watch"], ["log"]])];
+  test(`from the folder of a space with ${what}, hive run${run === undefined ? ", also with --repo" : " with a factory"}${others.map((args) => `, and ${args.join(" ")}`).join("")}, say what to do and make nothing`, (t) => {
     const claude = fakeClaude(t, [asks]);
     const { checkout } = clonedRepo(t);
     const space = ownSpaceFolder(checkout);

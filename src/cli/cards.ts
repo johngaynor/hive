@@ -163,8 +163,9 @@ function listRoutines(): string {
   return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
 }
 
-/** What hive log says: a summary of the log of the steps that cards ran in the repo of the checkout this is in, or, in the folder of a space with several repos, of each of them, under its name. There, a repo that can't be opened has the reason in place of its summary, and hive exits with 1. */
-export function log(): string {
+/** What hive log says: a summary of the log of the steps that cards ran in the repo that hive is run in, or with `repo`, in the one that --repo named. In the folder of a space with several repos, with no `repo`, that of each of them, under its name. There, a repo that can't be opened has the reason in place of its summary, and hive exits with 1. */
+export async function log(repo?: string): Promise<string> {
+  if (repo !== undefined) return logSummary(await pickedRepo("card", repo)); // "card" only words the refusal for no name, and there is one here.
   const several = checkoutOf(process.cwd()) === null ? severalOrClosed(process.cwd()) : null; // Not severalHere, which leaves out a repo that can't be opened.
   if (several === null) return logSummary(checkout()); // One repo that is linked twice is refused there.
   if (several.repos.some(({ closed }) => closed !== null)) process.exitCode = 1;
