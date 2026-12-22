@@ -11,7 +11,10 @@
 // as cards.ts reads it, the newest first across both. The notifier notes nothing
 // there. Each line has the icon of the service that did it, the ones the
 // sidebar's Services section has, and is dimmed while that service is off. That
-// section, which services.js draws, has one button for all three services.
+// section, which services.js draws, has one button for all three services. In the
+// folder of a space with several repos, the list has what the watches of all of
+// them did, each line with its repo's name, and dimmed while that repo has none.
+// Over it is a line in red for each repo whose lines can't be read, with why.
 //
 // Over the list, a toggle shows Both, or only the Watch's lines, or only the
 // Dispatcher's. It is Both each time Herdr starts, and stays as chosen while you
@@ -26,7 +29,7 @@ import { panel } from "./dashboard.js";
 import { ELSEWHERE, opensIn, startDispatcher, stopDispatcher } from "./dispatcher.js";
 import { startNotifier, stopNotifier } from "./notifier.js";
 import { presses, seen } from "./seen.js";
-import { choice, small } from "./switch.js";
+import { choice, repoTag, small } from "./switch.js";
 import { closedHere } from "./tabs.js";
 import { hereName } from "./tests.js";
 import { asked, show, shown } from "./views.js";
@@ -84,6 +87,8 @@ const DISPATCHED = [
   ["LAB-128", "Back in the queue: The connection to the worker on mini-3 broke"],
   ["mini-3", "Vanished: the connection to its worker broke"],
 ].map(([name, text], i) => ({ time: new Date(NOW - 60_000 - i * 120_000).toISOString(), name, text }));
+/** What the watches of the repos of SOME_WATCHED did, as cards.ts gives it, by repo, and of one whose name has no room. */
+const SPACE_DID = [["api", 0, 3], ["web", 3, 5], ["orders-and-everything-that-goes-with-them", 5, 6]].flatMap(([repo, from, to]) => DID.slice(from, to).map((line) => ({ ...line, repo })));
 const NONE = { starts: {}, stops: {} };
 const IDLE = { running: null };
 const watched = (watch, dispatcher = IDLE, notifier = IDLE) => ({ repo: "/code/api", watch: { running: RUNS, looked: NOW - 20_000, start: [], ...watch }, dispatcher, notifier });
@@ -105,6 +110,7 @@ const SAMPLES = [
   [watched({ running: null }), { starts: { "/code/api": NOW - 1000, dispatcher: NOW - 1000, notifier: NOW - 1000 }, stops: {} }],
   [watched({ did: DID }, { ...IDLE, did: DISPATCHED }), NONE, undefined, "watch"],
   [watched({ did: DID.slice(0, 3) }, { running: RUNS, did: [] }), NONE, undefined, "dispatcher"],
+  [{ repo: null, watch: null, noRepo: NO_REPO, watches: SOME_WATCHED, did: SPACE_DID, didUnread: [{ name: "docs", why: "EISDIR: illegal operation on a directory, read" }], dispatcher: { running: RUNS, did: DISPATCHED }, notifier: IDLE }, NONE],
 ];
 
 export function samples(t) {
@@ -191,11 +197,13 @@ function pressComputer(cx, at, { button, can }, start, stop) {
   cx.timer.after(button === "Start" ? STARTS_MS : STOPS_MS, (cx) => cx.notify());
 }
 
-/** What the watches and the dispatcher did, the newest first, each line with the icon of its service and whether that runs. Either has none before the first look, when it can't be read, and from an older cards.ts. */
-function didOf({ watch, dispatcher }) {
+/** What the watches and the dispatcher did, the newest first, each line with the icon of its service and whether that runs. Either has none before the first look, when it can't be read, and from an older cards.ts. In the folder of a space with several repos, `space` has the lines of all their watches, each with its `repo`, whose own watch counts, and one that can't be read counts as none. */
+function didOf({ watch, watches, did: space, dispatcher }) {
   const of = (service, icon) => (service?.did ?? []).map((line) => ({ ...line, icon, runs: service.running !== null }));
+  const watched = (watches ?? []).filter(({ running }) => running === true).map(({ name }) => name);
+  const eye = space ? space.map((line) => ({ ...line, icon: "eye", runs: watched.includes(line.repo) })) : of(watch, "eye");
   // The sort keeps the order of lines from the same time, and ISO times sort as words do.
-  return [...of(watch, "eye"), ...of(dispatcher, "queue")].sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
+  return [...eye, ...of(dispatcher, "queue")].sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
 }
 
 /** The tab, with the lines of the list that `chosen` keeps, as SHOWS has it. */
@@ -203,13 +211,17 @@ function page(t, at, lines, now, clicks = {}, chosen = "both") {
   const did = didOf(at);
   const { icon } = SHOWS[chosen];
   const kept = icon === undefined ? did : did.filter((line) => line.icon === icon);
+  const unread = at.didUnread ?? []; // Of the repos of a space with several.
+  const unknown = chosen === "watch" && unread.length > 0; // Those watches may have done something.
   return v_flex().id("services").size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(13).text_color(t.foreground)
     .child(statusRow(t, "watches", WATCH, lines.watch, clicks.watch))
     .child(statusRow(t, "dispatchers", DISPATCHER, lines.dispatcher, clicks.dispatcher))
     .child(statusRow(t, "notifiers", NOTIFIER, lines.notifier, clicks.notifier))
+    .when(unread.length > 0, (el) => el.child(div().id("services-did-unread").flex_none().text_size(12).text_color(t.ansi1)
+      .child(unread.map(({ name, why }) => `Couldn't read what the watch of ${name} did: ${why}`).join("\n"))))
     .when(did.length > 0, (el) => el.child(toggle(t, chosen, clicks.show))
-      .child(kept.length > 0 ? didList(t, "services-did", kept, now)
-        : div().id("services-did-none").px(16).text_size(12).text_color(t.dim).child(`Nothing from the ${chosen} yet.`)));
+      .when(kept.length > 0, (el) => el.child(didList(t, "services-did", kept, now)))
+      .when(kept.length === 0 && !unknown, (el) => el.child(div().id("services-did-none").px(16).text_size(12).text_color(t.dim).child(`Nothing from the ${chosen} yet.`))));
 }
 
 /** The choices of which lines the list shows, with the `chosen` one lit. A click on one gives `choose` its name. */
@@ -230,17 +242,18 @@ export function statusRow(t, id, { title, tips }, { color, words, button, can, b
     .when(below !== null, (el) => el.child(div().text_size(12).text_color(fault ? t.ansi1 : t.muted).child(below)));
 }
 
-/** What things of hive's `did`, a line for each thing, in the form that log.ts has them, with the `icon` of the one that did it, and dimmed unless that `runs` now. */
+/** What things of hive's `did`, a line for each thing, in the form that log.ts has them, with the `icon` of the one that did it, and dimmed unless that `runs` now. One with a `repo` has its name as a Tag. */
 export function didList(t, id, did, now) {
   const whens = did.map(({ time }) => whenOf(time, now));
   const width = whens.some((when) => when.includes(" ")) ? 92 : 60; // With a day in front of some, all need more room.
   return panel(t, id).p(6).gap(0)
-    .children(did.map(({ name, text, pull, icon, runs }, i) => {
+    .children(did.map(({ name, text, pull, icon, runs, repo }, i) => {
       const [before, after] = pull !== undefined && text.includes(pull) ? [text.slice(0, text.indexOf(pull)), text.slice(text.indexOf(pull) + pull.length)] : ["", text];
       return h_flex().id(`${id}-line-${i}`).w_full().px(10).py(5).gap(10).text_size(12).when(!runs, (el) => el.opacity(0.45))
         .child(h_flex().flex_none().items_center().text_color(t.dim).child(svg(`mods/hive/${icon}.svg`).size(14)))
         .child(div().flex_none().w(width).text_color(t.dim).child(whens[i]))
         .child(div().id(`${id}-name-${i}`).flex_none().w(60).truncate().text_color(t.dim).tooltip(name).child(name))
+        .when(Boolean(repo), (el) => el.child(repoTag(t, `${id}-repo-${i}`, repo)))
         .child(h_flex().id(`${id}-text-${i}`).flex_1().min_w(0).overflow_hidden().text_color(t.muted).tooltip(text)
           .when(before !== "", (el) => el.child(div().flex_none().child(before)))
           .when(after !== text, (el) => el.child(div().flex_none().text_color(t.foreground).child(pull)))

@@ -87,7 +87,7 @@ export function tag(t, id, text, color = t.muted) {
 /** How wide the Tag with a repo's name is at most, so that a long one leaves room for what is beside it. */
 const REPO_WIDTH = 160;
 
-/** The Tag with the name of a card's or a routine's repo. A long one is cut, and hovering it says the whole name. */
+/** The Tag with the name of a repo, such as a card's or a routine's. A long one is cut, and hovering it says the whole name. */
 export function repoTag(t, id, repo) {
   return tag(t, id, repo).max_w(REPO_WIDTH).truncate().tooltip(repo);
 }

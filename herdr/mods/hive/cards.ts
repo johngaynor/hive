@@ -5,7 +5,7 @@
 // dispatcher and what it did, its notifier, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
 // first one in a checkout, or the one repo of the first that is a space's folder.
-// When that space has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, which of them have a watch, and the routines that run and ended on each, with why for each repo whose routines it can't read. With none, it still prints the last three. Of the
+// When that space has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, which of them have a watch, what their watches did, or why that can't be read, and the routines that run and ended on each, with why for each repo of which it can't read one. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -19,7 +19,7 @@ import { COMMANDS_FILE, parseHiveFile } from "../../../src/repo/commands.ts";
 import { orderedAt, readEnded } from "../../../src/routine/ended.ts";
 import type { EndedRoutine } from "../../../src/routine/ended.ts";
 import { END, readFactory, readRoutine } from "../../../src/factory/factory.ts";
-import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/card/log.ts";
+import { linesOf, readDid, readDidOrThrow, readDispatched, stepsLogged } from "../../../src/card/log.ts";
 import type { Did, Entry } from "../../../src/card/log.ts";
 import { hasOrigin, readAt } from "../../../src/git/origin.ts";
 import { progressOf } from "../../../src/runner/progress.ts";
@@ -150,6 +150,11 @@ export interface RepoWatch {
   why: string | null;
 }
 
+/** One thing that a watch of a repo of a space did, with the name of the repo's link in the space's repos/. */
+export interface RepoDid extends Did {
+  repo: string;
+}
+
 /** All that a step said as it ended, or why its session gave no answer. */
 export interface Said {
   step: string;
@@ -232,22 +237,23 @@ export interface Dispatcher {
  * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the folder that the command that starts a card runs in there, with what its issues are listed by. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
  * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.
  * `watches` says whether a watch runs for each repo of a space with several, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
+ * `did` has what the watches of each repo of such a space did, by repo and then the newest first, whether or not one runs now, without those of a repo whose lines can't be read, or that git can't open, which `didUnread` has, each with why. Both are null wherever `repos` is.
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is.
  */
-export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null } {
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
   const spaces = folders.map(oneRepoOf);
   const space = folders.find((_, i) => spaces[i] !== null) ?? null;
-  const none = { repo: null, label: null, cards: [], watch: null, start: null, space, repos: null, across: null, unread: [], watches: null };
+  const none = { repo: null, label: null, cards: [], watch: null, start: null, space, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
   for (const [i, folder] of folders.entries()) {
-    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null, repos: null, across: null, unread: [], watches: null };
+    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
     const found = spaces[i] ?? null;
     if (found === null) continue;
-    if (found.repo !== null) return { ...cardsIn(found.repo), space, noRepo: null, repos: null, across: null, unread: found.unread, watches: null };
+    if (found.repo !== null) return { ...cardsIn(found.repo), space, noRepo: null, repos: null, across: null, unread: found.unread, watches: null, did: null, didUnread: null };
     if (found.repos === null) return { ...none, noRepo: found.noRepo, unread: found.unread };
     const { cards, unread } = cardsAcross(found.repos);
     // Not by spaceLabel, which can't tell the space of a repo that is in another one too.
     const label = `Space/${path.basename(path.resolve(folder))}`;
-    return { ...none, label, cards, start: [...HIVE, "run"], noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder, found.unread), unread: [...found.unread, ...unread], watches: watchesOf(found.repos, found.unread) };
+    return { ...none, label, cards, start: [...HIVE, "run"], noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder, found.unread), unread: [...found.unread, ...unread], watches: watchesOf(found.repos, found.unread), ...didAcross(found.repos, found.unread) };
   }
   return { ...none, noRepo: null };
 }
@@ -322,6 +328,20 @@ function watchesOf(repos: OtherRepo[], closed: UnreadRepo[]): RepoWatch[] {
     }
   });
   return [...opened, ...closed.map(({ name, why }) => ({ name, running: null, why }))].sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+
+/** What the watches of each of `repos` did, by repo and then the newest first, each line with its repo's name. One whose lines can't be read leaves those of the others as they are, and is in `didUnread` with why, as are those in `closed`, which git can't open, all by name. */
+function didAcross(repos: OtherRepo[], closed: UnreadRepo[]): { did: RepoDid[]; didUnread: UnreadRepo[] } {
+  const did: RepoDid[] = [];
+  const didUnread = [...closed];
+  for (const { name, folder } of repos) {
+    try {
+      did.push(...readDidOrThrow(folder).reverse().map((line) => ({ ...line, repo: name })));
+    } catch (error) {
+      didUnread.push({ name, why: saidBy(error) }); // Any error, as in cardsAcross.
+    }
+  }
+  return { did, didUnread: didUnread.sort((a, b) => (a.name < b.name ? -1 : 1)) };
 }
 
 /** Orders cards by status, those that need the human first, and then the newest first. */
