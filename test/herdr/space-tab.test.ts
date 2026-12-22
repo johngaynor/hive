@@ -9,15 +9,37 @@ import type { TestContext } from "node:test";
 import path from "node:path";
 import { test } from "node:test";
 import type { ShownSpace } from "../../herdr/mods/hive/space.ts";
-import { clonedRepo, inSpace, linkLost, linkSecondRepo, whyRefused } from "../fake-claude.ts";
+import { saidBy } from "../../src/error.ts";
+import { git } from "../../src/git/git.ts";
+import { parseHiveFile } from "../../src/repo/commands.ts";
+import { lockWatch, watchOf } from "../../src/watch/file.ts";
+import { clonedRepo, inSpace, linkLost, whyRefused } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
 /** What space.ts prints for the name of a space, or "", and the folder of the Herdr space. */
 const printed = (name: string, folder: string) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/space.ts"), name, folder], { encoding: "utf8" }));
 
 const HIVES = (used: string | null) => ["default", "docs"].map((name) => ({ name, whose: "hive", used: name === used }));
-/** What space.ts prints of the space acme in `folder`, which has one repo and no CLAUDE.md, and uses hive's default. */
-const plain = (folder: string) => ({ space: { name: "acme", folder, label: "Space/acme", claudeMd: false, uses: "hive's factory default", factories: HIVES("default") } });
+/** What space.ts prints of the link to a clonedRepo in `main`, which names no team and has no watch, with what `more` changes. The link is named as inSpace names it, unless `name` says otherwise. */
+const repoAt = (main: string, more: object = {}, name = path.basename(path.dirname(main))) => ({ name, main, team: null, watch: { name, running: false, process: null, why: null }, ...more });
+/** What space.ts prints of the space acme in `folder`, which has the `repos` and no CLAUDE.md, and uses hive's default. */
+const plain = (folder: string, repos: object[] = [], more: object = {}) => ({ space: { name: "acme", folder, label: "Space/acme", claudeMd: false, uses: "hive's factory default", factories: HIVES("default"), repos, ...more } });
+/** The repo's watch as space.ts prints it while this process has its lock. */
+const watchedBy = (main: string, name: string) => ({ name, running: true, process: { pid: process.pid, since: watchOf(main)!.since.getTime() }, why: null });
+/** Has origin's hive.yaml say `text`, as last fetched. */
+function onOrigin({ checkout, commitToOrigin }: ReturnType<typeof clonedRepo>, text: string): void {
+  commitToOrigin("hive.yaml", text);
+  git(checkout, "fetch", "--quiet", "origin");
+}
+/** Why `fails` fails, as hive says it. */
+function whyOf(fails: () => unknown): string {
+  try {
+    fails();
+  } catch (error) {
+    return saidBy(error);
+  }
+  throw new Error("It doesn't fail");
+}
 
 /** Has `link` lead to itself, which the file system refuses to follow. */
 const loop = (link: string) => symlinkSync(link, link);
@@ -35,15 +57,22 @@ function unlinked(t: TestContext): { space: string; checkout: string } {
 /** Each row is where you are, what makes it so, which gives the name and the folder that space.ts is given, and what it then prints. */
 const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: string, says: object]][] = [
   ["the space of the name, with two repos, a CLAUDE.md and a factory of its own", (t) => {
-    const { checkout } = clonedRepo(t, { space: false });
-    const space = inSpace(t, checkout, { file: "factory: small\n", factories: ["small"] });
-    linkSecondRepo(t, space, checkout);
+    const [web, api] = [clonedRepo(t, { space: false }), clonedRepo(t, { space: false })];
+    const space = inSpace(t, web.checkout, { file: "factory: small\n", factories: ["small"] });
+    symlinkSync(api.checkout, path.join(space, "repos/api"));
+    onOrigin(web, "issues: github\n");
+    onOrigin(api, "issues: LAB\n");
+    t.after(lockWatch(api.checkout)!);
     writeFileSync(path.join(space, "CLAUDE.md"), "The api serves web.\n");
-    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: true, uses: "the space acme's factory small", factories: [{ name: "small", whose: "space", used: true }, ...HIVES(null)] } }];
+    const repos = [
+      repoAt(api.checkout, { team: "LAB", watch: watchedBy(api.checkout, "api"), label: "Repo/api" }, "api"),
+      repoAt(web.checkout, { label: `Repo/${path.basename(path.dirname(web.checkout))}` }),
+    ];
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: true, uses: "the space acme's factory small", factories: [{ name: "small", whose: "space", used: true }, ...HIVES(null)], repos } }];
   }],
   ["the space of the name, with one repo and no CLAUDE.md, and not the one that the folder is in", (t) => {
-    const space = inSpace(t, clonedRepo(t, { space: false }).checkout);
-    return ["acme", clonedRepo(t).checkout, plain(space)];
+    const { checkout } = clonedRepo(t, { space: false });
+    return ["acme", clonedRepo(t).checkout, plain(inSpace(t, checkout), [repoAt(checkout)])];
   }],
   ["that there is none, for a folder in no checkout", (t) => ["", path.dirname(clonedRepo(t).checkout), { space: null }]],
   ["that there is none, for a checkout that no space links", (t) => ["", clonedRepo(t, { space: false }).checkout, { space: null }]],
@@ -55,19 +84,23 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
   }],
   ["the space whose own folder it is, also when its one link leads to a worktree whose .git is gone", (t) => {
     const { space } = unlinked(t);
-    linkLost(t, path.join(space, "repos/lost"));
-    return ["", space, plain(space)];
+    const link = path.join(space, "repos/lost");
+    linkLost(t, link);
+    const main = realpathSync(link);
+    return ["", space, plain(space, [{ name: "lost", main, problem: whyRefused(main) }])];
   }],
   ["the space whose own folder it is, also when a link in its repos/ leads to itself", (t) => {
     const { space } = unlinked(t);
-    loop(path.join(space, "repos/loop"));
-    return ["", space, plain(space)];
+    const link = path.join(space, "repos/loop");
+    loop(link);
+    return ["", space, plain(space, [{ name: "loop", problem: `ELOOP: too many symbolic links encountered, realpath '${link}'` }])];
   }],
   ["the space whose own folder it is, also when its repos/ can't be read", (t) => {
     const { space } = unlinked(t);
     rmSync(path.join(space, "repos"), { recursive: true });
-    loop(path.join(space, "repos"));
-    return ["", space, plain(space)];
+    const repos = path.join(space, "repos");
+    loop(repos);
+    return ["", space, plain(space, [], { reposProblem: `ELOOP: too many symbolic links encountered, scandir '${repos}'` })];
   }],
   ["why it can't tell, when the spaces can't be read", (t) => {
     const spaces = path.join(homedir(), ".hive/spaces"); // In the tests' own home folder, where each test removes the spaces that it made.
@@ -92,7 +125,7 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
   }],
   ["the space that links the repo of the checkout, for a name that no space has", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    return ["gone", checkout, plain(inSpace(t, checkout))];
+    return ["gone", checkout, plain(inSpace(t, checkout), [repoAt(checkout)])];
   }],
   ["why it can't tell, for a checkout that two spaces link", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
@@ -100,26 +133,88 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     return ["", checkout, { problem: `${checkout} is in more than one space, so hive can't tell which factory its cards go through:\n  ${one}\n  ${two}\nRemove the link to it from the folder repos of all but one.` }];
   }],
   ["why no card starts and what is wrong with a factory, for a space whose own factory can't be used", (t) => {
-    const space = inSpace(t, clonedRepo(t, { space: false }).checkout, { file: "factory: small\n", factories: ["small"] });
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: "factory: small\n", factories: ["small"] });
     const file = path.join(space, "factories/small/factory.yaml");
     writeFileSync(file, "[]\n");
     const { space: said } = printed("acme", "/") as { space: ShownSpace };
     assert.match(said.problem!, /^The factory small that the space names is the space's own, and hive uses none of its own in its place\./);
     assert.ok(said.factories[0]!.problems!.length > 0);
     // The reasons are hive's own, which the tests of the spaces and the factories check.
-    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", problem: said.problem, factories: [{ name: "small", whose: "space", used: true, problems: said.factories[0]!.problems }, ...HIVES(null)] } }];
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", problem: said.problem, factories: [{ name: "small", whose: "space", used: true, problems: said.factories[0]!.problems }, ...HIVES(null)], repos: [repoAt(checkout)] } }];
   }],
   ["why no card starts, for a space that names a factory that isn't there", (t) => {
-    const space = inSpace(t, clonedRepo(t, { space: false }).checkout, { file: "factory: nosuch\n" });
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: "factory: nosuch\n" });
     const { problem } = (printed("acme", "/") as { space: ShownSpace }).space;
     assert.ok(problem!.startsWith(`${space}/hive.yaml names the factory nosuch, which neither the space nor hive has.`), problem);
-    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, problem, factories: HIVES(null) } }];
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, problem, factories: HIVES(null), repos: [repoAt(checkout)] } }];
   }],
 ];
 for (const [what, make] of PRINTS) {
   test(`space.ts prints ${what}`, (t) => {
     const [name, folder, says] = make(t);
     assert.deepEqual(printed(name, folder), says);
+  });
+}
+
+/** Each row is what else is in the repos/ of a space beside a repo that can be used, how it gets there, given the path that the link is to have and that repo's main folder, which gives what space.ts prints of it, or null for nothing, and whether the space then has several repos, each with a label. */
+const LINKS: [what: string, make: (t: TestContext, link: string, good: string) => object | null, several?: true][] = [
+  ["a link that leads nowhere", (_, link, good) => {
+    symlinkSync(path.join(good, "gone"), link);
+    return { problem: `It leads to ${path.join(good, "gone")}, which isn't there` };
+  }],
+  ["a link that leads to itself", (_, link) => {
+    loop(link);
+    return { problem: `ELOOP: too many symbolic links encountered, realpath '${link}'` };
+  }],
+  ["a link to a folder in no git checkout", (_, link, good) => {
+    const main = path.dirname(good);
+    symlinkSync(main, link);
+    return { main, problem: `It leads to ${main}, which is no git checkout` };
+  }],
+  ["a link to a repo that git can't open", (t, link) => {
+    const main = clonedRepo(t, { space: false }).checkout;
+    rmSync(path.join(main, ".git/HEAD"));
+    symlinkSync(main, link);
+    return { main, problem: whyOf(() => git(main, "rev-parse", "--show-toplevel")) };
+  }],
+  ["a link to a worktree whose .git is gone", (t, link) => {
+    linkLost(t, link);
+    const main = realpathSync(link);
+    return { main, problem: whyRefused(main) };
+  }],
+  ["a repo whose team can't be read", (t, link) => {
+    const repo = clonedRepo(t, { space: false });
+    onOrigin(repo, "issues: nope\n");
+    symlinkSync(repo.checkout, link);
+    return repoAt(repo.checkout, { teamProblem: whyOf(() => parseHiveFile("issues: nope\n")) }, "other");
+  }, true],
+  ["a repo whose watch can't be read", (t, link) => {
+    const repo = clonedRepo(t, { space: false });
+    onOrigin(repo, "issues: LAB\n");
+    mkdirSync(path.join(repo.checkout, ".git/hive-watch.lock"));
+    symlinkSync(repo.checkout, link);
+    return repoAt(repo.checkout, { team: "LAB", watch: { name: "other", running: null, process: null, why: whyOf(() => watchOf(repo.checkout)) } }, "other");
+  }, true],
+  ["a second link to that repo", (_, link, good) => {
+    symlinkSync(good, link);
+    return repoAt(good, {}, "other");
+  }],
+  ["a stray .DS_Store", (_, link) => {
+    writeFileSync(path.join(path.dirname(link), ".DS_Store"), "");
+    return null;
+  }],
+];
+for (const [what, make, several = false] of LINKS) {
+  test(`space.ts prints a repo in full beside ${what}, and that as its own row`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout);
+    const other = make(t, path.join(space, "repos/other"), checkout);
+    const rows = [repoAt(checkout), ...(other === null ? [] : [{ name: "other", ...other }])];
+    const { repos, reposProblem } = (printed("acme", "/") as { space: ShownSpace }).space;
+    assert.deepEqual(repos, rows.map((row) => (several ? { ...row, label: `Repo/${row.name}` } : row))); // The first repo's link is named hive-…, which comes before other.
+    assert.equal(reposProblem, undefined);
   });
 }
 
@@ -132,10 +227,17 @@ const FACTORIES = [
   { name: "small", whose: "space", used: false, problems: ["factory.yaml: isn't YAML", "steps: has none"] },
   { name: "default", whose: "hive", used: true },
 ];
-const ACME = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: true, uses: "hive's factory default", factories: FACTORIES } };
-const BROKEN = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: false, problem: REASON, factories: [{ name: "default", whose: "hive", used: false }] } };
-const ACME_SAYS = ["Space", "Change…", "acme", "Space/acme", "/spaces/acme", "Has a CLAUDE.md, which each step of its cards is given", "Factory", "hive's factory default", "small", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use"];
+const watchIs = (name: string, running: boolean | null, why: string | null = null) => ({ name, running, process: running ? { pid: 7, since: 0 } : null, why });
+const ONE_REPO = [{ name: "api", main: "/code/api", team: "LAB", watch: watchIs("api", true) }];
+const ACME = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: true, uses: "hive's factory default", factories: FACTORIES, repos: ONE_REPO } };
+const BROKEN = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: false, problem: REASON, factories: [{ name: "default", whose: "hive", used: false }], repos: [] } };
+/** What the tab says of ACME before its repos, and then of its one repo. */
+const ABOVE = ["Space", "Change…", "acme", "Space/acme", "/spaces/acme", "Has a CLAUDE.md, which each step of its cards is given", "Factory", "hive's factory default", "small", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", "Repos"];
+const API_SAYS = ["api", "LAB", "watch on", "/code/api"];
+const ACME_SAYS = [...ABOVE, ...API_SAYS];
 const ACME_RED = ["can't be used", "- factory.yaml: isn't YAML", "- steps: has none"];
+/** ACME with these repos instead. */
+const having = (repos: object[], more: object = {}) => [says({ space: { ...ACME.space, repos, ...more } })];
 
 const herdrSpace = (id: string, more: object = {}) => ({ id, name: id, active: true, folder: `/code/${id}`, tabs: [{ id: `${id}-t`, active: true }], ...more });
 /** What main.js tells of the Herdr space `space`, whose repo's space has `label`. */
@@ -169,7 +271,12 @@ async function tab(more: object = {}) {
 /** Each row is what differs in the world, how the reads end one after the other, what the tab then says, and which of that is in red. */
 const DRAWS: [what: string, more: object, reads: object[], texts: string[], red: string[]][] = [
   ["a space whose cards start", {}, [says(ACME)], ACME_SAYS, ACME_RED],
-  ["a space that starts no card", {}, [says(BROKEN)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's"], [REASON]],
+  ["a space that starts no card", {}, [says(BROKEN)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Repos", "No repos."], [REASON]],
+  ["a space with several repos, each with its label", {}, having([{ ...ONE_REPO[0], label: "Repo/api" }, { name: "web", main: "/code/web", team: null, watch: watchIs("web", false), label: "Repo/web" }]), [...ABOVE, "api", "Repo/api", "LAB", "watch on", "/code/api", "web", "Repo/web", "no team", "watch off", "/code/web"], ACME_RED],
+  ["links that can't be used beside a repo", {}, having([...ONE_REPO, { name: "gone", problem: "It leads to /code/gone, which isn't there" }, { name: "web", main: "/code/web", problem: "fatal: not a git repository" }]), [...ACME_SAYS, "gone", "It leads to /code/gone, which isn't there", "web", "/code/web", "fatal: not a git repository"], [...ACME_RED, "gone", "It leads to /code/gone, which isn't there", "web", "fatal: not a git repository"]],
+  ["a repo whose team can't be read", {}, having([{ ...ONE_REPO[0], team: null, teamProblem: "issues is wrong" }]), [...ABOVE, "api", "watch on", "/code/api", "Couldn't read the team: issues is wrong"], [...ACME_RED, "Couldn't read the team: issues is wrong"]],
+  ["a repo whose watch can't be read", {}, having([{ ...ONE_REPO[0], watch: watchIs("api", null, "EISDIR") }]), [...ABOVE, "api", "LAB", "/code/api", "Couldn't read the watch of api: EISDIR"], [...ACME_RED, "Couldn't read the watch of api: EISDIR"]],
+  ["a space whose repos/ can't be read", {}, having([], { reposProblem: "EACCES" }), [...ABOVE, "Couldn't read the repos: EACCES"], [...ACME_RED, "Couldn't read the repos: EACCES"]],
   ["a folder in no space", { kept: told("s1", null) }, [says({ space: null })], ["This folder is in no hive space.", "New space…"], []],
   ["a read that hasn't ended", {}, [], ["Looking…"], []],
   ["a failed read with nothing shown before", {}, [FAILS], [FAILED], [FAILED]],
