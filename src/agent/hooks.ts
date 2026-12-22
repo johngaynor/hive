@@ -1,10 +1,12 @@
 // Keeps git in an agent's session from taking its hooks from a folder in the
-// session's own folder or in the repo's git folder, where the agent can write.
-// git takes them from the folder that core.hooksPath names, which husky and
-// similar tools set to one in the repo, and a push or a fetch of the agent's
-// runs outside the sandbox. The other places that an agent can write, such as
-// Claude Code's temporary folders, aren't looked at here, and neither is a hook
-// that git's config defines by itself, as `hook.<name>.command`.
+// session's own folder, from one in the repo's git folder other than its
+// `hooks`, and from one reached through a link in either. The agent can write in
+// most of those places. git takes its hooks from the folder that core.hooksPath
+// names, which husky and similar tools set to one in the repo, and a push or a
+// fetch of the agent's runs outside the sandbox. The other places that an agent
+// can write, such as Claude Code's temporary folders, aren't looked at here, and
+// neither is a hook that git's config defines by itself, as
+// `hook.<name>.command`.
 
 import { existsSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
