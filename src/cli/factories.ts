@@ -1,7 +1,7 @@
 // The hive show, hive factories, hive imports and hive expand commands. The first
 // two say what a factory, or each space with its factories, holds, for a person.
-// The third fetches what a factory imports, and says where it is, and the last
-// gives the factory that comes of that.
+// The third fetches what a factory imports, at any depth, and says where it is,
+// and the last gives the factory that comes of that.
 
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -9,26 +9,18 @@ import path from "node:path";
 import { expanded, filesIn } from "../factory/expand.ts";
 import { SPEC, readFactory } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
-import { fetchImport, readImports } from "../factory/imports.ts";
+import { fetchAll } from "../factory/imports.ts";
 import type { SpaceListing } from "../space/space.ts";
 import { fail, say } from "./out.ts";
 
-/** Fetches each import of the factory or routine in `folder` that isn't fetched yet, unless anything is wrong with its import files, and prints where each is. */
+/** Fetches all that the factory or routine in `folder` imports, at any depth, as fetchAll says, and prints where each import is, or else only the problems. */
 export function fetchImports(folder: string): void {
   try {
     if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) return fail(`There is no folder ${folder}.`);
   } catch (error) {
     return fail(`${folder} can't be read: ${(error as Error).message}`); // Such as one in a folder that the user can't open.
   }
-  const { imports, problems } = readImports(folder);
-  const lines: string[] = [];
-  if (problems.length === 0) {
-    for (const one of imports) {
-      const fetched = fetchImport(one);
-      if ("problem" in fetched) problems.push(fetched.problem);
-      else lines.push(`${one.alias}: ${one.owner}/${one.repo} at ${one.commit}${one.path === undefined ? "" : `, its folder ${one.path}`}, in ${fetched.folder}`);
-    }
-  }
+  const { lines, problems } = fetchAll(folder);
   if (problems.length > 0) fail(`${folder}'s imports can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
   else say(lines.length === 0 ? `${folder} imports nothing.` : lines.join("\n"));
 }

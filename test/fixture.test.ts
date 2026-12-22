@@ -16,7 +16,7 @@ const NAMES_SHIPPED: Record<string, string> = {
   "card/cli-chat.test.ts": "cards that go through the factory that their space names",
   "card/cli-watch.test.ts": "what hive watching says of a space that names hive's factory",
   "cli.test.ts": "hive show of the docs factory, a card through it, and cards through the factory that their space names",
-  "factory/expand.test.ts": "a path in a made-up repo that factories import from",
+  "factory/expand.test.ts": "a path in a made-up repo that factories import from, and the parameters of the shipped factories, which it fills",
   "factory/factory.test.ts": "the shape of the shipped factories, and what their prompts say",
   "factory/imports-shared.ts": "a path in a made-up repo that factories import from, which holds a copy of the test factory",
   "fake-claude.ts": "DEFAULT and DOCS, the folders of the shipped factories, for the tests here",

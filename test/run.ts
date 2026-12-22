@@ -2,7 +2,8 @@
 // milliseconds, by their names or a glob, for run.sh. With TEST_SHARD, it runs
 // only the files of that shard, which shards.ts deals out by how long each takes.
 // The longest go first, so that none of them runs by itself at the end. It prints
-// each test, and report.ts reports it.
+// each test, and report.ts reports it. With TEST_TIMES=1, it prints at the very end
+// how long each file took, from its start to its end, as test/times.txt has it.
 //
 // It is here in place of node --test for ends.ts, which ends a file whose test has
 // left something open, such as a timer. Node can do that with --test-force-exit, or
@@ -10,6 +11,7 @@
 // passed.
 
 import { globSync } from "node:fs";
+import { finished } from "node:stream/promises";
 import { run } from "node:test";
 import { spec } from "node:test/reporters";
 import report from "./report.ts";
@@ -26,12 +28,26 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
   });
 }
 
+const files = ownShard(globSync(names)); // As count.ts has them, so that it counts the tests that run. Node starts them in this order.
 const events = run({
   signal: stopping.signal,
-  files: ownShard(globSync(names)), // As count.ts has them, so that it counts the tests that run. Node starts them in this order.
+  files,
   concurrency: true,
   execArgv: [`--test-timeout=${limit}`, `--import=${import.meta.resolve("./ends.ts")}`], // For each file's own process, so that the limit is each test's and not the file's.
 });
 events.on("test:fail", () => (process.exitCode = 1));
-events.compose(spec).pipe(process.stdout);
+
+/** When each test file started, and the seconds that each one that has ended took, by its path. */
+const started = new Map<string, number>();
+const took = new Map<string, number>();
+// Node has each file as a test too, with its path as its name. As in report.ts, only test:dequeue comes as a file starts.
+events.on("test:dequeue", ({ name }) => void (files.includes(name) && started.set(name, performance.now())));
+events.on("test:complete", ({ name }) => void (started.has(name) && took.set(name, (performance.now() - started.get(name)!) / 1000)));
+
+const printed = events.compose(spec);
+printed.pipe(process.stdout);
 for await (const _ of report(events)); // It yields nothing.
+if (process.env.TEST_TIMES === "1") {
+  await finished(printed, { writable: false }); // The reporter prints its summary last.
+  for (const file of [...took.keys()].sort()) process.stdout.write(`${took.get(file)!.toFixed(1)} ${file}\n`);
+}
