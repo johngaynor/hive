@@ -21,6 +21,7 @@ const COST = { today: 4.2, week: 11.05 };
 /** Each row is the status and the state that the dispatcher answers with, and what rented.ts gives then, or the reason it fails with. */
 const DISPATCHERS: [what: string, status: number, state: object, gives: object | RegExp][] = [
   ["has a rented machine, one with no price, and a rented one that has gone", 200, { workers: [worker(OWN), worker("mini-2", { rented: RENTED }), worker("mini-1"), worker("mini-3", { state: "unreachable", isConnected: false })], waiting: [], rentedCost: COST }, { machines: [{ name: "mini-2", ...RENTED }], cost: COST }],
+  ["has rented machines that run tests, are switched off and can't take runs, all connected", 200, { workers: [worker(OWN), worker("mini-1", { state: "busy", checkout: "/code/a", rented: RENTED }), worker("mini-2", { state: "off", isOff: true, rented: RENTED }), worker("mini-3", { state: "unreachable", why: "just isn't installed", rented: RENTED })], waiting: [], rentedCost: COST }, { machines: ["mini-1", "mini-2", "mini-3"].map((name) => ({ name, ...RENTED })), cost: COST }],
   ["has no rented machine", 200, { workers: [worker(OWN), worker("mini-1")], waiting: [], rentedCost: COST }, { machines: [], cost: COST }],
   ["is of an older hive, which doesn't say what they cost", 200, { workers: [worker(OWN)], waiting: [] }, { machines: [], cost: null }],
   ["is of a hive so old that it can't say how its machines stand", 404, {}, /^The dispatcher is of an older hive, so it can't say which machines run the tests\./],
@@ -64,6 +65,14 @@ async function tab() {
 const GOOD = says({ machines: [{ name: "mini-1", ...RENTED }, { name: "mini-2", ...RENTED }], cost: COST });
 const CANT = "The dispatcher doesn't say what rented machines cost. Start it, or start it again.";
 const REASON = "The dispatcher didn't say how its machines stand. It answered with 401.";
+/** What node says of what isn't JSON. */
+const NOT_JSON = (() => {
+  try {
+    return JSON.parse("not json");
+  } catch (error) {
+    return (error as Error).message;
+  }
+})();
 
 /** Each row is how rented.ts ended, all that the tab says then, and the tooltip of its first line, if any. */
 const DRAWN: [what: string, said: object, texts: string[], tip?: string][] = [
@@ -72,6 +81,8 @@ const DRAWN: [what: string, said: object, texts: string[], tip?: string][] = [
   ["none is up", says({ machines: [], cost: COST }), ["0 up · $0.00 an hour · today at least $4.20 · 7 days at least $11.05", "No rented machine is up."]],
   ["the dispatcher doesn't say", says({ machines: [], cost: null }), [CANT]],
   ["rented.ts fails", { code: 1, stdout: "", stderr: `file:///stands.ts:51\n\nError: ${REASON}\n    at standsHere` }, [CANT], REASON],
+  ["rented.ts ends without a word, as when it is killed", { code: 137, stdout: "", stderr: "" }, [CANT], "node ended with 137"],
+  ["rented.ts prints no JSON", { code: 0, stdout: "not json", stderr: "" }, [CANT], NOT_JSON],
 ];
 for (const [what, said, texts, tip] of DRAWN) {
   test(`the Rented tab says only what is so now, after a read with two machines up, when ${what}, and has nothing to click`, async () => {
