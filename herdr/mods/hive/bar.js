@@ -23,15 +23,15 @@
 // services.js's ServicesSwitch works.
 //
 // Machines has each machine, this computer first, with its CPU / memory, each
-// figure coloured by its level as the grid of Machines colours it. At Thin each
+// figure coloured by its level as the Work sidebar's cell colours it. At Thin each
 // has a square in the colour of its CPU and a short name. At Regular each has
 // its name, a chart of its last readings and how far its test run has got, and
-// after them how many runs wait. It is from what tests.js shares, which the
-// Tests section or the Work block reads, and from this computer's readings,
-// which the grid or the Work block shares while the bar shows Machines. Where
-// none reads them, the bar reads them itself while it shows Machines: this
-// computer, where the layout isn't Work and has no grid, and the
-// other machines in Work, where nothing else asks them.
+// after them how many runs wait. How the machines stand is from what tests.js
+// shares, which the Tests section or the Work block reads. How busy they are the
+// bar reads itself, only while it shows Machines and the window can be seen: this
+// computer with reading.ts every two seconds, but in Work, where the Work block
+// reads it and shares that for the bar, and the other machines over SSH, with
+// macs.ts, every five seconds, in every layout, since nothing else asks them.
 //
 // Wi-Fi is this Mac's, which wifi-reads.js reads with wifi.ts every five seconds,
 // only while the bar shows the widget and the window can be seen. Each time it
@@ -76,12 +76,12 @@ import { fill, ink } from "./grid.js";
 import { isWork } from "./layout.js";
 import { seen } from "./seen.js";
 import { ServicesSwitch } from "./services.js";
-import { askMacs, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
+import { askMacs, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
 import { noteOf, picked, readLimits, row, shown, tellUsage, usage } from "./usage.js";
 import { lookedAgo } from "./watching.js";
 import { WifiReads, linkedOf, pingsText, speedText, trafficText, wifiText, wifiTip } from "./wifi-reads.js";
 
-/** How often the bar reads this computer, and asks the others, when no section does: as the grid and the Tests section do. */
+/** How often the bar reads this computer, as the Work block does, and asks the others. */
 const HERE_MS = 2000;
 const ASK_MS = 5000;
 
@@ -187,6 +187,9 @@ export class BarSection {
     if (cx === undefined || checking()) return;
     // In a layout with no Usage section, none clears what Herdr kept of the usage from its last run, which would pass for the figures now.
     if (find(layout(), "hive-limits") === null) tellUsage(null);
+    // Nor may a machine's figure from then, which each layout's bar shows.
+    dropHereReading();
+    dropReadings();
     cx.timer.every(READ_MS, (cx) => this.look(cx, true));
     cx.timer.every(HERE_MS, (cx) => this.readHere(cx));
     cx.timer.every(ASK_MS, (cx) => this.ask(cx));
@@ -241,9 +244,10 @@ export class BarSection {
     return showsMachines() && window()?.visible !== false;
   }
 
-  /** This computer, where no grid or Work block reads it: a layout that isn't Work and has no grid. */
+  /** This computer, but in Work, where the Work block reads it. While the bar doesn't read for Machines, what was shared goes too, whichever read it. */
   readHere(cx) {
-    if (!this.readsMachines() || isWork() || find(layout(), "hive-load") !== null) {
+    if (!this.readsMachines()) dropHereReading();
+    if (!this.readsMachines() || isWork()) {
       this.now = null; // What it read before the pause would pass for the one now when reads start again.
       return;
     }
@@ -265,9 +269,13 @@ export class BarSection {
     });
   }
 
-  /** The other machines, in Work, where the Tests section doesn't ask them. */
+  /** The other machines, in every layout, since nothing else asks them. */
   ask(cx) {
-    if (!this.readsMachines() || !isWork() || this.asking) return;
+    if (!this.readsMachines()) {
+      dropReadings(); // As readHere does for this computer.
+      return;
+    }
+    if (this.asking) return;
     this.asking = true;
     cx.spawn(async () => {
       try {
@@ -289,10 +297,10 @@ export class BarSection {
   }
 }
 
-/** The machines as the grid of Machines has them now, with this computer's readings as they were last shared, and how many runs wait. */
+/** The machines as tests.js shares them now, with this computer's readings as they were last shared, and how many runs wait. */
 function machinesNow(now) {
   const name = hereName() ?? HERE;
-  // As the grid has it: this computer as it last stood while the dispatcher can't say.
+  // While the dispatcher can't say how its machines stand, there is this computer as it last stood. It may have got another name since.
   const rows = machines().length > 0 ? machines() : [here()].filter(Boolean).map((each) => ({ ...each, name }));
   const mine = hereReadings();
   return machinesOf(rows, { ...readings(), [rows[0]?.name ?? name]: { history: mine?.history ?? [], now: mine?.now ?? null } }, hereName(), waiting(), now);
@@ -300,7 +308,7 @@ function machinesNow(now) {
 
 /**
  * Each machine as the widget draws it, this computer first, from `rows` as the
- * Tests section has them and the `gauges` of each by name, as the grid has
+ * Tests section has them and the `gauges` of each by name, as cellsOf takes
  * them: its cell, as cellsOf gives it, its short name at Thin, and how far its
  * run is at Regular. `own` is the name that the user gave this computer, or null.
  */
@@ -481,7 +489,7 @@ const BAR = 3;
 const CHART_W = 48;
 const FITS = Math.floor((CHART_W + 1) / (BAR + 1));
 
-/** A machine's last readings, as the grid's chart has them, the newest at the right. */
+/** A machine's last readings, as the chart of the Work sidebar's cell has them, the newest at the right. */
 function chart(t, cell, i) {
   return h_flex().id(`bar-machine-${i}-chart`).flex_none().w(CHART_W).h(30).overflow_hidden().items_end().justify_end().gap(1).rounded(3).bg(t.surface)
     .children(cell.bars.slice(-FITS).map(({ percent, level }) => div().flex_none().w(BAR).h(`${percent}%`).bg(fill(t, level)).opacity(level === "off" ? 0.5 : 1)));

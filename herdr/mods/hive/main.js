@@ -9,13 +9,13 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout has this mod nineteen times, and Herdr shows it once more as the settings dialog,
+// The layout has this mod eighteen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space, how hive's agents
 // are billed, whether the keys for both are set, and the layout: for the word, the Agents section, which agents.js draws, with the
 // Block Chains and Issues tabs that issues.js draws, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Services section, which services.js draws, the
-// Usage section, which limits.js draws, the grid of Machines, which grid.js
-// draws, the Work block, which work.js draws in their place while the layout is
+// Usage section, which limits.js draws, the Work block, which work.js draws in
+// place of those three sections while the layout is
 // Work, and which layout.js has the word's view apply as Herdr starts, the Dashboard, which dashboard.js draws, the All spaces
 // tab, which all-spaces.js draws, the Routines tab, which
 // routineview.js draws, the Services tab, which
@@ -39,7 +39,6 @@ import { ChatHead, NoChat } from "./chat.js";
 import { Dashboard } from "./dashboard.js";
 import { FactoriesView } from "./factories.js";
 import { LimitsSection } from "./limits.js";
-import { MachinesGrid } from "./grid.js";
 import { MachinesView } from "./machines.js";
 import { PixelHive, togglePixel } from "./pixel.js";
 import { RoutinesView } from "./routineview.js";
@@ -67,7 +66,6 @@ const SECTIONS = {
   tests: (cx) => new TestsSection(cx),
   services: () => new ServicesSection(),
   limits: (cx) => new LimitsSection(cx),
-  load: (cx) => new MachinesGrid(cx),
   work: (cx) => new WorkSection(cx),
   chat: (cx) => new ChatHead(cx),
   "no-chat": () => new NoChat(),
