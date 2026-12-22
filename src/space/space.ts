@@ -1,10 +1,11 @@
 // Finds the space of a repo, without which none of its cards starts, and the
 // factory that the space has its cards go through. A space is a folder in
 // ~/.hive/spaces for repos that belong together. Its repos/ has a link to the
-// main folder of each, and its hive.yaml names the factory. A bare name is looked
-// up first among the space's own factories, the folders in its factories/, and
-// only then among those that hive ships, so the space's wins. hive:<name> is
-// looked up only among hive's, and space:<name> only among the space's. The
+// main folder of each, and its hive.yaml names the factory, in factory for all of
+// its repos, and in repo-factories for one of them, by the name of its link. A
+// bare name is looked up first among the space's own factories, the folders in its
+// factories/, and only then among those that hive ships, so the space's wins.
+// hive:<name> is looked up only among hive's, and space:<name> only among the space's. The
 // hive.yaml may also name designs on claude.ai for all of its repos' cards,
 // whose files a chat saves into the space's design/. The space is outside
 // every worktree, so no card's agent has it in its checkout, and it is read
@@ -543,14 +544,31 @@ export function whyNotHere(whose: IssueRepo, { space, label }: RepoInSpace): str
   return `it has no Repo label, and the space ${space} has several repos: give it ${label} to start it here`;
 }
 
-/** The folder of the factory that the space of the repo that `checkout` is of names: for a bare name, the space's own when it has one of the name, or else one that hive ships, and for hive:<name> or space:<name>, only that source's. It throws a HiveError that says what to do when spaceOf does, when the space names no factory that either has, or when the space's own can't be used, in whose place hive uses none of its own. */
+/**
+ * The folder of the factory that the cards of the repo that `checkout` is of go
+ * through: the one that its space names for that repo under `repo-factories`, or
+ * else the space's `factory`, which a repo that is named there doesn't need. A
+ * bare name is the space's own when it has one of the name, or else one that hive
+ * ships, and hive:<name> or space:<name> is only that source's. It throws a
+ * HiveError that says what to do when spaceOf does, when the space's hive.yaml
+ * can't be read or has a `repo-factories` that isn't a mapping, when what it names
+ * for the repo is no factory that either has, or when that is the space's own and
+ * can't be used, in whose place hive uses none of its own.
+ */
 export function factoryOf(checkout: string): string {
-  return factoryOfSpace(spaceOf(checkout));
+  const space = spaceOf(checkout);
+  const { factory, byRepo } = writtenFactories(space);
+  const link = namedLink(space, byRepo, checkout);
+  return usableFolder(link === undefined ? factoryNamed(space, factory) : factoryNamed(space, byRepo[link], link));
 }
 
-/** The folder of the factory that the space in `space` names, as factoryOf gives it, and throws as it does but for what spaceOf throws. */
+/** The folder of the factory that `factory` of the space in `space` names, for its repos that `repo-factories` doesn't name. It throws as factoryOf does for one of those, but for what spaceOf throws. */
 export function factoryOfSpace(space: string): string {
-  const { name, folder, own } = factoryIn(space);
+  return usableFolder(factoryIn(space));
+}
+
+/** The folder of a factory that a space names. It throws when the factory can't be used, and says so when it is the space's own. */
+function usableFolder({ name, folder, own }: ResolvedFactory): string {
   try {
     readFactory(expanded(folder));
   } catch (error) {
@@ -717,23 +735,52 @@ export function spaceDesigns(space: string): Designs {
   return designs;
 }
 
-/** The factory that the hive.yaml of the space in `space` names: its name with no prefix, its folder, and whether it is the space's own. A prefix before the first colon, hive or space, says whose it is. Its designs are read by spaceDesigns, and its other keys are no concern of hive's yet. */
-function factoryIn(space: string): ResolvedFactory {
-  const file = path.join(space, "hive.yaml");
-  const unusable = (why: string) => new HiveError(`${file} ${why}. It has to name the factory that the cards of the space's repos go through, in a line such as:\n  factory: <factory>\n${listed(space)}`);
-  const text = ifThere(() => readFileSync(file, "utf8"));
-  if (text === null) throw unusable("isn't there");
+/** What the hive.yaml of a space says of factories, as written: `factory`, and `repo-factories`, by the name of a repo's link, as `byRepo`, which is empty when it has none. */
+interface WrittenFactories {
+  factory: unknown;
+  byRepo: Record<string, unknown>;
+}
+
+/** What the hive.yaml of the space in `space` says of factories. It throws a HiveError that says what to do when the file isn't there, isn't YAML, or has a `repo-factories` that isn't a mapping. Its designs are read by spaceDesigns, and its other keys are no concern of hive's yet. */
+function writtenFactories(space: string): WrittenFactories {
+  const text = ifThere(() => readFileSync(path.join(space, "hive.yaml"), "utf8"));
+  if (text === null) throw unusableFactory(space, "isn't there");
   let data: unknown;
   try {
     data = parse(text);
   } catch (error) {
-    throw unusable(`isn't YAML: ${(error as Error).message.split("\n")[0]!.replace(/[.:]$/, "")}`);
+    throw unusableFactory(space, `isn't YAML: ${(error as Error).message.split("\n")[0]!.replace(/[.:]$/, "")}`);
   }
-  const { factory } = Object(data) as Record<string, unknown>;
-  if (typeof factory !== "string") throw unusable("names no factory");
-  const found = resolveFactory(space, factory);
-  if ("why" in found) throw unusable(found.why);
+  const { factory, "repo-factories": byRepo } = Object(data) as Record<string, unknown>;
+  if (byRepo === undefined || byRepo === null) return { factory, byRepo: {} };
+  if (typeof byRepo !== "object" || Array.isArray(byRepo)) {
+    throw new HiveError(`${path.join(space, "hive.yaml")} has a repo-factories that isn't a mapping. It has to give each repo that it names, by its link in the space's repos/, a factory, in lines such as:\n  repo-factories:\n    <repo>: <factory>\n${listed(space)}`);
+  }
+  return { factory, byRepo: byRepo as Record<string, unknown> };
+}
+
+/** That the hive.yaml of the space in `space` can't be used for the factory of its repos, or of only the one that `repo` names under `repo-factories`, with `why`, as words that follow the file's name, and the lines to write there. */
+function unusableFactory(space: string, why: string, repo?: string): HiveError {
+  const [whose, lines] = repo === undefined ? ["the space's repos", "a line such as:\n  factory: <factory>"] : [`the repo ${repo}`, `lines such as:\n  repo-factories:\n    ${repo}: <factory>`];
+  return new HiveError(`${path.join(space, "hive.yaml")} ${why}. It has to name the factory that the cards of ${whose} go through, in ${lines}\n${listed(space)}`);
+}
+
+/** The factory that `written` names in the hive.yaml of the space in `space`, for all of its repos, or for only `repo`, as unusableFactory has it: its name with no prefix, its folder, and whether it is the space's own. A prefix before the first colon, hive or space, says whose it is. */
+function factoryNamed(space: string, written: unknown, repo?: string): ResolvedFactory {
+  const found = typeof written === "string" ? resolveFactory(space, written) : { why: "names no factory" };
+  if ("why" in found) throw unusableFactory(space, found.why, repo);
   return found;
+}
+
+/** The factory that `factory` in the hive.yaml of the space in `space` names. */
+const factoryIn = (space: string) => factoryNamed(space, writtenFactories(space).factory);
+
+/** The first by name of the links in the space's repos/ that `byRepo` names and that lead to the repo that `checkout` is of, or undefined when none does. Only the names of links are looked at, so that no path is one. */
+function namedLink(space: string, byRepo: WrittenFactories["byRepo"], checkout: string): string | undefined {
+  const named = linkNames(space).filter((link) => Object.hasOwn(byRepo, link));
+  if (named.length === 0) return undefined;
+  const own = realpathSync.native(worktreesOf(checkout).repo);
+  return named.find((link) => ifThere(() => realpathSync.native(path.join(space, "repos", link))) === own);
 }
 
 /** A factory that a space's hive.yaml names, as resolveFactory finds it. */
