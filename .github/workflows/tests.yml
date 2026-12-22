@@ -1,5 +1,5 @@
 # Runs the tests and the typecheck on each pull request, so that neither a failing test nor a type error reaches main.
-# The tests run as 6 shards side by side, each with its own part of the test files, and the check tests waits for all 6.
+# The tests run as 12 shards side by side, each with its own part of the test files, and the check tests waits for all 12.
 # test/shards.ts deals the files out by how long each takes, which test/times.txt lists, so that the shards end at about the same time.
 # Each shard prints at the end of npm test how long each of its files took, as that list has it.
 # The typecheck runs once, beside them, as the check typecheck, so a type error shows under its own name and the tests still run.
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false # So that a fix sees every test that failed.
       matrix:
-        shard: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
+        shard: [1/12, 2/12, 3/12, 4/12, 5/12, 6/12, 7/12, 8/12, 9/12, 10/12, 11/12, 12/12]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
