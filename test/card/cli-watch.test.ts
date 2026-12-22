@@ -101,7 +101,7 @@ for (const [how, stop] of STOPS) test(`a watch that is stopped by ${how} waits f
   // This claude goes on until it is stopped, and takes a moment over it.
   writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ntrap 'sleep 0.5; touch "${ended}"; exit 1' INT\ntouch "${started}"\nwhile :; do sleep 0.1; done\n`);
   // The fetch at the end of the watch's look waits for the session to end, so that this fetch is the git the stop always lands on.
-  const slow = `case "$*" in "fetch --quiet origin main") until [ -e "${ended}" ]; do sleep 0.1; done;; esac`;
+  const slow = `case "$*" in *" fetch "*" origin main") until [ -e "${ended}" ]; do sleep 0.1; done;; esac`;
   writeFileSync(path.join(claude.folder, "git"), `#!/bin/sh\nif [ -n "$SLOW_GIT" ]; then ${slow}; fi\nPATH="${PATH}" exec git "$@"\n`, { mode: 0o755 });
   fakeGh(t).set({ "card/a-card": ghPull({ mergeable: "CONFLICTING" }) });
   const { checkout } = clonedRepo(t);

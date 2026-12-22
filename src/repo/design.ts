@@ -24,10 +24,11 @@
 // as it makes it, and again as each step starts, so that a file saved late, or
 // again, reaches the next step. The folder goes once the card's worktree does.
 
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { partOf, sourceOf } from "../card/source.ts";
 import type { Run } from "../card/run-types.ts";
+import { HiveError, saidBy } from "../error.ts";
 import { save } from "../files.ts";
 import { ignoreFolder, sharedFile } from "../git/git.ts";
 
@@ -161,16 +162,57 @@ export function whenSaved(at: string): string {
   return `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
+/** What `look` gives, or a HiveError that says that `at` in `root` can't be read, when it throws, since a link could be there. */
+function lookIn<T>(root: string, at: string, look: () => T): T {
+  try {
+    return look();
+  } catch (error) {
+    throw new HiveError(`${at} in ${root} can't be read, so hive can't tell whether there is a link in it: ${saidBy(error)}. Let your user open it, or remove it.`);
+  }
+}
+
+/** Throws a HiveError when `file`, by its path from `root`, is a link, or a folder on the way to it is, or when that can't be told. */
+function refuseLink(root: string, file: string): void {
+  let at = "";
+  for (const part of file.split(path.sep)) {
+    const above = at === "" ? "." : at;
+    at = path.join(at, part);
+    const found = lookIn(root, above, () => lstatSync(path.join(root, at), { throwIfNoEntry: false }));
+    if (found?.isSymbolicLink()) throw new HiveError(`${at} in ${root} is a link, and hive follows no link there. Remove it.`);
+    if (!found?.isDirectory()) return;
+  }
+}
+
+/**
+ * Throws a HiveError when `.hive-design` in the worktree at `folder` is a link,
+ * or when a part of one of `files`, by their paths from there, is. What runs in
+ * the worktree could make one, and through it hive would copy the user's own
+ * files to where agents read them, or write over one. It is asked before
+ * anything there is read or written.
+ */
+function refuseLinks(folder: string, files: string[]): void {
+  for (const file of files) refuseLink(folder, path.join(DESIGN_FOLDER, file));
+}
+
+/** The folder to copy the files of `named` from. The user may have made a space's a link of their own, which cpSync would copy as a link. A repo's is in the git folder, where agents can write, so a link there throws a HiveError. */
+function sourceFolder({ from, folder }: NamedDesign): string {
+  if (from === "space") return realpathSync(folder);
+  const shared = path.dirname(path.dirname(folder)); // The folder is hive-design/<kind> there, as repoNamed has it.
+  refuseLink(shared, path.relative(shared, folder));
+  return folder;
+}
+
 /** Copies each design that is named and that is saved from the link that is named now into the worktree at `folder`, with when it was saved, unless it has a copy already, and has git leave them alone. A copy stays as it is while the card runs, so its agents work from the design as it was when the card started. */
 export function copyDesigns(folder: string, designs: NamedDesigns): void {
   const kinds = DESIGN_KINDS.filter((kind) => designs[kind] !== undefined);
   if (kinds.length === 0) return;
+  refuseLinks(folder, [...kinds, RECORD, `${RECORD}.new`]); // save writes the .new one first.
   ignoreFolder(folder, DESIGN_FOLDER); // With it showing as a change, a merged card's worktree couldn't be removed.
   for (const kind of kinds) {
     const named = designs[kind]!;
     const [saved, copy] = [savedDesign(kind, named), path.join(folder, DESIGN_FOLDER, kind)];
     if (saved === null || existsSync(copy)) continue;
-    cpSync(named.folder, copy, { recursive: true });
+    cpSync(sourceFolder(named), copy, { recursive: true });
     addRecord(path.join(folder, DESIGN_FOLDER, RECORD), kind, saved);
   }
 }
@@ -337,6 +379,7 @@ export function copyOwnDesign(folder: string, card: string): void {
   const own = ownDesignFolder(folder, issue.name);
   const files = filesIn(own);
   if (files.length === 0) return;
+  refuseLinks(folder, files);
   ignoreFolder(folder, DESIGN_FOLDER); // With it showing as a change, a merged card's worktree couldn't be removed.
   for (const file of files) {
     const to = path.join(folder, DESIGN_FOLDER, file);
@@ -355,9 +398,22 @@ export function dropOwnDesign(checkout: string, issue: string): void {
   }
 }
 
-/** The card's own files in `.hive-design/` of the worktree at `folder`, each by its path from there, in order. */
+/** The card's own files in `.hive-design/` of the worktree at `folder`, each by its path from there, in order. It throws a HiveError at a link, or at a folder that can't be read. It goes down the folders itself, since a recursive readdirSync goes into a linked folder too. */
 function ownFiles(folder: string): string[] {
-  return filesIn(path.join(folder, DESIGN_FOLDER));
+  refuseLinks(folder, [""]);
+  if (!existsSync(path.join(folder, DESIGN_FOLDER))) return [];
+  const files: string[] = [];
+  const goThrough = (at: string) => {
+    for (const entry of lookIn(folder, at, () => readdirSync(path.join(folder, at), { withFileTypes: true }))) {
+      if (at === DESIGN_FOLDER && NOT_OWN.has(entry.name)) continue;
+      const inside = path.join(at, entry.name);
+      refuseLink(folder, inside);
+      if (entry.isDirectory()) goThrough(inside);
+      else if (entry.isFile()) files.push(path.relative(DESIGN_FOLDER, inside));
+    }
+  };
+  goThrough(DESIGN_FOLDER);
+  return files.sort();
 }
 
 /**
@@ -403,20 +459,28 @@ export function copyKeptDesign(folder: string, card: string): void {
   if (parent === null) return;
   const kept = keptDesignFolder(folder, parent.name);
   const copy = path.join(folder, DESIGN_FOLDER);
-  if (readKept(path.join(kept, KEPT)) === null || existsSync(path.join(copy, KEPT))) return;
+  if (readKept(path.join(kept, KEPT)) === null) return;
+  refuseLinks(folder, [...filesIn(path.join(kept, "files")), KEPT]);
+  if (existsSync(path.join(copy, KEPT))) return;
   ignoreFolder(folder, DESIGN_FOLDER); // With it showing as a change, a merged card's worktree couldn't be removed.
   if (existsSync(path.join(kept, "files"))) cpSync(path.join(kept, "files"), copy, { recursive: true });
   cpSync(path.join(kept, KEPT), path.join(copy, KEPT));
 }
 
+/** What the record in the worktree at `folder` says was kept of its card's parent, or null when it has no copy. */
+function keptIn(folder: string): Kept | null {
+  refuseLinks(folder, [KEPT]);
+  return readKept(path.join(folder, DESIGN_FOLDER, KEPT));
+}
+
 /** The designs that the parent of the card in the worktree at `folder` linked, as its copy of what was kept records them. None when it has no copy. */
 export function keptLinks(folder: string): string[] {
-  return readKept(path.join(folder, DESIGN_FOLDER, KEPT))?.links ?? [];
+  return keptIn(folder)?.links ?? [];
 }
 
 /** What an agent is told of the design that was kept of its card's parent and copied into its folder, or nothing when there is none. Nothing here has the agent open a link or change a design. */
 export function keptDesignPrompt(folder: string): string {
-  const kept = readKept(path.join(folder, DESIGN_FOLDER, KEPT));
+  const kept = keptIn(folder);
   if (kept === null) return "";
   const { parent, links } = kept;
   const one = links.length === 1;

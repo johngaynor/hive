@@ -31,6 +31,7 @@
 10.2 test/fake-gh.test.ts
 0.0 test/git/code.test.ts
 2.6 test/git/git-env.test.ts
+20.0 test/git/git-hardened.test.ts
 1.1 test/git/origin.test.ts
 1.9 test/git/pulls.test.ts
 6.1 test/git/worktree.test.ts
@@ -47,7 +48,8 @@
 0.0 test/herdr/flow.test.ts
 0.0 test/herdr/graph.test.ts
 0.0 test/herdr/groups.test.ts
-72.4 test/herdr/herdr.test.ts
+42.9 test/herdr/herdr-space.test.ts
+36.9 test/herdr/herdr.test.ts
 0.1 test/herdr/hive-v2.test.ts
 0.1 test/herdr/issues.test.ts
 7.1 test/herdr/limits.test.ts
@@ -80,8 +82,9 @@
 9.7 test/log.test.ts
 0.0 test/node.test.ts
 0.0 test/notify/brief.test.ts
+40.8 test/notify/notifier-acts.test.ts
 39.2 test/notify/notifier-brief.test.ts
-123.5 test/notify/notifier-events.test.ts
+48.6 test/notify/notifier-events.test.ts
 38.7 test/notify/notifier-merges.test.ts
 15.0 test/notify/notifier.test.ts
 0.0 test/plain.test.ts

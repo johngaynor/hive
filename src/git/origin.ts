@@ -3,9 +3,8 @@
 // them, so a card's agent can point them at a commit that no one has reviewed.
 // The hash of a commit can only ever mean that commit, so hive goes by that.
 
-import { execFileSync } from "node:child_process";
 import { HiveError, saidBy } from "../error.ts";
-import { git, works } from "./git.ts";
+import { git, gitRaw, works } from "./git.ts";
 
 /** The default branch on origin. */
 export interface Latest {
@@ -56,7 +55,7 @@ export function latestOf(checkout: string): Latest {
 
 /** Fetches the commit when it isn't here yet. */
 export function bringIn(checkout: string, { commit }: Pick<Latest, "commit">, what = DEFAULT_BRANCH): void {
-  if (!isHere(checkout, commit)) ask(checkout, what, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", commit);
+  if (!isHere(checkout, commit)) ask(checkout, what, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "origin", commit);
 }
 
 /** Asks origin for its default branch. The commit that it names may not be here yet. */
@@ -78,7 +77,7 @@ export function readAt(checkout: string, commit: string, file: string): string |
 
 /** The same, but a link is followed to the file it names in the commit. One that leads out of the repo, or to nothing, gives null. */
 export function readLinkedAt(checkout: string, commit: string, file: string): string | null {
-  const found = execFileSync("git", ["--no-replace-objects", "cat-file", "--batch-check", "--follow-symlinks"], { cwd: checkout, encoding: "utf8", input: `${commit}:${file}\n`, stdio: ["pipe", "pipe", "pipe"] });
+  const found = gitRaw(checkout, { input: `${commit}:${file}\n` }, "cat-file", "--batch-check", "--follow-symlinks");
   const blob = /^([0-9a-f]{40,64}) blob \d+\n$/.exec(found)?.[1]; // For any other, git says what it is instead, such as dangling.
   return blob === undefined ? null : git(checkout, "cat-file", "blob", blob);
 }
@@ -92,7 +91,7 @@ export function readLinkedAt(checkout: string, commit: string, file: string): st
 export function filesChanged(checkout: string, latest: Latest, commit: string): string[] {
   bringIn(checkout, { commit }, NEWEST);
   try {
-    return git(checkout, "diff", "--name-only", "--no-renames", "--no-relative", "--ignore-submodules=none", "-z", `${latest.commit}...${commit}`).split("\0").filter((file) => file !== "");
+    return git(checkout, "diff", "--name-only", "--no-renames", "--no-relative", "--ignore-submodules=dirty", "-z", `${latest.commit}...${commit}`).split("\0").filter((file) => file !== "");
   } catch (error) {
     throw new HiveError(`git can't tell which files the pull request changes: ${saidBy(error)}`);
   }
@@ -136,7 +135,7 @@ function isHere(checkout: string, commit: string): boolean {
 
 /** Runs a git command that asks origin for `what`, as patiently does, and gives back what it printed. */
 function ask(checkout: string, what: string, ...args: string[]): string {
-  const asked = patiently((timeout) => execFileSync("git", args, { cwd: checkout, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout }).trim());
+  const asked = patiently((timeout) => gitRaw(checkout, { timeout }, ...args).trim());
   if ("why" in asked) throw new HiveError(`GitHub couldn't be asked for ${what}: ${asked.why}`);
   return asked.printed;
 }

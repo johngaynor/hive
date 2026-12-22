@@ -24,6 +24,11 @@ const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
 process.env.HOME = home;
 process.on("exit", () => rmSync(home, { recursive: true }));
 
+// Most of the time that hive takes to start goes to node loading its modules, so each hive that a test starts reads them from what the ones before it compiled. It isn't in the home folder, since tests look at what that holds.
+const compiled = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-compiled-")));
+process.env.NODE_COMPILE_CACHE = compiled;
+process.on("exit", () => rmSync(compiled, { recursive: true, force: true }));
+
 // Whoever runs the tests may have a key in the keychain. This one holds none, unless a test puts fakeKeychain before it.
 const bin = path.join(home, "bin");
 mkdirSync(bin);
@@ -440,6 +445,12 @@ export function commands(t: TestContext, scripts: Record<string, string>): strin
   }
   setEnv(t, "PATH", `${folder}${path.delimiter}${process.env.PATH}`);
   return folder;
+}
+
+/** Puts a git first on the PATH that, once it has made a worktree, makes the file `began` and then goes on until it is stopped, so that whoever makes one is held there. */
+export function holdWorktrees(t: TestContext, began: string): void {
+  const real = `PATH="${process.env.PATH}"`;
+  commands(t, { git: `case "$*" in *"worktree add"*) ${real} git "$@"; touch "${began}"; exec sleep 1000 ;; esac\n${real} exec git "$@"` });
 }
 
 /** A hive.yaml with a database, a cache, and an app that needs the database. */
