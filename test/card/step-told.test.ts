@@ -57,7 +57,7 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(message.includes("- build: Something must be fixed."));
   assert.ok(message.indexOf("- build: Something must be fixed.") < message.indexOf("\n- **brief:** "), "the brief comes after where the card goes next");
   assert.ok(args.includes("--permission-mode=manual"));
-  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup"));
+  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,WebSearch,WebFetch"));
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")));
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
   assert.deepEqual(Object.keys(settings).sort(), ["hooks", "permissions", "sandbox"], "it has only the sandbox, the guard and the rules that keep the keys from the file tools");
@@ -116,7 +116,7 @@ test("a step of the main agent with x-may: read may only read, as any other agen
   const { args } = claude.calls()[0]!;
   assert.ok(args.includes("--resume=main"), "it carries on the main agent's session");
   assert.ok(args.includes("--permission-mode=manual"));
-  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"));
+  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"));
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")), "it may run no command beside those that only read");
   const prompt = args.find((arg) => arg.startsWith("--append-system-prompt="))!;
   assert.ok(prompt.includes("Find nothing wrong."), "it is given the worktree's CLAUDE.md");
@@ -135,7 +135,7 @@ test("a routine's agent may only read and run the tests, is told so, and gets th
   const { args, message, hadKey } = claude.calls()[0]!;
   const prompt = toldAsAllowed(args);
   assert.deepEqual(args.filter((arg) => arg.startsWith("--allowedTools")), ["--allowedTools=Bash(hive test)"]);
-  for (const flag of ["--permission-mode=manual", "--permission-prompts=none", "--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"]) assert.ok(args.includes(flag), flag);
+  for (const flag of ["--permission-mode=manual", "--permission-prompts=none", "--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"]) assert.ok(args.includes(flag), flag);
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
   assert.deepEqual(settings.hooks.PreToolUse.map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), ["Bash(hive test)", undefined], "the tests have no time limit, and the guard sees every command");
   assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /no-limit\.ts" background$/, "it can start several runs at once");
@@ -228,17 +228,17 @@ for (const [what, command] of NOT_ALLOWED) {
   });
 }
 
-/** No agent may schedule a wakeup, which would keep its session open after it hands off. Only one at a step with x-subagents may start subagents. */
+/** No agent may schedule a wakeup, which would keep its session open after it hands off. Only one at a step with x-subagents may start subagents, and only one at a step with x-web, as research is, may use the web. */
 const NO_WAKEUP = ["--disallowedTools=ScheduleWakeup"];
-const NO_SUBAGENTS = ["--disallowedTools=ScheduleWakeup,Agent,Workflow"];
-const READ_ONLY = ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"];
+const NO_SUBAGENTS = ["--disallowedTools=ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"];
+const READ_ONLY = ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"];
 
 /** Each row is a step, what its agent may run in a repo that names the commands `just lint` and `gh api user`, and the tools that it can't use. A row may name the factory that the step is of, which is otherwise the test factory. */
 const ALLOWED: [step: string, tools: string, disallowed: string[], from?: Factory][] = [
   ["research", `${NO_PUSH_TOOLS},Bash(just lint),Bash(gh api user),WebSearch,WebFetch`, NO_WAKEUP],
   ["plan", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`, NO_SUBAGENTS],
   ["build", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`, NO_SUBAGENTS],
-  ["review", "Bash(just lint),Bash(gh api user)", ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup"]],
+  ["review", "Bash(just lint),Bash(gh api user)", ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,WebSearch,WebFetch"]],
   ["pr", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`, NO_SUBAGENTS],
   ["plan", "Bash(just lint),Bash(gh api user)", READ_ONLY, readPlan],
 ];
@@ -253,7 +253,7 @@ for (const [step, tools, disallowed, from = factory] of ALLOWED) {
     assert.deepEqual(args.filter((arg) => arg.startsWith("--allowedTools")), [`--allowedTools=${tools}`]);
     const blocked = args.filter((arg) => arg.startsWith("--disallowedTools"));
     assert.ok(!blocked.some((arg) => arg.includes("Bash")), "no command is blocked, as that would go before what the repo allows");
-    assert.deepEqual(blocked, disallowed, "no agent may schedule a wakeup, and only one at a step with x-subagents may start subagents");
+    assert.deepEqual(blocked, disallowed, "no agent may schedule a wakeup, only one at a step with x-subagents may start subagents, and only one at a step with x-web may use the web");
     const prompt = args.find((arg) => arg.startsWith("--append-system-prompt="))!;
     assert.ok(prompt.includes("`just lint`, `gh api user`"));
     assert.equal(prompt.includes("You may search the web"), tools.includes("WebSearch"), "only an agent that can search the web is told so");
