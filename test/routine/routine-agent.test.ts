@@ -130,11 +130,11 @@ test("only the agent of a routine with x-card is asked for a card, and told of i
   assert.ok(labelled.message.startsWith(without.message) && /card/.test(labelled.message.slice(without.message.length)), labelled.message);
 });
 
-/** Each row is what a routine's step has of x-subagents, and the tools that Claude Code is then told to refuse its agent. */
+/** Each row is what a routine's step has of x-subagents, and the tools that Claude Code is then told to refuse its agent. The web tools are always among them. */
 const SUBAGENTS: [key: string, refused: string][] = [
-  ["x-subagents: true", "Edit,Write,NotebookEdit,ScheduleWakeup"],
-  ["x-subagents: false", "Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"],
-  ["", "Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"],
+  ["x-subagents: true", "Edit,Write,NotebookEdit,ScheduleWakeup,WebSearch,WebFetch"],
+  ["x-subagents: false", "Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"],
+  ["", "Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"],
 ];
 
 for (const [key, refused] of SUBAGENTS) {
@@ -150,6 +150,18 @@ for (const [key, refused] of SUBAGENTS) {
     assert.deepEqual(args.filter((arg) => arg.startsWith("--disallowedTools")), [`--disallowedTools=${refused}`]);
   });
 }
+
+test("a routine's agent works at the effort that its spec gives", async (t) => {
+  const own = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(own, { recursive: true }));
+  cpSync(FLAKY, own, { recursive: true });
+  swap(own, "factory.yaml", 'model: ""', 'model: "", reasoningLevel: low');
+  const folder = commands(t, { claude: `printf '%s\\n' "$@" > "$(dirname "$0")/args"; printf '%s' '${answered("s1", { report: "Found.", card: null })}'` });
+  const report = await runRoutine(own, clonedRepo(t).checkout);
+  assert.equal(report?.problem, null);
+  const args = readFileSync(path.join(folder, "args"), "utf8").split("\n");
+  assert.deepEqual(args.filter((arg) => arg.startsWith("--effort")), ["--effort=low"]);
+});
 
 test("a line on what a subagent of a routine's agent does starts with its description", async (t) => {
   const use = { type: "tool_use", name: "Bash", input: { command: "git log" } };

@@ -335,6 +335,28 @@ test("a step runs on its own model, or else its agent's, or else the factory's",
   assert.deepEqual(models(), ["opus", "opus", "opus", "haiku", "fable", "opus", "opus"]);
 });
 
+/** Each row is the reasoningLevel in workerDefaults, what the reviewer's worker.md has beside its role, and the effort that the reviewer then works at. */
+const EFFORTS: [byDefault: string, own: string, effort: string][] = [
+  ["high", "", "high"],
+  ["high", "model: sonnet", "high"],
+  ["high", "harness: { model: sonnet }", "high"],
+  ["high", "harness: { reasoningLevel: null }", ""],
+  ["high", 'harness: { reasoningLevel: "" }', ""],
+  ["null", "", ""],
+  ...["low", "medium", "high", "xhigh", "max"].map((level): [string, string, string] => ["null", `harness: { reasoningLevel: ${level} }`, level]),
+  ["high", "harness: { reasoningLevel: low }", "low"],
+];
+
+for (const [byDefault, own, effort] of EFFORTS) {
+  test(`with reasoningLevel: ${byDefault} in workerDefaults, a worker with ${own || "no harness"} works at ${effort || "no set"} effort`, (t) => {
+    const folder = copyOfFactoryWithNoModels(t);
+    swap(folder, "factory.yaml", 'model: ""', `model: "", reasoningLevel: ${byDefault}`);
+    swap(folder, "workers/reviewer/worker.md", "workerRole: review", `workerRole: review\n${own}`);
+    const { reviewer, foreman } = readFactory(folder).agents;
+    assert.deepEqual([reviewer!.effort, foreman!.effort], [effort, byDefault === "null" ? "" : byDefault]);
+  });
+}
+
 test("without x-may, a step of the main agent may change and a step of any other may only read", (t) => {
   const folder = copyOfFactory(t);
   const file = path.join(folder, "factory.yaml");
@@ -467,6 +489,14 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
     `factory.yaml plan: its x-tests can only be first, not ${said}`,
   ]),
   ["an agent hive can't run", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: codex }", "workers/reviewer: it runs on codex, and hive can only run claude-code"],
+  ...["ultra", "ultracode"].map((level): [string, string, string, string, string] => [
+    `an agent whose reasoningLevel is ${level}`,
+    "workers/reviewer/worker.md",
+    "workerRole: review",
+    `workerRole: review\nharness: { reasoningLevel: ${level} }`,
+    `workers/reviewer: its reasoningLevel is "${level}", and hive can only give low, medium, high, xhigh or max`,
+  ]),
+  ["a reasoningLevel in workerDefaults that hive can't give", "factory.yaml", 'model: ""', 'model: "", reasoningLevel: ultra', 'factory.yaml workerDefaults: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max'],
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
   ["nothing for a repo", "factory.yaml", "repositories: []", "repositories: [null]", "factory.yaml repositories.0: must be object"],
   ["text for its codeForges", "factory.yaml", "repositories: []", "codeForges: gitlab\nrepositories: []", "factory.yaml codeForges: must be array"],
@@ -565,17 +595,32 @@ for (const [what, end, problem] of NO_ROUTINE) {
   });
 }
 
+/** Each row is the problems of a factory, and the one that it is told by in one line. */
+const IN_ONE_LINE: [what: string, problems: string[], told: string][] = [
+  ["two problems", ["factory.yaml: it has hooks", "workers/one: it has params"], "factory.yaml: it has hooks"],
+  ["a file that isn't YAML, whose problem ends in a colon, and another problem", ["workers/one/worker.md: Missing closing 'quote at line 2, column 1:", "workers/two: it has params"], "workers/one/worker.md: Missing closing 'quote at line 2, column 1"],
+  ["a line that leads to the problems of the factory that it imports", ["base.yaml: the factory in it can't be used:", "base.yaml: plan goes to nowhere", "base.yaml: it has hooks"], "base.yaml: plan goes to nowhere"],
+  ["such a line before a file that isn't YAML", ["base.yaml: the factory in it can't be used:", "base.yaml: workers/one/worker.md: Missing closing 'quote at line 2, column 1:", "base.yaml: it has hooks"], "base.yaml: workers/one/worker.md: Missing closing 'quote at line 2, column 1"],
+];
+for (const [what, problems, told] of IN_ONE_LINE) {
+  test(`in one line, a factory with ${what} is told by the first that says what is wrong`, () => {
+    assert.equal(new FactoryError("/a/factory", problems).inOneLine, `/a/factory can't be used: ${told}`);
+  });
+}
+
 const SPEC_HEAD = 'schemaVersion: "0.2.0"\nname: A factory\nrepositories: []\n';
 const DEFAULTS = "workerDefaults: { model: opus }\n";
 const HOOKS = "[{ format: cursor, path: /hooks }]";
 const NOT_RUN = "it has hooks, which hive can't run yet";
+const NO_POLICY = "it has a networkPolicy, which hive can't carry out yet";
+const NOT_ELSEWHERE = "it names a runner, and hive runs every agent on this computer";
 
 /**
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
  * factory.yaml and the top of its worker one's worker.md, and the problems that
  * hive gives for it, one on each line, since it reads only that version, carries
- * out none of what the version adds, and works with no forge but GitHub. The last
- * is a routine's own problems, where they aren't the same.
+ * out none of what the version adds, has no runners, and works with no forge but
+ * GitHub. The last is a routine's own problems, where they aren't the same.
  */
 const NOT_YET: [what: string, spec: string, worker: string, problem: string, routines?: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
@@ -585,6 +630,12 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
     [`hooks: ${hooks} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, hooks: ${hooks} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_RUN}`],
     [`hooks: ${hooks} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `hooks: ${hooks}\n`, `workers/one: ${NOT_RUN}`],
   ]),
+  ...["{}", "{ deniedHosts: [example.com] }"].flatMap((policy): [string, string, string, string][] => [
+    [`networkPolicy: ${policy}`, `${SPEC_HEAD}networkPolicy: ${policy}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: ${NO_POLICY}`],
+    [`networkPolicy: ${policy} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `networkPolicy: ${policy}\n`, `workers/one: ${NO_POLICY}`],
+  ]),
+  ["a runner in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: big }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_ELSEWHERE}`],
+  ["a runner in a worker", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "runner: big\n", `workers/one: ${NOT_ELSEWHERE}`],
   ["extends and no workerDefaults", `${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
   ["agentDefaults and no workerDefaults", `${SPEC_HEAD}agentDefaults: { model: opus }\n${blueprint("to: end")}`, "", "factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults"],
   ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet", "factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet"],
@@ -634,16 +685,21 @@ for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
   });
 }
 
-/** Each row is the top of a factory.yaml that has a key whose other values hive refuses, with a value that it takes. */
-const TAKEN: [what: string, head: string][] = [
-  ["a repo on github", withRepos("{ owner: acme, name: api, codeForge: github }")],
-  ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n`],
-  ["codeForges: []", `${SPEC_HEAD}codeForges: []\n`],
+/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass. */
+const TAKEN: [what: string, head: string, worker?: string][] = [
+  ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`],
+  ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}`],
+  ["codeForges: []", `${SPEC_HEAD}codeForges: []\n${DEFAULTS}`],
+  ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n`],
+  ["runner: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "runner: null\n"],
+  ["a runner in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { runner: big }\n`],
+  ["networkPolicy: null", `${SPEC_HEAD}networkPolicy: null\n${DEFAULTS}`],
+  ["networkPolicy: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "networkPolicy: null\n"],
 ];
 
-for (const [what, head] of TAKEN) {
+for (const [what, head, worker] of TAKEN) {
   test(`a factory or a routine with ${what} can be used`, (t) => {
-    const folder = oneStep(t, `${head}${DEFAULTS}${blueprint("to: end")}`);
+    const folder = oneStep(t, `${head}${blueprint("to: end")}`, worker);
     for (const read of [readFactory, readRoutine]) assert.doesNotThrow(() => read(folder));
   });
 }
