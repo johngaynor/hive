@@ -1,10 +1,13 @@
 // Adds a repo to a hive space beside those that it has, as hive space repo --add
-// does, with --apply after the space's name and the repo's main folder, and
-// without it only looks at what that would change. It prints the change as JSON,
-// or { refused } with why when hive refuses it or can't take what it was given. On
-// any other error, it prints that on stderr and ends with 1. The Space tab runs
-// this, so that hive's own code makes the link. It has no way to put one repo in
-// place of all of them, or to take one out.
+// does, given the space's name and the repo's main folder, or takes the one repo
+// out whose link is named after --remove, as hive space repo --remove <name> does.
+// It makes the change only with --apply at the end, and without it only looks at
+// what that would change. It prints the change as JSON, or { refused } with why
+// when hive refuses it or can't take what it was given. On any other error, it
+// prints that on stderr and ends with 1. The Space tab runs this, so that hive's
+// own code makes or removes the link. It has no way to put one repo in place of all
+// of them, or to take all of them out: it refuses --remove with no name itself,
+// since changeRepo then takes every link out.
 //
 // No shell has read the folder, so a ~ at its start is turned into the home folder
 // here. Any other folder has to be a whole path, since Herdr runs this in a folder
@@ -18,13 +21,18 @@ import { changeRepo } from "../../../src/space/edit.ts";
 import type { SpaceChange } from "../../../src/space/edit.ts";
 
 /** The change that `args` ask for, made only with --apply. It throws a HiveError that says why when it can't be made. */
-function change([space, folder, flag, ...rest]: string[]): SpaceChange {
-  if (space === undefined || folder === undefined || (flag !== undefined && flag !== "--apply") || rest.length > 0) {
-    throw new HiveError("Give a space and the main folder of a repo, and --apply to add it, or nothing after them to see what that would change.");
+function change([space, ...given]: string[]): SpaceChange {
+  const removes = given[0] === "--remove";
+  const [what, flag, ...rest] = removes ? given.slice(1) : given; // The name of the link to take out, or the folder to add.
+  if (space === undefined || what === undefined || (removes && what === "") || (flag !== undefined && flag !== "--apply") || rest.length > 0) {
+    throw new HiveError("Give a space and the main folder of a repo to add, or --remove and the name of a repo to take out, and then --apply to make that change, or nothing to see what it would change.");
   }
+  const dryRun = flag !== "--apply";
+  if (removes) return changeRepo({ space, repo: null, only: what, dryRun });
+  const folder = what;
   const repo = folder === "~" || folder.startsWith("~/") ? path.join(homedir(), folder.slice(1)) : folder;
   if (repo !== "" && !path.isAbsolute(repo)) throw new HiveError(`Give the whole path of the repo's main folder, or one that starts with ~/, and not ${folder}.`);
-  return changeRepo({ space, repo, add: true, dryRun: flag !== "--apply" });
+  return changeRepo({ space, repo, add: true, dryRun });
 }
 
 /** What `change` gives for `args`, or why it refuses. */
