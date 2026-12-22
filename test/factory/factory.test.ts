@@ -596,10 +596,25 @@ for (const [what, end, problem] of NO_ROUTINE) {
   });
 }
 
+/** Each row is the problems of a factory, and the one that it is told by in one line. */
+const IN_ONE_LINE: [what: string, problems: string[], told: string][] = [
+  ["two problems", ["factory.yaml: it has hooks", "workers/one: it has params"], "factory.yaml: it has hooks"],
+  ["a file that isn't YAML, whose problem ends in a colon, and another problem", ["workers/one/worker.md: Missing closing 'quote at line 2, column 1:", "workers/two: it has params"], "workers/one/worker.md: Missing closing 'quote at line 2, column 1"],
+  ["a line that leads to the problems of the factory that it imports", ["base.yaml: the factory in it can't be used:", "base.yaml: plan goes to nowhere", "base.yaml: it has hooks"], "base.yaml: plan goes to nowhere"],
+  ["such a line before a file that isn't YAML", ["base.yaml: the factory in it can't be used:", "base.yaml: workers/one/worker.md: Missing closing 'quote at line 2, column 1:", "base.yaml: it has hooks"], "base.yaml: workers/one/worker.md: Missing closing 'quote at line 2, column 1"],
+];
+for (const [what, problems, told] of IN_ONE_LINE) {
+  test(`in one line, a factory with ${what} is told by the first that says what is wrong`, () => {
+    assert.equal(new FactoryError("/a/factory", problems).inOneLine, `/a/factory can't be used: ${told}`);
+  });
+}
+
 const SPEC_HEAD = 'schemaVersion: "0.2.0"\nname: A factory\nrepositories: []\n';
 const DEFAULTS = "workerDefaults: { model: opus }\n";
 const HOOKS = "[{ format: cursor, path: /hooks }]";
 const NOT_RUN = "it has hooks, which hive can't run yet";
+const NO_POLICY = "it has a networkPolicy, which hive can't carry out yet";
+const NOT_ELSEWHERE = "it names a runner, and hive runs every agent on this computer";
 const MCP_SERVERS = "{ tickets: { command: tickets-mcp } }";
 const SECRETS = "[NPM_TOKEN]";
 
@@ -607,8 +622,8 @@ const SECRETS = "[NPM_TOKEN]";
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
  * factory.yaml and the top of its worker one's worker.md, and the problems that
  * hive gives for it, one on each line, since it reads only that version, carries
- * out none of what the version adds, and works with no forge but GitHub. The last
- * is a routine's own problems, where they aren't the same.
+ * out none of what the version adds, has no runners, and works with no forge but
+ * GitHub. The last is a routine's own problems, where they aren't the same.
  */
 const NOT_YET: [what: string, spec: string, worker: string, problem: string, routines?: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
@@ -624,6 +639,12 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
     [`${key} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${key}: ${value}\n`, `workers/one: it has ${key}, which hive can't give an agent yet`],
   ]),
   ["cloudProviders", `${SPEC_HEAD}cloudProviders: { aws: { roleArn: "arn:aws:iam::123456789012:role/worker" } }\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has cloudProviders, which hive can't give an agent yet"],
+  ...["{}", "{ deniedHosts: [example.com] }"].flatMap((policy): [string, string, string, string][] => [
+    [`networkPolicy: ${policy}`, `${SPEC_HEAD}networkPolicy: ${policy}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: ${NO_POLICY}`],
+    [`networkPolicy: ${policy} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `networkPolicy: ${policy}\n`, `workers/one: ${NO_POLICY}`],
+  ]),
+  ["a runner in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: big }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_ELSEWHERE}`],
+  ["a runner in a worker", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "runner: big\n", `workers/one: ${NOT_ELSEWHERE}`],
   ["extends and no workerDefaults", `${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
   ["agentDefaults and no workerDefaults", `${SPEC_HEAD}agentDefaults: { model: opus }\n${blueprint("to: end")}`, "", "factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults"],
   ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet", "factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet"],
@@ -673,24 +694,29 @@ for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
   });
 }
 
-/** Each row is a one-step factory, by its factory.yaml and the top of its worker one's worker.md, that has a key which hive refuses in NOT_YET, with a value or in a place that it lets through. */
-const TAKEN: [what: string, spec: string, worker?: string][] = [
-  ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}${blueprint("to: end")}`],
-  ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}${blueprint("to: end")}`],
-  ["codeForges: []", `${SPEC_HEAD}codeForges: []\n${DEFAULTS}${blueprint("to: end")}`],
+/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass. */
+const TAKEN: [what: string, head: string, worker?: string][] = [
+  ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`],
+  ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}`],
+  ["codeForges: []", `${SPEC_HEAD}codeForges: []\n${DEFAULTS}`],
+  ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n`],
+  ["runner: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "runner: null\n"],
+  ["a runner in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { runner: big }\n`],
+  ["networkPolicy: null", `${SPEC_HEAD}networkPolicy: null\n${DEFAULTS}`],
+  ["networkPolicy: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "networkPolicy: null\n"],
   ...[["mcpServers", "{}"], ["secrets", "[]"]].flatMap(([key, empty]): [string, string, string][] => [
-    [`${key}: ${empty}`, `${SPEC_HEAD}${key}: ${empty}\n${DEFAULTS}${blueprint("to: end")}`, ""],
-    [`${key}: ${empty} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, ${key}: ${empty} }\n${blueprint("to: end")}`, ""],
-    [`${key}: ${empty} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${key}: ${empty}\n`],
+    [`${key}: ${empty}`, `${SPEC_HEAD}${key}: ${empty}\n${DEFAULTS}`, ""],
+    [`${key}: ${empty} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, ${key}: ${empty} }\n`, ""],
+    [`${key}: ${empty} in a worker`, `${SPEC_HEAD}${DEFAULTS}`, `${key}: ${empty}\n`],
   ]),
-  ["cloudProviders: {}", `${SPEC_HEAD}cloudProviders: {}\n${DEFAULTS}${blueprint("to: end")}`],
-  ["mcpServers in scorerDefaults", `${SPEC_HEAD}scorerDefaults: { mcpServers: ${MCP_SERVERS} }\n${DEFAULTS}${blueprint("to: end")}`],
-  ["secrets in scorerDefaults", `${SPEC_HEAD}scorerDefaults: { secrets: ${SECRETS} }\n${DEFAULTS}${blueprint("to: end")}`],
+  ["cloudProviders: {}", `${SPEC_HEAD}cloudProviders: {}\n${DEFAULTS}`],
+  ["mcpServers in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { mcpServers: ${MCP_SERVERS} }\n`],
+  ["secrets in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { secrets: ${SECRETS} }\n`],
 ];
 
-for (const [what, spec, worker] of TAKEN) {
+for (const [what, head, worker] of TAKEN) {
   test(`a factory or a routine with ${what} can be used`, (t) => {
-    const folder = oneStep(t, spec, worker);
+    const folder = oneStep(t, `${head}${blueprint("to: end")}`, worker);
     for (const read of [readFactory, readRoutine]) assert.doesNotThrow(() => read(folder));
   });
 }

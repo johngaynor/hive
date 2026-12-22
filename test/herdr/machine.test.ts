@@ -208,16 +208,19 @@ for (const [what, tools, change] of THERE) {
   });
 }
 
-/** Each row is why a machine can't be reached, the ssh that makes it so, and what is said of it. */
-const OUT_OF_REACH: [what: string, ssh: string, why: string][] = [
+/**
+ * Each row is why a machine can't be reached, the ssh that makes it so, and what is said of it. Only a row that expects
+ * no answer has a limit, in ms, so that it ends soon. In any other row, a short one would fail the case when ssh is slow to start.
+ */
+const OUT_OF_REACH: [what: string, ssh: string, why: string, limit?: number][] = [
   ["ssh can't connect", 'echo "A banner" >&2; echo "ssh: connect to host mini port 22: Connection refused" >&2; exit 255', "ssh: connect to host mini port 22: Connection refused"],
   ["ssh loses the connection without a word", "exit 255", "ssh lost the connection"],
-  ["it never answers", "exec sleep 20", "it gave no answer in 0.5 seconds"],
+  ["it never answers", "exec sleep 20", "it gave no answer in 0.5 seconds", 500],
 ];
-for (const [what, ssh, why] of OUT_OF_REACH) {
+for (const [what, ssh, why, limit] of OUT_OF_REACH) {
   test(`a machine is unreachable, with why, when ${what}`, async (t) => {
     fakeMini(t, ssh);
-    assert.deepEqual(await readMachine("mini", 500), { unreachable: why });
+    assert.deepEqual(await readMachine("mini", limit), { unreachable: why });
   });
 }
 
