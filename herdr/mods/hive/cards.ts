@@ -131,10 +131,12 @@ export interface UnreadRepo {
   why: string;
 }
 
-/** What a space with several repos has to list the issues of all of them, and to start one. */
+/** What a space with several repos has to list the issues of all of them, and to start one, and to start their watches. */
 export interface Across {
   /** The space's folder, where `hive run` starts an issue in the repo that its `Repo/` label names. */
   folder: string;
+  /** The command that starts a watch for every repo of the space, in that folder. It is of the hive that the panel is linked from. */
+  watch: string[];
   /** The key of each Linear team that a repo of the space names in the `issues` of its hive.yaml, on origin's default branch as last fetched, once each. */
   teams: string[];
   /** Each repo that git opens, with the names of all of its links, any of which a `Repo/` label can have. */
@@ -147,6 +149,8 @@ export interface Across {
 export interface RepoWatch {
   name: string;
   running: boolean | null;
+  /** The process of its watch, and since when, in milliseconds since 1970, or null when none runs or that can't be read. */
+  process: Watch["running"];
   why: string | null;
 }
 
@@ -221,9 +225,9 @@ export interface Dispatcher {
 /**
  * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, its watch, and the command that starts a card there, once its issue's name is added at the end.
  * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards, the label and the command of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
- * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the folder that the command that starts a card runs in there, with what its issues are listed by. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
+ * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the folder that the command that starts a card runs in there, with what its issues are listed by and the command that starts its watches there. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
  * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.
- * `watches` says whether a watch runs for each repo of a space with several, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
+ * `watches` says whether a watch runs for each repo of a space with several, and as which process, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is.
  */
 export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null } {
@@ -244,7 +248,7 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
   return { ...none, noRepo: null };
 }
 
-/** What the space in `folder`, which has several repos, has for the issues of all of them. `closed` has those that git can't open, whose teams can't be told either. `github` is no team, and a repo that names no place adds none. */
+/** What the space in `folder`, which has several repos, has for the issues and the watches of all of them. `closed` has those that git can't open, whose teams can't be told either. `github` is no team, and a repo that names no place adds none. */
 function acrossOf(folder: string, closed: UnreadRepo[]): Across {
   const repos = linkedRepos(folder);
   const teams = new Set<string>();
@@ -257,7 +261,7 @@ function acrossOf(folder: string, closed: UnreadRepo[]): Across {
       unread.push({ name, why: saidBy(error) }); // Any error, as one from git, which isn't a HiveError.
     }
   }
-  return { folder, teams: [...teams], repos, unread };
+  return { folder, watch: [...HIVE, "watch"], teams: [...teams], repos, unread };
 }
 
 /**
@@ -304,16 +308,17 @@ function cardsAcross(repos: OtherRepo[]): { cards: Card[]; unread: UnreadRepo[] 
   return { cards: cards.sort(byNeed), unread };
 }
 
-/** Whether a watch runs for each of `repos`, and that it isn't known for those in `closed`, which git can't open, all by name. One that can't be read leaves the others as they are. */
+/** Whether a watch runs for each of `repos`, and as which process, and that it isn't known for those in `closed`, which git can't open, all by name. One that can't be read leaves the others as they are. */
 function watchesOf(repos: OtherRepo[], closed: UnreadRepo[]): RepoWatch[] {
   const opened = repos.map(({ name, folder }): RepoWatch => {
     try {
-      return { name, running: watchOf(folder) !== null, why: null };
+      const process = inMilliseconds(watchOf(folder));
+      return { name, running: process !== null, process, why: null };
     } catch (error) {
-      return { name, running: null, why: saidBy(error) }; // Any error, as in cardsAcross.
+      return { name, running: null, process: null, why: saidBy(error) }; // Any error, as in cardsAcross.
     }
   });
-  return [...opened, ...closed.map(({ name, why }) => ({ name, running: null, why }))].sort((a, b) => (a.name < b.name ? -1 : 1));
+  return [...opened, ...closed.map(({ name, why }) => ({ name, running: null, process: null, why }))].sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
 /** Orders cards by status, those that need the human first, and then the newest first. */

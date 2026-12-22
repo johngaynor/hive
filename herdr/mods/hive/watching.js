@@ -11,8 +11,8 @@ export function heightOf(narrow) {
 export const NO_REPO = "The space /Users/you/.hive/spaces/acme has more than one repo, so hive can't tell which one this is for:\n  api → /code/api\n  web → /code/web\nhive works from a space's folder only when the space has one repo. Run this from the main folder of the repo that you mean.";
 
 /** How the watches of such a space's repos can stand, as cards.ts gives them, for those samples too: only some run, and one can't be read. */
-export const SOME_WATCHED = [{ name: "api", running: true, why: null }, { name: "web", running: false, why: null }];
-export const ONE_UNREAD = [...SOME_WATCHED, { name: "docs", running: null, why: "EISDIR: illegal operation on a directory, read" }];
+export const SOME_WATCHED = [{ name: "api", running: true, process: { pid: 7, since: new Date(2026, 0, 5, 14, 2).getTime() }, why: null }, { name: "web", running: false, process: null, why: null }];
+export const ONE_UNREAD = [...SOME_WATCHED, { name: "docs", running: null, process: null, why: "EISDIR: illegal operation on a directory, read" }];
 
 /** How long Start reads as starting at most, in that section and the Services tab. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
@@ -42,16 +42,14 @@ export function lookedAgo(looked, now) {
  * and whether that can be pressed, and what is said below it, with whether that
  * is a fault. `at` is what the panel last read, and `presses` what was pressed,
  * as seen.js has them. There is no button when there is nothing to start or
- * stop: before the first look, with no repo, in the folder of a space with several, and when the watch can't be read.
+ * stop: before the first look, with no repo, and when the watch can't be read.
+ * In the folder of a space with several repos, it is for the watches of all of them.
  */
 export function watchLine(at, presses, now) {
-  const { repo, watch, watches, problem } = at;
+  const { repo, watch, watches, across, problem } = at;
   const none = { button: null, can: false, fault: false };
   if (problem) return { ...none, color: "ansi1", words: "unknown", below: `Couldn't read the watch: ${problem}`, fault: true }; // It comes first, since a first look that fails has no repo.
-  if (watches) {
-    const line = spaceWatch(watches);
-    return { ...none, ...line, fault: line.below !== null };
-  }
+  if (watches) return spaceLine(watches, across, presses, now);
   if (repo === null) return { ...none, color: "dim", words: "no repo", below: tipOf(at) };
   if (!watch) return { ...none, color: "dim", words: "Looking…", below: null };
   // A watch that an older panel read says nothing of when it looked.
@@ -62,6 +60,39 @@ export function watchLine(at, presses, now) {
   }
   if (isStarting(repo, presses, now)) return STARTING;
   return { color: "dim", words: ["off, so pull requests aren't looked at", ...(looked === null ? [] : [looked])].join(" · "), button: "Start", can: true, below: null, fault: false };
+}
+
+/**
+ * The status of the `watches` of a space with several repos, in the form that watchLine gives. `across`
+ * has the space's folder, which a Start there is noted by, and the command that it runs. The button is
+ * Stop when each repo has a watch, and also while one that was told to stop still runs, though others
+ * have ended. There is none while a watch can't be read, or what an older panel read lacks what a press needs.
+ */
+function spaceLine(watches, across, presses, now) {
+  const { words, color, below: unread } = spaceWatch(watches);
+  const line = { color, words, button: null, can: false, below: unread, fault: unread !== null };
+  if (unread !== null) return line;
+  const on = watches.filter(({ running }) => running);
+  if (on.some(({ process }) => !process)) return line;
+  const told = on.map(({ name, process }) => ({ name, stop: presses.stops[keyOf(process)] })).filter(({ stop }) => stop);
+  if (told.length > 0) {
+    const refused = told.filter(({ stop }) => stop.why);
+    const waiting = told.filter(({ stop }) => !stop.why && now - stop.at < STOPS_MS);
+    const late = told.filter((one) => !refused.includes(one) && !waiting.includes(one)).map(({ name }) => name);
+    const says = [...refused.map(({ name, stop }) => `${name}: ${stop.why}`), ...(late.length > 0 ? [lateText(late)] : [])];
+    const stopping = waiting.length > 0;
+    return { ...line, ...(stopping ? { color: "ansi2", words: "stopping…" } : {}), button: "Stop", can: !stopping, below: says.length > 0 ? says.join("\n") : null, fault: refused.length > 0 };
+  }
+  if (on.length === watches.length) return { ...line, button: "Stop", can: true };
+  if (!across?.watch) return line;
+  if (isStarting(across.folder, presses, now)) return STARTING;
+  return { ...line, button: "Start", can: true };
+}
+
+/** That the watches of the repos with these names haven't ended yet, and what Stop does to them now. */
+function lateText(names) {
+  if (names.length === 1) return `The watch of ${names[0]} hasn't stopped yet. Stop again ends it at once, without waiting for its sessions.`;
+  return `The watches of ${listed(names)} haven't stopped yet. Stop again ends them at once, without waiting for their sessions.`;
 }
 
 /**

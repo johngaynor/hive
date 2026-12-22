@@ -29,7 +29,7 @@ import { lock } from "../../src/lock.ts";
 import { agentNote, lockRun, saveRun } from "../../src/card/run-file.ts";
 import { lockTests, noteTests, reportTests } from "../../src/runner/tests-report.ts";
 import { lockRoutine, noteRoutine } from "../../src/routine/routine-note.ts";
-import { lockWatch, saveSeen } from "../../src/watch/file.ts";
+import { lockWatch, saveSeen, watchOf } from "../../src/watch/file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
 import { PLAN_GATE, all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, linkSecondRepo, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
@@ -50,6 +50,8 @@ const printed = <Read = object>(...folders: string[]) => JSON.parse(execFileSync
 
 /** The command that starts a card, once its issue's name is added at the end. */
 const START = ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "run"];
+/** The command that starts the watch of every repo of a space. */
+const WATCH = [...START.slice(0, 2), "watch"];
 
 const only = (folder: string) => cardsOf([folder]).cards.map(({ status, text }) => [status, text]);
 
@@ -760,10 +762,17 @@ for (const [what, api, own, teams, why = null, make = () => {}] of TEAMS) {
     if (why !== null) assert.match(unread[0]!.why, why);
     assert.deepEqual(rest, {
       folder: space,
+      watch: WATCH,
       teams,
       repos: [{ name: "api", folder: second.checkout, links: ["api", "api-too"] }, { name, folder: first.checkout, links: [name] }],
     });
   });
+}
+
+/** The process of the repo's watch, as the panel has it, or null when none runs. */
+function processOf(checkout: string): { pid: number; since: number } | null {
+  const watch = watchOf(checkout);
+  return watch && { pid: watch.pid, since: watch.since.getTime() };
 }
 
 /** Each row is which of a space's two repos have a watch, api and the space's first one, and what the panel then says of them, given the first one's name. */
@@ -781,9 +790,11 @@ for (const [what, watchesApi, watchesOwn, words] of WATCHED) {
     if (watchesApi) t.after(lockWatch(api)!);
     if (watchesOwn) t.after(lockWatch(own)!);
     const name = path.basename(path.dirname(checkout));
-    const { watches, watch } = printed<ReturnType<typeof cardsOf>>(space);
-    assert.deepEqual(watches, [{ name: "api", running: watchesApi, why: null }, { name, running: watchesOwn, why: null }]);
+    const { watches, watch, across } = printed<ReturnType<typeof cardsOf>>(space);
+    assert.deepEqual(watches, [{ name: "api", running: watchesApi, process: processOf(api), why: null }, { name, running: watchesOwn, process: processOf(own), why: null }]);
+    assert.deepEqual(watches!.map(({ process }) => process?.pid), [watchesApi, watchesOwn].map((runs) => (runs ? process.pid : undefined)));
     assert.deepEqual([spaceWatch(watches).words, watch], [words(name), null]);
+    assert.deepEqual([across!.folder, across!.watch], [space, WATCH], "one command starts them all");
     assert.equal(cardsOf([own, space]).watches, null, "a terminal in one of them has that one's watch");
   });
 }
@@ -883,7 +894,7 @@ for (const [what, make, why, opens, watched] of UNREAD) {
     if (opens) {
       const name = path.basename(path.dirname(checkout));
       assert.deepEqual([repo, repos?.map(({ name }) => name), label, watch, start], [null, ["api", name], `Space/${path.basename(space)}`, null, START]);
-      return assert.deepEqual(watches, [watched ? { name: "api", running: true, why: null } : { name: "api", running: null, why: unread[0]!.why }, { name, running: false, why: null }]);
+      return assert.deepEqual(watches, [watched ? { name: "api", running: true, process: processOf(api), why: null } : { name: "api", running: null, process: null, why: unread[0]!.why }, { name, running: false, process: null, why: null }]);
     }
     const alone = cardsOf([own]);
     assert.deepEqual([repo, repos, label, watch, watches, start], [own, null, alone.label, alone.watch, null, alone.start], "the rest is as with that one repo");

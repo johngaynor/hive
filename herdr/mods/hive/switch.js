@@ -9,7 +9,7 @@ import { appHome, exec } from "herdr";
 import { presses, tellPresses } from "./seen.js";
 import { keyOf, spaceWatch } from "./watching.js";
 
-/** Notes that `of` was told to start, for the Services tab: the repo of a watch, `dispatcher` or `notifier`. */
+/** Notes that `of` was told to start, for the Services tab: the repo of a watch, the folder of a space with several repos, `dispatcher` or `notifier`. */
 export function noteStart(of) {
   const { starts, stops } = presses();
   tellPresses({ starts: { ...starts, [of]: Date.now() }, stops });

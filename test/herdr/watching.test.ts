@@ -167,8 +167,8 @@ for (const [what, at, tip] of TIPS) {
   test(`hovering the icon says "${tip}" while the watch ${what}`, () => assert.equal(tipOf(at), tip));
 }
 
-/** The repos of a space with several, each with whether a watch runs for it, or why that can't be read. */
-const watchesOf = (repos: Record<string, boolean | string>) => Object.entries(repos).map(([name, at]) => (typeof at === "string" ? { name, running: null, why: at } : { name, running: at, why: null }));
+/** The repos of a space with several, each with whether a watch runs for it, or why that can't be read. The watch of the first has the pid 11, that of the second 12, and so on. */
+const watchesOf = (repos: Record<string, boolean | string>) => Object.entries(repos).map(([name, at], i) => (typeof at === "string" ? { name, running: null, process: null, why: at } : { name, running: at, process: at ? { pid: 11 + i, since: SINCE } : null, why: null }));
 /** Each row is the watches of a space's repos, and then the words for them, their colour, and what is said below. */
 const SPACE_WATCHES: [repos: Record<string, boolean | string>, words: string, color: string, below?: string][] = [
   [{ api: true, docs: true, web: true }, "watch on", "ansi2"],
@@ -181,6 +181,46 @@ const SPACE_WATCHES: [repos: Record<string, boolean | string>, words: string, co
 for (const [repos, words, color, below = null] of SPACE_WATCHES) {
   test(`the watch of a space with several repos reads "${words}" with ${JSON.stringify(repos)}`, () => {
     assert.deepEqual(spaceWatch(watchesOf(repos)), { words, color, below });
+  });
+}
+
+/** What the panel reads in the folder of a space with several repos, as watchesOf has them. */
+const SPACE = "/s/shop";
+const inSpace = (repos: Record<string, boolean | string>) => ({ repo: null, watch: null, noRepo: NO_REPO, across: { folder: SPACE, watch: ["node", "cli.ts", "watch"] }, watches: watchesOf(repos) });
+const [BOTH, NEITHER, ONE] = [{ api: true, web: true }, { api: false, web: false }, { api: true, web: false }];
+/** Stop as it was pressed for the watch of api, web or both, so many seconds ago each, with why it failed, if it did. */
+const told = (api: [seconds: number, why?: string] | null, web: [seconds: number, why?: string] | null = null) => ({
+  stops: Object.fromEntries([api, web].flatMap((stop, i) => (stop === null ? [] : [[`${11 + i} ${SINCE}`, { at: ago(stop[0]), ...(stop[1] === undefined ? {} : { why: stop[1] }) }]]))),
+});
+const REFUSED = "Couldn't stop it: no";
+const LATE = "The watch of api hasn't stopped yet. Stop again ends it at once, without waiting for its sessions.";
+
+/** Each row is which of a space's repos have a watch, what was pressed, and then the words of the Watch row, their colour, its button, whether that can be pressed, what is below, and whether that is a fault. */
+const SPACE_LINES: [what: string, at: object, presses: object, words: string, color: string, button: string | null, can: boolean, below?: string | null, fault?: boolean][] = [
+  ["all run", inSpace(BOTH), {}, "watch on", "ansi2", "Stop", true],
+  ["none runs", inSpace(NEITHER), {}, "watch off", "dim", "Start", true],
+  ["only one runs", inSpace(ONE), {}, "no watch for web", "blocked", "Start", true],
+  ["were told to start", inSpace(NEITHER), { starts: { [SPACE]: ago(9) } }, "starting…", "ansi3", "Start", false],
+  ["were told to start, and one runs", inSpace(ONE), { starts: { [SPACE]: ago(9) } }, "starting…", "ansi3", "Start", false],
+  ["were told to start a while ago", inSpace(ONE), { starts: { [SPACE]: ago(10) } }, "no watch for web", "blocked", "Start", true],
+  ["all run, just after they were told to start", inSpace(BOTH), { starts: { [SPACE]: ago(9) } }, "watch on", "ansi2", "Stop", true],
+  ["are off, just after that of one repo was told to start", inSpace(NEITHER), { starts: { "/code/api": ago(1) } }, "watch off", "dim", "Start", true],
+  ["were told to stop", inSpace(BOTH), told([19], [19]), "stopping…", "ansi2", "Stop", false],
+  ["were told to stop, and one has ended", inSpace(ONE), told([19], [19]), "stopping…", "ansi2", "Stop", false],
+  ["were told to stop, and have ended", inSpace(NEITHER), told([1], [1]), "watch off", "dim", "Start", true],
+  ["were told to stop a while ago, and one has ended", inSpace(ONE), told([20], [20]), "no watch for web", "blocked", "Stop", true, LATE],
+  ["were told to stop a while ago", inSpace(BOTH), told([20], [20]), "watch on", "ansi2", "Stop", true, "The watches of api and web haven't stopped yet. Stop again ends them at once, without waiting for their sessions."],
+  ["were told to stop, and one couldn't be", inSpace(BOTH), told([1], [1, REFUSED]), "stopping…", "ansi2", "Stop", false, `web: ${REFUSED}`, true],
+  ["couldn't be stopped", inSpace(BOTH), told([1, REFUSED], [1, REFUSED]), "watch on", "ansi2", "Stop", true, `api: ${REFUSED}\nweb: ${REFUSED}`, true],
+  ["were told to stop a while ago, and one couldn't be", inSpace(BOTH), told([20], [20, REFUSED]), "watch on", "ansi2", "Stop", true, `web: ${REFUSED}\n${LATE}`, true],
+  ["can't all be read, just after they were told to stop", inSpace({ api: true, web: "EISDIR" }), told([1]), "unknown for web", "ansi1", null, false, "Couldn't read the watch of web: EISDIR", true],
+  // Until the panel's next look after an update.
+  ["run, as an older panel read them", { ...inSpace(BOTH), watches: watchesOf(BOTH).map(({ process: _, ...rest }) => rest) }, {}, "watch on", "ansi2", null, false],
+  ["are off, as an older panel read them", { ...inSpace(NEITHER), across: { folder: SPACE } }, {}, "watch off", "dim", null, false],
+];
+for (const [what, at, presses, words, color, button, can, below = null, fault = false] of SPACE_LINES) {
+  test(`the Watch row says "${words}" and has ${button === null ? "no button" : `${can ? "" : "a dimmed "}${button}`} in the folder of a space whose watches ${what}`, () => {
+    assert.deepEqual(watchLine(at, { starts: {}, stops: {}, ...presses }, NOW), { words, color, button, can, below, fault });
   });
 }
 
@@ -309,10 +349,7 @@ const NOTHING: [what: string, at: object, words: string[], dot: string, below?: 
   ["there is no repo", { repo: null, cards: [], watch: null }, ["no repo", "Open a terminal in a repo to watch it."], "dim", "muted"],
   ["the space is on another computer", { repo: null, cards: [], watch: null, problem: "this space is on another computer" }, ["unknown", "Couldn't read the watch: this space is on another computer"], "ansi1", "ansi1"],
   ["the panel has yet to look", {}, ["Looking…"], "dim"],
-  ["the space has several repos, all with a watch", { repo: null, watch: null, noRepo: NO_REPO, watches: watchesOf({ api: true, web: true }) }, ["watch on"], "ansi2"],
-  ["the space has several repos, none with a watch", { repo: null, watch: null, noRepo: NO_REPO, watches: watchesOf({ api: false, web: false }) }, ["watch off"], "dim"],
-  ["the space has several repos, one without a watch", { repo: null, watch: null, noRepo: NO_REPO, watches: watchesOf({ api: true, web: false }) }, ["no watch for web"], "blocked"],
-  ["the space has several repos, one whose watch can't be read", { repo: null, watch: null, noRepo: NO_REPO, watches: watchesOf({ api: true, web: "EISDIR" }) }, ["unknown for web", "Couldn't read the watch of web: EISDIR"], "ansi1", "ansi1"],
+  ["the space has several repos, one whose watch can't be read", inSpace({ api: true, web: "EISDIR" }),["unknown for web", "Couldn't read the watch of web: EISDIR"], "ansi1", "ansi1"],
 ];
 for (const [what, at, words, dot, below] of NOTHING) {
   test(`the Watch row of the Services tab says so and has no button when ${what}`, async (t) => {
@@ -359,6 +396,46 @@ test("Stop in the Watch row of the Services tab interrupts the watch, and not th
   await Promise.all(spawned);
   assert.deepEqual(words(), ["Watch", RUNNING, "Stop", "Couldn't stop it: no"]);
   assert.equal("click" in draw().ids.get("watches-button"), true);
+});
+
+test("Start in the Watch row runs hive watch in the folder of a space with several repos, in one new tab, however often it is clicked, and reads as starting until each has a watch", async (t) => {
+  const { draw, words, press } = await tab(t, { ...inSpace(NEITHER), dispatcher: DISPATCHER_OFF });
+  const before = draw();
+  const { timers } = press(before);
+  press(before); // It can come before the button is drawn as dimmed.
+  assert.deepEqual(world.runs, [["tab.new", { name: "hive watch", folder: SPACE, argv: ["node", "cli.ts", "watch"], focus: false }]]);
+  assert.deepEqual([words(), timers[0].ms], [["Watch", "starting…", "Start"], 10_000]);
+  world.kept["hive-seen"] = inSpace(ONE);
+  assert.deepEqual(words(), ["Watch", "starting…", "Start"]);
+  world.kept["hive-seen"] = inSpace(BOTH);
+  assert.deepEqual(words(), ["Watch", "watch on", "Stop"]);
+});
+
+test("Stop in the Watch row interrupts the watch of each repo of a space with several once, however often it is clicked, says why one couldn't be, and can be pressed again for the one that is left", async (t) => {
+  const { draw, words, press } = await tab(t, { ...inSpace(BOTH), dispatcher: { running: { pid: 9, since: SINCE } } });
+  const stop = (pid: number) => ["node", ["/home/herdr/mods/hive/stop.ts", String(pid)]];
+  const before = draw();
+  const { spawned, timers, later } = press(before);
+  press(before); // A second Ctrl-C would end the watches without waiting for their sessions.
+  assert.deepEqual(world.asked, [stop(11), stop(12)]);
+  assert.deepEqual([words(), timers[0].ms], [["Watch", "stopping…", "Stop"], 20_000]);
+
+  world.reads.pop()({ code: 1, stdout: "", stderr: REFUSED });
+  await new Promise(setImmediate);
+  assert.equal(later.notified, 1, "it is drawn again before the other has answered");
+  assert.deepEqual(words(), ["Watch", "stopping…", "Stop", `web: ${REFUSED}`]);
+  assert.equal(read(draw().ids.get("watches-status")).texts.at(-1)!.color, "ansi1");
+  assert.equal("click" in draw().ids.get("watches-button"), false);
+  world.reads.pop()({ code: 0, stdout: "", stderr: "" });
+  await Promise.all(spawned);
+
+  world.kept["hive-seen"] = inSpace({ api: false, web: true });
+  assert.deepEqual(words(), ["Watch", "no watch for api", "Stop", `web: ${REFUSED}`]);
+  t.mock.timers.setTime(NOW + timers[0].ms);
+  world.asked = [];
+  press();
+  assert.deepEqual(world.asked, [stop(12)]);
+  assert.deepEqual(words(), ["Watch", "stopping…", "Stop"]);
 });
 
 test("the Services tab is drawn again every 10 seconds only while it shows, and gives way to the terminals when you go to another of Herdr's tabs", async (t) => {

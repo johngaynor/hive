@@ -23,10 +23,10 @@ The panel is for one repo: that of the terminal you are in, or else of another t
 - **Each row of Block Chains and Issues has a tag with the name of its issue's repo,** from the issue's label [`Repo/<name>`](spaces.md#spaces). A repo that is linked twice goes by the name of its first link, and a label that names no repo of the space shows the name that it has. An issue with no such label has the tag `no repo`, in the orange of a warning.
 - **Start and Start all run `hive run` in the space's folder,** which starts the card in the repo that the label names. hive refuses an issue with no `Repo/` label, or with one that names no repo of the space, and the row then shows its words in red, as for any start that fails.
 
-The rest is for one repo, and there is none there, though the Services tab and the sidebar still say which repos have a watch:
+The rest is for one repo, and there is none there, though the Services tab and the sidebar still say which repos have a watch, and the tab starts and stops them:
 
 - **The Routines tab** says why hive can't tell which repo is meant.
-- **The Watch row of the Services tab and the eye in the sidebar's Services** say whether every repo of the space has a watch: `watch on` when one runs for each, `watch off` when none runs, and otherwise which repos have none, such as `no watch for web`. Neither starts or stops one there. The Watch light of the bottom bar is grey there, also when every repo has a watch. The Dashboard doesn't have what a watch says needs you that isn't a card.
+- **The Watch row of the Services tab and the eye in the sidebar's Services** say whether every repo of the space has a watch: `watch on` when one runs for each, `watch off` when none runs, and otherwise which repos have none, such as `no watch for web`. The row's Start and Stop are for the watches of all the repos, as said [below](#your-cards-in-herdr), and the sidebar's button leaves them alone. The Watch light of the bottom bar is grey there, also when every repo has a watch. The Dashboard doesn't have what a watch says needs you that isn't a card.
 
 The **All spaces** tab has the cards of all the repos of such a space too, whichever space you are in, as said [below](#your-cards-in-herdr).
 
@@ -121,10 +121,15 @@ With no routine running or ended, the tab says so, under the routines that can b
 
 The **Services** tab, right after the Routines tab, has a row for the watch, one for the dispatcher and one for the notifier, each with its own Start or Stop, and under them one list of what the watch and the dispatcher did.
 
-The Watch row says whether a watch runs for the repo, since when, and how long ago it last looked. With no repo, or when the watch can't be read, such as in a space on another computer, it says why and has no button. In the folder of a space with several repos, it has no button either, and says `watch on`, `watch off` or, when only some of the repos have a watch, which have none, such as `no watch for docs and web`. When the watch of one of them can't be read, it says so, such as `unknown for api`, with a red dot before it and why in red under it. Start a watch from the main folder of its repo, or one for each repo with [`hive watch` in the space's folder](spaces.md#spaces). Otherwise it has a button:
+The Watch row says whether a watch runs for the repo, since when, and how long ago it last looked. With no repo, or when the watch can't be read, such as in a space on another computer, it says why and has no button. Otherwise it has a button:
 
 - **Start** shows when none runs. It runs `hive watch` in a new tab. The Start further down the sidebar does so too, with the dispatcher if that is off.
 - **Stop** shows while one runs, also one outside Herdr. It interrupts the watch as Ctrl-C does, and the watch waits for its sessions to end. If it hasn't ended after about 20 seconds, the row says so, and Stop can be pressed again. A second Stop ends the watch at once, without that wait. So does a Stop in the sidebar after one here. If the watch can't be interrupted, the row says why.
+
+In the folder of a space with several repos, the Watch row is for the watches of all of them. It says `watch on`, `watch off` or, when only some of the repos have a watch, which have none, such as `no watch for docs and web`. When the watch of one of them can't be read, it says so, such as `unknown for api`, with a red dot before it and why in red under it, and has no button. Otherwise it has a button there too:
+
+- **Start** shows when at least one repo has no watch. It runs [`hive watch` in the space's folder](watching-the-cards.md#watching-a-whole-space), in one new tab, which starts a watch for each repo. The row says `starting…` until every repo has one, or for 10 seconds at most. When some of the repos have a watch already, hive starts none and says so in that tab. Stop those first, each where it runs or from a terminal in its repo.
+- **Stop** shows when every repo has a watch, also those that run outside Herdr. It interrupts each of them once, as Ctrl-C does. The row says `stopping…` while one of them still runs, also when others have ended. If one hasn't ended after about 20 seconds, the row names its repo, and Stop can be pressed again for those that are left, which ends them at once, without waiting for their sessions. If one can't be interrupted, the row says why in red, after its repo's name.
 
 The Dispatcher row says whether [`hive dispatcher`](tests.md#taking-turns-with-the-tests) runs on your computer, and since when. It is the same in every space, also in one with no repo. When that can't be read, it says why and has no button. Otherwise it has one:
 

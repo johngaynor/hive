@@ -8,7 +8,7 @@ const SENT = "hive-answers";
 /** The tabs that those answers run in, for tabs.js to close once they have done. */
 const TABS = "hive-answer-tabs";
 
-/** The repo, the label in Linear of its space, or null when that can't be told, its cards, its watch, the command that starts a card and its running and ended routines, as cards.ts gives them, and why they couldn't be read, as `problem`, if so, with `away` true when that is only since the space is on another computer. `space` is the id of the space that they were read for, which stays the one before for a moment when you go to another. In the folder of a space with several repos, the repo is null, `repos` has them all, the cards are those of all of them, each with its repo's name, `across` has the space's folder, which a card is started in, the teams of the repos and the names of their links, and `watches` says of each repo whether a watch runs for it. `unread` has the repos of the space whose cards are missing, each with why. Also this computer's dispatcher and its notifier, which are the same in every repo, each or its own `problem`. Nothing until the first look. */
+/** The repo, the label in Linear of its space, or null when that can't be told, its cards, its watch, the command that starts a card and its running and ended routines, as cards.ts gives them, and why they couldn't be read, as `problem`, if so, with `away` true when that is only since the space is on another computer. `space` is the id of the space that they were read for, which stays the one before for a moment when you go to another. In the folder of a space with several repos, the repo is null, `repos` has them all, the cards are those of all of them, each with its repo's name, `across` has the space's folder, which a card is started in, the command that starts a watch for every repo there, the teams of the repos and the names of their links, and `watches` says of each repo whether a watch runs for it, and as which process. `unread` has the repos of the space whose cards are missing, each with why. Also this computer's dispatcher and its notifier, which are the same in every repo, each or its own `problem`. Nothing until the first look. */
 export function seen() {
   return shared(KEY) ?? {};
 }
@@ -28,7 +28,7 @@ export function tellSent(answers) {
 const PRESSES = "hive-watch-presses";
 
 /**
- * When Start was last pressed, by the repo of the watch or as `dispatcher` or `notifier`, and
+ * When Start was last pressed, by the repo of the watch, by the folder of a space with several repos, or as `dispatcher` or `notifier`, and
  * Stop, by watching.js's keyOf, with why it failed if it did. The Services tab
  * goes by these, for a press in the sidebar's Services too, and so
  * does Stop on the routines of the Routines tab. Its Start keeps its own.
