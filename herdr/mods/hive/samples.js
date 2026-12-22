@@ -39,6 +39,7 @@ export const GROUPS = {
   pixel: () => pixelSamples(),
   dashboard: dashboardSamples,
   space: (t, { spaceTab }) => spaceTab.samples(t),
+  "space-repos": (t, { spaceTab }) => spaceTab.repoSamples(t),
   "all-spaces": allSpacesSamples,
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,

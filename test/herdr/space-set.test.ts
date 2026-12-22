@@ -45,9 +45,29 @@ for (const [what, own, factory, comment, shown] of SETS) {
   });
 }
 
-/** Each row is why the change is refused, how the space comes to be so, what is said, and the factory that is named, when it isn't hive:nosuch. */
-const REFUSES: [what: string, make: (t: TestContext) => string, says: RegExp, factory?: string][] = [
-  ["the factory isn't there and has a control character in its name", (t) => acme(t, "factory: default\n"), /^The factory of the space acme can't be set, since hive:no␛such is no factory that it can name: [^\u001b]*$/, "hive:no\u001bsuch"],
+const [SYSTEM, PROTOTYPES] = ["https://claude.ai/code/artifact/0f0cfd93-655a-4ed9-a7d8-177e44aa120e", "https://claude.ai/code/artifact/591e02ce-ffe1-4c8f-8117-9aeee370588e"];
+
+test("space-set.ts looks at taking a design's link out and writes nothing, and then takes it out, and keeps the comments, the other keys and the other design", (t) => {
+  const file = (system: string) => `# our space\nfactory: default # for now\n# on claude.ai\ndesign:\n${system}  prototypes: ${PROTOTYPES} # the screens\nissues: LAB # the team\n`;
+  const before = file(`  system: ${SYSTEM} # the look\n`);
+  const space = acme(t, before);
+  const yaml = () => readFileSync(path.join(space, "hive.yaml"), "utf8");
+  const hiveYaml = { removed: [`  system: ${SYSTEM} # the look`], added: [] };
+
+  const look = printed("look", "design", "acme", "system", "remove");
+  assert.deepEqual([look.space, look.written, look.hiveYaml], ["acme", false, hiveYaml]);
+  assert.equal(yaml(), before);
+
+  const applied = printed("apply", "design", "acme", "system", "remove");
+  assert.deepEqual([applied.space, applied.written, applied.hiveYaml], ["acme", true, hiveYaml]);
+  assert.equal(yaml(), file(""));
+});
+
+/** Each row is why the change is refused, how the space comes to be so, what is said, and what space-set.ts is given after look or apply, when it isn't the factory hive:nosuch. */
+const REFUSES: [what: string, make: (t: TestContext) => string, says: RegExp, args?: string[]][] = [
+  ["hive doesn't know the kind of design", (t) => acme(t, `design:\n  system: ${SYSTEM}\n`), /^The logo design of the space acme can't be taken out, since hive doesn't know the design logo, only system and prototypes\.$/, ["design", "acme", "logo", "remove"]],
+  ["the space names no such design any more", (t) => acme(t, `design:\n  system: ${SYSTEM}\n`), /^The space acme names no prototypes design, so nothing was written\.$/, ["design", "acme", "prototypes", "remove"]],
+  ["the factory isn't there and has a control character in its name", (t) => acme(t, "factory: default\n"), /^The factory of the space acme can't be set, since hive:no␛such is no factory that it can name: [^\u001b]*$/, ["factory", "acme", "hive:no\u001bsuch"]],
   ["the factory isn't there", (t) => acme(t, "factory: default\n"), /^The factory of the space acme can't be set, since hive:nosuch is no factory that it can name: .*hive ships no factory nosuch/],
   ["the file system can't read the hive.yaml", (t) => {
     const space = acme(t, null);
@@ -55,13 +75,13 @@ const REFUSES: [what: string, make: (t: TestContext) => string, says: RegExp, fa
     return space;
   }, /^EISDIR: /],
 ];
-for (const [what, make, says, factory = "hive:nosuch"] of REFUSES) {
+for (const [what, make, says, args = ["factory", "acme", "hive:nosuch"]] of REFUSES) {
   test(`when ${what}, space-set.ts prints why as refused, for a look and for a change, and leaves the space as it was`, (t) => {
     const space = make(t);
     const holds = () => readdirSync(space, { withFileTypes: true }).map((entry) => [entry.name, entry.isFile() ? readFileSync(path.join(space, entry.name), "utf8") : null]);
     const before = holds();
     for (const verb of ["look", "apply"]) {
-      const { refused, ...rest } = printed(verb, "factory", "acme", factory);
+      const { refused, ...rest } = printed(verb, ...args);
       assert.match(refused, says);
       assert.deepEqual(rest, {});
       assert.deepEqual(holds(), before);
@@ -80,11 +100,13 @@ for (const verb of ["look", "apply"]) {
 }
 
 test("space-set.ts fails with how to call it, and changes nothing, when it is called in another way", (t) => {
-  const space = acme(t, "factory: default\n");
-  for (const args of [["set", "factory", "acme", "hive:docs"], ["apply", "logo", "acme", "hive:docs"], ["apply", "factory", "acme"], ["apply", "factory", "acme", "hive:docs", "more"]]) {
+  const file = `factory: default\ndesign:\n  system: ${SYSTEM}\n`;
+  const space = acme(t, file);
+  const design = ["apply", "design", "acme", "system"];
+  for (const args of [["set", "factory", "acme", "hive:docs"], ["apply", "logo", "acme", "hive:docs"], ["apply", "factory", "acme"], ["apply", "factory", "acme", "hive:docs", "more"], design, [...design, ""], [...design, PROTOTYPES], [...design, "remove", "more"]]) {
     const { status, stdout, stderr } = run(...args);
     assert.deepEqual([status, stdout], [1, ""], args.join(" "));
-    assert.match(stderr, /Error: Give look or apply, factory, the space's name and the factory/);
+    assert.match(stderr, /Error: Give look or apply, and then factory, the space's name and the factory, .* or design, the space's name, the kind of design and remove/);
   }
-  assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), "factory: default\n");
+  assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), file);
 });
