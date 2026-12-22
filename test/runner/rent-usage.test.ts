@@ -46,29 +46,29 @@ low                                    4.00          25%    $0.53       $0.40
 
 /** Lines of several levels, in another order than the one that they are printed in. The one of burst is from before the 30 days. */
 const LEVELS = [
-  line(ago(4), 2, 0, { cost: 0.504, runs: 0, level: "moderate" }),
-  line(ago(3), 4, 2, { cost: 1 }),
-  line(ago(20), 8, 1, { cost: 4, level: "aggressive" }),
+  line(ago(3), 4, 2, { cost: 1.008 }),
+  line(ago(20), 4, 0, { cost: 2, runs: 0, level: "moderate" }),
   line(ago(40), 4, 0, { cost: 9, level: "burst" }),
-  line(ago(3), 4, 1, { cost: 2, level: "aggressive" }),
+  line(ago(4), 12, 11, { cost: 6, level: "aggressive" }),
+  line(ago(3), 2, 1, { cost: 1, level: "moderate" }),
 ];
 
-/** What it prints for those: low and moderate have the same idle cost to the cent, so they go by name. */
+/** What it prints for those: moderate has the most idle cost, though aggressive was up for longer, cost more and is first by name. aggressive and low have the same to the cent, so they go by name. */
 const BY_LEVEL = `What the rented machines did
 
                today    7 days   30 days
-Up (hours)      0.00     10.00     18.00
-With a run      0.00      3.00      4.00
-                   -       30%       22%
-Cost           $0.00     $3.50     $7.50
-Idle cost      $0.00     $2.50     $6.00
+Up (hours)      0.00     18.00     22.00
+With a run      0.00     14.00     14.00
+                   -       78%       64%
+Cost           $0.00     $8.01    $10.01
+Idle cost      $0.00     $1.50     $3.50
 
 By level, in the last 30 days
 
              Up (hours)   With a run     Cost   Idle cost
-aggressive        12.00          17%    $6.00       $5.00
-low                4.00          50%    $1.00       $0.50
-moderate           2.00           0%    $0.50       $0.50
+moderate           6.00          17%    $3.00       $2.50
+aggressive        12.00          92%    $6.00       $0.50
+low                4.00          50%    $1.01       $0.50
 `;
 
 /** Each row is a line that is left out, beside those that count. */
