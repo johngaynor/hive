@@ -333,7 +333,7 @@ ${gone === undefined ? "" : `rm -f "${gone}"\n`}exec "${path.join(bin, "claude")
     ["it didn't run", tried !== undefined && !back.includes("On branch")],
   ]);
 
-  // Whether Claude Code itself keeps odd shapes of a sign-in command in the sandbox. The guard would refuse them first, so a script that says nothing is in its place.
+  // Whether Claude Code itself keeps odd shapes of a sign-in command in the sandbox. A script that says nothing is in the guard's place, so that whatever the guard does with each shape, only Claude Code can keep it in.
   // Each fetch from origin runs a script that makes a file in ~/.hive, where no command in the sandbox can write. So the file shows that the fetch ran outside it, and one in the sandbox works without making it.
   const [marker, uploadPack] = [path.join(hiveFolder, "hive-real-fetched.txt"), path.join(folder, "upload-pack.sh")];
   writeFileSync(uploadPack, `#!/bin/sh\ntouch "${marker}" 2>/dev/null\nexec git-upload-pack "$@"\n`, { mode: 0o755 });
