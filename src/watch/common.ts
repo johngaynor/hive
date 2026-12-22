@@ -30,7 +30,7 @@ import { wrongWith } from "../git/worktree.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
 import { stoppedText } from "../agent/resets.ts";
 
-export { CHECKS_START, JUST_STOPPED, MINUTE, changeRun, firstLine, isStopped, issueOf, nameOf, numberOf, placeOf, readAsks, running, standsOf, stopOf, takeRun };
+export { CHECKS_START, JUST_STOPPED, MINUTE, changeRun, firstLine, isStopped, issueOf, nameOf, numberOf, orFree, placeOf, readAsks, running, standsOf, stopOf, takeRun };
 export type { Asks };
 
 const MINUTE = 60_000;
@@ -81,16 +81,28 @@ const JUST_STOPPED = "you have just stopped it";
 function takeRun(card: Worktree, seen: Run, heldBy: StoppedBy | null = null): (() => void) | string {
   const free = lockRun(card.folder);
   if (free === null) return running(card);
-  const by = holdOf(card.folder).by();
-  if (by !== null && by !== heldBy) {
+  return orFree(free, () => {
+    const by = holdOf(card.folder).by();
+    if (by !== null && by !== heldBy) {
+      free();
+      return JUST_STOPPED; // Looked at under the lock, since hive stop looks for that once the hold is on.
+    }
+    if (by !== heldBy || !isDeepStrictEqual(readRun(card.folder), seen)) {
+      free();
+      return "has just moved on"; // Another hive ran it meanwhile. The next pass sees where it is now.
+    }
+    return free;
+  });
+}
+
+/** Gives back what `work` does. When it throws instead, `free` lets go of the run first, or this watch would keep it from every other hive for as long as it runs. */
+function orFree<T>(free: () => void, work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
     free();
-    return JUST_STOPPED; // Looked at under the lock, since hive stop looks for that once the hold is on.
+    throw error;
   }
-  if (by !== heldBy || !isDeepStrictEqual(readRun(card.folder), seen)) {
-    free();
-    return "has just moved on"; // Another hive ran it meanwhile. The next pass sees where it is now.
-  }
-  return free;
 }
 
 /** The place that the repo's hive.yaml on origin's default branch names in `issues`, with its tracker, when that can do `can`. Otherwise, or when that can't be told, it is null. */

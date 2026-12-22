@@ -17,7 +17,7 @@ import type { Note, Run, Updated } from "../card/run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
 import type { Status, Watch } from "./types.ts";
 import { carryOn } from "./carry.ts";
-import { CHECKS_START, MINUTE, changeRun, firstLine, isStopped, issueOf, nameOf, numberOf, running, standsOf, stopOf, takeRun } from "./common.ts";
+import { CHECKS_START, MINUTE, changeRun, firstLine, isStopped, issueOf, nameOf, numberOf, orFree, running, standsOf, stopOf, takeRun } from "./common.ts";
 import { wrongWith } from "../git/worktree.ts";
 import type { Worktree } from "../git/worktree.ts";
 
@@ -281,9 +281,11 @@ function sendBack(watch: Watch, card: Worktree, run: Run, stop?: AbortSignal, ba
   const free = takeRun(card, run);
   if (typeof free === "string") return free;
   if (back !== undefined) {
-    run.handoffs.at(-1)!.note = back.note;
-    saveRun(run);
-    noteDid(watch.repo, { name: issueOf(run), text: `Sent back to ${sentBackTo(factoryFor(run), run)}, since ${whyBack(back.pull, back.note)}${back.also}`, pull: numberOf(back.pull) });
+    orFree(free, () => {
+      run.handoffs.at(-1)!.note = back.note;
+      saveRun(run);
+      noteDid(watch.repo, { name: issueOf(run), text: `Sent back to ${sentBackTo(factoryFor(run), run)}, since ${whyBack(back.pull, back.note)}${back.also}`, pull: numberOf(back.pull) });
+    });
   }
   carryOn(watch, run, free, stop);
   return `${running(card)}${back?.also ?? ""}`;

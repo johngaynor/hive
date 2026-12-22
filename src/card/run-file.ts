@@ -1,19 +1,63 @@
 // Keeps a run between commands, so that it can be picked up again, and to one
 // hive at a time. Each card's worktree has one, in a file inside git's own
-// folder, where no commit and no agent comes across it. It goes when the
-// worktree is removed. Its hold, its agent and the watch's notes of it are
-// files beside it.
+// folder, where no commit comes across it. It goes when the worktree is
+// removed. Its hold, its agent and the watch's notes of it are files beside it.
+// An agent's commands may write in git's folder, so hive keeps a record in
+// ~/.hive, which nothing in a sandbox can write, of what it last saved of each
+// run, and takes no run that differs from its record.
 
-import { existsSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "../error.ts";
-import { read, save, writeOwn } from "../files.ts";
+import { hiveFolder, read, save, writeOwn } from "../files.ts";
 import { fileOf, sharedFile } from "../git/git.ts";
 import { asked, heldBy, holder, isHeld, lock } from "../lock.ts";
 import type { Run } from "./run-types.ts";
 
+/** That the run of a card can't be told to be as hive saved it, since something else changed or removed it, or it or its record can't be read. */
+export class ChangedRun extends HiveError {}
+
+/**
+ * Saves the run, and records that hive did. It may be read, or this hive be
+ * killed, at any moment, so the record has the text before and the new one until
+ * the new one is in place. The one before is by the record, never by the file,
+ * which may be forged. With no record, the run goes first, since nobody can
+ * vouch for what was there before. The record also says which folder the run is
+ * of, and that only once the run is there, so a run that isn't there though the
+ * record names its folder was removed. Throws a HiveError when the record can't
+ * be read or written, and leaves the run as it was then. So the new record is
+ * written beside its place before the run is, and only put there afterwards.
+ */
 export function saveRun(run: Run): void {
-  save(fileOf(run.folder), `${JSON.stringify(run, null, 2)}\n`);
+  const file = fileOf(run.folder);
+  const text = `${JSON.stringify(run, null, 2)}\n`;
+  const record = recordFile(file);
+  const identity = identityOf(run.folder);
+  keeping(file, record, () => {
+    const before = recorded(record);
+    hiveFolder(RECORDS);
+    if (before !== null) save(record, [...before, hashOf(text)].join("\n"));
+    rmSync(newOf(record), { force: true }); // One that a save left which was cut off could be written also in a folder where nothing can be renamed.
+    writeOwn(newOf(record), [hashOf(text), identity].join("\n"));
+  });
+  save(file, text);
+  keeping(file, record, () => renameSync(newOf(record), record));
+}
+
+/** Where the new `record` is written, before it is put in its place. */
+function newOf(record: string): string {
+  return `${record}.new`;
+}
+
+/** Does `act`, a part of a save of the run in `file` that is only about its record. Throws a HiveError that names the record when that fails. */
+function keeping(file: string, record: string, act: () => void): void {
+  try {
+    act();
+  } catch (error) {
+    throw new HiveError(`hive can't keep a record of the run in ${file}, since it can't read or write ${record}. ${(error as Error).message}. Put that right first, such as what is in the way there, or who may read and write it.`);
+  }
 }
 
 /** Saves a run that hasn't got any further, such as one whose factory was expanded, so that savedAt still gives when it was saved before. */
@@ -24,19 +68,114 @@ export function resaveRun(run: Run): void {
   utimesSync(file, atime, mtime);
 }
 
-/** The run kept in `checkout`, or null when none was started there. */
+/** The record of what hive last saved of the run in `checkout`. Only getting it runs git, so it can be dropped after the worktree has gone. */
+export function recordOf(checkout: string): { isThere: () => boolean; drop: () => void } {
+  const record = recordFile(fileOf(checkout));
+  const drop = () => {
+    try {
+      rmSync(record, { force: true });
+      rmSync(newOf(record), { force: true });
+    } catch {} // One that is left does no harm, since it names another folder than that of a new worktree there, and a new run writes over it.
+  };
+  return { isThere: () => existsSync(record), drop };
+}
+
+/** The record of the run in `file`. It is named by the real path of git's folder for the worktree, which stays when the worktree is moved. */
+function recordFile(file: string): string {
+  return path.join(homedir(), ".hive", RECORDS, hashOf(realpathSync.native(path.dirname(file))));
+}
+
+/** The lines of `record`, or null when there is no record: the hashes of the texts that hive may have saved last, and the identity of the folder that it saved one in. */
+function recorded(record: string): string[] | null {
+  return read(record)?.split("\n") ?? null;
+}
+
+/** The lines of the record of the run in `file`, as `recorded` gives them. Throws a ChangedRun when they can't be read, since that can't tell whether the run is as hive saved it. */
+function recordedOf(file: string): string[] | null {
+  const record = recordFile(file);
+  try {
+    return recorded(record);
+  } catch (error) {
+    throw new ChangedRun(`hive can't tell whether the run in ${file} is as it saved it, so this card can't go on, since its record can't be read. ${(error as Error).message}.`);
+  }
+}
+
+/**
+ * What tells the folder of a worktree from one that was made in its place later,
+ * wherever it is moved, or null when it is gone. A Mac never gives the number of
+ * a folder to another one, while its time of birth can be changed. Elsewhere the
+ * number is given again, and nothing can change the time.
+ */
+function identityOf(folder: string): string | null {
+  const stat = statSync(folder, { bigint: true, throwIfNoEntry: false });
+  if (stat === undefined) return null;
+  return process.platform === "darwin" ? `folder ${stat.ino}` : `folder ${stat.ino} ${stat.birthtimeNs}`;
+}
+
+function hashOf(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/** The run kept in `checkout`, or null when none was started there. Throws a ChangedRun when something other than hive changed it, or removed it. One with no record is taken as it is. */
 export function readRun(checkout: string): Run | null {
   return readRunIn(fileOf(checkout), checkout);
 }
 
+/** What the run in `checkout` says of its card, whether hive saved it so or not, or null when there is none or it can't be read. It is only for stopping a card, and never for going on with one or merging it. */
+export function unprovenRun(checkout: string): Pick<Run, "card" | "started" | "handoffs"> | null {
+  try {
+    const { card, started, handoffs } = JSON.parse(textOf(fileOf(checkout))) as Run;
+    return typeof card === "string" && typeof started === "string" && Array.isArray(handoffs) ? { card, started, handoffs } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** How often the run and its record are read before they are said to differ. Each time that they do since hive was saving the run, that save has ended meanwhile. */
+const MOST_READS = 5;
+
 function readRunIn(file: string, checkout: string): Run | null {
-  if (!existsSync(file)) return null;
+  if (!existsSync(file)) {
+    if (!isMissing(file, checkout)) return null;
+    // Looked for again, since a hive that saved its first run just now had the run there before its record.
+    if (!existsSync(file)) throw new ChangedRun(`The run that hive saved in ${file} is gone, so this card can't go on. Something other than hive removed it. Look at what its worktree and branch hold, and start the card again once they are gone. To keep the worktree for something else, delete ${recordFile(file)}.`);
+  }
   try {
     // The folder is where the run is found, since the one it was saved with may have been moved.
-    return { ...(JSON.parse(readFileSync(file, "utf8")) as Run), folder: checkout };
+    return { ...(JSON.parse(readSaved(file)) as Run), folder: checkout };
   } catch (error) {
+    if (error instanceof ChangedRun) throw error;
     throw new HiveError(`The run in ${file} can't be read, so this card can't go on. Start it again once its worktree and branch are gone. ${(error as Error).message}`);
   }
+}
+
+/** Whether hive saved a run in `file`, which isn't there, though its worktree in `checkout` is. A worktree that is being removed loses its run too, and one that was made where another was removed by hand finds the record of that one's run. When the folder of the records can't be read, nothing says that there is one, and most worktrees have none, so it says no. */
+function isMissing(file: string, checkout: string): boolean {
+  if (!existsSync(path.join(checkout, ".git")) || !existsSync(path.dirname(file)) || !existsSync(recordFile(file))) return false;
+  const identity = identityOf(checkout);
+  return identity !== null && (recordedOf(file)?.includes(identity) ?? false);
+}
+
+/** The text of the run in `file`, whoever wrote it. Something may have put a pipe there, and a read of that would wait for ever. */
+function textOf(file: string): string {
+  if (!statSync(file).isFile()) throw new Error("It is no ordinary file");
+  return readFileSync(file, "utf8");
+}
+
+/** The text of the run in `file`, once it is seen to be one that hive saved, or to have no record. Throws a ChangedRun when it is neither, or when it can't be read and has a record. */
+function readSaved(file: string): string {
+  for (let reads = 0; reads < MOST_READS; reads++) {
+    let text: string;
+    try {
+      text = textOf(file);
+    } catch (error) {
+      if (recordedOf(file) === null) throw error;
+      throw new ChangedRun(`The run that hive saved in ${file} can't be read, so this card can't go on. That is so when something other than hive changed the file, or who may read it. Put that right and go on with the card, or start it again once its worktree and branch are gone. ${(error as Error).message}.`);
+    }
+    const lines = recordedOf(file);
+    if (lines === null || lines.includes(hashOf(text))) return text;
+  }
+  throw new ChangedRun(`The run in ${file} was changed by something other than hive, so this card can't go on. If the file is right as it is, such as when you changed it yourself, delete ${recordFile(file)} and go on with the card. Otherwise, start it again once its worktree and branch are gone.`);
 }
 
 /** Keeps the run in `checkout` to this process until the function it gives back is called. Gives null when a hive has it already, or one that was killed left its agent there. */
@@ -220,6 +359,9 @@ export function savedAt(checkout: string): Date {
 /** What is so while each lock is held. A card whose agent is at work is running too. */
 const RUNNING = "this card is running";
 const STARTING = "this card is being started";
+
+/** The folder of ~/.hive that holds the records of the runs. */
+const RECORDS = "saved-runs";
 
 const RUN_LOCK = "hive-run.lock";
 const AGENT_LOCK = "hive-agent.lock";
