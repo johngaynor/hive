@@ -649,7 +649,7 @@ for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
   });
 }
 
-/** Each row is a one-step factory, as above, that has a key whose other values hive refuses, with a value that it takes. */
+/** Each row is a one-step factory, as above, that has a key whose other values hive refuses, with a value that it takes, and runs on opus. */
 const TAKEN: [what: string, spec: string, worker?: string][] = [
   ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}${blueprint("to: end")}`],
   ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}${blueprint("to: end")}`],
@@ -661,7 +661,8 @@ const TAKEN: [what: string, spec: string, worker?: string][] = [
 for (const [what, spec, worker] of TAKEN) {
   test(`a factory or a routine with ${what} can be used`, (t) => {
     const folder = oneStep(t, spec, worker);
-    for (const read of [readFactory, readRoutine]) assert.doesNotThrow(() => read(folder));
+    assert.equal(readFactory(folder).agents.one!.model, "opus");
+    assert.equal(readRoutine(folder).agent.model, "opus");
   });
 }
 
