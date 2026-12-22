@@ -4,8 +4,9 @@
 # and installs the worker. The unit that rent/image.sh writes runs it at each
 # boot of a machine made from the image. Safe to run again.
 #
-# It never shows the Tailscale key or the workers' token, nor gives either to a
-# command as an argument. docs/rented-machines.md says where they come from.
+# It never shows the workers' token or what it joins Tailscale with, which is an
+# auth key or an OAuth client's secret, nor gives either to a command as an
+# argument. docs/rented-machines.md says where they come from.
 
 set -euo pipefail
 
@@ -127,9 +128,16 @@ read_parameters() {
   read_parameter key tailscale-key && read_parameter token token && read_parameter dispatcher dispatcher
 }
 
+# With an OAuth client's secret, Tailscale makes a key for this machine alone. It
+# has to be asked for a tag then, and what the key is like goes after the secret.
 join_tailscale() {
-  (umask 077 && printf %s "$key" > "$work/key") || return 1
-  quietly sudo tailscale up --auth-key="file:$work/key" --hostname="$name" --timeout=30s || return 1
+  local asked='' flags=(--auth-key="file:$work/key" --hostname="$name" --timeout=30s)
+  if [[ $key == tskey-client-* ]]; then
+    asked='?ephemeral=true&preauthorized=true'
+    flags+=(--advertise-tags=tag:rent)
+  fi
+  (umask 077 && printf %s "$key$asked" > "$work/key") || return 1
+  quietly sudo tailscale up "${flags[@]}" || return 1
   rm -f -- "$work/key"
 }
 
