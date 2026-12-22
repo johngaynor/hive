@@ -7,8 +7,11 @@
 //
 // Beside it, ~/.hive/dispatcher/held names the machines that the dispatcher
 // itself holds, since runs failed there before any test, in the same form. The
-// dispatcher adds a name, and hive machine on takes it out.
+// dispatcher adds a name, and hive machine on takes it out. A hold is of the
+// worker with just that name, since two users on one computer are two workers,
+// of which one may run tests well. The command finds it with bare() all the same.
 
+import { quote } from "../agent/guard.ts";
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
 import { OWN, bare, dispatcherFile, isOwnName, ownNameOrOwn, shownName } from "./reach.ts";
@@ -26,9 +29,7 @@ export function heldText(): string {
 
 /** Adds the workers to the file of those that are held, as it is now, so that a name that was just taken out stays out. Gives back the file's new text. */
 export function keepHeld(workers: string[]): string {
-  const names = namesIn(heldText());
-  for (const worker of workers) if (!isOffIn(names, worker)) names.push(worker);
-  return saveNames("held", names);
+  return saveNames("held", [...new Set([...namesIn(heldText()), ...workers])]);
 }
 
 function saveNames(file: "off" | "held", names: string[]): string {
@@ -43,30 +44,37 @@ export function namesIn(text: string): string[] {
   return text.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"));
 }
 
-/** Whether the worker of that name is switched off, or held, by those names. */
+/** Whether the worker of that name is one of those names, such as of the machines that are switched off, whichever user it has. */
 export function isOffIn(names: string[], worker: string): boolean {
   if (worker === OWN) return names.includes(OWN);
   return names.some((name) => name !== OWN && bare(name) === bare(worker));
 }
 
-/** How a machine is named in a command, in quotes when it has a space, as this Mac does. */
+/** How a machine is named in a command that the human is told to run. A worker chooses its own name, so one with anything that a shell could take for more is quoted. */
 export function asArgument(name: string): string {
-  return name.includes(" ") ? `"${name}"` : name;
+  return name === OWN ? `"${name}"` : quote(name);
 }
 
 /** Switches the machine that the user named off or on for test runs, where on also ends a hold, and says what it did. It throws a HiveError when no machine has that name. */
 export async function switchMachine(given: string, off: boolean): Promise<string> {
   const stands = await standsHere();
-  const [names, held] = [namesIn(offText()), namesIn(heldText())];
+  const names = namesIn(offText());
+  let held: string[] = [];
+  let unread = "";
+  try {
+    held = namesIn(heldText());
+  } catch (error) { // The machine can be switched all the same.
+    if (!off) unread = `\nWhether it is held can't be told, since ${dispatcherFile("held")} can't be read: ${(error as Error).message}`;
+  }
   const name = nameOf(given, [...names, ...held], stands === null ? null : stands.machines.slice(1).map(({ name }) => name));
   const shown = shownName(name);
   const was = isOffIn(names, name);
   const without = (all: string[]) => all.filter((one) => !isOffIn([one], name));
   if (was !== off) saveNames("off", off ? [...names, name] : without(names));
-  const isFreed = !off && isOffIn(held, name);
-  if (isFreed) saveNames("held", without(held));
-  const said = isFreed ? `${shown} gets test runs again. It was held, since 2 runs had failed on it before any test started.` : was === off ? `${shown} was switched ${off ? "off" : "on"} for test runs already.` : off ? `${shown} is switched off for test runs. The dispatcher gives it no new runs, and a run that it has goes on to its end.` : `${shown} is switched on for test runs.`;
-  return stands === null ? `${said}\nNo dispatcher is running, so this counts once one runs.` : said;
+  const freed = off ? [] : held.filter((one) => isOffIn([one], name));
+  if (freed.length > 0) saveNames("held", without(held));
+  const said = freed.length > 0 ? freed.map((one) => `${shownName(one)} gets test runs again. It was held, since 2 runs had failed on it before any test started.`).join("\n") : was === off ? `${shown} was switched ${off ? "off" : "on"} for test runs already.` : off ? `${shown} is switched off for test runs. The dispatcher gives it no new runs, and a run that it has goes on to its end.` : `${shown} is switched on for test runs.`;
+  return `${said}${unread}${stands === null ? "\nNo dispatcher is running, so this counts once one runs." : ""}`;
 }
 
 /** The name under which the machine is kept: OWN for this computer, and the dispatcher's own name for another. `names` are those that are switched off or held, and `others` are the names that the dispatcher lists beside this computer, or null when none runs. */

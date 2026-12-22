@@ -402,11 +402,27 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   let offNow = ifRead(offText) ?? "";
   let off = namesIn(offNow);
   const isOff = (worker: string) => isOffIn(off, worker);
-  /** The file of the machines that are held, as it was last read or written, the machines whose hold couldn't be kept there, and the names of both. */
-  let heldNow = ifRead(heldText) ?? "";
+  const says = (text: string) => on.says?.(text);
+  /** Why the file of the machines that are held couldn't be read last, so that it is said once and not each second, or null when it could. */
+  let unread: string | null = null;
+  /** That file, or null when it can't be read, which leaves things as they were. */
+  const readHeld = () => {
+    try {
+      const text = heldText();
+      unread = null;
+      return text;
+    } catch (error) {
+      const why = (error as Error).message;
+      if (why !== unread) says(`Which machines are held can't be read from ${dispatcherFile("held")}: ${why}. Until it can, only those that this dispatcher knows of already get no runs.`);
+      unread = why;
+      return null;
+    }
+  };
+  /** That file, as it was last read or written, the machines whose hold couldn't be kept there, and the names of both. */
+  let heldNow = readHeld() ?? "";
   let unkept: string[] = [];
   let held = namesIn(heldNow);
-  const isHeld = (worker: string) => isOffIn(held, worker);
+  const isHeld = (worker: string) => held.includes(worker);
   /** Why the worker can't do any runs, or null when it can, where `why` is what its Standing has. */
   const whyOf = (worker: string, why: string | null) => (isHeld(worker) ? HELD : why);
   /** The queues whose runs went back from each machine since they failed there before any test, with none shown there since. Another dispatcher begins anew. */
@@ -435,7 +451,6 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   /** When this dispatcher started, in milliseconds since 1970. */
   const began = Date.now();
 
-  const says = (text: string) => on.says?.(text);
   /** The machines that have shown that they can run tests. */
   const shown = readShown(says);
   const recordRun = (run: Run, text: string) => record((run.name ??= nameOf(run.checkout)), text);
@@ -469,16 +484,18 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const holdBack = (worker: string) => {
     const name = shownName(worker);
     wentBack.delete(worker);
-    says(`${name}: gets no more runs: ${HELD}, and none has shown that it can run tests. Once it is put right, run hive machine on ${asArgument(name)}.`);
-    recordUnable(worker, HELD);
     unkept.push(worker);
     let text = heldNow;
+    let failed: string | null = null;
     try {
       text = keepHeld(unkept);
       unkept = [];
     } catch (error) { // Such as with a full disk. The next one that is held writes them all.
-      says(`That ${name} gets no more runs can't be kept in ${dispatcherFile("held")}: ${(error as Error).message}. It counts until the dispatcher stops.`);
+      failed = (error as Error).message;
     }
+    says(`${name}: gets no more runs: ${HELD}, and none has shown that it can run tests. Once it is put right, run hive machine on ${asArgument(name)}.`); // Once the file has it, so that the command finds it there.
+    if (failed !== null) says(`That ${name} gets no more runs can't be kept in ${dispatcherFile("held")}: ${failed}. It counts until the dispatcher stops.`);
+    recordUnable(worker, HELD);
     setHeld(text);
   };
   /** Notes that a run on the worker has passed or reported a test. */
@@ -1000,8 +1017,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       settle();
     },
     lookHeld: () => {
-      const now = ifRead(heldText);
-      if (closed || now === null || now === heldNow) return;
+      if (closed) return;
+      const now = readHeld();
+      if (now === null || now === heldNow) return;
       setHeld(now);
       settle();
     },

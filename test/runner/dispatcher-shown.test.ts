@@ -12,8 +12,8 @@ import { setTimeout } from "node:timers/promises";
 import { hiveFolder, save } from "../../src/files.ts";
 import { OWN } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
-import { AGAIN, LIMIT, NAMED, TAKES, didFor, didIn, dispatchHere, dispatcherIn, finish, hasBegun, keepBusy, letEnd, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, statuses, tokenOf, until } from "../dispatching.ts";
-import type { Computer } from "../dispatching.ts";
+import { AGAIN, LIMIT, NAMED, TAKES, didFor, didIn, dispatchHere, dispatcherIn, finish, hasBegun, keepBusy, letEnd, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startAll, startDispatcher, startNamed, startTest, startWorker, statuses, tokenOf, until } from "../dispatching.ts";
+import type { Computer, Named } from "../dispatching.ts";
 import { setEnv } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { BACK, FAILS, WHY, heldLine, joins, namesOf, ofRoutine, put, ranOn, stop, take, untilGone } from "./dispatcher-shared.ts";
@@ -73,8 +73,7 @@ test("a machine has shown that it can run tests once a run there passed or repor
 test("when 13 runs of 11 queues wait and a machine that fails each at once joins beside one that works, 2 go back from it, it gets no more, and none ends as failed", async (t) => {
   const dispatcher = await startDispatcher(t, NAMED);
   const { home } = dispatcher;
-  const a = await keepBusy(t, home);
-  const cards = Array.from({ length: 10 }, (_, i) => startNamed(t, `c${i}`));
+  const [a, ...cards] = await startAll(t, home, ["a", ...Array.from({ length: 10 }, (_, i) => `c${i}`)]) as [Named, ...Named[]]; // Each waits before the next one starts, so c0 and c1 go out first.
   const { checkout } = repoWithFile(t);
   writeFileSync(path.join(checkout, "name"), "r");
   ofRoutine(home, checkout);
