@@ -463,6 +463,17 @@ const MISDECLARED: [what: string, lines: string, problem: string][] = [
   ["text after a closing tag", '<slot name="one">\n</slot> More.', `${NOT_ALONE} </slot> More.`],
   ["a whole slot on one line", '<slot name="one"><default>One.</default></slot>', `${NOT_ALONE} <slot name="one"><default>One.</default></slot>`],
   ["a tag over several lines", '<slot\n  name="one"\n/>', `${NOT_ALONE} <slot`],
+  ["a slot whose name has no value", "<slot name/>", `${NOT_ALONE} <slot name/>`],
+  ["a word before a slot's name", '<slot required name="one"/>', `${NOT_ALONE} <slot required name="one"/>`],
+  ["a word after a slot's name", '<slot name="one" required/>', `${NOT_ALONE} <slot name="one" required/>`],
+  ["a word before a choice's name", `<choice required name="link" default="yes">\n${WHENS}\n</choice>`, `${NOT_ALONE} <choice required name="link" default="yes">`],
+  ["a word before a when's value", `<choice name="link" default="yes">\n${WHENS.replace("<when value", "<when first value")}\n</choice>`, `${NOT_ALONE} <when first value="yes">`],
+  ["a default with a word in it", '<slot name="one">\n<default text/>\n</slot>', `${NOT_ALONE} <default text/>`],
+  ["a slot that is cut short", "<slot/", `${NOT_ALONE} <slot/`],
+  ["a slot that is cut short after a word", '<slot required\n  name="one"/>', `${NOT_ALONE} <slot required`],
+  ["a space before a slot's tag name", '< slot name="one"/>', `${NOT_ALONE} < slot name="one"/>`],
+  ["a closing tag with a word in it", '<slot name="one">\n</slot one>', `${NOT_ALONE} </slot one>`],
+  ["a closing tag with a space in it", '<slot name="one">\n</ slot>', `${NOT_ALONE} </ slot>`],
   ["a value with no quotes", `<choice name=link default="yes">\n${WHENS}\n</choice>`, `${NOT_ALONE} <choice name=link default="yes">`],
 ];
 

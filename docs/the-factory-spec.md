@@ -110,7 +110,8 @@ hive can't fill a parameter with anything else yet, so it [refuses `params`](#wh
 
 **How the tags are written:**
 
-- **Each tag is on a line of its own,** whole, and can be indented, as under a list item. After other text, a list marker or a backtick, it is plain text, and so is a line that starts with something like `<default branch>`.
+- **Each tag is on a line of its own,** whole, and can be indented, as under a list item. After other text, a list marker or a backtick, it is plain text.
+- **A placeholder is plain text too,** such as a line that starts with `<default branch>` or `<when it fails>`: one of the four names in lowercase, then only other words up to its `>`. With a `=` after one of the words, a `/>` at its end, or no `>` on the line, hive takes it for a tag, and says so when it can't read it.
 - **A slot needs a `name`,** a choice a `name` and a `default`, and each `<when>` a `value`, in quotes. A `description` can be left out. hive passes over any other attribute.
 - **A `<default>` or a `<when>` can be empty,** also as `<default/>` or `<when value="none"/>`. Nothing can be nested in one.
 - **A tag in a code block is a tag there too.** Nothing public says how Warp reads one, so this is hive's own choice. To show a tag as text, put something before it on its line.
@@ -130,7 +131,7 @@ A wrong declaration is a problem of the factory, listed with those of its steps 
 | A `<default>` is in no slot, or a `<when>` in no choice | `stages/pr.md: its tag <default> is in no <slot>` |
 | A slot has two `<default>` | `stages/pr.md: its slot commit_message has more than one <default>` |
 | There is text in a slot outside its `<default>`, or in a choice outside its `<when>`, which no agent would read | `stages/pr.md: its slot commit_message has text outside its <default>: `, and then the first line of it |
-| A line that starts with a tag has other text or another tag on it, or the tag isn't whole, such as one over two lines or a value with no quotes | `stages/pr.md: a tag must be whole and alone on its line, which this isn't: `, and then the line |
+| A line that starts with a tag has other text or another tag on it, or the tag isn't whole, such as one over two lines, a value with no quotes or a word with no value, as in `<slot required name="more"/>` | `stages/pr.md: a tag must be whole and alone on its line, which this isn't: `, and then the line |
 
 ## Imports
 

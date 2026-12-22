@@ -14,6 +14,7 @@ const LINK = '<choice name="link" default="alone">\n<when value="alone" descript
 const READ: [what: string, text: string, gives: string][] = [
   ["no parameter", "One.  \n\n\n\tTwo\r\n<b>\n", "One.  \n\n\n\tTwo\r\n<b>"],
   ["what looks like a tag and is text", "A `<slot>` or <slot name=\"a\"/>.\n<default branch>\n- <slot name=\"b\"/>\n<slots>\n<when it fails>\n</default-branch>", "A `<slot>` or <slot name=\"a\"/>.\n<default branch>\n- <slot name=\"b\"/>\n<slots>\n<when it fails>\n</default-branch>"],
+  ["a placeholder of a tag's name and other words", "<slot name>\n<choice of colour>\n<default branch> = main, a/>b\n<Slot name=\"a\"/>", "<slot name>\n<choice of colour>\n<default branch> = main, a/>b\n<Slot name=\"a\"/>"],
   ["a slot with a default", `One. \n${HOW}\nTwo.\n\n\nThree.`, "One. \nWrite it\n  well.\nTwo.\n\n\nThree."],
   ["a choice", `One.\n\n${LINK}\n\nTwo.`, "One.\n\nPut nothing before it.\n\nTwo."],
   ["a choice of another arm", `One.\n${LINK.replace("alone", "closes")}\nTwo.`, "One.\nPut `Closes` before it.\nTwo."],

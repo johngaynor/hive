@@ -27,8 +27,13 @@ const KINDS = ["slot", "choice", "when", "default"] as const;
 type Kind = (typeof KINDS)[number];
 
 const ANY = KINDS.join("|");
-/** The start of a line that is meant as a tag. The rest of it may be wrong. `<default branch>` isn't one, and is text. */
-const STARTS = new RegExp(String.raw`^<(?:/(${ANY})(?![\w-])|(${ANY})(?=\s*/?>|\s+[\w-]+\s*=|$))`);
+/**
+ * The start of a line that is meant as a tag, though what follows may be wrong:
+ * a closing one, or an opening one that has nothing but its name, has a `=`
+ * after a word, ends in `/>`, or doesn't end on the line. Any other, such as
+ * `<default branch>`, is text.
+ */
+const STARTS = new RegExp(String.raw`^<\s*(?:/\s*(${ANY})(?![\w-])|(${ANY})(?![\w-])(?=\s*>|[^>]*\s[\w-]+\s*=|[^>]*/\s*>|[^>]*$))`);
 const TAG = new RegExp(String.raw`<(/?)(${ANY})((?:\s+[\w-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(/?)>`, "g");
 const ATTRIBUTE = /([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 
