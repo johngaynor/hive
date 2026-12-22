@@ -1,4 +1,4 @@
-// What the tests of the dispatcher-*.test.ts files and machine-held.test.ts
+// What the tests of the dispatcher-*.test.ts and machine-held*.test.ts files
 // share. It calls no test() itself: test/count.ts loads it once for all of them.
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -6,9 +6,12 @@ import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { setTimeout } from "node:timers/promises";
+import { save } from "../../src/files.ts";
 import { noteRoutine } from "../../src/routine/routine-note.ts";
-import { TAKES, otherComputer, portOf, startWorker, tokenOf, until } from "../dispatching.ts";
-import type { Computer, Dispatching } from "../dispatching.ts";
+import { OWN } from "../../src/runner/reach.ts";
+import { TAKES, finish, letEnd, otherComputer, portOf, startNamed, startWorker, tokenOf, until } from "../dispatching.ts";
+import type { Computer, Dispatching, Named } from "../dispatching.ts";
 import { SAYS_VERSION } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 
@@ -61,6 +64,35 @@ export const BACK = `${WHY}, so the run goes back in the queue.\n`;
 
 /** What the dispatcher says in its terminal when it holds that machine. */
 export const heldLine = (name: string) => `${name}: gets no more runs: 2 runs failed on it before any test started, and none has shown that it can run tests. Once it is put right, run hive machine on ${name}.\n`;
+
+export const REASON = "2 runs failed on it before any test started";
+export const UNABLE = `can't run the tests: ${REASON}`;
+
+export const NO_TOKEN = "The dispatcher refuses this machine, whose token in ~/.hive/dispatcher/token is missing or wrong.";
+
+export const NAME_TAKEN = "the dispatcher's own computer has this name, in its ~/.hive/name. Give this worker another, after the address.";
+
+/** Names the dispatcher's own computer. */
+export const nameThisMac = (name: string) => writeFileSync(path.join(process.env.HOME!, ".hive/name"), `${name}\n`);
+
+/** Switches the dispatcher's own computer off, which the dispatcher reads within a second. */
+export const switchOff = (home: string) => save(path.join(home, ".hive/dispatcher/off"), `${OWN}\n`);
+
+/** Starts a run called `name`, and waits until it has gone back from mini. */
+export async function goesBack(t: TestContext, name: string) {
+  const run = startNamed(t, name);
+  await until(`${name} goes back`, () => run.said().endsWith(BACK));
+  return run;
+}
+
+/** Lets all of the runs end on that computer, in whichever order it gets them, and waits until they have. */
+export async function finishAll(runs: Named[], home: string): Promise<void> {
+  for (const { name } of runs) letEnd(home, name);
+  for (const run of runs) await finish(run, home);
+}
+
+/** Waits for as long as mini normally takes to ask for another run, once it has looked at its tools. */
+export const untilAsked = () => setTimeout(1500);
 
 /** Has a worker called mini, on another computer whose just is FAILS, join the dispatcher. `set` changes that computer before. */
 export async function joins(t: TestContext, { home, said }: Pick<Dispatching, "home" | "said">, set: (mini: Computer) => void = () => {}): Promise<Computer> {

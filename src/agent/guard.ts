@@ -47,7 +47,7 @@ const ON_ITS_OWN = "on its own, by its plain name, with no variable set before i
 /** A gh flag: its long name, its short one or "", and whether it takes a value. */
 type Flag = [long: string, short: string, value: boolean];
 
-/** The flags that each gh command that may run takes, and how many words it takes that aren't flags. None of the flags names a file, opens an editor or a browser, pushes or picks another repo. Nor does the word that isn't a flag, which `ghArgs` takes only as a number, or for a `pr` command a branch, and never as a URL. */
+/** The flags that each gh command that may run takes, and how many words it takes that aren't flags. None of the flags names a file, opens an editor or a browser, pushes or picks another repo, but for `--head` and `--search`, which could pick one by their value: `ghArgs` refuses a `--head` with a `:` in it and a `--search` with `repo:` in it. Nor does the word that isn't a flag, which `ghArgs` takes only as a number, or for a `pr` command a branch, and never as a URL. */
 const GH: Record<string, { flags: Flag[]; args: number }> = {
   "pr create": {
     args: 0,
@@ -308,7 +308,7 @@ function substitutionsIn(text: string): string[] {
 function heredocAt(command: string, start: number, { text, heredoc }: Redir, inSubstitution: boolean): { body: string; next: number } {
   const { delimiter, quoted } = heredoc!;
   const lines = command.slice(start).split("\n");
-  const strip = (line: string) => (text === "<<-" ? line.replace(/^\t+/, "") : line);
+  const strip = (line: string) => (text === "<<-" ? line.replace(/^\t+/, "") : line); // The shell takes the tabs, and only tabs, off each line of a `<<-`, its last one too.
   const last = lines.findIndex((line) => strip(line) === delimiter);
   const closed = inSubstitution ? lines.findIndex((line) => strip(line).startsWith(`${delimiter})`)) : -1;
   if (closed >= 0 && (last < 0 || closed < last)) {
@@ -565,7 +565,10 @@ function couldBe(raw: string, names: string[]): boolean {
 
 /** What the command in the words is, or null when it is none that the guard has a word on. */
 function kindOf(words: Word[]): Kind | null {
-  const first = words.findIndex((word) => !isAssignment(word));
+  // A `{` of its own opens a group, whose first command is the words after it, as after a `(`. It isn't left to `RUNS_ANOTHER`, which would take each argument for a command too, and so refuse `{ echo "$HOME"; }`.
+  let start = 0;
+  while (words[start]?.raw === "{") start++;
+  const first = words.findIndex((word, at) => at >= start && !isAssignment(word));
   if (first < 0) return null;
   const program = words[first]!;
   if (program.expands) return couldBe(program.raw, GUARDED) ? "hidden" : null;
@@ -1098,6 +1101,9 @@ function ghArgs(sub: string, args: string[], stdin: string | null): { out: strin
       if (i + 1 >= args.length) return `\`${arg}\` needs a value`;
       value = args[++i]!;
     }
+    // gh reads `owner:branch` here as a branch of another owner's repo, and `repo:` in a search as the repo to look in.
+    if (long === "head" && value.includes(":")) return `\`${value}\` could pick another repo: give \`--head\` the name of a branch of this repo`;
+    if (long === "search" && /repo:/i.test(value)) return `\`${value}\` could pick another repo: give \`--search\` no \`repo:\`, since gh searches this repo by itself`;
     if (long === "body-file") {
       if (value !== "-") return "a body is never read from a file: give it on stdin, as in `--body-file - <<'EOF'`, or as text with `--body`";
       if (onStdin) return "a body is given once";
