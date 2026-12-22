@@ -39,6 +39,7 @@
 0.1 test/git/code.test.ts
 4.3 test/git/git-env.test.ts
 34.2 test/git/git-hardened.test.ts
+14.7 test/git/git-place.test.ts
 1.9 test/git/origin.test.ts
 2.4 test/git/pulls.test.ts
 17.0 test/git/worktree.test.ts
@@ -65,7 +66,7 @@
 0.2 test/herdr/machines-switch.test.ts
 0.2 test/herdr/machines-tier.test.ts
 0.6 test/herdr/mod-check.test.ts
-0.1 test/herdr/pieces.test.ts
+28.2 test/herdr/pieces.test.ts
 0.2 test/herdr/questions.test.ts
 0.2 test/herdr/reading.test.ts
 0.2 test/herdr/readings.test.ts
@@ -133,10 +134,11 @@
 0.3 test/runner/prices.test.ts
 1.0 test/runner/queue.test.ts
 41.5 test/runner/rent-down.test.ts
-107.7 test/runner/rent-level.test.ts
+204.1 test/runner/rent-level.test.ts
 3.6 test/runner/rent-list.test.ts
 16.9 test/runner/rent-up.test.ts
-37.5 test/runner/rented.test.ts
+1.4 test/runner/rent-usage.test.ts
+63.3 test/runner/rented.test.ts
 0.9 test/runner/sandbox.test.ts
 0.4 test/runner/shown.test.ts
 3.0 test/runner/stands.test.ts

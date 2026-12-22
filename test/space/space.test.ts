@@ -9,8 +9,11 @@ import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { readImports } from "../../src/factory/imports.ts";
-import { factoryOf, hasSeveralRepos, reposOfSpaces } from "../../src/space/space.ts";
+import { allReposOfSpace, factoryOf, hasSeveralRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, spaceGuidance, whyNotHere } from "../../src/space/space.ts";
+import { startCard } from "../../src/card/start.ts";
+import { HiveError } from "../../src/error.ts";
 import { git } from "../../src/git/git.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
@@ -472,8 +475,17 @@ test("a space's other keys, a second link to the repo, and what else is among th
   assert.equal(factoryOf(checkout), DEFAULT);
 });
 
-/** Each row is how many repos a space links to, what else is in its repos/, by name, and whether the space has several repos. `loop` is a link that leads to itself, which the file system refuses to follow, and `again` a second link to the first repo. Loops come both first and last by name, so that one is met whatever the order. */
-const SEVERAL: [what: string, repos: number, others: Record<string, "loop" | "again">, several: boolean][] = [
+/** A card's worktree, of a repo in no space, whose .git was replaced. */
+function replacedWorktree(t: TestContext): string {
+  const { folder } = makeWorktree(clonedRepo(t, { space: false }).checkout, "A card");
+  writeFileSync(path.join(folder, ".git"), "gitdir: /elsewhere\n");
+  return folder;
+}
+
+/** Each row is how many repos a space links to, what else is in its repos/, by name, and whether the space has several repos. `loop` is a link that leads to itself, which the file system refuses to follow, `again` a second link to the first repo, and `replaced` one to a worktree whose .git was replaced. Loops come both first and last by name, so that one is met whatever the order. */
+const SEVERAL: [what: string, repos: number, others: Record<string, "loop" | "again" | "replaced">, several: boolean][] = [
+  ["two repos and a worktree whose .git was replaced", 2, { "0": "replaced" }, true],
+  ["one repo and a worktree whose .git was replaced", 1, { "0": "replaced" }, false],
   ["one repo, among links that can't be followed", 1, { "0": "loop", zz: "loop" }, false],
   ["two repos, among links that can't be followed", 2, { "0": "loop", zz: "loop" }, true],
   ["one repo that is linked twice", 1, { again: "again" }, false],
@@ -486,11 +498,68 @@ for (const [what, count, others, several] of SEVERAL) {
     if (count === 2) linkSecondRepo(t, space, checkout);
     for (const [name, leads] of Object.entries(others)) {
       const link = path.join(space, "repos", name);
-      symlinkSync(leads === "loop" ? link : checkout, link);
+      symlinkSync(leads === "loop" ? link : leads === "again" ? checkout : replacedWorktree(t), link);
     }
     assert.equal(hasSeveralRepos(space), several);
   });
 }
+
+/** A space whose links are one to the repo in `checkout`, when `count` isn't 0, api to a second one when it is 2, and one called `name` to a worktree whose .git was replaced. `why` is how hive says that it can't use that. */
+function besideReplaced(t: TestContext, count: number, name: string) {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout);
+  const own = path.basename(path.dirname(checkout));
+  if (count === 0) rmSync(path.join(space, "repos", own));
+  const api = count === 2 ? linkSecondRepo(t, space, checkout)[0]! : null;
+  const bad = replacedWorktree(t);
+  symlinkSync(bad, path.join(space, "repos", name));
+  const why = (error: unknown) => {
+    assert.ok(error instanceof HiveError, String(error));
+    assert.ok(error.message.startsWith(`hive can't use repos/${name} of the space acme: hive runs no git in the worktree ${bad}, since its .git leads to "/elsewhere", `), error.message);
+    return true;
+  };
+  return { checkout, space, own, api, why };
+}
+
+/** Each row is how many repos a space has beside a link to a worktree whose .git was replaced, that link's name, and the name and the labels that a repo is picked by, given the name of the first repo's link. */
+const PICKS_NONE: [what: string, count: number, link: string, name: (own: string) => string | undefined, labels: string[]][] = [
+  ["no other repo", 0, "web", () => undefined, []],
+  ["no other repo, and the link's name starts with a dot", 0, ".web", () => undefined, []],
+  ["no other repo, and a name that none has", 0, "web", () => "shop", []],
+  ["one other repo, and nothing says which one is meant", 1, "web", () => undefined, []],
+  ["one other repo, and the link's own name", 1, "web", () => "web", []],
+  ["two other repos, and the link's own name", 2, "web", () => "web", []],
+  ["two other repos, and an issue with the link's label", 2, "web", () => undefined, ["Repo/web"]],
+];
+for (const [what, count, link, name, labels] of PICKS_NONE) {
+  test(`from a space's folder with a link to a worktree whose .git was replaced, no repo is picked, and hive says why, with ${what}`, async (t) => {
+    const { space, own, why } = besideReplaced(t, count, link);
+    await assert.rejects(pickRepo(space, "card", name(own), async () => ({ name: "LAB-12", labels })), why);
+    if (count < 2) assert.throws(() => repoOfSpace(space), why);
+    if (count === 0) assert.throws(() => allReposOfSpace(space), why);
+  });
+}
+
+test("a link to a worktree whose .git was replaced keeps the space's other repos from nothing, and hive says why where an issue is for it", async (t) => {
+  const { checkout, space, own, api, why } = besideReplaced(t, 2, "web");
+  symlinkSync(realpathSync(path.join(space, "repos/web")), path.join(space, "repos/.web"));
+  writeFileSync(path.join(space, "CLAUDE.md"), "How they relate.");
+  assert.equal(await pickRepo(space, "card", own), checkout);
+  assert.equal(await pickRepo(space, "card", undefined, async () => ({ name: "LAB-12", labels: ["Repo/api"] })), api);
+  assert.deepEqual(otherReposOf(checkout), [{ name: "api", folder: api }]);
+  assert.deepEqual(spaceGuidance(checkout)?.repos.map(({ main }) => main).sort(), [api!, checkout].sort());
+  assert.deepEqual(allReposOfSpace(space)?.repos.sort(), [api!, checkout].sort());
+  await assert.rejects(pickRepo(checkout, "card", "web"), why);
+
+  rmSync(path.join(space, "repos/api"));
+  assert.equal(await pickRepo(space, "card", own), checkout, "a name says which one is meant");
+  const repo = repoInSpace(checkout);
+  assert.deepEqual(repoOfIssue([`Repo/${own}`], repo), { is: "own" });
+  assert.deepEqual(repoOfIssue([], repo), { is: "unlabelled" }, "it may be for the one that hive can't use");
+  assert.equal(repo.label, `Repo/${own}`);
+  assert.match(whyNotHere(repoOfIssue(["Repo/web"], repo), repo)!, /^it has the label Repo\/web, whose repo hive can't use: hive runs no git in the worktree /);
+  assert.throws(() => startCard(checkout, DEFAULT, { card: "A card", labels: ["Repo/web"] }), /The card has the label Repo\/web, whose repo hive can't use: hive runs no git in the worktree /);
+});
 
 test("reposOfSpaces gives the main folder of each repo that any space links to, once each, and leaves out a link that leads to no checkout and a repo in no space", (t) => {
   const [first, second] = [clonedRepo(t).checkout, clonedRepo(t).checkout];
@@ -498,6 +567,7 @@ test("reposOfSpaces gives the main folder of each repo that any space links to, 
   const shared = inSpace(t, first, { name: "shared" });
   symlinkSync(second, path.join(shared, "repos/second"));
   symlinkSync(path.join(first, "gone"), path.join(shared, "repos/gone"));
+  symlinkSync(replacedWorktree(t), path.join(shared, "repos/replaced"));
   const stray = path.join(SPACES, ".DS_Store");
   t.after(() => rmSync(stray, { force: true }));
   writeFileSync(stray, "");

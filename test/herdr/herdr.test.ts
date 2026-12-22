@@ -766,6 +766,29 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, space: null, noRepo: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
+/** Each row is what became of the .git of a card's worktree that a terminal is in, how, and how the panel has that card, or null when it has it no more. */
+const REPLACED: [what: string, replace: (dotGit: string) => void, text: RegExp | null][] = [
+  ["was replaced", (dotGit) => writeFileSync(dotGit, "gitdir: /elsewhere\n"), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to "\/elsewhere", /],
+  ["is gone", (dotGit) => rmSync(dotGit), null],
+];
+
+for (const [what, replace, text] of REPLACED) {
+  test(`with a terminal in a card's worktree whose .git ${what}, the panel goes on to the next folder, and with no other says why it has no cards`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", []);
+    cardAt(checkout, "Another card", []);
+    replace(path.join(folder, ".git"));
+    const read = printed<ReturnType<typeof cardsOf>>(folder, checkout);
+    assert.deepEqual([read.repo, read.noRepo, read.cards.map(({ name }) => name).sort()], [checkout, null, text === null ? ["another-card"] : ["a-card", "another-card"]]);
+    if (text !== null) assert.match(read.cards.find(({ name }) => name === "a-card")!.text, text);
+    for (const folders of [[folder], [folder, ""]]) {
+      const alone = printed<ReturnType<typeof cardsOf>>(...folders);
+      assert.deepEqual([alone.repo, alone.cards], [null, []]);
+      assert.match(alone.noRepo!, /^hive runs no git in the worktree .*\/a-card, since its \.git leads to /);
+    }
+  });
+}
+
 test("with no folder at all, the panel is for no repo, and not for that of the folder that hive runs in", () => {
   assert.deepEqual(cardsOf([""]), cardsOf([]));
 });
@@ -975,9 +998,9 @@ for (const [what, line] of [["is still being written",'{"time":"2026-'], ["was c
 test("in a repo, the panel lists each routine that hive do lists, in its order, with what it does, whether it gives a card, and the command that starts one", async (t) => {
   const { checkout } = clonedRepo(t);
   const { can, start } = await routinesOf(checkout);
-  assert.deepEqual(can.map(({ name, card }) => [name, card]), [["doc-promises", true], ["flaky-tests", true], ["guard", true], ["lessons", true], ["promises", true], ["security", true], ["test-analysis", true]]);
+  assert.deepEqual(can.map(({ name, card }) => [name, card]), [["dead-code", true], ["doc-promises", true], ["flaky-tests", true], ["guard", true], ["lessons", true], ["promises", true], ["security", true], ["test-analysis", true]]);
   assert.deepEqual(can, CAN);
-  assert.match(can[0]!.description, /^Maps every promise /);
+  assert.match(can[0]!.description, /^Finds the code, tests, files and dependencies /);
   assert.deepEqual(start, DO);
   assert.deepEqual(await routinesOf(null), { running: [], ended: [], can: [], start: null, issues: null });
 });

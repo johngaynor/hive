@@ -1,9 +1,14 @@
 // Makes the bees that fly around the pixel hive, in herdr/mods/hive/pixel/. There
-// are 8 places for them, with one GIF for each place and mood: bee-1.gif to
-// bee-8.gif for a card that is working, agitated-1.gif to agitated-8.gif for one
-// that asks you, and furious-1.gif to furious-8.gif for one that is stuck. Run it
+// are 16 places for them, with one GIF for each place and mood: bee-1.gif to
+// bee-16.gif for a card that is working, agitated-1.gif to agitated-16.gif for one
+// that asks you, and furious-1.gif to furious-16.gif for one that is stuck. Run it
 // with `node herdr/bees.ts`. It takes no arguments and gives the same files each
 // time.
+//
+// A working card's bee also has a small bee behind it for each subagent that the
+// card has open, up to 3: bee-1-with-1.gif to bee-16-with-3.gif, where the first
+// number is the place and the second how many small bees there are. They are the
+// small bee that is behind the hive, and follow the card's bee along its loop.
 //
 // The first N places show N bees, so each has a loop of its own, with its own
 // path, direction and length, and the bees don't move as one. An agitated bee
@@ -146,6 +151,14 @@ const LOOPS: Loop[] = [
   { frames: 96, start: 0.15, way: 1, across: 160, down: 100, tilt: 0.01, x: 212, y: 124, bob: 3, bobs: 5 },
   { frames: 136, start: 0.65, way: -1, across: 182, down: 90, tilt: -0.03, x: 216, y: 138, bob: 5, bobs: 4 },
   { frames: 108, start: 0.9, way: 1, across: 140, down: 110, tilt: 0.02, x: 218, y: 128, bob: 4, bobs: 8 },
+  { frames: 124, start: 0.3, way: -1, across: 176, down: 102, tilt: 0.02, x: 214, y: 130, bob: 5, bobs: 6 },
+  { frames: 104, start: 0.7, way: 1, across: 146, down: 78, tilt: -0.015, x: 218, y: 132, bob: 4, bobs: 5 },
+  { frames: 132, start: 0.05, way: 1, across: 186, down: 98, tilt: 0.025, x: 216, y: 126, bob: 6, bobs: 3 },
+  { frames: 116, start: 0.5, way: -1, across: 136, down: 92, tilt: -0.025, x: 214, y: 136, bob: 3, bobs: 7 },
+  { frames: 144, start: 0.85, way: -1, across: 166, down: 112, tilt: 0.005, x: 220, y: 128, bob: 5, bobs: 4 },
+  { frames: 92, start: 0.2, way: 1, across: 124, down: 64, tilt: -0.01, x: 216, y: 134, bob: 4, bobs: 6 },
+  { frames: 148, start: 0.6, way: 1, across: 180, down: 82, tilt: 0.03, x: 212, y: 130, bob: 6, bobs: 5 },
+  { frames: 88, start: 0.45, way: -1, across: 156, down: 106, tilt: -0.02, x: 218, y: 124, bob: 3, bobs: 4 },
 ];
 
 /** Where a bee is at `frame`: the middle of its body, in the pixels of the GIF, and whether it is in front of the hive. */
@@ -161,14 +174,47 @@ function where(loop: Loop, frame: number) {
   };
 }
 
-/** The pixels of one frame, with the bee of `mood` drawn in. */
-function draw(mood: Mood, loop: Loop, frame: number): Uint8Array {
+/** The most small bees behind a working card's bee, which pieces.js has too. */
+const MOST_SMALL = 3;
+/** How far along the loop the first small bee is behind the card's bee, and each other one behind the one before it, in the pixels of the GIF. That is enough for none to cover another, whichever way they fly. */
+const FIRST_GAP = 26;
+const NEXT_GAP = 20;
+/** The part of a frame that each step back along a loop takes, to measure how far it is. */
+const STEP = 1 / 16;
+
+/** When a bee was `distance` before where it is at `frame`, along its loop, as a frame that may have a part. A bee's speed changes along its loop, so this isn't the same number of frames everywhere. It may be before 0, which is a place on the loop too. */
+function before(loop: Loop, frame: number, distance: number): number {
+  let [at, left, from] = [frame, distance, where(loop, frame)];
+  while (left > 0) {
+    at -= STEP;
+    const to = where(loop, at);
+    left -= Math.hypot(to.x - from.x, to.y - from.y);
+    from = to;
+  }
+  return at;
+}
+
+/** The pixels of one frame, with the bee of `mood` drawn in, and `small` small bees behind it. */
+function draw(mood: Mood, loop: Loop, frame: number, small: number): Uint8Array {
+  const pixels = new Uint8Array(WIDTH * HEIGHT);
+  // The last in line first, and the card's own bee after them, so that it is on top.
+  for (let i = small - 1; i >= 0; i--) {
+    const at = before(loop, frame, FIRST_GAP + i * NEXT_GAP);
+    const here = where(loop, at);
+    paint(pixels, mood.far, frame, here.x, here.y, where(loop, at + 1).x > here.x);
+  }
   const here = where(loop, frame);
   const next = where(loop, (frame + 1) % loop.frames);
   const [bee, swing] = here.near ? [mood.near, mood.nearSwing] : [mood.far, mood.farSwing];
   // A bee sways to one side of the loop and then the other, at a right angle to the way that it flies.
   const aside = (swing * mood.sway(frame, loop.frames)) / Math.hypot(next.x - here.x, next.y - here.y);
-  const [x, y] = [here.x - (next.y - here.y) * aside, here.y + (next.x - here.x) * aside];
+  // It faces left, so a bee that flies to the right is turned. That goes by the loop, or its sway would turn it back and forth.
+  paint(pixels, bee, frame, here.x - (next.y - here.y) * aside, here.y + (next.x - here.x) * aside, next.x > here.x);
+  return pixels;
+}
+
+/** Paints `bee` into `pixels` as it is at `frame`, with the middle of its body at `x` and `y`, turned to the right when `right`. */
+function paint(pixels: Uint8Array, bee: Bee, frame: number, x: number, y: number, right: boolean): void {
   const over = bee.above[frame % bee.above.length]!;
   const rows = [...over, ...bee.body];
   const [width, height] = [rows[0]!.length * SCALE, rows.length * SCALE];
@@ -176,9 +222,6 @@ function draw(mood: Mood, loop: Loop, frame: number): Uint8Array {
   const top = over.length * SCALE;
   const left = clamp(Math.round(x - width / 2), EDGE, WIDTH - EDGE - width);
   const above = clamp(Math.round(y - (height - top) / 2) - top, EDGE, HEIGHT - EDGE - height);
-  // It faces left, so a bee that flies to the right is turned. That goes by the loop, or its sway would turn it back and forth.
-  const right = next.x > here.x;
-  const pixels = new Uint8Array(WIDTH * HEIGHT);
   rows.forEach((row, j) => {
     for (let i = 0; i < row.length; i++) {
       const color = INDEX[row[right ? row.length - 1 - i : i]!]!;
@@ -188,7 +231,6 @@ function draw(mood: Mood, loop: Loop, frame: number): Uint8Array {
       for (let dy = 0; dy < SCALE; dy++) for (let dx = 0; dx < SCALE; dx++) pixels[(y + dy) * WIDTH + x + dx] = color;
     }
   });
-  return pixels;
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
@@ -260,10 +302,13 @@ const folder = path.join(import.meta.dirname, "mods/hive/pixel");
 mkdirSync(folder, { recursive: true });
 for (const mood of [WORKING, AGITATED, FURIOUS]) {
   LOOPS.forEach((loop, i) => {
-    const frames = Array.from({ length: loop.frames }, (_, frame) => draw(mood, loop, frame));
-    const file = gif(frames, mood.colors, WIDTH, HEIGHT, DELAY);
-    writeFileSync(path.join(folder, `${mood.name}-${i + 1}.gif`), file);
-    console.log(`${mood.name}-${i + 1}.gif: ${loop.frames} frames, ${file.length} bytes`);
+    for (let small = 0; small <= (mood === WORKING ? MOST_SMALL : 0); small++) {
+      const name = `${mood.name}-${i + 1}${small > 0 ? `-with-${small}` : ""}.gif`;
+      const frames = Array.from({ length: loop.frames }, (_, frame) => draw(mood, loop, frame, small));
+      const file = gif(frames, mood.colors, WIDTH, HEIGHT, DELAY);
+      writeFileSync(path.join(folder, name), file);
+      console.log(`${name}: ${loop.frames} frames, ${file.length} bytes`);
+    }
   });
 }
 

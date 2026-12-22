@@ -16,6 +16,7 @@ import { firstLine, noteEvent } from "../card/events.ts";
 import { readRoutine } from "../factory/factory.ts";
 import type { Routine, Step } from "../factory/factory.ts";
 import { hasOrigin, latestOf } from "../git/origin.ts";
+import { checkListing } from "../git/place.ts";
 import { RUNS_FOLDER, RUNS_LIST, count, filesOf, lineOf, loadOf, outputOf, readRuns } from "../runner/runs.ts";
 import type { Ended } from "../runner/runs.ts";
 import type { ReportCard } from "../card/card.ts";
@@ -96,6 +97,7 @@ export async function runRoutine(folder: string, checkout: string, on: Told = {}
     const { commit } = latest;
     const { settings, issues } = readRepo(checkout, latest); // First, since no agent could start with what hive can't take.
     const about = { place: issues, from: `Made by hive's routine ${routine.name}, in the repo ${path.basename(worktreesOf(checkout).repo)}.` };
+    checkListing(checkout); // Before `made` is set, since git could then neither make the checkout nor remove it, and hive would say that it is still there.
     made = throwawayOf(checkout, `${routine.name}-${process.pid}`);
     makeThrowaway(checkout, made, commit);
     noteRoutine(made, { name: routine.name, kept });
