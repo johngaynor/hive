@@ -283,12 +283,13 @@ export function lex(command: string): Token[] {
     } else if (char === "\n") {
       end();
       i++;
-      for (const { heredoc } of waiting.splice(0)) {
-        const lines = command.slice(i).split("\n");
-        const last = lines.findIndex((line) => line === heredoc!.delimiter);
+      for (const { text, heredoc } of waiting.splice(0)) {
+        const written = command.slice(i).split("\n");
+        const lines = text === "<<-" ? written.map((line) => line.replace(/^\t+/, "")) : written; // The shell takes the tabs, and only tabs, off each line of a `<<-`, its last one too.
+        const last = lines.indexOf(heredoc!.delimiter);
         if (last < 0) throw new Unreadable();
         heredoc!.body = lines.slice(0, last).join("\n");
-        i += lines.slice(0, last + 1).join("\n").length + 1;
+        i += written.slice(0, last + 1).join("\n").length + 1;
       }
       tokens.push({ kind: "op", text: "\n" });
     } else if (char === "#" && word === null) {
