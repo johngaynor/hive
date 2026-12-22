@@ -24,12 +24,13 @@ import { samples as workSamples } from "./work.js";
 
 /**
  * Each group's samples, in the order they are drawn, from the theme `t` and the
- * agents and settings sections, which main.js makes before drawing, since their
+ * agents, issues and settings sections, which main.js makes before drawing, since their
  * boxes can't be made while drawing.
  */
 export const GROUPS = {
   agents: (t, { agents }) => agents.samples(t),
-  "issues-across": (t, { agents }) => agents.acrossSamples(t),
+  issues: (t, { issues }) => issues.samples(t),
+  "issues-across": (t, { issues }) => issues.acrossSamples(t),
   tests: testsSamples,
   services: servicesSamples,
   limits: limitsSamples,

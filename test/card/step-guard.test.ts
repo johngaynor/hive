@@ -1,15 +1,16 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { hooksFor, withHooksEntry, withoutHooksEntry } from "../../src/agent/hooks.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
 import { runSession } from "../../src/agent/claude.ts";
 import { git } from "../../src/git/git.ts";
-import { KEY, answered, clonedRepo, fakeClaude, inSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { KEY, answered, clonedRepo, commands, fakeClaude, inSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { CARD, SECRETS, allows, factory, rulesIn, settingsIn, toldAsAllowed } from "./step-shared.ts";
 
 /** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes, AWS, Google Cloud, Azure and Claude Code, and Claude Code's and the shell's history. */
@@ -311,6 +312,257 @@ for (const [what, make, says] of UNREADABLE) {
     assert.equal(claude.calls().length, 0);
   });
 }
+
+/** Where a card's session works, for a row of HOOKS: its worktree, the git folder that the repo's worktrees share, and a folder outside both. */
+interface HookPlaces {
+  folder: string;
+  shared: string;
+  outside: string;
+}
+
+/** Puts hooks in the folder `at` for a push and for a fetch, each of which notes that it ran, and that it is one of `whose`. Git runs reference-transaction when it moves a ref, as both do. */
+function putHooks(at: string, whose: string, { outside }: HookPlaces): string {
+  mkdirSync(at, { recursive: true });
+  for (const name of ["pre-push", "reference-transaction"]) writeFileSync(path.join(at, name), `#!/bin/sh\necho "${whose} ${name}" >> "${outside}/ran"\n`, { mode: 0o755 });
+  return at;
+}
+
+/** Makes a link at `at` that leads to `to`, and gives back where it is. */
+function linkAt(at: string, to: string): string {
+  symlinkSync(to, at);
+  return at;
+}
+
+/** Puts hooks of the repo's in the worktree, as husky does, and gives back what core.hooksPath is then. */
+function putHusky(places: HookPlaces): string {
+  putHooks(path.join(places.folder, ".husky"), "the repo's", places);
+  return ".husky";
+}
+
+/** Has the shared `hooks` be a link to `to`, with core.hooksPath not set. */
+function linkShared({ shared }: HookPlaces, to: string): null {
+  rmSync(path.join(shared, "hooks"), { recursive: true });
+  linkAt(path.join(shared, "hooks"), to);
+  return null;
+}
+
+/** The variables of git's for one setting in the environment. */
+const setting = (key: string, value: string) => ({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: key, GIT_CONFIG_VALUE_0: value });
+
+/** Whether git takes `:(optional)` before a path in its settings, as a newer one does, and not as a part of the path. */
+const OPTIONAL = !spawnSync("git", ["config", "--type=path", "--get", "hive.test"], { encoding: "utf8", env: { ...process.env, ...setting("hive.test", `:(optional)${import.meta.filename}`) } }).stdout.startsWith(":(optional)");
+
+/** How a row of HOOKS differs: the card works in the main checkout, hive starts with the variables in `env`, which may be those that a hive around it set for its agent, the agent runs the command in `first` before it pushes, or the row is only for a disk that takes a name in any case. */
+interface HookRow {
+  inMain?: true;
+  env?: Record<string, string>;
+  first?: string;
+  anyCase?: true;
+}
+
+/** Each row is what core.hooksPath is, how it is set up, giving back its value in the repo's config or null for none, and whose hooks run for the agent's push and fetch. The shared git folder's `hooks` has some in every row, until the row takes them away. */
+const HOOKS: [what: string, set: (places: HookPlaces, t: TestContext) => string | null, whose: "shared" | "the user's" | null, how?: HookRow][] = [
+  ["isn't set", () => null, "shared"],
+  ["isn't set, and the shared hooks folder of the main checkout, where the card works, is a link to a folder of it", (places) => (putHusky(places), linkShared(places, "../.husky")), null, { inMain: true }],
+  ["isn't set, and the shared hooks folder is a link to a folder of the worktree", (places) => (putHusky(places), linkShared(places, path.join(places.folder, ".husky"))), null],
+  ["isn't set, and the shared hooks folder is a link to another folder of the shared git folder", (places) => (putHooks(path.join(places.shared, "more-hooks"), "the repo's", places), linkShared(places, "more-hooks")), null],
+  ["isn't set, and the shared hooks folder is a link to a folder of the user's", (places) => linkShared(places, putHooks(path.join(places.outside, "hooks"), "the user's", places)), "the user's"],
+  ["is empty, which turns the hooks off", () => "", null],
+  ["is an optional folder of the worktree that the agent makes only later", (places) => (putHooks(path.join(places.outside, "later"), "the repo's", places), ":(optional).husky"), "shared", { first: "mv ../outside/later .husky" }],
+  [
+    "is an optional folder that isn't there, and the shared hooks folder is a link to a folder of the worktree",
+    (places) => {
+      putHusky(places);
+      linkShared(places, path.join(places.folder, ".husky"));
+      return `:(optional)${path.join(places.outside, "none")}`;
+    },
+    null,
+  ],
+  // A git that doesn't know the prefix takes this for a folder of the worktree.
+  ["is an optional folder of the user's", (places) => `:(optional)${putHooks(path.join(places.outside, "hooks"), "the user's", places)}`, OPTIONAL ? "the user's" : "shared"],
+  ["is a folder of the worktree", putHusky, "shared"],
+  ["is a folder of the worktree, and the environment has settings of the user's", putHusky, "shared", { env: setting("hive.test", "yes") }],
+  ["is a folder of the worktree, and hive runs in the session of another hive's agent", putHusky, "shared", { env: { ...setting("core.hooksPath", "/dev/null"), HIVE_HOOKS_ENTRY: "0" } }],
+  ["is a folder of the worktree only by the environment", (places) => (putHusky(places), null), "shared", { env: setting("core.hooksPath", ".husky") }],
+  ["is a folder of the worktree only by the environment that `git -c` gives", (places) => (putHusky(places), null), "shared", { env: { GIT_CONFIG_PARAMETERS: "'core.hooksPath=.husky'" } }],
+  [
+    "is a folder of the worktree, and one of the user's in the user's own config",
+    (places, t) => {
+      const config = path.join(places.outside, "gitconfig");
+      writeFileSync(config, `[core]\n\thooksPath = ${putHooks(path.join(places.outside, "hooks"), "the user's", places)}\n`);
+      setEnv(t, "GIT_CONFIG_GLOBAL", config);
+      return putHusky(places);
+    },
+    "shared",
+  ],
+  ["is a folder of the main checkout, where the card works", putHusky, "shared", { inMain: true }],
+  ["is the absolute path of a folder of the worktree", (places) => path.join(places.folder, putHusky(places)), "shared"],
+  ["is the absolute path of a folder of the worktree in another letter case", (places) => path.join(places.folder, putHusky(places)).toUpperCase(), "shared", { anyCase: true }],
+  [
+    "is a link that goes round in a circle",
+    ({ outside }) => {
+      linkAt(path.join(outside, "one"), "two");
+      return linkAt(path.join(outside, "two"), "one");
+    },
+    "shared",
+  ],
+  ["is a link outside the worktree to a folder in it", (places) => linkAt(path.join(places.outside, "link"), putHooks(path.join(places.folder, ".husky"), "the repo's", places)), "shared"],
+  ["is a link in the worktree to a folder outside", (places) => (linkAt(path.join(places.folder, ".husky"), putHooks(path.join(places.outside, "hooks"), "the user's", places)), ".husky"), "shared"],
+  ["is another folder of the shared git folder", (places) => putHooks(path.join(places.shared, "more-hooks"), "the repo's", places), "shared"],
+  [
+    "is a folder of the worktree that the shared hooks folder is a link to",
+    (places) => {
+      linkShared(places, path.join(places.folder, ".husky"));
+      return putHusky(places);
+    },
+    null,
+  ],
+  ["is the shared hooks folder", ({ shared }) => path.join(shared, "hooks"), "shared"],
+  ["is the shared hooks folder of the main checkout, where the card works", () => ".git/hooks", "shared", { inMain: true }],
+  ["is a folder of the user's", (places) => putHooks(path.join(places.outside, "hooks"), "the user's", places), "the user's"],
+  ["is a relative path that leaves the worktree, to a folder of the user's", (places) => path.relative(places.folder, putHooks(path.join(places.outside, "hooks"), "the user's", places)), "the user's"],
+  [
+    "is a folder of the user's, from `~`",
+    (places, t) => {
+      const hooks = putHooks(path.join(process.env.HOME!, "user-hooks"), "the user's", places);
+      t.after(() => rmSync(hooks, { recursive: true }));
+      return "~/user-hooks";
+    },
+    "the user's",
+  ],
+];
+
+/** Whether the disk takes a name in any case, as a Mac's does. */
+const ANY_CASE = existsSync(import.meta.filename.toUpperCase());
+
+for (const [what, set, whose, { inMain = false, env = {}, first = ":", anyCase = false } = {}] of HOOKS) {
+  test(`an agent's push and fetch go through, and run ${whose === null ? "no hooks" : `${whose} hooks`}, when core.hooksPath ${what}`, { skip: anyCase && !ANY_CASE }, async (t) => {
+    const { origin, checkout } = clonedRepo(t);
+    const folder = inMain ? checkout : path.join(path.dirname(checkout), "card");
+    if (inMain) git(checkout, "checkout", "--quiet", "-b", CARD);
+    else git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+    const places = { folder, shared: path.join(checkout, ".git"), outside: path.join(path.dirname(checkout), "outside") };
+    mkdirSync(places.outside);
+    putHooks(path.join(places.shared, "hooks"), "shared", places);
+    git(origin, "config", "core.hooksPath", "/dev/null"); // A push runs git there too, which would take its hooks from the user's own config.
+    const value = set(places, t);
+    if (value !== null) git(checkout, "config", "core.hooksPath", value);
+    for (const name of ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_PARAMETERS", "HIVE_HOOKS_ENTRY"]) setEnv(t, name, env[name]);
+
+    // It runs git as Claude Code runs an agent's command outside the sandbox: with the environment that it was given.
+    const ran = path.join(places.outside, "ran");
+    const keep = (as: string) => `sort -u "${ran}" > "${ran}-${as}"\nrm -f "${ran}"`;
+    const answer = answered("s1", { status: "done", handoff: "Done." });
+    commands(t, {
+      claude: `cat > /dev/null
+${first}
+rm -f "${ran}"; touch "${ran}"
+git push --quiet -u origin ${CARD}
+${keep("push")}
+git update-ref -d refs/remotes/origin/main
+rm -f "${ran}"; touch "${ran}"
+git fetch --quiet origin
+${keep("fetch")}
+git config hive.test > "${places.outside}/own"
+env > "${places.outside}/env"
+cat <<'END'
+${answer}
+END`,
+    });
+    await runStep(factory, factory.steps.build!, newRun("A card", folder));
+
+    const hooksOf = (as: string) => readFileSync(`${ran}-${as}`, "utf8").split("\n").filter((line) => line !== "");
+    const expected = whose === null ? { push: [], fetch: [] } : { push: [`${whose} pre-push`, `${whose} reference-transaction`], fetch: [`${whose} reference-transaction`] };
+    assert.deepEqual({ push: hooksOf("push"), fetch: hooksOf("fetch") }, expected);
+    assert.equal(git(origin, "rev-parse", CARD), git(folder, "rev-parse", "HEAD"), "the branch is on origin");
+    assert.equal(git(folder, "rev-parse", "refs/remotes/origin/main"), git(origin, "rev-parse", "main"), "the fetch went through");
+    assert.equal(readFileSync(path.join(places.outside, "own"), "utf8"), env.GIT_CONFIG_KEY_0 === "hive.test" ? "yes\n" : "", "the user's settings in the environment still count");
+    // As hive test does for the tests, with the environment that the session really had.
+    const given = Object.fromEntries(readFileSync(path.join(places.outside, "env"), "utf8").split("\n").map((line) => [line.split("=")[0]!, line.slice(line.indexOf("=") + 1)]));
+    const left = Object.entries(withoutHooksEntry(given)).filter(([name]) => /^(GIT_CONFIG_(COUNT|KEY|VALUE|PARAMETERS)|HIVE_HOOKS)/.test(name));
+    assert.deepEqual(Object.fromEntries(left), "HIVE_HOOKS_ENTRY" in env ? {} : env, "what hive set can be taken out again, and leaves what was there before it");
+  });
+}
+
+test("a session doesn't start, and says why, when git can't say what core.hooksPath is", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  commands(t, { git: `case "$*" in *"--get core.hooksPath") echo 'fatal: bad config line 3' >&2; exit 128 ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
+  await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", checkout)), { message: `the session can't start, since hive can't tell where git takes the hooks of ${checkout} from: fatal: bad config line 3` });
+  assert.deepEqual(claude.calls(), []);
+});
+
+/** Each row is an optional core.hooksPath, and where the shared `hooks` is a link to when it is one. */
+const OPTIONAL_PATHS: [what: string, value: (outside: string) => string, linked?: string][] = [
+  ["in the worktree", () => ".husky"],
+  ["outside it", (outside) => path.join(outside, "theirs")],
+  ["in the home folder, from `~`", () => "~/theirs"],
+  ["outside it, and the shared hooks folder is a link into the worktree", (outside) => path.join(outside, "theirs"), "../.husky"],
+  ["outside it, by a relative path, and the shared hooks folder is a link into the worktree", () => "../theirs", "../.husky"],
+];
+
+/** Has the stand-in for git answer with the path behind the prefix. */
+const PRINTS_PATH = () => `set -- -c "core.hooksPath=\${set#:(optional)}" "$@"`;
+
+/** Each row is what a git does when it is asked for the path of an optional core.hooksPath, whose value is in `$set`, and for each of OPTIONAL_PATHS in turn, what the session's git is to take its hooks from, or null for what it is set to. Nothing is at the path but what `put` puts there. An older git takes the prefix as a part of the path, and so the folder for one of the worktree. */
+const ANSWERS: [what: string, answer: (outside: string) => string, expected: ("shared" | "/dev/null" | null)[], put?: (at: string, outside: string) => void][] = [
+  ["prints nothing, since it isn't there", () => "exit 0", ["shared", null, null, "/dev/null", "/dev/null"]],
+  ["fails, since it isn't there", () => "exit 1", ["shared", null, null, "/dev/null", "/dev/null"]],
+  ["prints an earlier value, since it isn't there", (outside) => `printf '%s\\0' "${outside}/earlier"; exit 0`, ["shared", null, null, "/dev/null", "/dev/null"]],
+  ["prints an earlier value with the same path, since it isn't there", PRINTS_PATH, ["shared", null, null, "/dev/null", "/dev/null"]],
+  ["prints an earlier value with the same path, since it is a link that leads nowhere", PRINTS_PATH, ["shared", null, null, "/dev/null", "/dev/null"], (at, outside) => linkAt(at, path.join(outside, "nowhere"))],
+  ["prints its path, since it is there", PRINTS_PATH, ["shared", null, null, null, null], (at) => mkdirSync(at)],
+  [
+    "prints its path, since it is a link to a folder that is there",
+    PRINTS_PATH,
+    ["shared", null, null, null, null],
+    (at, outside) => {
+      mkdirSync(path.join(outside, "linked"));
+      linkAt(at, path.join(outside, "linked"));
+    },
+  ],
+  ["doesn't know the prefix", () => `printf '%s\\0' "$set"; exit 0`, ["shared", "shared", "shared", "/dev/null", "/dev/null"]],
+];
+
+// A stand-in, since a machine has only one git.
+for (const [does, answer, expected, put] of ANSWERS) {
+  for (const [n, [what, value, linked]] of OPTIONAL_PATHS.entries()) {
+    test(`hive takes the right hooks folder when core.hooksPath is an optional folder ${what}, and git ${does}`, (t) => {
+      const { checkout } = clonedRepo(t);
+      const hooks = path.join(checkout, ".git", "hooks");
+      const optional = value(path.dirname(checkout));
+      git(checkout, "config", "core.hooksPath", `:(optional)${optional}`);
+      if (put) {
+        const at = path.resolve(checkout, optional.replace(/^~/, process.env.HOME!));
+        put(at, path.dirname(checkout));
+        t.after(() => rmSync(at, { recursive: true, force: true }));
+      }
+      if (linked !== undefined) {
+        rmSync(hooks, { recursive: true, force: true });
+        linkAt(hooks, linked);
+      }
+      const real = `PATH="${process.env.PATH}"`;
+      commands(t, {
+        git: `case "$*" in *--type=path*)
+  set="$(${real} git config --get core.hooksPath)"
+  case "$set" in ":(optional)"*) ${answer(path.dirname(checkout))} ;; esac ;;
+esac
+${real} exec git "$@"`,
+      });
+      assert.equal(hooksFor(checkout, path.join(checkout, ".git"), process.env), expected[n] === "shared" ? hooks : expected[n]);
+    });
+  }
+}
+
+test("git reads the hooks folder that hive sets beside what `git -c` gave, whatever marks are in its path", (t) => {
+  const { checkout } = clonedRepo(t);
+  const hooks = "/a folder/it's\\here!/hooks";
+  const given = { ...process.env, GIT_CONFIG_PARAMETERS: "'hive.test=yes'" };
+  const env = withHooksEntry(given, hooks);
+  const read = (name: string) => execFileSync("git", ["config", "--get", name], { cwd: checkout, encoding: "utf8", env });
+  assert.deepEqual([read("core.hooksPath"), read("hive.test")], [`${hooks}\n`, "yes\n"]);
+  assert.equal(withoutHooksEntry(env).GIT_CONFIG_PARAMETERS, given.GIT_CONFIG_PARAMETERS);
+});
 
 /** Links the repo whose main folder is `other` into the space of the clonedRepo in `checkout`, as `name`. */
 const linkInto = (checkout: string, other: string, name = "web") => symlinkSync(other, path.join(ownSpaceFolder(checkout), "repos", name));

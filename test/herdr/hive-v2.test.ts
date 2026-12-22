@@ -22,7 +22,7 @@ test("just herdr links both layouts into Herdr's folder, and hive-v2 is a layout
   assert.equal(layoutOf("hive-v2").id, "root");
 });
 
-test("in hive, the body has Chat alone in the middle, then the right side, and at the far right a column of its own with the Agents panel", () => {
+test("in hive, the body has Chat alone in the middle, then the right side, and at the far right a column of its own with Agents over the section of the issues, and a divider between the two", () => {
   const { children } = byId(layoutOf("hive"), "body");
   assert.deepEqual(children.map(({ id, size, min, resizable }: any) => [id, size, min, resizable]), [
     ["middle", { weight: 4 }, 300, false],
@@ -35,19 +35,20 @@ test("in hive, the body has Chat alone in the middle, then the right side, and a
   assert.deepEqual([middle.children.length, top, bottom], [3, gap("middle-top"), gap("middle-bottom")]);
   assert.deepEqual(body.children.map(({ id }: any) => id), ["chat"]);
 
-  const agents = {
-    id: "agents",
+  const section = (part: string) => ({
+    id: part,
     type: "column",
     min: 120,
     background: "background",
     corners: { radii: [11, 11, 11, 11], outside: "chrome" },
-    children: [{ id: "agents-list", type: "block", content: { mod: "hive", props: { part: "agents" } } }],
+    children: [{ id: `${part}-list`, type: "block", content: { mod: "hive", props: { part } } }],
     size: { weight: 1 },
-  };
+  });
+  const sections = { id: "side-sections", type: "column", divider: { width: 8, color: "chrome", hover: "border", active: "border" }, children: [section("agents"), section("issues")] };
   assert.equal(side.type, "column");
   assert.deepEqual(side.children, [
     gap("side-top"),
-    { id: "side-body", type: "row", resizable: false, children: [{ id: "side-sections", type: "column", children: [agents] }, gap("side-right-margin")] },
+    { id: "side-body", type: "row", resizable: false, children: [sections, gap("side-right-margin")] },
     gap("side-bottom"),
   ]);
 });
