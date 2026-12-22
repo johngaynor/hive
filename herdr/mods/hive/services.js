@@ -1,5 +1,6 @@
 // The Services section of the sidebar: one row with an icon for the watch of the
-// repo you are in, one for this computer's dispatcher and one for its notifier,
+// repo you are in, or for those of all the repos in the folder of a space with
+// several, which the button then leaves alone, one for this computer's dispatcher and one for its notifier,
 // and one button for all three. Start runs each of those that is off in a tab of
 // its own, and Stop interrupts each that runs, as Ctrl-C does. A notifier that is
 // off doesn't keep it from Stop, since only those who use Telegram need one: the
@@ -21,7 +22,7 @@ import { seen, tabOf } from "./seen.js";
 import { small, statusIcon } from "./switch.js";
 import { hereName } from "./tests.js";
 import { startWatch, stopWatch } from "./watch.js";
-import { STARTS_MS, dispatcherTip, heightOf, keyOf, notifierTip, tipOf } from "./watching.js";
+import { SOME_WATCHED, STARTS_MS, dispatcherTip, heightOf, keyOf, listed, notifierTip, tipOf } from "./watching.js";
 
 /**
  * Each service has its `title`, its `icon`, as the name of its file without .svg, the `tip` of how it stands, and the `command` that runs it, when the button does.
@@ -35,17 +36,18 @@ const NOTIFIER = { title: "Notifier", icon: "bell", tip: notifierTip, command: "
  * The services, the watch first. `at` is what was last read of it: null before
  * the first look, else what runs, if anything does, with `problem` when that
  * isn't known, `away` when that is only since the space is on another computer,
- * and `cant` when it can't be started from here. `of` tells what Start starts
+ * and `cant` when it can't be started from here. The watch has `watches` in the
+ * folder of a space with several repos, where there is no one repo. `of` tells what Start starts
  * from what else it can, since each repo has a watch of its own. `start` and
  * `stop` do it, and `stop` gives back why it couldn't, or null.
  */
 function services() {
-  const { repo, noRepo, watch, problem, away, dispatcher, notifier } = seen();
+  const { repo, noRepo, watch, watches, problem, away, dispatcher, notifier } = seen();
   const cant = opensIn().cant;
   return [
     {
       words: WATCH,
-      at: repo === undefined ? null : { repo, noRepo, problem, away, running: watch?.running },
+      at: repo === undefined ? null : { repo, noRepo, watches, problem, away, running: watch?.running },
       of: repo,
       start: () => startWatch(repo, watch),
       stop: (running) => stopWatch(repo, running),
@@ -157,8 +159,7 @@ function buttonOf(all) {
 
 /** What hovering the button says it does. */
 function tipFor(label, these) {
-  const named = these.map(({ words }) => words.command);
-  const commands = named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named.join("");
+  const commands = listed(these.map(({ words }) => words.command));
   if (label === "Stop") return `Interrupt ${commands}, as Ctrl-C does`;
   return `Run ${commands}${these.length > 1 ? ", each" : ""} in a tab of its own`;
 }
@@ -184,6 +185,7 @@ const SAMPLES = [
   [{ repo: API }, {}, { starting: true }],
   [{ repo: API, starting: true }, { cant: ELSEWHERE }, { cant: ELSEWHERE }],
   [{ repo: API, running: { since: SINCE }, tab: "t1" }, { running: { since: SINCE }, tab: null }, { running: { since: SINCE }, tab: "t2" }],
+  [{ repo: null, watches: SOME_WATCHED }, {}, {}],
   [{ repo: null }, { problem: "node ended with 1" }, { problem: "EISDIR: illegal operation on a directory, read" }],
 ];
 

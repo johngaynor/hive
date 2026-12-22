@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { dispatcherLine, dispatcherTip, heightOf, notifierLine, notifierTip, tipOf, watchLine, whenOf } from "../../herdr/mods/hive/watching.js";
+import { dispatcherLine, dispatcherTip, heightOf, notifierLine, notifierTip, spaceWatch, tipOf, watchLine, whenOf } from "../../herdr/mods/hive/watching.js";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 
 const API = "/code/api";
@@ -167,6 +167,23 @@ for (const [what, at, tip] of TIPS) {
   test(`hovering the icon says "${tip}" while the watch ${what}`, () => assert.equal(tipOf(at), tip));
 }
 
+/** The repos of a space with several, each with whether a watch runs for it, or why that can't be read. */
+const watchesOf = (repos: Record<string, boolean | string>) => Object.entries(repos).map(([name, at]) => (typeof at === "string" ? { name, running: null, why: at } : { name, running: at, why: null }));
+/** Each row is the watches of a space's repos, and then the words for them, their colour, and what is said below. */
+const SPACE_WATCHES: [repos: Record<string, boolean | string>, words: string, color: string, below?: string][] = [
+  [{ api: true, docs: true, web: true }, "watch on", "ansi2"],
+  [{ api: false, docs: false, web: false }, "watch off", "dim"],
+  [{ api: true, docs: false, web: false }, "no watch for docs and web", "blocked"],
+  [{ api: false, docs: false, jobs: true, web: false }, "no watch for api, docs and web", "blocked"],
+  [{ api: true, web: "EISDIR" }, "unknown for web", "ansi1", "Couldn't read the watch of web: EISDIR"],
+  [{ api: "EISDIR", docs: false, jobs: true, web: "fatal: no" }, "no watch for docs, unknown for api and web", "ansi1", "Couldn't read the watch of api: EISDIR\nCouldn't read the watch of web: fatal: no"],
+];
+for (const [repos, words, color, below = null] of SPACE_WATCHES) {
+  test(`the watch of a space with several repos reads "${words}" with ${JSON.stringify(repos)}`, () => {
+    assert.deepEqual(spaceWatch(watchesOf(repos)), { words, color, below });
+  });
+}
+
 /** The Services tab as it shows at 18:00 on January 5, with `seen` as what the panel last read. `draw` gives what is on it, `words` all that the row of `part` says, `press` clicks the button of that row as it was `drawn`, and `timer` is the one that draws it again. */
 async function tab(t: TestContext, seen: object) {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
@@ -287,17 +304,24 @@ for (const [what, did, dispatched, clicks, listed, none] of CHOSEN) {
   });
 }
 
-/** Each row is what the panel read when there is nothing to start or stop, and all that the tab says then. */
-const NOTHING: [what: string, at: object, words: string[]][] = [
-  ["there is no repo", { repo: null, cards: [], watch: null }, ["no repo", "Open a terminal in a repo to watch it."]],
-  ["the space is on another computer", { repo: null, cards: [], watch: null, problem: "this space is on another computer" }, ["unknown", "Couldn't read the watch: this space is on another computer"]],
-  ["the panel has yet to look", {}, ["Looking…"]],
+/** Each row is what the panel read when there is nothing to start or stop, all that the tab says then, and the colours of the row's dot and of what is below it, if anything. */
+const NOTHING: [what: string, at: object, words: string[], dot: string, below?: string][] = [
+  ["there is no repo", { repo: null, cards: [], watch: null }, ["no repo", "Open a terminal in a repo to watch it."], "dim", "muted"],
+  ["the space is on another computer", { repo: null, cards: [], watch: null, problem: "this space is on another computer" }, ["unknown", "Couldn't read the watch: this space is on another computer"], "ansi1", "ansi1"],
+  ["the panel has yet to look", {}, ["Looking…"], "dim"],
+  ["the space has several repos, all with a watch", { repo: null, watch: null, noRepo: NO_REPO, watches: watchesOf({ api: true, web: true }) }, ["watch on"], "ansi2"],
+  ["the space has several repos, none with a watch", { repo: null, watch: null, noRepo: NO_REPO, watches: watchesOf({ api: false, web: false }) }, ["watch off"], "dim"],
+  ["the space has several repos, one without a watch", { repo: null, watch: null, noRepo: NO_REPO, watches: watchesOf({ api: true, web: false }) }, ["no watch for web"], "blocked"],
+  ["the space has several repos, one whose watch can't be read", { repo: null, watch: null, noRepo: NO_REPO, watches: watchesOf({ api: true, web: "EISDIR" }) }, ["unknown for web", "Couldn't read the watch of web: EISDIR"], "ansi1", "ansi1"],
 ];
-for (const [what, at, words] of NOTHING) {
+for (const [what, at, words, dot, below] of NOTHING) {
   test(`the Watch row of the Services tab says so and has no button when ${what}`, async (t) => {
     const { draw, words: says } = await tab(t, at);
     assert.deepEqual(says(), ["Watch", ...words]);
-    assert.equal(draw().ids.has("watches-button"), false);
+    const { ids } = draw();
+    assert.equal(ids.has("watches-button"), false);
+    const { fills, texts } = read(ids.get("watches-status"));
+    assert.deepEqual([fills[0], texts[2]?.color], [dot, below]);
   });
 }
 

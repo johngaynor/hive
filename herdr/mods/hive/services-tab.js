@@ -1,6 +1,7 @@
 // The Services tab, over the side that your terminals are on. It has a row for
 // the watch, which says whether the repo you are in has a watch, since when, and
-// when it last looked, and then a row for the dispatcher, which says whether this
+// when it last looked, or in the folder of a space with several repos, which of
+// them have none, with no button, and then a row for the dispatcher, which says whether this
 // computer has one, and since when, and then the same for the notifier. Each has
 // Start or Stop for its service alone, and watching.js has their words, and when
 // each can be pressed. There is one dispatcher and one notifier for the computer,
@@ -30,7 +31,7 @@ import { closedHere } from "./tabs.js";
 import { hereName } from "./tests.js";
 import { asked, show, shown } from "./views.js";
 import { startWatch, stopWatch } from "./watch.js";
-import { NO_REPO, STARTS_MS, STOPS_MS, dispatcherLine, keyOf, notifierLine, watchLine, whenOf } from "./watching.js";
+import { NO_REPO, ONE_UNREAD, SOME_WATCHED, STARTS_MS, STOPS_MS, dispatcherLine, keyOf, notifierLine, watchLine, whenOf } from "./watching.js";
 
 /** The part of the layout that it is. */
 const PART = "services-tab";
@@ -92,6 +93,7 @@ const SAMPLES = [
   [{}, NONE],
   [{ repo: null, watch: null, dispatcher: IDLE, notifier: IDLE }, NONE, { cant: ELSEWHERE }],
   [{ repo: null, watch: null, noRepo: NO_REPO, dispatcher: { problem: "node ended with 1" }, notifier: { problem: "EISDIR: illegal operation on a directory, read" } }, NONE],
+  ...[SOME_WATCHED, ONE_UNREAD].map((watches) => [{ repo: null, watch: null, noRepo: NO_REPO, watches, dispatcher: IDLE, notifier: IDLE }, NONE]),
   [{ repo: "/code/api", watch: null, problem: "this space is on another computer", dispatcher: { running: RUNS }, notifier: { running: RUNS } }, NONE],
   [watched({ looked: null }), NONE],
   [watched({}, { running: RUNS }, { running: RUNS }), stopped(1)],
