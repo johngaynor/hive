@@ -71,7 +71,7 @@ commands:
   notifier test: [src/cli/install.ts, src/notify/run.ts]
   do: [src/cli/cards.ts, src/routine/report-card.ts, src/card/issue-start.ts, src/routine/routine.ts, src/routine/ended.ts, src/card/card.ts, src/card/start.ts, src/card/detach.ts, src/space/space.ts, src/factory/factory.ts]
   compute: [src/cli/tests.ts, src/runner/compute.ts]
-  log: [src/cli/cards.ts, src/card/log-summary.ts, src/card/log.ts]
+  log: [src/cli/cards.ts, src/card/log-summary.ts, src/card/log.ts, src/space/space.ts]
   watch: [src/cli/cards.ts, src/watch/watch.ts, src/watch/space-watch.ts, src/watch/file.ts, src/watch/close.ts, src/card/stop.ts, src/card/go-on.ts]
   watching: [src/cli/cards.ts, src/watch/file.ts, src/repo/commands.ts, src/space/space.ts, src/trackers/index.ts]
   design: [src/cli/design.ts, src/repo/design.ts, src/repo/commands.ts]
