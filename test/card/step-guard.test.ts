@@ -1182,6 +1182,8 @@ const GUARDED: [command: string, says: string][] = [
   ["git --attr-source HEAD fetch origin", "refused"],
   ["git --shallow-file x push origin main", "refused"],
   ["git show $sha", "refused"],
+  ['git log $"--output=x"', "refused"],
+  ["trap 'git log --output=x' EXIT", "refused"],
   ["{ git log --output=x; }", "refused"],
   ["for f in a b; do git log --output=x; done", "refused"],
   ["watch -n 5 git push origin main", "refused"],
