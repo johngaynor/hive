@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chainsOf, groupsOf, ownIssues } from "../../herdr/mods/hive/groups.js";
+import { chainsOf, groupsOf, ownIssues, repoNameOf } from "../../herdr/mods/hive/groups.js";
 
 const STATES = {
   Triage: { name: "Triage", type: "triage", position: 0 },
@@ -257,6 +257,23 @@ const FOREIGN: [what: string, issues: object[], groups: [name: string, rows: str
 for (const [what, issues, groups] of FOREIGN) {
   test(`in the Block Chains tab, ${what}`, () => {
     assert.deepEqual(sections(ownIssues(issues, "Space/api"), issues, "Space/api"), groups);
+  });
+}
+
+/** The repos of a space, of which api is linked twice. */
+const REPOS = [{ name: "api", links: ["api", "api-too"] }, { name: "web", links: ["web"] }];
+/** Each row is an issue's labels, and the name of the repo it is for, or null for none. */
+const NAMED: [what: string, labels: string[] | undefined, name: string | null][] = [
+  ["a repo's first link", ["Space/shop", "Repo/web"], "web"],
+  ["a repo's second link", ["Repo/api-too"], "api"],
+  ["no repo of the space", ["Repo/docs"], "docs"],
+  ["no repo of the space, and then one of its repos", ["Repo/docs", "Repo/web"], "web"],
+  ["nothing, with no Repo label", ["Space/api", "web"], null],
+  ["nothing, with no labels read", undefined, null],
+];
+for (const [what, labels, name] of NAMED) {
+  test(`the repo of an issue whose labels name ${what} is ${name}`, () => {
+    assert.equal(repoNameOf({ labels }, REPOS), name);
   });
 }
 

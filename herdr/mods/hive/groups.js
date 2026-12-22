@@ -30,6 +30,22 @@ export function noSpaceOf({ labels = [] }, label) {
   return label !== null && !labels.some((name) => name.startsWith(SPACE)) ? label : null;
 }
 
+/** The start of the labels that tell an issue's repo in its space. */
+const REPO = "Repo/";
+
+/**
+ * The name of the repo that an issue is for by its `Repo/` label, as hive run goes by it: the first of `repos`, a space's,
+ * that such a label names by any of the repo's `links`, by its `name`. A label that names none of them gives the name
+ * that it has, and an issue with no such label, or read with no labels, gives null.
+ * @param {{ labels?: string[] }} issue
+ * @param {{ name: string, links: string[] }[]} repos
+ * @returns {string | null}
+ */
+export function repoNameOf({ labels = [] }, repos) {
+  const named = labels.filter((label) => label.startsWith(REPO)).map((label) => label.slice(REPO.length));
+  return repos.find(({ links }) => links.some((link) => named.includes(link)))?.name ?? named[0] ?? null;
+}
+
 /**
  * The groups of `issues`, one for each status, by its type and then by the team's own order. A row is an issue, how
  * many levels it is under another, whether one of `cards` is of it, and the space's label, `label`, as `noSpace` when

@@ -626,7 +626,6 @@ test("an issue that Start all couldn't start says why in its own row, and the ne
 const CANT: [what: string, seen: object, tip: string][] = [
   ["there is no repo", { space: "s1", repo: null, cards: [], start: null }, "Open a terminal in a repo to see its cards."],
   ["the space can't be used", { space: "s1", repo: null, cards: [], start: null, noRepo: "The space /s has no repo." }, "The space /s has no repo."],
-  ["the space has several repos", { space: "s1", repo: null, repos: [{ name: "api", folder: "/code/api" }, { name: "web", folder: "/code/web" }], cards: [], start: null, noRepo: "The space /s has more than one repo." }, "The space /s has more than one repo."],
   ["the cards couldn't be read", { space: "s1", repo: "/code/api", cards: [], problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
   ["nothing is read yet", {}, "Looking for cards."],
   ["the cards are of the space you just left", { ...SEEN, space: "s2" }, "Looking for cards."],
@@ -641,6 +640,118 @@ for (const [what, seen, tip] of CANT) {
     assert.equal(world.asked.length, 0);
   });
 }
+
+/** What the panel last read in the folder of the space shop, whose repos are api, which is linked as api-too as well, and web, of the teams LAB and WEB. */
+const SHOP = {
+  ...SEEN, repo: null, label: "Space/shop", noRepo: "The space /s/shop has more than one repo.",
+  repos: [{ name: "api", folder: "/code/api" }, { name: "web", folder: "/code/web" }],
+  across: { folder: "/s/shop", teams: ["LAB", "WEB"], repos: [{ name: "api", folder: "/code/api", links: ["api", "api-too"] }, { name: "web", folder: "/code/web", links: ["web"] }] },
+};
+
+test("in the folder of a space with several repos, the issues of every repo's team are read at once, and with no team there, those of the team in the settings", async () => {
+  newWorld({ kept: { ...TEAMS, "hive-seen": SHOP } });
+  const { minute, pick, answer, pill, texts } = await panel();
+  const keys = () => world.asked.map(([, args]: [string, string[]]) => args.slice(1));
+  pick("Issues");
+  assert.deepEqual(keys(), [["LAB", "WEB"]]);
+  assert.ok(texts().includes("Reading the open issues of LAB and WEB."));
+  await answer(LISTS(LABELLED(ISSUE("WEB-1"), "Space/shop"), LABELLED(ISSUE("LAB-2"), "Space/other"), LABELLED(ISSUE("LAB-1"))));
+  assert.deepEqual(pill(), ["Issues", "2"], "another space's is left out");
+  assert.ok(texts().includes("WEB-1") && texts().includes("LAB-1"));
+
+  minute();
+  await answer({ code: 1, stdout: "", stderr: "Error: WEB: Linear refused the key\n" });
+  assert.ok(texts().includes("Couldn't read the issues of LAB and WEB: WEB: Linear refused the key"));
+  assert.ok(texts().includes("WEB-1"), "what the last read found still shows");
+
+  world.asked = [];
+  world.kept["hive-seen"] = { ...SHOP, across: { ...SHOP.across, teams: [] } };
+  assert.deepEqual(pill(), ["Issues"], "they are of other teams");
+  assert.deepEqual(keys(), [["LAB"]]);
+  await answer(OK("LAB-1"));
+  assert.deepEqual(pill(), ["Issues", "1"]);
+
+  world.asked = [];
+  world.kept["hive-seen"] = { ...SHOP, space: "s2" }; // Just after you came from that space.
+  assert.deepEqual(pill(), ["Issues", "1"]);
+  assert.deepEqual(keys(), [], "the teams of the space before aren't this one's");
+});
+
+test("when a later look at a space with several repos fails, its teams, repos and folder stay as they were", async () => {
+  newWorld({});
+  fakeHerdr();
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const cx = context();
+  (new Hive() as any).init({}, cx);
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  const { space: _space, ...read } = SHOP;
+  world.reads.shift()({ code: 0, stdout: JSON.stringify(read), stderr: "" });
+  await settled();
+  assert.deepEqual(world.kept["hive-seen"], { ...read, space: "s1" });
+  cx.timers.find(({ ms }: { ms: number }) => ms === 5000).tick(context());
+  world.reads.shift()({ code: 1, stdout: "", stderr: "Error: broken\n" });
+  await settled();
+  world.reads.shift()({ code: 1, stdout: "", stderr: "Error: broken\n" }); // The look at what is of no repo.
+  await settled();
+  const { problem, across, label } = world.kept["hive-seen"] as any;
+  assert.deepEqual([problem, across, label], ["Error: broken", SHOP.across, "Space/shop"]);
+});
+
+/** Each row is the labels of an issue in the space of SHOP, and what its row's Tag says, and in which colour. */
+const REPO_TAGS: [name: string, labels: string[], says: string, color: string][] = [
+  ["LAB-1", ["Space/shop", "Repo/web"], "web", "muted"],
+  ["LAB-2", ["Space/shop", "Repo/api-too"], "api", "muted"],
+  ["LAB-3", ["Space/shop", "Repo/docs"], "docs", "muted"],
+  ["LAB-4", ["Space/shop", "Area/web"], "no repo", "blocked"],
+];
+
+test("in the folder of a space with several repos, each row of both tabs has its issue's repo as a Tag, by the repo's first link, or no repo in the colour of a warning", async () => {
+  newWorld({ kept: { ...TEAMS, "hive-seen": SHOP } });
+  const { pick, answer, draw } = await panel();
+  const issues = LISTS(
+    ...REPO_TAGS.map(([name, labels]) => LABELLED(READY(name), ...labels)),
+    LABELLED(ISSUE("LAB-5", "LAB-6"), "Space/shop", "Repo/web"),
+    LABELLED(ISSUE("LAB-6"), "Space/other", "Repo/api-too"),
+    LABELLED(ISSUE("LAB-7")),
+  );
+  const shows = (id: string, says: string, color: string) => {
+    const tag = draw().ids.get(`issue-repo-${id}`);
+    assert.ok(tag !== undefined, `the row ${id} has a Tag`);
+    assert.deepEqual([read(tag).texts, tag.high, tag.fill, tag.edge], [[{ text: says, color }], 18, "surface", "border"], id);
+  };
+  pick("Issues");
+  await answer(issues);
+  for (const [name, , says, color] of REPO_TAGS) shows(name, says, color);
+  assert.deepEqual(read(draw().ids.get("issue-LAB-7")).texts.map(({ text }) => text), ["LAB-7", "About LAB-7", "no repo", "no space", "Todo"]);
+  pick("Block Chains");
+  await answer(issues);
+  for (const [name, , says, color] of REPO_TAGS) for (const id of [name, `ready-${name}`]) shows(id, says, color);
+  shows("LAB-5", "web", "muted");
+  shows("head-LAB-6", "api-too", "muted"); // Another space's blocker, whose repos this space doesn't know.
+
+  world.kept["hive-seen"] = { ...SEEN, label: "Space/shop" };
+  assert.deepEqual([...draw().ids.keys()].filter((id) => String(id).startsWith("issue-repo-")), [], "in one repo there is none");
+});
+
+test("in the folder of a space with several repos, Start and Start all run hive run in the space's folder, and a refusal shows in red and doesn't stop the next", async () => {
+  const { click, startAll, can, says, answer, draw } = await readyPanel(SHOP, ["LAB-1", "LAB-2", "LAB-3"]);
+  /** What the row says of its start, without its tags. */
+  const said = (name: string) => says(name).filter(({ text }) => !["no repo", "no space"].includes(text));
+  const run = (name: string) => [...startWith([...SHOP.start, name], "/s/shop"), { cwd: "/s/shop", timeout: 120_000 }];
+  click("LAB-3");
+  assert.deepEqual(world.asked, [run("LAB-3")]);
+  await answer(STARTED);
+  startAll();
+  const refusal = "LAB-1 has no Repo label, and the space shop has several repos, so hive can't tell which one it is for:\n  repos/api → /code/api\n  repos/web → /code/web";
+  await answer({ code: 1, stdout: "", stderr: `${refusal}\n` });
+  assert.deepEqual(world.asked, ["LAB-3", "LAB-1", "LAB-2"].map(run));
+  assert.deepEqual([can("LAB-1"), said("LAB-1"), said("LAB-2")], [true, [{ text: refusal, color: "ansi1" }], STARTING]);
+
+  world.kept["hive-seen"] = { ...SHOP, across: { ...SHOP.across, folder: "/s/other" } };
+  assert.deepEqual(said("LAB-2"), [], "another space's folder has starts of its own");
+  world.kept["hive-seen"] = { ...SHOP, problem: "node ended with 1" };
+  assert.deepEqual([can("LAB-1"), draw().ids.get("start-LAB-1").tip], [false, "Couldn't read the cards: node ended with 1"]);
+});
 
 test("a click on Start as it was drawn before you went to another space starts nothing", async () => {
   const { draw, click } = await readyPanel();

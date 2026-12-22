@@ -29,6 +29,7 @@ import { samples as workSamples } from "./work.js";
  */
 export const GROUPS = {
   agents: (t, { agents }) => agents.samples(t),
+  "issues-across": (t, { agents }) => agents.acrossSamples(t),
   tests: testsSamples,
   services: servicesSamples,
   limits: limitsSamples,

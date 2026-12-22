@@ -5,7 +5,7 @@
 // dispatcher and what it did, its notifier, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
 // first one in a checkout, or the one repo of the first that is a space's folder.
-// When that space has several repos, it prints the cards of all of them, and why for each repo whose cards it can't read. With none, it still prints the last three. Of the
+// When that space has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, and the teams whose issues are theirs. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -29,8 +29,8 @@ import { routines } from "../../../src/routine/routine.ts";
 import { readRuns } from "../../../src/runner/runs.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
 import { HiveError, saidBy } from "../../../src/error.ts";
-import { SpacesUnread, openedRepos, repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
-import type { OtherRepo } from "../../../src/space/space.ts";
+import { SpacesUnread, linkedRepos, openedRepos, repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
+import type { LinkedRepo, OtherRepo } from "../../../src/space/space.ts";
 import { checkoutOf } from "../../../src/git/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
@@ -131,6 +131,16 @@ export interface UnreadRepo {
   why: string;
 }
 
+/** What a space with several repos has to list the issues of all of them, and to start one. */
+export interface Across {
+  /** The space's folder, where `hive run` starts an issue in the repo that its `Repo/` label names. */
+  folder: string;
+  /** The key of each Linear team that a repo of the space names in the `issues` of its hive.yaml, on origin's default branch as last fetched, once each. */
+  teams: string[];
+  /** Each repo that git opens, with the names of all of its links, any of which a `Repo/` label can have. */
+  repos: LinkedRepo[];
+}
+
 /** All that a step said as it ended, or why its session gave no answer. */
 export interface Said {
   step: string;
@@ -201,24 +211,34 @@ export interface Dispatcher {
 
 /**
  * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, its watch, and the command that starts a card there, once its issue's name is added at the end.
- * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
- * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, and `repos` has each that git opens by name and main folder, for a chat to be told too. Everywhere else, and when git opens fewer than two of them, `repos` is null. The rest is as with no repo there, since it is for one.
+ * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards, the label and the command of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
+ * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the folder that the command that starts a card runs in there, with what its issues are listed by. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
  * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is.
  */
-export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null; repos: OtherRepo[] | null; unread: UnreadRepo[] } {
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[] } {
   const spaces = folders.map(oneRepoOf);
   const space = folders.find((_, i) => spaces[i] !== null) ?? null;
-  const none = { repo: null, label: null, cards: [], watch: null, start: null, space, repos: null, unread: [] };
+  const none = { repo: null, label: null, cards: [], watch: null, start: null, space, repos: null, across: null, unread: [] };
   for (const [i, folder] of folders.entries()) {
-    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null, repos: null, unread: [] };
+    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null, repos: null, across: null, unread: [] };
     const found = spaces[i] ?? null;
     if (found === null) continue;
-    if (found.repo !== null) return { ...cardsIn(found.repo), space, noRepo: null, repos: null, unread: found.unread };
-    const { cards, unread } = cardsAcross(found.repos ?? []);
-    return { ...none, cards, noRepo: found.noRepo, repos: found.repos, unread: [...found.unread, ...unread] };
+    if (found.repo !== null) return { ...cardsIn(found.repo), space, noRepo: null, repos: null, across: null, unread: found.unread };
+    if (found.repos === null) return { ...none, noRepo: found.noRepo, unread: found.unread };
+    const { cards, unread } = cardsAcross(found.repos);
+    // Not by spaceLabel, which can't tell the space of a repo that is in another one too.
+    const label = `Space/${path.basename(path.resolve(folder))}`;
+    return { ...none, label, cards, start: [...HIVE, "run"], noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder), unread: [...found.unread, ...unread] };
   }
   return { ...none, noRepo: null };
+}
+
+/** What the space in `folder`, which has several repos, has for the issues of all of them. `github` is no team, and a repo that names no place adds none. */
+function acrossOf(folder: string): Across {
+  const repos = linkedRepos(folder);
+  const teams = repos.flatMap((repo) => issuesOf(repo.folder) ?? []).filter((place) => place !== "github");
+  return { folder, teams: [...new Set(teams)], repos };
 }
 
 /** Of a space's folder, its one repo, or why it has none, which hive says as a HiveError, with those that git opens when they are several. `unread` has those that git can't open, which hive doesn't count when it looks for the one. Null when the folder is no space's. */
@@ -295,7 +315,7 @@ function routinesToStart(): Routines["can"] {
 }
 
 /**
- * Where the repo's hive.yaml says a routine's card goes, in the commit that origin's default branch was on when it was
+ * Where the repo's hive.yaml says a routine's card goes, whose team also has the repo's issues, in the commit that origin's default branch was on when it was
  * last fetched, as refs/remotes/origin/HEAD names it. Origin isn't asked, as the panel asks no network. Null when that
  * names no place, or when there is no such ref or file, or the file can't be used, as hive do would then say.
  */
