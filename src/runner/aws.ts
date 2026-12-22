@@ -6,8 +6,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { HiveError, saidBy } from "../error.ts";
 
-/** How long aws has to answer, in milliseconds. */
-const LIMIT = 30_000;
+/** How long aws has to answer when no other limit is given, in milliseconds. */
+export const LIMIT = 30_000;
 
 /** That aws failed or gave no answer. Its message is for a command that only asks AWS something. */
 export class AwsError extends HiveError {
@@ -26,7 +26,10 @@ export class AwsError extends HiveError {
   }
 }
 
-/** Runs aws with these arguments, without blocking this process, and gives back the JSON that it answers with. It throws a HiveError when there is no aws and when its answer isn't JSON, and an AwsError when aws fails or gives no answer within `limit`. */
+/** That aws did what it was asked, but its answer isn't JSON. */
+export class UnreadableAnswer extends HiveError {}
+
+/** Runs aws with these arguments, without blocking this process, and gives back the JSON that it answers with. It throws a HiveError when there is no aws, an AwsError when aws fails or gives no answer within `limit`, and an UnreadableAnswer when its answer isn't JSON. */
 export async function aws(args: string[], limit = LIMIT): Promise<unknown> {
   let said: string;
   try {
@@ -42,6 +45,6 @@ export async function aws(args: string[], limit = LIMIT): Promise<unknown> {
   try {
     return JSON.parse(said);
   } catch {
-    throw new HiveError("hive can't read what aws answered, since it isn't JSON.");
+    throw new UnreadableAnswer("hive can't read what aws answered, since it isn't JSON.");
   }
 }

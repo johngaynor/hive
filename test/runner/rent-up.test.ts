@@ -80,8 +80,11 @@ const NOT_THERE = refusal("InvalidLaunchTemplateName.NotFoundException", "The sp
 const NOT_ALLOWED = refusal("UnauthorizedOperation", "You are not authorized to perform this operation");
 const skipped = (template: string) => `There is no launch template called ${template} at AWS, so it is skipped.\n`;
 
-/** Each row is what AWS answers for a template that doesn't launch, the arguments, the launches tried, each with the template, the name and the price at that moment, and how the command ends. */
-const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried: [template: string, name: string, price: string][], ends: { status: number; stdout: string; stderr: string }, prices: string][] = [
+/** What hive says of a dispatcher that answers with an error. */
+const NO_STANDS = "The dispatcher didn't say how its machines stand. It answered with 500.\n";
+
+/** Each row is what AWS answers for a template that doesn't launch, the arguments, the launches tried, each with the template, the name and the price at that moment, how the command ends, and the prices then. Last come the question from which on a dispatcher that runs answers with an error, and what aws prints for a launch, where the row needs them. */
+const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried: [template: string, name: string, price: string][], ends: { status: number; stdout: string; stderr: string }, prices: string, more?: { fails?: number; prints?: string }][] = [
   [
     "goes on when there is no room for the first template and the second isn't there",
     { [ARM]: NO_ROOM, [X86]: NOT_THERE },
@@ -130,12 +133,40 @@ const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried
     { status: 1, stdout: "", stderr: "hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.\n" },
     "",
   ],
+  [
+    "still says what AWS said to the first template when the sign-in ends before the second",
+    { [ARM]: NO_ROOM, [X86]: "Unable to locate credentials" },
+    [],
+    [[ARM, "rent-1", "0.16"], [X86, "rent-1", "0.19"]],
+    { status: 1, stdout: "", stderr: `No machine was rented as rent-1. AWS said:\n  ${ARM}: ${NO_ROOM}\nhive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.\n` },
+    "",
+  ],
+  ...([["tier", 4], ["price", 5]] as const).map(([what, fails]): (typeof TRIES)[number] => [
+    `says what AWS said, and leaves no price, when the dispatcher fails as the ${what} for the second template is set`,
+    { [ARM]: NO_ROOM },
+    [],
+    [[ARM, "rent-1", "0.16"]],
+    { status: 1, stdout: "", stderr: `No machine was rented as rent-1. AWS said:\n  ${ARM}: ${NO_ROOM}\n${NO_STANDS}` },
+    "",
+    { fails },
+  ]),
+  [
+    "tries no other template and keeps the price when aws launches a machine but its answer can't be read",
+    {},
+    [],
+    [[ARM, "rent-1", "0.16"]],
+    { status: 1, stdout: "", stderr: "hive can't read what aws answered, since it isn't JSON. So hive can't tell whether rent-1 was launched from hive-rent-arm64. See whether hive rent lists it before you rent again.\n" },
+    "0.16 ubuntu@rent-1\n",
+    { prints: "Hello" },
+  ],
 ];
 
-for (const [what, refuses, args, tried, ends, prices] of TRIES) {
+for (const [what, refuses, args, tried, ends, prices, { fails, prints } = {}] of TRIES) {
   test(`hive rent up ${what}`, async (t) => {
-    ownHome(t, "exit 0");
-    const launches = launchingAws(t, { refuses });
+    let asked = 0;
+    if (fails === undefined) ownHome(t, "exit 0");
+    else await fakeDispatcher(t, (to) => to.writeHead(++asked < fails ? 200 : 500).end(JSON.stringify({ workers: [], waiting: [] })));
+    const launches = launchingAws(t, { refuses, ...(prints === undefined ? {} : { prints }) });
     assert.deepEqual(await rentUp(...args), ends);
     const calls = launches();
     assert.deepEqual(calls.map((call) => call.args), tried.map(([template, name]) => launch(template, name)));
@@ -159,12 +190,44 @@ test("a launch that aws never answers may have worked, so hive tries nothing els
   assert.deepEqual([said, launches().length, kept("prices")], [[], 1, "0.16 ubuntu@rent-1\n"]);
 });
 
+test("hive rent up still says what AWS said when the price can't be taken away, and that it may still be there", async (t) => {
+  const home = ownHome(t, "exit 0");
+  launchingAws(t, { refuses: { [ARM]: NOT_ALLOWED }, breaksPrices: true });
+  const { status, stdout, stderr } = await rentUp();
+  assert.deepEqual([status, stdout], [1, ""]);
+  const [first, second, third] = stderr.split("\n");
+  assert.deepEqual([first, second], ["No machine was rented as rent-1. AWS said:", `  ${ARM}: ${NOT_ALLOWED}`]);
+  assert.ok(third!.startsWith(`Its price may still be there. The prices of the rented machines can't be read from ${home}/.hive/dispatcher/prices: EISDIR`), third);
+});
+
+/** Each row is how aws fails to list the machines after a launch. */
+for (const [what, listing] of [["fails", "Unable to locate credentials"], ["never answers", "never"]] as const) {
+  test(`a machine that was launched stays rented when aws ${what} as hive waits for it to be listed, and hive waits no longer than its limit`, async (t) => {
+    ownHome(t, "exit 0");
+    launchingAws(t, { listing });
+    const said: string[] = [];
+    const start = Date.now();
+    await rentMachines("1", (line) => said.push(`${line}\n`), { launch: 10_000, listed: 1000, look: 10 });
+    const took = Date.now() - start;
+    assert.deepEqual([said, kept("prices")], [[rented("rent-1")], "0.16 ubuntu@rent-1\n"]);
+    assert.ok(took >= 1000 && took < 15_000, `it took ${took} ms`); // One look alone may take 30 seconds elsewhere.
+  });
+}
+
 const names = (count: number) => Array.from({ length: count }, (_, i) => `rent-${i + 1}`);
 const full = (count: number) => `hive rents 32 machines at most, rent-1 to rent-32, and ${count} are rented now.\n`;
 const noCount = (count: string) => `hive rent up takes a whole number from 1 up, such as 2, and ${count} is none.\n`;
 
-/** Each row is the arguments, the stand-in for aws, which gives back the launches that were tried, and what the command says. */
-const REFUSED: [what: string, args: string[], aws: (t: TestContext) => () => unknown[], stderr: string][] = [
+/** Each row is the arguments, the stand-in for aws, which gives back the launches that were tried, what the command says, and the status and the workers that a dispatcher answers with, where one runs. */
+const REFUSED: [what: string, args: string[], aws: (t: TestContext) => () => unknown[], stderr: string, dispatcher?: [status: number, workers: object[]]][] = [
+  [
+    "a machine when the dispatcher is of an older hive, which can't say who is connected,",
+    [],
+    (t) => launchingAws(t, {}),
+    "The dispatcher is of an older hive, so it can't say whether ubuntu@rent-1 is connected. Stop it, then start it again.\n",
+    [200, [{ ...worker, name: "ubuntu@rent-1" }]],
+  ],
+  ["a machine when the dispatcher answers with an error,", [], (t) => launchingAws(t, {}), NO_STANDS, [500, []]],
   ["2 more than 31", ["2"], (t) => launchingAws(t, { rented: names(31) }), full(31)],
   ["1 more than 32", [], (t) => launchingAws(t, { rented: names(32) }), full(32)],
   ["33", ["33"], (t) => launchingAws(t, {}), full(0)],
@@ -189,9 +252,10 @@ const REFUSED: [what: string, args: string[], aws: (t: TestContext) => () => unk
   ],
 ];
 
-for (const [what, args, aws, stderr] of REFUSED) {
+for (const [what, args, aws, stderr, dispatcher] of REFUSED) {
   test(`hive rent up refuses ${what} with exit 1, and leaves the tiers and prices as they were`, async (t) => {
-    ownHome(t, "exit 0");
+    if (dispatcher === undefined) ownHome(t, "exit 0");
+    else await fakeDispatcher(t, (to) => to.writeHead(dispatcher[0]).end(JSON.stringify({ workers: dispatcher[1], waiting: [] })));
     keepBefore();
     const launches = aws(t);
     assert.deepEqual(await rentUp(...args), { status: 1, stdout: "", stderr });

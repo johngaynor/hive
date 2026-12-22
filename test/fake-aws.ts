@@ -39,6 +39,12 @@ export interface Launching {
   refuses?: Record<string, string>;
   /** How many times AWS lists the machines after a launch without the one that was launched. */
   lag?: number;
+  /** What aws prints for a machine that it launched, when that isn't what AWS answers. */
+  prints?: string;
+  /** What aws says on stderr when it is to list the machines after a try to launch one, or `never` for no answer. Without it, it lists them. */
+  listing?: string;
+  /** Whether each try to launch a machine leaves the dispatcher's prices so that they can't be read. */
+  breaksPrices?: boolean;
 }
 
 /** A try to launch a machine: the arguments of aws, and the dispatcher's tiers and prices as they were then. */
@@ -49,12 +55,18 @@ export interface Launch {
 }
 
 /** Puts an aws first on the PATH that launches a machine from each template but those in `refuses`, and lists the machines that it launched. Gives back each try to launch one so far. */
-export function launchingAws(t: TestContext, { rented = [], refuses = {}, lag = 0 }: Launching): () => Launch[] {
+export function launchingAws(t: TestContext, { rented = [], refuses = {}, lag = 0, prints = '{"Instances":[{}]}', listing, breaksPrices = false }: Launching): () => Launch[] {
   const script = `[ -z "\${AWS_PAGER-unset}" ] || { echo "aws may page" >&2; exit 1; }
+fails() {
+  [ "$(cat "$1")" != never ] || exec sleep 60
+  cat "$1" >&2
+  exit 254
+}
 kept() { cat "$HOME/.hive/dispatcher/$1" 2> /dev/null | tr '\\n' ','; }
 lists() { wc -l < "$0-lists" | tr -d ' '; }
 case "$1 $2" in
   "ec2 describe-instances")
+    [ ! -e "$0-launches" ] || [ ! -e "$0-listing" ] || fails "$0-listing"
     echo >> "$0-lists"
     now=$(lists)
     printf '{"Reservations":[{"Instances":['
@@ -68,20 +80,19 @@ case "$1 $2" in
     ;;
   "ec2 run-instances")
     printf '%s\\t%s\\t%s\\n' "$*" "$(kept tiers)" "$(kept prices)" >> "$0-launches"
+    ${breaksPrices ? 'rm "$HOME/.hive/dispatcher/prices" && mkdir "$HOME/.hive/dispatcher/prices"' : ":"}
     refusal="$0-\${4#LaunchTemplateName=}"
-    if [ -e "$refusal" ]; then
-      [ "$(cat "$refusal")" != never ] || exec sleep 60
-      cat "$refusal" >&2
-      exit 254
-    fi
+    [ ! -e "$refusal" ] || fails "$refusal"
     name=\${6#*Key=Name,Value=}
     echo "$(lists) \${name%%\\}*}" >> "$0-machines"
-    echo '{"Instances":[{}]}'
+    cat "$0-prints"
     ;;
   *) exit 2 ;;
 esac`;
   const aws = path.join(commands(t, { aws: script }), "aws");
   writeFileSync(`${aws}-lists`, "");
+  writeFileSync(`${aws}-prints`, prints);
+  if (listing !== undefined) writeFileSync(`${aws}-listing`, listing);
   writeFileSync(`${aws}-machines`, rented.map((name) => `-${lag + 1} ${name}\n`).join(""));
   for (const [template, says] of Object.entries(refuses)) writeFileSync(`${aws}-${template}`, says);
   return () => (existsSync(`${aws}-launches`) ? readFileSync(`${aws}-launches`, "utf8").split("\n").slice(0, -1) : []).map((line) => {

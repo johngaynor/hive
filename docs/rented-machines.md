@@ -203,13 +203,16 @@ It launches from the first of these launch templates that AWS has room for. [Mak
 - **It goes on to the next template only when AWS has no room for the machine or the spot quota is used up.** A template that isn't there is skipped, and hive says so. When AWS refuses for any other reason, hive tries no other template.
 - **When no template gives a machine,** it ends with 1, says what AWS said to each that it tried, and takes the machine's price away again. It then rents no more, and those that it rented before stay.
 - **hive rents 32 machines at most.** With more in all, it rents none and ends with 1.
-- **When `aws` gives no answer to a launch in 2 minutes,** the machine may be there or not. hive then ends with 1 and leaves the price, so look with `hive rent` before you rent again.
+- **When something else goes wrong before the launch,** such as a dispatcher that runs but can't answer, it ends with 1 and takes the price away too. It says what went wrong, after what AWS said to any template before.
+- **When `aws` gives no answer to a launch in 2 minutes, or one that hive can't read,** the machine may be there or not. hive then ends with 1 and leaves the price, so look with `hive rent` before you rent again.
 - **One hive rents at a time,** and another waits for it. AWS may list a new machine only some time after its launch, so the command goes on until it does, for about a minute at most.
 
-**hive uses this computer's own sign-in at AWS.** It runs the `aws` command, and gives it no profile, key or region, so `aws` uses what the computer has. When it can't, `hive rent` and `hive rent up` end with 1 and say why:
+**hive uses this computer's own sign-in at AWS.** It runs the `aws` command, and gives it no profile, key or region, so `aws` uses what the computer has. Both `hive rent` and `hive rent up` start by asking AWS which machines are rented. When that fails, they end with 1 and say why:
 
 - With no `aws` command: `hive rents machines with the aws command, and there is none here. Install the AWS CLI and sign in.`
-- When `aws` fails, such as with no sign-in or one that has ended, or gives no answer in 30 seconds: `hive can't reach AWS with this computer's sign-in: <what aws said, in one line>. Sign in, such as with aws sso login or aws configure, and run this again.` A permission or a region that is missing is said there too.
+- When `aws` fails, such as with no sign-in or one that has ended, or gives no answer in 30 seconds: `hive can't reach AWS with this computer's sign-in: <what aws said, in one line>. Sign in, such as with aws sso login or aws configure, and run this again.` A region that is missing is said there too, and so is the permission `ec2:DescribeInstances`.
+
+A launch that AWS refuses, such as for want of one of the other permissions below, is said as `No machine was rented as rent-1. AWS said:`, with a line for each template that was tried.
 
 The sign-in needs these permissions, as a policy. The last lets it give the machines [their role](#make-an-image), `hive-rent`, and no other:
 
