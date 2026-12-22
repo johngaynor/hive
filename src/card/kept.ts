@@ -14,7 +14,7 @@ import { readRun, runnerOf, savedAt } from "./run-file.ts";
 import { keepsServices, wentToEnd } from "./position.ts";
 import type { Run } from "./run-types.ts";
 
-/** Whether `run` ended after a step that keeps the card's services up while its pull request is open. One that isn't at its end, or was broken down, keeps none, whatever its factory. A factory that can't be read any more, or has lost the step, keeps none either. One that can't be expanded now, such as while GitHub can't be reached, or with `fetch` false while an import isn't fetched yet, doesn't say, so that throws why. */
+/** Whether `run` ended after a step that keeps the card's services up while its pull request is open. One that didn't go to its end, as wentToEnd says, keeps none, whatever its factory. A factory that can't be read any more, or has lost the step, keeps none either. One that can't be expanded now, such as while GitHub can't be reached, or with `fetch` false while an import isn't fetched yet, doesn't say, so that throws why. */
 export function keeps(run: Run, options?: { fetch?: boolean }): boolean {
   if (!wentToEnd(run)) return false;
   const plain = plainOf(run, options);

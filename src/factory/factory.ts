@@ -114,6 +114,9 @@ export const END = "end";
 /** OFS's `workerRole` of a worker that reviews, which is how hive tells a reviewer, whatever the factory names its steps and workers. */
 export const REVIEW_ROLE = "review";
 
+/** How a problem ends that only leads to those after it, which are what is wrong with a factory that this one imports. */
+export const LEADS = "can't be used:";
+
 /** A factory that can't be used, with everything found wrong with it. */
 export class FactoryError extends HiveError {
   readonly problems: string[];
@@ -123,9 +126,8 @@ export class FactoryError extends HiveError {
   constructor(folder: string, problems: string[]) {
     super(`${folder} can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
     this.problems = problems;
-    // A problem that ends in a colon only leads to those after it, such as what is wrong with a factory that this one imports.
-    const first = problems.find((problem) => !problem.endsWith(":")) ?? problems[0] ?? "";
-    this.inOneLine = `${folder} can't be used: ${first.split("\n")[0]!.replace(/:$/, "")}`; // YAML's first line ends in one too, before the lines that show the place.
+    const first = problems.find((problem) => !problem.endsWith(LEADS)) ?? "";
+    this.inOneLine = `${folder} can't be used: ${first.replace(/:$/, "")}`; // What is wrong with a file's YAML ends in a colon, as readYaml gives it.
   }
 }
 

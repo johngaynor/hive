@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
-import { FactoryError, LABEL, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
+import { FactoryError, LABEL, LEADS, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
 import type { Worker } from "./factory.ts";
 import { fetchImport, readImports } from "./imports.ts";
 import type { Import } from "./imports.ts";
@@ -344,7 +344,7 @@ function readShared(one: Import, fetch: boolean): Shared | { problems: string[] 
 
     const named = path.basename(at);
     const why = [
-      ...problemsOf(root, `the factory in ${where} of ${repo} can't be used:`),
+      ...problemsOf(root, `the factory in ${where} of ${repo} ${LEADS}`),
       ...blueprints.filter((name) => name !== named).map((name) => `it selects the blueprint ${name}, and ${where} gives only ${named}`),
       ...one.workers.filter((name) => found !== null && !workers.some((worker) => worker.name === name)).map((name) => `it selects the worker ${name}, and ${where} has no workers/${name}/worker.md`),
     ];

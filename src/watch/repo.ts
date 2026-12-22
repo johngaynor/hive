@@ -42,10 +42,11 @@ async function update({ repo, on }: Watch): Promise<Status | null> {
  * after a step with `x-keep-services: true`, while what the watch last saw of
  * its pull request is that it is open, or nothing yet, or that GitHub couldn't
  * be asked. It comes down once that pull request is closed, merged or not
- * there. While the factory of a run that is at its end, and wasn't broken down,
+ * there. While the factory of a run that went to its end, as wentToEnd says,
  * can't be expanded, its stack is left too, since only the factory says whether
- * the step keeps it. A run that was sent back from its end isn't at it. Each
- * that it brings down is noted by its card. It runs only for a repo whose
+ * the step keeps it. That of any other run comes down then, such as one that was
+ * sent back from its end, or waits there for the issues of its failed cases.
+ * Each that it brings down is noted by its card. It runs only for a repo whose
  * hive.yaml names services, since only those have stacks. When Docker can't be
  * asked, or a stack can't be brought down, it says why once, until that changes,
  * and tries again on the next pass. It never fails.

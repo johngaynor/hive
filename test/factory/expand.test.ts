@@ -415,6 +415,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["imports a factory with a folder in the place of a prompt", { shared: asFolder("stages/plan.md"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: factory.yaml plan: its prompt stages/plan.md ${IS_FOLDER}`] }],
   ["imports a factory with a folder in the place of a worker.md", { shared: asFolder("workers/reviewer/worker.md"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: workers/reviewer/worker.md: it ${IS_FOLDER}`] }],
   ["imports a factory with a folder in the place of its factory.yaml", { shared: asFolder("factory.yaml"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: factory.yaml: it ${IS_FOLDER}`] }],
+  ["imports a factory with a worker.md whose settings aren't YAML", { shared: reviewer("description: 'Theirs"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: workers/reviewer/worker.md: Missing closing 'quote at line 2, column 1:`] }],
   ["imports a factory with a file in the place of workers", { shared: workersIsFile, problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: ${NOT_A_FOLDER} '${importedAt(sha)}/workers'`] }],
   ["imports a factory with a link to nothing in its workers", { shared: (factory) => symlinkSync("nowhere", path.join(factory, "workers/other")), problems: () => isLink("workers/other") }],
   // Its own files, none of which is passed over for the shared one.
@@ -580,9 +581,11 @@ for (const [what, { shared, local, problems }] of WRONG) {
     try {
       assert.throws(() => expanded(folder), (error) => {
         assert.ok(error instanceof FactoryError, String(error));
-        assert.deepEqual(error.problems, problems(sha, folder));
+        const all = problems(sha, folder);
+        assert.deepEqual(error.problems, all);
         assert.ok(error.message.startsWith(`${folder} can't be used:\n- `), error.message);
-        assert.doesNotMatch(error.inOneLine, /:$|\n/, "it names a cause");
+        const cause = all.find((problem) => !problem.endsWith(`the factory in ${IN} of acme/parts at ${sha} can't be used:`))!;
+        assert.equal(error.inOneLine, `${folder} can't be used: ${cause.replace(/:$/, "")}`);
         return true;
       });
     } finally {

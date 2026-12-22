@@ -1,12 +1,12 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileOf, git, ignoreFile } from "../../src/git/git.ts";
 import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
-import type { Handoff } from "../../src/card/run-types.ts";
+import type { CaseCard, Handoff } from "../../src/card/run-types.ts";
 import { END } from "../../src/factory/factory.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
@@ -51,6 +51,14 @@ function unexpandable({ folder }: ReturnType<typeof withServices>, t: TestContex
 const CANT_EXPAND = /^\S+: Couldn't bring down every stack of services that no card needs: \/\S+ can't be used: imports\/base\.yaml: git couldn't fetch 0{40} of acme\/parts: [^/]*not our ref 0{40}$/;
 
 const NO_RUN = "a-card: Brought down its services, hive-a-card, since no run of it goes on";
+
+/** A failed case that the pr step gave a card for, which hive put in an issue. */
+const CASE: CaseCard = {
+  title: "Fix the timer test",
+  text: "It timed out on CI.",
+  case: "test/timer.test.ts > the timer ends",
+  put: { issue: { id: "id-21", name: "LAB-21", title: "Fix the timer test", link: "https://linear.app/acme/issue/LAB-21" }, how: "made", labelled: true, readsLabels: true, start: { started: "research" } },
+};
 
 /** What docker was asked to do to the stacks, besides listing them. */
 const downs = (calls: string[]) => calls.filter((call) => call.startsWith("compose "));
@@ -99,6 +107,25 @@ const STACKS: [what: string, make: (card: ReturnType<typeof withServices>, t: Te
     (card, t) => unexpandable(card, t, handoff("pr", END, { answers: ["Approved"] })),
     null,
     CANT_EXPAND,
+  ],
+  ["whose card waits for the issues of its failed cases, while its factory can't be expanded", (card, t) => unexpandable(card, t, handoff("pr", null, { needsHuman: true, cards: [CASE], blocking: {} })), NO_RUN],
+  [
+    "whose card ended after a step that keeps them, once its factory has lost an earlier step of it",
+    ({ folder }) => {
+      saveRun({ ...readRun(folder)!, handoffs: [handoff("gone", "pr"), opened] });
+      return { project: "hive-a-card", worktree: folder };
+    },
+    NO_RUN,
+  ],
+  [
+    "whose card ended after a step that keeps them, once its factory can't be read",
+    ({ folder }, t) => {
+      const factory = copyOfFactory(t);
+      rmSync(path.join(factory, "factory.yaml"));
+      saveRun({ ...readRun(folder)!, factory });
+      return { project: "hive-a-card", worktree: folder };
+    },
+    NO_RUN,
   ],
   [
     "whose card a hive runs, in a step that needs them",

@@ -564,10 +564,10 @@ for (const [what, end, problem] of NO_ROUTINE) {
 
 /** Each row is the problems of a factory, and the one that it is told by in one line. */
 const IN_ONE_LINE: [what: string, problems: string[], told: string][] = [
-  ["one problem", ["factory.yaml: it has hooks"], "factory.yaml: it has hooks"],
   ["two problems", ["factory.yaml: it has hooks", "workers/one: it has params"], "factory.yaml: it has hooks"],
-  ["a problem of several lines, the first of which ends in a colon", ["factory.yaml: bad indentation at line 2:\n\n  a: b: c\n     ^", "workers/one: it has params"], "factory.yaml: bad indentation at line 2"],
+  ["a file that isn't YAML, whose problem ends in a colon, and another problem", ["workers/one/worker.md: Missing closing 'quote at line 2, column 1:", "workers/two: it has params"], "workers/one/worker.md: Missing closing 'quote at line 2, column 1"],
   ["a line that leads to the problems of the factory that it imports", ["base.yaml: the factory in it can't be used:", "base.yaml: plan goes to nowhere", "base.yaml: it has hooks"], "base.yaml: plan goes to nowhere"],
+  ["such a line before a file that isn't YAML", ["base.yaml: the factory in it can't be used:", "base.yaml: workers/one/worker.md: Missing closing 'quote at line 2, column 1:", "base.yaml: it has hooks"], "base.yaml: workers/one/worker.md: Missing closing 'quote at line 2, column 1"],
 ];
 for (const [what, problems, told] of IN_ONE_LINE) {
   test(`in one line, a factory with ${what} is told by the first that says what is wrong`, () => {

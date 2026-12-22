@@ -4,7 +4,7 @@ import { existsSync, readFileSync, renameSync, utimesSync, writeFileSync } from 
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { readRun, saveRun, savedAt } from "../../src/card/run-file.ts";
+import { lockRun, readRun, saveRun, savedAt } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { pass } from "../../src/watch/watch.ts";
@@ -66,6 +66,19 @@ test("a card whose factory has come to expand to one without its step stays as i
   assert.match((await pass(watch))[0]!.text, /^build is running, since /);
   await idle(watch);
   wentOn(readRun(folder)!, factory);
+});
+
+test("the list says what a card that a hive runs does by what its factory has come to expand to, or why that can't be expanded, and leaves its run as it was", async (t) => {
+  const { folder, watch, factory } = extendedSince(t);
+  t.after(lockRun(folder)!);
+  const before = readFileSync(runFile(folder), "utf8");
+  assert.match((await pass(watch))[0]!.text, /^build is running, since \d\d:\d\d$/);
+
+  const gone = "0".repeat(40);
+  strict(factory, gone);
+  const { text } = (await pass(watch))[0]!;
+  assert.ok(text.startsWith(`${factory} can't be used:\n- imports/base.yaml: git couldn't fetch ${gone} of acme/parts: `), text);
+  assert.equal(readFileSync(runFile(folder), "utf8"), before);
 });
 
 test("cards whose factory can't be expanded take no step and stay as they were, with its problems in the list and one fetch a pass, and go on once it can be", async (t) => {
