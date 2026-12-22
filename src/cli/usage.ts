@@ -104,7 +104,10 @@ export const USAGE = `Usage:
   hive rent level <level>     Have the dispatcher rent a machine at AWS for each run that waits, and give each back once it is idle:
                               low rents 5 at most and gives each back after 3 minutes with no run, moderate rents 8 and gives back after 10,
                               and off, as it is until you set another, rents none and gives each back as soon as it has no run
-  hive rent level             Say the level, how many machines are rented, and why when AWS can't be reached
+  hive rent level <level> --for <time>
+                              The same for a while, such as 30m or 2h, after which the level before holds again
+  hive rent level             Say the level, until when it holds if it was set for a while, how many machines are rented,
+                              and why when AWS can't be reached
   hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
                               The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
