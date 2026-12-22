@@ -77,7 +77,12 @@ If hive ended the run because no test had reported for 5 minutes, because it sti
 
 ## 4. Commit
 
-Commit on the card's branch, by the repo's own rules for commits: your work before the merge in section 3, the merge itself, and each fix after a failed run. Where the repo has none, write a Conventional Commits message whose type is the card's type, such as `feat: export orders as CSV`.
+Commit on the card's branch, by the repo's own rules for commits: your work before the merge in section 3, the merge itself, and each fix after a failed run.
+<slot name="commit_message" description="How a commit message is written where the repo has no rules for it.">
+<default>
+Where the repo has none, write a Conventional Commits message whose type is the card's type, such as `feat: export orders as CSV`.
+</default>
+</slot>
 
 - Leave nothing behind: `git status` shows no changes when you are done.
 - Don't skip the repo's commit hooks. If a hook refuses the commit, fix what it names, and commit again. When you or a hook changed a file since your last run of the tests, run `hive test --changed` again, so that it has tested the last commit.
@@ -112,3 +117,5 @@ In a later round, say what was done for each item the reviewer found not met and
 | Tests still fail after you have tried what you can | Hand off as failed, with the failing tests and what you tried. Leave the fix you were trying uncommitted |
 
 If something fails that isn't on this list, hand off as failed, with what went wrong and what you already tried, and leave the work as it is for the human. Don't work around it.
+
+<slot name="additional_instructions" description="More instructions for this step."/>

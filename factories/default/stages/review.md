@@ -97,7 +97,12 @@ Each finding opens with one line in this form, so that its class is always named
 
 Under that line, name the other places the same class of bug occurs in the change, if any.
 
-Put the most severe first. Leave out style, preferences and anything you could not tie to a failure, but for a repeated test case.
+Put the most severe first.
+<slot name="review_leave_out" description="What the review doesn't report.">
+<default>
+Leave out style, preferences and anything you could not tie to a failure, but for a repeated test case.
+</default>
+</slot>
 
 ## 4. Check the commits
 
@@ -194,3 +199,5 @@ Then choose what comes next. The first of these comes before the others, and **N
 ## If something goes wrong
 
 If something fails that this prompt doesn't cover, hand off as failed, with what went wrong and what you already tried. Don't work around it.
+
+<slot name="additional_instructions" description="More instructions for this step."/>

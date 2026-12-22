@@ -37,9 +37,22 @@ When a resolution would change what a Done when item says, you cannot settle it.
 ## 3. Push the branch and open the pull request
 
 1. Push the card's branch: `git push -u origin <branch>`. It is never forced: no `--force` and no `--force-with-lease`. If the push is refused though you took in what the branch had on GitHub, don't force it, pull or rebase: hand off as failed, with what git said.
-2. Write the title by the repo's rules. Where it has none, write it as the build step's commits are written, such as `feat: export orders as CSV`.
+2. Write the title by the repo's rules.
+   <slot name="pr_title" description="What the title is where the repo has no rules for it.">
+   <default>
+   Where it has none, write it as the build step's commits are written, such as `feat: export orders as CSV`.
+   </default>
+   </slot>
 3. Write the description, by the repo's template where it has one. It holds, in this order:
-   - **What the card is**, in a line. Where the card has a link of its own, on a line that starts `Link:` under its title, give that link on the next line. Put no word such as `Closes` or `Fixes` before it, since that would close the issue when the pull request merges.
+   - **What the card is**, in a line. Where the card has a link of its own, on a line that starts `Link:` under its title, give that link on the next line.
+     <choice name="issue_link" default="link_only" description="Whether the pull request closes the card's issue as it merges.">
+     <when value="link_only" description="Give the link alone.">
+     Put no word such as `Closes` or `Fixes` before it, since that would close the issue when the pull request merges.
+     </when>
+     <when value="closes" description="Put Closes before the link.">
+     Put `Closes` before it, so that the issue closes when the pull request merges.
+     </when>
+     </choice>
    - **Try it:** a section which walks the human through the whole card, end to end in one pass, so that they know what to expect once it merges and can try it by hand. Write it from the diff and the Review. It opens with a start state, on a line that starts `Start:`: how to get onto the change after the merge, as section 1 found, such as pulling the default branch or running an update command, and on the card's branch before it, then anything to set up first. Then come numbered steps, each with the exact command or click and what the human should see after it. No one has run these steps, so say so in one line under them, and a step no one ran never reads as checked. A change with nothing to see, such as a refactor or a chore, has one line in place of the start state and the steps, `**Try it:** nothing to see; <what should behave the same as before>.`, and no invented steps.
    - **Done when:** each Done when item, in the card's words, with how the review step showed it, taken from the Review. An item for the human says what is left to the human: what to run, and what they should see.
    - **Proof:** only when a hand-off names a folder where `hive test` kept Playwright's output of a run. Each such folder, as the hand-off gives its path, with the step whose run it was and what it holds, such as `1 trace, 3 screenshots, 0 videos`. They are on this Mac only, so say that they are there for the human to open. For the folder of the qa step, which tried the change in the running app, also list each Done when item that it saw work, as its hand-off gives them, with what the check did, and each item that it didn't try, with why, as one that nobody has tried in the app.
@@ -113,3 +126,5 @@ When the branch had no pull request yet, as for a conflict before the first push
 | A pull request was closed without merging | Don't reopen it or open another. Hand off as needs-human, asking whether to stop here |
 
 If something fails that isn't on this list, hand off as failed, with what went wrong and what you already tried. Don't work around it, and never merge a pull request to get past it.
+
+<slot name="additional_instructions" description="More instructions for this step."/>

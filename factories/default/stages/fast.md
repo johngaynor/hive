@@ -45,7 +45,13 @@ Make the change with its tests, and commit it, by the same rules for commits and
 
 Before you add a test case, read the cases in its file. When one takes the same path and differs only in an input, add the new input as a row of that case. When one already checks all that the new case would, add no case.
 
-Commit on the card's branch by the repo's own rules for commits. Where the repo has none, write a Conventional Commits message whose type is the card's, such as `fix: keep the timer from firing twice`. Don't skip the repo's commit hooks: if a hook refuses the commit, fix what it names and commit again. Leave nothing behind: `git status` shows no changes when you are done.
+Commit on the card's branch by the repo's own rules for commits.
+<slot name="commit_message" description="How a commit message is written where the repo has no rules for it.">
+<default>
+Where the repo has none, write a Conventional Commits message whose type is the card's, such as `fix: keep the timer from firing twice`.
+</default>
+</slot>
+Don't skip the repo's commit hooks: if a hook refuses the commit, fix what it names and commit again. Leave nothing behind: `git status` shows no changes when you are done.
 
 When a command is refused and a Done when item can't be shown without it, hand off as needs-human, naming the command in full and each item that needs it.
 
@@ -84,3 +90,5 @@ Your hand-off opens with the Plan, as section 1 wrote it. Then:
 | Tests still fail after you have tried what you can | Hand off as failed, with the failing tests and what you tried. Leave the fix you were trying uncommitted |
 
 If something fails that isn't on this list, hand off as failed, with what went wrong and what you already tried, and leave the work as it is for the human. Don't work around it.
+
+<slot name="additional_instructions" description="More instructions for this step."/>
