@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Has a rented machine at AWS take hive's test runs, with nobody signed in to
 # it: it finds its name and its secrets, joins Tailscale, updates this checkout
-# and installs the worker. The unit that rent/image.sh writes runs it at each
-# boot of a machine made from the image. Safe to run again.
+# and installs the worker. Before all that, it has a timer run rent/end.sh, which
+# shuts the machine down in the end, also when a step here fails. The unit that
+# rent/image.sh writes runs it at each boot of a machine made from the image.
+# Safe to run again.
 #
 # It never shows the workers' token or what it joins Tailscale with, which is an
 # auth key or an OAuth client's secret, nor gives either to a command as an
@@ -158,6 +160,8 @@ update_hive() {
 
 main() {
   local user
+  # The install of the worker tries this again, and fails when it still can't be done.
+  quietly "$checkout/rent/end.sh" install || echo "This machine doesn't end itself, since its timer can't be set up." >&2
   user=$(id -un)
   patiently "reading its name and region from AWS" read_name
   patiently "reading its parameters from Parameter Store" read_parameters
