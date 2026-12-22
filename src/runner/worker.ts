@@ -26,11 +26,15 @@ import { askOrigin } from "../git/origin.ts";
 import { AREAS, IS_SHARD, LIMIT, MOST_WAITING, NOT_RUN, OTHER_HIVE, OVERDUE, OWN, PROTOCOL, SHARD, areasIn, asText, ask, shownName } from "./reach.ts";
 import type { Dispatcher, Line } from "./reach.ts";
 import { git } from "../git/git.ts";
+import { toolsIn } from "./shown.ts";
 import { noting, sandboxSettings, scriptText } from "./tests.ts";
 import { pullDefaultBranch, wrongWith } from "../git/worktree.ts";
 
 /** How long worker.sh has to say whether this machine can take a run, in milliseconds. It is never a limit on a run. */
 const CHECK_LIMIT = 30_000;
+
+/** How long worker.sh has to say what the tests run with here, in milliseconds. It is to be well within the lease, since the dispatcher hears nothing meanwhile. */
+const TOOLS_LIMIT = 10_000;
 
 /** How long the output of a run can be silent once the run has ended, in milliseconds, before the worker goes on without its end. */
 const SILENT = 2000;
@@ -98,6 +102,8 @@ export function keepAwake(): void {
 export async function work({ name, reach, say, stop, hive }: Worker, { again = AGAIN, update = UPDATE_AGAIN } = {}): Promise<boolean> {
   if (stop.aborted) return false;
   const self = { worker: name, id: randomUUID(), version: String(PROTOCOL) };
+  /** What the tests run with here, as it was last read, or "" when that isn't known. */
+  let tools = "";
   /** Lets go of the run that it has or asks for. */
   let drop = () => {};
   const leave = async () => {
@@ -119,24 +125,28 @@ export async function work({ name, reach, say, stop, hive }: Worker, { again = A
   };
   /** Tells the dispatcher how this worker stands, and gives back why that refuses it, or null. */
   const greet = async (unable: string | null) => {
-    const request = ask(reach(), "GET", "/work", { ...self, ...(unable === null ? {} : { unable }) }, AbortSignal.any([stop, AbortSignal.timeout(ANSWERS)]));
+    const request = ask(reach(), "GET", "/work", { ...self, tools, ...(unable === null ? {} : { unable }) }, AbortSignal.any([stop, AbortSignal.timeout(ANSWERS)]));
     request.end();
     return refusal(await answerTo(request));
   };
+  /** Whether it got a run when it last asked for one. */
+  let hadRun = false as boolean;
   /** Asks for a run and does it. Gives back whether all went well, so that it can ask again at once. */
   const takeRun = async () => {
+    hadRun = false;
     const held = new AbortController();
     drop = () => held.abort();
     const limit = setTimeout(drop, HOLDS);
     let letGo = () => {};
     try {
-      const request = ask(reach(), "GET", "/work", { ...self, ready: "yes" }, held.signal);
+      const request = ask(reach(), "GET", "/work", { ...self, tools, ready: "yes" }, held.signal);
       request.end();
       const answer = await answerTo(request);
       clearTimeout(limit);
       const { "x-take": take, "x-lease": lease, "x-checkout": checkout, [AREAS]: areas = "", [SHARD]: given = "" } = answer.headers as Record<string, string | undefined>;
       const shard = IS_SHARD.test(given) ? given : ""; // The dispatcher sends no other.
       if (take === undefined) return (await refusal(answer)) === null;
+      hadRun = true;
       const toTell = openToTell(reach, take, held);
       const onReach = (why: string | null) => tell(why === null ? "The dispatcher is there again." : `The dispatcher can't be reached: ${why}\nThe tests go on, and what they print is kept until it is there again.`);
       letGo = keepLease({ reach, take, lease: Number(lease), toTell, lost: drop, onReach }); // From now on, since a large checkout can take longer than the lease to get here.
@@ -173,6 +183,8 @@ export async function work({ name, reach, say, stop, hive }: Worker, { again = A
       if (!isFine) {
         const unable = await whyUnable(name, stop);
         if (stop.aborted) break;
+        tools = unable === null ? await toolsHere(name, stop) : "";
+        if (stop.aborted) break;
         if (unable !== null) why.push(`This machine can't run the tests: ${unable}`);
         const all = [unable, stale].filter((one) => one !== null);
         const refused = await greet(all.length === 0 ? null : all.join(" "));
@@ -190,6 +202,7 @@ export async function work({ name, reach, say, stop, hive }: Worker, { again = A
       if (why.length === 0) {
         if (!isFine) tell(`Taking runs of the tests, as ${name}.${sandboxNote()} Stop it with Ctrl-C, which stops its tests too, and gives its run back.`);
         isFine = await takeRun();
+        if (isFine && hadRun && !stop.aborted) tools = await toolsHere(name, stop); // Someone may have updated one of them meanwhile.
         continue;
       }
     } catch (error) {
@@ -272,6 +285,16 @@ async function whyUnable(name: string, stop: AbortSignal): Promise<string | null
     return null;
   } catch (error) {
     return whyNot(error, shown);
+  }
+}
+
+/** What the tests run with here, in one line, as worker.sh says it, or "" when it can't, or isn't done in time. That doesn't keep the machine from taking runs. */
+async function toolsHere(name: string, stop: AbortSignal): Promise<string> {
+  try {
+    const { stdout } = await promisify(execFile)("bash", ["-c", runScript(), "hive", shownName(name), "tools"], { timeout: TOOLS_LIMIT, env: environment(), signal: stop });
+    return toolsIn(stdout.trimEnd().split("\n").at(-1)!);
+  } catch {
+    return "";
   }
 }
 
