@@ -8,7 +8,7 @@ import { outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run, Slice } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { spaceLabel } from "../../src/space/space.ts";
-import { STATES, ghIssue, ghLink, leaveSpace, linearInTurn, linearIssue, newRun } from "../fake-claude.ts";
+import { STATES, copyOfDefault, ghIssue, ghLink, leaveSpace, linearInTurn, linearIssue, newRun } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { CLI, FACTORY, QUESTION, cardsIn, hive, leftSliced, stops, twoSlices } from "../fake-cli.ts";
 import "../leftovers.ts";
@@ -100,6 +100,21 @@ test("when a sub-issue can't be started, hive says why and how to start it, star
   rmSync(path.join(folder, "notes.txt"));
   assert.equal(hive(folder, "resume").status, 0);
   assert.deepEqual([cardsIn(checkout), claude.calls().length, gh.calls().length], [["14-keep-the-filters"], 1, 5]);
+});
+
+test("the sub-issues of a card whose factory was expanded go through the same folder, and keep whose factory it is, also in the command to start one by hand", async (t) => {
+  const { gh, checkout, folder, folderOf, orders, csv, filters, made } = leftSliced(t, []);
+  gh.answers = [ghIssue(orders), made(csv), made(filters), ghIssue({ ...csv, parent: orders }), ghIssue({ ...filters, parent: orders })];
+  const [factory, from] = [copyOfDefault(t), path.join(path.dirname(checkout), "factories/small")];
+  saveRun({ ...readRun(folder)!, factory, from });
+  git(checkout, "branch", "card/13-download-a-csv"); // So that this one can't be started.
+  const { status, stdout, stderr } = hive(folder, "resume");
+  assert.equal(status, 0, stderr);
+  const own = folderOf("14-keep-the-filters");
+  await stops(own);
+  assert.deepEqual([readRun(own)!.factory, readRun(own)!.from], [factory, from]);
+  assert.ok(stdout.includes(`\nThe card runs in ${own}, on the branch card/14-keep-the-filters, through the factory in ${from}.\n`), stdout);
+  assert.ok(stdout.endsWith(` Start what is yours from the repo:\n  cd "${checkout}"\n  node ${CLI} run "${factory}" <link> --from "${from}"\n`), stdout);
 });
 
 test("in a repo that is in no space, hive resume breaks a card down and clears it away, and says why it starts no sub-issue", (t) => {

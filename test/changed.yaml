@@ -36,7 +36,8 @@ all:
 # starts a command. Each command that src/cli.ts handles is here, and
 # test/runner/changed.test.ts fails when one isn't.
 commands:
-  show: [src/cli/factories.ts, src/factory/factory.ts]
+  show: [src/cli/factories.ts, src/factory/expand.ts, src/factory/factory.ts]
+  expand: [src/cli/factories.ts, src/factory/expand.ts]
   factories: [src/cli/factories.ts, src/space/space.ts]
   imports: [src/cli/factories.ts, src/factory/imports.ts]
   space new: [src/cli/space.ts, src/space/edit.ts]

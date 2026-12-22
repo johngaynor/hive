@@ -28,6 +28,7 @@ import { plain } from "../plain.ts";
 import { runToReport } from "../routine/report-card.ts";
 import { routines } from "../routine/routine.ts";
 import { readRepo } from "../repo/commands.ts";
+import { expanded } from "../factory/expand.ts";
 import { readFactory, readRoutine } from "../factory/factory.ts";
 import { factoryOf, linkedRepos, repoInSpace, reposToWatch, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
 import type { SpaceOfRepos } from "../space/space.ts";
@@ -70,16 +71,16 @@ export async function run(text: string, name?: string): Promise<void> {
   await outliving(async () => {
     const from = await repo();
     if (name !== undefined || card !== null) goToPicked(from); // A card that was read here was picked by its label.
-    await start(factoryOf(from), text, from, card);
+    await start(factoryOf(from), text, from, undefined, card);
   }, repo, name !== undefined);
 }
 
-/** Starts the card in the repo that `from` is of, through the factory in `folder`. `card` is what `text` leads to, when that was read already. */
-export async function start(folder: string, text: string, from?: string, card: Card | null = null): Promise<void> {
-  const factory = readFactory(folder);
+/** Starts the card in the repo that `from` is of, through the factory in `folder`. `own` is that factory's own folder when `folder` is what it was expanded into, as the hive that starts a sub-issue says. `card` is what `text` leads to, when that was read already. */
+export async function start(folder: string, text: string, from?: string, own?: string, card: Card | null = null): Promise<void> {
+  readFactory(expanded(folder)); // As startCard does, but before the card is read, and so is spaceOf below, so that what is said is the same whatever its tracker says.
   from ??= checkout();
-  spaceOf(from); // As startCard does, but before the card is read, so that what is said is the same whatever its tracker says.
-  await begin(from, folder, card ?? (await readCard(text)), (run) => goOn(factory, run, tell), say);
+  spaceOf(from);
+  await begin(from, folder, card ?? (await readCard(text)), (run) => goOn(readFactory(run.factory), run, tell), say, own);
 }
 
 export async function answer(text: string): Promise<void> {
