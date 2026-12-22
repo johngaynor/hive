@@ -95,6 +95,8 @@ export const USAGE = `Usage:
                               Then say what all rented machines cost today and in the last 7 days, also those that have left
   hive rent                   List the machines that are rented at AWS now, each with its kind, spot or on demand, since when it is up
                               and whether its worker is connected. It asks the aws command, with this computer's own sign-in
+  hive rent up [<n>]          Rent 1 machine at AWS, or <n>, from the launch templates that docs/rented-machines.md names.
+                              It gives each its name, tier 4 and its price, and each takes runs a minute or two later
   hive rent down <name>       Give that rented machine back: it gets no new runs, and its instance at AWS is terminated once it has no run.
                               The name is the one that hive rent lists. With Ctrl-C before that, the machine is kept
   hive rent down --all        The same for every rented machine
