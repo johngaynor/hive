@@ -68,10 +68,16 @@ export function readings() {
   return shared(READINGS) ?? {};
 }
 
-/** Asks macs.ts how busy the other machines are, and keeps what they gave. Only the bar asks, while it shows its Machines widget. */
+/** Asks macs.ts how busy the other machines are, and keeps what they gave, or that none has a reading now when it fails. Only the bar asks, while it shows its Machines widget. */
 export async function askMacs() {
   const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/macs.ts`]).catch(() => ({ code: 1 }));
   if (code === 0) keep(JSON.parse(stdout));
+  else dropReadings();
+}
+
+/** Has none of the other machines have a reading now, as once nothing asks them: an old figure would pass for the one now. Their charts stay. */
+export function dropReadings() {
+  keep(Object.keys(readings()).map((name) => ({ name })));
 }
 
 /**
@@ -86,6 +92,11 @@ export function hereReadings() {
 
 export function tellHereReadings(now) {
   if (JSON.stringify(now) !== JSON.stringify(hereReadings())) setShared(HERE_READINGS, now);
+}
+
+/** Has this computer have no reading now, as dropReadings does for the others. */
+export function dropHereReading() {
+  if (hereReadings() !== null) tellHereReadings({ ...hereReadings(), now: null });
 }
 
 /** The other machines, which are the dispatcher's. None without one, or while it can't say. */

@@ -629,13 +629,134 @@ for (const [what, name, work, kept, visible, runs] of MACHINE_READS) {
     assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [120_000, 2000, 5000, 5000], "the limits', this computer's, the other machines' and the Wi-Fi's");
     for (const { tick } of cx.timers) tick(context());
     assert.deepEqual(scripts(), runs, "the next ticks start no second read while one runs");
-    if (!runs.includes("reading.ts")) return;
-    answer("reading.ts", reading(9, 57));
+    for (const script of runs) answer(script, script === "reading.ts" ? reading(9, 57) : [{ name: "mini-1", reading: reading(20, 30) }]);
     await new Promise(setImmediate);
+    tickAll(cx);
+    assert.deepEqual(scripts(), [...runs, ...runs], "each reads again at the next tick once its read has ended");
+    if (!runs.includes("reading.ts")) return;
     assert.deepEqual(world.kept["hive-here-readings"], { history: [reading(9, 57)], now: reading(9, 57), problem: null }, "it shares what it read, for the widget");
     assert.deepEqual(drawn(bar.draw(THEME)).texts.slice(-4).map(({ text }) => text), ["Mac", "9%", " / ", "57%"]);
   });
 }
+
+/** What is kept for a bar at Thin that shows only Machines, of this Mac and mini-1, with what else is `kept`. */
+const ONLY_MACHINES = (kept: object = {}) => ({ "hive-bar": true, "hive-bar-off": ["services", "wifi", "usage"], "hive-machines": [row("this Mac"), row("mini-1")], ...kept });
+/** The CPU and memory figures of each machine that the bar shows at Thin, this Mac first. */
+const figuresOf = (bar: any) => {
+  const { ids } = drawn(bar.draw(THEME));
+  return [...ids.keys()].filter((id) => /^bar-machine-\d+$/.test(id)).map((id) => drawn(ids.get(id)).texts.map(({ text }) => text)).map(([, cpu, , memory]) => [cpu, memory]);
+};
+const NONE = ["–", "–"];
+const settle = () => new Promise(setImmediate);
+
+/** Each row is how the bar's reads for Machines pause, and how they start again. */
+const MACHINE_PAUSES: [what: string, pause: () => void, resume: () => void][] = [
+  ["the bar is off", () => (world.kept["hive-bar"] = false), () => (world.kept["hive-bar"] = true)],
+  ["the Machines widget is off", () => (world.kept["hive-bar-off"] = ["services", "machines", "wifi", "usage"]), () => (world.kept["hive-bar-off"] = ["services", "wifi", "usage"])],
+  ["the window can't be seen", () => (world.visible = false), () => (world.visible = true)],
+];
+for (const [what, pause, resume] of MACHINE_PAUSES) {
+  for (const choice of ["vibe", "work"]) {
+    test(`in ${choice}, after a pause while ${what}, no machine shows what was read before as the figure now, and the reads start again`, async () => {
+      newWorld({ kept: ONLY_MACHINES({ "hive-layout": choice }), layout: layoutOf("hive") });
+      fakeHerdr();
+      const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
+      const cx = context();
+      const bar = new BarSection(cx);
+      /** Ends the reads that run. In Work, the Work block shares this Mac's. */
+      const read = async (cpu: number) => {
+        answer("macs.ts", [{ name: "mini-1", reading: reading(cpu + 1, 30) }]);
+        if (choice === "work") Object.assign(world.kept, mine(reading(cpu, 57)));
+        else answer("reading.ts", reading(cpu, 57));
+        await settle();
+      };
+      await read(9);
+      assert.deepEqual(figuresOf(bar), [["9%", "57%"], ["10%", "30%"]]);
+
+      const before = scripts();
+      pause();
+      tickAll(cx);
+      assert.deepEqual(scripts(), before, "nothing is read meanwhile");
+      resume();
+      assert.deepEqual(figuresOf(bar), [NONE, NONE], "until the next read ends");
+      assert.equal(world.kept["hive-readings"]["mini-1"].history.length, 1, "the chart stays");
+      tickAll(cx);
+      assert.deepEqual(scripts(), [...before, ...before]);
+      await read(40);
+      assert.deepEqual(figuresOf(bar), [["40%", "57%"], ["41%", "30%"]]);
+    });
+  }
+}
+
+test("as Herdr starts, the bar shows no machine's figure that Herdr kept from its last run", async () => {
+  newWorld({ kept: ONLY_MACHINES({ ...mine(reading(9, 57)), "hive-readings": theirs("mini-1", reading(20, 30)) }), layout: layoutOf("hive") });
+  fakeHerdr();
+  const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
+  assert.deepEqual(figuresOf(new BarSection(context())), [NONE, NONE]);
+});
+
+/** Each row is the script that fails after a read that didn't, and the figures of this Mac and mini-1 then, where the other script reads again. */
+for (const [script, figures] of [
+  ["reading.ts", [NONE, ["21%", "30%"]]],
+  ["macs.ts", [["21%", "30%"], NONE]],
+] as const) {
+  test(`when ${script} fails after it read, the bar shows dashes for what it reads and not the figure before, and reads again`, async () => {
+    newWorld({ kept: ONLY_MACHINES(), layout: layoutOf("hive") });
+    fakeHerdr();
+    const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
+    const cx = context();
+    const bar = new BarSection(cx);
+    const reads = (name: string, cpu: number) => answer(name, name === "reading.ts" ? reading(cpu, 30) : [{ name: "mini-1", reading: reading(cpu, 30) }]);
+    for (const name of ["reading.ts", "macs.ts"]) reads(name, 20);
+    await settle();
+    assert.deepEqual(figuresOf(bar), [["20%", "30%"], ["20%", "30%"]]);
+
+    tickAll(cx);
+    world.reads[scripts().lastIndexOf(script)]({ code: 1, stdout: "", stderr: "file:///x\nError: it broke\n" });
+    reads(script === "reading.ts" ? "macs.ts" : "reading.ts", 21);
+    await settle();
+    assert.deepEqual(figuresOf(bar), figures);
+
+    tickAll(cx);
+    reads(script, 22);
+    await settle();
+    assert.deepEqual(figuresOf(bar)[script === "reading.ts" ? 0 : 1], ["22%", "30%"]);
+  });
+}
+
+test("in Work, the bar shows this Mac's figures as the Work block reads them, and once Vibe is on, it reads this Mac itself", async () => {
+  newWorld({ kept: ONLY_MACHINES({ "hive-layout": "work" }), layout: layoutOf("hive") });
+  fakeHerdr();
+  const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
+  const { WorkSection }: any = await import("../../herdr/mods/hive/work.js");
+  const [ofBar, ofWork] = [context(), context()];
+  const bar = new BarSection(ofBar);
+  assert.deepEqual(scripts(), ["macs.ts"]);
+  new WorkSection(ofWork);
+  const readings = () => scripts().filter((script) => script === "reading.ts").length;
+  assert.equal(readings(), 1, "the Work block's");
+  answer("reading.ts", reading(9, 57));
+  await settle();
+  assert.deepEqual(figuresOf(bar)[0], ["9%", "57%"]);
+
+  world.kept["hive-layout"] = "vibe";
+  for (const cx of [ofWork, ofBar]) tickAll(cx);
+  assert.equal(readings(), 2, "the bar's");
+  answer("reading.ts", reading(12, 58));
+  await settle();
+  assert.deepEqual(figuresOf(bar)[0], ["12%", "58%"]);
+});
+
+test("while the dispatcher can't say how its machines stand, the bar shows this Mac as it last stood, by its newest name, with its figures", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW_MS });
+  const stood = row("this Mac", "busy", { since: NOW_MS - 46_000, tests: { ended: 143, failed: 0, all: 185 } });
+  newWorld({ kept: { ...ONLY_MACHINES(), "hive-bar-size": "regular", "hive-machines": [], "hive-here": stood, "hive-name": "studio", ...mine(reading(9, 57)) } });
+  fakeHerdr();
+  const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
+  const { ids } = drawn(new BarSection().draw(THEME));
+  assert.deepEqual(drawn(ids.get("bar-machine-0")).texts.map(({ text }) => text), ["studio", "9%", " / ", "57%", "143/185", "46s"]);
+  assert.ok(!ids.has("bar-machine-1"));
+});
 
 /** A limit used this much, which starts again at `resets`, at the time `at`, which is long gone with 0. */
 const limit = (used: number, resets: string, at = Infinity) => ({ used, resets, resetsAt: at });

@@ -76,7 +76,7 @@ import { fill, ink } from "./grid.js";
 import { isWork } from "./layout.js";
 import { seen } from "./seen.js";
 import { ServicesSwitch } from "./services.js";
-import { askMacs, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
+import { askMacs, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
 import { noteOf, picked, readLimits, row, shown, tellUsage, usage } from "./usage.js";
 import { lookedAgo } from "./watching.js";
 import { WifiReads, linkedOf, pingsText, speedText, trafficText, wifiText, wifiTip } from "./wifi-reads.js";
@@ -187,6 +187,9 @@ export class BarSection {
     if (cx === undefined || checking()) return;
     // In a layout with no Usage section, none clears what Herdr kept of the usage from its last run, which would pass for the figures now.
     if (find(layout(), "hive-limits") === null) tellUsage(null);
+    // Nor may a machine's figure from then, which each layout's bar shows.
+    dropHereReading();
+    dropReadings();
     cx.timer.every(READ_MS, (cx) => this.look(cx, true));
     cx.timer.every(HERE_MS, (cx) => this.readHere(cx));
     cx.timer.every(ASK_MS, (cx) => this.ask(cx));
@@ -241,8 +244,9 @@ export class BarSection {
     return showsMachines() && window()?.visible !== false;
   }
 
-  /** This computer, but in Work, where the Work block reads it. */
+  /** This computer, but in Work, where the Work block reads it. While the bar doesn't read for Machines, what was shared goes too, whichever read it. */
   readHere(cx) {
+    if (!this.readsMachines()) dropHereReading();
     if (!this.readsMachines() || isWork()) {
       this.now = null; // What it read before the pause would pass for the one now when reads start again.
       return;
@@ -267,7 +271,11 @@ export class BarSection {
 
   /** The other machines, in every layout, since nothing else asks them. */
   ask(cx) {
-    if (!this.readsMachines() || this.asking) return;
+    if (!this.readsMachines()) {
+      dropReadings(); // As readHere does for this computer.
+      return;
+    }
+    if (this.asking) return;
     this.asking = true;
     cx.spawn(async () => {
       try {
