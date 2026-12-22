@@ -106,8 +106,9 @@ export async function spaceRename(rest: string[]): Promise<void> {
   if (positionals.length !== 2) return fail(USAGE, 2);
   // It asks Linear, so it is awaited here, and sayChange then says what it gave or why it refused, as for the others.
   let done: SpaceChange | HiveError;
+  let teams: string[] = [];
   try {
-    done = await renameSpace({ space: positionals[0]!, to: positionals[1]!, dryRun: values["dry-run"] === true, label: values.label === true });
+    ({ change: done, teams } = await renameSpace({ space: positionals[0]!, to: positionals[1]!, dryRun: values["dry-run"] === true, label: values.label === true }));
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     done = error;
@@ -122,7 +123,7 @@ export async function spaceRename(rest: string[]): Promise<void> {
       const [from, to] = [renamed!.from, renamed!.to];
       const header = written ? `Renamed the space ${space} to ${path.basename(to)}: ${from} → ${to}` : `The space ${space} would be renamed to ${path.basename(to)}: ${from} → ${to}, but --dry-run writes nothing`;
       if (label === undefined) return header;
-      if (label === null) return `${header}\nLinear has no label Space/${space} in the repo's team, so there was none to rename.`;
+      if (label === null) return `${header}\nLinear has no label Space/${space} in the ${teams.length > 1 ? "repos' teams" : "repo's team"}, so there was none to rename.`;
       return `${header}\n${written ? `Renamed the label ${label.from} to ${label.to} in Linear.` : `The label ${label.from} would be renamed to ${label.to} in Linear, but --dry-run changes nothing there.`}`;
     },
   );

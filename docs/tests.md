@@ -288,7 +288,7 @@ The tests run there as they do [on the dispatcher's computer](#taking-turns-with
 
 ### A worker that starts by itself
 
-One command has the worker start at once, at each login, and again about 10 seconds after it ends, such as when it crashed or was killed. On a Mac launchd starts it, and on Linux systemd does:
+One command has the worker start at once, at each login, and again about 10 seconds after it ends, such as when it crashed or was killed. On a Mac launchd starts it, and on Linux systemd does, there also at boot with nobody signed in:
 
 ```sh
 hive install worker 100.101.102.103 mini-1
@@ -310,7 +310,9 @@ Both work over SSH too. When nobody is signed in on a Mac's screen, the worker s
 
 On Linux, the worker is a unit of your own systemd, in `~/.config/systemd/user/hive.worker.service`, and needs no root:
 
-- **It runs only while you are signed in,** also over SSH. Once you sign out everywhere, systemd stops it. For it to start at boot and run with nobody signed in, run `sudo loginctl enable-linger <user>` once, with the name of your account there. The install tells you that command, and doesn't run it.
+- **It starts at boot and runs with nobody signed in, thanks to lingering.** Without lingering, your systemd starts when you sign in, also over SSH, and stops with the worker once you have signed out everywhere. The install turns lingering on for your account with `loginctl enable-linger`.
+- **When the install can't turn lingering on,** the worker still starts, but runs only while you are signed in, and the install says so. Run `sudo loginctl enable-linger <user>` once then, with the name of your account there.
+- **`hive uninstall worker` leaves lingering on,** since other services of yours may need it. To turn it off, run `loginctl disable-linger <user>`, with `sudo` when that is refused.
 - **Stopping it is as Ctrl-C.** `hive uninstall worker`, a shutdown and `systemctl --user stop hive.worker.service` each give it a SIGINT, so its run goes back at once. What hasn't ended after 30 seconds is killed.
 - **`systemctl --user status hive.worker.service`** says whether it runs.
 - **When the install can't have it start,** it says why, with what `systemctl` said when that failed, and removes the unit that it wrote, and the log when there was none before. It names each of these files that it can't remove. What becomes of a worker that you installed before depends on how far the install came:
