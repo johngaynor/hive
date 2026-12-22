@@ -23,10 +23,11 @@ The panel is for one repo: that of the terminal you are in, or else of another t
 - **Each row of Block Chains and Issues has a tag with the name of its issue's repo,** from the issue's label [`Repo/<name>`](spaces.md#spaces). A repo that is linked twice goes by the name of its first link, and a label that names no repo of the space shows the name that it has. An issue with no such label has the tag `no repo`, in the orange of a warning.
 - **Start and Start all run `hive run` in the space's folder,** which starts the card in the repo that the label names. hive refuses an issue with no `Repo/` label, or with one that names no repo of the space, and the row then shows its words in red, as for any start that fails.
 
-The rest is for one repo, and there is none there, though the Services tab and the sidebar still say which repos have a watch:
+The rest is for one repo, and there is none there, though the Services tab and the sidebar still say which repos have a watch, and the Services tab what their watches did:
 
 - **The Routines tab** says why hive can't tell which repo is meant.
 - **The Watch row of the Services tab and the eye in the sidebar's Services** say whether every repo of the space has a watch: `watch on` when one runs for each, `watch off` when none runs, and otherwise which repos have none, such as `no watch for web`. Neither starts or stops one there. The Watch light of the bottom bar is grey there, also when every repo has a watch. The Dashboard doesn't have what a watch says needs you that isn't a card.
+- **The list under the rows of the Services tab** has what the watches of every repo did, each line with a tag with its repo's name, as said [below](#your-cards-in-herdr).
 
 The **All spaces** tab has the cards of all the repos of such a space too, whichever space you are in, as said [below](#your-cards-in-herdr).
 
@@ -137,7 +138,9 @@ Each starts or stops only its own service, and none can be pressed again while i
 
 Under the rows is one list of what both did, the newest first across both, each with its time, or the day too when it wasn't today, and what it is about. Each line starts with the icon of the service that did it, the ones the sidebar's Services section has: the eye for the watch and the queue for the dispatcher. A line is dimmed while its own service is off, so with the watch running and the dispatcher off only the dispatcher's lines are dimmed. With nothing from either, there is no list.
 
-Over the list, a toggle chooses which lines it shows: **Both**, only the **Watch**'s or only the **Dispatcher**'s, so that the dispatcher's many lines don't drown the watch's. The chosen one is drawn lit. Each shows its lines newest first, with their icons and dimming as above. Both is chosen each time Herdr starts, and the choice stays while you go to other tabs and spaces. When the chosen service has done nothing while the other has, the list says so in one dim line, `Nothing from the watch yet.` or `Nothing from the dispatcher yet.` With nothing from either, there is no toggle either.
+In the folder of a space with several repos, the list has what the watches of all of them did, the newest first across them and the dispatcher's. Each line of a watch has a tag with its repo's name before what happened, cut when it is long, and hovering it says the whole name. Such a line is dimmed while its own repo has no watch, or when it can't be told whether it has one, whatever the other repos have. When what one repo's watch did can't be read, or git can't open that repo, the lines of the others still show, and a line in red over them, whatever the toggle shows, names that repo and says why, such as `Couldn't read what the watch of web did: EACCES: permission denied …`. When git can open only one of the repos, the tab is as in that repo, and says nothing of the others.
+
+Over the list, a toggle chooses which lines it shows: **Both**, only the **Watch**'s or only the **Dispatcher**'s, so that the dispatcher's many lines don't drown the watch's. The chosen one is drawn lit. Each shows its lines newest first, with their icons and dimming as above. Both is chosen each time Herdr starts, and the choice stays while you go to other tabs and spaces. When the chosen service has done nothing while the other has, the list says so in one dim line, `Nothing from the watch yet.` or `Nothing from the dispatcher yet.` It doesn't say so of the watch while a line in red names a repo whose lines can't be read. With nothing from either, there is no toggle either.
 
 The watch's lines are about the card, machine or repo, and say:
 
