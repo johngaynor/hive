@@ -27,7 +27,7 @@ export async function rentDown(which: string): Promise<void> {
   await giveBack(which === "--all" ? null : which, { say, stop: stop.signal });
 }
 
-/** hive rent level: sets the level at which the dispatcher rents by itself, or with no `level` says which it is and how many machines are rented. */
-export async function rentLevel(level?: string): Promise<void> {
-  say(level === undefined ? await levelText() : await setLevel(level));
+/** hive rent level: sets the level at which the dispatcher rents by itself, for that `time` when there is one, or with no `level` says which it is, until when, and how many machines are rented. */
+export async function rentLevel(level?: string, time?: string): Promise<void> {
+  say(level === undefined ? await levelText() : await setLevel(level, time));
 }

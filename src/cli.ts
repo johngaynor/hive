@@ -70,7 +70,8 @@ try {
   else if (command === "rent" && args.length === 0) await rent();
   else if (command === "rent" && args[0] === "up" && args.length <= 2) await rentUp(args[1]);
   else if (command === "rent" && args[0] === "down" && args.length === 2) await rentDown(args[1]!);
-  else if (command === "rent" && args[0] === "level" && args.length <= 2) await rentLevel(args[1]);
+  else if (command === "rent" && args[0] === "level" && args.length <= 2 && args[1] !== "--for") await rentLevel(args[1]);
+  else if (command === "rent" && args[0] === "level" && args.length === 4 && args[2] === "--for") await rentLevel(args[1], args[3]);
   else if (command === "notifier" && args.length === 0) await runNotifier();
   else if (command === "notifier" && args.length === 1 && args[0] === "pair") say(paired(await pair()));
   else if (command === "notifier" && args.length === 1 && args[0] === "unpair") say(unpaired(await unpair()));
