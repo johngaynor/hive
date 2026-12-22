@@ -1,11 +1,11 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { withoutHooksEntry } from "../../src/agent/hooks.ts";
+import { withHooksEntry, withoutHooksEntry } from "../../src/agent/hooks.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
@@ -250,6 +250,7 @@ const HOOKS: [what: string, set: (places: HookPlaces, t: TestContext) => string 
   ["isn't set, and the shared hooks folder is a link to a folder of the worktree", (places) => (putHusky(places), linkShared(places, path.join(places.folder, ".husky"))), null],
   ["isn't set, and the shared hooks folder is a link to another folder of the shared git folder", (places) => (putHooks(path.join(places.shared, "more-hooks"), "the repo's", places), linkShared(places, "more-hooks")), null],
   ["isn't set, and the shared hooks folder is a link to a folder of the user's", (places) => linkShared(places, putHooks(path.join(places.outside, "hooks"), "the user's", places)), "the user's"],
+  ["is empty, which turns the hooks off", () => "", null],
   ["is a folder of the worktree", putHusky, "shared"],
   ["is a folder of the worktree, and the environment has settings of the user's", putHusky, "shared", { env: setting("hive.test", "yes") }],
   ["is a folder of the worktree, and hive runs in the session of another hive's agent", putHusky, "shared", { env: { ...setting("core.hooksPath", "/dev/null"), HIVE_HOOKS_ENTRY: "0" } }],
@@ -359,6 +360,16 @@ test("a session doesn't start, and says why, when git can't say what core.hooksP
   commands(t, { git: `case "$*" in *core.hooksPath*) echo 'fatal: bad config line 3' >&2; exit 128 ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
   await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", checkout)), { message: `the session can't start, since hive can't tell where git takes the hooks of ${checkout} from: fatal: bad config line 3` });
   assert.deepEqual(claude.calls(), []);
+});
+
+test("git reads the hooks folder that hive sets beside what `git -c` gave, whatever marks are in its path", (t) => {
+  const { checkout } = clonedRepo(t);
+  const hooks = "/a folder/it's\\here!/hooks";
+  const given = { ...process.env, GIT_CONFIG_PARAMETERS: "'hive.test=yes'" };
+  const env = withHooksEntry(given, hooks);
+  const read = (name: string) => execFileSync("git", ["config", "--get", name], { cwd: checkout, encoding: "utf8", env });
+  assert.deepEqual([read("core.hooksPath"), read("hive.test")], [`${hooks}\n`, "yes\n"]);
+  assert.equal(withoutHooksEntry(env).GIT_CONFIG_PARAMETERS, given.GIT_CONFIG_PARAMETERS);
 });
 
 /** Links the repo whose main folder is `other` into the space of the clonedRepo in `checkout`, as `name`. */

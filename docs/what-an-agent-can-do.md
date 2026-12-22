@@ -49,18 +49,20 @@ The same hook keeps every git command, in the sandbox too, from reading a file o
 
 **A command is refused when the hook fails or takes too long,** such as when it crashes or can't start, since it then can't say whether the command is safe. This needs Claude Code v2.1.295 or later. An older one runs the command, and hive doesn't check which version you have.
 
-**When a session starts, hive keeps its git from taking hooks from a folder that the agent can write.** A push or a fetch runs the repo's git hooks too, outside the sandbox. Which ones run goes by git's `core.hooksPath`, which hive reads as the session's git would, from git's config files and from hive's own environment:
+**When a session starts, hive keeps its git from taking hooks from a folder that the agent can write.** A push or a fetch runs the repo's git hooks too, outside the sandbox. Which folder it takes them from goes by git's `core.hooksPath`, which hive reads as the session's git would, from git's config files and from hive's own environment. This part is on the hooks in such a folder, and not on those that git's config defines by itself, which are among the limits below:
 
 - **It isn't set.** The hooks in the `hooks` folder of the repo's git folder run, such as those of git-lfs. The agent can't write in that folder. When it is a link to a place that the agent can write, such as a folder of the worktree, no hooks run.
 - **It leads to a folder that the agent can't write,** such as one of your own in your home folder. Those hooks run, as ever.
+- **It is empty,** which turns the hooks of every folder off. It stays so.
 - **It leads into the card's worktree,** as husky sets it, or through a link there, or to another place in the repo's git folder. None of those hooks run. hive sets `core.hooksPath` in the session's environment to the git folder's own `hooks`, so the ones there run in their place, or none when that folder is itself a link to such a place.
 
 When hive can't read the setting, the session doesn't start, and hive says why.
 
 Where the hooks of the repo don't run, those for an agent's commits, such as husky's `pre-commit` and `commit-msg`, don't either. So put the checks that they make in the repo's tests or its pull request checks. A git-lfs hook that is in husky's folder doesn't run either, so GitHub may refuse an agent's push that has new LFS files. Your own commits and pushes, in your terminal, run your hooks as ever.
 
-This has three limits. In each, a script that the agent can have changed runs with all your rights in a push or a fetch:
+This has four limits. In each, a script that the agent can have changed can run with all your rights in a push or a fetch:
 
+- **Git's config can define a hook by itself,** from Git 2.54 on, with `hook.<name>.event` and `hook.<name>.command`. Git runs it whatever `core.hooksPath` is, and hive doesn't look at it. An agent can't write that config, but when the command is a script of the repo, it can change the script.
 - **A hook that does run can start a script of the repo,** or be a link to one, as with a tool that puts its hooks in the git folder and reads what to run from a file in the repo.
 - **hive reads the setting only once.** A `core.hooksPath` that is set while a session goes on, such as by an `npm install` of yours that sets up husky, counts for that session's git when hive had nothing to change as it started.
 - **The `env` of the repo's `.claude/settings.json`** goes before the environment that hive gives, so `GIT_CONFIG_*` variables there can set `core.hooksPath` again. It counts only from the default branch.

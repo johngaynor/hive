@@ -1,12 +1,12 @@
 // Keeps git in an agent's session from running a hook that the agent could have
-// written. git runs hooks from the folder that core.hooksPath names, which
-// husky and similar tools set to one in the repo, and a push or a fetch of the
-// agent's runs outside the sandbox.
+// written in a folder of hooks. git takes them from the folder that
+// core.hooksPath names, which husky and similar tools set to one in the repo,
+// and a push or a fetch of the agent's runs outside the sandbox. A hook that
+// git's config defines by itself, as `hook.<name>.command`, isn't looked at here.
 
 import { execFileSync } from "node:child_process";
 import { readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { quoted } from "../plain.ts";
 
 /** The variable that says which of git's settings in the environment is hive's, by its number, for withoutHooksEntry. */
 const ENTRY = "HIVE_HOOKS_ENTRY";
@@ -24,7 +24,9 @@ const entry = (n: number) => ({ key: `GIT_CONFIG_KEY_${n}`, value: `GIT_CONFIG_V
  */
 export function hooksFor(folder: string, shared: string, env: NodeJS.ProcessEnv): string | null {
   const hooks = path.join(shared, "hooks");
-  if (!canWrite(hooksPath(folder, env) ?? hooks, folder, shared)) return null;
+  const set = hooksPath(folder, env);
+  if (set === "") return null; // It names no folder, so git runs no hooks from one, and someone may have wanted that.
+  if (!canWrite(set ?? hooks, folder, shared)) return null;
   return canWrite(hooks, folder, shared) ? "/dev/null" : hooks;
 }
 
@@ -85,8 +87,8 @@ function asOnDisk(file: string): string {
   }
 }
 
-/** The setting as GIT_CONFIG_PARAMETERS has one, after another. That is where git puts what `git -c` gives, for the git that it starts itself. */
-const parameter = (hooks: string) => ` ${quoted(`core.hooksPath=${hooks}`)}`;
+/** The setting as GIT_CONFIG_PARAMETERS has one, after another. That is where git puts what `git -c` gives, for the git that it starts itself. git takes a \ there as it is, and refuses one outside the quotes but before a ' or a !, so this isn't `quoted`. */
+const parameter = (hooks: string) => ` 'core.hooksPath=${hooks.replaceAll("'", "'\\''")}'`;
 
 /** The environment with core.hooksPath set to `hooks` for every git, after the settings that it has already. Those go before the config files, and the last of them counts. The ones in GIT_CONFIG_PARAMETERS come after the numbered ones, so where it has any, the setting goes there too. */
 export function withHooksEntry(env: NodeJS.ProcessEnv, hooks: string): NodeJS.ProcessEnv {
