@@ -135,13 +135,14 @@ A test of hive's engine that only needs some factory to run a card through uses 
 
 ## The compile cache of the hives that the tests start
 
-Most of the time that hive takes to start goes to node loading hive's own modules. So a test file that imports [`test/fake-claude.ts`](../test/fake-claude.ts), itself or through another helper, has the hives that it starts share node's compile cache, and each start after the first takes about half as long:
+Most of the time that hive takes to start goes to node loading hive's own modules. So a test file that imports [`test/fake-claude.ts`](../test/fake-claude.ts), itself or through another helper, has the hives that it starts share node's compile cache, and a start takes less time once an earlier hive of the file has ended by itself and saved what it compiled:
 
 - **The cache is in a temporary folder,** `hive-compiled-` and some letters in the system's temporary folder, which `NODE_COMPILE_CACHE` names. It isn't in the temporary home folder that the tests get, since tests look at what that holds.
-- **Each test file has a folder of its own,** which starts empty and goes when the file's process ends. So the first hive that a file starts is a slow one, and nothing is left to clean up after a run.
+- **Each test file has a folder of its own,** which starts empty, so the first hive that a file starts is a slow one. The file's process removes the folder as it exits, so a run that gets to its end leaves none behind.
+- **A run that is stopped partway leaves the folders of the files that were running,** such as with Ctrl-C or when hive ends one that hangs, since a signal then ends their processes before they can remove them. The temporary home folders of those files stay too. You can delete them once no tests run.
 - **A real hive runs without it.** Only the tests set the variable.
 
-[`test/compile-cache.test.ts`](../test/compile-cache.test.ts) checks that the cache is used, and that its folder goes.
+[`test/compile-cache.test.ts`](../test/compile-cache.test.ts) checks that the cache is used, and that its folder is gone after a process that ended by itself.
 
 ## How hive's own tests are dealt out to shards
 
