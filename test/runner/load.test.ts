@@ -74,9 +74,10 @@ test("a line of the load has the time and the four counts, only the user can rea
   assert.deepEqual(minutes(), [1]);
 });
 
-test("a line of the load that can't be written is left out, and why is said once, until one could be written or the reason is another", (t) => {
+test("a line of the load that can't be written is left out, and why is said once, until one could be written or the reason is another, also when the file can't be read as the dispatcher starts or once the clock was set back", (t) => {
   const { home, at } = begin(t);
   const file = dispatcherFile("load.jsonl");
+  mkdirSync(file); // Which no one can read or write as a file.
   const said: string[] = [];
   const look = openLoads((text) => said.push(text));
   /** What is said as the clock comes to that minute. */
@@ -86,7 +87,6 @@ test("a line of the load that can't be written is left out, and why is said once
     return said.splice(0);
   };
   const folder = path.join(home, ".hive/dispatcher");
-  mkdirSync(file); // Which no one can write as a file.
   const [first = "", ...more] = saysAt(1);
   assert.deepEqual(more, []);
   const [before, after] = [`How many machines and runs there are can't be kept in ${file}: EISDIR`, ". Until it can, the chart in the Rented tab has gaps."];
@@ -102,6 +102,10 @@ test("a line of the load that can't be written is left out, and why is said once
   rmSync(file);
   mkdirSync(file);
   assert.deepEqual(saysAt(6), [first], "again, since a line could be written in between");
+  assert.deepEqual(saysAt(4), [], "the clock was set back, and which minutes have a line can't be read");
+  rmSync(file, { recursive: true });
+  assert.deepEqual(saysAt(7), []);
+  assert.deepEqual(minutes(), [7]);
 });
 
 /** A dispatcher in this process with this computer, studio, and mini and mini-2, which are rented, connected. */

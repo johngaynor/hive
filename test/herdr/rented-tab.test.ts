@@ -606,10 +606,13 @@ test("the Rented tab's chart is under the table, with its own machines at the bo
 
   const figures = ids.get("rented-chart-scale").kids.map((figure: any) => [textsOf(figure)[0], figure.atTop]);
   assert.deepEqual(figures, [["0", "100%"], ["3", "75%"], ["6", "50%"], ["9", "25%"], ["12", "0%"]]);
-  assert.equal(ids.get("rented-chart-well").fill, "surface");
+  const well = ids.get("rented-chart-well");
+  assert.deepEqual([well.fill, well.corner, well.clips], ["surface", 4, true], "as the design's radius-well has it");
   const plot = ids.get("rented-chart-plot");
   assert.deepEqual([plot.scrollsX, plot.kids[0].leastWide], [true, 24 + 8 + 96 * 4], "each bar has 3 pixels and a gap of 1, also in a narrow tab");
-  assert.deepEqual(ids.get("rented-chart-legend").kids.map((key: any) => [key.kids[0].fill, ...textsOf(key)]), [["muted", "own machines"], ["accent", "rented machines"]]);
+  const legend = ids.get("rented-chart-legend");
+  assert.deepEqual(legend.kids.map((key: any) => [key.kids[0].fill, ...textsOf(key)]), [["muted", "own machines"], ["accent", "rented machines"]]);
+  assert.deepEqual([legend.apart, ...legend.kids.map((key: any) => [key.apart, key.kids[0].side])], [10, [6, 6], [6, 6]], "as the design's space-2_5, space-1_5 and light have them");
 });
 
 test("the Rented tab reads as it is opened and then every 15 seconds, but not while another shows or the window is hidden", async (t) => {

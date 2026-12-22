@@ -256,9 +256,9 @@ function chart(t, id, its) {
   if (its === null) return box.child(div().child(NOTHING_KEPT));
   if (its.problem !== undefined) return box.child(div().text_color(t.ansi1).child(`Couldn't read the last 24 hours: ${its.problem}`));
   return box.child(plot(t, id, its))
-    .child(h_flex().id(`${id}-legend`).flex_none().flex_wrap().gap(16)
+    .child(h_flex().id(`${id}-legend`).flex_none().flex_wrap().gap(10)
       .children(SERIES.map(([, name, color]) => h_flex().flex_none().gap(6).items_center()
-        .child(div().flex_none().size(10).bg(t[color]))
+        .child(div().flex_none().size(6).bg(t[color]))
         .child(div().flex_none().child(name)))));
 }
 
@@ -270,7 +270,7 @@ function plot(t, id, { bars, scale }) {
     .child(h_flex().w_full().min_w(FIGURES + FIGURES_GAP + LEAST_BARS).py(7).gap(FIGURES_GAP).items_start().text_size(11).text_color(t.dim)
       .child(div().id(`${id}-scale`).relative().flex_none().w(FIGURES).h(PLOT)
         .children(scale.map((figure, i) => h_flex().absolute().right(0).top(`${100 - part(i)}%`).mt(-7).h(14).items_center().child(String(figure)))))
-      .child(div().id(`${id}-well`).relative().flex_1().min_w(0).h(PLOT).bg(t.surface)
+      .child(div().id(`${id}-well`).relative().flex_1().min_w(0).h(PLOT).overflow_hidden().rounded(4).bg(t.surface)
         .children(scale.slice(1).map((_, i) => div().absolute().left(0).top(`${part(i)}%`).w_full().h(1).bg(t.border)))
         .child(div().id(`${id}-bars`).absolute().left(0).top(0).size_full().flex().children(bars.map((each) => bar(t, each))))));
 }
