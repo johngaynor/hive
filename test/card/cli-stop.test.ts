@@ -5,10 +5,13 @@ import { once } from "node:events";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { readLog } from "../../src/card/log.ts";
-import { holdOf, isLocked, readRun } from "../../src/card/run-file.ts";
+import { agentIn, holdOf, isLocked, readRun } from "../../src/card/run-file.ts";
+import { stopRun } from "../../src/card/stop.ts";
+import { HiveError } from "../../src/error.ts";
 import { SERVICES_YAML, clonedRepo, copyOfFactory, fakeClaude, fakeDocker, swap, until } from "../fake-claude.ts";
 import { CLI, FACTORY, asks, hive, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
@@ -120,4 +123,41 @@ for (const [how, stop] of STOPPED_BY) test(`${how} brings down the services that
   assert.equal(code, 130);
   assert.equal(docker.calls().at(-1), "compose -p hive-a-card down -v");
   assert.equal(existsSync(env), false);
+});
+
+// Its own limit fails it if it ever takes the 20 seconds that it is about.
+test("a stop of a card whose agent ignores the interrupt says after 20 seconds that it is still at work, and how to stop it", { timeout: 20_000 }, async (t) => {
+  const claude = fakeClaude(t, [asks]);
+  const started = path.join(claude.folder, "started");
+  // It ends too once the test has, which takes the folder away.
+  writeFileSync(path.join(claude.folder, "claude"), `#!/bin/sh\ntrap '' INT\ntouch "${started}"\nwhile [ -d "${claude.folder}" ]; do sleep 0.05; done\n`);
+  const { checkout } = clonedRepo(t);
+  const folder = path.join(`${checkout}-worktrees`, "a-card");
+
+  // It has a process group of its own, as in a terminal, or the interrupt would reach these tests.
+  const running = spawn(process.execPath, [CLI, "run", FACTORY, "A card"], { cwd: checkout, stdio: "ignore", detached: true });
+  await until("its agent is at work", () => existsSync(started) && agentIn(folder) !== null);
+  const agent = agentIn(folder)!;
+  remember();
+  const closed = once(running, "close", { signal: AbortSignal.timeout(10_000) });
+  closed.catch(() => {}); // What fails before it is awaited is what there is to say.
+
+  const began = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: began }); // The stop is in this process, and only its 20 seconds go by this clock.
+  const said: string[] = [];
+  void stopRun(folder).then(
+    () => said.push("it has stopped"),
+    (error: unknown) => said.push(error instanceof HiveError ? error.message : String(error)),
+  );
+  const [code] = await closed;
+  assert.equal(code, 130, "the hive itself ends at once");
+  t.mock.timers.setTime(began + 20_000);
+  await setTimeout(300); // It looks every 100 ms.
+  assert.equal(said.length, 0, `it still waits, but said: ${said[0]}`);
+  t.mock.timers.setTime(began + 20_001);
+  await until("the stop has ended", () => said.length > 0);
+  assert.deepEqual(said, [`The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill ${agent}`]);
+
+  process.kill(agent); // As it says to.
+  await until("the agent has ended", () => !isLocked(folder));
 });
