@@ -31,8 +31,8 @@ const launch = (template: string, name: string) => `ec2 run-instances --launch-t
 
 const rented = (name: string, what = "c8g.2xlarge on spot at $0.16") => `Rented ${name}, a ${what} an hour. It takes runs in a minute or two.\n`;
 
-/** What hive says after the last machine when no level is set, at which the dispatcher keeps none. */
-const AT_OFF = "The level is off, so the dispatcher gives each machine back as soon as it has no run. To have it keep them for longer, set another with hive rent level.\n";
+/** What hive says after the last machine when no level is set, at which the dispatcher keeps none that no run waits for. */
+const AT_OFF = "The level is off, so the dispatcher gives each machine back once it has no run and no run waits for it. To have it keep them for longer, set another with hive rent level.\n";
 
 /** One of the dispatcher's files in the test's home folder, or null when there is none. */
 function kept(name: "tiers" | "prices" | "off" | "held"): string | null {
