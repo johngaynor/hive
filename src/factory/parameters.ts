@@ -1,19 +1,27 @@
 // Reads the parameters that a prompt declares with Warp's <slot> and <choice>
-// tags, and gives the prompt with the default of each in its place. Reading and
-// filling are apart, so that what fills a parameter can come from elsewhere.
+// tags, and gives the prompt with a text for each in its place: the one that it is
+// given, or else its default. Reading and filling are apart, so that what fills a
+// parameter can come from elsewhere.
+
+/** Where the opening tag of a parameter is, for a text that takes its place. */
+interface Place {
+  name: string;
+  /** The blank space before the tag on its line. */
+  indent: string;
+  /** What the tag's line ends in. */
+  end: string;
+}
 
 /** A place for text of any kind. */
-export interface Slot {
+export interface Slot extends Place {
   kind: "slot";
-  name: string;
   /** What its `<default>` holds, whole lines with their ends, or empty with none. */
   text: string;
 }
 
 /** A place for one of the texts that the prompt itself has. */
-export interface Choice {
+export interface Choice extends Place {
   kind: "choice";
-  name: string;
   /** The value whose text it gives when nothing says otherwise. */
   value: string;
   /** What each `<when>` holds, whole lines with their ends, by its value. */
@@ -22,6 +30,9 @@ export interface Choice {
 
 /** A part of a prompt: text as it is written, or a parameter in the place of its lines. */
 export type Piece = string | Slot | Choice;
+
+/** What a parameter is given: a string, which is the text of a slot or names a value of a choice, or a text for either. */
+export type Given = string | { text: string };
 
 const KINDS = ["slot", "choice", "when", "default"] as const;
 type Kind = (typeof KINDS)[number];
@@ -81,16 +92,30 @@ export function readParameters(text: string): { pieces: Piece[]; problems: strin
   for (const node of root.children) {
     upTo(node.from);
     next = node.to + 1;
-    const name = node.attributes.get("name")!;
-    if (node.kind === "slot") pieces.push({ kind: "slot", name, text: node.children.map(inside).join("") });
-    else pieces.push({ kind: "choice", name, value: node.attributes.get("default")!, arms: new Map(node.children.map((arm) => [arm.attributes.get("value")!, inside(arm)])) });
+    const [, indent = "", end = "\n"] = /^([ \t]*).*?(\r?\n)?$/.exec(lines[node.from]!) ?? [];
+    const place = { name: node.attributes.get("name")!, indent, end };
+    if (node.kind === "slot") pieces.push({ kind: "slot", ...place, text: node.children.map(inside).join("") });
+    else pieces.push({ kind: "choice", ...place, value: node.attributes.get("default")!, arms: new Map(node.children.map((arm) => [arm.attributes.get("value")!, inside(arm)])) });
   }
   upTo(lines.length);
   return { pieces, problems: [] };
 }
 
-/** The prompt that `pieces` make, with the default of each parameter in its place. Around one that gives nothing, a blank line on each side becomes one. */
-export function withDefaults(pieces: Piece[]): string {
+/** The first line of `text` that readParameters takes for a tag, also for one that it can't read, or undefined with none. */
+export function tagIn(text: string): string | undefined {
+  return text.split("\n").map((line) => line.trim()).find((line) => STARTS.test(line));
+}
+
+/** What takes the place of `piece`, whole lines with their ends: its default when `given` is undefined. */
+function textOf(piece: Slot | Choice, given: Given | undefined): string {
+  if (piece.kind === "choice" && (given === undefined || typeof given === "string")) return piece.arms.get(given ?? piece.value)!;
+  if (given === undefined) return (piece as Slot).text;
+  const lines = (typeof given === "string" ? given : given.text).trimEnd().split(/\r?\n/);
+  return lines.map((line) => `${line.trim() === "" ? "" : piece.indent + line}${piece.end}`).join("");
+}
+
+/** The prompt that `pieces` make, with what `given` has for each parameter, by its name, in its place, or else its default. A string for a choice must be one of its values. Around a parameter that gives nothing, a blank line on each side becomes one. */
+export function filledWith(pieces: Piece[], given: ReadonlyMap<string, Given> = new Map()): string {
   let made = "";
   let isGone = false; // Whether the piece before gave nothing.
   for (const piece of pieces) {
@@ -99,7 +124,7 @@ export function withDefaults(pieces: Piece[]): string {
       isGone = false;
       continue;
     }
-    const text = piece.kind === "slot" ? piece.text : piece.arms.get(piece.value)!;
+    const text = textOf(piece, given.get(piece.name));
     isGone = text.trim() === "";
     if (!isGone) made += text;
   }
