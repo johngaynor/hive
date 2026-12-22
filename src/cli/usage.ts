@@ -23,8 +23,9 @@ export const USAGE = `Usage:
                               and cards under way keep their copy. Each check is made first, and a refusal writes nothing. --dry-run and --json as above
   hive space repo <space> <main folder> [--dry-run] [--json]
   hive space repo <space> <main folder> --add [--dry-run] [--json]
-  hive space repo <space> --remove [--dry-run] [--json]
-                              Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out.
+  hive space repo <space> --remove [<name>] [--dry-run] [--json]
+                              Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out,
+                              or with a name only the link repos/<name>, and keep the rest.
                               With --add, keep those links and add the repo to them, named after its folder. Once the space has several repos,
                               an issue needs the label of its repo, Repo/<name>, to start from Todo or by a merge, and hive prints each label.
                               Each check is made first, and a refusal changes nothing. A watch of any of these repos has to be started again
