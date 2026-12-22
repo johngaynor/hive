@@ -351,7 +351,7 @@ function readOr<T>(read: () => T, refuse: (why: string) => HiveError): T {
   }
 }
 
-/** The real path of the git checkout that `link` leads to, or null when it leads nowhere, or to something else. It throws an error that says why when it can't tell: the link can't be followed, as when it leads to itself, or git finds no checkout though there is a .git in the folder or above it, which git may only have no permission to read. */
+/** The real path of the git checkout that `link` leads to, or null when it leads nowhere, or to something else. It throws an error that says why when it can't tell: the link can't be followed, as when it leads to itself, or git finds no checkout, or only one further up, though there is a .git in the folder or above it, which git may only have no permission to read. */
 function checkoutAt(link: string): string | null {
   let real: string;
   try {
@@ -362,10 +362,14 @@ function checkoutAt(link: string): string | null {
     if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw error;
   }
-  if (checkoutOf(real) !== null) return real;
+  const top = checkoutOf(real);
   for (let folder = real; ; folder = path.dirname(folder)) {
     const dotGit = path.join(folder, ".git");
-    if (lstatSync(dotGit, { throwIfNoEntry: false }) !== undefined) throw new Error(`git finds no checkout there, though there is a ${dotGit}`);
+    if (lstatSync(dotGit, { throwIfNoEntry: false }) !== undefined) {
+      if (top === null) throw new Error(`git finds no checkout there, though there is a ${dotGit}`);
+      if (realpathSync.native(top) !== folder) throw new Error(`git finds the checkout ${top} there, and not one of ${dotGit}`); // It passes over a .git that it can't use.
+      return real;
+    }
     if (folder === path.dirname(folder)) return null;
   }
 }
