@@ -656,6 +656,43 @@ const GUARDED: [command: string, says: string][] = [
   ["function count { wc -l < README.md; }; count; git status", "nothing"],
   ["x=(a b); [[ x =~ ^(a|b)$ ]] && wc -l < README.md; git status", "nothing"],
   ["! (cat) < README.md; { (cat) } < README.md; git status", "nothing"],
+  // A message behind words of the shell, or a program that is given words, is no command.
+  ...["if true; then %; fi", "while true; do %; done", "if true; then echo x; else %; fi", "{ %; }", "env %", "time %", "timeout 60 %"].flatMap((around) =>
+    ["git commit -m 'fix: x\n\nCo-Authored-By: Claude <noreply@anthropic.com>'", "git commit -m 'fix: x <a@b.c>\nmore'", "git log --format='(%h) <%ae>'", "git commit -m 'fix: x\n\n- improve security'", "git commit -m 'fix: x\n\n- the guard refuses git push'"].map((command): [string, string] => [around.replace("%", () => command), "nothing"]),
+  ),
+  ["{git commit -m \"don't stop\"; }", "nothing"],
+  ["case a in a) wc -l < README.md;; esac", "nothing"],
+  ["echo $((1<<2)) $(($n<<2)); git status", "nothing"],
+  // Words are read again as text only by the programs that do so, and keep their quotes behind any other.
+  ["{git commit --allow-empty --author 'A # <a@b.c>' -F ../outside.txt; }", "refused"],
+  ["env git commit --allow-empty --author 'A # <a@b.c>' -F ../outside.txt", "refused"],
+  ["if true; then git commit --allow-empty --author 'A # <a@b.c>' -F ../outside.txt; fi", "refused"],
+  ["eval git commit --allow-empty -F ../outside.txt", "refused"],
+  ["watch -n 5 git commit --allow-empty -F ../outside.txt", "refused"],
+  ["env -S 'git commit' --allow-empty -F ../outside.txt", "refused"],
+  ["timeout 5 sh -c 'git commit --allow-empty -F ../outside.txt'", "refused"],
+  ["osascript -e 'do shell script \"git commit --allow-empty -F ../outside.txt\"'", "refused"],
+  ["if [[ -n x ]] { git commit --allow-empty -F ../outside.txt; }", "refused"],
+  // A change of folder, and a quoted brace, behind zsh's brace with no space after it.
+  ...["{builtin cd", "{command cd", "{noglob cd", "{x=1 cd", "{{cd", "{ builtin cd", "{eval 'cd ..';"].map((start): [string, string] => [`${start} ..; git diff outside.txt card/README.md; }`, "refused"]),
+  ["cd .. && {git diff outside.txt card/README.md; }", "refused"],
+  ["{x='}' git commit --allow-empty -F ../outside.txt; }", "refused"],
+  ["for x {GIT_DIR=../x git log; }", "refused"],
+  ["zsh -c '{git commit --allow-empty -F -; }' < ../outside.txt", "refused"],
+  // A command that can't be read is refused by any spelling of git, also one that only the shell can tell.
+  ...["g\\it", "g\"\"it", "g$''it", "g\\\nit", "g${x}it", "$GIT", "g?t", "`echo git`", "env g${x}it"].map((git): [string, string] => [`(${git} commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end`, "refused"]),
+  ["sh -c '(g${x}it commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end'", "refused"],
+  // zsh's `#` in brackets, which starts no comment.
+  ["(git commit --allow-empty -F -; ((#a))) < ../outside.txt", "refused"],
+  ["(git commit --allow-empty -F -; (( 1 + #a ))) < ../outside.txt", "refused"],
+  ["(git commit --allow-empty -F -) > /dev/null(#a|) < ../outside.txt", "refused"],
+  ["(git commit --allow-empty -F -) > /dev/null(a|)# < ../outside.txt", "refused"],
+  ["(git status) # a note (of no weight)", "nothing"],
+  ["(git status # a note\n)", "nothing"],
+  // Each rule on its own, with nothing else in the command that leaves the guard unsure.
+  ["for i in 1; do git commit --allow-empty -F -; x=1 done; x=1 while; x=1 do; done < ../outside.txt", "refused"],
+  ["for i in 1; do git commit --allow-empty -F -; [[ a ]] done; [[ a ]] while; [[ a ]] do; done < ../outside.txt", "refused"],
+  ["for i in 1; do git commit --allow-empty -F -; src(N) while; src(N) do; done < ../outside.txt; src(N) done", "refused"],
   ["count() { wc -l < \"$1\"; }; count README.md; git status", "nothing"],
   ["function count() { wc -l < \"$1\"; }; count README.md; git status", "nothing"],
   ["if { git status; } then cat < README.md; fi; git status", "nothing"],
