@@ -16,7 +16,7 @@ import { fileOf, sharedFile } from "../git/git.ts";
 import { asked, heldBy, holder, isHeld, lock } from "../lock.ts";
 import type { Run } from "./run-types.ts";
 
-/** That the run of a card can't be told to be as hive saved it, since something else changed or removed it, or its record can't be read. */
+/** That the run of a card can't be told to be as hive saved it, since something else changed or removed it, or it or its record can't be read. */
 export class ChangedRun extends HiveError {}
 
 /**
@@ -102,7 +102,7 @@ export function readRun(checkout: string): Run | null {
 /** What the run in `checkout` says of its card, whether hive saved it so or not, or null when there is none or it can't be read. It is only for stopping a card, and never for going on with one or merging it. */
 export function unprovenRun(checkout: string): Pick<Run, "card" | "started" | "handoffs"> | null {
   try {
-    const { card, started, handoffs } = JSON.parse(readFileSync(fileOf(checkout), "utf8")) as Run;
+    const { card, started, handoffs } = JSON.parse(textOf(fileOf(checkout))) as Run;
     return typeof card === "string" && typeof started === "string" && Array.isArray(handoffs) ? { card, started, handoffs } : null;
   } catch {
     return null;
@@ -127,17 +127,29 @@ function readRunIn(file: string, checkout: string): Run | null {
   }
 }
 
-/** Whether hive saved a run in `file`, which isn't there, though its worktree in `checkout` is. A worktree that is being removed loses its run too, and one that was made where another was removed by hand finds the record of that one's run. */
+/** Whether hive saved a run in `file`, which isn't there, though its worktree in `checkout` is. A worktree that is being removed loses its run too, and one that was made where another was removed by hand finds the record of that one's run. When the folder of the records can't be read, nothing says that there is one, and most worktrees have none, so it says no. */
 function isMissing(file: string, checkout: string): boolean {
-  if (!existsSync(path.join(checkout, ".git")) || !existsSync(path.dirname(file))) return false;
+  if (!existsSync(path.join(checkout, ".git")) || !existsSync(path.dirname(file)) || !existsSync(recordFile(file))) return false;
   const identity = identityOf(checkout);
   return identity !== null && (recordedOf(file)?.includes(identity) ?? false);
 }
 
-/** The text of the run in `file`, once it is seen to be one that hive saved, or to have no record. */
+/** The text of the run in `file`, whoever wrote it. Something may have put a pipe there, and a read of that would wait for ever. */
+function textOf(file: string): string {
+  if (!statSync(file).isFile()) throw new Error("It is no ordinary file");
+  return readFileSync(file, "utf8");
+}
+
+/** The text of the run in `file`, once it is seen to be one that hive saved, or to have no record. Throws a ChangedRun when it is neither, or when it can't be read and has a record. */
 function readSaved(file: string): string {
   for (let reads = 0; reads < MOST_READS; reads++) {
-    const text = readFileSync(file, "utf8");
+    let text: string;
+    try {
+      text = textOf(file);
+    } catch (error) {
+      if (recordedOf(file) === null) throw error;
+      throw new ChangedRun(`The run that hive saved in ${file} can't be read, so this card can't go on. That is so when something other than hive changed the file, or who may read it. Put that right and go on with the card, or start it again once its worktree and branch are gone. ${(error as Error).message}.`);
+    }
     const lines = recordedOf(file);
     if (lines === null || lines.includes(hashOf(text))) return text;
   }

@@ -46,6 +46,19 @@ export async function until(what: string, isSo: () => boolean | Promise<boolean>
   }
 }
 
+/** Puts a file in the place of the folder of hive's records of the runs that it saved, until the test ends, so that hive can neither read one nor tell whether there is one. */
+export function spoilRecords(t: TestContext): void {
+  const records = path.join(home, ".hive/saved-runs");
+  const aside = `${records}-aside`;
+  mkdirSync(records, { recursive: true });
+  renameSync(records, aside);
+  writeFileSync(records, "");
+  t.after(() => {
+    rmSync(records);
+    renameSync(aside, records);
+  });
+}
+
 /** All that is in the files in `folder`, and in those of its folders. */
 export function allIn(folder: string): string {
   if (!existsSync(folder)) return "";

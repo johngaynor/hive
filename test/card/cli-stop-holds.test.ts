@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -15,7 +15,7 @@ import { ChangedRun, holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, sav
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { clonedRepo, commands, copyOfFactory, fakeClaude, fakeGh, fromChat, ghPull, newRun, until } from "../fake-claude.ts";
+import { clonedRepo, commands, copyOfFactory, fakeClaude, fakeGh, fromChat, ghPull, newRun, spoilRecords, until } from "../fake-claude.ts";
 import { CLI, FACTORY, STOP, asks, hive, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
@@ -30,6 +30,7 @@ const mayMerge = (why: string) => `GitHub may still merge its pull request by it
 const GOES_ON = `The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n  node ${CLI} resume\n  node ${CLI} answer "<what to change>"\n`;
 const CHANGED_AS_IT_RAN = /^The card has stopped\. The run in .*hive-run\.json was changed by something other than hive, so this card can't go on\. .* once its worktree and branch are gone\.\n$/;
 const GONE_AS_IT_RAN = /^The card has stopped\. The run that hive saved in .*hive-run\.json is gone, so this card can't go on\. .*\n$/;
+const UNREADABLE_AS_IT_RAN = /^The card has stopped\. The run that hive saved in .*hive-run\.json can't be read, so this card can't go on\. .*\n$/;
 
 /** Each row is a way to stop a card that a chat started and whose pull request has auto-merge on, given its folder and the process that the Dashboard has for it, what that prints, what is done to its run first, if anything, and whether auto-merge then can't be turned off. */
 const CHAT_STOPS: [how: string, stop: (folder: string, pid: number) => { status: number | null; stdout: string; stderr: string }, says: string | RegExp, first?: (folder: string) => void, refuses?: true][] = [
@@ -37,6 +38,7 @@ const CHAT_STOPS: [how: string, stop: (folder: string, pid: number) => { status:
   ["the panel's script for Stop, given the card's process", (_, pid) => spawnSync(process.execPath, [STOP, String(pid)], { encoding: "utf8" }), ""],
   ["once something else has changed its run, hive stop", (folder) => hive(folder, "stop"), CHANGED_AS_IT_RAN, change],
   ["once something else has removed its run, hive stop", (folder) => hive(folder, "stop"), GONE_AS_IT_RAN, (folder) => rmSync(fileOf(folder))],
+  ["once something else has put a folder in the place of its run, hive stop", (folder) => hive(folder, "stop"), UNREADABLE_AS_IT_RAN, (folder) => (rmSync(fileOf(folder)), mkdirSync(fileOf(folder)))],
   ["once something else has changed its run, and with auto-merge that can't be turned off, hive stop", (folder) => hive(folder, "stop"), CHANGED_AS_IT_RAN, change, true],
 ];
 for (const [how, stop, says, first, refuses = false] of CHAT_STOPS) {
@@ -66,8 +68,14 @@ for (const [how, stop, says, first, refuses = false] of CHAT_STOPS) {
 }
 
 /** Each row is where hive stop is refused, with why. */
-const UNSTOPPABLE: [where: string, folderOf: (checkout: string) => string, says: RegExp][] = [
+const UNSTOPPABLE: [where: string, folderOf: (checkout: string, t: TestContext) => string, says: RegExp][] = [
   ["a checkout with no run", (checkout) => checkout, /^This checkout has no run\. /],
+  ["a checkout with no run, while the folder of hive's records can't be read", (checkout, t) => (spoilRecords(t), checkout), /^This checkout has no run\. /],
+  [
+    "a repo's main checkout that something put a run in, while the folder of hive's records can't be read",
+    (checkout, t) => (writeFileSync(fileOf(checkout), JSON.stringify(newRun("A card", checkout))), spoilRecords(t), checkout),
+    /^hive can't tell whether the run in .*hive-run\.json is as it saved it, .*\n$/,
+  ],
   [
     "the worktree of a card that isn't running",
     (checkout) => {
@@ -89,11 +97,19 @@ const UNSTOPPABLE: [where: string, folderOf: (checkout: string) => string, says:
 ];
 for (const [where, folderOf, says] of UNSTOPPABLE) {
   test(`hive stop is refused in ${where}`, (t) => {
-    const { status, stderr } = hive(folderOf(clonedRepo(t).checkout), "stop");
+    const { status, stderr } = hive(folderOf(clonedRepo(t).checkout, t), "stop");
     assert.equal(status, 1);
     assert.match(stderr, says);
   });
 }
+
+test("hive run leaves no worktree and no branch behind when the folder of hive's records can't be read", (t) => {
+  const { calls } = fakeClaude(t, [asks]);
+  const { checkout } = clonedRepo(t);
+  spoilRecords(t);
+  assert.equal(hive(checkout, "run", FACTORY, "A card").status, 1);
+  assert.deepEqual([existsSync(`${checkout}-worktrees/a-card`), git(checkout, "branch", "--list", "card/a-card"), calls().length], [false, "", 0]);
+});
 
 /** A card that has been through all its steps, with what GitHub says of its pull request. Its repo is in no space, which only a start needs. */
 function ended(t: TestContext, pull: object | string) {

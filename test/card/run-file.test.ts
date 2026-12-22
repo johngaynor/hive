@@ -1,9 +1,11 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { ChangedRun, readRun, recordOf, saveRun } from "../../src/card/run-file.ts";
+import { ChangedRun, readRun, recordOf, saveRun, unprovenRun } from "../../src/card/run-file.ts";
+import { HiveError } from "../../src/error.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { dropWorktree, makeWorktree } from "../../src/git/worktree.ts";
 import { clonedRepo, newRun } from "../fake-claude.ts";
@@ -63,6 +65,23 @@ test("a run that hive saved and that is gone isn't taken for none, also once its
   recordOf(moved).drop();
   assert.equal(readRun(moved), null);
 });
+
+/** Each row is what something other than hive did to a run so that its file is there but can't be read. */
+const UNREADABLE: [what: string, spoil: (file: string) => void][] = [
+  ["is a folder now", (file) => (rmSync(file), mkdirSync(file))],
+  ["nobody may read", (file) => chmodSync(file, 0)],
+  ["is a pipe now, which a read would wait for", (file) => (rmSync(file), execFileSync("mkfifo", [file]))],
+];
+for (const [what, spoil] of UNREADABLE) {
+  test(`a run that hive saved and that ${what} counts as changed, and one with no record as one that can't be read`, (t) => {
+    const { folder, file } = saved(t);
+    spoil(file);
+    assert.throws(() => readRun(folder), (error) => error instanceof ChangedRun && error.message.startsWith(`The run that hive saved in ${file} can't be read, so this card can't go on.`));
+    assert.equal(unprovenRun(folder), null);
+    recordOf(folder).drop();
+    assert.throws(() => readRun(folder), (error) => !(error instanceof ChangedRun) && error instanceof HiveError && error.message.startsWith(`The run in ${file} can't be read`));
+  });
+}
 
 test("the record of a worktree that was removed by hand says nothing of a new one there, also when the first save in that is cut off", (t) => {
   const { checkout, folder, run, file } = saved(t);

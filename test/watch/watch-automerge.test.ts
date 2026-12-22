@@ -1,6 +1,6 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -131,6 +131,7 @@ const NO_RECORD = `ready to merge, ${URL}, but hive has no record of which commi
 const UNRECORDED = `ready to merge, ${URL}, but hive has no record that it saved this run, so it waits for you to merge it`;
 const CHANGED = /^The run in .*hive-run\.json was changed by something other than hive, so this card can't go on\. .* once its worktree and branch are gone\.$/;
 const GONE = /^The run that hive saved in .*hive-run\.json is gone, so this card can't go on\. .* start the card again once they are gone\. To keep the worktree for something else, delete .*saved-runs\/[0-9a-f]{64}\.$/;
+const UNREADABLE = /^The run that hive saved in .*hive-run\.json can't be read, so this card can't go on\. .* once its worktree and branch are gone\. /;
 
 /** A copy of the test factory in which nothing is reviewed. */
 function unreviewing(t: TestContext): string {
@@ -231,6 +232,7 @@ const SINCE: [what: string, change: (card: Since) => void, waits: string | RegEx
   ],
   ["a review in a run that something removed", ({ folder }) => (reviewAt(folder), rmSync(runFile(folder))), GONE],
   ["a review in a run that something removed, and auto-merge on", ({ folder }) => (reviewAt(folder), rmSync(runFile(folder))), GONE, true],
+  ["a review in a run that something put a folder in the place of, and auto-merge on", ({ folder }) => (reviewAt(folder), rmSync(runFile(folder)), mkdirSync(runFile(folder))), UNREADABLE, true],
   // An agent's commands can write the lock of a start too, so it says nothing of a run that hive saved.
   ["a forged run in a factory with no review step, the lock of a start held, and auto-merge on", ({ t, folder }) => (forge(folder, { factory: unreviewing(t) }), t.after(lockStart(folder, "a-card")!)), CHANGED, true],
   ["a review in a run that something removed, the lock of a start held, and auto-merge on", ({ t, folder }) => (reviewAt(folder), rmSync(runFile(folder)), t.after(lockStart(folder, "a-card")!)), GONE, true],

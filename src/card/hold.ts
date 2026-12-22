@@ -112,18 +112,20 @@ async function findAndKeep(checkout: string): Promise<string | null> {
   return keepFound(cardIn(checkout), () => readRun(checkout)!.started);
 }
 
-function cardIn(checkout: string): Worktree | OffBranch {
-  return worktreesOf(checkout).worktrees.find(({ folder }) => folder === checkout)!;
+/** The worktree in `checkout`, or undefined for the repo's main folder, which holds no card and so has no pull request of one, whatever something may have put there. */
+function cardIn(checkout: string): Worktree | OffBranch | undefined {
+  return worktreesOf(checkout).worktrees.find(({ folder }) => folder === checkout);
 }
 
 /** Keeps the pull request of `card` unmerged, whose run something other than hive changed, as `error` says. GitHub would go by the auto-merge that is on already, whatever is pushed from here on. Gives back what is wrong with the card, and why GitHub may still merge it, if it may. */
-export async function keepChanged(card: Worktree | OffBranch, error: ChangedRun): Promise<string> {
+export async function keepChanged(card: Worktree | OffBranch | undefined, error: ChangedRun): Promise<string> {
   const mayMerge = await keepFound(card);
   return `${error.message}${mayMerge === null ? "" : ` GitHub may still merge its pull request, since ${mayMerge}.`}`;
 }
 
 /** Finds the pull request of `card`, opened since what `since` gives, and keeps it unmerged. Gives back why GitHub may still merge it, or null. It never fails. */
-async function keepFound(card: Worktree | OffBranch, since: () => string | undefined = () => undefined): Promise<string | null> {
+async function keepFound(card: Worktree | OffBranch | undefined, since: () => string | undefined = () => undefined): Promise<string | null> {
+  if (card === undefined) return null;
   if (card.branch === null) return offBranch(card.folder);
   try {
     const pull = await readPull(card, since());

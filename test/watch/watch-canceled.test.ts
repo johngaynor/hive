@@ -1,6 +1,6 @@
 // Starts hive: run, carry-on
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -212,6 +212,7 @@ const NAMELESS: [what: string, spoil: (run: string) => void, says: RegExp][] = [
   ["removed", (run) => rmSync(run), /^The run that hive saved in .*hive-run\.json is gone, [^:]*$/],
   ["damaged", (run) => writeFileSync(run, "{"), /^The run in .*hive-run\.json was changed by something other than hive, .* once its worktree and branch are gone\.$/],
   ["emptied", (run) => writeFileSync(run, "{}"), /^The run in .*hive-run\.json was changed by something other than hive, .* once its worktree and branch are gone\.$/],
+  ["gave a list for its text", (run) => writeFileSync(run, JSON.stringify({ ...JSON.parse(readFileSync(run, "utf8")), card: [CARD] })),/^The run in .*hive-run\.json was changed by something other than hive, .* once its worktree and branch are gone\.$/],
 ];
 for (const [what, spoil, says] of NAMELESS) {
   test(`a card whose run something else ${what} as it runs isn't stopped from Linear, and the watch says only what is wrong with the run`, async (t) => {

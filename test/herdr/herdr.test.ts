@@ -33,7 +33,7 @@ import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { underWayThrough } from "../../src/space/edit.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv } from "../fake-claude.ts";
+import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv, spoilRecords } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
 
@@ -641,12 +641,14 @@ test("the panel reads the same each time of a card whose run can't be read, sinc
 
 const CHANGED = /^The run in .*hive-run\.json was changed by something other than hive/;
 const GONE = /^The run that hive saved in .*hive-run\.json is gone/;
+const UNREADABLE = /^The run that hive saved in .*hive-run\.json can't be read/;
 /** Each row is a card whose run something other than hive changed or removed: what is done to the run, whether a hive has the card, and what the panel says of it. */
 const CHANGED_RUNS: [what: string, spoil: (file: string, t: TestContext) => void, runs: boolean, says: RegExp][] = [
   ["whose run something else changed as it runs", (file) => writeFileSync(file, "{}"), true, CHANGED],
   ["whose run something else removed as it runs", (file) => rmSync(file), true, GONE],
   ["whose run something else changed", (file) => writeFileSync(file, "{}"), false, CHANGED],
   ["whose run something else removed", (file) => rmSync(file), false, GONE],
+  ["whose run something else put a folder in the place of as it runs", (file) => (rmSync(file), mkdirSync(file)), true, UNREADABLE],
   // An agent's commands can write the lock of a start too.
   ["whose run something else changed as it runs, with the lock of a start held", (file, t) => (writeFileSync(file, "{}"), holdStart(file, t)), true, CHANGED],
   ["whose run something else removed as it runs, with the lock of a start held", (file, t) => (rmSync(file), holdStart(file, t)), true, GONE],
@@ -667,12 +669,13 @@ for (const [what, spoil, runs, says] of CHANGED_RUNS) {
   });
 }
 
-/** Each row is a worktree made where that of a card was removed by hand, which leaves the record of the card's run: what it is, its branch, and whether a card is being started there. */
-const REMADE: [what: string, branch: string, starts: boolean][] = [
+/** Each row is a worktree made where that of a card was removed by hand, which leaves the record of the card's run: what it is, its branch, whether a card is being started there, and what else is done, if anything. */
+const REMADE: [what: string, branch: string, starts: boolean, also?: (t: TestContext) => void][] = [
   ["your own worktree", "my-branch", false],
+  ["your own worktree, while the folder of hive's records can't be read,", "my-branch", false, spoilRecords],
   ["a card that is being started", "card/a-card", true],
 ];
-for (const [what, branch, starts] of REMADE) {
+for (const [what, branch, starts, also] of REMADE) {
   test(`${what}, where a card's was removed by hand, is in neither list, and its pull request keeps its auto-merge`, async (t) => {
     const gh = fakeGh(t);
     const { checkout } = clonedRepo(t);
@@ -683,6 +686,7 @@ for (const [what, branch, starts] of REMADE) {
     assert.ok(savedRecordOf(folder).isThere(), "git gave it the same folder of its own, so the record is by its name");
     gh.set({ [branch]: ghPull({ autoMergeRequest: { mergeMethod: "SQUASH" } }) });
     if (starts) t.after(lockStart(checkout, path.basename(folder))!);
+    also?.(t);
     assert.deepEqual([await pass(newWatch(checkout)), cardsOf([checkout]).cards], [[], []]);
     assert.deepEqual(gh.merges(), []);
     assert.deepEqual(underWayThrough(checkout, checkout), [], "nor does it keep a change of the space from going on");
