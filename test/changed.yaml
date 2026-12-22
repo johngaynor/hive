@@ -67,8 +67,9 @@ commands:
   machine tier: [src/cli/install.ts, src/runner/tiers.ts, src/runner/stands.ts]
   machine price: [src/cli/install.ts, src/runner/prices.ts, src/runner/rented.ts, src/runner/stands.ts]
   rent: [src/cli/rent.ts, src/runner/instances.ts, src/runner/aws.ts, src/runner/prices.ts, src/runner/stands.ts]
-  rent up: [src/cli/rent.ts, src/runner/instances.ts, src/runner/aws.ts, src/runner/prices.ts, src/runner/tiers.ts, src/runner/stands.ts, src/runner/reach.ts]
+  rent up: [src/cli/rent.ts, src/runner/instances.ts, src/runner/aws.ts, src/runner/prices.ts, src/runner/tiers.ts, src/runner/stands.ts, src/runner/reach.ts, src/runner/level.ts]
   rent down: [src/cli/rent.ts, src/runner/instances.ts, src/runner/aws.ts, src/runner/off.ts, src/runner/prices.ts, src/runner/stands.ts]
+  rent level: [src/cli/rent.ts, src/runner/level.ts, src/runner/instances.ts, src/runner/aws.ts, src/runner/prices.ts, src/runner/stands.ts]
   notifier: [src/cli/install.ts, src/notify/run.ts, src/runner/reach.ts, src/launchd.ts]
   notifier pair: [src/cli/install.ts, src/notify/run.ts, src/runner/reach.ts]
   notifier unpair: [src/cli/install.ts, src/notify/run.ts]
@@ -96,3 +97,4 @@ starts-cli:
   - test/runner/dispatcher-restart-shared.ts
   - test/routine/routine-shared.ts
   - test/runner/dispatcher-shared.ts
+  - test/notify/notifier-shared.ts

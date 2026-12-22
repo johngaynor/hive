@@ -2,6 +2,7 @@
 // keyboard, says what its agent does on the way, and gives back its answer.
 
 import { execFile } from "node:child_process";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -446,13 +447,42 @@ const POINTERS = ["commondir", "gitdir", "config.worktree"];
 
 /**
  * The files that say where git finds a worktree's settings and hooks: those of
- * every worktree of the repo, the other cards' too, and with their own names
- * for this one's, as the sandbox takes a wildcard only on macOS. And the
- * worktree's `.git`, which names its git folder.
+ * every worktree of the repo, the other cards' too. And the worktree's `.git`,
+ * which names its git folder. Each worktree that is there as the session starts
+ * is named in full, since on Linux the sandbox takes only a trailing `/**` as a
+ * wildcard in `denyWrite`, though in `denyRead` it takes one anywhere after the
+ * first folder name of a path. The `*` covers the worktrees that are made later,
+ * on a Mac only.
  */
 function pointersTo(folder: string, own: string, shared: string): string[] {
-  const all = POINTERS.map((file) => path.join(shared, "worktrees", "*", file));
-  return [...all, ...POINTERS.map((file) => path.join(own, file)), ...(own === shared ? [] : [path.join(folder, ".git")])];
+  const all = path.join(shared, "worktrees");
+  const others = worktreesIn(all).filter((other) => other !== own);
+  const pointers = [path.join(all, "*"), ...others, own].flatMap((of) => POINTERS.map((file) => path.join(of, file)));
+  return [...pointers, ...(own === shared ? [] : [path.join(folder, ".git")])];
+}
+
+/**
+ * The git folders of the worktrees in `all`, by name. One that is a link to a
+ * folder is given with where it leads too, in case the sandbox doesn't follow
+ * it. What is no folder is passed over, as is one that is gone, such as when its
+ * card ends meanwhile. None when `all` isn't there, as in a repo with no worktrees.
+ */
+function worktreesIn(all: string): string[] {
+  const ifThere = <T>(read: () => T): T | undefined => {
+    try {
+      return read();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw new SessionError(`the session can't start, since hive can't read which worktrees are in ${all}: ${saidBy(error)}`);
+    }
+  };
+  const names = ifThere(() => readdirSync(all)) ?? [];
+  return names.sort().flatMap((name) => {
+    const folder = path.join(all, name);
+    const real = ifThere(() => realpathSync(folder));
+    if (real === undefined || ifThere(() => statSync(real).isDirectory()) !== true) return [];
+    return real === folder ? [folder] : [folder, real];
+  });
 }
 
 /**
