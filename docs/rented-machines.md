@@ -35,6 +35,91 @@ git clone https://github.com/johngaynor/hive.git ~/projects/hive
 
 The script installs Node 26 and `just` 1.60.0, since Ubuntu's own `just` is too old to read hive's `justfile`. It also installs hive's packages, and makes `~/.hive/dispatcher`, where the workers' token goes. Last, it runs a few of hive's tests. Go on only when it says `This machine can run hive's tests.` You can run it again at any time.
 
+The next sections go on by hand, for one machine. To launch machines that do all of that by themselves, make an image of this one instead.
+
+## Make an image
+
+A machine that is launched from an image at AWS joins Tailscale and starts its worker by itself at each boot, with nobody signing in to it. This is what you make once for that, with the `aws` CLI on the dispatcher's computer. All of it but the role is in one AWS region, so do it again in each region that you rent in.
+
+**Put what the machines need in Parameter Store.** That is a Tailscale auth key, [reusable and ephemeral](#join-it-to-tailscale), the workers' token, and the Tailscale address of the dispatcher's computer. The first command takes the key: paste it, then press Enter and Ctrl-D. The key and the token are read from files, so that neither is typed on a command line. `file://` needs a whole path, so write `$HOME` there and not `~`.
+
+```sh
+(umask 077 && cat > ~/.hive/tailscale-key)
+aws ssm put-parameter --name /hive/rent/tailscale-key --type SecureString --value "file://$HOME/.hive/tailscale-key"
+rm ~/.hive/tailscale-key
+aws ssm put-parameter --name /hive/rent/token --type SecureString --value "file://$HOME/.hive/dispatcher/token"
+aws ssm put-parameter --name /hive/rent/dispatcher --type String --value <the dispatcher's Tailscale address>
+```
+
+Give no `--key-id`: with a key of your own, the role below couldn't read them.
+
+**A Tailscale auth key ends after 90 days at most.** Machines that are launched after that can't join. So make a new one before then, and put it in the parameter's place with the same first three commands, with `--overwrite` added to the second.
+
+**Make a role for the machines,** and an instance profile that gives it to them. It may read these parameters and do nothing else:
+
+```sh
+aws iam create-role --role-name hive-rent --assume-role-policy-document '{
+  "Version": "2012-10-17",
+  "Statement": [{"Effect": "Allow", "Principal": {"Service": "ec2.amazonaws.com"}, "Action": "sts:AssumeRole"}]
+}'
+aws iam put-role-policy --role-name hive-rent --policy-name hive-rent --policy-document '{
+  "Version": "2012-10-17",
+  "Statement": [{"Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "arn:aws:ssm:*:*:parameter/hive/rent/*"}]
+}'
+aws iam create-instance-profile --instance-profile-name hive-rent
+aws iam add-role-to-instance-profile --instance-profile-name hive-rent --role-name hive-rent
+```
+
+**The tests that run on such a machine can read these parameters too,** the Tailscale key among them. So give the key a tag in Tailscale, and have your access rules there let that tag reach only the dispatcher.
+
+**Set up the machine that becomes the image.** Rent it on demand, since AWS can't stop a one-time spot instance, with no role, and with a name such as `hive-image`, not `rent-1`. [Set it up](#set-it-up) as above. Then run this there, and go on only when it says `This machine is ready to become an image.`
+
+```sh
+~/projects/hive/rent/image.sh
+```
+
+The script installs Tailscale and the AWS CLI, and has `rent/boot.sh` run at each boot from then on. It refuses a machine that has the workers' token, is joined to Tailscale or has a worker, since an image would hold that too. It also removes the key by which Tailscale knows this machine, so that each machine from the image gets one of its own.
+
+**Stop it, and make the image.** `create-image` prints the image's ID, which the commands after it need. The machine has done its work then, so terminate it:
+
+```sh
+aws ec2 stop-instances --instance-ids <instance>
+aws ec2 wait instance-stopped --instance-ids <instance>
+aws ec2 create-image --instance-id <instance> --name hive-rent-arm64
+aws ec2 wait image-available --image-ids <image>
+aws ec2 terminate-instances --instance-ids <instance>
+```
+
+**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. It stays good when hive changes, since each machine updates hive at boot. Make a new one when `rent/setup.sh` or `rent/image.sh` has changed.
+
+**Make a launch template,** with a security group that lets nothing in but SSH from your own address:
+
+```sh
+aws ec2 create-launch-template --launch-template-name hive-rent-arm64 --launch-template-data '{
+  "ImageId": "<image>",
+  "InstanceType": "c8g.2xlarge",
+  "IamInstanceProfile": {"Name": "hive-rent"},
+  "SecurityGroupIds": ["<security group>"],
+  "InstanceMarketOptions": {
+    "MarketType": "spot",
+    "SpotOptions": {"SpotInstanceType": "one-time", "InstanceInterruptionBehavior": "terminate"}
+  },
+  "MetadataOptions": {"HttpEndpoint": "enabled", "HttpTokens": "required", "InstanceMetadataTags": "enabled"}
+}'
+```
+
+It asks for a spot instance that ends when AWS takes it back. The last line requires IMDSv2, and lets the machine read its own tags, which is how it finds its name.
+
+**Launch a machine.** Its name has to be `rent-` and a number from 1, and no other machine that is up may have it. First give it [its tier](#put-it-in-a-higher-tier) and [its price](tests.md#what-rented-machines-cost), since it takes runs as soon as it is up. The `Name` tag has to be in the launch itself: a machine that boots without one starts no worker.
+
+```sh
+hive machine tier ubuntu@rent-1 4
+hive machine price ubuntu@rent-1 0.16
+aws ec2 run-instances --launch-template LaunchTemplateName=hive-rent-arm64 --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=rent-1}]'
+```
+
+**When it takes no runs,** sign in over SSH, with the key that you used for the machine that became the image. `~/.hive/rent-boot.log` there says what the boot did, and why it stopped. It tries each step for 5 minutes. To have it try again, run `~/projects/hive/rent/boot.sh`.
+
 ## Join it to Tailscale
 
 Make an auth key in Tailscale's admin console that is both reusable and ephemeral. A key that isn't reusable works for one machine only. Then, on the machine:
@@ -66,7 +151,7 @@ Any [tier](tests.md#running-the-tests-on-other-machines) above those of your own
 
 ## Start the worker
 
-On the machine, with the Tailscale address of the dispatcher's computer:
+A machine [from an image](#make-an-image) does this by itself. On any other machine, with the Tailscale address of the dispatcher's computer:
 
 ```sh
 ~/projects/hive/bin/hive install worker <the dispatcher's Tailscale address> <user>@<name>
@@ -78,7 +163,13 @@ The worker is then [one that starts by itself](tests.md#a-worker-that-starts-by-
 
 ## Give it back
 
-Sign in by the machine's public address, since an SSH session over Tailscale breaks off when the machine logs out of it. Then stop the worker, and log out so that the next machine can have the name:
+A machine [from an image](#make-an-image) only has to be terminated. Its worker stops as the machine shuts down, so its run goes back at once, and Tailscale removes the machine by itself some time later, since its key is ephemeral:
+
+```sh
+aws ec2 terminate-instances --instance-ids <instance>
+```
+
+For any other machine, sign in by the machine's public address, since an SSH session over Tailscale breaks off when the machine logs out of it. Then stop the worker, and log out so that the next machine can have the name:
 
 ```sh
 ~/projects/hive/bin/hive uninstall worker
