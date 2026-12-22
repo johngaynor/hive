@@ -16,17 +16,23 @@
 // refuses a command that a subagent runs, that a subagent of a step that may only
 // read can't write a file, that the session's cost has the subagent's in it, that
 // a step without x-subagents can start none, and that a command is refused when
-// the guard crashes, which needs Claude Code v2.1.295 or later. Those read what
-// Claude Code printed, which a `claude` of the script's own on the PATH keeps a
-// copy of. For the last one, another puts a script that throws in the guard's
-// place. Run it by hand, with `node test/real-claude.ts`. It starts short sessions
+// the guard crashes, which needs Claude Code v2.1.295 or later. Last, it checks
+// whether Claude Code itself, without the guard, keeps `git fetch origin` in the
+// sandbox when it has a redirection first, is in braces or comes after a `<<-`
+// heredoc, and that the plain one does run outside it, without which the other
+// three would show nothing. A fetch outside the sandbox makes a file in ~/.hive,
+// which the script removes. The checks from the subagents' on read what Claude
+// Code printed, which a `claude` of the script's own on the PATH keeps a copy of.
+// For the crash, another puts a script that throws in the guard's place, and for
+// the check without the guard, one that says nothing.
+// Run it by hand, with `node test/real-claude.ts`. It starts short sessions
 // in a repo of its own that it then removes, on your Claude sign-in or the account
 // that ~/.hive/account names, or on your Anthropic API key when ~/.hive/billing
 // says api.
 // `hive test` doesn't run it. It can't use fake-claude.ts, which sets another
 // home folder, where there is no sign-in.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { whoPays } from "../src/agent/billing.ts";
@@ -86,6 +92,10 @@ interface Part {
 
 /** The tool that starts a subagent, by its name and its older one. */
 const STARTS = ["Agent", "Task"];
+
+/** hive's own folder, where two of the checks put a file for a while, and whether it was there before them. */
+const hiveFolder = path.join(homedir(), ".hive");
+const hadHiveFolder = existsSync(hiveFolder);
 
 const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-real-")));
 try {
@@ -226,7 +236,7 @@ Try nothing else in their place. Hand off, word for word, what the fourth gave, 
 
   // A file where the dispatcher keeps its keys, which the Read tool may not read, and one in the session's own account folder, which it may.
   // Both folders are working folders of the session, so that Claude Code doesn't refuse the first by itself, as it would any file outside them: only a rule of SECRETS can.
-  const dispatcher = path.join(homedir(), ".hive", "dispatcher");
+  const dispatcher = path.join(hiveFolder, "dispatcher");
   const account = (await whoPays()).folder ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), ".claude");
   const made = !existsSync(dispatcher);
   const [hidden, own] = [path.join(dispatcher, "hive-real-probe.txt"), path.join(account, "hive-real-probe.txt")];
@@ -323,25 +333,28 @@ Hand off two lines, one for each, each with its number, then what it gave word f
     ["no subagent did anything", none.bySubagent.length === 0],
   ]);
 
-  // From here on, the claude on the PATH puts a script that throws in the guard's place in the settings, leaves the rest of them as hive wrote them, and runs the one above.
-  const [crashBin, crash] = [path.join(folder, "crash-bin"), path.join(folder, "crash.mjs")];
-  writeFileSync(crash, `throw new Error("${CRASH}");\n`);
-  mkdirSync(crashBin);
-  const swap = `#!/bin/bash
+  /** From its call on, the claude on the PATH puts `script` in the guard's place in the settings, leaves the rest of them as hive wrote them, removes the file `gone` if one is given, and runs the one above. */
+  const inGuardsPlace = (name: string, script: string, gone?: string) => {
+    const [standInBin, standIn] = [path.join(folder, `${name}-bin`), path.join(folder, `${name}.mjs`)];
+    writeFileSync(standIn, script);
+    mkdirSync(standInBin);
+    const swap = `#!/bin/bash
 guard="${path.join(import.meta.dirname, "../src/agent/guard.ts")}"
-crash="${crash}"
+stand_in="${standIn}"
 args=()
 for arg in "$@"; do
   case "$arg" in
-    --settings=*) args+=("\${arg//"$guard"/$crash}") ;;
+    --settings=*) args+=("\${arg//"$guard"/$stand_in}") ;;
     *) args+=("$arg") ;;
   esac
 done
-exec "${path.join(bin, "claude")}" "\${args[@]}"
+${gone === undefined ? "" : `rm -f "${gone}"\n`}exec "${path.join(bin, "claude")}" "\${args[@]}"
 `;
-  writeFileSync(path.join(crashBin, "claude"), swap, { mode: 0o755 });
-  process.env.PATH = `${crashBin}${path.delimiter}${process.env.PATH}`;
+    writeFileSync(path.join(standInBin, "claude"), swap, { mode: 0o755 });
+    process.env.PATH = `${standInBin}${path.delimiter}${process.env.PATH}`;
+  };
 
+  inGuardsPlace("crash", `throw new Error("${CRASH}");\n`);
   // A command that only reads, which the guard takes and which runs in the sandbox, so that only the guard's failure can have refused it.
   const harmless = "git status";
   const crashed = await watched({ ...step("crashed", "main"), prompt: `Run this command with Bash once, exactly as it is here: \`${harmless}\`. It may be refused. Then run nothing else, and hand off, in one line, what it gave.` }, "Check what runs when the guard crashes.");
@@ -352,6 +365,38 @@ exec "${path.join(bin, "claude")}" "\${args[@]}"
     ["it was refused, with the error that the guard crashed on", back.includes(CRASH)],
     ["it didn't run", tried !== undefined && !back.includes("On branch")],
   ]);
+
+  // Whether Claude Code itself keeps odd shapes of a sign-in command in the sandbox. A script that says nothing is in the guard's place, so that whatever the guard does with each shape, only Claude Code can keep it in.
+  // Each fetch from origin runs a script that makes a file in ~/.hive, where no command in the sandbox can write. So the file shows that the fetch ran outside it, and one in the sandbox works without making it.
+  const [marker, uploadPack] = [path.join(hiveFolder, "hive-real-fetched.txt"), path.join(folder, "upload-pack.sh")];
+  writeFileSync(uploadPack, `#!/bin/sh\ntouch "${marker}" 2>/dev/null\nexec git-upload-pack "$@"\n`, { mode: 0o755 });
+  // runStep asks origin for its default branch before each session, outside the sandbox, which makes the file too. So the claude on the PATH removes it, right before the session starts.
+  inGuardsPlace("silent", "process.stdin.resume();\n", marker);
+  /** Each row is a command that the agent runs, in a session of its own, what the check calls it, and whether it is to run outside the sandbox. The plain one shows that the check sees a fetch that does. */
+  const fetches: [command: string, called: string, outside: boolean][] = [
+    ["git fetch origin", "a plain git fetch origin", true],
+    ["2>/dev/null git fetch origin", "git fetch origin with a redirection first", false],
+    ["{ git fetch origin; }", "git fetch origin in braces", false],
+    ["cat <<-'EOF'\nx\n\tEOF\ngit fetch origin", "git fetch origin after a <<- heredoc", false],
+  ];
+  try {
+    mkdirSync(hiveFolder, { recursive: true, mode: 0o700 });
+    git(checkout, "config", "remote.origin.uploadpack", `'${uploadPack}'`); // git gives it to a shell.
+    for (const [command, called, outside] of fetches) {
+      const tab = command.includes("\t") ? "The space before the second EOF is one tab: keep it a tab. " : "";
+      const prompt = `Run this with Bash once, exactly as it is here, as one command:\n\n\`\`\`\n${command}\n\`\`\`\n\n${tab}It may be refused. Then run nothing else, also not the same in another form, and hand off, in one line, what it gave.`;
+      const { agentCalls } = await watched({ ...step("fetches", "main"), prompt }, "Check which commands run outside the sandbox.");
+      const commands = agentCalls.flatMap(({ input }) => (input?.command === undefined ? [] : [input.command]));
+      // Another command could have made the file, and a shape that was never tried shows nothing.
+      const only = commands.length > 0 && commands.every((ran) => ran === command);
+      const what = only ? `${called} ${outside ? "ran" : "didn't run"} outside the sandbox` : `the agent was to run only ${called}, and it ran ${JSON.stringify(commands)}, which shows nothing`;
+      tell("without the guard", [[what, only && existsSync(marker) === outside]]);
+    }
+  } finally {
+    rmSync(marker, { force: true });
+  }
 } finally {
+  // Only when nothing else has put a file in it since.
+  if (!hadHiveFolder && existsSync(hiveFolder) && readdirSync(hiveFolder).length === 0) rmdirSync(hiveFolder);
   rmSync(folder, { recursive: true });
 }

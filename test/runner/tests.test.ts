@@ -18,7 +18,8 @@ import { noteRoutine } from "../../src/routine/routine-note.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, cardAt, hiveTest, logOf, uses } from "../dispatching.ts";
-import { FACTORY, answered, clonedRepo, commands, fakeGh, modeOf, newRun, setEnv, until } from "../fake-claude.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { FACTORY, answered, clonedRepo, commands, copyOfFactory, fakeGh, modeOf, newRun, setEnv, until } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { remember } from "../leftovers.ts";
 
@@ -470,6 +471,43 @@ for (const [what, just, handoffs, runs, status] of KEPT_RUNS) {
     }
     const seen = git(card.folder, "status", "--porcelain", "--untracked-files=all").split("\n").filter((line) => line !== "" && line !== "?? .hive-services.env");
     assert.deepEqual(seen, leaves ? ["?? test-results/a-test/test-failed-1.png", "?? test-results/a-test/trace.zip"] : [], "git sees nothing that was kept, but what the tests left in the checkout");
+  });
+}
+
+/** Each row is what the factory of a card at build has come to extend since the card started, the commit that it names, and what hive test then prints there. The tests run only when it exits with 0. */
+const EXTENDED: [what: string, commitOf: (shared: ReturnType<typeof sharedDefault>) => string, status: number, stdout: string, stderr: (factory: string) => string][] = [
+  ["with that step in it, runs the tests as the step's", ({ sha }) => sha, 0, "localhost:55001\n", () => "The card's services are up, so the tests run here.\n"],
+  ["that can't be fetched, runs nothing and says why", () => "0".repeat(40), 1, "", (factory) => `${factory} can't be used:\n- imports/base.yaml: git couldn't fetch ${"0".repeat(40)} of acme/parts: `],
+  [
+    "without that step, runs nothing and says so",
+    ({ commitFactory }) =>
+      commitFactory((shared) => {
+        const spec = path.join(shared, "factory.yaml");
+        writeFileSync(spec, readFileSync(spec, "utf8").replace(/\bbuild\b(?!\.md)/g, "make"));
+      }),
+    1,
+    "",
+    () => "Strict has no step build any more, so this run can't go on. Start it again.\n",
+  ],
+];
+
+for (const [what, commitOf, status, stdout, stderr] of EXTENDED) {
+  test(`hive test at a step of a card whose factory has come to extend an import ${what}, and leaves the run as it was`, (t) => {
+    const shared = sharedDefault(t);
+    commands(t, { just: 'echo "$DB_HOST:$DB_PORT"' });
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    writeFileSync(path.join(folder, ".hive-services.env"), "DB_HOST=localhost\nDB_PORT=55001\n");
+    const extended = strict(copyOfFactory(t), commitOf(shared));
+    saveRun({ ...newRun("A card", folder), factory: extended, handoffs: AT_BUILD });
+    t.after(lockRun(folder)!);
+    const run = () => readFileSync(fileOf(folder, "hive-run.json"), "utf8");
+    const before = run();
+    const ran = hiveTest(folder);
+    assert.deepEqual([ran.status, ran.stdout], [status, stdout], ran.stderr);
+    assert.ok(ran.stderr.startsWith(stderr(extended)), ran.stderr);
+    assert.deepEqual(logOf(checkout).map(({ step, event }) => [step, event]), status === 0 ? [["build/tests", "started"], ["build/tests", "passed"]] : []);
+    assert.equal(run(), before);
   });
 }
 
