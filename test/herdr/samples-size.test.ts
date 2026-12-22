@@ -20,6 +20,7 @@ fakeHerdr();
   },
 };
 const { AgentsSection } = await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
+const { IssuesSection } = await import("../../herdr/mods/hive/issues-section.js");
 const { Settings } = await import("../../herdr/mods/hive/settings.js");
 const { GROUPS } = await import("../../herdr/mods/hive/samples.js");
 
@@ -27,7 +28,7 @@ const { GROUPS } = await import("../../herdr/mods/hive/samples.js");
 for (const [name, draw] of Object.entries(GROUPS) as [string, (t: object, sections: object) => unknown[]][]) {
   test(`the check of the samples' group ${name} draws at most ${LIMIT} builder calls`, (t) => {
     newWorld();
-    const sections = { agents: new AgentsSection(context()), settings: new Settings(context()) };
+    const sections = { agents: new AgentsSection(context()), issues: new IssuesSection(context()), settings: new Settings(context()) };
     newWorld(); // What the sections made in main.js's init isn't drawn by the check's render.
     draw(THEME, sections);
     const { calls, elements } = world;
