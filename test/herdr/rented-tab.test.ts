@@ -1,16 +1,19 @@
 // Starts hive: none
 // The Rented tab: what rented.ts says of each kind of dispatcher, what the tab
-// draws of that, to the character, and when it reads.
+// draws of that, to the character, when it reads, and how it sets the level at
+// which hive rents, through level.ts.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
 import { rentedNow } from "../../herdr/mods/hive/rented.ts";
+import { LEVELS } from "../../src/runner/level.ts";
+import { momentOf } from "../../src/runner/prices.ts";
 import { OWN, dispatcherFile } from "../../src/runner/reach.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
 import { fakeAws } from "../fake-aws.ts";
@@ -52,10 +55,16 @@ for (const [what, status, state, gives] of DISPATCHERS) {
   });
 }
 
-test("rented.ts gives no cost while no dispatcher runs", async (t) => {
+/** Gives the test a home folder of its own, with a dispatcher's folder, and no dispatcher that runs. */
+function noDispatcher(t: TestContext): void {
   const home = mkdtempSync(path.join(tmpdir(), "hive-home-"));
   t.after(() => rmSync(home, { recursive: true }));
   setEnv(t, "HOME", home);
+  mkdirSync(path.dirname(dispatcherFile("rent-level")), { recursive: true });
+}
+
+test("rented.ts gives no cost while no dispatcher runs", async (t) => {
+  noDispatcher(t);
   assert.deepEqual(await rentedNow(), { machines: [], cost: null });
 });
 
@@ -82,12 +91,8 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | nul
 ];
 for (const [what, file, dispatcher, aws, prints, calls] of PRINTS) {
   test(`rented.ts prints ${what}`, async (t) => {
-    if (dispatcher === null) {
-      const home = mkdtempSync(path.join(tmpdir(), "hive-home-"));
-      t.after(() => rmSync(home, { recursive: true }));
-      setEnv(t, "HOME", home);
-      mkdirSync(path.dirname(dispatcherFile("rent-level")), { recursive: true });
-    } else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify(dispatcher === 500 ? {} : dispatcher)));
+    if (dispatcher === null) noDispatcher(t);
+    else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify(dispatcher === 500 ? {} : dispatcher)));
     if (file !== null) writeFileSync(dispatcherFile("rent-level"), file);
     setEnv(t, "TZ", "Asia/Kolkata");
     const called = fakeAws(t, aws);
@@ -95,6 +100,44 @@ for (const [what, file, dispatcher, aws, prints, calls] of PRINTS) {
     const { stdout } = await promisify(execFile)(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/rented.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
     assert.deepEqual(JSON.parse(stdout.replaceAll(process.env.HOME!, "~")), prints);
     assert.equal(called().length, calls);
+  });
+}
+
+const MAX_REFUSED = "Max holds 32 machines, at about $4.20 an hour, so it needs a time.";
+/** Each row is what level.ts is given while moderate holds, and for how long low then holds, with null for no end, or why it is refused. */
+const SETS: [args: string[], gives: number | null | string][] = [
+  [["low"], null],
+  [["low", "30m"], 30 * 60_000],
+  [["low", "1h"], 60 * 60_000],
+  [["low", "2h"], 120 * 60_000],
+  [["low", "4h"], 240 * 60_000],
+  [["low", "3h"], "A level can be set for 30m, 1h, 2h or 4h here, and not for 3h."],
+  [["fast"], "There is no level called fast. The levels are low, moderate, aggressive, max and off."],
+  [["\u001b[31mfast"], "There is no level called ␛[31mfast. The levels are low, moderate, aggressive, max and off."],
+  [["max"], MAX_REFUSED],
+  [[], "Give a level, and a time or none, as in low 2h."],
+  [["low", "2h", "more"], "Give a level, and a time or none, as in low 2h."],
+];
+for (const [args, gives] of SETS) {
+  test(`level.ts ${typeof gives === "string" ? "refuses" : "sets"} ${JSON.stringify(args)}, and says ${typeof gives === "string" ? "why" : "what the level does"}`, async (t) => {
+    noDispatcher(t);
+    const called = fakeAws(t, "never");
+    const file = dispatcherFile("rent-level");
+    writeFileSync(file, "moderate\n");
+    const before = Date.now();
+    const { code = 0, stdout, stderr } = await promisify(execFile)(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/level.ts"), ...args], { timeout: 60_000, killSignal: "SIGKILL" }).catch((error) => error);
+    const after = Date.now();
+    const kept = readFileSync(file, "utf8");
+    assert.equal(called().length, 0);
+    if (typeof gives === "string") return assert.deepEqual([code, stdout, stderr, kept], [1, "", `${gives}\n`, "moderate\n"]);
+    let until = "";
+    if (gives === null) assert.equal(kept, "low\n");
+    else {
+      const ends = Date.parse(/^low (\S+)\nmoderate\n$/.exec(kept)?.[1] ?? assert.fail(kept));
+      assert.ok(ends >= before + gives && ends <= after + gives, kept);
+      until = ` until ${momentOf(ends)}, and then moderate`;
+    }
+    assert.deepEqual([code, stdout, stderr], [0, `The level is low${until}${LOW}\nNo dispatcher is running, so this counts once one runs.\n`, ""]);
   });
 }
 
@@ -121,7 +164,12 @@ async function tab(t: TestContext) {
     world.reads.shift()(said);
     await new Promise(setImmediate);
   };
-  return { see, texts, answer, timer: start.timers[0]!, timers: start.timers.length };
+  /** Ends what was started last. */
+  const endLast = async (said: object) => {
+    world.reads.pop()(said);
+    await new Promise(setImmediate);
+  };
+  return { see, texts, answer, endLast, timer: start.timers[0]!, timers: start.timers.length };
 }
 
 /** What rented.ts gives of a machine that is up since 17:25 and idle for 9 minutes at NOW, with what `rented` and `more` change. */
@@ -142,6 +190,10 @@ const NOT_JSON = (() => {
   }
 })();
 
+const FOREVER = "until I change it";
+/** What the dropdowns and the button say when that level holds and nothing was picked. */
+const controls = (level: string) => [level, FOREVER, "Set"];
+
 /** Each row is how rented.ts ended, all that the tab says then, and the tooltip of the line with the totals, or of what is there in place of it, if any. */
 const DRAWN: [what: string, said: object, texts: string[], tip?: string][] = [
   ["two machines at 0.357 are up", GOOD, ["2 up · $0.71 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1"), ...cells("mini-2")]],
@@ -153,14 +205,14 @@ const DRAWN: [what: string, said: object, texts: string[], tip?: string][] = [
   ["rented.ts ends without a word, as when it is killed", { code: 137, stdout: "", stderr: "" }, [CANT], "node ended with 137"],
   ["rented.ts prints no JSON", { code: 0, stdout: "not json", stderr: "" }, [CANT], NOT_JSON],
   ["node can't be started", Promise.reject(new Error("No such program: node")), [CANT], "No such program: node"],
-  ["a level is set for a while", says({ level: { level: "low", text: LOW_UNTIL }, machines: [up("mini-1")], cost: COST }), [LOW_UNTIL, "1 up · $0.36 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1")]],
-  ["no dispatcher runs, and the level is off", says({ level: { level: "off", text: OFF }, machines: [], cost: null }), [OFF, CANT]],
-  ["the level is known, and the dispatcher can't say how its machines stand", says({ level: { level: "low", text: LOW_UNTIL }, problem: REASON }), [LOW_UNTIL, CANT], REASON],
-  ["the level can't be read", says({ level: { level: null, text: NO_LEVEL }, machines: [up("mini-1")], cost: COST }), [NO_LEVEL, "1 up · $0.36 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1")]],
+  ["a level is set for a while", says({ level: { level: "low", text: LOW_UNTIL }, machines: [up("mini-1")], cost: COST }), [LOW_UNTIL, ...controls("low"), "1 up · $0.36 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1")]],
+  ["no dispatcher runs, and the level is off", says({ level: { level: "off", text: OFF }, machines: [], cost: null }), [OFF, ...controls("off"), CANT]],
+  ["the level is known, and the dispatcher can't say how its machines stand", says({ level: { level: "low", text: LOW_UNTIL }, problem: REASON }), [LOW_UNTIL, ...controls("low"), CANT], REASON],
+  ["the level can't be read", says({ level: { level: null, text: NO_LEVEL }, machines: [up("mini-1")], cost: COST }), [NO_LEVEL, ...controls("–"), "1 up · $0.36 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1")]],
 ];
 for (const [what, said, texts, tip] of DRAWN) {
   if (said instanceof Promise) said.catch(() => {}); // It is only awaited once its test runs.
-  test(`the Rented tab says only what is so now, after a read with two machines up, when ${what}, and has nothing to click`, async (t) => {
+  test(`the Rented tab says only what is so now, after a read with two machines up, when ${what}, and has ${texts.includes("Set") ? "only the level" : "nothing"} to click`, async (t) => {
     const it = await tab(t);
     world.layout = stack("rented");
     assert.deepEqual(it.texts(), ["Looking…"]);
@@ -171,10 +223,158 @@ for (const [what, said, texts, tip] of DRAWN) {
     const { ids } = it.see();
     const line = ids.get("rented-line");
     assert.equal("tip" in line ? line.tip : undefined, tip); // Any name that isn't there reads as a method of the kit's.
-    assert.deepEqual([...ids].filter(([, element]) => "click" in element).map(([id]) => id), []);
+    // With no level that could be read, there is nothing to set until one is picked.
+    const clicks = !texts.includes("Set") ? [] : ["rented-set-level", "rented-set-time", ...(texts.includes("–") ? [] : ["rented-set"])];
+    assert.deepEqual([...ids].filter(([, element]) => "click" in element).map(([id]) => id), clicks);
     assert.deepEqual(world.asked, Array.from({ length: 2 }, () => ["node", ["/home/herdr/mods/hive/rented.ts"], { timeout: 40_000 }]));
   });
 }
+
+/** What rented.ts gives while that level holds, or none that can be read. */
+const holding = (level: string | null) => says({ level: { level, text: `Now ${level}.` }, machines: [], cost: COST });
+const DONE = { code: 0, stdout: "The level is set.\n", stderr: "" };
+
+/** The open tab once it has read that this level holds, with what its controls say and a click on one, by the end of its id. */
+async function setting(t: TestContext, level: string | null = "moderate") {
+  const it = await tab(t);
+  world.layout = stack("rented");
+  it.see();
+  await it.answer(holding(level));
+  const says = () => ["level", "time"].map((which) => textsOf(it.see().ids.get(`rented-set-${which}`))[0]).concat(textsOf(it.see().ids.get("rented-set")));
+  const click = (which: string) => {
+    const cx = context();
+    it.see().ids.get(`rented-set${which}`).click({}, cx);
+    assert.equal(cx.notified > 0, true, "it is drawn again");
+  };
+  const has = (which: string) => it.see().ids.has(`rented-set${which}`);
+  /** What level.ts was run with, each time. */
+  const sets = () => world.asked.filter(([, [script]]: [string, string[]]) => script!.endsWith("/level.ts"));
+  return { ...it, says, click, has, sets };
+}
+
+/** Each row is the level that holds, or null for none that can be read, what is picked, what the dropdowns then say, and what Set gives level.ts. */
+const PICKS: [holds: string | null, picks: string[], says: string[], args: string[]][] = [
+  ["moderate", [], ["moderate", FOREVER], ["moderate"]],
+  ["moderate", ["level-off"], ["off", FOREVER], ["off"]],
+  [null, ["level-low"], ["low", FOREVER], ["low"]],
+  ["off", ["level-low", "time-30m"], ["low", "30 minutes"], ["low", "30m"]],
+  ["off", ["time-1h", "level-aggressive"], ["aggressive", "1 hour"], ["aggressive", "1h"]],
+  ["off", ["level-max", "time-2h"], ["max", "2 hours"], ["max", "2h"]],
+  ["low", ["time-4h"], ["low", "4 hours"], ["low", "4h"]],
+  ["low", ["time-4h", "time-forever"], ["low", FOREVER], ["low"]],
+];
+for (const [holds, picks, says, args] of PICKS) {
+  test(`Set runs level.ts with ${args.join(" ")} once ${picks.join(" and ") || "nothing"} is picked while ${holds ?? "no known level"} holds`, async (t) => {
+    const it = await setting(t, holds);
+    for (const pick of picks) {
+      it.click(`-${pick.split("-")[0]}`);
+      it.click(`-${pick}`);
+      assert.equal(it.has(`-${pick}`), false, "a click on a choice closes the menu");
+    }
+    assert.deepEqual(it.says(), [...says, "Set"]);
+    it.click("");
+    assert.deepEqual(it.sets(), [["node", ["/home/herdr/mods/hive/level.ts", ...args]]]);
+  });
+}
+
+test("each dropdown opens right under itself with its choices, the one that is set marked, and only one is open at a time", async (t) => {
+  const it = await setting(t);
+  const menu = (which: string) => {
+    const { kids } = it.see().ids.get(`rented-set-${which}-menu`);
+    return kids.map((choice: any) => [textsOf(choice)[0], "fill" in choice.kids[0] ? choice.kids[0].fill : null]);
+  };
+  const lit = (which: string) => drawn(it.see().ids.get(`rented-set-${which}`)).fills.includes("selected");
+  it.click("-level");
+  assert.deepEqual(menu("level"), [["off", null], ["low", null], ["moderate", "accent"], ["aggressive", null], ["max", null]]);
+  assert.deepEqual(menu("level").map(([level]: string[]) => level).sort(), Object.keys(LEVELS).sort(), "all that hive has");
+  assert.deepEqual([lit("level"), lit("time"), it.has("-time-menu")], [true, false, false]);
+  it.click("-time");
+  assert.deepEqual(menu("time"), [[FOREVER, "accent"], ["30 minutes", null], ["1 hour", null], ["2 hours", null], ["4 hours", null]]);
+  assert.deepEqual([lit("level"), lit("time"), it.has("-level-menu")], [false, true, false]);
+  it.click("-time");
+  assert.deepEqual([it.has("-level-menu"), it.has("-time-menu")], [false, false]);
+});
+
+test("while level.ts runs, Set says so and nothing takes a click, and then the picks are forgotten and the tab reads the new level at once", async (t) => {
+  const it = await setting(t);
+  it.click("-level");
+  it.click("-level-low");
+  it.click("-time");
+  const { ids: before } = it.see(); // As they were drawn before the click.
+  it.click("");
+  assert.deepEqual(it.says(), ["low", FOREVER, "Setting…"]);
+  assert.deepEqual([...it.see().ids].filter(([, element]) => "click" in element), []);
+  for (const id of ["rented-set", "rented-set-level", "rented-set-time", "rented-set-time-2h"]) before.get(id).click({}, context());
+  assert.equal(it.sets().length, 1);
+  assert.deepEqual([it.says(), it.has("-time-menu")], [["low", FOREVER, "Setting…"], false]);
+  assert.equal(world.asked.length, 2);
+  await it.endLast(DONE);
+  assert.deepEqual(it.says(), ["moderate", FOREVER, "Set"], "until the read has ended");
+  assert.equal(world.asked.length, 3, "it reads at once");
+  await it.endLast(holding("low"));
+  assert.deepEqual(it.texts().slice(0, 4), ["Now low.", "low", FOREVER, "Set"]);
+});
+
+for (const isOldFirst of [true, false]) {
+  test(`what a read gives that began before Set ended is dropped, when it ends ${isOldFirst ? "before" : "after"} the one that Set started`, async (t) => {
+    const it = await setting(t);
+    it.timer.tick(context());
+    it.click("");
+    await it.endLast(DONE);
+    assert.equal(world.reads.length, 2, "it doesn't wait for the old one");
+    if (isOldFirst) {
+      await it.answer(holding("aggressive"));
+      assert.equal(it.says()[0], "moderate");
+      it.timer.tick(context());
+      assert.equal(world.reads.length, 1, "the new one still goes on");
+    }
+    await it.endLast(holding("low"));
+    if (!isOldFirst) await it.answer(holding("aggressive"));
+    assert.equal(it.says()[0], "low");
+    it.timer.tick(context());
+    assert.equal(world.reads.length, 1, "it goes on reading");
+  });
+}
+
+test("why Set was refused is said in red beside the level that holds, until the next Set or until the tab is closed", async (t) => {
+  const it = await setting(t);
+  const why = () => {
+    const line = it.see().ids.get("rented-why");
+    return line === undefined ? null : [textsOf(line)[0], line.color];
+  };
+  /** Clicks Set with max picked, and has level.ts refuse it. */
+  const refused = async () => {
+    it.click("-level");
+    it.click("-level-max");
+    it.click("");
+    assert.equal(why(), null, "a new Set takes the last reason away");
+    await it.endLast({ code: 1, stdout: "", stderr: `${MAX_REFUSED}\n` });
+  };
+  await refused();
+  assert.deepEqual([why(), it.says()], [[MAX_REFUSED, "ansi1"], ["moderate", FOREVER, "Set"]]);
+  await it.endLast(holding("moderate"));
+  assert.deepEqual(why(), [MAX_REFUSED, "ansi1"], "the read after it leaves it there");
+  await refused();
+  await it.endLast({ code: 1, stdout: "", stderr: "" });
+  assert.deepEqual(why(), [MAX_REFUSED, "ansi1"], "also when the read fails, so that no level is there");
+  world.layout = stack("work");
+  it.see();
+  world.layout = stack("rented");
+  assert.equal(why(), null);
+  await it.endLast(holding("moderate"));
+
+  it.click("-level");
+  it.click("-level-low");
+  it.click("");
+  world.layout = stack("work");
+  await it.endLast({ code: 137, stdout: "", stderr: "" });
+  world.layout = stack("rented");
+  assert.deepEqual([why(), it.says()[0]], [null, "moderate"], "it was closed as Set ended");
+  await it.endLast(holding("moderate"));
+  it.click("");
+  await it.endLast({ code: 137, stdout: "", stderr: "" });
+  assert.deepEqual(why(), ["node ended with 137", "ansi1"]);
+});
 
 /** What the open tab draws at that width once rented.ts has given those machines, by id. */
 async function idsOver(t: TestContext, machines: object[], width?: number) {

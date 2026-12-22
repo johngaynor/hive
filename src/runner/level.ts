@@ -30,7 +30,7 @@ export const LEVELS = {
 
 export type Level = keyof typeof LEVELS;
 
-const isLevel = (word: string): word is Level => Object.hasOwn(LEVELS, word);
+export const isLevel = (word: string): word is Level => Object.hasOwn(LEVELS, word);
 
 const WORDS = Object.keys(LEVELS);
 const NAMED = `The levels are ${WORDS.slice(0, -1).join(", ")} and ${WORDS.at(-1)}.`;
@@ -94,10 +94,13 @@ function endOf(time: string, from: number): number {
   return ends;
 }
 
+/** Why max is refused with no time, up to what to do instead, which each place that it is set from says in its own way. */
+export const MAX_NEEDS_A_TIME = "Max holds 32 machines, at about $4.20 an hour, so it needs a time";
+
 /** Sets the level to the one that the user named, for that `time` or from now on, and says what it does. It throws a HiveError when there is none of that name, when the time is none, when max has no time, or when the file can't be saved. For a time, it also does when the file can't be read or understood, since the level after it isn't known then. */
 export async function setLevel(word: string, time?: string): Promise<string> {
   if (!isLevel(word)) throw new HiveError(`There is no level called ${word}. ${NAMED}`);
-  if (LEVELS[word].holds && time === undefined) throw new HiveError("Max holds 32 machines, at about $4.20 an hour, so it needs a time, as in hive rent level max --for 2h.");
+  if (LEVELS[word].holds && time === undefined) throw new HiveError(`${MAX_NEEDS_A_TIME}, as in hive rent level max --for 2h.`);
   const now = Date.now();
   let levels: Levels = { forAWhile: [], last: word };
   if (time !== undefined) {
