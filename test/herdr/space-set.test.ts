@@ -46,6 +46,7 @@ for (const [what, own, factory, comment, shown] of SETS) {
 }
 
 const [SYSTEM, PROTOTYPES] = ["https://claude.ai/code/artifact/0f0cfd93-655a-4ed9-a7d8-177e44aa120e", "https://claude.ai/code/artifact/591e02ce-ffe1-4c8f-8117-9aeee370588e"];
+const MOVED = "https://claude.ai/code/artifact/00000000-0000-4000-8000-000000000000";
 
 test("space-set.ts looks at taking a design's link out and writes nothing, and then takes it out with the comment beside it, and keeps the other comments, the other keys and the other design", (t) => {
   const file = (system: string) => `# our space\nfactory: default # for now\n# on claude.ai\ndesign:\n${system}  prototypes: ${PROTOTYPES} # the screens\nissues: LAB # the team\n`;
@@ -63,10 +64,39 @@ test("space-set.ts looks at taking a design's link out and writes nothing, and t
   assert.equal(yaml(), file(""));
 });
 
+/** Each row is what the link is set over, the hive.yaml before and after it, and the lines that go and come. */
+const LINKED: [what: string, before: string, after: string, hiveYaml: { removed: string[]; added: string[] }][] = [
+  ["one that is there, with the comments, the other keys and the other design kept",
+    `# our space\nfactory: default # for now\ndesign:\n  system: ${SYSTEM} # the look\n  prototypes: ${PROTOTYPES} # the screens\nissues: LAB # the team\n`,
+    `# our space\nfactory: default # for now\ndesign:\n  system: ${MOVED} # the look\n  prototypes: ${PROTOTYPES} # the screens\nissues: LAB # the team\n`,
+    { removed: [`  system: ${SYSTEM} # the look`], added: [`  system: ${MOVED} # the look`] }],
+  ["none, in a space that names no design yet",
+    "# our space\nfactory: default # for now\n",
+    `# our space\nfactory: default # for now\ndesign:\n  system: ${MOVED}\n`,
+    { removed: [], added: ["design:", `  system: ${MOVED}`] }],
+];
+for (const [what, before, after, hiveYaml] of LINKED) {
+  test(`space-set.ts looks at setting a design's link over ${what}, and writes nothing, and then sets it`, (t) => {
+    const space = acme(t, before);
+    const yaml = () => readFileSync(path.join(space, "hive.yaml"), "utf8");
+
+    const look = printed("look", "design", "acme", "system", "set", MOVED);
+    assert.deepEqual([look.space, look.written, look.hiveYaml], ["acme", false, hiveYaml]);
+    assert.equal(yaml(), before);
+
+    const applied = printed("apply", "design", "acme", "system", "set", MOVED);
+    assert.deepEqual([applied.space, applied.written, applied.hiveYaml], ["acme", true, hiveYaml]);
+    assert.equal(yaml(), after);
+  });
+}
+
 /** Each row is why the change is refused, how the space comes to be so, what is said, and what space-set.ts is given after look or apply, when it isn't the factory hive:nosuch. */
 const REFUSES: [what: string, make: (t: TestContext) => string, says: RegExp, args?: string[]][] = [
   ["hive doesn't know the kind of design", (t) => acme(t, `design:\n  system: ${SYSTEM}\n`), /^The logo design of the space acme can't be taken out, since hive doesn't know the design logo, only system and prototypes\.$/, ["design", "acme", "logo", "remove"]],
   ["the space names no such design any more", (t) => acme(t, `design:\n  system: ${SYSTEM}\n`), /^The space acme names no prototypes design, so nothing was written\.$/, ["design", "acme", "prototypes", "remove"]],
+  ["the design's link isn't one on claude.ai", (t) => acme(t, `design:\n  system: ${SYSTEM} # the look\n`), /^The system design of the space acme can't be set, since design system has to be one https:\/\/claude\.ai\/ link with artifact in its path, not "https:\/\/example\.com\/artifact\/1"\.$/, ["design", "acme", "system", "set", "https://example.com/artifact/1"]],
+  ["the design's link on claude.ai has no artifact in its path", (t) => acme(t, "factory: default\n"), /^The system design of the space acme can't be set, since design system has to be one https:\/\/claude\.ai\/ link with artifact in its path, not "https:\/\/claude\.ai\/chat\/1"\.$/, ["design", "acme", "system", "set", "https://claude.ai/chat/1"]],
+  ["the space names that link for the design already", (t) => acme(t, `design:\n  system: ${SYSTEM}\n`), /^The space acme names that link for its system design already, so nothing was written\.$/, ["design", "acme", "system", "set", SYSTEM]],
   ["the factory isn't there and has a control character in its name", (t) => acme(t, "factory: default\n"), /^The factory of the space acme can't be set, since hive:no␛such is no factory that it can name: [^\u001b]*$/, ["factory", "acme", "hive:no\u001bsuch"]],
   ["the factory isn't there", (t) => acme(t, "factory: default\n"), /^The factory of the space acme can't be set, since hive:nosuch is no factory that it can name: .*hive ships no factory nosuch/],
   ["the file system can't read the hive.yaml", (t) => {
@@ -103,10 +133,10 @@ test("space-set.ts fails with how to call it, and changes nothing, when it is ca
   const file = `factory: default\ndesign:\n  system: ${SYSTEM}\n`;
   const space = acme(t, file);
   const design = ["apply", "design", "acme", "system"];
-  for (const args of [["set", "factory", "acme", "hive:docs"], ["apply", "logo", "acme", "hive:docs"], ["apply", "factory", "acme"], ["apply", "factory", "acme", "hive:docs", "more"], design, [...design, ""], [...design, PROTOTYPES], [...design, "remove", "more"]]) {
+  for (const args of [["set", "factory", "acme", "hive:docs"], ["apply", "logo", "acme", "hive:docs"], ["apply", "factory", "acme"], ["apply", "factory", "acme", "hive:docs", "more"], design, [...design, ""], [...design, PROTOTYPES], [...design, "remove", "more"], [...design, "set"], [...design, "set", PROTOTYPES, "more"]]) {
     const { status, stdout, stderr } = run(...args);
     assert.deepEqual([status, stdout], [1, ""], args.join(" "));
-    assert.match(stderr, /Error: Give look or apply, and then factory, the space's name and the factory, .* or design, the space's name, the kind of design and remove/);
+    assert.match(stderr, /Error: Give look or apply, and then factory, the space's name and the factory, .* or design, the space's name, the kind of design and either set and its link or remove, as in look design acme system remove\.$/m);
   }
   assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), file);
 });

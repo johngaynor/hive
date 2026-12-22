@@ -11,9 +11,10 @@
 // or in red why it can't be used, with a button Remove. The row itself takes no
 // click either. space.ts leaves out a link whose name starts with a dot when it
 // leads to no repo. Under them is a box for a repo's main folder, and a button Add.
-// Designs has the link on claude.ai that the space names for each kind of design,
-// and when its files were saved from there, or in red why they, or the space's
-// hive.yaml, can't be read or used. A kind with a link has a button Remove.
+// Designs has a box for each kind of design, with the link on claude.ai that the
+// space names for it, and a button Set, and says when its files were saved from
+// there, or in red why they, or the space's hive.yaml, can't be read or used. A
+// kind with a link has a button Remove.
 //
 // space.ts reads it with hive's own code, as the tab opens and every few seconds
 // while it shows. It is given the name of the space of the repo you are in, which
@@ -24,12 +25,16 @@
 // Add has repo.ts say what adding the repo would change, and shows that under the
 // box: a look, with Apply, which has repo.ts make that change, and Cancel. Remove
 // on a repo does the same for taking it out, with the look under the row. Use does
-// it for having the space's hive.yaml name its row's factory, and Remove on a design
-// for taking its link out of there, both with space-set.ts in place of repo.ts. Only
-// one look is open at a time. The tab then reads the space again at once. Why hive
-// refuses shows in the look's place. Leaving the tab, or going to another space,
-// closes the look. To check a factory can take a while, so a look of space-set.ts can
-// be cancelled, or another one opened, before it has its lines.
+// it for having the space's hive.yaml name its row's factory, Set for having it name
+// the link in its row's box, and Remove on a design for taking its link out of there,
+// all three with space-set.ts in place of repo.ts. Only one look is open at a time.
+// The tab then reads the space again at once. Why hive refuses shows in the look's
+// place. Leaving the tab, or going to another space, closes the look. To check a
+// factory can take a while, so a look of space-set.ts can be cancelled, or another
+// one opened, before it has its lines.
+//
+// A read puts a design's new link in its box, but not over what is typed there. The
+// links of another space go in the boxes whatever they hold.
 //
 // What main.js last read can still be of the Herdr space before, so until it has
 // looked at this one, the tab says Looking…. A read that fails says why in red,
@@ -66,21 +71,27 @@ const NO_REPO_LEFT = "No card of the space starts until it has a repo again.";
 const NOTHING_CHANGED = "Nothing was changed.";
 const START_AGAIN = "A running hive watch of these repos has to be started again.";
 const FACTORY_SET = "Cards under way keep the factory that they started with.";
-const DESIGN_OUT = "Cards under way keep their copy.";
+/** What a design's row says after its link was set, and after it was taken out. */
+const DESIGN_SAYS = {
+  set: "Cards under way keep their copy. New worktrees get no copy until the design is saved again.",
+  out: "Cards under way keep their copy.",
+};
+/** The kinds of design that hive knows, each with a box for its link. */
+const KINDS = ["system", "prototypes"];
 /** How long space-set.ts gets, in milliseconds. To check a factory, it may fetch what that imports. Herdr's own limit would end it at 30 seconds. */
 const SET_MS = 120_000;
 /** How changing the space stands at first: no look open, no script that runs, for no row of a repo, a factory or a design, whose square is `faint` for half of each blink, and no repo, no factory and no design changed yet. */
-const AT_REST = { look: null, busy: null, at: null, factory: null, design: null, faint: false, changed: false, used: null, out: [] };
+const AT_REST = { look: null, busy: null, at: null, factory: null, design: null, faint: false, changed: false, used: null, designs: {} };
 // A factory's, a repo's or a design's row, as the design system's CardRow has one that doesn't open: `row-height` high
 // at least, with `radius-control` corners and `space-2_5` between its parts. Its name is `ui` in `fg-2`, its words
-// `ui-sm-semibold` and the lines under it `ui-xs`, and a design's link and state `ui-sm` in `fg-3`.
+// `ui-sm-semibold` and the lines under it `ui-xs`, and a design's state `ui-sm` in `fg-3`.
 const ROW_HEIGHT = 36;
 const RADIUS_CONTROL = 6;
 const ROW_GAP = 10;
 // Several tags in a row, as the design system has them: `space-1_5` between them, and `space-0_5` between their lines.
 const TAG_GAP = 6;
 const TAG_LINE_GAP = 2;
-/** How wide the kinds of the designs are, so that their links start in line. */
+/** How wide the kinds of the designs are, so that their boxes start in line. */
 const KIND_WIDTH = 80;
 /** How far in what is under a factory's name starts, which is under the name itself. */
 const UNDER_NAME = 20;
@@ -125,6 +136,9 @@ const NOT_USED = { space: "api", factory: DOCS, why: "The factory of the space a
 const DESIGNS_ONLY = { ...FACTORIES_ONLY, factories: HIVES.slice(0, 1), designs: [{ kind: "system", link: LINK, saved: "2026-12-19 16:46 UTC" }, { kind: "prototypes", link: LINK }] };
 const NO_LINK = { space: "api", design: "system", change: { hiveYaml: { removed: [`  system: ${LINK} # the look`], added: [] }, links: { made: [], removed: [] } } };
 const NOT_NAMED = { space: "api", design: "system", why: "The space api names no system design, so nothing was written." };
+const MOVED = "https://claude.ai/code/artifact/11111111-1111-4111-8111-111111111111";
+const NEW_LINK = { space: "api", design: "system", to: MOVED, change: { hiveYaml: { removed: [`  system: ${LINK} # the look`], added: [`  system: ${MOVED} # the look`] }, links: { made: [], removed: [] } } };
+const NOT_A_LINK = { space: "api", design: "system", to: "https://example.com/design", why: "The system design of the space api can't be set, since design system has to be one https://claude.ai/ link with artifact in its path, not \"https://example.com/design\"." };
 // Each is what the tab knows, the Herdr space's folder and whether that is on another computer, why the last chat couldn't start, if so, and how changing the space stands, where that isn't as at first.
 const SAMPLES = [
   [{}],
@@ -152,7 +166,11 @@ const SAMPLES = [
   [{ space: DESIGNS_ONLY }, undefined, undefined, { look: NO_LINK, busy: "apply", design: "system" }],
   [{ space: DESIGNS_ONLY }, undefined, undefined, { look: NOT_NAMED }],
   [{ space: { ...DESIGNS_ONLY, designs: undefined, designsProblem: BROKEN.designsProblem } }, undefined, undefined, { look: NOT_NAMED }],
-  [{ space: { ...DESIGNS_ONLY, designs: [{ kind: "system" }, DESIGNS_ONLY.designs[1]] } }, undefined, undefined, { out: ["system"] }],
+  [{ space: { ...DESIGNS_ONLY, designs: [{ kind: "system" }, DESIGNS_ONLY.designs[1]] } }, undefined, undefined, { designs: { system: "out" } }],
+  [{ space: DESIGNS_ONLY }, undefined, undefined, { look: NEW_LINK }],
+  [{ space: DESIGNS_ONLY }, undefined, undefined, { look: NEW_LINK, busy: "apply", design: "system" }],
+  [{ space: DESIGNS_ONLY }, undefined, undefined, { look: NOT_A_LINK }],
+  [{ space: { ...DESIGNS_ONLY, designs: [{ kind: "system", link: MOVED }, DESIGNS_ONLY.designs[1]] } }, undefined, undefined, { designs: { system: "set" } }],
 ];
 /** The same for adding a repo and taking one out, in a group of their own in samples.js, since all of them are too many for one check. */
 const REPO_SAMPLES = [
@@ -176,6 +194,12 @@ export function folderIn(typed) {
   return typed.trim() || null;
 }
 
+/** The link that Set takes what is `typed` in a design's box for, or null when that is blank or the `link` that is set, if one is, and Set does nothing. */
+export function linkIn(typed, link) {
+  const to = typed.trim();
+  return to === "" || to === link ? null : to;
+}
+
 /** What the mod's `script` prints when it is given `args`, run with the `options` of exec, if any, or `{ problem }` with why it failed. */
 async function saidBy(script, args, ...options) {
   try {
@@ -187,11 +211,11 @@ async function saidBy(script, args, ...options) {
   }
 }
 
-/** What hive says of the change that `of` names, by its space and the folder, the link, the factory or the kind of the design, as it makes it when `applies`, and otherwise only looks at it. */
-function saidOf({ space, folder, link, factory, design }, applies) {
+/** What hive says of the change that `of` names, by its space and the folder, the link, the factory or the kind of the design with the link `to` set for it, if any, as it makes it when `applies`, and otherwise only looks at it. */
+function saidOf({ space, folder, link, factory, design, to }, applies) {
   const verb = applies ? "apply" : "look";
   if (factory !== undefined) return saidBy("space-set.ts", [verb, "factory", space, factory], { timeout: SET_MS });
-  if (design !== undefined) return saidBy("space-set.ts", [verb, "design", space, design, "remove"], { timeout: SET_MS });
+  if (design !== undefined) return saidBy("space-set.ts", [verb, "design", space, design, ...(to === undefined ? ["remove"] : ["set", to])], { timeout: SET_MS });
   return saidBy("repo.ts", [space, ...(link === undefined ? [folder] : ["--remove", link]), ...(applies ? ["--apply"] : [])]);
 }
 
@@ -226,10 +250,11 @@ export class SpaceView {
    * a dry run or "apply", or null, the name of the link that it was last run to take out, as `at`, or null for Add, the
    * `factory` that it runs for, such as hive:docs, or null, the kind of the `design` that it runs for, or null, whether the
    * square of the button at work is `faint`, whether a repo was added or taken out since the tab was opened, as `changed`,
-   * the factory that was last set since then, as `used`, or null, and the kinds of the designs whose links were taken out
-   * since then, as `out`. A look has the `space` and the `folder` to add, the name of the `link` to take out, the `factory`
-   * to use or the kind of the `design` to take out, that the script was given, and the `change` that it gave, or `why` it
-   * gave none, and whether that leaves it `unsure` that nothing was changed.
+   * the factory that was last set since then, as `used`, or null, and what was last done since then to the link of each kind
+   * of design that was changed, "set" or "out", as `designs`. A look has the `space` and the `folder` to add, the name of
+   * the `link` to take out, the `factory` to use or the kind of the `design` to set the link `to` for, or to take out when
+   * it has none, that the script was given, and the `change` that it gave, or `why` it gave none, and whether that leaves
+   * it `unsure` that nothing was changed.
    */
   edit = AT_REST;
   /** The Herdr space that `edit` is of. */
@@ -240,10 +265,17 @@ export class SpaceView {
   runs = 0;
   /** How many changes have ended. A read that began before the last of them did may have the old repos, factory or designs. */
   changes = 0;
+  /** What the tab last put in each design's box, by its kind, which it puts a newly read link in place of, but not what was typed. */
+  linkFilled = Object.fromEntries(KINDS.map((kind) => [kind, ""]));
 
   constructor(cx) {
-    this.box = InputState.new({ placeholder: "Main folder of a repo" }); // It can't be made while drawing.
-    if (checking()) return;
+    this.box = InputState.new({ placeholder: "Main folder of a repo" }); // It can't be made while drawing. Nor can those of the designs.
+    this.linkBoxes = Object.fromEntries(KINDS.map((kind) => [kind, InputState.new({ placeholder: "Link of an artifact on claude.ai" })]));
+    if (checking()) {
+      this.linkBoxes.system.set_value(LINK); // So that the samples have a box with a link and an empty one.
+      return;
+    }
+    for (const box of Object.values(this.linkBoxes)) box.on("change", (_event, cx) => cx.notify()); // Whether Set takes a click goes by its text.
     cx.timer.every(READ_MS, (cx) => {
       this.note();
       this.look(cx);
@@ -303,7 +335,24 @@ export class SpaceView {
     if (folder !== null) this.openLook({ folder }, cx);
   }
 
-  /** Looks at what a change to the space that shows would do, in place of a look that is open: adding the repo in `folder`, taking out the one whose link is called `link`, using `factory`, as hive.yaml names it, or taking out the link of the kind `design`. */
+  /** Looks at what setting the link in the box of the kind `design` would change, if it is another than the one that is set. */
+  setLink(design, cx) {
+    const link = this.known.space?.designs?.find(({ kind }) => kind === design)?.link;
+    const to = linkIn(this.linkBoxes[design].value(), link);
+    if (to !== null) this.openLook({ design, to }, cx);
+  }
+
+  /** Puts the links of the `designs` that were just read in their boxes, but not over what was typed there, unless they are of another space than before, as `moved` says. With no `designs`, as when they can't be read, the boxes of the same space stay as they are. */
+  fill(designs, moved) {
+    if (designs === undefined && !moved) return;
+    for (const [kind, box] of Object.entries(this.linkBoxes)) {
+      const link = designs?.find((each) => each.kind === kind)?.link ?? "";
+      if (moved || box.value() === this.linkFilled[kind]) box.set_value(link);
+      this.linkFilled[kind] = link;
+    }
+  }
+
+  /** Looks at what a change to the space that shows would do, in place of a look that is open: adding the repo in `folder`, taking out the one whose link is called `link`, using `factory`, as hive.yaml names it, or setting the link of the kind `design` to `to`, or taking it out when there is no `to`. */
   openLook(what, cx) {
     const { of, space } = this.known;
     if (waitsFor(this.edit) || !space || of !== where().id) return;
@@ -311,7 +360,7 @@ export class SpaceView {
     this.run("look", { space: space.name, ...what }, cx);
   }
 
-  /** Makes the change of the look that is open, whatever is in the box by now. */
+  /** Makes the change of the look that is open, whatever is in its box by now. */
   apply(cx) {
     const { busy, look } = this.edit;
     if (busy !== null || look?.change === undefined) return;
@@ -330,7 +379,7 @@ export class SpaceView {
   /** Has hive look at the change that `of` names, as saidOf takes it, or make it when `busy` is "apply", and shows what it says, unless the tab was left meanwhile, or the look closed or replaced. After "apply", it reads the space again at once. */
   run(busy, of, cx) {
     const { rests } = this;
-    const { folder, link, factory, design } = of;
+    const { folder, link, factory, design, to } = of;
     const run = ++this.runs;
     this.edit = { ...this.edit, busy, at: link ?? null, factory: factory ?? null, design: design ?? null, faint: false };
     cx.notify();
@@ -344,11 +393,15 @@ export class SpaceView {
         if (why !== undefined) this.edit.look = { ...of, why, unsure: busy === "apply" && said.refused === undefined };
         else if (busy === "look") this.edit.look = { ...of, change: said };
         else if (factory !== undefined) this.edit = { ...this.edit, look: null, used: factory };
-        else if (design !== undefined) this.edit = { ...this.edit, look: null, out: [...this.edit.out, design] };
+        else if (design !== undefined) this.edit = { ...this.edit, look: null, designs: { ...this.edit.designs, [design]: to === undefined ? "out" : "set" } };
         else this.edit = { ...this.edit, look: null, changed: true };
       }
       if (busy === "apply") {
         if (why === undefined && folder !== undefined && folderIn(this.box.value()) === folder) this.box.set_value(""); // Not over what was typed meanwhile.
+        if (why === undefined && to !== undefined) {
+          const typed = this.linkBoxes[design].value();
+          if (typed.trim() === to) this.linkFilled[design] = typed; // So that the next read puts the link there as it is set, and any later one.
+        }
         this.changes += 1;
         this.busy = false;
         this.look(cx);
@@ -359,7 +412,7 @@ export class SpaceView {
 
   /** What the sections Factory, Repos and Designs need to draw how changing the space stands, as `edit` has it, with whether the buttons wait for a script, as `waits`. */
   editing(edit) {
-    return { ...edit, waits: waitsFor(edit), box: this.box, lookAt: (cx) => this.lookAt(cx), use: (factory, cx) => this.openLook({ factory }, cx), remove: (link, cx) => this.openLook({ link }, cx), takeOut: (design, cx) => this.openLook({ design }, cx), apply: (cx) => this.apply(cx), close: (cx) => this.close(cx) };
+    return { ...edit, waits: waitsFor(edit), box: this.box, linkBoxes: this.linkBoxes, lookAt: (cx) => this.lookAt(cx), setLink: (design, cx) => this.setLink(design, cx), use: (factory, cx) => this.openLook({ factory }, cx), remove: (link, cx) => this.openLook({ link }, cx), takeOut: (design, cx) => this.openLook({ design }, cx), apply: (cx) => this.apply(cx), close: (cx) => this.close(cx) };
   }
 
   /** Reads the space while the tab shows, one read at a time, and draws it again when it has changed. */
@@ -380,7 +433,11 @@ export class SpaceView {
         return this.look(cx);
       }
       const before = JSON.stringify(this.known);
-      if (problem === undefined && space?.name !== this.known.space?.name) this.rest(); // The look is of the space that showed before.
+      if (problem === undefined) {
+        const other = space?.name !== this.known.space?.name;
+        if (other) this.rest(); // The look is of the space that showed before.
+        this.fill(space?.designs, other || this.known.of !== id);
+      }
       this.known = problem === undefined ? { of: id, space } : { ...(this.known.of === id ? this.known : {}), of: id, problem };
       if (JSON.stringify(this.known) !== before) cx.notify(); // A redraw draws the whole window again.
     });
@@ -453,12 +510,15 @@ function reposSection(t, id, { repos, reposProblem }, edit) {
     .when(edit.changed, (el) => el.child(div().id(`${id}-changed`).child(START_AGAIN)));
 }
 
-/** The box for a repo's main folder, as `field` in settings.js draws one, with the button Add beside it, which takes no click while the buttons wait. */
+/** A box to type in, as `field` in settings.js draws one, as wide as the room that its row has left. */
+const field = (t, id, box) => h_flex().id(id).flex_1().min_w(0).h(26).pr(3).items_center().rounded(RADIUS_CONTROL).border_1().border_color(t.input)
+  .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground));
+
+/** The box for a repo's main folder, with the button Add beside it, which takes no click while the buttons wait. */
 function addRow(t, id, { box, busy, at, waits, faint, lookAt }) {
   const looks = busy === "look" && waits && at === null;
   return h_flex().w_full().gap(8).items_center()
-    .child(h_flex().id(`${id}-box`).flex_1().min_w(0).h(26).pr(3).items_center().rounded(RADIUS_CONTROL).border_1().border_color(t.input)
-      .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground)))
+    .child(field(t, `${id}-box`, box))
     .child(button(t, id, looks ? "Looking…" : "Add", { busy: looks, faint }, waits ? undefined : lookAt));
 }
 
@@ -535,7 +595,7 @@ function row(t, id, each, lookId, edit) {
     .children(under.map((part) => div().w_full().pl(UNDER_NAME).pb(4).child(part)));
 }
 
-/** The rows of the designs, or why there are none, and then the look that is open at one of them, so that why its link couldn't be taken out can still be read. */
+/** The rows of the designs, or why there are none, and then the look that is open at one of them, so that why its link couldn't be set or taken out can still be read. */
 function designsSection(t, id, { designs, designsProblem }, edit) {
   return panel(t, `${id}-designs`)
     .child(title("Designs"))
@@ -545,18 +605,21 @@ function designsSection(t, id, { designs, designsProblem }, edit) {
     .when(designsProblem !== undefined && edit.look?.design !== undefined, (el) => el.child(lookPart(t, `${id}-look`, edit)));
 }
 
-/** A design: its kind, the link that the space names for it, cut on one line, when its files were saved from there, if they were, and at its end Remove when it has a link, and under it why they can't be read, when they can't, the line after its link was taken out, and the look at it, with the id `lookId`. It takes no click but on Remove, which takes none while the buttons wait. */
+/** A design: its kind, the box for its link, which says the whole link that the space names for it when hovered, if there is one, with Set beside it, when its files were saved from there, if they were, and at its end Remove when it has a link, and under it why they can't be read, when they can't, the line after its link was set or taken out, and the look at it, with the id `lookId`. It takes no click but on the box, Set and Remove. Those two take none while the buttons wait, nor does Set while it has nothing to set. */
 function designRow(t, id, { kind, link, saved, problem }, lookId, edit) {
-  const { waits, takeOut } = edit;
+  const { waits, linkBoxes, setLink, takeOut } = edit;
+  const box = linkBoxes[kind];
+  const sets = !waits && linkIn(box.value(), link) !== null;
   const state = link === undefined ? "None named" : saved === undefined ? "Not saved" : `Saved ${saved}`;
   const under = [
-    ...(edit.out.includes(kind) ? [div().id(`${id}-out`).child(DESIGN_OUT)] : []),
+    ...(kind in edit.designs ? [div().id(`${id}-changed`).child(DESIGN_SAYS[edit.designs[kind]])] : []),
     ...lookUnder(t, lookId, "design", kind, edit),
   ];
   return v_flex().id(id).w_full().min_h(ROW_HEIGHT).px(8).py(4).gap(2).justify_center().rounded(RADIUS_CONTROL)
     .child(h_flex().w_full().gap(ROW_GAP).items_center()
       .child(div().id(`${id}-kind`).flex_none().w(KIND_WIDTH).text_size(13).text_color(t.muted).child(kind))
-      .child(link === undefined ? div().flex_1() : div().id(`${id}-link`).flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).tooltip(link).child(link))
+      .child(field(t, `${id}-box`, box).when(link !== undefined, (el) => el.tooltip(link)))
+      .child(button(t, `${id}-set`, "Set", { busy: false }, sets ? (cx) => setLink(kind, cx) : undefined))
       .child(problem === undefined
         ? div().id(`${id}-state`).flex_none().text_size(12).text_color(t.dim).child(state)
         : div().id(`${id}-unreadable`).flex_none().text_size(12).font_semibold().text_color(t.ansi1).child("Can't be read"))

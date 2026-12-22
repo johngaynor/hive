@@ -5,9 +5,10 @@
 //
 // It is given look or apply, and then what to change: factory, the space's name and
 // the factory, as in look factory acme hive:docs, or design, the space's name, the
-// kind of design and the word remove, as in look design acme system remove, which
-// takes that design's link out. When hive refuses the change, or the file system
-// does, or there is no such link to take out, it prints why as `refused`. Nothing was
+// kind of design, and then either set and its link, which names that link for it, or
+// the word remove, as in look design acme system remove, which takes that design's
+// link out. When hive refuses the change, or the file system does, or the link is
+// there already, or there is none to take out, it prints why as `refused`. Nothing was
 // changed then, since hive puts the new hive.yaml in place in one step. On any other
 // error, it prints that on stderr and ends with 1. What it prints has a sign in place
 // of each control character, since the lines of a hive.yaml can hold any. space.js
@@ -18,11 +19,20 @@ import { plain } from "../../../src/plain.ts";
 import { setDesign, setFactory } from "../../../src/space/edit.ts";
 import type { SpaceChange } from "../../../src/space/edit.ts";
 
-/** What makes the change that `args` name, or only looks at it with `dryRun`, or null when they name none. */
-function changeOf([what, space, value, ...rest]: string[]): ((dryRun: boolean) => SpaceChange) | null {
+/** What makes a change, or only looks at it with `dryRun`, and what to say of it when it changes no line, for a change that hive makes also then. */
+interface Change {
+  make: (dryRun: boolean) => SpaceChange;
+  idle?: (done: SpaceChange) => string;
+}
+
+/** The change that `args` name, or null when they name none. */
+function changeOf([what, space, value, ...rest]: string[]): Change | null {
   if (space === undefined || value === undefined) return null;
-  if (what === "factory" && rest.length === 0) return (dryRun) => setFactory({ space, factory: value, dryRun });
-  if (what === "design" && rest.length === 1 && rest[0] === "remove") return (dryRun) => setDesign({ space, kind: value, link: null, dryRun });
+  if (what === "factory" && rest.length === 0) return { make: (dryRun) => setFactory({ space, factory: value, dryRun }) };
+  if (what !== "design") return null;
+  const [how, link] = rest;
+  if (how === "remove" && rest.length === 1) return { make: (dryRun) => setDesign({ space, kind: value, link: null, dryRun }), idle: ({ untouched }) => untouched.join("\n") };
+  if (how === "set" && link !== undefined && rest.length === 2) return { make: (dryRun) => setDesign({ space, kind: value, link, dryRun }), idle: () => `The space ${space} names that link for its ${value} design already, so nothing was written.` };
   return null;
 }
 
@@ -30,13 +40,13 @@ function changeOf([what, space, value, ...rest]: string[]): ((dryRun: boolean) =
 function said([verb, ...args]: string[]): SpaceChange | { refused: string } {
   const change = verb === "look" || verb === "apply" ? changeOf(args) : null;
   if (change === null) {
-    throw new Error("Give look or apply, and then factory, the space's name and the factory, as in look factory acme hive:docs, or design, the space's name, the kind of design and remove, as in look design acme system remove.");
+    throw new Error("Give look or apply, and then factory, the space's name and the factory, as in look factory acme hive:docs, or design, the space's name, the kind of design and either set and its link or remove, as in look design acme system remove.");
   }
   try {
-    const done = change(verb === "look");
+    const done = change.make(verb === "look");
     const { removed, added } = done.hiveYaml;
-    // hive doesn't refuse to take out a design's link that is gone already. It changes no line then, so the look would be empty.
-    return args[0] === "design" && removed.length + added.length === 0 ? { refused: done.untouched.join("\n") } : done;
+    // hive doesn't refuse to set a design's link that is there already, or to take out one that is gone. It changes no line then, so the look would be empty.
+    return change.idle !== undefined && removed.length + added.length === 0 ? { refused: change.idle(done) } : done;
   } catch (error) {
     const { message, syscall } = error as NodeJS.ErrnoException;
     if (!(error instanceof HiveError) && syscall === undefined) throw error; // Only what the file system refuses has a syscall.
