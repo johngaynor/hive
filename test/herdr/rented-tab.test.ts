@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
+import { machinesChart } from "../../herdr/mods/hive/rented-chart.js";
 import { rentedNow } from "../../herdr/mods/hive/rented.ts";
 import { LEVELS } from "../../src/runner/level.ts";
 import { momentOf } from "../../src/runner/prices.ts";
@@ -91,17 +92,55 @@ const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | nul
 ];
 for (const [what, file, dispatcher, aws, prints, calls] of PRINTS) {
   test(`rented.ts prints ${what}`, async (t) => {
-    if (dispatcher === null) noDispatcher(t);
-    else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify(dispatcher === 500 ? {} : dispatcher)));
+    await answering(t, dispatcher);
     if (file !== null) writeFileSync(dispatcherFile("rent-level"), file);
     setEnv(t, "TZ", "Asia/Kolkata");
     const called = fakeAws(t, aws);
-    // Not execFileSync, since the dispatcher answers from this process.
-    const { stdout } = await promisify(execFile)(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/rented.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
-    assert.deepEqual(JSON.parse(stdout.replaceAll(process.env.HOME!, "~")), prints);
+    assert.deepEqual(await printed(), { ...prints, chart: null }, "no line is kept of the last 24 hours");
     assert.equal(called().length, calls);
   });
 }
+
+/** Gives the test a home folder of its own, with a dispatcher that answers that, or 500 for an error, or with none for null. */
+async function answering(t: TestContext, dispatcher: object | 500 | null): Promise<void> {
+  if (dispatcher === null) noDispatcher(t);
+  else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify(dispatcher === 500 ? {} : dispatcher)));
+}
+
+/** What rented.ts prints, with ~ for the test's home folder. */
+async function printed() {
+  // Not execFileSync, since the dispatcher answers from this process.
+  const { stdout } = await promisify(execFile)(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/rented.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
+  return JSON.parse(stdout.replaceAll(process.env.HOME!, "~"));
+}
+
+/** Each row is what the dispatcher answers, or 500 for an error, or null when none runs. */
+const WITH_CHART: [what: string, dispatcher: object | 500 | null][] = [
+  ["a dispatcher answers", renting(1, null)],
+  ["the dispatcher can't say how its machines stand", 500],
+  ["no dispatcher runs", null],
+];
+for (const [what, dispatcher] of WITH_CHART) {
+  test(`rented.ts prints the chart of the lines that are kept, without a damaged one, when ${what}`, async (t) => {
+    await answering(t, dispatcher);
+    fakeAws(t, "never");
+    const before = Date.now();
+    const lines = [[300, 1, 0], [20, 4, 6], [1, 2, 1]].map(([ago, own, rented]) => ({ time: new Date(before - ago! * 60_000).toISOString(), own: own!, rented: rented!, running: 0, waiting: 0 }));
+    writeFileSync(dispatcherFile("load.jsonl"), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n{"time":"20`);
+    const { chart } = await printed();
+    const charts = [before, Date.now()].map((now) => machinesChart(lines, now)); // Another quarter hour may have begun meanwhile.
+    assert.ok(charts.some((one) => isDeepStrictEqual(one, chart)), JSON.stringify(chart));
+    assert.deepEqual(chart.scale, [0, 3, 6, 9, 12]);
+  });
+}
+
+test("rented.ts prints why the file of the last 24 hours can't be read, beside the rest", async (t) => {
+  await answering(t, renting(1, null));
+  mkdirSync(dispatcherFile("load.jsonl")); // Which no one can read as a file.
+  const { chart, machines, level } = await printed();
+  assert.match(chart.problem, /^EISDIR/);
+  assert.deepEqual([machines, level.level], [ONE_UP.machines, "off"]);
+});
 
 const MAX_REFUSED = "Max holds 32 machines, at about $4.20 an hour, so it needs a time.";
 /** What hive says that a level does, by its name. */
@@ -194,6 +233,11 @@ const NOT_JSON = (() => {
   }
 })();
 
+/** A chart as rented.ts prints it: of 4 own machines and 6 rented ones now, one own one before that, no machine at all before that, and no line before. */
+const CHART = { bars: [...Array.from({ length: 93 }, () => null), { own: 0, rented: 0 }, { own: 8, rented: 0 }, { own: 32, rented: 48 }], scale: [0, 3, 6, 9, 12] };
+const CHART_HEAD = "Runs and machines, last 24 hours";
+const CHART_SAYS = ["0", "3", "6", "9", "12", "own machines", "rented machines"];
+
 const FOREVER = "until I change it";
 /** What the dropdowns and the button say when that level holds and nothing was picked. */
 const controls = (level: string) => [level, FOREVER, "Set"];
@@ -213,6 +257,10 @@ const DRAWN: [what: string, said: object, texts: string[], tip?: string][] = [
   ["no dispatcher runs, and the level is off", says({ level: { level: "off", text: OFF }, machines: [], cost: null }), [OFF, ...controls("off"), CANT]],
   ["the level is known, and the dispatcher can't say how its machines stand", says({ level: { level: "low", text: LOW_UNTIL }, problem: REASON }), [LOW_UNTIL, ...controls("low"), CANT], REASON],
   ["the level can't be read", says({ level: { level: null, text: NO_LEVEL }, machines: [up("mini-1")], cost: COST }), [NO_LEVEL, ...controls("–"), "1 up · $0.36 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1")]],
+  ["there is a chart, and none is up", says({ machines: [], cost: COST, chart: CHART }), ["0 up · $0.00 an hour · today at least $4.20 · 7 days at least $11.05", "No rented machine is up.", CHART_HEAD, ...CHART_SAYS]],
+  ["there is a chart, and the dispatcher can't say how its machines stand", says({ problem: REASON, chart: CHART }), [CANT, CHART_HEAD, ...CHART_SAYS], REASON],
+  ["nothing is kept of the last 24 hours", says({ machines: [up("mini-1", { price: 2 })], cost: COST, chart: null }), ["1 up · $2.00 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1", "$2"), CHART_HEAD, "Nothing is kept of the last 24 hours yet."]],
+  ["the last 24 hours can't be read", says({ machines: [], cost: null, chart: { problem: "EACCES: permission denied" } }), [CANT, CHART_HEAD, "Couldn't read the last 24 hours: EACCES: permission denied"]],
 ];
 for (const [what, said, texts, tip] of DRAWN) {
   if (said instanceof Promise) said.catch(() => {}); // It is only awaited once its test runs.
@@ -539,6 +587,33 @@ for (const [width, longest, columns, wide, least] of WIDTHS) {
     assert.deepEqual([table.scrollsX, lines.leastWide], [true, least]);
   });
 }
+
+test("the Rented tab's chart is under the table, with its own machines at the bottom of each bar, the rented ones on them, no bar where there is no line, 0 at the bottom of the scale, and a key for each colour", async (t) => {
+  const it = await tab(t);
+  world.layout = stack("rented");
+  it.see();
+  await it.answer(says({ machines: [up("mini-1")], cost: COST, chart: CHART }));
+  const { ids } = it.see(300);
+  const under = ids.get("rented").kids.map((kid: any) => kid.elementId);
+  assert.ok(under.indexOf("rented-chart") > under.indexOf("rented-table") && under.includes("rented-table"), under.join(" "));
+
+  const bars = ids.get("rented-chart-bars").kids;
+  assert.equal(bars.length, 96);
+  const parts = bars.map((bar: any) => bar.kids.map((part: any) => [part.fill, part.high]));
+  assert.deepEqual(parts.slice(-3), [[], [["muted", "8%"]], [["muted", "32%"], ["accent", "48%"]]], "from the bottom up");
+  assert.ok(parts.slice(0, -3).every((its: unknown[]) => its.length === 0));
+  assert.ok(bars.every((bar: any) => tipOf(bar) === undefined));
+
+  const figures = ids.get("rented-chart-scale").kids.map((figure: any) => [textsOf(figure)[0], figure.atTop]);
+  assert.deepEqual(figures, [["0", "100%"], ["3", "75%"], ["6", "50%"], ["9", "25%"], ["12", "0%"]]);
+  const well = ids.get("rented-chart-well");
+  assert.deepEqual([well.fill, well.corner, well.clips], ["surface", 4, true], "as the design's radius-well has it");
+  const plot = ids.get("rented-chart-plot");
+  assert.deepEqual([plot.scrollsX, plot.kids[0].leastWide], [true, 24 + 8 + 96 * 4], "each bar has 3 pixels and a gap of 1, also in a narrow tab");
+  const legend = ids.get("rented-chart-legend");
+  assert.deepEqual(legend.kids.map((key: any) => [key.kids[0].fill, ...textsOf(key)]), [["muted", "own machines"], ["accent", "rented machines"]]);
+  assert.deepEqual([legend.apart, ...legend.kids.map((key: any) => [key.apart, key.kids[0].side])], [10, [6, 6], [6, 6]], "as the design's space-2_5, space-1_5 and light have them");
+});
 
 test("the Rented tab reads as it is opened and then every 15 seconds, but not while another shows or the window is hidden", async (t) => {
   const { see, answer, timer, timers } = await tab(t);
