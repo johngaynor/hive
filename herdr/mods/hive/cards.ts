@@ -22,7 +22,8 @@ import { sourceOf } from "../../../src/card/source.ts";
 import { COMMANDS_FILE, parseHiveFile } from "../../../src/repo/commands.ts";
 import { orderedAt, readEnded } from "../../../src/routine/ended.ts";
 import type { EndedRoutine } from "../../../src/routine/ended.ts";
-import { END, readFactory, readRoutine } from "../../../src/factory/factory.ts";
+import { END, FactoryError, readRoutine } from "../../../src/factory/factory.ts";
+import { factoryFor } from "../../../src/card/run-factory.ts";
 import { linesOf, readDid, readDidOrThrow, readDispatched, stepsLogged } from "../../../src/card/log.ts";
 import type { Did, Entry } from "../../../src/card/log.ts";
 import { hasOrigin, readAt } from "../../../src/git/origin.ts";
@@ -565,7 +566,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     const costs = entries.flatMap(({ cost }) => cost ?? []);
     if (costs.length > 0) card.cost = costs.reduce((sum, cost) => sum + cost);
 
-    const factory = readFactory(run.factory);
+    const factory = factoryFor(run, { fetch: false }); // The panel reads this again and again, and a fetch can take minutes. The watch does it.
     const { next, gate, slices } = position(factory, run);
     // At a gate it still stands on the step that the gate is of, and one that is broken down ends there.
     const on = gate !== undefined || slices !== undefined ? run.handoffs.at(-1)!.step : next;
@@ -583,7 +584,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder) : stand) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
-    return made === undefined ? null : { ...card, since: card.since || made.mtimeMs, text: firstLine((error as Error).message) };
+    return made === undefined ? null : { ...card, since: card.since || made.mtimeMs, text: error instanceof FactoryError ? error.inOneLine : firstLine((error as Error).message) };
   }
 }
 
