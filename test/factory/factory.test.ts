@@ -159,6 +159,29 @@ for (const [what, rule] of READERS) {
   });
 }
 
+/** Each row is what the review step is told of what a round after the first sends back and what it leaves open, and the rule that says so. */
+const LATER_ROUNDS: [what: string, rule: RegExp][] = [
+  ["to grade a new finding of a later round as in any round", /### On a round after the first\n[^#]*\n- \*\*Grade a new finding as in any round,\*\* by "How to write a finding" and the repo's `REVIEW\.md`\./],
+  ["to send back a new Critical finding of a later round", /### On a round after the first\n[^#]*\n- \*\*A new Critical finding\*\* is sent back\./],
+  ["to send back a new Important finding of a later round only when the fix broke it, against the commit of the last Review", /\n- \*\*A new Important finding\*\* is sent back only when the fix broke it: the same input or state gave the right result at the commit that the last Review names in its line `Round <n>, on <commit>`, and gives a wrong one now\. Its scenario then says so, and names that commit\./],
+  ["to leave any other new Important finding of a later round open", /\n- \*\*Any other new Important finding\*\* is left open: it is listed in the Review and sends nothing back\./],
+  ["to leave open a fault in added code that makes nothing wrong that was right", /\*\*Any other new Important finding\*\*[^\n]*a fault in code that the round added which makes nothing wrong that was right at that commit, such as a case that the fix still doesn't cover/],
+  ["to leave open a fault in added text", /\*\*Any other new Important finding\*\*[^\n]*text that the round added, in the README, a doc, a `CLAUDE\.md`, a prompt or a comment/],
+  ["to leave open a missing test or test row", /\*\*Any other new Important finding\*\*[^\n]*a test or a test row that is missing for what the round added/],
+  ["to send back again a finding sent back before and not fixed, and a Done when item not met", /\n- \*\*A finding that an earlier round sent back and that is not fixed\*\* is sent back again\. So is a Done when item that is not met\./],
+  ["that the first review of a fix from the pr step counts as a first round", /\n- \*\*The first review of a fix that the pr step sent\*\* counts as a first round[^\n]*every Critical or Important finding in the fix is sent back\. The rules above hold from the second review of that fix\./],
+  ["to send the work back for a reader's finding by the same rules", /\*\*One that is confirmed and new is a finding of this round,\*\*[^\n]*by the rules under "On a round after the first"/],
+  ["the form of a finding left open, between the two others", /<scenario> Round <n>, sent back\.\n- \*\*<Grade>\*\* `<path>:<line>` <class of bug>: <scenario> Round <n>, left open\.\n- \*\*<Grade>\*\* `<path>:<line>` <class of bug>: <scenario> Round <n>\.\n/],
+  ["to carry over a finding left open as it was, and never send it back later", /\nList the findings most severe first[^\n]*in a later round, with `left open`[^\n]*A finding left open is carried over to later Reviews as it was, and is never sent back by a later round\./],
+  ["when nothing must be fixed", /\n- \*\*Nothing must be fixed\.\*\* Every Done when item is met or for the human, no finding of this round is sent back, and no finding sent back is still not fixed\. The work is ready for its pull request\.\n/],
+  ["when something must be fixed", /\n- \*\*Something must be fixed\.\*\* A Done when item is not met, a finding of this round is sent back, or one an earlier round sent back is not fixed\. The work goes back to the build step\. A Minor finding, and one left open, is listed in the Review and sends nothing back\.\n/],
+];
+for (const [what, rule] of LATER_ROUNDS) {
+  test(`the review step is told ${what}`, () => {
+    assert.match(readFactory(DEFAULT).steps.review!.prompt, rule);
+  });
+}
+
 test("the reviewer may start only the three readers of the review step", () => {
   const { prompt } = readFactory(DEFAULT).agents.reviewer!;
   assert.match(prompt, /\*\*Start no subagents but the three readers\*\* that the review step names/);
@@ -279,6 +302,18 @@ const UNEXPLAINED: [what: string, rule: RegExp][] = [
 ];
 for (const [what, rule] of UNEXPLAINED) {
   test(`the pr step is told ${what}, after a failed check`, () => {
+    assert.match(readFactory(DEFAULT).steps.pr!.prompt, rule);
+  });
+}
+
+/** Each row is what the pr step is told of a finding that the Review left open, and the rule that says so. */
+const LEFT_OPEN: [what: string, rule: RegExp][] = [
+  ["that a finding left open doesn't hold the pull request back", /\n1\. Open nothing unless the Review passed the work\.[^\n]*A finding that the Review left open does not hold the pull request back/],
+  ["to list each finding left open in the description, after Done when", /\n   - \*\*Done when:\*\*[^\n]*\n   - \*\*Left open:\*\* only when the Review has a finding that ends in `left open`\. Each such finding as the Review has it, with its grade, its path and line and its scenario, under one line that says that the review step found these after its first round and did not send them back\.\n/],
+  ["to add a finding left open that is new when it runs again after a review", /### Back from the review step\n[^#]*\n   - \*\*Left open:\*\* when the Review has a finding left open that the description doesn't list yet/],
+];
+for (const [what, rule] of LEFT_OPEN) {
+  test(`the pr step is told ${what}`, () => {
     assert.match(readFactory(DEFAULT).steps.pr!.prompt, rule);
   });
 }
