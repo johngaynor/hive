@@ -5,7 +5,8 @@
 // the row of tabs set it, and the word's view applies it once as Herdr starts.
 //
 // Both are the same layout file, with the blocks of the other hidden. Work also
-// hides the middle, with Agents and the chat, so that the right side fills the
+// hides the middle column, which has Chat alone, and the side, the column at the
+// far right with the Agents panel, so that the right side between them fills the
 // body, and shows the terminals under it, which views.js keeps showing while
 // Work is on. The sections that Work hides read nothing while it is on.
 //
@@ -13,8 +14,8 @@
 // The buttons of the row of tabs offer it as a third choice, V2. It is the start
 // of a new layout: Work's body with Vibe's sidebar. Its file is that of hive, with
 // one hidden empty row more in its sidebar, whose id is hive-v2, by which hive
-// tells the two apart, and with the middle hidden and the terminals showing. Its
-// sidebar shows and reads as Vibe's does, with the Work block hidden, whichever
+// tells the two apart, and with the middle and the side hidden and the terminals
+// showing. Its sidebar shows and reads as Vibe's does, with the Work block hidden, whichever
 // choice is kept. Its body is Work's: the row of tabs is Work's, the terminals are
 // the only view, and the tab of four shells is opened in each space, as in Work.
 // It isn't kept with Vibe or Work: going to V2 keeps whichever of those was on,
@@ -25,9 +26,11 @@ import { find } from "./chat.js";
 import { openTerminals } from "./terminals.js";
 
 const KEY = "hive-layout";
+/** The columns of the body that only Vibe shows: Chat's, and that of the Agents panel. */
+const COLUMNS = ["middle", "side"];
 /** The blocks that each choice shows. Those of the other are hidden. */
 const BLOCKS = {
-  vibe: ["hive-tests", "hive-services", "hive-limits", "middle"],
+  vibe: ["hive-tests", "hive-services", "hive-limits", ...COLUMNS],
   work: ["hive-work"],
 };
 /** The choices, and what the row's buttons call each. */
@@ -94,11 +97,11 @@ export function applyLayout() {
   apply(isV2() ? "v2" : isWork() ? "work" : "vibe");
 }
 
-/** Has Herdr show the blocks of `on`, vibe or work, and hide those of the other. V2 shows Vibe's sidebar, with the middle hidden as in Work. */
+/** Has Herdr show the blocks of `on`, vibe or work, and hide those of the other. V2 shows Vibe's sidebar, with the middle and the side hidden as in Work. */
 function apply(on) {
   for (const [choice, ids] of Object.entries(BLOCKS)) {
     for (const id of ids) {
-      const shows = on === "v2" ? choice === "vibe" && id !== "middle" : choice === on;
+      const shows = on === "v2" ? choice === "vibe" && !COLUMNS.includes(id) : choice === on;
       run(shows ? "layout.show" : "layout.hide", { id });
     }
   }
