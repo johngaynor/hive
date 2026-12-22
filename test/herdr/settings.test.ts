@@ -1785,7 +1785,7 @@ for (const [file, mode] of [[null, "subscription"], ["subscription\n", "subscrip
   });
 }
 
-/** Puts stand-ins in the tests' home folder for the files that Claude Code keeps its own sign-in in, until the test ends. Gives back what checks that they are still the same, with no other file beside them. */
+/** Puts stand-ins in the tests' home folder for the files that Claude Code keeps its own sign-in in, until the test ends. Gives back what checks that they are still the same, with nothing else in ~/.claude, and nothing else in the home folder whose name starts with .claude. */
 function ownSignIn(t: TestContext): () => void {
   const home = process.env.HOME!;
   const folder = path.join(home, ".claude");
@@ -1796,6 +1796,7 @@ function ownSignIn(t: TestContext): () => void {
   return () => {
     for (const [file, text] of files) assert.equal(readFileSync(file, "utf8"), text, `${file} is claude's own, and stays as it was`);
     assert.deepEqual(readdirSync(folder), [".credentials.json"]);
+    assert.deepEqual(readdirSync(home).filter((name) => name.startsWith(".claude")).sort(), [".claude", ".claude.json"]);
   };
 }
 
