@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { openQueue } from "../../src/runner/queue.ts";
+import type { Left } from "../../src/runner/queue.ts";
 
 /** Each row is what happens, where a letter is a run of that queue that is handed in, and one with a ! after it a run that is marked first, "next" is the worker asking for one, "back" is the run that was given out last going back, and "reopen" is the dispatcher starting again, and the queues whose runs it gets, the oldest first in each. */
 const TURNS: [what: string, happens: string[], gets: string[]][] = [
@@ -84,12 +85,36 @@ test("a table from before a run outlasted its dispatcher can be opened, and then
   assert.equal(queue.next("mini", [], "a process", "a take"), added);
   const shard = queue.add("C", "/c", [], "2/4");
   assert.deepEqual(queue.left(), [
-    { id: 1, checkout: null, areas: [], shard: "", by: { worker: "this Mac", process: "", take: "" } },
-    { id: 2, checkout: null, areas: [], shard: "", by: null },
-    { id: added, checkout: "/b", areas: ["tests", "step"], shard: "", by: { worker: "mini", process: "a process", take: "a take" } },
-    { id: shard, checkout: "/c", areas: [], shard: "2/4", by: null },
+    { id: 1, checkout: null, areas: [], shard: "", backFrom: null, by: { worker: "this Mac", process: "", take: "", tools: "" } },
+    { id: 2, checkout: null, areas: [], shard: "", backFrom: null, by: null },
+    { id: added, checkout: "/b", areas: ["tests", "step"], shard: "", backFrom: null, by: { worker: "mini", process: "a process", take: "a take", tools: "" } },
+    { id: shard, checkout: "/c", areas: [], shard: "2/4", backFrom: null, by: null },
   ]);
   assert.equal(queue.next("mini"), 2, "it goes out before C, whose queue came later");
+});
+
+test("the table keeps what the worker of a run runs the tests with while it has it, and the worker that the run went back from for good", (t) => {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-queue-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const file = path.join(folder, "runs.db");
+  let queue = openQueue(file);
+  t.after(() => queue.close());
+  const id = queue.add("A");
+  /** What another dispatcher finds of the run. */
+  const found = () => {
+    queue.close();
+    queue = openQueue(file);
+    const [{ backFrom, by }] = queue.left() as [Left];
+    return [backFrom, by && [by.worker, by.tools]];
+  };
+  queue.next("mini", [], "", "", "just 0.1");
+  assert.deepEqual(found(), [null, ["mini", "just 0.1"]]);
+  queue.putBack(id, "mini");
+  assert.deepEqual(found(), ["mini", null]);
+  queue.next("studio", [], "", "", "just 1.0");
+  assert.deepEqual(found(), ["mini", ["studio", "just 1.0"]]);
+  queue.putBack(id); // Such as when studio is lost.
+  assert.deepEqual(found(), ["mini", null]);
 });
 
 test("how long a run has gone on counts from when a worker got it, and again from the start once it has been back in the queue", (t) => {

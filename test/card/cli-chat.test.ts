@@ -197,6 +197,9 @@ function leftOutputs(checkout: string): string[] {
   return readdirSync(path.join(checkout, ".git")).filter((name) => name.startsWith("hive-output"));
 }
 
+/** What a command that works only in a card's own worktree says in the folder of a space with several repos. */
+const GO_THERE = /^This is the folder of the space [^\s/]+, and a card's run is in the card's own worktree\. Go there first\.\n$/;
+
 /** Each row is a command that starts no step: where it is run, on the checkout and the worktree of a card that waits for an answer, its exit code and what it says. */
 const NO_STEP: [what: string, args: string[], where: (t: TestContext, checkout: string, folder: string) => string, code: number, says: RegExp][] = [
   ["run of a card that was started before", ["run", FACTORY, "A card"], (_, checkout) => checkout, 1, /^There is a branch card\/a-card already\./],
@@ -212,6 +215,19 @@ const NO_STEP: [what: string, args: string[], where: (t: TestContext, checkout: 
     /^The space \S+ has several repos, so hive can't tell which one this card is for:\n[^]*\nName the repo: hive run --repo <name> "<card>"\n$/,
   ],
   ["resume in a checkout with no run",["resume"], (_, checkout) => checkout, 1, /^This checkout has no run\./],
+  ["resume in the folder of a space with one repo", ["resume"], (_, checkout) => ownSpaceFolder(checkout), 1, /^This checkout has no run\./],
+  [
+    "resume in the folder of a space with one repo that is linked twice",
+    ["resume"],
+    (_, checkout) => {
+      symlinkSync(checkout, path.join(ownSpaceFolder(checkout), "repos/again"));
+      return ownSpaceFolder(checkout);
+    },
+    1,
+    /^The space \S+ has more than one repo, /,
+  ],
+  ["resume in the folder of a space with several repos", ["resume"], (t, checkout) => severalRepos(checkout, t), 1, GO_THERE],
+  ["answer in the folder of a space with several repos", ["answer", "x"], (t, checkout) => severalRepos(checkout, t), 1, GO_THERE],
   [
     "answer to a card that is running",
     ["answer", "yes"],
