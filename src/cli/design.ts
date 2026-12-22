@@ -11,7 +11,7 @@ import type { DesignKind, NamedDesign, NamedDesigns } from "../repo/design.ts";
 import { designsOf } from "../repo/designs-of.ts";
 import { spaceDesigns } from "../space/space.ts";
 import type { SpaceOfRepos } from "../space/space.ts";
-import { checkout, severalHere } from "./out.ts";
+import { checkout, pickedRepo, severalHere } from "./out.ts";
 
 /** Lists the designs that the hive.yaml of the repo this is in or that of its space names, the space's winning where it has one repo and the repo's where it has several, each with its link, the folder to save its files into, when they were saved there from that link, and which file names it. In the folder of a space with more than one repo, it lists only the space's, since no repo is meant. */
 export function design(): string {
@@ -77,11 +77,11 @@ export function designSaved(kind: string): string {
   return `Recorded that the ${kind} design, ${one.link}, was saved in ${one.folder} on ${whenSaved(at)}. Each card's worktree that hive makes from now on gets a copy of it.`;
 }
 
-/** Makes the folder, shared by the worktrees of the repo this is in, that a chat saves the files of the design that `issue` links itself into, and says where it is and which files are saved there already. */
-export function designCard(issue: string): string {
+/** Makes the folder, shared by the worktrees of the repo this is in, or from its space's folder of the one called `repoName`, that a chat saves the files of the design that `issue` links itself into, and says where it is and which files are saved there already. */
+export async function designCard(issue: string, repoName?: string): Promise<string> {
   const name = issue.replace(/[^A-Za-z0-9-]/g, "");
   if (name === "") throw new HiveError(`hive design card takes the name of an issue, such as LAB-123, with letters, digits or -, not ${issue}.`);
-  const { repo } = worktreesOf(checkout());
+  const { repo } = worktreesOf(await pickedRepo({ called: `${name}'s card`, naming: `hive design card --repo <name> ${name}` }, repoName));
   const folder = ownDesignFolder(repo, name);
   mkdirSync(folder, { recursive: true });
   const files = ownDesignFiles(repo, name);

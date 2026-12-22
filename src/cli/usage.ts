@@ -117,6 +117,9 @@ export const USAGE = `Usage:
                               Each card's worktree made from then on gets a copy of them
   hive design card <issue>    Make and print the folder that a chat saves the files of the design that the issue links itself into,
                               before its card starts, and list those saved there. Each step of the card gets a copy of them
+  hive design card --repo <name> <issue>
+                              The same in the repo of that name, from the folder of a space with several repos.
+                              The name is that of the repo's link in the space's repos
   hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
                               then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
   hive install watch <repo or space folder>...
