@@ -29,7 +29,7 @@ import { lock } from "../../src/lock.ts";
 import { agentNote, lockRun, saveRun } from "../../src/card/run-file.ts";
 import { lockTests, noteTests, reportTests } from "../../src/runner/tests-report.ts";
 import { lockRoutine, noteRoutine } from "../../src/routine/routine-note.ts";
-import { lockWatch, saveSeen } from "../../src/watch/file.ts";
+import { lockWatch, saveSeen, watchOf } from "../../src/watch/file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
 import { PLAN_GATE, all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, linkSecondRepo, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
@@ -55,7 +55,8 @@ function watchDid(checkout: string, ...texts: string[]) {
 /** What cards.ts prints when it is given these folders. */
 const printed = <Read = object>(...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as Read & { dispatcher: Dispatcher; notifier: Notifier };
 
-/** The command that starts a card, once its issue's name is added at the end. */
+/** The command that starts the watch of every repo of a space. */
+const WATCH = ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "watch"];
 
 const only = (folder: string) => cardsOf([folder]).cards.map(({ status, text }) => [status, text]);
 
@@ -765,10 +766,17 @@ for (const [what, api, own, teams, why = null, make = () => {}] of TEAMS) {
     if (why !== null) assert.match(unread[0]!.why, why);
     assert.deepEqual(rest, {
       folder: space,
+      watch: WATCH,
       teams,
       repos: [{ name: "api", folder: second.checkout, links: ["api", "api-too"] }, { name, folder: first.checkout, links: [name] }],
     });
   });
+}
+
+/** The process of the repo's watch, as the panel has it, or null when none runs. */
+function processOf(checkout: string): { pid: number; since: number } | null {
+  const watch = watchOf(checkout);
+  return watch && { pid: watch.pid, since: watch.since.getTime() };
 }
 
 /** Each row is which of a space's two repos have a watch, api and the space's first one, and what the panel then says of them, given the first one's name. */
@@ -786,9 +794,11 @@ for (const [what, watchesApi, watchesOwn, words] of WATCHED) {
     if (watchesApi) t.after(lockWatch(api)!);
     if (watchesOwn) t.after(lockWatch(own)!);
     const name = path.basename(path.dirname(checkout));
-    const { watches, watch } = printed<ReturnType<typeof cardsOf>>(space);
-    assert.deepEqual(watches, [{ name: "api", running: watchesApi, why: null }, { name, running: watchesOwn, why: null }]);
+    const { watches, watch, across } = printed<ReturnType<typeof cardsOf>>(space);
+    assert.deepEqual(watches, [{ name: "api", running: watchesApi, process: processOf(api), why: null }, { name, running: watchesOwn, process: processOf(own), why: null }]);
+    assert.deepEqual(watches!.map(({ process }) => process?.pid), [watchesApi, watchesOwn].map((runs) => (runs ? process.pid : undefined)));
     assert.deepEqual([spaceWatch(watches).words, watch], [words(name), null]);
+    assert.deepEqual([across!.folder, across!.watch], [space, WATCH], "one command starts them all");
     assert.equal(cardsOf([own, space]).watches, null, "a terminal in one of them has that one's watch");
   });
 }
@@ -899,7 +909,7 @@ for (const [what, make, why, opens, watched, lost] of UNREAD) {
       assert.deepEqual([repo, repos?.map(({ name }) => name), label, watch], [null, ["api", name], `Space/${path.basename(space)}`, null]);
       assert.deepEqual(did, [...(lost ? [] : apiDid.map((line) => ({ ...line, repo: "api" }))), ...ownDid.map((line) => ({ ...line, repo: name }))]);
       assert.deepEqual(didUnread, lost ? unread : []);
-      return assert.deepEqual(watches, [watched ? { name: "api", running: true, why: null } : { name: "api", running: null, why: unread[0]!.why }, { name, running: false, why: null }]);
+      return assert.deepEqual(watches, [watched ? { name: "api", running: true, process: processOf(api), why: null } : { name: "api", running: null, process: null, why: unread[0]!.why }, { name, running: false, process: null, why: null }]);
     }
     const alone = cardsOf([own]);
     assert.deepEqual([repo, repos, label, watch, watches], [own, null, alone.label, alone.watch, null], "the rest is as with that one repo");
@@ -1317,7 +1327,7 @@ for (const [when, make] of GOES) {
 /** Writes the record of the routines of the repo whose main folder is `checkout`. */
 const record = (checkout: string, lines: string) => writeFileSync(path.join(checkout, ".git/hive-routines.jsonl"), lines);
 
-test("from the folder of a space with two repos, the panel has the routines that run and ended on both, each with its repo's name, those that ended the newest first across the two, and none to start", (t) => {
+test("from the folder of a space with two repos, the panel has the routines that run and ended on both, each with its repo's name, those that ended the newest first across the two, and each routine that hive do lists to start on each", (t) => {
   const { checkout } = clonedRepo(t);
   const space = ownSpaceFolder(checkout);
   const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
@@ -1335,7 +1345,25 @@ test("from the folder of a space with two repos, the panel has the routines that
     ["cut", name, "killed"],
     ["same", "api", path.join(api, ".git/hive-reports/same/report.md")],
   ]);
-  assert.deepEqual(rest, { can: [], start: null, issues: null, unread: [] });
+  assert.deepEqual(rest, { can: ["api", name].flatMap((repo) => CAN.map((routine) => ({ ...routine, repo, issues: null }))), start: DO, issues: null, unread: [] });
+});
+
+test("from the folder of a space with several repos, the panel has where a routine's card goes by each repo's own hive.yaml on origin's default branch, as last fetched", (t) => {
+  const own = clonedRepo(t);
+  const space = ownSpaceFolder(own.checkout);
+  const [github, unusable, none] = [clonedRepo(t, { space: false }), clonedRepo(t, { space: false }), clonedRepo(t, { space: false })];
+  symlinkSync(github.checkout, path.join(space, "repos/api"));
+  symlinkSync(unusable.checkout, path.join(space, "repos/docs"));
+  symlinkSync(none.checkout, path.join(space, "repos/web"));
+  own.commitToOrigin("hive.yaml", "issues: LAB\n");
+  github.commitToOrigin("hive.yaml", "issues: github\n");
+  unusable.commitToOrigin("hive.yaml", "issues: lab\n");
+  for (const { checkout } of [own, github, unusable, none]) git(checkout, "fetch", "--quiet", "origin");
+  const { can, issues } = printed<{ routines: RoutinesHere }>(space).routines;
+  const places = Object.fromEntries(can.map(({ repo, issues }) => [repo, issues]));
+  assert.deepEqual(places, { api: "github", docs: null, [path.basename(path.dirname(own.checkout))]: "LAB", web: null });
+  assert.equal(can.length, 4 * CAN.length);
+  assert.equal(issues, null, "there is no one place for all");
 });
 
 test("the panel asks the dispatcher once which runs go on, for the routines of all of a space's repos", async (t) => {
@@ -1492,7 +1520,10 @@ for (const [what, make, unread, has, shut] of UNREAD_ROUTINES) {
     const undo = make(t, api, space);
     try {
       const { routines } = printed<{ routines: RoutinesHere }>(space);
-      const ended = has(path.basename(path.dirname(checkout)));
+      const name = path.basename(path.dirname(checkout));
+      const ended = has(name);
+      const toStart = ended[0]![1] === undefined ? [undefined] : ["api", name]; // Each that git opens, by name only when there are several.
+      assert.deepEqual(routines.can.map((routine) => [routine.repo, routine.name]), toStart.flatMap((repo) => CAN.map((routine) => [repo, routine.name])), "all can be started on each repo that git opens");
       assert.deepEqual(routines.ended.map(({ id, repo }) => (repo === undefined ? [id] : [id, repo])), ended);
       assert.deepEqual(routines.running.map((routine) => [routine.pid, routine.repo]), [...(shut ? [] : [[ofApi, "api"]]), [ofOwn, ended[0]![1]]]);
       assert.deepEqual(routines.unread.map(({ name }) => name), unread.map(([name]) => name));

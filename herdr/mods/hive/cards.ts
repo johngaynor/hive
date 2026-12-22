@@ -5,7 +5,7 @@
 // dispatcher and what it did, its notifier, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
 // first one in a checkout, or the one repo of the first that is a space's folder.
-// When that space has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, which of them have a watch, what their watches did, or why that can't be read, and the routines that run and ended on each, with why for each repo of which it can't read one. With none, it still prints the last three. Of the
+// When that space has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, which of them have a watch, what their watches did, or why that can't be read, and the routines that run, ended and can be started on each, with why for each repo of which it can't read one, and where each repo's hive.yaml says a routine's card goes. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -131,10 +131,12 @@ export interface UnreadRepo {
   why: string;
 }
 
-/** What a space with several repos has to list the issues of all of them. */
+/** What a space with several repos has to list the issues of all of them, to start a routine on one, and to start their watches. */
 export interface Across {
-  /** The space's folder, which tells whose issues were read. */
+  /** The space's folder, which tells whose issues were read, where `hive do --repo` starts a routine, and where `hive watch` starts the watch of each repo. */
   folder: string;
+  /** The command that starts a watch for every repo of the space, in that folder. It is of the hive that the panel is linked from. */
+  watch: string[];
   /** The key of each Linear team that a repo of the space names in the `issues` of its hive.yaml, on origin's default branch as last fetched, once each. */
   teams: string[];
   /** Each repo that git opens, with the names of all of its links, any of which a `Repo/` label can have. */
@@ -147,6 +149,8 @@ export interface Across {
 export interface RepoWatch {
   name: string;
   running: boolean | null;
+  /** The process of its watch, and since when, in milliseconds since 1970, or null when none runs or that can't be read. */
+  process: Watch["running"];
   why: string | null;
 }
 
@@ -207,11 +211,11 @@ export interface Routines {
   running: RunningRoutine[];
   /** Those that ended, with a report or without one, the newest first, each with its repo's name as a running one has it. */
   ended: (EndedRoutine & { repo?: string })[];
-  /** Each routine that hive do lists, in its order, with what it does, and whether its step gives a card. None with no checkout. */
-  can: { name: string; description: string; card: boolean }[];
-  /** The command that starts one in the repo's main folder, once its name is added at the end, or null with no checkout. It is of the hive that the panel is linked from. */
+  /** Each routine that hive do lists, in its order, with what it does, and whether its step gives a card. None with no checkout. In a space with several repos, each is there for each repo, by repo, with the repo's name and its own `issues`. */
+  can: { name: string; description: string; card: boolean; repo?: string; issues?: string | null }[];
+  /** The command that starts one in the repo's main folder, once its name is added at the end, or null with no checkout. In a space with several repos, it does so in the space's folder, once `--repo`, the repo's name and the routine's are added. It is of the hive that the panel is linked from. */
   start: string[] | null;
-  /** Where a routine's card is made an issue, such as `github` or the key of a team, as the repo's hive.yaml says on origin's default branch as last fetched. Null when it names no place, or that can't be read or used, and with no checkout. */
+  /** Where a routine's card is made an issue, such as `github` or the key of a team, as the repo's hive.yaml says on origin's default branch as last fetched. Null when it names no place, or that can't be read or used, with no checkout, and in a space with several repos, where each of `can` has its own. */
   issues: string | null;
 }
 
@@ -234,9 +238,9 @@ export interface Dispatcher {
 /**
  * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, and its watch.
  * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards and the label of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
- * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the space's folder, with what its issues are listed by. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
+ * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the space's folder, with what its issues are listed by and the command that starts its watches there. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
  * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.
- * `watches` says whether a watch runs for each repo of a space with several, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
+ * `watches` says whether a watch runs for each repo of a space with several, and as which process, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
  * `did` has what the watches of each repo of such a space did, by repo and then the newest first, whether or not one runs now, without those of a repo whose lines can't be read, or that git can't open, which `didUnread` has, each with why. Both are null wherever `repos` is.
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is.
  */
@@ -258,7 +262,7 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
   return { ...none, noRepo: null };
 }
 
-/** What the space in `folder`, which has several repos, has for the issues of all of them. `closed` has those that git can't open, whose teams can't be told either. `github` is no team, and a repo that names no place adds none. */
+/** What the space in `folder`, which has several repos, has for the issues and the watches of all of them. `closed` has those that git can't open, whose teams can't be told either. `github` is no team, and a repo that names no place adds none. */
 function acrossOf(folder: string, closed: UnreadRepo[]): Across {
   const repos = linkedRepos(folder);
   const teams = new Set<string>();
@@ -271,7 +275,7 @@ function acrossOf(folder: string, closed: UnreadRepo[]): Across {
       unread.push({ name, why: saidBy(error) }); // Any error, as one from git, which isn't a HiveError.
     }
   }
-  return { folder, teams: [...teams], repos, unread };
+  return { folder, watch: [...HIVE, "watch"], teams: [...teams], repos, unread };
 }
 
 /**
@@ -318,16 +322,17 @@ function cardsAcross(repos: OtherRepo[]): { cards: Card[]; unread: UnreadRepo[] 
   return { cards: cards.sort(byNeed), unread };
 }
 
-/** Whether a watch runs for each of `repos`, and that it isn't known for those in `closed`, which git can't open, all by name. One that can't be read leaves the others as they are. */
+/** Whether a watch runs for each of `repos`, and as which process, and that it isn't known for those in `closed`, which git can't open, all by name. One that can't be read leaves the others as they are. */
 function watchesOf(repos: OtherRepo[], closed: UnreadRepo[]): RepoWatch[] {
   const opened = repos.map(({ name, folder }): RepoWatch => {
     try {
-      return { name, running: watchOf(folder) !== null, why: null };
+      const process = inMilliseconds(watchOf(folder));
+      return { name, running: process !== null, process, why: null };
     } catch (error) {
-      return { name, running: null, why: saidBy(error) }; // Any error, as in cardsAcross.
+      return { name, running: null, process: null, why: saidBy(error) }; // Any error, as in cardsAcross.
     }
   });
-  return [...opened, ...closed.map(({ name, why }) => ({ name, running: null, why }))].sort((a, b) => (a.name < b.name ? -1 : 1));
+  return [...opened, ...closed.map(({ name, why }) => ({ name, running: null, process: null, why }))].sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
 /** What the watches of each of `repos` did, by repo and then the newest first, each line with its repo's name. One whose lines can't be read leaves those of the others as they are, and is in `didUnread` with why, as are those in `closed`, which git can't open, all by name. */
@@ -369,8 +374,8 @@ export async function routinesOf(checkout: string | null): Promise<Routines> {
 }
 
 /**
- * The routines of what cardsOf `read`: those of its one repo, as routinesOf gives them, or those that run and ended on each repo of a space with several, each with its repo's name. The running ones are by repo, and the ended ones are the newest 100 of each, the newest first across them.
- * A repo of which a routine can't be read, or none can, is in `unread` once, with the first why. All that can be read is there, also of that repo. A space with several repos has none that can be started yet.
+ * The routines of what cardsOf `read`: those of its one repo, as routinesOf gives them, or those that run, ended and can be started on each repo of a space with several, each with its repo's name. The running ones and those to start are by repo, and the ended ones are the newest 100 of each, the newest first across them.
+ * A repo of which a routine can't be read, or none can, is in `unread` once, with the first why. All that can be read is there, also of that repo, and so are those to start there, as hive do says why when it can't.
  */
 export async function routinesHere({ repo, repos, unread }: Pick<ReturnType<typeof cardsOf>, "repo" | "repos" | "unread">): Promise<RoutinesHere> {
   if (repos === null) return { ...(await routinesOf(repo)), unread };
@@ -390,7 +395,12 @@ export async function routinesHere({ repo, repos, unread }: Pick<ReturnType<type
   });
   const running = await runningOf(found.flatMap(({ going }) => going));
   const ended = found.flatMap(({ ended }) => ended).sort((a, b) => orderedAt(b) - orderedAt(a));
-  return { running, ended, can: [], start: null, issues: null, unread: missing };
+  const listed = routinesToStart();
+  const can = repos.flatMap(({ name, folder }) => {
+    const issues = issuesOf(folder);
+    return listed.map((routine) => ({ ...routine, repo: name, issues }));
+  });
+  return { running, ended, can, start: [...HIVE, "do"], issues: null, unread: missing };
 }
 
 /** Is told why a routine of a repo can't be read, which leaves it out. */

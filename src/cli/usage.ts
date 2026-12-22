@@ -93,6 +93,8 @@ export const USAGE = `Usage:
                               It can be one that isn't connected yet. With 0, it has no price any more and doesn't count as rented
   hive machine price          List the rented machines, each with its price, since when it is up or that it isn't connected, and its cost so far.
                               Then say what all rented machines cost today and in the last 7 days, also those that have left
+  hive rent                   List the machines that are rented at AWS now, each with its kind, spot or on demand, since when it is up
+                              and whether its worker is connected. It asks the aws command, with this computer's own sign-in
   hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
                               The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
