@@ -14,6 +14,7 @@ import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { DOCS, clonedRepo, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import "../leftovers.ts";
 
 const SPACES = path.join(homedir(), ".hive/spaces");
@@ -197,7 +198,7 @@ for (const [runs, dot] of [[false, false], [true, false], [true, true]] as const
   });
 }
 
-/** Each row is a space that hive can't act on from its folder, how it comes to that, what hive then says, given the space's folder and its repo's main folder, the arguments of hive run, when it says so only with a factory, and whether hive watching and hive watch are for each repo there, as test/watch/watching-space.test.ts and test/watch/watch-space.test.ts show. Where hive run says so only with a factory, hive do says something else too, as test/routine/routine-agent.test.ts shows, and so do hive log --repo, as test/card/log-summary.test.ts shows, and hive answer, resume and stop, as test/cli.test.ts shows. */
+/** Each row is a space that hive can't act on from its folder, how it comes to that, what hive then says, given the space's folder and its repo's main folder, the arguments of hive run, when it says so only with a factory, and whether hive watching, hive watch and hive log are for each repo there, as test/watch/watching-space.test.ts, test/watch/watch-space.test.ts and test/card/log-summary.test.ts show. Where hive run says so only with a factory, hive do says something else too, as test/routine/routine-agent.test.ts shows, and so do hive log --repo, as test/card/log-summary.test.ts shows, and hive answer, resume and stop, as test/cli.test.ts shows. */
 const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[], run?: string[], watches?: "each"][] = [
   [
     "two repos",
@@ -242,7 +243,7 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
 ];
 
 for (const [what, make, says, run, watches] of NO_ONE_REPO) {
-  const others = [["log"], ...(run === undefined ? [["log", "--repo", "again"], ["do", "flaky-tests"], ["answer", "x"], ["resume"], ["stop"]] : []), ...(watches === "each" ? [] : [["watching"], ["watch"]])];
+  const others = [...(run === undefined ? [["log", "--repo", "again"], ["do", "flaky-tests"], ["answer", "x"], ["resume"], ["stop"]] : []), ...(watches === "each" ? [] : [["watching"], ["watch"], ["log"]])];
   test(`from the folder of a space with ${what}, hive run${run === undefined ? ", also with --repo" : " with a factory"}${others.map((args) => `, and ${args.join(" ")}`).join("")}, say what to do and make nothing`, (t) => {
     const claude = fakeClaude(t, [asks]);
     const { checkout } = clonedRepo(t);
@@ -383,6 +384,28 @@ for (const [what, make, says] of BROKEN) {
     for (const part of [`acme, in ${space}\n`, `good, in ${good}\n  Uses hive's factory default\n  Has no CLAUDE.md\n`]) assert.ok(text.stdout.includes(part), `${part} is in ${text.stdout}`);
   });
 }
+
+test("hive factories --json gives a factory that imports its graph, and one whose commit can't be fetched its problems, with the other spaces still listed", (t) => {
+  const { sha } = sharedDefault(t, () => {}, { ownHome: false });
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: "factory: gone\n" });
+  inSpace(t, checkout, { name: "good" });
+  const own = strict(path.join(space, "factories/small"), sha);
+  const none = "131a6e04ef01c287967a0470a55a9cf48b05b907";
+  strict(path.join(space, "factories/gone"), none);
+  const { status, stdout, stderr } = listed(t, "--json");
+  assert.equal(status, 0, stderr);
+  const [acme, good] = JSON.parse(stdout).spaces;
+  const [gone, small, ...others] = acme.factories;
+  assert.deepEqual(small, { name: "small", whose: "space", folder: own, called: "the space acme's factory small", used: false, graph: { ...graphOf(readFactory(FACTORY)), name: "Strict" } });
+  assert.equal(gone.graph, undefined);
+  assert.equal(gone.problems.length, 1);
+  const why = `imports/base.yaml: git couldn't fetch ${none} of acme/parts: `; // What git says after that can differ from one fetch to the next, and each of the two here makes its own.
+  assert.ok(gone.problems[0].startsWith(why), gone.problems[0]);
+  assert.ok(acme.problem.includes(`${space}/factories/gone can't be used:\n- ${why}`), acme.problem);
+  assert.deepEqual(others, shipped(null));
+  assert.deepEqual(good.factories, shipped(FACTORY));
+});
 
 test("hive factories says for a person which factory each space uses, which of its own hide hive's, and what is wrong with any", (t) => {
   const { checkout } = clonedRepo(t, { space: false });

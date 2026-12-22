@@ -95,7 +95,7 @@ export interface Card extends Stand {
   /** Its factory's steps, in order, less those that only a label it doesn't have leads to, and how many of them are behind it. It stands on the one after those. */
   steps: string[];
   at: number;
-  /** The folder of the factory that its run goes through, as the run saved it, or null when it has no run. */
+  /** The folder of the factory that its run goes through, as the run saved it, its own when it was expanded, or null when it has no run. */
   factory: string | null;
   /** The model that the step it stands on runs on, as its factory names it. Empty when the factory names none, or it stands on no step. */
   model: string;
@@ -381,7 +381,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
       const cut = cutOffStart(repo, worktree);
       return cut && { ...card, ...cut, since: statSync(path.join(folder, ".git")).mtimeMs };
     }
-    Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null, factory: run.factory });
+    Object.assign(card, headOf(run.card), { issue: sourceOf(run.card)?.link ?? null, factory: run.from ?? run.factory });
     const entries = linesOf(run, log);
     const entry = entries.at(-1);
     card.since = entry === undefined ? savedAt(folder).getTime() : Date.parse(entry.time);
