@@ -7,7 +7,8 @@ import type { TestContext } from "node:test";
 import { fileOf, git, ignoreFile } from "../../src/git/git.ts";
 import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { SERVICES_YAML, copyOfFactory, didOf, fakeDocker, ghPull, swap } from "../fake-claude.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { SERVICES_YAML,copyOfFactory, didOf, fakeDocker, ghPull, swap } from "../fake-claude.ts";
 import { BRANCH, opened, watched } from "../fake-watch.ts";
 
 /** The note in git's folder of where a card's app is on the tailnet, for the Herdr panel. */
@@ -64,6 +65,15 @@ const STACKS: [what: string, make: (card: ReturnType<typeof withServices>, t: Te
     "whose card ended after a step that keeps them, and merged",
     (card) => keeping(card, { [BRANCH]: ghPull({ state: "MERGED", headRefOid: git(card.folder, "rev-parse", "HEAD") }) }),
     "a-card: Brought down its services, hive-a-card, since its worktree or run is gone",
+  ],
+  [
+    "whose card ended after a step that keeps them, while its factory can't be expanded",
+    ({ folder }, t) => {
+      sharedDefault(t, () => {}, { ownHome: false }); // So that git looks for the commit on disk, and there is none of that name.
+      saveRun({ ...readRun(folder)!, factory: strict(copyOfFactory(t), "0".repeat(40)) });
+      return { project: "hive-a-card", worktree: folder };
+    },
+    null,
   ],
   [
     "whose card a hive runs, in a step that needs them",

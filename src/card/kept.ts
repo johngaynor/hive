@@ -9,14 +9,16 @@ import { hiveStacks, stackDown } from "../services/services.ts";
 import type { Stack } from "../services/services.ts";
 import { isWorktree } from "../git/worktree.ts";
 import { issueOf } from "../watch/common.ts";
+import { plainOf } from "./run-factory.ts";
 import { readRun, runnerOf, savedAt } from "./run-file.ts";
 import { keepsServices } from "./position.ts";
 import type { Run } from "./run-types.ts";
 
-/** Whether `run` ended after a step that keeps the card's services up while its pull request is open. A factory that can't be read any more, or has lost the step, keeps none. */
+/** Whether `run` ended after a step that keeps the card's services up while its pull request is open. A factory that can't be read any more, or has lost the step, keeps none. One that can't be expanded now, such as while GitHub can't be reached, doesn't say, so that throws why. */
 export function keeps(run: Run): boolean {
+  const plain = plainOf(run);
   try {
-    return keepsServices(readFactory(run.factory), run);
+    return keepsServices(readFactory(plain), run);
   } catch (error) {
     if (error instanceof HiveError) return false;
     throw error;
@@ -43,7 +45,7 @@ export function freeKeptSlot(run: Run, up: string[]): boolean {
       const at = savedAt(stack.worktree).getTime();
       if (oldest === null || at < oldest.at) oldest = { stack, kept, at };
     } catch {
-      continue; // Such as ps that can't say whether its hive still goes. It is left until it can.
+      continue; // Such as ps that can't say whether its hive still goes, or a factory that can't be expanded now. It is left until it can.
     }
   }
   if (oldest === null || stackDown(run.folder, oldest.stack) !== null) return false;

@@ -1,0 +1,74 @@
+// Starts hive: carry-on
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { readRun, saveRun } from "../../src/card/run-file.ts";
+import type { Run } from "../../src/card/run-types.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
+import { pass } from "../../src/watch/watch.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { commands, copyOfFactory, newRun } from "../fake-claude.ts";
+import { asks } from "../fake-cli.ts";
+import { handoff, idle, runFile, watched } from "../fake-watch.ts";
+
+const PLANNED = [handoff("plan", "build")];
+
+/** A card that a watch started and that stands at build, through a factory that was plain then, and has come to extend an import since. */
+function extendedSince(t: TestContext) {
+  const card = watched(t, PLANNED, [asks]);
+  const { repo, sha } = sharedDefault(t, (shared) => writeFileSync(path.join(shared, "made-for"), t.name), { ownHome: false }); // So that no two tests, which share a home, have the same commit.
+  const factory = copyOfFactory(t);
+  saveRun({ ...readRun(card.folder)!, factory, byWatch: true });
+  strict(factory, sha);
+  return { ...card, repo, sha, factory };
+}
+
+/** Checks that the run has gone through build, in what `factory` expanded to, with its hand-offs from before. */
+function wentOn(run: Run, factory: string): void {
+  assert.match(run.factory, /\/\.hive\/expanded\/[0-9a-f]{64}$/);
+  assert.equal(run.from, factory);
+  assert.deepEqual(run.handoffs.slice(0, -1), PLANNED);
+  assert.equal(run.handoffs.at(-1)!.step, "build");
+}
+
+test("a card whose factory has come to extend an import goes on at its next step with a pass, in what that expands to", async (t) => {
+  const { folder, calls, watch, factory } = extendedSince(t);
+  const [status] = await pass(watch);
+  assert.match(status!.text, /^build is running, since /);
+  await idle(watch);
+  assert.deepEqual(calls().map(({ cwd }) => cwd), [folder]);
+  wentOn(readRun(folder)!, factory);
+});
+
+test("cards whose factory can't be expanded take no step and stay as they were, with its problems in the list and one fetch a pass, and go on once it can be", async (t) => {
+  const { checkout, folder, calls, watch, repo, sha, factory } = extendedSince(t);
+  const other = makeWorktree(checkout, "Other").folder;
+  saveRun({ ...newRun("Other", other), factory, byWatch: true, handoffs: PLANNED });
+  const folders = [folder, other];
+  const runs = () => folders.map((each) => readFileSync(runFile(each), "utf8"));
+  const before = runs();
+  const bin = commands(t, { git: `case "$*" in *" fetch "*acme/parts*) echo fetched >> "$(dirname "$0")/fetches" ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
+  const fetches = () => (existsSync(path.join(bin, "fetches")) ? readFileSync(path.join(bin, "fetches"), "utf8").trim().split("\n").length : 0);
+
+  renameSync(repo, `${repo}.away`);
+  for (const round of [1, 2]) {
+    const stands = await pass(watch);
+    await idle(watch);
+    assert.deepEqual(stands.map(({ card }) => card).sort(), ["a-card", "other"]);
+    for (const { text, needsYou } of stands) {
+      assert.ok(text.startsWith(`${factory} can't be used:\n- imports/base.yaml: git couldn't fetch ${sha} of acme/parts: `), text);
+      assert.ok(needsYou);
+    }
+    assert.deepEqual(runs(), before);
+    assert.equal(calls().length, 0, "no session starts");
+    assert.equal(fetches(), round, "a pass tries it once for both cards");
+  }
+
+  renameSync(`${repo}.away`, repo);
+  for (const { text } of await pass(watch)) assert.match(text, /^build is running, since /);
+  await idle(watch);
+  assert.deepEqual(calls().map(({ cwd }) => cwd).sort(), [...folders].sort());
+  for (const each of folders) wentOn(readRun(each)!, factory);
+});

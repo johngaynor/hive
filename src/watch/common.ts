@@ -8,13 +8,14 @@ import { isDeepStrictEqual } from "node:util";
 import { headOf } from "../card/card.ts";
 import { COMMANDS_FILE, parseHiveFile, readAutomerge } from "../repo/commands.ts";
 import type { Automerge } from "../repo/commands.ts";
-import { END, readFactory } from "../factory/factory.ts";
+import { END } from "../factory/factory.ts";
 import type { Pull } from "../git/pulls.ts";
 import { hasOrigin, latestOf, readAt } from "../git/origin.ts";
 import type { Latest } from "../git/origin.ts";
 import { progressOf } from "../runner/progress.ts";
 import { linesOf, stepsLogged } from "../card/log.ts";
 import { MOST_TIMES, isFinished, position, ranTooOften, sentFor } from "../card/position.ts";
+import { factoryFor } from "../card/run-factory.ts";
 import { holdOf, lockRun, readRun, savedAt, saveRun } from "../card/run-file.ts";
 import type { StoppedBy } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
@@ -110,7 +111,7 @@ function limitWaitIn(folder: string): { doing: string; since: Date } | null {
 
 function running({ folder }: Worktree | OffBranch): string {
   const run = readRun(folder)!;
-  const { next, slices } = position(readFactory(run.factory), run);
+  const { next, slices } = position(factoryFor(run), run);
   if (slices !== undefined) return "its sub-issues are being made";
   const note = sentFor(run);
   const tests = readTests(folder);
@@ -140,7 +141,7 @@ function firstLine(text: string): string {
 /** Where a card that isn't running has stopped. `waits` is how it stands when it waits for the human whatever its pull request says, `held` whether that is since it was stopped, here or from Linear, `breaks` whether that is only for its breakdown to be finished, `killed` says so when its hive was killed during the step it is at, and `failed` is what its last step said when that failed, which may be before that. */
 function stopOf(watch: Watch, card: Worktree | OffBranch, run: Run) {
   const { needsResume, stuck } = standsOf(card);
-  const { next, gate, slices } = position(readFactory(run.factory), run);
+  const { next, gate, slices } = position(factoryFor(run), run);
   const last = run.handoffs.at(-1);
   const by = holdOf(card.folder).by();
   const held = by !== null;

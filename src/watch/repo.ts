@@ -73,7 +73,7 @@ function sweepStacks(watch: Watch, asks: () => Asks, stop?: AbortSignal): void {
           since = pull === "none" ? "it has no pull request" : pull === "closed" ? "its pull request is closed" : "its pull request merged";
         }
       } catch (error) {
-        wrong ??= wrongWith(error); // Such as ps that can't say whether its hive still goes. It is left until it can.
+        wrong ??= wrongWith(error); // Such as ps that can't say whether its hive still goes, or a factory that can't be expanded now. It is left until it can.
         continue;
       }
       const why = stackDown(watch.repo, stack);

@@ -16,6 +16,7 @@ import { spaceWatch } from "../../herdr/mods/hive/watching.js";
 import { SessionError } from "../../src/agent/claude.ts";
 import { clearLimitWait, limitWaitOf, noteLimitWait } from "../../src/agent/limit-wait.ts";
 import { clock } from "../../src/agent/resets.ts";
+import { expanded } from "../../src/factory/expand.ts";
 import { END, readRoutine } from "../../src/factory/factory.ts";
 import { appendLine, logStep, logTests } from "../../src/card/log.ts";
 import { DISPATCHING, NOTIFYING, OWN, dispatcherFile, notifierFile } from "../../src/runner/reach.ts";
@@ -26,13 +27,14 @@ import { keepRun } from "../../src/runner/runs.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { lock } from "../../src/lock.ts";
-import { agentNote, lockRun, saveRun } from "../../src/card/run-file.ts";
+import { agentNote, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { lockTests, noteTests, reportTests } from "../../src/runner/tests-report.ts";
 import { lockRoutine, noteRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
-import { PLAN_GATE, all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, linkSecondRepo, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, linkSecondRepo, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
@@ -466,6 +468,26 @@ for (const [what, copied] of FACTORIES) {
     assert.deepEqual([card!.factory, card!.steps[card!.at]], [factory, "build"]);
   });
 }
+
+test("the panel's card is stuck while what its factory has come to import isn't fetched, which the panel leaves to the watch, and is on its step once it is", (t) => {
+  const { sha, kept } = sharedDefault(t, () => {}, { ownHome: false });
+  const { checkout } = clonedRepo(t);
+  const { run } = cardAt(checkout, "A card", [handoff("plan", "build")]);
+  const factory = strict(copyOfFactory(t), sha);
+  saveRun({ ...run, factory });
+  const shown = () => {
+    const { status, text, factory, steps, at } = cardsOf([checkout]).cards[0]!;
+    return { status, text, factory, step: steps[at] };
+  };
+  assert.deepEqual(shown(), { status: "Stuck", text: `${factory} can't be used:`, factory, step: undefined });
+  assert.deepEqual(kept(), [], "git fetched nothing");
+
+  expanded(factory);
+  const { text, ...stands } = shown();
+  assert.deepEqual([stands.factory, stands.step], [factory, "build"]);
+  assert.doesNotMatch(text, /can't be used/);
+  assert.equal(readRun(run.folder)!.factory, factory, "the panel saves nothing");
+});
 
 test("the panel has a card that waits for your approval on the step you are to approve", (t) => {
   const { checkout } = clonedRepo(t);

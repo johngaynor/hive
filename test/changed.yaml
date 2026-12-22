@@ -46,9 +46,9 @@ commands:
   space repo: [src/cli/space.ts, src/space/edit.ts]
   space rename: [src/cli/space.ts, src/space/edit.ts]
   space remove: [src/cli/space.ts, src/space/edit.ts]
-  run: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/space/space.ts, src/factory/factory.ts]
-  answer: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/repo/commands.ts, src/space/space.ts, src/factory/factory.ts]
-  resume: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/detach.ts, src/card/breakdown.ts, src/repo/commands.ts, src/space/space.ts, src/factory/factory.ts]
+  run: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/detach.ts, src/card/breakdown.ts, src/space/space.ts, src/factory/factory.ts]
+  answer: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/detach.ts, src/card/breakdown.ts, src/repo/commands.ts, src/space/space.ts, src/factory/factory.ts]
+  resume: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/start.ts, src/card/card.ts, src/card/run.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/detach.ts, src/card/breakdown.ts, src/repo/commands.ts, src/space/space.ts, src/factory/factory.ts]
   stop: [src/cli/cards.ts, src/card/hold.ts, src/card/run-file.ts, src/card/go-on.ts, src/space/space.ts]
   test: [src/cli/tests.ts, src/runner/tests.ts, src/runner/changed.ts]
   dispatcher: [src/cli/install.ts, src/runner/dispatcher.ts, src/runner/worker.ts, src/launchd.ts]
@@ -79,7 +79,7 @@ commands:
   design saved: [src/cli/design.ts, src/repo/design.ts, src/repo/commands.ts]
   design card: [src/cli/design.ts, src/repo/design.ts, src/repo/commands.ts, src/space/space.ts]
   services: [src/cli/services.ts, src/services/services.ts, src/repo/commands.ts]
-  carry-on: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/detach.ts, src/card/run.ts, src/card/run-file.ts, src/card/breakdown.ts, src/factory/factory.ts]
+  carry-on: [src/cli/cards.ts, src/card/go-on.ts, src/card/issue-start.ts, src/card/detach.ts, src/card/run.ts, src/card/run-file.ts, src/card/run-factory.ts, src/card/breakdown.ts, src/factory/factory.ts]
 
 # starts-cli: lists the helpers in test/ that start src/cli.ts. A test file
 # whose imports reach one and that has no // Starts hive: line counts as
