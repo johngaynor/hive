@@ -612,8 +612,19 @@ const SPEC_HEAD = 'schemaVersion: "0.2.0"\nname: A factory\nrepositories: []\n';
 const DEFAULTS = "workerDefaults: { model: opus }\n";
 const HOOKS = "[{ format: cursor, path: /hooks }]";
 const NOT_RUN = "it has hooks, which hive can't run yet";
+const NO_AUTH = "its harness has auth, which hive can't carry out yet";
 const NO_POLICY = "it has a networkPolicy, which hive can't carry out yet";
 const NOT_ELSEWHERE = "it names a runner, and hive runs every agent on this computer";
+
+/** A factory.yaml down to its blueprint, whose workerDefaults have a harness with `auth`. */
+function headWithAuth(auth: string): string {
+  return `${SPEC_HEAD}workerDefaults: { harness: { type: claude-code, model: opus, auth: ${auth} } }\n`;
+}
+
+/** The top of a worker.md whose harness has `auth`. */
+function workerWithAuth(auth: string): string {
+  return `harness: { type: claude-code, model: opus, auth: ${auth} }\n`;
+}
 
 /**
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
@@ -629,6 +640,10 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
     [`hooks: ${hooks}`, `${SPEC_HEAD}hooks: ${hooks}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: ${NOT_RUN}`],
     [`hooks: ${hooks} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, hooks: ${hooks} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_RUN}`],
     [`hooks: ${hooks} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `hooks: ${hooks}\n`, `workers/one: ${NOT_RUN}`],
+  ]),
+  ...["{ source: environment }", "{ source: secret, secretName: CLAUDE_KEY }"].flatMap((auth): [string, string, string, string][] => [
+    [`harness.auth: ${auth} in workerDefaults`, `${headWithAuth(auth)}${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NO_AUTH}`],
+    [`harness.auth: ${auth} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, workerWithAuth(auth), `workers/one: ${NO_AUTH}`],
   ]),
   ...["{}", "{ deniedHosts: [example.com] }"].flatMap((policy): [string, string, string, string][] => [
     [`networkPolicy: ${policy}`, `${SPEC_HEAD}networkPolicy: ${policy}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: ${NO_POLICY}`],
@@ -685,7 +700,7 @@ for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
   });
 }
 
-/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass. */
+/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. */
 const TAKEN: [what: string, head: string, worker?: string][] = [
   ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`],
   ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}`],
@@ -693,6 +708,8 @@ const TAKEN: [what: string, head: string, worker?: string][] = [
   ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n`],
   ["runner: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "runner: null\n"],
   ["a runner in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { runner: big }\n`],
+  ["harness.auth: null in workerDefaults", headWithAuth("null")],
+  ["harness.auth: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, workerWithAuth("null")],
   ["networkPolicy: null", `${SPEC_HEAD}networkPolicy: null\n${DEFAULTS}`],
   ["networkPolicy: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "networkPolicy: null\n"],
 ];
@@ -700,7 +717,8 @@ const TAKEN: [what: string, head: string, worker?: string][] = [
 for (const [what, head, worker] of TAKEN) {
   test(`a factory or a routine with ${what} can be used`, (t) => {
     const folder = oneStep(t, `${head}${blueprint("to: end")}`, worker);
-    for (const read of [readFactory, readRoutine]) assert.doesNotThrow(() => read(folder));
+    assert.equal(readFactory(folder).agents.one!.model, "opus");
+    assert.equal(readRoutine(folder).agent.model, "opus");
   });
 }
 
