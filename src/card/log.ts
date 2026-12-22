@@ -14,7 +14,7 @@ import type { SessionError } from "../agent/claude.ts";
 import { dispatcherFile, ownName } from "../runner/reach.ts";
 import type { Finding, Handoff } from "./run-types.ts";
 import { whenKilled } from "./stop.ts";
-import { save, writeOwn } from "../files.ts";
+import { read, save, writeOwn } from "../files.ts";
 import { fileOf, git, gitIndexed, sharedFile } from "../git/git.ts";
 import { holdOf } from "./run-file.ts";
 import type { Run } from "./run-types.ts";
@@ -251,6 +251,11 @@ export function noteDid(checkout: string, did: Omit<Did, "time">): void {
 /** What the watches over the repo that `checkout` is of did, in the order they did it, without lines that are no such thing. */
 export function readDid(checkout: string): Did[] {
   return didIn(sharedFile(checkout, DID));
+}
+
+/** The same, but it throws when the file is there and can't be read, which readDid takes for one with no lines. */
+export function readDidOrThrow(checkout: string): Did[] {
+  return linesIn<Did>(read(sharedFile(checkout, DID)) ?? "").filter(isDid);
 }
 
 /** Notes what the dispatcher of this computer has just done, in `file`, which is its did.jsonl. Only that dispatcher may call it, and goes on without the line when it fails, as with noteDid. */
