@@ -191,6 +191,7 @@
 25.3 test/watch/watch-space.test.ts
 27.4 test/watch/watch-starts.test.ts
 6.0 test/watch/watch-stops.test.ts
+7.0 test/watch/watch-subagents.test.ts
 89.9 test/watch/watch-todo.test.ts
 6.2 test/watch/watch-trouble.test.ts
 27.8 test/watch/watch-updates.test.ts

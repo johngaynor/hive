@@ -21,6 +21,7 @@ import type { StoppedBy } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
 import { readServicesWait } from "../services/wait.ts";
 import { limitWaitText, readLimitWait } from "../agent/limit-wait.ts";
+import { readSubagents, subagentsCount, subagentsRunning } from "../agent/subagents.ts";
 import { readTests } from "../runner/tests-report.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import type { Tracker } from "../trackers/tracker.ts";
@@ -115,9 +116,12 @@ function running({ folder }: Worktree | OffBranch): string {
   if (slices !== undefined) return "its sub-issues are being made";
   const note = sentFor(run);
   const tests = readTests(folder);
-  const { doing, since } = tests ?? readServicesWait(folder) ?? limitWaitIn(folder) ?? { doing: "running", since: savedAt(folder) };
+  const other = tests ?? readServicesWait(folder) ?? limitWaitIn(folder);
+  const subagents = readSubagents(folder);
+  const { doing, since } = other ?? { doing: subagents === null ? "running" : `running ${subagentsRunning(subagents)}`, since: savedAt(folder) };
   const progress = tests === null ? null : progressOf(folder);
-  return `${next} is ${doing}, since ${since.toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}${progress === null ? "" : `: ${progress}`}`;
+  const also = other === null || subagents === null ? "" : ` · ${subagentsCount(subagents)}`;
+  return `${next} is ${doing}, since ${since.toTimeString().slice(0, 5)}${note === undefined ? "" : `, as its pull request ${note.problem}`}${progress === null ? "" : `: ${progress}`}${also}`;
 }
 
 function nameOf({ folder }: Worktree | OffBranch | Run): string {
