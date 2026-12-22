@@ -30,6 +30,10 @@
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
 //
+// In Vibe, Chat is alone in the middle column, beside the sidebar, and the Agents
+// panel, with its three tabs, is in a column of its own at the far right. Work and
+// V2 hide both columns.
+//
 // The layout hive-v2 has Work's body, with the terminals only, beside Vibe's
 // sidebar, as layout.js says.
 import { View, div, image } from "gpui-kit";
