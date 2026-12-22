@@ -32,9 +32,26 @@ checkout=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
-# Never asks anything, and waits up to 5 minutes for another apt, since a new machine may still be updating itself.
+# Runs a command, and when it fails, whatever the reason, runs it again every 10
+# seconds until it works or 5 minutes have gone by. A new machine may still be
+# updating itself, and apt fails at once when another apt has the lock on its
+# package lists: the option below has it wait for dpkg's locks alone.
+patiently() {
+  sudo true # So that a user who can't use sudo hears so at once.
+  local deadline=$((SECONDS + 300))
+  until "$@"; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "This still fails after 5 minutes, so the setup stops here: $*" >&2
+      return 1
+    fi
+    echo "This failed, maybe since the machine is still updating itself, so it runs again in 10 seconds: $*" >&2
+    sleep 10
+  done
+}
+
+# Runs apt-get, which then never asks anything.
 apt_get() {
-  sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 --yes "$@"
+  patiently sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 --yes "$@"
 }
 
 # Says "installed" and the version of a package, when it is installed.
@@ -58,7 +75,7 @@ download() {
 
 if [[ $(state_of nodejs) != "installed $node_major."* ]]; then
   download "https://deb.nodesource.com/setup_$node_major.x" "$work/nodesource.sh"
-  sudo env DEBIAN_FRONTEND=noninteractive bash "$work/nodesource.sh" # Adds NodeSource's packages to apt's, and updates its lists.
+  patiently sudo env DEBIAN_FRONTEND=noninteractive bash "$work/nodesource.sh" # Adds NodeSource's packages to apt's, and runs apt itself.
   apt_get install nodejs
 fi
 

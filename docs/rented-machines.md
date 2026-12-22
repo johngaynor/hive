@@ -31,6 +31,8 @@ git clone https://github.com/johngaynor/hive.git ~/projects/hive
 ~/projects/hive/rent/setup.sh
 ```
 
+**When the first command says `Could not get lock`,** the new machine is still updating itself. Wait a minute and run it again. The same goes for the install of Tailscale below. The script tries again by itself, for about 5 minutes. When it still stops, run it again later.
+
 The script installs Node 26 and `just` 1.60.0, since Ubuntu's own `just` is too old to read hive's `justfile`. It also installs hive's packages, and makes `~/.hive/dispatcher`, where the workers' token goes. Last, it runs a few of hive's tests. Go on only when it says `This machine can run hive's tests.` You can run it again at any time.
 
 ## Join it to Tailscale
