@@ -16,7 +16,7 @@ import { newWatch, pass } from "../../src/watch/watch.ts";
 import { NAMED, TAKES, WAITS, didFor, finish, hasBegun, keepBusy, letEnd, names, otherComputer, ownHome, portOf, runsOn, startDispatcher, startNamed, startWorker, statuses, test, tokenOf, until, uses } from "../dispatching.ts";
 import type { Computer } from "../dispatching.ts";
 import { clonedHive, fakeGh, setEnv } from "../fake-claude.ts";
-import "../leftovers.ts";
+import { remember } from "../leftovers.ts";
 
 const NO_TOKEN = "The dispatcher refuses this machine, whose token in ~/.hive/dispatcher/token is missing or wrong.";
 
@@ -112,7 +112,7 @@ test("a worker that can't reach the dispatcher says so, and takes runs once it c
   for (const { ended, said } of [a, b]) assert.equal(await ended, 0, said());
 });
 
-test("a run that a worker can't start goes back, and not to that worker again", async (t) => {
+test("a run that a worker can't start goes back, and not to that worker again, also when it starts again under another form of its name", async (t) => {
   const { home, said } = await startDispatcher(t, NAMED);
   const a = await keepBusy(t, home);
   const mini = otherComputer(t, tokenOf(home));
@@ -126,6 +126,13 @@ test("a run that a worker can't start goes back, and not to that worker again", 
   await setTimeout(2000); // It has asked for another.
   assert.ok(b.said().endsWith(back), b.said());
   assert.equal(b.said().split(runsOn("mini")).length, 2);
+  remember();
+  process.kill(-worker.process.pid!, "SIGINT");
+  await worker.ended;
+  startWorker(mini, portOf(home), "Mini.local");
+  await until("it takes runs again", () => said().includes("Mini.local: takes runs.\n"));
+  await setTimeout(2000);
+  assert.ok(b.said().endsWith(back), b.said());
   assert.match(didFor(home, "a-card").slice(1).join("\n"), /^a-card: Started on mini\na-card: Back in the queue: The tests couldn't be run on mini: couldn't make a folder in [^\n]*$/);
   await finish(a, home);
   await finish(b, home);
