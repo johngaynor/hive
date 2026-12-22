@@ -389,7 +389,7 @@ The **Rented** tab, right after Machines, says what the machines that you rent f
 Below that line is a card for each rented machine that is connected, by name, also one that is switched off or can't take runs, so that you can tell which one to give back:
 
 - **The light, the name and the line under it** are those of the machine's card in the Machines tab: what it is doing and for how long, such as `add-a-json-flag · build · 4m`, `idle · 9m`, `off · 9m`, or `unreachable · 9m` in red. Point at that line for more, such as why it can't take runs.
-- **`$0.357 an hour`** is its price, with as many places as you set.
+- **`$0.357 an hour`** is its price, with up to 4 places after the point. Zeros at the end are left out, so a price that you set as `0.50` shows as `$0.5 an hour`, and `2.00` as `$2 an hour`.
 - **`since 17:25, 2 h 10 min`** is since when it is up, by the local time, and how long that is. The time has no date, also when it is of an earlier day, as in `since 17:30, 50 h 5 min`.
 - **`at least $0.77`** is what it has cost since then, which is the least it could be, as with the totals.
 
