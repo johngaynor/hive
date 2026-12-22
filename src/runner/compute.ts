@@ -223,8 +223,8 @@ function dollars(amount: number): string {
   return amount > 0 && amount < 0.01 ? "<$0.01" : `$${amount.toFixed(2)}`;
 }
 
-/** Lines the names up on the left, and the numbers on the right. */
-export function table(rows: string[][]): string {
+/** Lines the names up on the left, and the numbers on the right, in columns as wide as `widths` says, or 10 for one that it doesn't have. */
+export function table(rows: string[][], widths: number[] = []): string {
   const widest = Math.max(...rows.map(([name = ""]) => name.length));
-  return rows.map(([name = "", ...cells]) => (name.padEnd(widest) + cells.map((cell) => cell.padStart(10)).join("")).trimEnd()).join("\n");
+  return rows.map(([name = "", ...cells]) => (name.padEnd(widest) + cells.map((cell, i) => cell.padStart(widths[i] ?? 10)).join("")).trimEnd()).join("\n");
 }

@@ -8,7 +8,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test as anyTest } from "node:test";
-import { beforeAt, usageAt } from "../../src/runner/rent-usage.ts";
+import { beforeAt, levelsAt, usageAt } from "../../src/runner/rent-usage.ts";
 import type { Stretch } from "../../src/runner/rented.ts";
 import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
 import { fakeAws } from "../fake-aws.ts";
@@ -37,6 +37,39 @@ With a run      0.00      1.00      6.50
                    -       25%       27%
 Cost           $0.00     $0.53     $3.13
 Idle cost      $0.00     $0.40     $2.28
+
+By level, in the last 30 days
+
+                                 Up (hours)   With a run     Cost   Idle cost
+a level that hive doesn't know        20.00          28%    $2.60       $1.89
+low                                    4.00          25%    $0.53       $0.40
+`;
+
+/** Lines of several levels, in another order than the one that they are printed in. The one of burst is from before the 30 days. */
+const LEVELS = [
+  line(ago(3), 4, 2, { cost: 1.008 }),
+  line(ago(20), 4, 0, { cost: 2, runs: 0, level: "moderate" }),
+  line(ago(40), 4, 0, { cost: 9, level: "burst" }),
+  line(ago(4), 12, 11, { cost: 6, level: "aggressive" }),
+  line(ago(3), 2, 1, { cost: 1, level: "moderate" }),
+];
+
+/** What it prints for those: moderate has the most idle cost, though aggressive was up for longer, cost more and is first by name. aggressive and low have the same to the cent, so they go by name. */
+const BY_LEVEL = `What the rented machines did
+
+               today    7 days   30 days
+Up (hours)      0.00     18.00     22.00
+With a run      0.00     14.00     14.00
+                   -       78%       64%
+Cost           $0.00     $8.01    $10.01
+Idle cost      $0.00     $1.50     $3.50
+
+By level, in the last 30 days
+
+             Up (hours)   With a run     Cost   Idle cost
+moderate           6.00          17%    $3.00       $2.50
+aggressive        12.00          92%    $6.00       $0.50
+low                4.00          50%    $1.01       $0.50
 `;
 
 /** A line from before hive kept busy, and what the command says of one. */
@@ -78,11 +111,12 @@ const up = (...prices: (number | null)[]) =>
 
 /** Each row is the text of rented.jsonl, or null for no file, what the command prints, and the text of the `up` file when there is one. */
 const PRINTS: [what: string, text: string | null, stdout: string, up?: string][] = [
-  ["the table, and the one stretch from before, without the other lines that don't count", `{"name":"rent-1"\n${asText([...COUNTED, ...LEFT_OUT.map(([, one]) => one)])}`, `${TABLE}\n${ONE_BEFORE}`],
+  ["both tables, and the one stretch from before, without the other lines that don't count", `{"name":"rent-1"\n${asText([...COUNTED, ...LEFT_OUT.map(([, one]) => one)])}`, `${TABLE}\n${ONE_BEFORE}`],
+  ["the levels by their idle cost and then by name", asText(LEVELS), BY_LEVEL],
   ["that two stretches are from before", asText([...COUNTED, BEFORE, BEFORE]), `${TABLE}\n2 stretches from before hive kept this aren't counted. They cost $0.64.\n`],
   ["that a machine is still up right under the stretch from before", asText([...COUNTED, BEFORE]), `${TABLE}\n${ONE_BEFORE}${STILL_UP}`, up(null, 0.357)],
   ["that a machine is still up after an empty line", asText(COUNTED), `${TABLE}\n${STILL_UP}`, up(0.357)],
-  ["only the table when no machine that is up has a price", asText(COUNTED), TABLE, up(null)],
+  ["only the tables when no machine that is up has a price", asText(COUNTED), TABLE, up(null)],
   ["that none is counted yet with no file", null, NONE],
   ["that none is counted yet, and the stretch from before, with only lines that don't count", asText(LEFT_OUT.map(([, one]) => one)), `${NONE}\n${ONE_BEFORE}`, up(0.357)],
   ["that none is counted yet, and the stretch from before, also when the file of the machines that are up is damaged", asText([BEFORE]), `${NONE}\n${ONE_BEFORE}`, "{"],
@@ -121,7 +155,7 @@ test("hive rent usage with an argument is no command, so it prints the usage", a
   const { status, stdout, stderr } = await usage("today");
   assert.deepEqual([status, stdout], [2, ""]);
   assert.match(stderr, /^Usage:\n/);
-  assert.match(stderr, /\n  hive rent usage +\S/);
+  assert.match(stderr, /\n  hive rent usage +\S.*(\n {30}.*)*for each rent level/);
 });
 
 /** It is 09:00 on 14 December, by the local time of wherever the test runs. */
@@ -146,6 +180,10 @@ for (const [what, lines, ...sums] of PERIODS) {
     assert.deepEqual(got, sums);
   });
 }
+
+anyTest("a stretch over the start of the 30 days counts for its level for its part", () => {
+  assert.deepEqual(levelsAt([line(at(30, 21), 4, 2)] as Stretch[], NOW), [["low", { up: 1, busy: 0.5, cost: 1, idle: 0.5 }]]);
+});
 
 anyTest("a stretch from before over the start of the 30 days costs only its part", () => {
   const { count, cost } = beforeAt([line(at(30, 21), 4, 0, OLD), line(at(3, 1), 2, 0, OLD), line(at(31, 1), 2, 0, OLD), line(at(3, 1), 2, 1)] as Stretch[], NOW);

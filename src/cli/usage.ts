@@ -110,7 +110,8 @@ export const USAGE = `Usage:
   hive rent level             Say the level, until when it holds if it was set for a while, how many machines are rented,
                               and why when AWS can't be reached
   hive rent usage             Say for how many hours the rented machines were up and had a run, what they cost, and how much of that
-                              was for the time with no run, today and in the last 7 and 30 days. A machine counts once it has left
+                              was for the time with no run, today and in the last 7 and 30 days. Then say the same for each rent level,
+                              in the last 30 days. A machine counts once it has left
   hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
                               The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
