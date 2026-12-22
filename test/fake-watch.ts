@@ -13,7 +13,7 @@ import { END } from "../src/factory/factory.ts";
 import { MOST_TIMES } from "../src/card/position.ts";
 import type { Handoff } from "../src/card/run-types.ts";
 import { git } from "../src/git/git.ts";
-import { readRun, saveRun } from "../src/card/run-file.ts";
+import { readRun, recordOf, saveRun } from "../src/card/run-file.ts";
 import { newWatch, pass } from "../src/watch/watch.ts";
 import type { Watch } from "../src/watch/types.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
@@ -138,6 +138,12 @@ export function round([what, problem, after, stops]: Round): void {
 
 /** The file that holds the run of the card in `folder`. */
 export const runFile = (folder: string) => git(folder, "rev-parse", "--path-format=absolute", "--git-path", "hive-run.json");
+
+/** Writes `text` as the run of the card in `folder`, with no record of hive's, as in a repo that was moved, so that hive takes it as it is. */
+export function writeRun(folder: string, text: string): void {
+  writeFileSync(runFile(folder), text);
+  recordOf(folder).drop();
+}
 
 /** Makes a commit on top of the one `folder` is at, on no branch, and gives back its hash. */
 export function commitOn(folder: string): string {

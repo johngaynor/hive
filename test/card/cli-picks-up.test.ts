@@ -31,6 +31,23 @@ test("a card whose repo was taken out of its space goes on with resume and with 
   assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder, folder, folder]);
 });
 
+test("a card whose run something other than hive changed doesn't go on with resume, which says so and starts no step", (t) => {
+  const claude = fakeClaude(t, [answered("main", { status: "failed", handoff: "It can't be planned." }), asks]);
+  const { checkout } = clonedRepo(t);
+  const folder = `${checkout}-worktrees/a-card`;
+  assert.equal(hive(checkout, "run", FACTORY, "A card").status, 1);
+  const file = fileOf(folder);
+  const forged = readFileSync(file, "utf8").replace('"card": "A card"', '"card": "Another card"');
+  assert.match(forged, /Another card/);
+  writeFileSync(file, forged);
+  const { status, stderr } = hive(folder, "resume");
+  assert.equal(status, 1);
+  assert.ok(stderr.includes(`The run in ${file} was changed by something other than hive, so this card can't go on.`), stderr);
+  assert.match(stderr, /delete .*\/\.hive\/saved-runs\/[0-9a-f]{64} and go on with the card\. Otherwise, start it again/);
+  assert.equal(claude.calls().length, 1, "only the step before the change");
+  assert.equal(readFileSync(file, "utf8"), forged);
+});
+
 test("with .hive-design in a stopped card's worktree replaced by a link, hive resume fails, names the link, and copies no design to where it leads", (t) => {
   const claude = fakeClaude(t, [answered("main", { status: "failed", handoff: "It can't be planned." })]);
   const { checkout } = clonedRepo(t, { space: false });

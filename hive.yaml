@@ -51,9 +51,15 @@ automerge: true
 #   # watch, the dispatcher, the notifier and every worker restart into it, and
 #   # Herdr loads its mod from the checkout. So any file in these can run a command
 #   # as the human, and all of them wait.
+#   # rent/ runs on the rented machines instead, as a user there who can use sudo.
+#   # A machine made from an image pulls this repo at each boot. It runs
+#   # rent/boot.sh by itself at each boot, which handles the workers' token and the
+#   # Tailscale secret, and rent/end.sh once a minute. The human runs rent/setup.sh
+#   # and rent/image.sh there by hand.
 #   - src/
 #   - herdr/
 #   - schemas/
+#   - rent/
 
 # A routine's card becomes an issue of this Linear team, and starts. See "Where
 # a routine's card goes" in docs/routines.md.

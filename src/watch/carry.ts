@@ -16,7 +16,7 @@ import { carriedIn, handRun, holdOf, lockRun, readRun } from "../card/run-file.t
 import type { Run, Slice } from "../card/run-types.ts";
 import { isSeenTo } from "../card/step.ts";
 import type { Watch } from "./types.ts";
-import { firstLine, isStopped, issueOf, nameOf } from "./common.ts";
+import { firstLine, isStopped, issueOf, nameOf, orFree } from "./common.ts";
 import { readSeen } from "./file.ts";
 import { NotACard, readCard, whoPutThere } from "../card/card.ts";
 import { isStartedElsewhere, startCard } from "../card/start.ts";
@@ -48,12 +48,12 @@ function workOn(watch: Watch, folder: string, hold: Hold, go: () => Promise<void
  * Runs the card on as one that this watch works on, in a hive of its own, and
  * doesn't wait for it. `first` comes before its steps, and says whether they are
  * to run. `free` lets go of the run, and is called unless that hive has been
- * handed it. A card that is at its breakdown has no steps left, so the watch
+ * handed it, also when this throws. A card that is at its breakdown has no steps left, so the watch
  * makes its sub-issues itself.
  */
 function carryOn(watch: Watch, run: Run, free: () => void, stop?: AbortSignal, first = async () => true): void {
   const { folder } = run;
-  const hold = holdOf(folder); // Asked for now, since git can't say once the card's worktree has gone.
+  const hold = orFree(free, () => holdOf(folder)); // Asked for now, since git can't say once the card's worktree has gone.
   watch.stuck.delete(folder);
   let isHanded = false;
   const go = async () => {

@@ -25,14 +25,16 @@ import { MOST_TIMES } from "../../src/card/position.ts";
 import { keepRun } from "../../src/runner/runs.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { fileOf, git } from "../../src/git/git.ts";
-import { lock } from "../../src/lock.ts";
-import { agentNote, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
+import { lock, thisProcess } from "../../src/lock.ts";
+import { noteServicesWait } from "../../src/services/wait.ts";
+import { agentNote, lockRun, lockStart, readRun, recordOf as savedRecordOf, saveRun } from "../../src/card/run-file.ts";
 import { lockTests, noteTests, reportTests } from "../../src/runner/tests-report.ts";
 import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
+import { underWayThrough } from "../../src/space/edit.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv } from "../fake-claude.ts";
+import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv, spoilRecords } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
 
@@ -313,6 +315,49 @@ for (const [type, name, ended] of LIMIT_WAITS) {
     clearLimitWait(folder);
     assert.deepEqual(only(folder), [["Working", "build"]]);
     assert.match((await pass(watch))[0]!.text, /^build is running, since \d\d:\d\d$/);
+  });
+}
+
+/** The note of `count` subagents that were started, of which those with these descriptions are open, by this process or by another. */
+const subagents = (count: number | string, open: string[], by = thisProcess()) => [by, count, ...open.map((description, i) => JSON.stringify({ description, started: Date.now() + i }))].join("\n");
+const [DEFECTS, SECURITY, TESTS] = ["Read for defects", "Read for security", "Read for tests"];
+/** The hand-offs of a card that goes on with review, and of one that goes on with pr, which the watch sent back. */
+const [TO_REVIEW, TO_PR] = [[handoff("build", "review")], [{ ...opened, note: { problem: "conflicts with main", commit: "c1", text: "" } }]];
+/** Each row is a state of the note of a card's open subagents, what the note holds, or null where a folder is in its place, or undefined where there is nothing, the card's hand-offs, the line that the panel then has, and what else the card's hive is at, if anything. */
+const OPEN_SUBAGENTS: [what: string, note: string | null | undefined, handoffs: Handoff[], text: string, at?: (folder: string) => void][] = [
+  ["no note", undefined, TO_REVIEW, "review"],
+  ["a note of a process that has ended", subagents(1, [DEFECTS], "99999999 Mon Jan  1 00:00:00 2024"), TO_REVIEW, "review"],
+  ["text that isn't a note", "Read for defects", TO_REVIEW, "review"],
+  ["a line that isn't a subagent", `${subagents(2, [DEFECTS])}\nnull`, TO_REVIEW, "review"],
+  ["a subagent with no description", `${subagents(2, [DEFECTS])}\n${JSON.stringify({ started: Date.now() })}`, TO_REVIEW, "review"],
+  ["a subagent whose start isn't a number", `${subagents(2, [DEFECTS])}\n${JSON.stringify({ description: TESTS, started: "now" })}`, TO_REVIEW, "review"],
+  ["a count that isn't a number", subagents("many", [DEFECTS]), TO_REVIEW, "review"],
+  ["more open than were started", subagents(1, [DEFECTS, TESTS]), TO_REVIEW, "review"],
+  ["none open", subagents(1, []), TO_REVIEW, "review"],
+  ["a folder in the note's place", null, TO_REVIEW, "review"],
+  ["one open", subagents(1, [DEFECTS]), TO_REVIEW, "review, 1 subagent: Read for defects"],
+  ["several open", subagents(3, [DEFECTS, SECURITY, TESTS]), TO_REVIEW, "review, 3 subagents: Read for defects, Read for security, Read for tests"],
+  ["several open, one with a long description that has a control character", subagents(2, [`\u001b${"a".repeat(50)}\nMore`, TESTS]), TO_REVIEW, `review, 2 subagents: ␛${"a".repeat(38)}…, Read for tests`],
+  ["some ended", subagents(3, [SECURITY]), TO_REVIEW, "review, 1 of 3 subagents left: Read for security"],
+  ["one open on a card that was sent back", subagents(1, [DEFECTS]), TO_PR, "pr, 1 subagent: Read for defects, as its pull request conflicts with main"],
+  ["two open while the tests run", subagents(2, [DEFECTS, TESTS]), TO_PR, "pr, running the tests on mini, as its pull request conflicts with main: 143 so far, 1 failed · 2 subagents", (folder) => {
+    lockTests(folder);
+    noteTests(folder, "running the tests on mini");
+    reportTests(folder, { passed: 142, failed: 1 });
+  }],
+  ["one open during a wait for services", subagents(3, [DEFECTS]), TO_REVIEW, "review, waiting for services, 2nd in line · 1 subagent", (folder) => noteServicesWait(folder, "waiting for services, 2nd in line")],
+  ["two open during a wait for a usage limit", subagents(2, [DEFECTS, TESTS]), TO_REVIEW, `review, waits for the weekly limit, until ${clock(new Date(Math.round(RESETS_AT / 60) * 60_000), new Date())} · 2 subagents`, (folder) => noteLimitWait(folder, limitWaitOf({ resets_at: RESETS_AT, rate_limit_type: "seven_day" })!)],
+];
+for (const [what, note, handoffs, text, at] of OPEN_SUBAGENTS) {
+  test(`the line of a working card says which subagents are open, or that none is, by its note: ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", handoffs);
+    t.after(lockRun(folder)!);
+    const file = fileOf(folder, "hive-subagents.txt");
+    if (note === null) mkdirSync(file);
+    else if (note !== undefined) writeFileSync(file, note);
+    at?.(folder);
+    assert.deepEqual(only(folder), [["Working", text]]);
   });
 }
 
@@ -631,11 +676,66 @@ test("the panel reads the same each time of a card whose run can't be read, sinc
   const { checkout } = clonedRepo(t);
   const { folder } = cardAt(checkout, "A card", []);
   writeFileSync(path.join(checkout, ".git/worktrees/a-card/hive-run.json"), "{");
+  savedRecordOf(folder).drop(); // With it, hive would only say that the run was changed.
   const [card] = cardsOf([folder]).cards;
   assert.deepEqual([card!.title, card!.status], ["a-card", "Stuck"]);
   await setTimeout(5);
   assert.deepEqual(cardsOf([folder]).cards, [card]);
 });
+
+const CHANGED = /^The run in .*hive-run\.json was changed by something other than hive/;
+const GONE = /^The run that hive saved in .*hive-run\.json is gone/;
+const UNREADABLE = /^The run that hive saved in .*hive-run\.json can't be read/;
+/** Each row is a card whose run something other than hive changed or removed: what is done to the run, whether a hive has the card, and what the panel says of it. */
+const CHANGED_RUNS: [what: string, spoil: (file: string, t: TestContext) => void, runs: boolean, says: RegExp][] = [
+  ["whose run something else changed as it runs", (file) => writeFileSync(file, "{}"), true, CHANGED],
+  ["whose run something else removed as it runs", (file) => rmSync(file), true, GONE],
+  ["whose run something else changed", (file) => writeFileSync(file, "{}"), false, CHANGED],
+  ["whose run something else removed", (file) => rmSync(file), false, GONE],
+  ["whose run something else put a folder in the place of as it runs", (file) => (rmSync(file), mkdirSync(file)), true, UNREADABLE],
+  // An agent's commands can write the lock of a start too.
+  ["whose run something else changed as it runs, with the lock of a start held", (file, t) => (writeFileSync(file, "{}"), holdStart(file, t)), true, CHANGED],
+  ["whose run something else removed as it runs, with the lock of a start held", (file, t) => (rmSync(file), holdStart(file, t)), true, GONE],
+];
+/** Holds the lock of a start of the card whose run is in `file`, until the test ends. */
+function holdStart(file: string, t: TestContext): void {
+  t.after(lockStart(path.resolve(file, "../../../.."), path.basename(path.dirname(file)))!);
+}
+for (const [what, spoil, runs, says] of CHANGED_RUNS) {
+  test(`the panel has ${runs ? "Stop" : "no Stop"} on a card ${what}, and says what is wrong`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", []);
+    spoil(fileOf(folder), t);
+    if (runs) t.after(lockRun(folder)!);
+    const [card] = cardsOf([checkout]).cards;
+    assert.match(card!.text, says);
+    assert.deepEqual([card!.status, card!.stop?.key ?? null, card!.clear], [runs ? "Working" : "Stuck", runs ? folder : null, null]);
+  });
+}
+
+/** Each row is a worktree made where that of a card was removed by hand, which leaves the record of the card's run: what it is, its branch, whether a card is being started there, and what else is done, if anything. */
+const REMADE: [what: string, branch: string, starts: boolean, also?: (t: TestContext) => void][] = [
+  ["your own worktree", "my-branch", false],
+  ["your own worktree, while the folder of hive's records can't be read,", "my-branch", false, spoilRecords],
+  ["a card that is being started", "card/a-card", true],
+];
+for (const [what, branch, starts, also] of REMADE) {
+  test(`${what}, where a card's was removed by hand, is in neither list, and its pull request keeps its auto-merge`, async (t) => {
+    const gh = fakeGh(t);
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", []);
+    git(checkout, "worktree", "remove", "--force", folder);
+    git(checkout, "branch", "-D", "card/a-card");
+    git(checkout, "worktree", "add", "--quiet", "-b", branch, folder);
+    assert.ok(savedRecordOf(folder).isThere(), "git gave it the same folder of its own, so the record is by its name");
+    gh.set({ [branch]: ghPull({ autoMergeRequest: { mergeMethod: "SQUASH" } }) });
+    if (starts) t.after(lockStart(checkout, path.basename(folder))!);
+    also?.(t);
+    assert.deepEqual([await pass(newWatch(checkout)), cardsOf([checkout]).cards], [[], []]);
+    assert.deepEqual(gh.merges(), []);
+    assert.deepEqual(underWayThrough(checkout, checkout), [], "nor does it keep a change of the space from going on");
+  });
+}
 
 test("the panel leaves out a card whose worktree is being removed", (t) => {
   const { checkout } = clonedRepo(t);

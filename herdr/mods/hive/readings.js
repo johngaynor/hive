@@ -83,12 +83,15 @@ const RUNNING = "running the tests";
 /**
  * Whether a card that works runs its tests on this Mac: it says so without naming
  * another machine. `name` is the one that this Mac was given, if any. Its tests may
- * have begun before that, and no other machine can be called this Mac.
+ * have begun before that, and no other machine can be called this Mac. It says so
+ * right after its step, since a subagent named later can have any description.
  */
 export function runningTests(cards, name) {
   return cards.some(({ status, text }) => {
-    if (status !== "Working" || !text.includes(RUNNING)) return false;
-    const after = text.slice(text.indexOf(RUNNING) + RUNNING.length);
+    const [step] = text.split(", ", 1);
+    const said = text.slice(step.length + ", ".length);
+    if (status !== "Working" || !said.startsWith(RUNNING)) return false;
+    const after = said.slice(RUNNING.length);
     // A name can have any character but a space, so it ends at one, or at the mark before that.
     return !after.startsWith(" on ") || ["this Mac", name].some((own) => own && after.startsWith(` on ${own}`) && /^[:,]?( |$)/.test(after.slice(` on ${own}`.length)));
   });

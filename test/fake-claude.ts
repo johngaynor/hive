@@ -46,6 +46,27 @@ export async function until(what: string, isSo: () => boolean | Promise<boolean>
   }
 }
 
+/** Puts a file in the place of the folder of hive's records of the runs that it saved, until the test ends, so that hive can neither read one nor tell whether there is one. */
+export function spoilRecords(t: TestContext): void {
+  const records = path.join(home, ".hive/saved-runs");
+  const aside = `${records}-aside`;
+  mkdirSync(records, { recursive: true });
+  renameSync(records, aside);
+  writeFileSync(records, "");
+  t.after(() => {
+    rmSync(records);
+    renameSync(aside, records);
+  });
+}
+
+/** Has hive read its records of the runs that it saved but write none, until the test ends. */
+export function closeRecords(t: TestContext): void {
+  const records = path.join(home, ".hive/saved-runs");
+  mkdirSync(records, { recursive: true });
+  chmodSync(records, 0o500);
+  t.after(() => chmodSync(records, 0o700));
+}
+
 /** All that is in the files in `folder`, and in those of its folders. */
 export function allIn(folder: string): string {
   if (!existsSync(folder)) return "";
@@ -967,6 +988,11 @@ export function event(type: "assistant" | "user", ...content: object[]): string 
 /** What claude prints when the call `id` of the Agent tool starts a subagent, or with another `type`, a task of that type. */
 export function subagentStarted(id: string, description: string, type = "local_agent"): string {
   return `${JSON.stringify({ type: "system", subtype: "task_started", task_id: `task-${id}`, tool_use_id: id, description, task_type: type })}\n`;
+}
+
+/** What claude prints when the subagent or other task that the call `id` started has ended, as `status` says. */
+export function subagentEnded(id: string, status = "completed"): string {
+  return `${JSON.stringify({ type: "system", subtype: "task_notification", task_id: `task-${id}`, tool_use_id: id, status })}\n`;
 }
 
 /** What claude prints, as event does, for the subagent that the call `id` started, with its description when there is one. */

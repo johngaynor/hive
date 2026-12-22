@@ -165,3 +165,19 @@ for (const [what, ends, about] of PRESSES) {
     assert.equal(page.starter.problem, null);
   });
 }
+
+/** Each row is whether the sidebar is hidden and the window in full screen, the zoom, and how far in the Chat head then starts, which has the window's own buttons over it only in a window with no sidebar. */
+const STARTS_AT: [hidden: boolean, fullscreen: boolean, zoom: number, left: number][] = [
+  [true, false, 1, 76],
+  [true, false, 2, 38],
+  [true, true, 1, 12],
+  [false, false, 1, 12],
+];
+for (const [hidden, fullscreen, zoom, left] of STARTS_AT) {
+  test(`with the sidebar ${hidden ? "hidden" : "showing"}, ${fullscreen ? "in" : "not in"} full screen and at zoom ${zoom}, the Chat head starts ${left} px in`, async () => {
+    newWorld({ fullscreen, zoom, layout: { id: "root", children: [{ id: "sidebar", hidden, children: [] }] } });
+    fakeHerdr();
+    const { ChatHead }: any = await import("../../herdr/mods/hive/chat.js");
+    assert.equal(new ChatHead(context()).draw(THEME).padLeft, left);
+  });
+}

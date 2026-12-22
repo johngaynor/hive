@@ -8,7 +8,7 @@
 
 import { LEVELS, NEVER_SET, levelAt, readLevels } from "./level.ts";
 import type { Level } from "./level.ts";
-import { SwitchedOn, giveBack, mayHaveRented, rentUpTo, rentedInstances, workerOn } from "./instances.ts";
+import { SwitchedOn, giveBack, mayBeRented, mayHaveRented, rentUpTo, rentedInstances, workerOn } from "./instances.ts";
 import type { Instance } from "./instances.ts";
 import { bare } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
@@ -102,9 +102,27 @@ function workerOf(workers: WorkerFact[], name: string): WorkerFact | undefined {
   return (["busy", "free", "starting", "unable"] as const).flatMap((stands) => its.find((one) => one.stands === stands) ?? [])[0];
 }
 
-/** What to do at `now` by the level. */
-export function decide(level: Level, { runs, workers, getsNone }: Facts, machines: Machine[], now: number): Decision {
-  const { most, idle } = LEVELS[level];
+/** Whether a run waits, or one of the rented machines of those names has one. */
+const isInUse = ({ runs, workers }: Facts, names: string[]) => waitingIn(runs).length > 0 || names.some((name) => workerOf(workers, name)?.stands === "busy");
+
+/** The machines of those names that the level keeps as spare while the rented ones are in use: those that have had no run for longest, so that one that has just ended a run doesn't take the place of another, which would then be given back. */
+function sparesOf(level: Level, workers: WorkerFact[], names: string[]): string[] {
+  return names
+    .flatMap((name) => {
+      const worker = workerOf(workers, name);
+      return worker?.stands === "free" || worker?.stands === "starting" ? [{ name, since: worker.since }] : [];
+    })
+    .sort((a, b) => a.since - b.since)
+    .slice(0, LEVELS[level].spares)
+    .map(({ name }) => name);
+}
+
+/** What to do at `now` by the level, where `used` is when the rented machines were last in use before that, as isInUse says. The idle time of a spare counts from then. */
+export function decide(level: Level, facts: Facts, machines: Machine[], now: number, used = 0): Decision {
+  const { runs, workers, getsNone } = facts;
+  const { most, spares, idle } = LEVELS[level];
+  const inUse = isInUse(facts, machines.map(({ name }) => name));
+  const spareOnes = sparesOf(level, workers, machines.flatMap(({ name, isLeaving }) => (isLeaving ? [] : [name])));
   const [idleOnes, silent] = [new Set<string>(), new Set<string>()];
   /** The workers that are free or on their way, and so take a run that waits. */
   const taking: string[] = [];
@@ -115,11 +133,15 @@ export function decide(level: Level, { runs, workers, getsNone }: Facts, machine
       if (now - since >= CONNECTS) silent.add(name);
       else if (!getsNone(name)) taking.push(workerOn(name));
     } else if (worker.stands !== "busy") {
-      if (now - worker.since >= (worker.stands === "starting" ? Math.max(idle, ASKS) : idle)) idleOnes.add(name);
+      const idleSince = spareOnes.includes(name) ? Math.max(worker.since, inUse ? now : used) : worker.since;
+      if (now - idleSince >= (worker.stands === "starting" ? Math.max(idle, ASKS) : idle)) idleOnes.add(name);
       else if (worker.stands !== "unable") taking.push(worker.name);
     }
   }
-  const rent = Math.max(0, Math.min(leftOver(waitingIn(runs), taking), most - machines.length));
+  const waiting = waitingIn(runs);
+  const left = leftOver(waiting, taking);
+  const beyond = taking.length - (waiting.length - left); // Those that get none of the runs that wait.
+  const rent = Math.max(0, Math.min(left + (inUse ? Math.max(0, spares - beyond) : 0), most - machines.length));
   return { rent, idle: [...idleOnes], silent: [...silent] };
 }
 
@@ -142,10 +164,21 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   const { signal } = stopping;
   /** The levels as it last read them. A level that was set for a while ends by the clock, also when the file can't be read by then. */
   let levels = NEVER_SET;
+  try {
+    levels = readLevels(); // The spare is asked for before the first look too.
+  } catch {
+    // The first look says why.
+  }
   let last = began;
   let looking: Promise<void> | null = null;
-  /** The machines that are rented, as far as is known, or null when AWS couldn't say. */
-  let rented: string[] | null = null;
+  /** The names of the machines that were rented when AWS last could say, with those that were launched since and without those given back. */
+  let rented: string[] = [];
+  /** Whether AWS could say at the last look. It is false before the first one. */
+  let isListed = false;
+  /** The names of the machines that are rented, as far as is known. While AWS can't say, those that have a price count too, since the dispatcher may have just started, or one may have been rented by hand. */
+  const known = () => (isListed ? rented : [...new Set([...rented, ...mayBeRented()])]);
+  /** When the rented machines were last in use, as isInUse says. It is noted each second, as `seen` is. */
+  let used = 0;
   /** When each machine was launched that AWS doesn't list yet, by its name. */
   const launched = new Map<string, number>();
   /** When a worker was last connected on each machine, by its name as bare() has it. It is noted each second, also while AWS can't say which machines there are. */
@@ -186,7 +219,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       try {
         await giveBack(name, { say: says, stop: signal, breaks: signal });
         failed.delete(what);
-        rented = rented?.filter((one) => one !== name) ?? null;
+        rented = rented.filter((one) => one !== name);
         if (isSilent) says(`No worker on ${name} was connected for ${CONNECTS / 60_000} minutes, so its machine was terminated.`);
       } catch (error) {
         if (error instanceof SwitchedOn) says(error.message); // The next look goes by how the machine stands then.
@@ -208,7 +241,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     if (levelAt(levels, Date.now()) === "off" && !mayHaveRented()) {
       failed.delete("list");
       failed.delete("rent");
-      rented = [];
+      [rented, isListed] = [[], true];
       return;
     }
     if (isPaused("list")) return;
@@ -217,16 +250,16 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       instances = await rentedInstances(undefined, signal);
       failed.delete("list");
     } catch (error) {
-      rented = null;
+      isListed = false;
       return fails("list", error);
     }
     const now = facts();
     if (now === null || signal.aborted) return;
     const machines = machinesIn(instances);
-    rented = machines.map(({ name }) => name);
+    [rented, isListed] = [machines.map(({ name }) => name), true];
     for (const name of [...failed.keys()]) if (name.startsWith("give back ") && !rented.includes(name.slice("give back ".length))) failed.delete(name);
     const level = levelAt(levels, Date.now()); // It may have ended while AWS answered.
-    const { rent, idle, silent } = decide(level, now, machines, Date.now());
+    const { rent, idle, silent } = decide(level, now, machines, Date.now(), used);
     for (const name of idle) startGivingBack(name, false);
     for (const name of silent) startGivingBack(name, true);
     if (isPaused("rent") && level !== "off") return;
@@ -237,13 +270,13 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     /** Asked anew once no other hive rents, since one may have just then. */
     const many = (there: Instance[]) => {
       const then = facts();
-      return then === null ? 0 : decide(levelAt(levels, Date.now()), then, machinesIn(there), Date.now()).rent;
+      return then === null ? 0 : decide(levelAt(levels, Date.now()), then, machinesIn(there), Date.now(), used).rent;
     };
     /** Whether a run that waits may not go to a machine of that name, such as one that couldn't be started on the machine that had it before. */
     const avoids = (name: string) => waitingIn(facts()?.runs ?? []).some((run) => !mayGoTo(run, workerOn(name)));
     const onLaunch = (name: string) => {
       launched.set(name, Date.now());
-      rented?.push(name);
+      rented.push(name);
     };
     try {
       await rentUpTo(many, { says, taken: () => [...launched.keys()], avoids, onLaunch, stop: signal });
@@ -258,6 +291,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       const now = signal.aborted ? null : facts();
       if (now === null) return;
       noteSeen(now);
+      if (isInUse(now, known())) used = Date.now();
       if (looking !== null || Date.now() - last < EVERY) return;
       last = Date.now();
       looking = lookNow()
@@ -268,7 +302,12 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
         });
     },
     slept: () => void (began = Date.now()),
-    state: () => ({ rented: rented?.length ?? null, why: failed.get("list")?.why ?? failed.get("rent")?.why ?? null }),
+    state: () => {
+      const now = facts();
+      const names = known();
+      const spare = now !== null && isInUse(now, names) ? sparesOf(levelAt(levels, Date.now()), now.workers, names.filter((name) => !leaving.has(name))).length : 0;
+      return { rented: isListed ? rented.length : null, why: failed.get("list")?.why ?? failed.get("rent")?.why ?? null, ...(spare === 0 ? {} : { spare }) };
+    },
     stop: async () => {
       stopping.abort();
       await Promise.allSettled([looking, ...leaving.values()]);

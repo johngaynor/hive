@@ -7,7 +7,7 @@
 import { execFile } from "node:child_process";
 import type { Card } from "../../herdr/mods/hive/cards.ts";
 import type { Event, EventName } from "../card/events.ts";
-import { readRun } from "../card/run-file.ts";
+import { unprovenRun } from "../card/run-file.ts";
 import { NOTIFIERS } from "./index.ts";
 import { heldLines } from "./merge.ts";
 import type { Offer } from "./merge.ts";
@@ -176,16 +176,13 @@ export function wayOf(sent: Pick<Sent, "worktree" | "keys">, asked: Asked, card:
  * working. The Dashboard's key of a working card is its worktree alone, since
  * its button is always of the card as it stands now. A message stays, so its
  * key has the run's start and how many hand-offs it has too: a Stop sent as the
- * card started doesn't stop it once a step has handed off, or it runs again.
+ * card started doesn't stop it once a step has handed off, or it runs again. A
+ * run that something other than hive changed has a key too, since Stop only
+ * stops the card. One that can't be read has none.
  */
 function stopKeyOf(card: Card): string | null {
-  if (card.stop === null) return null;
-  try {
-    const run = readRun(card.folder);
-    return run === null ? null : [card.stop.key, run.started, run.handoffs.length].join(" ");
-  } catch {
-    return null; // A run that can't be read has no key to match.
-  }
+  const run = card.stop === null ? null : unprovenRun(card.folder);
+  return run === null ? null : [card.stop!.key, run.started, run.handoffs.length].join(" ");
 }
 
 /** How long a command may take, in milliseconds. hive stop waits for the card's agent to end. */

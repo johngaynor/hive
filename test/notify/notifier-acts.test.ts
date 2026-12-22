@@ -3,7 +3,7 @@
 // Starts hive: notifier, run
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { TestContext } from "node:test";
@@ -15,6 +15,7 @@ import { noteEvent } from "../../src/card/events.ts";
 import type { EventName } from "../../src/card/events.ts";
 import { holdOf, outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
+import { fileOf } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, LIMIT, test } from "../dispatching.ts";
 import { PLAN_GATE, answered, clonedRepo, copyOfFactory, fakeClaude, newRun, swap, until } from "../fake-claude.ts";
@@ -252,6 +253,14 @@ test("a Stop sent as a card worked doesn't stop it once a step has handed off an
   const sent: Sent = { n: 1, chat: String(PAIRED), message: 1, at: Date.now(), text: "", links: [], worktree: folder, keys };
   assert.deepEqual(wayOf(sent, { letter: "s" }, working), { command: ["node", CLI, "stop"], shown: "hive stop" });
   const run = readRun(folder)!;
+  appendFileSync(fileOf(folder), "\n");
+  assert.deepEqual(wayOf(sent, { letter: "s" }, working), { command: ["node", CLI, "stop"], shown: "hive stop" }, "also once something else has changed its run");
+  for (const spoil of [() => writeFileSync(fileOf(folder), "{"), () => writeFileSync(fileOf(folder), "{}"), () => rmSync(fileOf(folder))]) {
+    spoil();
+    const { keys, actions } = messageOf(event, working, 2);
+    assert.deepEqual([keys, actions], [{}, []], "a message offers no Stop when the run can't tell where the card is");
+    assert.deepEqual(wayOf(sent, { letter: "s" }, working), { not: "Not sent: the card is no longer working where it was. It is now Working: plan." });
+  }
   saveRun({ ...run, handoffs: [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }] });
   assert.deepEqual(wayOf(sent, { letter: "s" }, { ...working, text: "build" }), { not: "Not sent: the card is no longer working where it was. It is now Working: build." });
 });
