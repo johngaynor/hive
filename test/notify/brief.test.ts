@@ -134,6 +134,17 @@ const STANDS: [what: string, stands: Stands, line: string][] = [
     },
     "Tests: 1 of 3 busy, 2 in queue, 1 rented up",
   ],
+  [
+    "one machine is idle, one unreachable, one switched off with a run that goes on, and one rented and switched off, but connected",
+    {
+      machines: [stand(OWN, "idle"), stand("mini-1", "unreachable", { why: "it has gone" }), stand("mini-2", "busy", { isOff: true }), stand("rent-1", "off", { isOff: true, rented: { price: 1, since: 5, cost: 2 } })],
+      running: ["/code/mini-2"],
+      waiting: 0,
+      rentedCost: { today: 2, week: 2 },
+      renting: { rented: 1, why: null },
+    },
+    "Tests: 1 of 3 busy, 0 in queue, 1 rented up",
+  ],
   ["the one machine is busy, and the dispatcher is of an older hive", { machines: [stand(OWN, "busy")], running: [`/code/${OWN}`], waiting: 0, rentedCost: undefined }, "Tests: 1 of 1 busy, 0 in queue, 0 rented up"],
 ];
 for (const [what, stands, line] of STANDS) {
@@ -142,14 +153,23 @@ for (const [what, stands, line] of STANDS) {
   });
 }
 
-test("Tests has this computer as busy while a run that the dispatcher doesn't know of goes on here, as the Tests section does", async (t) => {
-  await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ name: OWN, state: "idle", why: null, since: 5, checkout: null }], waiting: [] })));
-  const line = async () => briefOf([], ONE, await testsOf(), NOW).split("\n").find((one) => one.startsWith("Tests: "));
-  const free = noteInUse("/code/routine")!;
-  assert.equal(await line(), "Tests: 1 of 1 busy, 0 in queue, 0 rented up");
-  free();
-  assert.equal(await line(), "Tests: 0 of 1 busy, 0 in queue, 0 rented up");
-});
+/** Each row is how the dispatcher has this computer, beside another machine that is idle, and how many are busy while a run that it doesn't know of goes on here, and once that has ended. */
+const UNKNOWN_RUN: [state: Stand["state"], during: string, after: string][] = [
+  ["idle", "1 of 2 busy", "0 of 2 busy"],
+  ["off", "0 of 1 busy", "0 of 1 busy"],
+  ["unreachable", "0 of 2 busy", "0 of 2 busy"],
+];
+for (const [state, during, after] of UNKNOWN_RUN) {
+  test(`Tests has ${during} while this computer, which the dispatcher has as ${state}, has a run that it doesn't know of, as the Tests section does`, async (t) => {
+    const workers = [{ name: OWN, state, why: null, since: 5, checkout: null }, { name: "mini", state: "idle", why: null, since: 5, checkout: null }];
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers, waiting: [] })));
+    const line = async () => briefOf([], ONE, await testsOf(), NOW).split("\n").find((one) => one.startsWith("Tests: "));
+    const free = noteInUse("/code/routine")!;
+    assert.equal(await line(), `Tests: ${during}, 0 in queue, 0 rented up`);
+    free();
+    assert.equal(await line(), `Tests: ${after}, 0 in queue, 0 rented up`);
+  });
+}
 
 test("when the dispatcher can't say how its machines stand, Tests says why, whatever the error, and the rest of the brief is as it was", async () => {
   for (const error of [new HiveError("The dispatcher gave no answer in 5 seconds."), new Error("stands.ts broke\n")]) {

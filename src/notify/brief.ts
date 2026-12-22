@@ -108,7 +108,7 @@ export async function testsOf(read: () => Promise<Stands | null> = () => standsH
   }
 }
 
-/** The line of Tests, of what testsOf gives: how many of the machines that aren't switched off are busy, how many runs wait, and how many rented machines are connected, as Herdr's Tests section and Rented tab count them. */
+/** The line of Tests, of what testsOf gives: how many of the machines are busy, but for those that are switched off and have no run, how many runs wait, and how many rented machines are connected, as Herdr's Tests section and Rented tab count them. */
 function testsLine(tests: Stands | string | null): string {
   if (tests === null) return "Tests: no dispatcher runs.";
   if (typeof tests === "string") return `Tests: ${tests}`;
