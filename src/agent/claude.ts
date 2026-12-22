@@ -299,7 +299,7 @@ function sessionEnv({ key, folder }: Payer): NodeJS.ProcessEnv {
     // No one is at the keyboard, so at a usage limit, a rate limit or an overload the session waits until it resets and goes on, whatever the shell says. A limit then costs time, not the step.
     CLAUDE_CODE_RETRY_WATCHDOG: "1",
   };
-  // Claude Code would put it before `--effort`, and only the factory says how hard an agent thinks.
+  // Claude Code would put it before `--effort`, and the shell that hive runs in doesn't say how hard an agent thinks.
   delete env.CLAUDE_CODE_EFFORT_LEVEL;
   if (key !== null) env[ANTHROPIC_KEY] = key;
   if (folder !== null) {
