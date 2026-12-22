@@ -43,6 +43,7 @@ import type { Run } from "../../../src/card/run-types.ts";
 import { readServicesWait } from "../../../src/services/wait.ts";
 import { limitWaitText, readLimitWait } from "../../../src/agent/limit-wait.ts";
 import { readSubagents, subagentsCount, subagentsText } from "../../../src/agent/subagents.ts";
+import type { OpenSubagents } from "../../../src/agent/subagents.ts";
 import { readApp } from "../../../src/services/app.ts";
 import type { AppUrl } from "../../../src/services/app.ts";
 import { isTesting, readTests, testersIn } from "../../../src/runner/tests-report.ts";
@@ -127,6 +128,8 @@ export interface Card extends Stand {
   clear: string[] | null;
   /** The first command service, such as its app, that is up for it on this Mac's tailnet address, with its http:// URL there, or null when none is. */
   app: AppUrl | null;
+  /** How many subagents its agent has open, or 0 when none is, or no hive that is still going says so. */
+  subagents: number;
   /** The name of its repo in its space, when the cards are those of a space with several repos, or else null. */
   repo: string | null;
 }
@@ -550,7 +553,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, app: null, repo: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, app: null, subagents: 0, repo: null };
   // With no hive, it is an agent whose hive was killed, and hive stop says how to end that.
   const stop = { key: folder, command: [...HIVE, "stop"] };
   let running = false;
@@ -558,6 +561,8 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
     card.app = readApp(folder); // Noted while its stack is up, and taken away as the run or the watch brings it down.
+    const subagents = readSubagents(folder); // Read once, so that the card's line says as many as its number does.
+    card.subagents = subagents?.open.length ?? 0;
     const run = readRun(folder);
     if (run === null) {
       const cut = cutOffStart(repo, worktree);
@@ -582,7 +587,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     const merged = next === END || !running ? mergedStand(run, watch) : null;
     // One that has merged or was broken down stands on no step any more.
     if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
-    const stand: Stand = merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
+    const stand: Stand = merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined, subagents), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
     return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder) : stand) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
@@ -598,12 +603,11 @@ function leftOff(stand: Stand, folder: string): Stand {
   return ["No PR", "See PR", "On PR"].includes(stand.status) ? { status: "Stuck", text: note } : { ...stand, text: `${stand.text} (${note})` };
 }
 
-/** What the hive that has the card is at. */
-function doing(run: Run, step: string, slicing: boolean): string {
+/** What the hive that has the card is at. `subagents` are those that its agent has open, or null when none is. */
+function doing(run: Run, step: string, slicing: boolean, subagents: OpenSubagents | null): string {
   if (slicing) return "its sub-issues are being made";
   const note = sentFor(run);
   const why = note === undefined ? "" : `, as its pull request ${note.problem}`;
-  const subagents = readSubagents(run.folder);
   const also = subagents === null ? "" : ` · ${subagentsCount(subagents)}`;
   const tests = readTests(run.folder);
   if (tests === null) {

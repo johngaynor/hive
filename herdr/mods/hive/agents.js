@@ -15,6 +15,9 @@
 // A card that is running has Stop, which runs `hive stop` in its folder. What
 // that says when it fails is under the card's line.
 //
+// The line of a working card starts with a small beating bee for each subagent
+// that its agent has open, up to 3.
+//
 // A card whose app, a command service, is up on this Mac's tailnet address has
 // Open app, which opens its URL there in the browser, as cards.ts reads it.
 //
@@ -23,6 +26,7 @@ import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { checking, exec, window } from "herdr";
 import { shownAs, stopOf } from "./answers.js";
+import { beeIn } from "./bee.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
 import { MONO, numberWidth } from "./issues.js";
@@ -37,6 +41,9 @@ const AGE_MS = 30_000;
 const STOP_MS = 60_000;
 /** Below this width there is no room for the steps. The line under a card's title names the one it is on. */
 const NO_STEPS = 400;
+/** The most bees that a working card's line starts with, one for each open subagent, and how big each is. */
+const MOST_BEES = 3;
+const BEE = 16;
 
 /** The colour of each status. */
 export const COLORS = { Stuck: "ansi1", "No PR": "blocked", "Approve?": "blocked", Asking: "blocked", "See PR": "blocked", Working: "working", "On PR": "muted", Finished: "done" };
@@ -62,9 +69,9 @@ const stops = (key) => ({ key, command: ["node", "cli.ts", "stop"] });
 const CARDS = [
   { id: "LAB-131", title: "Sort the orders by date", name: "sort-the-orders", status: "Stuck", text: "build failed: There is no orders table.", at: 1, cost: 0.4, resume: { key: "r1", command: ["node", "cli.ts", "resume"] } },
   { id: "LAB-123", title: "Export orders as CSV", name: "export-orders", status: "Asking", text: "plan asks: Should the file have a header line?", at: 0, cost: null, model: "fable" },
-  { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of about 185, 1 failed", at: 1, cost: 12.345, model: "sonnet", stop: stops("s1") },
+  { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of about 185, 1 failed · 2 subagents", at: 1, cost: 12.345, model: "sonnet", subagents: 2, stop: stops("s1") },
   { id: "LAB-132", title: "Count the orders", name: "count-the-orders", status: "Working", text: "plan", at: 0, cost: null, stop: stops("s2") },
-  { id: "LAB-133", title: "Merge two orders", name: "merge-two-orders", status: "Working", text: "review", at: 2, cost: 4.2, stop: stops("s3"), app: { name: "web", url: "http://100.64.0.1:56009" } },
+  { id: "LAB-133", title: "Merge two orders", name: "merge-two-orders", status: "Working", text: "review, 3 subagents: Read for defects, Read for security, Read for tests", at: 2, cost: 4.2, subagents: 3, stop: stops("s3"), app: { name: "web", url: "http://100.64.0.1:56009" } },
   { id: "LAB-125", title: "Page through the orders", name: "page-through", status: "No PR", text: "ended after review, with no pull request", at: 4, cost: 3.1 },
   { id: "LAB-126", title: "Show an order's total", name: "show-a-total", status: "See PR", text: "ready to merge, https://github.com/acme/api/pull/31", at: 4, cost: 6.2, link: "https://github.com/acme/api/pull/31" },
   { id: "LAB-128", title: "Filter by customer", name: "filter-by-customer", status: "On PR", text: "waits for the checks on https://github.com/acme/api/pull/33", at: 4, cost: 8 },
@@ -72,7 +79,9 @@ const CARDS = [
   { id: null, title: "gone", name: "gone", status: "Stuck", text: "Its factory can't be read.", steps: [], at: 0, cost: null },
   { id: "LAB-130", title: "Group the orders", name: "group-the-orders", status: "Stuck", text: "its worktree is on no branch, and needs to go back to card/group-the-orders", at: 4, cost: 2.2 },
   { id: null, title: "cut-off", name: "cut-off", status: "Stuck", text: "its start was cut off, and it has no run. Clear it away to start the card again", steps: [], at: 0, cost: null },
-].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, app: null, ...card }));
+  { id: null, title: "Round the prices", name: "round-the-prices", status: "Working", text: "review, 1 of 3 subagents left: Read for tests", at: 2, cost: 2.5, subagents: 1, stop: stops("s4") },
+  { id: null, title: "Compare the couriers", name: "compare-the-couriers", status: "Working", text: "plan, 5 subagents: Read the rates, Read the limits, Read the zones, Read the returns, Read the reviews", at: 0, cost: 1.8, subagents: 5, stop: stops("s5") },
+].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, app: null, subagents: 0, ...card }));
 /** One of them is being stopped, and one couldn't be. */
 const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
 /** The repos of a space with two, as cards.ts gives them. */
@@ -207,6 +216,7 @@ function row(t, card, idWidth, withSteps, { presses, stop }) {
   const tab = tabFor(card);
   const color = t[COLORS[status]];
   const { can, why } = stopOf(card, presses);
+  const bees = status === "Working" ? Math.min(card.subagents ?? 0, MOST_BEES) : 0; // Just after an update of the panel, a card can still have no number.
   return h_flex().id(`card-${folder}`).flex_none().w_full().min_h(36).px(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
     .when(tab?.shows === true, (el) => el.bg(t.selected)).when(tab?.shows !== true, (el) => el.hover((s) => s.bg(t.hover)))
     .on_click(() => openCard(card))
@@ -215,7 +225,9 @@ function row(t, card, idWidth, withSteps, { presses, stop }) {
       .child(h_flex().w_full().gap(6).items_center()
         .when(Boolean(repo), (el) => el.child(tag(t, `repo-${folder}`, repo)))
         .child(div().id(`title-${folder}`).flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title)))
-      .child(div().id(`text-${folder}`).max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(t.muted).tooltip(text).child(text))
+      .child(h_flex().w_full().gap(6).items_start()
+        .when(bees > 0, (el) => el.child(h_flex().flex_none().gap(2).children(Array.from({ length: bees }, () => beeIn("bee-beat.gif", BEE).relative().flex_none()))))
+        .child(div().id(`text-${folder}`).flex_1().min_w(0).max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(t.muted).tooltip(text).child(text)))
       .when(why !== null, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.ansi1).child(why))))
     .when(withSteps && steps.length > 0, (el) => el.child(h_flex().id(`steps-${folder}`).flex_none().gap(3).items_center().tooltip(stepsTip(steps, at))
       .children(stepBars(t, steps, at, color))))
