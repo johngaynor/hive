@@ -116,7 +116,7 @@ export async function setLevel(word: string, time?: string): Promise<string> {
   return [described(levels, now), ...note].join("\n");
 }
 
-/** What the level does, until when it holds if it was set for a while, how many machines are rented, and why that can't be told or none can be rented now. It asks AWS itself when the dispatcher can't say, but not for a hive that has never rented and is at off. It throws a HiveError as readLevels does. */
+/** What the level does, until when it holds if it was set for a while, how many machines are rented, and why that can't be told or a machine couldn't be rented. It asks AWS itself when the dispatcher can't say, but not for a hive that has never rented and is at off. It throws a HiveError as readLevels does. */
 export async function levelText(): Promise<string> {
   const [levels, now] = [readLevels(), Date.now()];
   const { note, renting } = await asked();

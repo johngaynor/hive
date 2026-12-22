@@ -295,7 +295,7 @@ hive rent level max --for 2h
 - **It rents on spot only:** from `hive-rent-arm64`, then from `hive-rent-x86_64`, and never from the template on demand.
 - **It launches up to 8 machines at the same time,** from the dispatcher's next look on. Runs are given out meanwhile. No more are launched once the time is over or you set another level.
 - **No machine is given back for being idle** while the level holds. One with no worker connected for 10 minutes is still terminated, and another one is rented in its place.
-- **A machine that AWS refuses or takes back is tried again once a minute,** and the others are rented meanwhile. The dispatcher says why AWS refused once, not for each machine. A machine that you give back by hand is rented again after a minute too.
+- **A machine that AWS refuses or takes back is tried again once a minute,** and the others are rented meanwhile. When AWS refuses several for the same reason, the dispatcher says it once. A machine that you give back by hand is rented again after a minute too.
 - **When the time is over,** the level before holds again, and gives the machines back by its own rules.
 
 **It is `off` until you set another level,** and the dispatcher then rents nothing. The level is kept in `~/.hive/dispatcher/rent-level`, so it holds when the dispatcher starts again. When that file can't be read or has no level in it, the dispatcher says so and stays at the level that it had, which is `off` when it has just started.
@@ -321,7 +321,7 @@ The dispatcher looks every 15 seconds which runs wait and which machines AWS lis
 
 - **A run that one of your own machines is free to take** doesn't count. A machine is your own when it has no price.
 - **A run in [shards](tests.md#taking-turns-with-the-tests) counts as one,** and only while no machine has any of its shards.
-- **A run for which a rented machine is free or on its way** has no other one rented. A machine is on its way from its launch until its worker has connected. A machine isn't free for a run that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. While such a run waits, the dispatcher gives that machine's name to no new one, except at `max`, which rents every name.
+- **A run for which a rented machine is free or on its way** has no other one rented. A machine is on its way from its launch until its worker has connected. A machine isn't free for a run that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. While such a run waits, the dispatcher gives that machine's name to no new one, except at `max`, where such a run keeps no name from being rented.
 
 The cap counts every machine with the tag `hive-rent=yes` that is pending or running, also one that is still starting, is switched off, is [held](tests.md#running-the-tests-on-other-machines) or can't run tests. Those last three take no waiting run.
 

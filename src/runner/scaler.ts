@@ -5,7 +5,8 @@
 // lists, so that a dispatcher that starts again knows those of the one before.
 //
 // Nothing here holds up the dispatcher or ends it: what fails is said once, and
-// tried again later.
+// tried again later. Neither is so for a launch at max that fails once the level
+// has ended, or for what fails as the dispatcher stops.
 
 import { LEVELS, NEVER_SET, levelAt, readLevels } from "./level.ts";
 import type { Level } from "./level.ts";
@@ -191,7 +192,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   const leaving = new Map<string, Promise<void>>();
   /** What failed last, by what was tried, with when it may be tried again. */
   const failed = new Map<string, { why: string; until: number }>();
-  /** The names whose machine couldn't be launched, or is no longer there, while the level holds its machines, with when each may be rented again. `refused` is null for one that is no longer there, and otherwise has why it couldn't be launched, and that as `reason` without what differs from one launch to the next, such as the name. */
+  /** The names whose machine couldn't be launched, or for which that can't be told, or whose machine is no longer there, while the level holds its machines, with when each may be rented again. `refused` is null for one that is no longer there. Otherwise it has why the machine couldn't be launched, or why that can't be told, and the same as `reason` without what differs from one launch to the next, such as the name. */
   const again = new Map<string, { until: number; refused: { why: string; reason: string } | null }>();
   /** What was said of launch templates that aren't there while the level holds its machines. */
   const skipped = new Set<string>();
@@ -226,7 +227,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       return holdsNow();
     },
     onRefused: (name: string, error: unknown) => {
-      if (signal.aborted || !holding.goesOn()) return; // The launch was held back, or it failed when the name isn't to be tried again any more.
+      if (signal.aborted || !holding.goesOn()) return; // The launch was held back, or what came of it isn't said, since the name isn't tried again.
       const why = error instanceof Error ? error.message : String(error);
       const reason = why.replace(new RegExp(`\\b${name}\\b`, "g"), "").replace(/(Encoded authorization failure message: )\S+/g, "$1"); // AWS encodes it anew for each launch.
       const isSaid = [...again.values()].some(({ refused }) => refused?.reason === reason);
@@ -314,7 +315,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     const what = holds ? "hold" : "rent";
     if (isPaused(what) && level !== "off") return;
     if (nowOf(rent, machines) <= 0) {
-      failed.delete(what); // Nothing waits for it any more.
+      failed.delete(what); // None is to be rented now.
       return;
     }
     /** Asked anew once no other hive rents, since one may have just then. A level that rents in the other way may hold by then, and the next look goes by that one. */

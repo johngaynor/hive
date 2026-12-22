@@ -80,7 +80,7 @@ export interface Cloud {
   calls: (what?: string) => number;
   /** How many launches hive has an answer to, as the call of another kind that it made next shows. */
   answeredLaunches: () => number;
-  /** Each try to launch a machine, also one that AWS refused by template or name, as the template and the machine's name with a space between. */
+  /** Each try to launch a machine, also one that `refuses` has fail, but none that `fails` does, as the template and the machine's name with a space between. */
   tries: () => string[];
   /** The names of the machines that hive launched and terminated, in order. A launch that gives no answer is one of them. */
   launched: () => string[];

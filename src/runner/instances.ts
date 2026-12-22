@@ -314,7 +314,7 @@ const NO_TEMPLATE = "InvalidLaunchTemplateName.NotFoundException";
 /** What is so while the lock of rentMachines is held. */
 const RENTING = "another hive is renting machines";
 
-/** How many machines are launched at the same time at a level that holds its machines. docs/rented-machines.md names it too. */
+/** How many machines are launched at the same time at most, at a level that holds its machines. docs/rented-machines.md names it too. */
 const AT_ONCE = 8;
 
 /** How long rentMachines waits, in milliseconds. */
@@ -376,7 +376,7 @@ interface Renting {
 interface Holding {
   /** Whether the level still holds. It is asked before each launch. */
   goesOn: () => boolean;
-  /** Told of each machine that wasn't launched, also one held back since `stop` or `goesOn` ended it, or for which that can't be told, and why. */
+  /** Told of each machine whose launch was begun and failed, was held back since `stop` or `goesOn` ended it, or can't be told to have worked, and why. The names whose turn hadn't come by then aren't told. */
   onRefused: (name: string, error: unknown) => void;
   /** Told that a launch template isn't there, each time that this is found. */
   onMissing: (line: string) => void;
