@@ -117,7 +117,7 @@ test("hive machine price lists each rented machine with its price and its cost, 
   for (const name of NAMES) assert.equal((await machine("price", name, priceOf(name))).status, 0, name);
   /** Each line of the list, with its moment, which the test can't know, as "since then". */
   const rows = async () => (await machine("price")).stdout.trim().split("\n").map((line) => line.split(/ {2,}/).map((cell) => cell.replace(/^since \d{1,2} [A-Z][a-z]{2} \d\d:\d\d$/, "since then")));
-  const expected = (stands: (name: string) => string) => NAMES.map((name) => [name, `$${priceOf(name)} an hour`, stands(name), "$0.00"]);
+  const expected = (stands: (name: string) => string) => [...NAMES.map((name) => [name, `$${priceOf(name)} an hour`, stands(name), "$0.00"]), [""], ["Today", "$0.00"], ["7 days", "$0.00"]];
   assert.deepEqual(await rows(), expected((name) => (name.startsWith("up") ? "since then" : "not connected")), "while the dispatcher runs");
   letEnd(busy.home, "a");
   assert.equal(await a.ended, 0, a.said());
@@ -137,7 +137,7 @@ test("hive machine price says since when a machine is up and its cost so far, wh
   /** The moment and the cost that the command prints for mini, or null for a cost with no moment. */
   const printed = async () => {
     const { stdout } = await machine("price");
-    const [, moment = "", cost] = /^mini {3}\$36000 an hour {3}(since \d{1,2} [A-Z][a-z]{2} \d\d:\d\d|not connected) {3}\$(\d+\.\d\d)\n$/.exec(stdout) ?? assert.fail(stdout);
+    const [, moment = "", cost] = /^mini {3}\$36000 an hour {3}(since \d{1,2} [A-Z][a-z]{2} \d\d:\d\d|not connected) {3}\$(\d+\.\d\d)\n\nToday {4}\$\d+\.\d\d\n7 days {3}\$\d+\.\d\d\n$/.exec(stdout) ?? assert.fail(stdout);
     return { moment, cost: Number(cost) };
   };
   const rented = async () => (await standsHere())!.machines.find(({ name }) => name === "mini")?.rented;
@@ -159,19 +159,49 @@ test("hive machine price says since when a machine is up and its cost so far, wh
   assert.equal((await rented())!.since, its.since);
 });
 
-/** Each row is what is in place of the file of the times, its text or null for a folder, and why that can't be read. */
-const NO_TIMES: [what: string, text: string | null, why: string][] = [
-  ["is a folder", null, "EISDIR: illegal operation on a directory, read"],
-  ["has no list", "{}", "it isn't a list of times"],
-  ["has a list of something else", "[null]", "it isn't a list of times"],
+test("hive machine price sums up what all rented machines cost, also the time that a machine had before its price was taken away, and once the dispatcher has stopped", async (t) => {
+  const home = ownHome(t, "exit 0");
+  const { process: dispatcher, said } = await dispatcherIn(home);
+  startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini");
+  await until("mini takes runs", () => said().includes("mini: takes runs.\n"));
+  const ended = path.join(home, ".hive/rented.jsonl");
+  assert.equal((await machine("price", "mini", "36000")).status, 0); // $10 a second.
+  await until("the price counts", async () => (await standsHere())!.machines.find(({ name }) => name === "mini")?.rented !== undefined);
+  assert.equal((await machine("price", "mini", "0")).status, 0);
+  await until("the time has ended", () => existsSync(ended) && readFileSync(ended, "utf8").endsWith("\n"));
+  assert.equal((await machine("price", "mini", "0.0001")).status, 0);
+
+  const [line, ...more] = readFileSync(ended, "utf8").trim().split("\n").map((text) => JSON.parse(text) as { name: string; from: string; to: string; price: number; cost: number });
+  assert.deepEqual([line!.name, line!.price, more], ["mini", 36000, []]);
+  assert.ok(line!.cost > 0);
+  assert.equal(line!.cost, ((Date.parse(line!.to) - Date.parse(line!.from)) / 3_600_000) * 36000);
+  /** Its new price is so low that the time that ended is all that counts, to the cent. */
+  const sums = `\n\nToday    $${line!.cost.toFixed(2)}\n7 days   $${line!.cost.toFixed(2)}\n`;
+  const { stdout } = await machine("price");
+  assert.ok(stdout.startsWith("mini ") && stdout.endsWith(sums), stdout);
+  await stop(dispatcher);
+  const off = await machine("price");
+  assert.ok(off.stdout.includes("not connected") && off.stdout.endsWith(sums), off.stdout);
+  assert.equal((await machine("price", "mini", "0")).status, 0);
+  assert.equal((await machine("price")).stdout, NONE);
+});
+
+const TIMES = "Since when the rented machines are up can't be read from";
+
+/** Each row is a file, what is in place of it, its text or null for a folder, and what the command says of it with why. */
+const UNREADABLE: [file: string, what: string, text: string | null, says: string, why: string][] = [
+  ["dispatcher/up", "is a folder", null, TIMES, "EISDIR: illegal operation on a directory, read"],
+  ["dispatcher/up", "has no list", "{}", TIMES, "it isn't a list of times"],
+  ["dispatcher/up", "has a list of something else", "[null]", TIMES, "it isn't a list of times"],
+  ["rented.jsonl", "is a folder", null, "What the rented machines cost can't be read from", "EISDIR: illegal operation on a directory, read"],
 ];
 
-for (const [what, text, why] of NO_TIMES) {
-  test(`hive machine price says why when the file of since when the machines are up ${what}, with exit 1`, async (t) => {
-    const file = path.join(ownHome(t, "exit 0"), ".hive/dispatcher/up");
+for (const [name, what, text, says, why] of UNREADABLE) {
+  test(`hive machine price says why when ~/.hive/${name} ${what}, with exit 1`, async (t) => {
+    const file = path.join(ownHome(t, "exit 0"), ".hive", name);
     mkdirSync(text === null ? file : path.dirname(file), { recursive: true });
     if (text !== null) writeFileSync(file, text);
-    assert.deepEqual(await machine("price"), { status: 1, stdout: "", stderr: `Since when the rented machines are up can't be read from ${file}: ${why}\n` });
+    assert.deepEqual(await machine("price"), { status: 1, stdout: "", stderr: `${says} ${file}: ${why}\n` });
   });
 }
 

@@ -246,6 +246,15 @@ export interface State {
   workers: WorkerState[];
   /** The checkout of each run that waits, in the order in which they would go out now. */
   waiting: string[];
+  /** What all rented machines cost, also those that have left or have no price any more. A dispatcher of an older hive leaves it out. */
+  rentedCost?: RentedCost | undefined;
+}
+
+/** What all rented machines cost, in dollars, with the time that isn't ended yet. A day begins at the local midnight. */
+export interface RentedCost {
+  today: number;
+  /** Today and the six days before it. */
+  week: number;
 }
 
 /** What the dispatcher answers to `POST /purge`, as JSON: how many runs of each name it cancelled, sorted by name. Only hive on its own computer can ask for it. */

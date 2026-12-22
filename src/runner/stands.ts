@@ -25,6 +25,8 @@ export interface Stands {
   running: string[];
   /** How many runs wait. */
   waiting: number;
+  /** What all rented machines cost, or undefined when the dispatcher is of an older hive. */
+  rentedCost: State["rentedCost"];
 }
 
 /** How the machines of this computer's dispatcher stand, or null when none runs. It throws a HiveError when the dispatcher can't say. */
@@ -51,7 +53,7 @@ export async function standsHere(limit = LIMIT): Promise<Stands | null> {
 }
 
 /** The machines of the dispatcher on the computer whose hostname is `host`, and which is shown as `name`. A worker that was started there too has that hostname, and is no other machine: it only counts when it alone has a run. */
-export function standsIn({ workers, waiting }: State, host = hostname(), name = ownNameOrOwn()): Stands {
+export function standsIn({ workers, waiting, rentedCost }: State, host = hostname(), name = ownNameOrOwn()): Stands {
   const own: Stand = { state: "idle", why: null, isOff: false, tier: 1, since: null, checkout: null, ...workers.find((worker) => worker.name === OWN), name, isOwn: true };
   const isHere = ({ name }: WorkerState) => bare(name) === bare(host);
   const beside = workers.find((worker) => isHere(worker) && worker.state === "busy");
@@ -60,5 +62,5 @@ export function standsIn({ workers, waiting }: State, host = hostname(), name = 
     .filter((worker) => worker.name !== OWN && !isHere(worker))
     .sort((a, b) => (a.name < b.name ? -1 : 1))
     .map((worker) => ({ ...worker, isOwn: false }));
-  return { machines: [here, ...others], running: workers.flatMap(({ checkout }) => checkout ?? []), waiting: waiting.length };
+  return { machines: [here, ...others], running: workers.flatMap(({ checkout }) => checkout ?? []), waiting: waiting.length, rentedCost };
 }
