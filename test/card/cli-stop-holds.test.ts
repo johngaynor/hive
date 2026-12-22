@@ -14,7 +14,8 @@ import { git } from "../../src/git/git.ts";
 import { holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { clonedRepo, commands, fakeClaude, fakeGh, fromChat, ghPull, newRun, until } from "../fake-claude.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { clonedRepo, commands, copyOfFactory, fakeClaude, fakeGh, fromChat, ghPull, newRun, until } from "../fake-claude.ts";
 import { CLI, FACTORY, STOP, asks, hive, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
@@ -87,19 +88,28 @@ const AUTO_MERGE = { autoMergeRequest: { mergeMethod: "SQUASH" } };
 const TURN_OFF = "https://gh.test/1 --disable-auto";
 const HELD = `The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n  node ${CLI} resume\n`;
 
-/** Each row is how the pull request of a card at its end stands as hive stop holds the card, what GitHub is asked to do, and why it may still merge it, if it may. */
-const HOLDS: [what: string, pull: object | string, onBranch: boolean, asked: string[], why: string | null][] = [
-  ["waits for you to merge it", ghPull(), true, [], null],
-  ["has auto-merge on", ghPull(AUTO_MERGE), true, [TURN_OFF], null],
-  ["has auto-merge on that can't be turned off", ghPull({ ...AUTO_MERGE, refuses: "HTTP 502" }), true, [TURN_OFF], "auto-merge couldn't be turned off: HTTP 502"],
-  ["can't be asked about", "error connecting to api.github.com", true, [], "GitHub couldn't be asked about its pull request: error connecting to api.github.com"],
-  ["can't be found, as its worktree is on no branch", ghPull(AUTO_MERGE), false, [], "its worktree is on no branch, and needs to go back to card/a-card"],
+/** Has the card in `folder` go through a factory that has come to extend an import since it started. */
+function extendedSince(folder: string, t: TestContext): void {
+  const { sha } = sharedDefault(t, () => {}, { ownHome: false });
+  saveRun({ ...readRun(folder)!, factory: strict(copyOfFactory(t), sha) });
+}
+
+/** Each row is how the pull request of a card at its end stands as hive stop holds the card, what GitHub is asked to do, why it may still merge it, if it may, and what is done to the card first, if anything. */
+const HOLDS: [what: string, pull: object | string, asked: string[], why: string | null, first?: (folder: string, t: TestContext) => void][] = [
+  ["waits for you to merge it", ghPull(), [], null],
+  ["has auto-merge on", ghPull(AUTO_MERGE), [TURN_OFF], null],
+  ["has auto-merge on, while its factory has come to extend an import", ghPull(AUTO_MERGE), [TURN_OFF], null, extendedSince],
+  ["has auto-merge on that can't be turned off", ghPull({ ...AUTO_MERGE, refuses: "HTTP 502" }), [TURN_OFF], "auto-merge couldn't be turned off: HTTP 502"],
+  ["can't be asked about", "error connecting to api.github.com", [], "GitHub couldn't be asked about its pull request: error connecting to api.github.com"],
+  ["can't be found, as its worktree is on no branch", ghPull(AUTO_MERGE), [], "its worktree is on no branch, and needs to go back to card/a-card", (folder) => git(folder, "checkout", "--quiet", "--detach")],
 ];
-for (const [what, pull, onBranch, asked, why] of HOLDS) {
+for (const [what, pull, asked, why, first] of HOLDS) {
   test(`hive stop holds a card whose pull request ${what}, until hive resume`, (t) => {
     const { folder, calls, merges } = ended(t, pull);
-    if (!onBranch) git(folder, "checkout", "--quiet", "--detach");
+    first?.(folder, t);
+    const before = readRun(folder);
     const { status, stdout, stderr } = hive(folder, "stop");
+    assert.deepEqual(readRun(folder), before);
     assert.equal(stdout, HELD);
     assert.equal(stderr, why === null ? "" : `GitHub may still merge its pull request by itself, since ${why}\nOnce that is put right, run this again:\n  node ${CLI} stop\n`);
     assert.equal(status, why === null ? 0 : 1);
