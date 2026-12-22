@@ -21,7 +21,8 @@ import { clearLimitWait, limitWaitOf, limitWaitText, noteLimitWait } from "./lim
 import type { LimitWait } from "./limit-wait.ts";
 import { limitLine } from "./resets.ts";
 import type { Limit } from "./resets.ts";
-import { subagentName } from "./subagents.ts";
+import { clearSubagents, noteSubagents, subagentName } from "./subagents.ts";
+import type { Subagent } from "./subagents.ts";
 
 export interface SessionSpec {
   /** The folder it works in. */
@@ -60,6 +61,8 @@ export interface SessionSpec {
   doing?: ((text: string) => void) | undefined;
   /** Told once at the start of each wait for a usage limit to reset, which retries within that wait don't start again. */
   waiting?: ((wait: LimitWait) => void) | undefined;
+  /** Whether to note which subagents it has open, for the panel to show on the card's line. */
+  noteSubagents?: boolean | undefined;
   /** Ends the session, for a hive that goes on after a signal to clean up. Its reason is the signal. */
   stop?: AbortSignal | undefined;
 }
@@ -100,7 +103,7 @@ interface Event {
   parent_tool_use_id?: string | null;
   /** Beside a `parent_tool_use_id`, the subagent's description. */
   task_description?: string;
-  /** Of a `task_started`: the call of the tool that started the task, what kind of task it is, which is `local_agent` for a subagent, and its description. */
+  /** Of a `task_started`: the call of the tool that started the task, what kind of task it is, which is `local_agent` for a subagent, and its description. A `task_notification`, which says that the task has ended, has the same call. */
   tool_use_id?: string;
   task_type?: string;
   description?: string;
@@ -168,18 +171,21 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   stop?.addEventListener("abort", pass);
   running.child.stdin?.end(spec.message);
   const waits = limitWaits(spec);
+  const opened = openSubagents(spec);
   /** The description of each subagent, by the call that started it. One that has ended stays, for an event of its that comes later. */
   const subagents = new Map<string, string | undefined>();
   createInterface({ input: running.child.stdout! }).on("line", (line) => {
     const event = eventIn(keyless(line));
     waits.seen(event);
-    if (event?.type === "system" && event.subtype === "task_started" && event.task_type === "local_agent" && event.tool_use_id !== undefined) subagents.set(event.tool_use_id, event.description);
+    opened.seen(event);
+    if (startsSubagent(event)) subagents.set(event.tool_use_id, event.description);
     const parent = event?.parent_tool_use_id ?? undefined;
     const by = parent === undefined ? undefined : subagentName(subagents.get(parent) ?? event?.task_description);
     if (doing !== undefined) for (const text of seenIn(event, spec.folder, by)) doing(text);
   });
   const { code, ...printed } = await ended;
   waits.ended();
+  opened.ended();
   const [stdout, stderr] = [keyless(printed.stdout), keyless(printed.stderr)];
   stop?.removeEventListener("abort", pass);
   if (code === "ENOENT") throw new SessionError("claude isn't installed, or isn't on your PATH");
@@ -232,6 +238,60 @@ function eventIn(line: string): Event | null {
   }
 }
 
+/** Is told each event of a session as it comes, and once that the session has ended. */
+interface Follower {
+  seen: (event: Event | null) => void;
+  ended: () => void;
+}
+
+/** Changes a note that is only for the panel and the watch, so a session goes on without it. */
+function tryTo(change: () => void): void {
+  try {
+    change();
+  } catch {
+    // What the panel and the watch show only lags behind.
+  }
+}
+
+/** Whether the event says that a subagent has started, and not another kind of task. */
+const startsSubagent = (event: Event | null): event is Event & { tool_use_id: string } =>
+  event?.type === "system" && event.subtype === "task_started" && event.task_type === "local_agent" && event.tool_use_id !== undefined;
+
+/**
+ * Follows which subagents the session has open, and notes them for the panel,
+ * when the spec asks for that. One is open from its `task_started` to the
+ * `task_notification` of the same call, whatever its status. The note is taken
+ * away when none is open, and when the session ends. A line that is read only
+ * after that opens none.
+ */
+function openSubagents({ folder, noteSubagents: notes }: SessionSpec): Follower {
+  /** By the call that started each, in the order they started. */
+  const open = new Map<string, Subagent>();
+  let count = 0;
+  let over = notes !== true;
+  const clear = () => {
+    open.clear();
+    count = 0;
+    tryTo(() => clearSubagents(folder));
+  };
+  return {
+    seen: (event) => {
+      if (over) return;
+      if (startsSubagent(event)) {
+        if (open.has(event.tool_use_id)) return;
+        open.set(event.tool_use_id, { description: subagentName(event.description), started: Date.now() });
+        count++;
+      } else if (event?.type !== "system" || event.subtype !== "task_notification" || !open.delete(event.tool_use_id ?? "")) return;
+      if (open.size === 0) return clear();
+      tryTo(() => noteSubagents(folder, { count, open: [...open.values()] }));
+    },
+    ended: () => {
+      over = true;
+      if (open.size > 0) clear();
+    },
+  };
+}
+
 /**
  * Follows the session's waits for a usage limit. The first `api_retry` that
  * carries a `usage_limit` starts one: it is noted for the watch and the panel,
@@ -240,16 +300,8 @@ function eventIn(line: string): Event | null {
  * does the end of the session. An `api_retry` with no `usage_limit`, as for an
  * overload or from an older Claude Code, is no wait.
  */
-function limitWaits({ folder, doing, waiting }: SessionSpec): { seen: (event: Event | null) => void; ended: () => void } {
+function limitWaits({ folder, doing, waiting }: SessionSpec): Follower {
   let open = false;
-  /** The note is only for the panel and the watch, so a session goes on without it. */
-  const tryTo = (change: () => void) => {
-    try {
-      change();
-    } catch {
-      // What the panel and the watch show only lags behind.
-    }
-  };
   const end = () => {
     if (!open) return;
     open = false;

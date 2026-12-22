@@ -166,7 +166,8 @@ function shardsOf(checkout: string): number | null {
  * its machines stand, just before the run is handed in. The run goes as one, and
  * it says why, when a run waits for a machine, when fewer than 2 machines are
  * idle, or when the dispatcher can't say. Otherwise it goes as one shard for each
- * idle machine, and no more than `most`. When the dispatcher has just ended, it
+ * idle machine, and no more than `most`. A machine that the dispatcher keeps as a
+ * spare doesn't count as idle. When the dispatcher has just ended, it
  * goes as one, and says nothing, since handing it in says that none runs.
  */
 async function shardsNow(most: number): Promise<number | null> {
@@ -182,7 +183,7 @@ async function shardsNow(most: number): Promise<number | null> {
     console.error(`The tests run as one, since ${stands.waiting === 1 ? "1 run waits" : `${stands.waiting} runs wait`} for a machine.`);
     return null;
   }
-  const free = stands.machines.filter(({ state }) => state === "idle").length;
+  const free = stands.machines.filter(({ state }) => state === "idle").length - (stands.renting?.spare ?? 0);
   if (free < 2) {
     console.error("The tests run as one, since fewer than 2 machines are free.");
     return null;
