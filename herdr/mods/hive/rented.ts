@@ -4,6 +4,7 @@
 // says it, for the Rented tab to draw. rented.js draws it.
 
 import { HiveError } from "../../../src/error.ts";
+import { plain } from "../../../src/plain.ts";
 import { levelSaid } from "../../../src/runner/level.ts";
 import type { LevelSaid } from "../../../src/runner/level.ts";
 import type { RentedCost, WorkerState } from "../../../src/runner/reach.ts";
@@ -47,4 +48,5 @@ export async function rentedTab(): Promise<RentedTab> {
   return { level, ...rented };
 }
 
-if (import.meta.main) console.log(JSON.stringify(await rentedTab()));
+// Each text shows control characters as signs, as all that hive prints in a terminal does, since it may hold what others wrote, such as aws.
+if (import.meta.main) console.log(JSON.stringify(await rentedTab(), (_, value: unknown) => (typeof value === "string" ? plain(value) : value)));
