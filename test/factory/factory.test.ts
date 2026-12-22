@@ -242,6 +242,12 @@ test("the review step is told that build ended with hive test --changed passing,
   assert.match(readFactory(DEFAULT).steps.review!.prompt, /The build step ended with `hive test --changed` passing on these commits, and the pull request's checks run all of the tests/);
 });
 
+test("the review step sends the work back whenever something must be fixed, however many reviews failed before", () => {
+  const prompt = readFileSync(path.join(DEFAULT, "stages/review.md"), "utf8");
+  for (const rule of [/second failed review/i, /failed reviews/i, /sent back once before/i]) assert.doesNotMatch(prompt, rule);
+  for (const item of [/^- \*\*A refused command leaves an item unshown\.\*\*/m, /^- \*\*Nothing must be fixed\.\*\*/m, /^- \*\*Something must be fixed\.\*\*[^\n]*The work goes back to the build step\./m]) assert.match(prompt, item);
+});
+
 test("no step but fast and build is told that the build step ran all of the tests", () => {
   for (const { name, prompt } of Object.values(readFactory(DEFAULT).steps)) {
     if (name === "fast" || name === "build") continue;
