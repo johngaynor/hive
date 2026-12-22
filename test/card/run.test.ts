@@ -7,6 +7,8 @@ import type { TestContext } from "node:test";
 import { userInfo } from "node:os";
 import { fromOfCase } from "../../src/card/card.ts";
 import { fileFlaky } from "../../src/card/flaky.ts";
+import { goOn } from "../../src/card/go-on.ts";
+import type { Tell } from "../../src/card/go-on.ts";
 import { logTests } from "../../src/card/log.ts";
 import { git } from "../../src/git/git.ts";
 import { END, readFactory } from "../../src/factory/factory.ts";
@@ -154,12 +156,69 @@ test("only a plain approval approves", () => {
   for (const answer of ["approve, but print a bare number", "don't approve", "looks good", "no"]) assert.ok(!approves(answer), answer);
 });
 
-test("a run that keeps going round stops", async (t) => {
-  const rounds = Array.from({ length: MOST_TIMES }, () => [build, sentBack]).flat();
-  const claude = fakeClaude(t, [plan, ...rounds, build]);
+test("a run that keeps going round stops, also when no step sends it back to the same one often enough to ask", async (t) => {
+  const toQa = answered("review-1", { status: "done", handoff: "All met.", next: "qa" });
+  const didNotWork = answered("main", { status: "done", handoff: "It didn't work.", next: "build" });
+  const [byReview, byQa] = [[build, sentBack], [build, toQa, didNotWork]];
+  const claude = fakeClaude(t, [plan, ...byReview, ...byReview, ...byQa, ...byQa, ...byReview, build]);
   const run = newRun("A card", claude.folder);
   assert.equal(await runCard(factory, run), "looping");
-  assert.equal(run.handoffs.length, 1 + 2 * MOST_TIMES);
+  assert.equal(run.handoffs.length, 13);
+  assert.equal(run.handoffs.filter(({ step }) => step === "build").length, MOST_TIMES);
+});
+
+/** `times` rounds in which review sends the card back to build. */
+const roundsBack = (times: number) => Array.from({ length: times }, () => [build, sentBack]).flat();
+const ASKS_FIRST = "review has sent this card back to build 3 times with no word from you in between, and sends it back again. Approve to have build go on with it, or say what to do instead.";
+
+test("a card that review sends back 3 times and then passes never stops to ask", async (t) => {
+  const claude = fakeClaude(t, [plan, ...roundsBack(3), build, passed, pr]);
+  const run = newRun("A card", claude.folder);
+  assert.equal(await runCard(factory, run), "end");
+  assert.equal(claude.calls().length, 10);
+});
+
+test("a step asks before it sends a card back a 4th time, and approving lets 3 more go on before it asks again", async (t) => {
+  const claude = fakeClaude(t, [plan, ...roundsBack(8)]);
+  const run = newRun("A card", claude.folder);
+  const rounds = Array.from({ length: 4 }, () => ["build", "review"]).flat();
+  const steps = () => run.handoffs.map(({ step }) => step);
+
+  assert.equal(await runCard(factory, run), "gate");
+  assert.deepEqual(steps(), ["plan", ...rounds], "build has not run again");
+  assert.equal(position(factory, run).gate?.prompt, ASKS_FIRST);
+
+  answerGate(factory, run, "approve");
+  assert.equal(await runCard(factory, run), "gate");
+  assert.deepEqual(steps(), ["plan", ...rounds, ...rounds]);
+  assert.equal(position(factory, run).gate?.prompt, ASKS_FIRST);
+});
+
+test("any answer but approve to a step that asks before it sends a card back runs that step again with it", async (t) => {
+  const claude = fakeClaude(t, [plan, ...roundsBack(4), passed, pr]);
+  const run = newRun("A card", claude.folder);
+  assert.equal(await runCard(factory, run), "gate");
+  const before = claude.calls().length;
+  answerGate(factory, run, "Leave that test out.");
+  assert.equal(await runCard(factory, run), "end");
+  assert.deepEqual(run.handoffs.slice(before).map(({ step }) => step), ["review", "pr"]);
+  const { message } = claude.calls()[before]!;
+  assert.ok(message.includes("# The review step"), message);
+  assert.ok(message.includes("**The human answered:** Leave that test out."), message);
+});
+
+test("a step that fails 5 times in a row stops the run, which says how to go on", async (t) => {
+  const claude = fakeClaude(t, [plan, noGitHub]);
+  const run = newRun("A card", claude.folder);
+  for (let times = 1; times <= MOST_TIMES; times++) assert.equal(await runCard(factory, run), "failed", `run ${times}`);
+  assert.equal(await runCard(factory, run), "looping");
+
+  const failed: string[] = [];
+  const nothing = () => {};
+  const tell: Tell = { say: nothing, complain: nothing, fail: (message) => failed.push(message), commands: (_folder, ...own) => own.join("\n"), doing: nothing, handoff: nothing, apart: () => 0, hive: "hive" };
+  await goOn(factory, run, tell);
+  assert.deepEqual(failed, ['The run stops here, since build has run 5 times with no word from you in between. To have it go on all the same, or with what to do differently:\nresume\nanswer "<what to change>"']);
+  assert.equal(claude.calls().length, 1 + MOST_TIMES, "no session starts after the fifth");
 });
 
 /** Each row is what the human says to research in the end, where the card goes then, how the run stops, and the steps that ran after the rounds. */
@@ -258,7 +317,7 @@ const STUCK: [what: string, handoffs: Handoff[], step: string, crashes: boolean]
   ["crashed", [handoff("plan", "build")], "build", true],
   ["crashed as the card's first", [], "plan", true],
   ["stopped before it was done", [handoff("build", "review")], "review", false],
-  ["ran five times", Array.from({ length: MOST_TIMES }, () => [handoff("build", "review"), handoff("review", "build")]).flat(), "build", false],
+  ["ran five times", Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), "build", false],
 ];
 for (const [what, handoffs, step, crashes] of STUCK) {
   test(`a step that ${what} runs again with what the human says to do differently, and has its five runs again`, async (t) => {

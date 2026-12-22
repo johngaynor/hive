@@ -157,7 +157,11 @@ hive answer "Print a bare number instead"
 A spec can also have a gate, which asks after a step every time, or only for a card with [its label](docs/step-keys.md#asking-at-a-gate-only-by-a-label).
 There, `hive answer approve` goes on, and anything else runs the step again with what to change.
 
-A run also stops when a step fails, or when one step has run five times with no word from you in between.
+A step also asks you before it sends the card back to the same earlier step a 4th time, as when review sends it back to build again and again.
+The count starts again at each answer from you, and each time that `hive watch` sends the card back for its pull request. It also does when you have a card go on that stopped with no question, with `hive resume`, or by a move of its issue to Todo when you had stopped it from Linear.
+At this question, `hive answer approve` has the earlier step go on, and up to 3 more send-backs may follow before you are asked again. Any other answer runs the step that sent the card back again, with what you wrote. `hive resume` only shows the question again.
+
+A run also stops when a step fails, or when one step has run five times, by a count that starts again in the same way.
 `hive resume`, also from the card's worktree, picks it up from there as it was. `hive answer` runs the same step with what you want it to do differently:
 
 ```sh
