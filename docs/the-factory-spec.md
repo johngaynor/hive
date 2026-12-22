@@ -28,6 +28,8 @@ hive reads no older version beside it. A factory of 0.1 needs only that first li
 
 The spec 0.2.0 has hooks, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a factory's blueprint and workers that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, listed with all its other problems, and the factory, or routine, can't be used.
 
+hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes of its own, which hive doesn't have, so an agent that was meant to run in one would run on your own computer. `runner: null` names none, and passes.
+
 The spec also lets a factory say where its repos are hosted. hive works with GitHub alone, so it refuses any other forge in the same way, rather than let a card find that out only partway. `github` passes, and so does an empty `codeForges`.
 
 | In | Key | Problem |
@@ -37,6 +39,8 @@ The spec also lets a factory say where its repos are hosted. hive works with Git
 | `workers/<name>/worker.md` | `hooks`, also an empty list | `workers/<name>: it has hooks, which hive can't run yet` |
 | `factory.yaml`, in `workerDefaults` | `harness.auth`, but not `null` | `factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet` |
 | `workers/<name>/worker.md` | `harness.auth`, but not `null` | `workers/<name>: its harness has auth, which hive can't carry out yet` |
+| `factory.yaml`, in `workerDefaults` | `runner`, unless it is `null` | `factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer` |
+| `workers/<name>/worker.md` | `runner`, unless it is `null` | `workers/<name>: it names a runner, and hive runs every agent on this computer` |
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
 | `factory.yaml`, in a step | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
 | `factory.yaml`, in a `blueprint` that extends | `params` or `staffing.foreman` | `factory.yaml blueprint: it has staffing.foreman, which hive can't read yet`, one for each |
@@ -64,7 +68,7 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
-Every other key of the spec that hive doesn't read, such as `mcpServers` or `networkPolicy`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. The schema itself refuses `params` in a worker that extends nothing.
+Every other key of the spec that hive doesn't read, such as `mcpServers` or `networkPolicy`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. `scorerDefaults` is left alone too, also with a `runner` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
 ## Files that can't be read
 
@@ -214,7 +218,7 @@ What isn't written of a gate stays as the import has it. `gateOverrides` can't s
 **hive expands such a factory into a plain one,** with no `extends`, no `staffing`, no `workers` in its blueprint, no `gateOverrides` and no `imports/`, and a card goes through that. It does so for `hive run`, the watch, `hive show`, `hive factories`, `hive space new` and `hive space factory`. A factory that imports and extends nothing is read from its own folder, as ever.
 
 - **Each expanded factory has a folder of its own,** `~/.hive/expanded/<hash>/`, where the hash is the SHA-256 of its files. hive writes it into a folder beside that one, which gets its name only once all the files are there and hive has read them as a factory with no problem. The same files always give the same folder, and hive never changes one.
-- **What is expanded once isn't expanded again.** A `.json` file beside the folders keeps which one a factory's own files gave, so hive needs neither the network nor the fetched copy again until one of those files changes.
+- **What is expanded once isn't expanded again.** A `.json` file beside the folders keeps which one a factory's own files gave, so hive needs neither the network nor the fetched copy again until one of those files changes. A newer hive that refuses more, or makes something else of the same files, expands it again.
 - **A card stays with the folder that it started with,** and so do its sub-issues and what its merge starts, as [Spaces](spaces.md#spaces) says. A change to the factory, such as a newer commit in its import file, counts for the next card.
 - **Nothing removes these folders.** When you delete one by hand, a card under way through it can't go on: `factory.yaml: there isn't one in <folder>`.
 - **No agent can write there,** or read it, as with what is fetched.

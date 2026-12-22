@@ -600,23 +600,24 @@ const DEFAULTS = "workerDefaults: { model: opus }\n";
 const HOOKS = "[{ format: cursor, path: /hooks }]";
 const NOT_RUN = "it has hooks, which hive can't run yet";
 const NO_AUTH = "its harness has auth, which hive can't carry out yet";
+const NOT_ELSEWHERE = "it names a runner, and hive runs every agent on this computer";
 
-/** The factory.yaml and the top of the worker.md of a one-step factory whose workerDefaults have a harness with `auth`. */
-function authInDefaults(auth: string): [spec: string, worker: string] {
-  return [`${SPEC_HEAD}workerDefaults: { harness: { type: claude-code, model: opus, auth: ${auth} } }\n${blueprint("to: end")}`, ""];
+/** A factory.yaml down to its blueprint, whose workerDefaults have a harness with `auth`. */
+function headWithAuth(auth: string): string {
+  return `${SPEC_HEAD}workerDefaults: { harness: { type: claude-code, model: opus, auth: ${auth} } }\n`;
 }
 
-/** The same of one whose worker has it. */
-function authInWorker(auth: string): [spec: string, worker: string] {
-  return [`${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `harness: { type: claude-code, model: opus, auth: ${auth} }\n`];
+/** The top of a worker.md whose harness has `auth`. */
+function workerWithAuth(auth: string): string {
+  return `harness: { type: claude-code, model: opus, auth: ${auth} }\n`;
 }
 
 /**
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
  * factory.yaml and the top of its worker one's worker.md, and the problems that
  * hive gives for it, one on each line, since it reads only that version, carries
- * out none of what the version adds, and works with no forge but GitHub. The last
- * is a routine's own problems, where they aren't the same.
+ * out none of what the version adds, has no runners, and works with no forge but
+ * GitHub. The last is a routine's own problems, where they aren't the same.
  */
 const NOT_YET: [what: string, spec: string, worker: string, problem: string, routines?: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
@@ -627,9 +628,11 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
     [`hooks: ${hooks} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `hooks: ${hooks}\n`, `workers/one: ${NOT_RUN}`],
   ]),
   ...["{ source: environment }", "{ source: secret, secretName: CLAUDE_KEY }"].flatMap((auth): [string, string, string, string][] => [
-    [`harness.auth: ${auth} in workerDefaults`, ...authInDefaults(auth), `factory.yaml workerDefaults: ${NO_AUTH}`],
-    [`harness.auth: ${auth} in a worker`, ...authInWorker(auth), `workers/one: ${NO_AUTH}`],
+    [`harness.auth: ${auth} in workerDefaults`, `${headWithAuth(auth)}${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NO_AUTH}`],
+    [`harness.auth: ${auth} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, workerWithAuth(auth), `workers/one: ${NO_AUTH}`],
   ]),
+  ["a runner in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: big }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_ELSEWHERE}`],
+  ["a runner in a worker", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "runner: big\n", `workers/one: ${NOT_ELSEWHERE}`],
   ["extends and no workerDefaults", `${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
   ["agentDefaults and no workerDefaults", `${SPEC_HEAD}agentDefaults: { model: opus }\n${blueprint("to: end")}`, "", "factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults"],
   ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet", "factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet"],
@@ -679,18 +682,21 @@ for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
   });
 }
 
-/** Each row is a one-step factory, as above, that has a key whose other values hive refuses, with a value that it takes, and runs on opus. */
-const TAKEN: [what: string, spec: string, worker?: string][] = [
-  ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}${blueprint("to: end")}`],
-  ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}${blueprint("to: end")}`],
-  ["codeForges: []", `${SPEC_HEAD}codeForges: []\n${DEFAULTS}${blueprint("to: end")}`],
-  ["harness.auth: null in workerDefaults", ...authInDefaults("null")],
-  ["harness.auth: null in a worker", ...authInWorker("null")],
+/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. */
+const TAKEN: [what: string, head: string, worker?: string][] = [
+  ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`],
+  ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}`],
+  ["codeForges: []", `${SPEC_HEAD}codeForges: []\n${DEFAULTS}`],
+  ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n`],
+  ["runner: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "runner: null\n"],
+  ["a runner in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { runner: big }\n`],
+  ["harness.auth: null in workerDefaults", headWithAuth("null")],
+  ["harness.auth: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, workerWithAuth("null")],
 ];
 
-for (const [what, spec, worker] of TAKEN) {
+for (const [what, head, worker] of TAKEN) {
   test(`a factory or a routine with ${what} can be used`, (t) => {
-    const folder = oneStep(t, spec, worker);
+    const folder = oneStep(t, `${head}${blueprint("to: end")}`, worker);
     assert.equal(readFactory(folder).agents.one!.model, "opus");
     assert.equal(readRoutine(folder).agent.model, "opus");
   });
