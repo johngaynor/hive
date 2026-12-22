@@ -28,6 +28,8 @@ async function panel(...cards: object[]) {
   return {
     see,
     draw,
+    /** Types the words in the search box, in place of any there. */
+    search: (words: string) => section.search.set_value(words),
     /** Whether a card's Stop can be pressed, or null when it has none. */
     can: (folder = FOLDER) => {
       const button = draw().ids.get(`stop-${folder}`);
@@ -73,6 +75,49 @@ test("the head starts 12 px in, also with the sidebar hidden and the window not 
   assert.ok(read(head).ids.has("tab-Agents"), "it is the head");
   assert.equal(head.padLeft, 12);
 });
+
+test("the head has the pill Agents alone, always lit, with the count of all the cards, also of those that the search hides, and a click on it does nothing", async () => {
+  const { draw, search } = await panel(working(), other("pull", "On PR", { id: "LAB-2", title: "Page through the orders" }));
+  const rows = () => [...draw().ids.keys()].filter((id) => String(id).startsWith("card-"));
+  for (const [words, shown] of [["", [`card-${FOLDER}`, "card-/code/pull"]], ["page", ["card-/code/pull"]], ["no such card", []]] as const) {
+    search(words);
+    const { ids } = draw();
+    assert.deepEqual([...ids.keys()].filter((id) => String(id).startsWith("tab-")), ["tab-Agents"], words);
+    const pill = ids.get("tab-Agents");
+    assert.deepEqual([read(pill).texts.map(({ text }) => text), pill.fill, "click" in pill], [["Agents", "2"], "foreground", false], words);
+    assert.deepEqual(rows(), shown, words);
+  }
+});
+
+test("the section starts no read of the issues, as it starts, as it is drawn and as time goes by", async () => {
+  newWorld({ kept: { "hive-teams": { s1: "LAB" }, "hive-seen": { space: "s1", repo: "/code/api", cards: [working()] } } });
+  fakeHerdr();
+  const { AgentsSection }: any = await import("../../herdr/mods/hive/agents.js");
+  const start = context();
+  const section = new AgentsSection(start);
+  section.draw(THEME, false, 600, 400, context());
+  assert.ok(start.timers.length > 0, "it draws the cards' times again");
+  for (const { tick } of start.timers) tick(context());
+  assert.deepEqual(world.asked, []);
+});
+
+/** Each row is a way to clear the search, on the head as it was `drawn`. */
+const CLEARS: [what: string, does: (drawn: ReturnType<typeof read>, cx: object) => void][] = [
+  ["Escape", ({ ids }, cx) => ids.get("agents-search").keyDown({ key: "escape" }, cx)],
+  ["×", ({ ids }, cx) => ids.get("agents-clear").click({}, cx)],
+];
+for (const [what, does] of CLEARS) {
+  test(`${what} clears the search of the cards`, async () => {
+    const { draw, search } = await panel(working());
+    search("no such card");
+    assert.ok(!draw().ids.has(`card-${FOLDER}`));
+    const cx = context();
+    does(draw(), cx);
+    assert.equal(cx.notified, 1);
+    const { ids } = draw();
+    assert.deepEqual([ids.has(`card-${FOLDER}`), ids.has("agents-clear")], [true, false]);
+  });
+}
 
 test("with no repo, the panel says why the space can't be used, when cards.ts says so, and else to open a terminal in a repo", async () => {
   const { draw } = await panel();
