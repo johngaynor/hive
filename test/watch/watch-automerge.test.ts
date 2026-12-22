@@ -5,7 +5,6 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import type { Handoff, Run } from "../../src/card/run-types.ts";
-import { END } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
 import { holdOf, lockStart, readRun, recordOf, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
@@ -208,10 +207,10 @@ const SINCE: [what: string, change: (card: Since) => void, waits: string | RegEx
     null,
   ],
   [
-    "a commit since the proofread step of hive's factory docs",
+    "a commit since the review step of hive's factory docs, whose reviewer is called editor",
     ({ folder }) => {
-      const seen = { session: "editor", commit: git(folder, "rev-parse", "HEAD") };
-      saveRun({ ...readRun(folder)!, factory: DOCS, start: "draft", handoffs: [handoff("draft", "proofread"), handoff("proofread", "publish", seen), handoff("publish", END)] });
+      saveRun({ ...readRun(folder)!, factory: DOCS });
+      reviewAt(folder);
       commitFiles(folder, "b.txt");
     },
     UNREVIEWED,
