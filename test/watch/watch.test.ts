@@ -14,6 +14,9 @@ import { BRANCH, CONFLICT, FAILED, NOTE, SLICE, URL, detach, handoff, idle, open
 /** Opened before the card began, so by an earlier card of the same name. */
 const EARLIER = { createdAt: "2025-12-13T10:00:00Z" };
 
+/** A card that review sends back to build a 4th time, so that it asks first. */
+const ROUNDS_BACK = Array.from({ length: 4 }, () => [handoff("build", "review"), handoff("review", "build")]).flat();
+
 /** Each row is where a card has got to, what GitHub says of its pull request, how it stands, and whether a watch started it. None of them starts a session. */
 const STANDS: [handoffs: Handoff[], pull: object | string | null, needsYou: boolean, text: RegExp, byWatch?: boolean][] = [
   [[], null, true, /^stopped before plan was done$/],
@@ -39,6 +42,7 @@ const STANDS: [handoffs: Handoff[], pull: object | string | null, needsYou: bool
   [[handoff("plan", null, { needsHuman: true })], null, true, /^plan asks you: What plan said\.$/, true],
   [[handoff("build", null)], null, true, /^build failed: What build said\.$/, true],
   [Array.from({ length: MOST_TIMES }, () => handoff("build", "build")), null, true, /^stopped, since build has run 5 times with no word from you in between$/, true],
+  [ROUNDS_BACK, null, true, /^asks you: review has sent this card back to build 3 times with no word from you in between, and sends it back again\. Approve to have build go on with it, or say what to do instead\.$/, true],
 ];
 
 for (const [handoffs, pull, needsYou, text, byWatch = false] of STANDS) {
@@ -63,6 +67,7 @@ const OFF_BRANCH: [handoffs: Handoff[], running: boolean, text: string | RegExp,
   [[...sentBack(1), handoff("pr", "review")], false, `stopped before review was done ${NOTE}`, ["resume", "answer"]],
   [[opened], false, `ended after pr ${NOTE}`, []],
   [[handoff("plan", "build")], true, /^build is running, since \d\d:\d\d$/, []],
+  [ROUNDS_BACK, false, `asks you: review has sent this card back to build 3 times with no word from you in between, and sends it back again. Approve to have build go on with it, or say what to do instead. ${NOTE}`, ["resume"]],
 ];
 
 for (const [handoffs, running, text, goesOn] of OFF_BRANCH) {

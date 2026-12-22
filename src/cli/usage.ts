@@ -78,6 +78,10 @@ export const USAGE = `Usage:
   hive machine tier <name> <n>
                               Have the dispatcher give that machine a run only when no machine of a lower tier is free.
                               Every machine is in tier 1 until it is set, also one that isn't connected yet
+  hive machine price <name> <dollars>
+                              Mark that machine as rented, at that price for each hour that it is connected, such as 0.357.
+                              It can be one that isn't connected yet. With 0, it has no price any more and doesn't count as rented
+  hive machine price          List the rented machines, each with its price and whether it is connected
   hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
                               The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
@@ -97,7 +101,8 @@ export const USAGE = `Usage:
   hive log                    Sum up the log of the repo you are in: for each step its runs, minutes and dollars, then how often
                               a card was sent back from each step to an earlier one, a step asked you and a run of the tests failed,
                               each with on how many cards
-  hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it
+  hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it.
+                              In the folder of a space with several repos, watch each of them, with its name before each line
   hive watching               Say whether a watch runs for the repo you are in, and whether it starts the issues in Todo
                               of the Linear team that the repo's hive.yaml names.
                               In the folder of a space with several repos, say so for each of them
