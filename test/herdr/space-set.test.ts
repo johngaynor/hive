@@ -47,7 +47,7 @@ for (const [what, own, factory, comment, shown] of SETS) {
 
 const [SYSTEM, PROTOTYPES] = ["https://claude.ai/code/artifact/0f0cfd93-655a-4ed9-a7d8-177e44aa120e", "https://claude.ai/code/artifact/591e02ce-ffe1-4c8f-8117-9aeee370588e"];
 
-test("space-set.ts looks at taking a design's link out and writes nothing, and then takes it out, and keeps the comments, the other keys and the other design", (t) => {
+test("space-set.ts looks at taking a design's link out and writes nothing, and then takes it out with the comment beside it, and keeps the other comments, the other keys and the other design", (t) => {
   const file = (system: string) => `# our space\nfactory: default # for now\n# on claude.ai\ndesign:\n${system}  prototypes: ${PROTOTYPES} # the screens\nissues: LAB # the team\n`;
   const before = file(`  system: ${SYSTEM} # the look\n`);
   const space = acme(t, before);

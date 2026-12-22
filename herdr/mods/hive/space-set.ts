@@ -35,7 +35,7 @@ function said([verb, ...args]: string[]): SpaceChange | { refused: string } {
   try {
     const done = change(verb === "look");
     const { removed, added } = done.hiveYaml;
-    // Only a design's link that is gone already changes no line and isn't refused by hive. Its look would be empty.
+    // hive doesn't refuse to take out a design's link that is gone already. It changes no line then, so the look would be empty.
     return args[0] === "design" && removed.length + added.length === 0 ? { refused: done.untouched.join("\n") } : done;
   } catch (error) {
     const { message, syscall } = error as NodeJS.ErrnoException;
