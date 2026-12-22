@@ -340,7 +340,7 @@ for (const [type, name, ended] of LIMIT_WAITS) {
 }
 
 /** The note of `count` subagents that were started, of which those with these descriptions are open, by this process or by another. */
-const subagents = (count: number, open: string[], by = thisProcess()) => [by, count, ...open.map((description, i) => JSON.stringify({ description, started: Date.now() + i }))].join("\n");
+const subagents = (count: number | string, open: string[], by = thisProcess()) => [by, count, ...open.map((description, i) => JSON.stringify({ description, started: Date.now() + i }))].join("\n");
 const [DEFECTS, SECURITY, TESTS] = ["Read for defects", "Read for security", "Read for tests"];
 /** The hand-offs of a card that goes on with review, and of one that goes on with pr, which the watch sent back. */
 const [TO_REVIEW, TO_PR] = [[handoff("build", "review")], [{ ...opened, note: { problem: "conflicts with main", commit: "c1", text: "" } }]];
@@ -350,6 +350,9 @@ const OPEN_SUBAGENTS: [what: string, note: string | null | undefined, handoffs: 
   ["a note of a process that has ended", subagents(1, [DEFECTS], "99999999 Mon Jan  1 00:00:00 2024"), TO_REVIEW, "review"],
   ["text that isn't a note", "Read for defects", TO_REVIEW, "review"],
   ["a line that isn't a subagent", `${subagents(2, [DEFECTS])}\nnull`, TO_REVIEW, "review"],
+  ["a subagent with no description", `${subagents(2, [DEFECTS])}\n${JSON.stringify({ started: Date.now() })}`, TO_REVIEW, "review"],
+  ["a subagent whose start isn't a number", `${subagents(2, [DEFECTS])}\n${JSON.stringify({ description: TESTS, started: "now" })}`, TO_REVIEW, "review"],
+  ["a count that isn't a number", subagents("many", [DEFECTS]), TO_REVIEW, "review"],
   ["more open than were started", subagents(1, [DEFECTS, TESTS]), TO_REVIEW, "review"],
   ["none open", subagents(1, []), TO_REVIEW, "review"],
   ["a folder in the note's place", null, TO_REVIEW, "review"],

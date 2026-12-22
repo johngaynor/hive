@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -137,6 +137,26 @@ for (const [what, end, answers, stopped] of ENDS) {
     if (answers) await ran;
     else await assert.rejects(ran, SessionError);
     assert.equal(existsSync(file), false);
+  });
+}
+
+const LIMIT_RETRY = `${JSON.stringify({ type: "system", subtype: "api_retry", usage_limit: { resets_at: Math.floor(Date.now() / 1000) + 3600, rate_limit_type: "seven_day" } })}\n`;
+/** Each row is when a session would change a note, the note's file, and what the session prints, turn by turn. */
+const UNWRITABLE: [when: string, name: string, turns: string[]][] = [
+  ["a subagent starts and ends", "hive-subagents.txt", [subagentStarted("one", "Read for defects"), subagentEnded("one")]],
+  ["the session ends with a subagent open", "hive-subagents.txt", [subagentStarted("one", "Read for defects")]],
+  ["a wait for a usage limit starts and ends", "hive-limit-wait.txt", [LIMIT_RETRY]],
+];
+
+for (const [when, name, turns] of UNWRITABLE) {
+  test(`with a folder in the place of ${name}, the step still gives its answer when ${when}`, async (t) => {
+    const { checkout, ran, next } = stepInTurns(t, turns, ANSWER);
+    const file = fileOf(checkout, name);
+    mkdirSync(file); // Neither a rename over it nor an rm without recursive works on a folder.
+    for (const _ of turns) await next();
+    await next();
+    assert.equal((await ran).text, "Reviewed.");
+    assert.equal(statSync(file).isDirectory(), true, "the folder was there all along");
   });
 }
 
