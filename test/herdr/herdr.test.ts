@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, cpSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -30,7 +30,7 @@ import { lockRoutine, noteRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
-import { PLAN_GATE, all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { PLAN_GATE, all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, linkSecondRepo, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
@@ -642,7 +642,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, repos: [], routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
 test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
@@ -652,6 +652,8 @@ test("from the folder of a space with one repo, the panel has all that it has fr
   const space = ownSpaceFolder(checkout);
   assert.deepEqual(cardsOf([space]), { ...cardsOf([checkout]), space });
   assert.equal(cardsOf([checkout]).space, null);
+  const { repos, cards } = cardsOf([space]);
+  assert.deepEqual([repos, cards.map(({ repo }) => repo)], [[], [null]], "it names no repo, as there is only one");
   const routines = printed<{ routines: Routines }>(space).routines;
   assert.equal(routines.running.length, 1);
   assert.deepEqual(routines, printed<{ routines: Routines }>(checkout).routines);
@@ -660,12 +662,43 @@ test("from the folder of a space with one repo, the panel has all that it has fr
   assert.deepEqual([cardsOf([other, space]).repo, cardsOf([space, other]).repo], [other, checkout]);
 });
 
-/** Each row is a space that the panel can't use from its folder, how it comes to that, and the parts of what the panel then says, given the space's folder and its repo's main folder. They are those of the same rows in space.test.ts. */
+test("from the folder of a space with two repos, the panel has the cards of both, each with its repo's name, by status and then age, and still no one repo", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+  const name = path.basename(path.dirname(checkout));
+  /** A card that began `minutes` ago. */
+  const began = (repo: string, title: string, handoffs: Handoff[], minutes: number) => {
+    const { folder } = cardAt(repo, title, handoffs);
+    const time = new Date(Date.now() - minutes * 60_000);
+    utimesSync(fileOf(folder), time, time);
+  };
+  const asks = [handoff("plan", null, { needsHuman: true })];
+  began(own, "Stuck long", [], 40);
+  began(own, "Asks since now", asks, 10);
+  began(api, "Stuck since now", [], 20);
+  began(api, "Asks long", asks, 30);
+  const { cards, repos, noRepo, ...rest } = printed<ReturnType<typeof cardsOf>>(space);
+  assert.deepEqual(cards.map(({ title, status, repo }) => [title, status, repo]), [
+    ["Stuck since now", "Stuck", "api"],
+    ["Stuck long", "Stuck", name],
+    ["Asks since now", "Asking", name],
+    ["Asks long", "Asking", "api"],
+  ]);
+  assert.deepEqual(repos, [{ name: "api", folder: api }, { name, folder: own }]);
+  assert.deepEqual([rest.repo, rest.label, rest.watch, rest.start, rest.space], [null, null, null, null, space]);
+  for (const part of [`The space ${space} has more than one repo`, `\n  api → ${api}\n`, `\n  ${name} → ${own}\n`]) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
+
+  const inRepo = cardsOf([own, space]);
+  assert.deepEqual([inRepo.repo, inRepo.repos, inRepo.cards.map(({ title, repo }) => [title, repo])], [own, [], [["Stuck long", null], ["Asks since now", null]]], "a terminal in one of them has that one's cards");
+});
+
+/** Each row is a space that the panel can't use from its folder, how it comes to that, and the parts of what the panel then says, given the space's folder and its repo's main folder. */
 const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[]][] = [
   [
-    "two repos",
-    (t, space) => symlinkSync(clonedRepo(t, { space: false }).checkout, path.join(space, "repos/api")),
-    (space, checkout) => [`The space ${space} has more than one repo`, "\n  api → ", `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`],
+    "one repo that is linked twice",
+    (_, space, checkout) => symlinkSync(checkout, path.join(space, "repos/api")),
+    (space, checkout) => [`The space ${space} has more than one repo`, `\n  api → ${checkout}\n`, `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`],
   ],
   [
     "no links",
@@ -689,7 +722,7 @@ for (const [what, make, says] of NO_ONE_REPO) {
     const space = ownSpaceFolder(checkout);
     make(t, space, checkout);
     const { noRepo, ...rest } = printed<ReturnType<typeof cardsOf>>(space);
-    assert.deepEqual([rest.repo, rest.label, rest.cards, rest.watch, rest.start, rest.space], [null, null, [], null, null, space]);
+    assert.deepEqual([rest.repo, rest.repos, rest.label, rest.cards, rest.watch, rest.start, rest.space], [null, [], null, [], null, null, space]);
     for (const part of says(space, checkout)) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
   });
 }

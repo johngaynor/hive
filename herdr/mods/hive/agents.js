@@ -3,7 +3,8 @@
 // since when. A click on one goes to the tab that hive runs it in, or opens one
 // in its folder. A click on one that waits for your answer shows what it asks,
 // in the Dashboard, and one on a stuck card why it is stuck. openCard does
-// that, for a click on a card in the Factories chart too. The Block Chains tab beside it lists the open issues of the
+// that, for a click on a card in the Factories chart too. In the folder of a space
+// with several repos, it has the cards of all of them, each with its repo's name. The Block Chains tab beside it lists the open issues of the
 // space's Linear team by what blocks them, with those that are ready to start at the top, the Issues tab after that
 // by status, and the Dependencies tab last as cards in columns by how many steps they wait. issues.js reads and draws
 // all three.
@@ -30,7 +31,7 @@ import { found, lineOf } from "./find.js";
 import { Issues, MONO, READ, SAMPLES, SAMPLE_STARTS, activeSpace, body as issuesBody, chainsBody, dependenciesBody, numberWidth } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { SHOWS_MS, pressKey, startOf, startWith } from "./starting.js";
-import { small } from "./switch.js";
+import { small, tag } from "./switch.js";
 import { age, goTo, tabFor } from "./tabs.js";
 import { NO_REPO } from "./watching.js";
 
@@ -84,6 +85,8 @@ const CARDS = [
 ].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, app: null, ...card }));
 /** One of them is being stopped, and one couldn't be. */
 const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
+/** The repos of a space with two, as cards.ts gives them. */
+const REPOS = [{ name: "api", folder: "/code/api" }, { name: "web", folder: "/code/web" }];
 
 export class AgentsSection {
   constructor(cx) {
@@ -199,6 +202,8 @@ export class AgentsSection {
       [{ repo: "/code/api", cards: CARDS }, "no such card", agents],
       [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: { ...READ, list: null } }],
       [{ repo: null, cards: [] }, "", agents],
+      [{ repo: null, repos: REPOS, cards: CARDS.slice(0, 3).map((card, i) => ({ ...card, repo: REPOS[i % 2].name })), noRepo: NO_REPO }, "", agents],
+      [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO }, "", agents],
       [{ repo: null, cards: [], noRepo: NO_REPO }, "", agents],
       ...SAMPLES.map(([tab, issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, width: 600, issues, pick: none, starts: SAMPLE_STARTS }]),
     ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
@@ -224,7 +229,12 @@ function section(t, box, at, search, steps, clear, view) {
 
 /** What is in place of the cards, or above them when they are from an earlier look. */
 export function noteOf(at) {
-  return unreadNote(at) ?? (at.cards.length === 0 ? "No cards yet. Start one with hive run." : null);
+  return noCardsNote(at) ?? (at.cards.length === 0 ? "No cards yet. Start one with hive run." : null);
+}
+
+/** What unreadNote says where the cards show, in Agents and the Dashboard. A space with several repos has the cards of all of them, so there it is null unless they couldn't be read. */
+export function noCardsNote(at) {
+  return !at.problem && at.repos?.length > 0 ? null : unreadNote(at);
 }
 
 /** What is said when the cards couldn't be read, or there is no repo to read them of, or null. That is why the space can't be used, when its folder is that of a space with several repos or none. The Dashboard has its own words for no cards. */
@@ -290,7 +300,7 @@ function besideLights() {
 
 /** `idWidth` is how wide the column of the cards' numbers is, as numberWidth gives it, so that each number shows whole and the titles line up, which give up room to it. It is 0, with no column, when no card has a number. `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does. */
 function row(t, card, idWidth, withSteps, { presses, stop }) {
-  const { id, title, folder, status, since, steps, at, cost, app } = card;
+  const { id, title, folder, status, since, steps, at, cost, app, repo } = card;
   const text = lineOf(card);
   const tab = tabFor(card);
   const color = t[COLORS[status]];
@@ -300,7 +310,9 @@ function row(t, card, idWidth, withSteps, { presses, stop }) {
     .on_click(() => openCard(card))
     .when(idWidth > 0, (el) => el.child(div().id(`id-${folder}`).flex_none().w(idWidth).font_family(MONO).text_color(t.dim).child(id ?? "")))
     .child(v_flex().flex_1().min_w(0)
-      .child(div().id(`title-${folder}`).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title))
+      .child(h_flex().w_full().gap(6).items_center()
+        .when(Boolean(repo), (el) => el.child(tag(t, `repo-${folder}`, repo)))
+        .child(div().id(`title-${folder}`).flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title)))
       .child(div().id(`text-${folder}`).max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(t.muted).tooltip(text).child(text))
       .when(why !== null, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.ansi1).child(why))))
     .when(withSteps && steps.length > 0, (el) => el.child(h_flex().id(`steps-${folder}`).flex_none().gap(3).items_center().tooltip(stepsTip(steps, at))

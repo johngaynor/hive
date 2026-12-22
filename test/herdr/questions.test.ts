@@ -117,6 +117,37 @@ for (const [what, status, quick, line, text] of ASKS) {
   });
 }
 
+/** What the panel reads in the folder of a space with several repos, for the Herdr space with this id. */
+const several = (space: string, cards: object[]) => ({ repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo.", space, cards, watch: null });
+
+test("in the folder of a space with several repos, each card of the Dashboard has its repo's name as a Tag before its title, and the reason for no one repo isn't there", async () => {
+  const asking = card("export", "Asking", "q1", "yes", "Header?");
+  const stuck = { ...card("sort", "Stuck", "", "", ""), asks: null, text: "build failed" };
+  const { draw, says } = await dashboard([]);
+  const heads = () => ["question-q1", "other-/code/sort"].map((id) => read(draw().ids.get(id)).texts.map(({ text }) => text).slice(0, 3));
+  world.kept["hive-seen"] = several("s1", [{ ...asking, repo: "api" }, { ...stuck, repo: "web" }]);
+  assert.deepEqual(heads(), [["LAB-12", "api", "The card export"], ["LAB-12", "web", "The card sort"]]);
+  assert.equal(says()[0], "LAB-12", "nothing is said over the cards");
+  world.kept["hive-seen"] = several("s1", []);
+  assert.deepEqual(says(), ["Nothing needs you."]);
+
+  world.kept["hive-seen"] = { repo: "/code/api", repos: [], cards: [{ ...asking, repo: null }, { ...stuck, repo: null }], watch: null };
+  assert.deepEqual(heads().map((words) => words.slice(0, 2)), [["LAB-12", "The card export"], ["LAB-12", "The card sort"]], "with one repo there is no Tag");
+});
+
+test("in a space with several repos, an answer to a card that is gone says that it wasn't sent, and only in that space", async () => {
+  const { draw, says, click } = await dashboard([]);
+  world.kept["hive-seen"] = several("s1", [{ ...card("export", "Asking", "q1", "yes", "Header?"), repo: "api" }]);
+  click("question-q1");
+  const { spawned } = click("quick-q1");
+  world.reads.shift()({ code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" });
+  await Promise.all(spawned);
+  world.kept["hive-seen"] = several("s1", []);
+  assert.ok(says().includes("You answered: yes"));
+  world.kept["hive-seen"] = several("s2", []);
+  assert.ok(!draw().ids.has("unsent-q1"), "another space with several repos doesn't say it");
+});
+
 test("a question stays open while the Dashboard redraws and another repo shows, and the card's next question starts closed", async () => {
   const ASKING = card("export", "Asking", "q1", "yes", "Header?\n\nI recommend yes.");
   const { draw, click } = await dashboard([ASKING, card("sort", "Asking", "q2", "yes", "By date?\n\nI recommend yes.")]);

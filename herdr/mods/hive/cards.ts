@@ -4,7 +4,8 @@
 // says such a card goes, and the command that does it, this computer's
 // dispatcher and what it did, its notifier, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
-// first one in a checkout, or the one repo of the first that is a space's folder. With none, it still prints the last three. Of the
+// first one in a checkout, or the one repo of the first that is a space's folder.
+// When that space has several repos, it prints the cards of all of them. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -28,7 +29,8 @@ import { routines } from "../../../src/routine/routine.ts";
 import { readRuns } from "../../../src/runner/runs.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
 import { HiveError } from "../../../src/error.ts";
-import { repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
+import { SpacesUnread, linkedRepos, repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
+import type { OtherRepo } from "../../../src/space/space.ts";
 import { checkoutOf } from "../../../src/git/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
@@ -119,6 +121,8 @@ export interface Card extends Stand {
   clear: string[] | null;
   /** The first command service, such as its app, that is up for it on this Mac's tailnet address, with its http:// URL there, or null when none is. */
   app: AppUrl | null;
+  /** The name of its repo in its space, when the cards are those of a space with several repos, or else null. */
+  repo: string | null;
 }
 
 /** All that a step said as it ended, or why its session gave no answer. */
@@ -191,31 +195,44 @@ export interface Dispatcher {
 
 /**
  * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, its watch, and the command that starts a card there, once its issue's name is added at the end.
- * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no repo, there is none of these, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
+ * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
+ * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, and `repos` has each by name and main folder. Everywhere else `repos` is empty. The rest is as with no repo there, since it is for one.
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is.
  */
-export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null } {
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null; repos: OtherRepo[] } {
   const spaces = folders.map(oneRepoOf);
   const space = folders.find((_, i) => spaces[i] !== null) ?? null;
-  const none = { repo: null, label: null, cards: [], watch: null, start: null, space };
+  const none = { repo: null, label: null, cards: [], watch: null, start: null, space, repos: [] };
   for (const [i, folder] of folders.entries()) {
-    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null };
-    const found = spaces[i];
-    if (found?.repo) return { ...cardsIn(found.repo), space, noRepo: null };
-    if (found) return { ...none, noRepo: found.noRepo };
+    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null, repos: [] };
+    const found = spaces[i] ?? null;
+    if (found === null) continue;
+    if (found.repo !== null) return { ...cardsIn(found.repo), space, noRepo: null, repos: [] };
+    return { ...none, cards: cardsAcross(found.repos), noRepo: found.noRepo, repos: found.repos };
   }
   return { ...none, noRepo: null };
 }
 
-/** Of a space's folder, its one repo, or why it has none, which hive says as a HiveError. Null when the folder is no space's. */
-function oneRepoOf(folder: string): { repo: string; noRepo: null } | { repo: null; noRepo: string } | null {
+/** Of a space's folder, its one repo, or why it has none, which hive says as a HiveError, with its repos when it has several. Null when the folder is no space's. */
+function oneRepoOf(folder: string): { repo: string; noRepo: null } | { repo: null; noRepo: string; repos: OtherRepo[] } | null {
   try {
     const repo = repoOfSpace(folder);
     return repo === null ? null : { repo, noRepo: null };
   } catch (error) {
-    if (error instanceof HiveError) return { repo: null, noRepo: error.message };
-    throw error;
+    if (!(error instanceof HiveError)) throw error;
+    const linked = error instanceof SpacesUnread ? [] : linkedRepos(folder); // It would throw the same again.
+    return { repo: null, noRepo: error.message, repos: linked.length > 1 ? linked.map(({ name, folder }) => ({ name, folder })) : [] }; // One repo that is linked twice is no several.
   }
+}
+
+/** The cards of all of `repos`, each with its repo's name, in the order of one repo's. */
+function cardsAcross(repos: OtherRepo[]): Card[] {
+  return repos.flatMap(({ name, folder }) => cardsIn(folder).cards.map((card) => ({ ...card, repo: name }))).sort(byNeed);
+}
+
+/** Orders cards by status, those that need the human first, and then the newest first. */
+function byNeed(a: Card, b: Card): number {
+  return STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since;
 }
 
 /** All that cardsOf gives of the repo that `checkout` is of. */
@@ -224,7 +241,7 @@ function cardsIn(checkout: string) {
   const log = stepsLogged(repo);
   const watch = readWatch(repo);
   const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
-  return { repo, label: unlessGone(() => spaceLabel(checkout)), cards: cards.sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || b.since - a.since), watch, start: [...HIVE, "run"] };
+  return { repo, label: unlessGone(() => spaceLabel(checkout)), cards: cards.sort(byNeed), watch, start: [...HIVE, "run"] };
 }
 
 /** How long the dispatcher has to say which runs go on, in milliseconds, since the cards wait for that too. */
@@ -335,7 +352,7 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
   const { folder, branch } = worktree;
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
-  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, app: null };
+  const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, app: null, repo: null };
   try {
     const running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);

@@ -71,9 +71,33 @@ test("with no repo, the panel says why the space can't be used, when cards.ts sa
   const noRepo = `The space /s has no repo.\nTo add one, link to the repo's main folder:\n  ln -s "<repo's main folder>" "/s/repos/"`;
   world.kept["hive-seen"] = { repo: null, cards: [], noRepo };
   assert.ok(draw().texts.some(({ text }: { text: string }) => text === noRepo));
+  const { Dashboard } = await import("../../herdr/mods/hive/dashboard.js");
+  assert.deepEqual(read((new Dashboard(context()) as any).draw(THEME)).texts.map(({ text }) => text), [noRepo], "the Dashboard says it too");
   assert.equal(unreadNote({ repo: null, noRepo }), noRepo);
   assert.equal(unreadNote({ repo: null, noRepo: null }), "Open a terminal in a repo to see its cards.");
   assert.equal(unreadNote({ repo: null }), "Open a terminal in a repo to see its cards.");
+});
+
+test("in the folder of a space with several repos, each card's row has its repo's name as a Tag before its title, and the reason for no one repo isn't there", async () => {
+  const { draw } = await panel();
+  const noRepo = "The space /s has more than one repo.";
+  const repos = ["api", "web"].map((name) => ({ name, folder: `/code/${name}` }));
+  const cards = [working({ repo: "api" }), other("pull", "On PR", { id: "LAB-2", title: "Round the prices", repo: "web" })];
+  world.kept["hive-seen"] = { repo: null, repos, cards, noRepo };
+  const { ids, texts } = draw();
+  const words = (folder: string) => read(ids.get(`card-${folder}`)).texts.map(({ text }) => text).slice(0, 3);
+  assert.deepEqual([words(FOLDER), words("/code/pull")], [["LAB-1", "api", "Export orders"], ["LAB-2", "web", "Round the prices"]]);
+  const tag = ids.get(`repo-${FOLDER}`);
+  assert.deepEqual([tag.high, tag.fill, tag.edge, tag.color], [18, "surface", "border", "muted"], "as the design system has a Tag");
+  assert.ok(!texts.some(({ text }) => text === noRepo));
+
+  world.kept["hive-seen"] = { repo: null, repos, cards: [], noRepo };
+  assert.ok(draw().texts.some(({ text }) => text === "No cards yet. Start one with hive run."));
+  world.kept["hive-seen"] = { repo: null, repos, cards, noRepo, problem: "node ended with 1" };
+  assert.ok(draw().texts.some(({ text }) => text === "Couldn't read the cards: node ended with 1"));
+
+  world.kept["hive-seen"] = { repo: "/code/api", repos: [], cards: [working({ repo: null })], noRepo: null };
+  assert.ok(!draw().ids.has(`repo-${FOLDER}`), "with one repo there is no Tag");
 });
 
 test("a long number shows whole, in a column as wide as it needs, and a short one lines up with it", async () => {
