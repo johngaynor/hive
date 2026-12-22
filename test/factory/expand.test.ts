@@ -231,6 +231,25 @@ test("a stage's own keys of hive's come as the import has them", (t) => {
   assert.deepEqual([readFactory(plain).steps.plan!.model, readFactory(plain).steps.plan!.gates[0]!.label], ["sonnet", "Flow/approve-plan"]);
 });
 
+/** Each row is a worker as `staffing` names it, and its plain name. */
+const STAFFED: [what: string, written: string, plain: string][] = [
+  ["a worker of its own", "strict-reviewer", "strict-reviewer"],
+  ["a worker of an import, by the import's alias", "base/foreman", "foreman"],
+  ["a worker of an import, by its plain name", "foreman", "foreman"],
+];
+for (const [what, written, plain] of STAFFED) {
+  test(`a factory can give a step of the blueprint that it extends to ${what}`, (t) => {
+    const { folder } = strictOf(t);
+    writeWorker(folder, "strict-reviewer", "workerRole: review", "Be strict.");
+    staffing(`review: ${written}`)(folder);
+    const made = expanded(folder);
+    const { blueprint: theirs } = parse(readFileSync(path.join(FACTORY, "factory.yaml"), "utf8"));
+    theirs.stages.review.worker = plain;
+    assert.deepEqual(parse(readFileSync(path.join(made, "factory.yaml"), "utf8")).blueprint, theirs);
+    assert.equal(readFactory(made).steps.review!.agent, plain);
+  });
+}
+
 /** The gates of a blueprint's stages as factory.yaml has them, by the stage and then the gate, with no entry for a stage that has none. */
 type Gates = Record<string, Record<string, Record<string, string>>>;
 
@@ -299,6 +318,8 @@ function linked(folder: string, file: string): void {
 
 const write = (file: string, text: string) => (folder: string) => writeFileSync(path.join(folder, file), text);
 const blueprint = (from: string, more = "") => write("factory.yaml", extending(from).replace(/ }\n$/, `${more} }\n`));
+/** Has the factory extend the shared blueprint with `gives` as its staffing. */
+const staffing = (gives: string) => blueprint("base/default", `, staffing: { ${gives} }`);
 const imports = (blueprints: string, workers?: string) => (folder: string, sha: string) => void withImports(folder, { "base.yaml": importing(sha, blueprints, workers) });
 const reviewer = (settings: string) => (folder: string) => writeWorker(folder, "reviewer", settings, "Be strict.");
 const swapped = (from: string, to: string) => (folder: string) => swap(folder, "factory.yaml", from, to);
@@ -408,6 +429,34 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["has a worker that extends one of no import", { local: reviewer("extends: reviewer"), problems: () => ['workers/reviewer: it extends "reviewer", which must be as in <import>/<worker>'] }],
   ["has a worker that extends one of an import that isn't there", { local: reviewer("extends: more/reviewer"), problems: () => ["workers/reviewer: it extends more/reviewer, and there is no imports/more.yaml"] }],
   ["has a worker that extends one that the import doesn't select", { local: reviewer("extends: base/auditor"), problems: () => [`workers/reviewer: it extends base/auditor, and ${BASE} doesn't select the worker auditor`] }],
+  // Whom it gives the steps of the shared blueprint to.
+  ["gives a step that the import doesn't have to a worker", { local: staffing("audit: foreman"), problems: () => ["factory.yaml blueprint: its staffing names the stage audit, which base/default doesn't have"] }],
+  ["gives a step to no worker", { local: staffing("review: strict"), problems: () => ["factory.yaml blueprint: its staffing gives review to strict, and there is no worker strict"] }],
+  ["gives a step to a worker of an import that isn't there", { local: staffing("review: other/strict"), problems: () => ["factory.yaml blueprint: its staffing gives review to other/strict, and there is no imports/other.yaml"] }],
+  ["gives a step to a worker that the import doesn't select", { local: staffing("review: base/strict"), problems: () => [`factory.yaml blueprint: its staffing gives review to base/strict, and ${BASE} doesn't select the worker strict`] }],
+  [
+    "gives a step that the import doesn't have to no worker",
+    {
+      local: staffing("audit: strict"),
+      problems: () => ["factory.yaml blueprint: its staffing gives audit to strict, and there is no worker strict", "factory.yaml blueprint: its staffing names the stage audit, which base/default doesn't have"],
+    },
+  ],
+  [
+    "gives a step that changes files to another worker than the blueprint's",
+    {
+      local: (folder) => { writeWorker(folder, "strict", "description: Ours.", "Ours."); staffing("build: strict")(folder); },
+      problems: () => ["factory.yaml build: its x-may can only be read for a step of strict, since only foreman, the blueprint's worker, may change files"],
+    },
+  ],
+  ["gives a step to a number", { local: staffing("review: 1"), problems: () => ["factory.yaml blueprint.staffing.review: must be string"] }],
+  [
+    "gives steps to workers that may be in an import file with a problem",
+    {
+      local: (folder) => { withImports(folder, { "base.yaml": importing("main") }); staffing("review: base/strict, plan: strict")(folder); },
+      problems: () => [`${BASE}: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`],
+    },
+  ],
+  ["gives a step to a worker that may be in a workers that can't be read", { local: (folder) => { workersIsFile(folder); staffing("review: strict")(folder); }, problems: (_, folder) => [`${NOT_A_FOLDER} '${folder}/workers'`] }],
   // The fetch and the import file, whose own problem is all that is said.
   ["has an import file with a problem", { local: (folder) => void withImports(folder, { "base.yaml": importing("main") }), problems: () => [`${BASE}: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`] }],
   ["imports a folder that isn't in the repo", { local: (folder, sha) => void withImports(folder, { "base.yaml": importing(sha).replace(IN, "more/default") }), problems: (sha) => [`${BASE}: acme/parts at ${sha} has no folder more/default`] }],
@@ -422,7 +471,8 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ],
   ...["warp/default", "warp/default@1", "team/default"].map((from): [string, Wrong] => [`extends ${from}`, { local: blueprint(from), problems: () => [`factory.yaml blueprint: it extends ${from}, and hive has none of the spec's own parts`] }]),
   ["has a worker that extends one of the spec's own", { local: reviewer("extends: warp/roster/reviewer@1"), problems: () => ["workers/reviewer: it extends warp/roster/reviewer@1, and hive has none of the spec's own parts"] }],
-  ...Object.entries({ params: "{ plan: { depth: deep } }", staffing: "{ review: reviewer }", workers: "{ reviewer: foreman }" }).map(([key, value]): [string, Wrong] => [
+  ["has staffing.foreman in its blueprint", { local: staffing("foreman: strict"), problems: () => ["factory.yaml blueprint: it has staffing.foreman, which hive can't read yet"] }],
+  ...Object.entries({ params: "{ plan: { depth: deep } }", workers: "{ reviewer: foreman }" }).map(([key, value]): [string, Wrong] => [
     `has ${key} in its blueprint`,
     { local: blueprint("base/default", `, ${key}: ${value}`), problems: () => [`factory.yaml blueprint: it has ${key}, which hive can't read yet`] },
   ]),
@@ -507,6 +557,17 @@ test("hive expand prints the folder, the files and the factory.yaml that a card 
     const [own, its] = [hive(folder, "show", folder, ...flags), hive(folder, "show", plain, ...flags)];
     assert.deepEqual([own.status, own.stderr, own.stdout], [0, "", its.stdout]);
   }
+});
+
+test("hive expand prints the worker that staffing gives a step to, and neither extends nor staffing", (t) => {
+  const { folder } = strictOf(t);
+  writeWorker(folder, "strict-reviewer", "extends: base/reviewer", "Be strict.");
+  staffing("review: strict-reviewer")(folder);
+  const { status, stdout, stderr } = hive(folder, "expand", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const printed = stdout.slice(stdout.indexOf("\n\n") + 2);
+  assert.equal(parse(printed).blueprint.stages.review.worker, "strict-reviewer");
+  assert.doesNotMatch(printed, /\b(extends|staffing):/);
 });
 
 test("hive expand prints a gate as the factory's gateOverrides change it, and neither that key nor extends", (t) => {
