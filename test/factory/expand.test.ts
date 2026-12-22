@@ -250,6 +250,53 @@ for (const [what, written, plain] of STAFFED) {
   });
 }
 
+/** The gates of a blueprint's stages as factory.yaml has them, by the stage and then the gate, with no entry for a stage that has none. */
+type Gates = Record<string, Record<string, Record<string, string>>>;
+
+/** The one gate of the test factory, approve-plan of plan. */
+const APPROVE = { prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: "The card has the label approve-plan of the group Flow.", "x-label": "Flow/approve-plan" };
+const { when: _when, "x-label": _label, ...ASKS_ALL } = APPROVE;
+const SIGN_OFF = { prompt: "Sign it off.", outputs: "Signed off, or not." };
+
+/** Each row is the gateOverrides of a factory, the gates that it then has, and what is changed in the import first. */
+const GATES: [what: string, overrides: object, gates: Gates, shared?: (factory: string) => void][] = [
+  ["an empty when", { plan: { "approve-plan": { when: "" } } }, { plan: { "approve-plan": ASKS_ALL } }],
+  ["a when of only spaces", { plan: { "approve-plan": { when: "  " } } }, { plan: { "approve-plan": ASKS_ALL } }],
+  ["a when with text", { plan: { "approve-plan": { when: "It is large." } } }, { plan: { "approve-plan": { ...APPROVE, when: "It is large." } } }],
+  ["a prompt", { plan: { "approve-plan": { prompt: "Well?" } } }, { plan: { "approve-plan": { ...APPROVE, prompt: "Well?" } } }],
+  ["an outputs", { plan: { "approve-plan": { outputs: "Yes or no." } } }, { plan: { "approve-plan": { ...APPROVE, outputs: "Yes or no." } } }],
+  ["null for a stage's only gate", { plan: { "approve-plan": null } }, {}],
+  ["an empty when for a gate with another x- key", { plan: { "approve-plan": { when: "" } } }, { plan: { "approve-plan": { ...ASKS_ALL, "x-note": "Ours." } } }, (factory) => swap(factory, "factory.yaml", "x-label: Flow/approve-plan }", "x-label: Flow/approve-plan, x-note: Ours. }")],
+  [
+    "an empty when for one of two stages that share their gates by an anchor",
+    { plan: { "approve-plan": { when: "" } } },
+    { plan: { "approve-plan": ASKS_ALL }, build: { "approve-plan": APPROVE } },
+    (factory) => {
+      swap(factory, "factory.yaml", "      gates:  ", "      gates: &asks  ");
+      swap(factory, "factory.yaml", "prompt: { file: stages/build.md }", "prompt: { file: stages/build.md }\n      gates: *asks");
+    },
+  ],
+  ["a new gate with a when beside the one there is", { plan: { "sign-off": { ...SIGN_OFF, when: "It is large." } } }, { plan: { "approve-plan": APPROVE, "sign-off": { ...SIGN_OFF, when: "It is large." } } }],
+  ["a new gate with an empty when for a stage with none", { review: { "sign-off": { ...SIGN_OFF, when: "" } } }, { plan: { "approve-plan": APPROVE }, review: { "sign-off": SIGN_OFF } }],
+];
+for (const [what, gateOverrides, gates, shared] of GATES) {
+  test(`a factory whose gateOverrides have ${what} expands to one with its gates so changed, and nothing else`, (t) => {
+    const { folder } = strictOf(t, shared);
+    const before = parse(readFileSync(path.join(expanded(folder), "factory.yaml"), "utf8")).blueprint;
+    writeFileSync(path.join(folder, "factory.yaml"), stringify({ ...parse(extending()), blueprint: { extends: "base/default", gateOverrides } }));
+    const plain = expanded(folder);
+    const { blueprint } = parse(readFileSync(path.join(plain, "factory.yaml"), "utf8"));
+    for (const [stage, was] of Object.entries<Record<string, unknown>>(before.stages)) {
+      delete was.gates;
+      if (gates[stage] !== undefined) was.gates = gates[stage];
+    }
+    assert.deepEqual(blueprint, before);
+    for (const [stage, { gates: read }] of Object.entries(readFactory(plain).steps)) {
+      assert.deepEqual(read, Object.entries(gates[stage] ?? {}).map(([name, { prompt, outputs, when, "x-label": label }]) => ({ name, prompt, outputs, ...(when === undefined ? {} : { when }), ...(label === undefined ? {} : { label }) })));
+    }
+  });
+}
+
 /** What is wrong with a factory: `shared` changes the folder that it imports, and `local` its own, given the commit. `local` gives back a folder that it closed, for the test to open again. */
 interface Wrong {
   shared?: (factory: string) => void;
@@ -425,10 +472,22 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ...["warp/default", "warp/default@1", "team/default"].map((from): [string, Wrong] => [`extends ${from}`, { local: blueprint(from), problems: () => [`factory.yaml blueprint: it extends ${from}, and hive has none of the spec's own parts`] }]),
   ["has a worker that extends one of the spec's own", { local: reviewer("extends: warp/roster/reviewer@1"), problems: () => ["workers/reviewer: it extends warp/roster/reviewer@1, and hive has none of the spec's own parts"] }],
   ["has staffing.foreman in its blueprint", { local: staffing("foreman: strict"), problems: () => ["factory.yaml blueprint: it has staffing.foreman, which hive can't read yet"] }],
-  ...Object.entries({ params: "{ plan: { depth: deep } }", workers: "{ reviewer: foreman }", gateOverrides: "{ plan: { approve-plan: null } }" }).map(([key, value]): [string, Wrong] => [
+  ...Object.entries({ params: "{ plan: { depth: deep } }", workers: "{ reviewer: foreman }" }).map(([key, value]): [string, Wrong] => [
     `has ${key} in its blueprint`,
     { local: blueprint("base/default", `, ${key}: ${value}`), problems: () => [`factory.yaml blueprint: it has ${key}, which hive can't read yet`] },
   ]),
+  // What its gateOverrides can't change. Every object of JavaScript seems to have a constructor.
+  ...([
+    ["name a stage that the import doesn't have", "{ audit: { sign-off: null } }", ["blueprint: its gateOverrides names the stage audit, which base/default doesn't have"]],
+    ["name a stage constructor", "{ constructor: {} }", ["blueprint: its gateOverrides names the stage constructor, which base/default doesn't have"]],
+    ["remove a gate that the stage doesn't have", "{ review: { sign-off: null } }", ["blueprint: its gateOverrides removes the gate sign-off of review, which base/default doesn't have"]],
+    ["remove a gate constructor", "{ plan: { constructor: null } }", ["blueprint: its gateOverrides removes the gate constructor of plan, which base/default doesn't have"]],
+    ["add a gate with no prompt", "{ review: { sign-off: { outputs: Signed off. } } }", ["blueprint: its gateOverrides adds the gate sign-off to review with no prompt"]],
+    ["add a gate with no outputs", "{ review: { sign-off: { prompt: Sign it off. } } }", ["blueprint: its gateOverrides adds the gate sign-off to review with no outputs"]],
+    ["add a gate with neither", "{ review: { sign-off: {} } }", ["prompt", "outputs"].map((key) => `blueprint: its gateOverrides adds the gate sign-off to review with no ${key}`)],
+    ["set an x-label", "{ plan: { approve-plan: { x-label: Flow/ask } } }", ["blueprint.gateOverrides.plan.approve-plan: must NOT have additional properties: x-label"]],
+    ["give a gate as text", "{ review: { sign-off: Sign it off. } }", ["blueprint.gateOverrides.review.sign-off: must be object,null"]],
+  ] as const).map(([what, overrides, problems]): [string, Wrong] => [`has gateOverrides that ${what}`, { local: blueprint("base/default", `, gateOverrides: ${overrides}`), problems: () => problems.map((problem) => `factory.yaml ${problem}`) }]),
   ["has a worker with params", { local: reviewer("extends: base/reviewer\nparams: { depth: deep }"), problems: () => ["workers/reviewer: it has params, which hive can't read yet"] }],
   // The result, which hive's own rules are checked on.
   ["doesn't select a worker that a step needs", { local: imports("default", "foreman"), problems: () => ["factory.yaml review: there is no agent reviewer in workers/"] }],
@@ -509,6 +568,16 @@ test("hive expand prints the worker that staffing gives a step to, and neither e
   const printed = stdout.slice(stdout.indexOf("\n\n") + 2);
   assert.equal(parse(printed).blueprint.stages.review.worker, "strict-reviewer");
   assert.doesNotMatch(printed, /\b(extends|staffing):/);
+});
+
+test("hive expand prints a gate as the factory's gateOverrides change it, and neither that key nor extends", (t) => {
+  const { folder } = strictOf(t);
+  blueprint("base/default", ', gateOverrides: { plan: { approve-plan: { when: "" } } }')(folder);
+  const { status, stdout, stderr } = hive(folder, "expand", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const printed = stdout.slice(stdout.indexOf("\n\n") + 2);
+  assert.deepEqual(parse(printed).blueprint.stages.plan.gates, { "approve-plan": ASKS_ALL });
+  assert.doesNotMatch(printed, /extends|gateOverrides/);
 });
 
 test("hive expand says that a factory extends nothing, and prints the problems of one that can't be used, also when it isn't there", (t) => {

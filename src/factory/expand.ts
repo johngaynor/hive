@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
-import { FactoryError, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
+import { FactoryError, LABEL, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
 import type { Worker } from "./factory.ts";
 import { fetchImport, readImports } from "./imports.ts";
 import type { Import } from "./imports.ts";
@@ -27,8 +27,8 @@ const EXPANDED = "expanded";
 /** What the records go by. It has to change with what hive makes of the same files, so that no record of an older hive is taken for this one's. */
 const RECORDS = "1";
 
-/** What a blueprint that extends can have beside that, for changes to the one that it extends, and hive can't read yet. Its `staffing` hive reads, but for the `foreman` there. */
-const CHANGES = ["params", "workers", "gateOverrides"];
+/** What the spec lets a blueprint that extends have beside that, for changes to the one that it extends, and hive refuses. It reads gateOverrides, and staffing but for the `foreman` there. */
+const CHANGES = ["params", "workers"];
 const FOREMAN = "foreman";
 
 /** The files of a factory, by their paths from its folder. */
@@ -110,17 +110,20 @@ export function expanded(folder: string): string {
     if ("problems" in found) problems.push(...found.problems);
     else shared.set(one, found);
   }
-  const theirs = taken !== null && "from" in taken ? shared.get(taken.from) : undefined;
-  if (theirs !== undefined) {
-    const stages = mapping(theirs.blueprint.stages) ?? {};
-    for (const stage of staffing.given.keys()) {
-      if (!Object.hasOwn(stages, stage)) problems.push(`${SPEC} blueprint: its staffing names the stage ${stage}, which ${blueprint!.extends} doesn't have`);
-    }
+  const part = taken !== null && "from" in taken ? taken : null;
+  const theirs = part === null ? undefined : shared.get(part.from);
+  let changed: Pick<Shared, "root" | "blueprint"> | null = null;
+  if (part !== null && theirs !== undefined) {
+    const name = `${part.from.alias}/${part.name}`;
+    const staffed = withStaffing(theirs.blueprint, staffing.given, name);
+    const gated = withGates(staffed.blueprint, blueprint?.gateOverrides, name);
+    problems.push(...staffed.problems, ...gated.problems);
+    changed = { root: theirs.root, blueprint: gated.blueprint };
   }
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
   // With no problem, each `extends` names what an import selects, each import is read, and `staffing` names only stages and workers that are there.
-  const plain = result(own, taken as Part | null, staffing.given, extending as Map<string, Part>, shared);
+  const plain = result(own, changed, extending as Map<string, Part>, shared);
   try {
     return keep(plain, folder, record!);
   } catch (error) {
@@ -373,14 +376,69 @@ function readPrompts(root: string, blueprint: Record<string, unknown>, reader: R
   return { files, problems };
 }
 
-/** The files of the plain factory that `own` expands to, with `taken` as the blueprint that it extends, if it does, `staffing` the worker of each stage of that one that it gives to another, and `extending` the shared worker of each of its own that extends one. */
-function result(own: Own, taken: Part | null, staffing: Map<string, string>, extending: Map<string, Part>, shared: Map<Import, Shared>): Files {
+/**
+ * `blueprint`, an import's, with the workers of its stages changed as `given`,
+ * from the staffing of the factory that extends it as `name`, says, and a
+ * problem for each stage of `given` that it doesn't have. `blueprint` stays as it
+ * is, and each changed stage is made anew, since two stages of it can share one
+ * object, as an alias in its YAML has them do.
+ */
+function withStaffing(blueprint: Record<string, unknown>, given: Map<string, string>, name: string): { blueprint: Record<string, unknown>; problems: string[] } {
+  const stages = new Map(Object.entries(mapping(blueprint.stages) ?? {}));
+  const problems: string[] = [];
+  for (const [stage, worker] of given) {
+    if (stages.has(stage)) stages.set(stage, { ...mapping(stages.get(stage)), worker });
+    else problems.push(`${SPEC} blueprint: its staffing names the stage ${stage}, which ${name} doesn't have`);
+  }
+  return { blueprint: { ...blueprint, stages: Object.fromEntries(stages) }, problems };
+}
+
+/**
+ * `blueprint`, an import's, with its gates changed as `overrides`, the
+ * gateOverrides of the factory that extends it as `name`, says, and what is wrong
+ * with those. A value that the schema refuses is passed over, since that is told
+ * already. `blueprint` stays as it is, and what changes is made anew, since two
+ * stages of it can share one object, as an alias in its YAML has them do.
+ */
+function withGates(blueprint: Record<string, unknown>, overrides: unknown, name: string): { blueprint: Record<string, unknown>; problems: string[] } {
+  const problems: string[] = [];
+  const wrong = (why: string) => problems.push(`${SPEC} blueprint: its gateOverrides ${why}`);
+  const stages = new Map(Object.entries(mapping(blueprint.stages) ?? {}));
+  for (const [stage, changes] of Object.entries(mapping(overrides) ?? {})) {
+    if (!stages.has(stage)) {
+      wrong(`names the stage ${stage}, which ${name} doesn't have`);
+      continue;
+    }
+    const changed = { ...mapping(stages.get(stage)) };
+    const gates = new Map(Object.entries(mapping(changed.gates) ?? {}));
+    for (const [gate, change] of Object.entries(mapping(changes) ?? {})) {
+      if (change === null) {
+        if (!gates.delete(gate)) wrong(`removes the gate ${gate} of ${stage}, which ${name} doesn't have`);
+        continue;
+      }
+      const written = mapping(change);
+      if (written === null) continue;
+      if (!gates.has(gate)) for (const key of ["prompt", "outputs"]) if (!Object.hasOwn(written, key)) wrong(`adds the gate ${gate} to ${stage} with no ${key}`);
+      const made: Record<string, unknown> = { ...mapping(gates.get(gate)), ...written };
+      // An empty `when` has the gate ask every card, which its label would keep it from.
+      if (typeof written.when === "string" && written.when.trim() === "") {
+        delete made.when;
+        delete made[LABEL];
+      }
+      gates.set(gate, made);
+    }
+    if (gates.size > 0) changed.gates = Object.fromEntries(gates);
+    else delete changed.gates;
+    stages.set(stage, changed);
+  }
+  return { blueprint: { ...blueprint, stages: Object.fromEntries(stages) }, problems };
+}
+
+/** The files of the plain factory that `own` expands to, with `taken` as the blueprint that it gets from an import, if it does, and the folder that its prompts are in, and `extending` the shared worker of each of its own that extends one. */
+function result(own: Own, taken: Pick<Shared, "root" | "blueprint"> | null, extending: Map<string, Part>, shared: Map<Import, Shared>): Files {
   const files: Files = new Map([...own.files].filter(([name]) => !/^imports\//i.test(name)));
   if (taken !== null) {
-    const { root, blueprint: theirs } = shared.get(taken.from)!;
-    // Each changed stage is a new object, since two stages that are one in the YAML, by an anchor, are one object here.
-    const stages = Object.entries(theirs.stages as Record<string, object>).map(([name, stage]) => [name, staffing.has(name) ? { ...stage, worker: staffing.get(name) } : stage]);
-    const blueprint = { ...theirs, stages: Object.fromEntries(stages) };
+    const { root, blueprint } = taken;
     files.set(SPEC, Buffer.from(stringify({ ...own.spec, blueprint }, { lineWidth: 0, aliasDuplicateObjects: false })));
     const prompts = readPrompts(root, blueprint);
     if (prompts.problems.length > 0) throw new FactoryError(own.folder, prompts.problems);
