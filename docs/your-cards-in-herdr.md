@@ -20,9 +20,11 @@ The panel is for one repo: that of the terminal you are in, or else of another t
 - **Block Chains, Issues and Dependencies** list every open issue of the team, also those of other spaces, and don't say why.
 - **The Factories tab** has the spaces by name, with none first, and draws no chart until you click a factory.
 
-Open a terminal in one of the repos to have that repo's panel. A space whose one repo is linked twice has no cards there, and says why.
+Open a terminal in one of the repos to have that repo's panel. A space whose one repo is linked twice has no cards there, and says why, also when it has other repos that git can't open.
 
-**When the cards of one of the space's repos can't be read, Agents and the Dashboard still have those of the others,** and over them a line in red names that repo and says why, such as `Couldn't read the cards of web: fatal: detected dubious ownership …`. So does a repo that git can't open, also when only one other is left, whose panel then shows as that of a space with one repo. A link with no repo behind it gets no such line.
+**When the cards of one of several repos can't be read, Agents and the Dashboard still have those of the others,** and over them a line in red names that repo and says why, such as `Couldn't read the cards of web: fatal: detected dubious ownership …`. So does a repo that git can't open, also when only one other is left, whose panel then shows as that of a space with one repo. A link with no repo behind it gets no such line.
+
+One link that hive can't follow, such as one that leads to itself or into a folder that you may not search, stops it from using the space at all. Agents and the Dashboard then have no cards of any of its repos, and say only why: `hive can't read your spaces, …`. The same goes for a `repos/` that hive can't read.
 
 Two cards of two repos can have the same name, and then so do their tabs, `hive: <card>`. The panel tells those apart by the folder that they are in, or by the answer that opened them. A tab that a `cd` has taken out of its card's folder, and that no answer opened, then counts as neither card's, so a click on the card opens a new one.
 

@@ -88,7 +88,7 @@ const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, wh
 /** The repos of a space with two, as cards.ts gives them. */
 const REPOS = [{ name: "api", folder: "/code/api" }, { name: "web", folder: "/code/web" }];
 /** A repo of a space that git can't open, as cards.ts gives it. */
-const UNREAD =[{ name: "web", why: "fatal: detected dubious ownership in repository at '/code/web'" }];
+const UNREAD = [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }];
 
 export class AgentsSection {
   constructor(cx) {
@@ -206,7 +206,7 @@ export class AgentsSection {
       [{ repo: null, cards: [] }, "", agents],
       [{ repo: null, repos: REPOS, cards: CARDS.slice(0, 3).map((card, i) => ({ ...card, repo: REPOS[i % 2].name })), noRepo: NO_REPO }, "", agents],
       [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO }, "", agents],
-      [{ repo: null, repos: REPOS.slice(0, 1), cards: [], noRepo: NO_REPO, unread: UNREAD }, "", agents],
+      [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO, unread: UNREAD }, "", agents],
       [{ repo: null, cards: [], noRepo: NO_REPO }, "", agents],
       ...SAMPLES.map(([tab, issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, width: 600, issues, pick: none, starts: SAMPLE_STARTS }]),
     ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));

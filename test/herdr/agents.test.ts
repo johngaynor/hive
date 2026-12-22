@@ -135,13 +135,13 @@ test("Agents and the Dashboard name each repo whose cards couldn't be read, and 
   const all = () => [draw(), read(dashboard.draw(THEME))].flatMap(({ texts }) => texts.map(({ text }) => text));
   const unread = [{ name: "web", why: "fatal: detected dubious ownership" }, { name: "docs", why: "EACCES: permission denied" }];
   const says = ["Couldn't read the cards of web: fatal: detected dubious ownership", "Couldn't read the cards of docs: EACCES: permission denied"];
-  const at = { repo: null, repos: [{ name: "api", folder: "/code/api" }], noRepo: "The space /s has more than one repo.", unread };
+  const at = { repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo.", unread };
   world.kept["hive-seen"] = { ...at, cards: [other("pull", "See PR", { repo: "api" })] };
   assert.deepEqual(red(), [says, says]);
   assert.equal(all().filter((text) => text === "LAB-1").length, 2, "the card of the other repo shows in both");
   world.kept["hive-seen"] = { ...at, cards: [] };
   assert.deepEqual(red(), [says, says]);
-  for (const none of ["No cards yet. Start one with hive run.", "Nothing needs you."]) assert.ok(!all().includes(none), `it can't tell that: ${none}`);
+  for (const none of ["No cards yet. Start one with hive run.", "No card matches the search.", "Nothing needs you."]) assert.ok(!all().includes(none), `it can't tell that: ${none}`);
   world.kept["hive-seen"] = { repo: "/code/api", repos: null, cards: [], noRepo: null, unread };
   assert.deepEqual(red(), [says, says], "also where only one repo of the space can be opened");
 });

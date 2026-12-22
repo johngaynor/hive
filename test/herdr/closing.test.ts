@@ -75,6 +75,8 @@ const TWINS: [what: string, tab: object, answers: object, isIts: boolean][] = [
   ["in no folder that is known", tab("t1", { folders: [undefined] }), {}, false],
   ["in neither's folder, which an answer to it opened", tab("t1", { folders: ["/home"] }), { t1: ANSWER }, true],
   ["in neither's folder, which an answer to the other opened", tab("t1", { folders: ["/home"] }), { t1: { folder: TWIN, key: "q9" } }, false],
+  ["in the other's folder, which an answer to it opened", tab("t1", { folders: [TWIN] }), { t1: ANSWER }, true],
+  ["in its own folder, which an answer to the other opened", tab("t1", { folders: [HERE] }), { t1: { folder: TWIN, key: "q9" } }, false],
 ];
 for (const [what, one, answers, isIts] of TWINS) {
   test(`with a card of the same name in another repo, a tab ${what} is ${isIts ? "" : "not "}the card's`, () => {
