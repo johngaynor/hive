@@ -67,6 +67,42 @@ test("only a card that a hive runs can be stopped, and one click on Stop runs it
   assert.deepEqual(world.runs, []);
 });
 
+/** Each row is a card, by how many subagents it has open, if it says, and how many bees its line starts with. */
+const BEES: [what: string, card: object, bees: number][] = [
+  ["a working card with none open", working({ subagents: 0 }), 0],
+  ["a working card with 1 open", working({ subagents: 1 }), 1],
+  ["a working card with 2 open", working({ subagents: 2 }), 2],
+  ["a working card with 3 open", working({ subagents: 3 }), 3],
+  ["a working card with 5 open", working({ subagents: 5 }), 3],
+  ["a working card that an older panel read, with no number", working(), 0],
+  ["a card on its pull request with 2 open", working({ status: "On PR", stop: null, subagents: 2 }), 0],
+  ["a stuck card with 2 open whose resume is on its way", working({ status: "Stuck", stop: null, resume: { key: "r1", command: [] }, subagents: 2 }), 2],
+];
+for (const [what, card, bees] of BEES) {
+  test(`the line of ${what} starts with ${bees} beating bees`, async () => {
+    const { draw } = await panel(card);
+    world.kept["hive-answers"] = { r1: null };
+    const { ids } = draw();
+    const text = ids.get(`text-${FOLDER}`);
+    /** The element that the text is right in, which is the line. */
+    const lineIn = (node: any): any => {
+      if (node === null || typeof node !== "object") return undefined;
+      return node.kids.includes(text) ? node : node.kids.map(lineIn).find(Boolean);
+    };
+    /** Each picture and the text, in the order they are drawn, a picture with its place and size and those of the box that it is in. */
+    const inOrder = (node: any, box?: any): unknown[] => {
+      if (node === text) return ["text"];
+      if ("file" in node) return [{ file: node.file, at: [node.atLeft, node.atTop], size: [node.wide, node.high], box: [box.wide, box.high], fixed: "fixed" in box, clips: "clips" in box }];
+      return node.kids.flatMap((kid: any) => inOrder(kid, node));
+    };
+    // The GIF has a clear pixel of the bee on each side, which the box cuts off.
+    const bee = { file: "mods/hive/bee-beat.gif", at: [-1, -1], size: [18, 18], box: [16, 16], fixed: true, clips: true };
+    assert.deepEqual(inOrder(lineIn(ids.get(`card-${FOLDER}`))), [...Array(bees).fill(bee), "text"]);
+    const says = what.includes("resume") ? "hive resume is on its way" : "build";
+    assert.deepEqual([text.kids, text.tip], [[says], says]);
+  });
+}
+
 test("the head starts 12 px in, also with the sidebar hidden and the window not in full screen, since the window's buttons are over the Chat head", async () => {
   newWorld({ fullscreen: false, layout: { id: "root", children: [{ id: "sidebar", hidden: true, children: [] }] } });
   fakeHerdr();

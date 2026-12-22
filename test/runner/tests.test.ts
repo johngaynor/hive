@@ -148,6 +148,15 @@ test("with no dispatcher, hive test gives the tests none of hive's keys", (t) =>
   assert.deepEqual(hiveTest(checkout), { status: 0, stdout: "keys:\n", stderr: RUNS_HERE });
 });
 
+test("with no dispatcher, hive test gives the tests git's settings in the environment, without the hooks folder that hive set for the agent", (t) => {
+  const settings = { GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: "hive.first", GIT_CONFIG_VALUE_0: "one", GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: "/dev/null", GIT_CONFIG_KEY_2: "hive.last", GIT_CONFIG_VALUE_2: "two", HIVE_HOOKS_ENTRY: "1" };
+  for (const [name, value] of Object.entries(settings)) setEnv(t, name, value);
+  commands(t, { just: `for name in ${Object.keys(settings).join(" ")}; do if value=$(printenv "$name"); then echo "$name=$value"; fi; done` });
+  const { checkout } = clonedRepo(t);
+  const has = "GIT_CONFIG_COUNT=2\nGIT_CONFIG_KEY_0=hive.first\nGIT_CONFIG_VALUE_0=one\nGIT_CONFIG_KEY_1=hive.last\nGIT_CONFIG_VALUE_1=two\n";
+  assert.deepEqual(hiveTest(checkout), { status: 0, stdout: has, stderr: RUNS_HERE });
+});
+
 /** What sandboxes the tests on a Mac. */
 const SANDBOX = "/usr/bin/sandbox-exec";
 const HAS_SANDBOX = existsSync(SANDBOX);
