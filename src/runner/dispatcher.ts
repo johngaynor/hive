@@ -41,6 +41,8 @@ import type { Kept } from "./kept.ts";
 import { FROM_LAUNCHD } from "../launchd.ts";
 import { everyTick } from "./lease.ts";
 import { NEVER_SET, levelAt, readLevels } from "./level.ts";
+import { openLoads } from "./load.ts";
+import type { Counts } from "./load.ts";
 import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
@@ -233,6 +235,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
           desk.lookHeld();
           desk.lookTiers();
           desk.lookPrices();
+          desk.lookLoad();
           desk.lookRented();
         }, LOOK);
         on.listening?.(own, address);
@@ -325,6 +328,8 @@ interface Desk {
   lookTiers: () => void;
   /** Reads again the level and the price of each rented machine, and brings the times that the workers are up to now. */
   lookPrices: () => void;
+  /** Keeps how many machines and runs there are, once in each minute. */
+  lookLoad: () => void;
   /** Rents machines at AWS or gives them back when it is time to look, by the level that the user set. It doesn't wait for that. */
   lookRented: () => void;
   /** Does nothing more, and leaves every run as it is. */
@@ -844,6 +849,23 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     return { name, state: isGone || cant !== null ? "unreachable" : "idle", why: cant, isOff: false, ...place, since, checkout: null };
   };
 
+  /** What the shards of one run have in common, and no other run has. */
+  const wholeOf = (id: number, { shard, agent, checkout }: Run) => (shard === "" ? String(id) : JSON.stringify([agent, checkout]));
+  /** How many machines and runs there are now. */
+  const countsNow = (): Counts => {
+    const machines = [...workers].filter(([, standing]) => isThere(standing)).map(([name, standing]) => ({ name, isRented: placeOf(name, standing).rented !== undefined }));
+    const taken = new Set([...takes.values()].map(({ run }) => run));
+    const wholes = (isTaken: boolean) => new Set([...runs].filter(([id]) => taken.has(id) === isTaken).map(([id, run]) => wholeOf(id, run)));
+    const begun = wholes(true);
+    return {
+      own: machines.filter(({ name, isRented }) => !isRented && !isOff(name)).length,
+      rented: machines.filter(({ isRented }) => isRented).length,
+      running: takes.size,
+      waiting: [...wholes(false)].filter((whole) => !begun.has(whole)).length,
+    };
+  };
+  const keepLoad = openLoads(says);
+
   /** What renting goes by, or null while a hive test may only not be back since the start. */
   const rentFacts = (): Facts | null => {
     if (closed || missing.size > 0) return null;
@@ -860,7 +882,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     };
     return {
       runs: [...runs].map(([id, run]) => ({
-        of: run.shard === "" ? String(id) : JSON.stringify([run.agent, run.checkout]), // The shards of one run have these in common.
+        of: wholeOf(id, run),
         isTaken: taken.has(id),
         isWanted: run.to !== null,
         hasFree: own.some((worker) => !isRuledOut(run, worker)),
@@ -1105,6 +1127,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       settle();
     },
     lookPrices,
+    lookLoad: () => {
+      if (!closed) keepLoad(Date.now(), countsNow);
+    },
     lookRented: scaler.look,
     rentsNoMore: () => rentsNoMore,
     close: () => {

@@ -399,7 +399,7 @@ Below that is a line of totals, such as `2 up · $0.71 an hour · today at least
 - **`2 up`** is how many rented machines are connected to the dispatcher now, also one that is switched off or can't take runs, and **`$0.71 an hour`** is what those cost together.
 - **`today` and `7 days`** count every rented machine, also one that has left. They are the least it could be, since a machine also costs before its worker connects.
 - **With none connected,** the line starts with `0 up · $0.00 an hour` and still gives today and 7 days, and below it is `No rented machine is up.`
-- **While no dispatcher runs, or it can't say,** such as one that still runs an older hive after an update, the tab says `The dispatcher doesn't say what rented machines cost. Start it, or start it again.` in place of the totals and the table. Point at that to see why, where there is a reason. A read that fails altogether, such as when `node` can't be started, says only this, with no level, under why your last Set was refused if it was, and drops the last figures and the table.
+- **While no dispatcher runs, or it can't say,** such as one that still runs an older hive after an update, the tab says `The dispatcher doesn't say what rented machines cost. Start it, or start it again.` in place of the totals and the table. Point at that to see why, where there is a reason. A read that fails altogether, such as when `node` can't be started, says only this, with no level, under why your last Set was refused if it was, and drops the last figures, the table and the chart.
 
 Below the totals is a table with a row for each rented machine that is connected, also one that is switched off or can't take runs, so that you can compare them and tell which one to give back. The rows are by name, with `rent-2` before `rent-11`. These are its columns:
 
@@ -410,6 +410,14 @@ Below the totals is a table with a row for each rented machine that is connected
 - **Cost** has what it has cost since then, such as `at least $0.77`, which is the least it could be, as with the totals.
 
 In a tab narrower than 600, the columns An hour and Up since are left out.
+
+Below the table is a chart, `Runs and machines, last 24 hours`, so that you can see when rented machines came and went, and whether they stayed long. It has only the machines so far, and not the runs:
+
+- **It has 96 bars,** one for each quarter hour of the clock, with the one that goes on now at the right. In a tab too narrow for them, it scrolls sideways.
+- **Each bar has your own machines at the bottom,** in grey, and the rented ones on them, in the accent colour, as the legend under the chart says. Each part is the most that were connected at once in that quarter hour. Your own are those without a price, with this computer, and one that is switched off for test runs isn't counted. A rented one that is switched off is, since it still costs.
+- **The scale at the left** is in whole machines, with 0 at the bottom, and goes as high as the highest bar needs.
+- **A quarter hour with no bar** is mostly one in which no dispatcher ran. [The dispatcher keeps the figures](tests.md#taking-turns-with-the-tests) once a minute while it runs, and none are filled in later.
+- **It also shows while no dispatcher runs, or it can't say.** With nothing kept of those 24 hours, the tab says `Nothing is kept of the last 24 hours yet.` in place of the chart, and when the file can't be read, `Couldn't read the last 24 hours:` and why, in red.
 
 The tab reads this as you open it, and every 15 seconds while it shows, but not while Herdr's window can't be seen. Until a read ends, the tab still shows what the last one found, also when you open it again or the window was hidden, so those figures can be old. Going to another of Herdr's tabs shows your terminals again.
 
