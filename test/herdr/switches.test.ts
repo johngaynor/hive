@@ -179,6 +179,11 @@ test("a Start and a Stop in the sidebar's Services row show in the Dispatcher ro
 const THERE = { ...UNREAD, away: true };
 const BROKEN = { problem: "Error: broken" };
 const UNREAD_WATCH = { repo: "/code/api", watch: null, ...BROKEN, away: false };
+/** What the panel read in the folder of a space with the repos api and web, by whether a watch runs for each, or null when that can't be read. */
+const several = (api: boolean, web: boolean | null) => ({
+  repo: null, watch: null, noRepo: "The space /s has more than one repo.",
+  watches: [{ name: "api", running: api, why: null }, { name: "web", running: web, why: web === null ? "EISDIR" : null }],
+});
 /** Each row is what the panel read, the spaces there are, the button's word, its tip, which it has only when it can be pressed, and the tabs that a click opens or the processes that it interrupts. */
 const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "Stop", tip?: string, does?: unknown[]][] = [
   ["both are off", both(null, null), [HERE], "Start", "Run hive watch and hive dispatcher, each in a tab of its own", [WATCH_TAB, tabIn("s1")]],
@@ -187,6 +192,7 @@ const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "S
   ["both run", both(WATCHING, RUNNING), [HERE], "Stop", "Interrupt hive watch and hive dispatcher, as Ctrl-C does", [8, 7]],
   ["the dispatcher runs and there is no repo", { repo: null, watch: null, dispatcher: dispatcher(RUNNING) }, [HERE], "Stop", "Interrupt hive dispatcher, as Ctrl-C does", [7]],
   ["the dispatcher is off and there is no repo", { repo: null, watch: null, dispatcher: dispatcher(null) }, [{ ...HERE, active: false, id: "s0" }, HERE], "Start", "Run hive dispatcher in a tab of its own", [tabIn("s1")]],
+  ["the dispatcher is off and one of the space's several repos has no watch", { ...several(true, false), dispatcher: dispatcher(null) }, [HERE], "Start", "Run hive dispatcher in a tab of its own", [tabIn("s1")]],
   ["the dispatcher is off and no space is open", { repo: null, watch: null, dispatcher: dispatcher(null) }, [], "Start", "Run hive dispatcher in a tab of its own", [tabIn(undefined)]],
   ["the dispatcher runs and every space is on another computer", { ...THERE, dispatcher: dispatcher(RUNNING) }, [AWAY], "Stop", "Interrupt hive dispatcher, as Ctrl-C does", [7]],
   ["the dispatcher is off and every space is on another computer", { ...THERE, dispatcher: dispatcher(null) }, [AWAY], "Start"],
@@ -309,6 +315,10 @@ const LOOKS: [file: "dispatcher" | "watch" | "notifier", how: string, seen: obje
   ["watch", "can't be read", UNREAD_WATCH, "ansi1", "Watch: Unknown. Error: broken"],
   ["watch", "has no repo", { repo: null, watch: null }, "dim", "Watch: No repo. Open a terminal in a repo to watch it."],
   ["watch", "has a space that can't be used", { repo: null, watch: null, noRepo: "The space /s has no repo." }, "dim", "Watch: No repo. The space /s has no repo."],
+  ["watch", "runs for each of the space's repos", several(true, true), "ansi2", "Watch: watch on"],
+  ["watch", "runs for none of the space's repos", several(false, false), "dim", "Watch: watch off"],
+  ["watch", "runs for only one of the space's repos", several(true, false), "blocked", "Watch: no watch for web"],
+  ["watch", "can't be read for one of the space's repos", several(true, null), "ansi1", "Watch: unknown for web. Couldn't read the watch of web: EISDIR"],
   ["watch", "is in a space on another computer", THERE, "dim", "Watch: Unknown. this space is on another computer"],
   ["dispatcher", "runs", { dispatcher: dispatcher(RUNNING) }, "ansi2", "Dispatcher: Running. Since 14:02"],
   ["dispatcher", "runs while the space is on another computer", { ...THERE, dispatcher: dispatcher(RUNNING) }, "ansi2", "Dispatcher: Running. Since 14:02", { ...IN_TAB, spaces: [AWAY] }],

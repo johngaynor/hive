@@ -12,6 +12,7 @@ import { cardsOf, routinesOf } from "../../herdr/mods/hive/cards.ts";
 import type { Dispatcher, Notifier, Routines } from "../../herdr/mods/hive/cards.ts";
 import { aboutSpace } from "../../herdr/mods/hive/chats.js";
 import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
+import { spaceWatch } from "../../herdr/mods/hive/watching.js";
 import { SessionError } from "../../src/agent/claude.ts";
 import { clearLimitWait, limitWaitOf, noteLimitWait } from "../../src/agent/limit-wait.ts";
 import { clock } from "../../src/agent/resets.ts";
@@ -652,7 +653,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, repos: null, unread: [], routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, repos: null, unread: [], watches: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
 test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
@@ -702,6 +703,28 @@ test("from the folder of a space with two repos, the panel has the cards of both
   const inRepo = cardsOf([own, space]);
   assert.deepEqual([inRepo.repo, inRepo.repos, inRepo.cards.map(({ title, repo }) => [title, repo])], [own, null, [["Stuck long", null], ["Asks since now", null]]], "a terminal in one of them has that one's cards");
 });
+
+/** Each row is which of a space's two repos have a watch, api and the space's first one, and what the panel then says of them, given the first one's name. */
+const WATCHED: [what: string, api: boolean, own: boolean, words: (name: string) => string][] = [
+  ["both of its repos", true, true, () => "watch on"],
+  ["neither of its repos", false, false, () => "watch off"],
+  ["only one of its repos", true, false, (name) => `no watch for ${name}`],
+  ["only the other of its repos", false, true, () => "no watch for api"],
+];
+for (const [what, watchesApi, watchesOwn, words] of WATCHED) {
+  test(`from the folder of a space with two repos, the panel says "${words("<name>")}" when a watch runs for ${what}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const space = ownSpaceFolder(checkout);
+    const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+    if (watchesApi) t.after(lockWatch(api)!);
+    if (watchesOwn) t.after(lockWatch(own)!);
+    const name = path.basename(path.dirname(checkout));
+    const { watches, watch } = printed<ReturnType<typeof cardsOf>>(space);
+    assert.deepEqual(watches, [{ name: "api", running: watchesApi, why: null }, { name, running: watchesOwn, why: null }]);
+    assert.deepEqual([spaceWatch(watches).words, watch], [words(name), null]);
+    assert.equal(cardsOf([own, space]).watches, null, "a terminal in one of them has that one's watch");
+  });
+}
 
 /** Each row is a space that the panel can't use from its folder, how it comes to that, the parts of what the panel then says, given the space's folder and its repo's main folder, and the repos that it names as unread, if any. They are those of the same rows in space.test.ts, and one with a repo that git can't open. */
 const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[], unread?: string[]][] = [
@@ -809,6 +832,8 @@ test("from the folder of a space with three repos, of which git can't open one a
   assert.deepEqual(read(), { ...two, unread: [["jobs", "fatal"]] }, "only one that git can't open");
   mkdirSync(path.join(api, ".git/hive-watch.lock")); // No file, so it can't be read.
   assert.deepEqual(read(), { ...two, unread: [["jobs", "fatal"], ["api", "EISDIR"]] });
+  const { watches } = printed<ReturnType<typeof cardsOf>>(space);
+  assert.deepEqual(watches!.map(({ name, running, why }) => [name, running, why?.split(":")[0]]), [["api", null, "EISDIR"], [name, false, undefined], ["jobs", null, "fatal"]].sort(([a], [b]) => (a! < b! ? -1 : 1)));
 });
 
 test("from the folder of a space whose repos can't be opened, the panel says why for each", (t) => {

@@ -10,6 +10,10 @@ export function heightOf(narrow) {
 /** What cards.ts says of the folder of a space with several repos, for the samples that `herdr-app check` draws. */
 export const NO_REPO = "The space /Users/you/.hive/spaces/acme has more than one repo, so hive can't tell which one this is for:\n  api → /code/api\n  web → /code/web\nhive works from a space's folder only when the space has one repo. Run this from the main folder of the repo that you mean.";
 
+/** How the watches of such a space's repos can stand, as cards.ts gives them, for those samples too: only some run, and one can't be read. */
+export const SOME_WATCHED = [{ name: "api", running: true, why: null }, { name: "web", running: false, why: null }];
+export const ONE_UNREAD = [...SOME_WATCHED, { name: "docs", running: null, why: "EISDIR: illegal operation on a directory, read" }];
+
 /** How long Start reads as starting at most, in that section and the Services tab. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
 /** How long the Services tab gives a watch or a dispatcher to end, and the Routines tab a routine, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
@@ -38,12 +42,16 @@ export function lookedAgo(looked, now) {
  * and whether that can be pressed, and what is said below it, with whether that
  * is a fault. `at` is what the panel last read, and `presses` what was pressed,
  * as seen.js has them. There is no button when there is nothing to start or
- * stop: before the first look, with no repo, and when the watch can't be read.
+ * stop: before the first look, with no repo, in the folder of a space with several, and when the watch can't be read.
  */
 export function watchLine(at, presses, now) {
-  const { repo, watch, problem } = at;
+  const { repo, watch, watches, problem } = at;
   const none = { button: null, can: false, fault: false };
   if (problem) return { ...none, color: "ansi1", words: "unknown", below: `Couldn't read the watch: ${problem}`, fault: true }; // It comes first, since a first look that fails has no repo.
+  if (watches) {
+    const line = spaceWatch(watches);
+    return { ...none, ...line, fault: line.below !== null };
+  }
   if (repo === null) return { ...none, color: "dim", words: "no repo", below: tipOf(at) };
   if (!watch) return { ...none, color: "dim", words: "Looking…", below: null };
   // A watch that an older panel read says nothing of when it looked.
@@ -54,6 +62,29 @@ export function watchLine(at, presses, now) {
   }
   if (isStarting(repo, presses, now)) return STARTING;
   return { color: "dim", words: ["off, so pull requests aren't looked at", ...(looked === null ? [] : [looked])].join(" · "), button: "Start", can: true, below: null, fault: false };
+}
+
+/**
+ * Whether every repo of a space with several has a watch, from its `watches`, as
+ * cards.ts gives them: the words, which name each repo that has none, their colour
+ * in the theme, and why for each repo whose watch can't be read, or null when all can.
+ */
+export function spaceWatch(watches) {
+  const off = watches.filter(({ running }) => running === false);
+  const unread = watches.filter(({ running }) => running === null);
+  const named = (repos) => listed(repos.map(({ name }) => name));
+  if (unread.length > 0) {
+    const words = [...(off.length > 0 ? [`no watch for ${named(off)}`] : []), `unknown for ${named(unread)}`].join(", ");
+    return { words, color: "ansi1", below: unread.map(({ name, why }) => `Couldn't read the watch of ${name}: ${why}`).join("\n") };
+  }
+  if (off.length === 0) return { words: "watch on", color: "ansi2", below: null };
+  if (off.length === watches.length) return { words: "watch off", color: "dim", below: null };
+  return { words: `no watch for ${named(off)}`, color: "blocked", below: null };
+}
+
+/** The words of a list, such as `api, docs and web`. */
+export function listed(all) {
+  return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all.join("");
 }
 
 /**
@@ -105,11 +136,12 @@ export function whenOf(time, now) {
   return `${month} ${Number(day)} ${clock}`;
 }
 
-/** What hovering the watch's icon says after how it stands: why there is nothing to watch, or since when it runs, or what waits for it. `at` is as services.js has it. Empty before the first look. */
+/** What hovering the watch's icon says after how it stands: why there is nothing to watch, or since when it runs, or what waits for it. `at` is as services.js has it. Empty before the first look, and in the folder of a space with several repos, whose watches spaceWatch has the words for, unless one can't be read. */
 export function tipOf(at) {
   if (at === null) return "";
   if (at.problem) return at.problem;
-  if (at.repo === null) return at.noRepo ?? "Open a terminal in a repo to watch it."; // That is why the space can't be used, when its folder is that of a space with several repos or none.
+  if (at.watches) return spaceWatch(at.watches).below ?? "";
+  if (at.repo === null) return at.noRepo ?? "Open a terminal in a repo to watch it."; // That is why the space can't be used, when its folder is that of a space with no repo, or with one that is linked twice.
   const name = at.repo.split("/").at(-1);
   if (at.running) return `${name}, since ${startOf(at)}`;
   return `The pull requests of ${name} wait until it runs.`;
