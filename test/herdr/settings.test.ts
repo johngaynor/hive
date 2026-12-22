@@ -1533,17 +1533,17 @@ end(0, command === "find-generic-password" && more.includes("-w") ? items[at][2]
   };
 }
 
-/** Stands in for Linear in the scripts that the test runs, where it answers with `status` and `body`, or can't be reached when the status is 0. LINEAR_API_KEY is set. Gives back the keys that it got. */
-function linearSays(t: TestContext, status: number, body: object): () => string[] {
+/** Stands in for Linear in the scripts that the test runs, where it answers with `status` and `body`, or can't be reached when the status is 0. LINEAR_API_KEY is set. Gives back the key that it got each time, and whether the folder that hands a key over was there then. */
+function linearSays(t: TestContext, status: number, body: object): () => { key: string; handedOver: boolean }[] {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(folder, { recursive: true }));
   const [module, log] = [path.join(folder, "linear.mjs"), path.join(folder, "keys")];
   writeFileSync(log, "");
   writeFileSync(
     module,
-    `import { appendFileSync } from "node:fs";
+    `import { appendFileSync, existsSync } from "node:fs";
 globalThis.fetch = async (_, { headers }) => {
-  appendFileSync(${JSON.stringify(log)}, headers.Authorization + "\\n");
+  appendFileSync(${JSON.stringify(log)}, JSON.stringify({ key: headers.Authorization, handedOver: existsSync(${JSON.stringify(HANDOVER)}) }) + "\\n");
   if (${status} === 0) throw new TypeError("fetch failed " + headers.Authorization);
   return new Response(${JSON.stringify(JSON.stringify(body))}, { status: ${status} });
 };
@@ -1551,7 +1551,7 @@ globalThis.fetch = async (_, { headers }) => {
   );
   setEnv(t, "NODE_OPTIONS", `--import=${pathToFileURL(module)}`);
   setEnv(t, "LINEAR_API_KEY", KEY);
-  return () => readFileSync(log, "utf8").split("\n").filter(Boolean);
+  return () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
 }
 
 const OWNER = { data: { viewer: { id: "u1" } } };
@@ -1617,7 +1617,7 @@ for (const [what, key, accounts] of BEFORE) {
     const bot = telegramSays(t, null);
     assert.deepEqual(saveKey(key, `${pasted}\n`, keychain.asked), { code: 0, stdout: "", stderr: "" });
     assert.deepEqual(keychain.items(), [...others, [item, ME, pasted]]);
-    assert.deepEqual(got(), key === "linear" ? [pasted] : [], "only Linear's key is checked with Linear");
+    assert.deepEqual(got(), key === "linear" ? [{ key: pasted, handedOver: false }] : [], "only Linear's key is checked with Linear, once the folder that handed it over is gone");
     assert.deepEqual(bot(), key === "telegram" ? [{ token: pasted, method: "getMe", body: {} }] : []);
     setBilling(t, "api");
     assert.equal((await whoPays()).key, key === "default" ? pasted : "the-default-key", "what the next step is billed to, which is never the Admin key");
@@ -1785,7 +1785,23 @@ for (const [file, mode] of [[null, "subscription"], ["subscription\n", "subscrip
   });
 }
 
+/** Puts stand-ins in the tests' home folder for the files that Claude Code keeps its own sign-in in, until the test ends. Gives back what checks that they are still the same, with nothing else in ~/.claude, and nothing else in the home folder whose name starts with .claude. */
+function ownSignIn(t: TestContext): () => void {
+  const home = process.env.HOME!;
+  const folder = path.join(home, ".claude");
+  const files = [[path.join(folder, ".credentials.json"), '{"claudeAiOauth":"my own"}'], [path.join(home, ".claude.json"), '{"oauthAccount":"my own"}']] as const;
+  t.after(() => [folder, files[1][0]].forEach((made) => rmSync(made, { recursive: true, force: true })));
+  mkdirSync(folder);
+  for (const [file, text] of files) writeFileSync(file, text);
+  return () => {
+    for (const [file, text] of files) assert.equal(readFileSync(file, "utf8"), text, `${file} is claude's own, and stays as it was`);
+    assert.deepEqual(readdirSync(folder), [".credentials.json"]);
+    assert.deepEqual(readdirSync(home).filter((name) => name.startsWith(".claude")).sort(), [".claude", ".claude.json"]);
+  };
+}
+
 test("what the panel's script sets is what hive's next agent is billed to, also with no ~/.hive before", async (t) => {
+  const sameSignIn = ownSignIn(t);
   fakeKeychain(t, API_KEY);
   rmSync(HIVE, { recursive: true, force: true });
   t.after(() => rmSync(FILE, { force: true }));
@@ -1793,6 +1809,7 @@ test("what the panel's script sets is what hive's next agent is billed to, also 
     assert.deepEqual(run(mode), BILLED(mode));
     assert.equal(readFileSync(FILE, "utf8"), `${mode}\n`);
     assert.equal((await whoPays()).key, key);
+    sameSignIn();
   }
 });
 
@@ -1842,14 +1859,19 @@ const runAccount = (...args: string[]) => runScript("account.ts", ...args);
 const ACCOUNT_FILE = path.join(HIVE, "account");
 
 test("the account that the panel's script sets is the one that hive's next agent works on, and the default needs no ~/.hive", async (t) => {
+  const sameSignIn = ownSignIn(t);
   rmSync(HIVE, { recursive: true, force: true });
   assert.deepEqual(runAccount("--default"), ON(null));
+  sameSignIn();
   const folders = setAccount(t, null, "second", "--default");
+  // So that a copy of that account's sign-in over your own would show.
+  for (const file of [".credentials.json", ".claude.json"]) writeFileSync(path.join(folders, "second", file), '{"signedInTo":"second"}');
   for (const [args, name] of [[["--folder", "second"], "second"], [["--folder", "--default"], "--default"], [["--default"], null]] as const) {
     assert.deepEqual(runAccount(...args), ON(name));
     assert.deepEqual(runAccount(), ON(name), "it says the same when it only reads");
     assert.equal(existsSync(ACCOUNT_FILE) ? readFileSync(ACCOUNT_FILE, "utf8") : null, name && `${name}\n`);
     assert.equal((await whoPays()).folder, name && path.join(folders, name));
+    sameSignIn();
   }
 });
 
