@@ -140,7 +140,10 @@
 29.1 test/runner/worker-updates.test.ts
 18.1 test/services/services-cap.test.ts
 0.1 test/services/services.test.ts
-165.4 test/space/space-commands.test.ts
+70.9 test/space/space-commands.test.ts
+42.5 test/space/space-links.test.ts
+64.0 test/space/space-rename.test.ts
+53.2 test/space/space-repo.test.ts
 47.9 test/space/space.test.ts
 6.1 test/watch/watch-answers.test.ts
 4.5 test/watch/watch-archives.test.ts
