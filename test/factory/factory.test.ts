@@ -20,17 +20,18 @@ test("the default factory reads as plan, build, review, qa, pr, with research fi
   assert.equal(factory.mainAgent, "foreman");
   const steps = Object.values(factory.steps);
   assert.deepEqual(
-    steps.map((step) => [step.name, step.agent, step.gates.map((gate) => gate.name), step.next.map((next) => next.step)]),
+    steps.map((step) => [step.name, step.agent, step.gates.map((gate) => gate.name), step.next.map(({ step, when }) => [step, when])]),
     [
-      ["research", "foreman", [], ["plan", "end"]],
-      ["fast", "foreman", [], ["pr"]],
-      ["plan", "foreman", ["approve-plan"], ["build"]],
-      ["build", "foreman", [], ["review"]],
-      ["review", "reviewer", [], ["qa", "build"]],
-      ["qa", "foreman", [], ["pr", "build"]],
-      ["pr", "foreman", [], ["end", "review"]],
+      ["research", "foreman", [], [["plan", "The human approved something."], ["end", "The human approved nothing."]]],
+      ["fast", "foreman", [], [["pr", undefined]]],
+      ["plan", "foreman", ["approve-plan"], [["build", undefined]]],
+      ["build", "foreman", [], [["review", undefined]]],
+      ["review", "reviewer", [], [["qa", "Nothing must be fixed."], ["build", "Something must be fixed."]]],
+      ["qa", "foreman", [], [["pr", "Every item that shows in the app was seen to work, or there was nothing to try."], ["build", "An item didn't work."]]],
+      ["pr", "foreman", [], [["end", "The pull request is open and has all of the work."], ["review", "You settled a conflict, fixed a failed check or made the changes of the human's review, and have not pushed it."]]],
     ],
   );
+  assert.deepEqual(Object.values(factory.agents).map(({ name, role }) => [name, role]), [["foreman", "foreman"], ["reviewer", REVIEW_ROLE]], "the watch merges no commit by itself that a worker with the reviewer's role didn't see");
   for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);
   assert.deepEqual(steps.map(({ model }) => model), ["fable", "opus", "opus", "opus", "opus", "opus", "sonnet"], "research runs on Fable, pr, the mechanical step, on Sonnet, and every other step on Opus");
   assert.equal(factory.steps.fast!.outputs, factory.steps.build!.outputs, "fast hands off what build does");
@@ -42,6 +43,7 @@ test("the default factory reads as plan, build, review, qa, pr, with research fi
   assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/fast"]], "only pr gives cards, which start at fast");
   assert.deepEqual(steps.map(({ services }) => services), ["none", "data", "none", "data", "all", "all", "all"], "fast and build have the data, and review, qa and pr the whole stack, which stays up across them");
   assert.deepEqual(graphOf(factory).steps.map(({ services }) => services), ["none", "data", "none", "data", "all", "all", "all"], "the graph has them too");
+  assert.deepEqual(steps.filter(({ keepServices }) => keepServices).map(({ name }) => name), ["pr"], "only pr leaves the stack up while its pull request is open");
   assert.deepEqual(steps.filter(({ testsFirst }) => testsFirst).map(({ name }) => name), ["fast"], "only the fast track's runs of the tests go out before the others");
   const gate = { name: "approve-plan", prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: "The card has the label approve-plan of the group Flow.", label: "Flow/approve-plan" };
   assert.deepEqual(factory.steps.plan!.gates, [gate], "plan asks only a card with the label Flow/approve-plan");

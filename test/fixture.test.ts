@@ -1,7 +1,8 @@
 // Starts hive: none
-// Checks the test factory, test/fixture/factory, which hive's own tests run cards
-// through, and that no test but those on the list here names a factory that hive
-// ships, so that a change to one of those breaks no test of the engine.
+// Checks the test factory, test/fixture/factory, and that no file under test/ but
+// those on the list here names a factory that hive ships in its text. A test can
+// still reach a shipped one without naming it, as one whose card starts through a
+// space's `factory: default` does, and that isn't checked here.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

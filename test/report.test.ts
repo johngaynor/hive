@@ -13,16 +13,17 @@ import { remember } from "./leftovers.ts";
 const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, ...env } = process.env;
 
 /** The tests in each file of a folder where run.sh runs them. */
-const AREAS: Record<string, string[]> = { "test/one.test.ts": ["a", "b"], "test/two.test.ts": ["c"], "test/more/three.test.ts": ["d"], "test/more.test.ts": ["e"] };
+const AREAS: Record<string, string[]> = { "test/one.test.ts": ["a", "b"], "test/two.test.ts": ["c"], "test/more/three.test.ts": ["d"], "test/more.test.ts": ["e"], "test/only/four.test.ts": ["f"] };
 
 /** Each row is the areas that run.sh is given, its TEST_SHARD, the tests that it then runs, and what it says when it runs none. The two shards of every file have each test once between them. */
 const RUN: [what: string, areas: string[], shard: string, ran: string[], says: string][] = [
   ["the files of the areas it is given", ["one", "more/three"], "", ["a", "b", "d"], ""],
+  ["every file in the folder of an area with no file of that name beside it", ["only"], "", ["f"], ""],
   ["every file in the folder of an area, and the file of that name beside it", ["more"], "", ["d", "e"], ""],
-  ["every file with no areas", [], "", ["a", "b", "c", "d", "e"], ""],
+  ["every file with no areas", [], "", ["a", "b", "c", "d", "e", "f"], ""],
   ["nothing when an area has no folder and no file", ["one", "nope", "three"], "", [], "There is no area nope, since there is no folder test/nope/ and no file test/nope.test.ts.\nThere is no area three, since there is no folder test/three/ and no file test/three.test.ts.\n"],
-  ["the first of two shards", [], "1/2", ["a", "b", "e"], ""],
-  ["the second of two shards", [], "2/2", ["c", "d"], ""],
+  ["the first of two shards", [], "1/2", ["a", "b", "c", "e"], ""],
+  ["the second of two shards", [], "2/2", ["d", "f"], ""],
   ["the first of two shards of the areas it is given", ["one", "more/three"], "1/2", ["d"], ""],
 ];
 
@@ -30,7 +31,7 @@ for (const [what, areas, shard, ran, says] of RUN) {
   test(`hive's own tests run ${what}, and report how many tests those have`, (t) => {
     const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
     t.after(() => rmSync(folder, { recursive: true }));
-    mkdirSync(path.join(folder, "test/more"), { recursive: true });
+    for (const area of ["more", "only"]) mkdirSync(path.join(folder, "test", area), { recursive: true });
     for (const [file, names] of Object.entries(AREAS)) writeFileSync(path.join(folder, file), `import { test } from "node:test";\n${names.map((name) => `test("${name}", () => {});\n`).join("")}`);
     const report = path.join(folder, "report.txt");
     writeFileSync(report, "");

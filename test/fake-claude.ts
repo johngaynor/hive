@@ -945,7 +945,7 @@ export function event(type: "assistant" | "user", ...content: object[]): string 
   return `${JSON.stringify({ type, message: { content } })}\n`;
 }
 
-/** The test factory, which hive's own tests run cards through, so that a change to a factory that hive ships breaks none of them. */
+/** The test factory, for a test that needs some factory to run a card through, so that a change to one that hive ships doesn't break it. A card that starts through a space's `factory: default` goes through DEFAULT instead. */
 export const FACTORY = path.join(import.meta.dirname, "fixture/factory");
 
 /** A copy of the test factory, for a test to change. */
@@ -977,7 +977,7 @@ export function swap(folder: string, file: string, from: string, to: string): vo
 /** Who can read, write and open a file or folder, such as 0o600. */
 export const modeOf = (file: string) => statSync(file).mode & 0o777;
 
-/** The default factory that hive ships, for the tests of what a space's `factory: default` leads to. Any other test uses FACTORY. */
+/** The default factory that hive ships, which a space's `factory: default` leads to, for a test to compare with. */
 export const DEFAULT = path.join(import.meta.dirname, "../factories/default");
 
 /** The other factory that hive ships, which shares no step or worker name with the default one. */
