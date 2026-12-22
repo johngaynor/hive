@@ -10,6 +10,9 @@
 // dispatcher adds a name, and hive machine on takes it out. A hold is of one
 // worker, by workerKey(), since two users on one computer are two workers, of
 // which one may run tests well. The command finds it with bare() all the same.
+//
+// Renting a machine takes its name out of both files too, since the new machine
+// is another computer than the one that was switched off or held.
 
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
@@ -25,6 +28,41 @@ export function offText(): string {
 /** The file of the machines that the dispatcher holds as it is now, or empty when there is none. */
 export function heldText(): string {
   return read(dispatcherFile("held")) ?? "";
+}
+
+/** The names of the machines that are switched off. It throws a HiveError when the file can't be read. */
+export function offNames(): string[] {
+  try {
+    return namesIn(offText());
+  } catch (error) {
+    throw new HiveError(`Which machines are switched off can't be told, since ${dispatcherFile("off")} can't be read: ${(error as Error).message}`);
+  }
+}
+
+/** The names of the machines that are held. It throws a HiveError when the file can't be read, which says that of the machine `which`. */
+export function heldNames(which = "it"): string[] {
+  try {
+    return namesIn(heldText());
+  } catch (error) {
+    throw new HiveError(`Whether ${which} is held can't be told, since ${dispatcherFile("held")} can't be read: ${(error as Error).message}`);
+  }
+}
+
+/** Takes the name of a machine that is about to be rented out of the files of those that are switched off and held, and tells `says` of each file that had it. It throws a HiveError when a file can't be read, having changed nothing, or can't be saved. It waits for nothing in between, since several machines are rented at the same time. */
+export function freeForNew(name: string, says: (line: string) => void): void {
+  const [off, held] = [offNames(), heldNames(name)];
+  const takeOut = (file: "off" | "held", names: string[], line: string) => {
+    const left = names.filter((one) => !isOffIn([one], name));
+    if (left.length === names.length) return;
+    try {
+      saveNames(file, left);
+    } catch (error) {
+      throw new HiveError(`${name} is still ${file === "off" ? "switched off" : "held"}, since ${dispatcherFile(file)} can't be saved: ${(error as Error).message}`);
+    }
+    says(line);
+  };
+  takeOut("off", off, `${name} was switched off for test runs, and is switched on for the new machine.`);
+  takeOut("held", held, `${name} was held, since runs had failed on it before any test started, and is free for the new machine.`);
 }
 
 /** Adds the workers to the file of those that are held, as it is now, so that a name that was just taken out stays out. One that is there under another form of its name isn't added. Gives back the file's new text. */
