@@ -569,10 +569,18 @@ const GUARDED: [command: string, says: string][] = [
   ["git grep -e -f*", "refused"],
   ["git grep -e -f../*", "refused"],
   ["git grep -?", "refused"],
-  ["git grep -[f]x", "refused"],
+  ["git grep -[e-g]*", "refused"],
+  ["git grep -e ?foo", "refused"],
+  ["git grep -e [f-]x", "refused"],
+  // A glob whose `-` comes from a variable or a quote.
+  ['X=-f; git grep -e "$X"*/*', "refused"],
+  ["git grep -e $'-f'*/*", "refused"],
+  ['git grep -A $"-f"*', "refused"],
   ["git grep -e foo*", "nothing"],
+  ['git grep -e "$X*"', "nothing"],
+  ["git grep -e '-f*'", "nothing"],
   ["git grep foo$", "nothing"],
-  ['git grep "foo$"', "nothing"],
+  ['git grep "$"', "nothing"],
   ["git grep -e $'a\\tb'", "nothing"],
   ['git grep -e "${X}"', "nothing"],
   ['git grep -e "${X[*]}"', "nothing"],
@@ -588,12 +596,33 @@ const GUARDED: [command: string, says: string][] = [
   ['git grep -e "${=X}"', "refused"],
   ['git grep -e "$=X"', "refused"],
   ["git grep -n$=X", "refused"],
+  ["git grep -n$^X", "refused"],
+  ["git grep -e$~X", "refused"],
+  ['git grep -e "${(f)X}"', "refused"],
+  ["git grep foo$*", "refused"],
+  ['git grep -e "$*"', "nothing"],
   // `$"…"`, whose `$` bash drops, and a `$'` inside double quotes, which starts no quote.
   ['git grep $"-f../outside.txt"', "refused"],
   ['git blame --con$"tents=../outside.txt" README.md', "refused"],
   ['git commit --fi$"le=../outside.txt"', "refused"],
   [`git grep "a$'" -f../outside.txt "'"`, "refused"],
-  // After a word of the shell, a command is read with its quotes.
+  // After a word of the shell, git blame and git grep are read with their quotes.
+  ['until git grep -q -e "$X"; do git status; done', "nothing"],
+  ['while git grep -q -e "$X"; do git status; done', "nothing"],
+  ['if true; then git grep -n "a$X"; elif git grep -q "b$X"; then git status; else git blame -L"$A,$B" README.md; fi', "nothing"],
+  // The command isn't always right after that word: a redirection, a condition and a group of zsh, or a word of zsh can come before it.
+  ["! 2>/dev/null git push origin main", "refused"],
+  ["if >/dev/null git grep -f ../outside.txt; then git status; fi", "refused"],
+  ["if [[ -n x ]] { git commit -F ../outside.txt }", "refused"],
+  ["if [[ -n x ]] { git grep -f ../outside.txt }", "refused"],
+  ["if [[ -n x ]] { security dump-keychain }", "refused"],
+  ["if [[ -n x ]] { gh pr merge 1 }", "refused"],
+  ["if [[ -n x ]] { cd .. }; git grep -f outside.txt", "refused"],
+  ["if git grep -q foo { git push origin main }", "refused"],
+  ["{ echo a } always { git commit -F ../outside.txt }", "refused"],
+  ["{ git grep foo } always { git commit -F ../outside.txt }", "refused"],
+  ["for f in a; do noglob git push origin main; done", "refused"],
+  ["while true; do noglob git grep -f ../outside.txt; done", "refused"],
   ['for f in a b; do git grep -n "import.*$f" src; done', "nothing"],
   ['if git grep -q -e "$X"; then git status; fi', "nothing"],
   ["if ! git grep -q -e '[0-9]'; then git status; fi", "nothing"],
@@ -666,6 +695,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   for (const command of ["git blame --contents ../outside.txt README.md", "git grep -f ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
+  for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1"]) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
   for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"']) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;

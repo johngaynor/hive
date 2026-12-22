@@ -187,6 +187,8 @@ interface Word {
   expands: boolean;
   /** Whether the shell could make several words of it: by a variable or a substitution outside quotes, or by a list such as `"$@"` or `"${X[@]}"`, or zsh's `"${=X}"`, inside them too. */
   splits: boolean;
+  /** Whether it has a glob outside quotes, which the shell could make the names of several files. */
+  globs: boolean;
   /** The commands that its substitutions run. */
   inner: string[];
 }
@@ -236,7 +238,7 @@ export function lex(command: string): Token[] {
   let word: Word | null = null;
   let i = 0;
   const current = (): Word => {
-    word ??= { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, inner: [] };
+    word ??= { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, globs: false, inner: [] };
     return word;
   };
   const end = () => {
@@ -385,6 +387,7 @@ export function lex(command: string): Token[] {
     } else {
       const w = current();
       if ("*?[{~".includes(char)) w.expands = true;
+      if ("*?[".includes(char)) w.globs = true;
       w.text += char;
       w.raw += char;
       i++;
@@ -411,19 +414,25 @@ const wordsOf = (tokens: Token[]) => tokens.filter((token): token is Word => tok
 /** Programs that run a command that their words name, and words of the shell that come before a command. */
 const RUNS_ANOTHER = new Set(["env", "command", "exec", "builtin", "eval", "source", ".", "xargs", "sudo", "doas", "nohup", "nice", "time", "timeout", "gtimeout", "stdbuf", "caffeinate", "script", "watch", "parallel", "find", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "osascript", "if", "then", "else", "elif", "do", "while", "until", "!", "{", "coproc", "select", "function"]);
 
-/**
- * Those of RUNS_ANOTHER that are words of the shell, by which the command after
- * them starts, as after a `(`. That command is read from its words as they are
- * written. RUNS_ANOTHER would take each argument for a command too, and read the
- * words again without their quotes, and so refuse `{ echo "$HOME"; }`.
- */
+/** Those of RUNS_ANOTHER that are words of the shell, by which the command after them starts, as after a `(`. */
 const SHELL_WORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
 
-/** The words of a command without the words of the shell before it. One in quotes is no word of the shell, but a program's name. */
+/**
+ * The words of a command, without the words of the shell before it when a plain
+ * `git blame` or `git grep` comes right after them. Those two are judged by the
+ * quotes of their words, which RUNS_ANOTHER would read again without, and so
+ * refuse `do git grep "a$f"`. Any other command is left to RUNS_ANOTHER, which
+ * looks for one at each later word too, since it may not start right there: a
+ * redirection can come first, or in zsh a condition and a group, as in
+ * `if [[ -n x ]] { git … }`, or a word such as `noglob`. So is one with a word
+ * that opens or closes a group, which could hold another command.
+ */
 function withoutShellWords(words: Word[]): Word[] {
   let start = 0;
   while (start < words.length && SHELL_WORDS.has(words[start]!.raw)) start++;
-  return words.slice(start);
+  const [program, sub] = words.slice(start, start + 2);
+  const plain = program?.raw === "git" && (sub?.raw === "blame" || sub?.raw === "grep") && !words.slice(start).some((word) => /^[{}]/.test(word.raw));
+  return plain ? words.slice(start) : words;
 }
 
 /** The programs that the guard has a word on. */
@@ -457,7 +466,10 @@ function couldBe(raw: string, names: string[]): boolean {
 /** What the command in the words is, or null when it is none that the guard has a word on. */
 function kindOf(written: Word[]): Kind | null {
   const words = withoutShellWords(written);
-  const first = words.findIndex((word) => !isAssignment(word));
+  // A `{` of its own opens a group, whose first command is the words after it, as after a `(`. It isn't left to `RUNS_ANOTHER`, which would take each argument for a command too, and so refuse `{ echo "$HOME"; }`.
+  let start = 0;
+  while (words[start]?.raw === "{") start++;
+  const first = words.findIndex((word, at) => at >= start && !isAssignment(word));
   if (first < 0) return null;
   const program = words[first]!;
   if (program.expands) return couldBe(program.raw, GUARDED) ? "hidden" : null;
@@ -639,7 +651,8 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
         if (reads.next.includes(letter)) {
           if (j < text.length - 1) break;
           const value = args[++i]; // The next word, which is no option or path, unless the shell makes more words of it.
-          if (reads.paths !== undefined && value?.expands && (value.splits || /^(-.*)?[*?[]/s.test(value.text))) return `${SPELLED_OUT}.`;
+          // A glob makes options only of names that start with a `-`, which the glob, a variable or a quote with `$` at its start could be too.
+          if (reads.paths !== undefined && value !== undefined && (value.splits || (value.globs && /^[-*?[$`]/.test(value.text)))) return `${SPELLED_OUT}.`;
           break;
         }
         if (reads.attached.includes(letter)) break;
@@ -900,7 +913,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   const words = wordsOf(part);
   const redirs = part.filter((token): token is Redir => token.kind === "redir");
   const program = words[0]!;
-  if (words.some((word) => word.expands || isAssignment(word)) || program.quoted || program.text.includes("/") || SHELL_WORDS.has(program.raw)) return alone;
+  if (words.some((word) => word.expands || isAssignment(word)) || program.quoted || program.text.includes("/")) return alone;
   const texts = words.map((word) => word.text);
   if (found === "gh") {
     const heredoc = redirs.length === 1 && redirs[0]!.text === "<<" ? (redirs[0]!.heredoc ?? null) : null;
