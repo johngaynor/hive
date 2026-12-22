@@ -746,6 +746,13 @@ const GUARDED: [command: string, says: string][] = [
   ["{ ./x -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'; }", "refused"],
   ["bash -c 'env ./x -c \"git --namespace 2>/dev/null push origin main\"'", "refused"],
   ["env ./x -c 'cat <<-X\n-X\ngit push origin main\nX'", "refused"],
+  // csh ends a heredoc at its word as it is written, with its quotes. It is also read as ending at the word without them, in case a csh does that.
+  ["env /bin/tcs? -c 'cat <<-\"E\"\n-\"E\"\ngit push origin main\nE'", "refused"],
+  ["env ./x -c 'cat <<-\"E\"\n-\"E\"\ngit commit --allow-empty -F ../outside.txt\nE'", "refused"],
+  ["env ./x -c \"cat <<-'E'\n-'E'\ngit push origin main\nE\"", "refused"],
+  ["env ./x -c 'cat <<-\\E\n-\\E\ngit push origin main\nE'", "refused"],
+  ["env ./x -c 'cat <<\"E\"\n\"E\"\ngit push origin main\nE'", "refused"],
+  ["env ./x -c 'cat <<-\"E\"\n-E\ngit push origin main\n-\"E\"\nE'", "refused"],
   ["for SHELL in /bin/tcsh; do script -c 'git --namespace 2>/dev/null push origin main'; done", "refused"],
   ["SHELL=/bin/tcsh script -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
   ["export S'HELL'=/bin/tcsh; echo $(script -c 'git --namespace 2>/dev/null push origin main')", "refused"],
@@ -759,6 +766,16 @@ const GUARDED: [command: string, says: string][] = [
   ["env ./x -c 'cat <<#X\n  X\ngit push origin main\n#X'", "refused"],
   ...[">?", ">>?", "&>?", "&>>?", "<?"].map((redir): [string, string] => [`env ./x -c '${redir} /dev/null git push origin main'`, "refused"]),
   ["env ./x -c '>? /dev/null git commit --allow-empty -F ../outside.txt'", "refused"],
+  ["env ./x -c 'git 2>;/dev/null push origin main'", "refused"],
+  ["env ./x -c 'git 2>? /dev/null push origin main'", "refused"],
+  ...["<#((0))", ">#((0))", "<#a", "<##a"].map((redir): [string, string] => [`env ./x -c '${redir} git push origin main'`, "refused"]),
+  // ksh takes off each line of a `<<#` only as much as the first one is indented by, with tabs or spaces.
+  ["env ./x -c 'cat <<#X\n a\n  X\ncat <<\\E\n X\ngit push origin main\nE\n#X'", "refused"],
+  ["env ./x -c 'cat <<#X\n\tX\ngit push origin main\n#X'", "refused"],
+  // fish pipes with a `>|`.
+  ["env ./x -c 'echo a 2>| git push origin main'", "refused"],
+  ["env ./x -c 'echo a >| git push origin main'", "refused"],
+  ["env ./x -c 'echo a 2>| git commit --allow-empty -F ../outside.txt'", "refused"],
   // What a plain shell is given beside the text that it runs itself, which that text can hand to any shell.
   ["bash -c './x -c \"$0\"' 'git --namespace 2>/dev/null push origin main'", "refused"],
   ["bash -c './x -c \"$0\"' 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
@@ -766,6 +783,9 @@ const GUARDED: [command: string, says: string][] = [
   ["SHELL=/bin/tcsh bash -c script <<< 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
   ["bash ./x -c 'git --namespace 2>/dev/null push origin main'", "refused"],
   ["bash ./x <<< 'git --namespace 2>/dev/null push origin main'", "refused"],
+  ["zsh -O ./x -c 'git --namespace 2>/dev/null push origin main'", "refused"], // zsh's `-O` takes no value, so `./x` is a script.
+  ["SHELL=/bin/tcsh bash <<< 'script\ngit --namespace 2>/dev/null push origin main'", "refused"], // script reads the lines that bash hasn't yet.
+  ["bash <<< 'git commit --'{file=../outside.txt,date='a b'}", "refused"],
   // The same text given first to a plain shell, which reads it as the agent's own command.
   ["bash -c 'git --namespace 2>/dev/null push origin main'; env ./x -c 'git --namespace 2>/dev/null push origin main'", "refused"],
   ["bash -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'; env ./x -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
@@ -829,7 +849,8 @@ const GUARDED: [command: string, says: string][] = [
   ["{ jq --arg v \"$v\" '.[] | select(.n > 1)' f.json; }", "nothing"],
   ["SHELL=/bin/bash script -c 'git diff 2>/dev/null > x'", "nothing"],
   // The text that a plain shell runs itself.
-  ...["/usr/bin/bash -c", "/bin/sh -c", "sh -c", "zsh -c", "dash -c", "bash -lc", "bash -x -c", "bash -euo pipefail -c", "bash <<<", "bash -s <<<"].map((shell): [string, string] => [`${shell} 'cd src && git diff 2>/dev/null'`, "nothing"]),
+  ...["/usr/bin/bash -c", "/bin/sh -c", "sh -c", "zsh -c", "dash -c", "bash -lc", "bash -x -c", "bash -euo pipefail -c", "bash -O extglob -c", "bash +O extglob -c", "bash --rcfile x -c", "bash --init-file x -c", "bash <<<", "bash -s <<<", "bash -O extglob <<<"].map((shell): [string, string] => [`${shell} 'cd src && git diff 2>/dev/null'`, "nothing"]),
+  ["bash -c 'git --namespace 2>/dev/null push origin main'", "nothing"], // Whose `push` is the namespace.
   // As the doc says: behind another program, the shell's text is read in every shell.
   ["timeout 60 bash -c 'cd src && git diff 2>/dev/null'", "refused"],
   // A heredoc that ends with a tabbed line, whose end csh doesn't find.

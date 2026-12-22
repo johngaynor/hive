@@ -226,6 +226,8 @@ interface Shell {
   ranges: boolean;
   /** Whether a heredoc with no line that ends it goes on to the end of the command. Else the guard can't read the command as this shell. */
   openHeredocs: boolean;
+  /** Whether a heredoc ends at its word as it is written, with its quotes, as at a line `"E"` for `<<"E"`. */
+  quotedEnds?: boolean;
 }
 
 /** The redirections of every shell. dash has no `<<<`, and runs no command with one. */
@@ -243,30 +245,36 @@ const SHELLS: Shell[] = [
   { redirs: REDIRS, descriptor: /^\d$/, describesBoth: false, endsAtDash: false, ranges: false, openHeredocs: false },
 ];
 
-/** Those that a text could run in when it is given to a program that doesn't plainly run it in one of SHELLS: csh, ksh and fish too. The program could be one of these by another name, as in `env /bin/tcs? -c '…'`, or run it, as script runs the shell that `SHELL` names. There is no end to the ways to do either, so the guard looks for none of them. */
+/** csh, which has no descriptors and no `<<-`. It looks for the end of a `<<-EOF` in a line `-EOF`, which a command written for the others doesn't have. */
+const CSH: Shell = { redirs: [">>&!", ">>&", ">>!", ">&!", ">!", ...REDIRS.filter((redir) => redir !== "<<-")], descriptor: /^(?!)/, describesBoth: false, endsAtDash: false, ranges: false, openHeredocs: true };
+
+/** Those that a text could run in when it is given to a program that doesn't plainly run it in one of SHELLS: csh, ksh and fish too, with those of their own redirections that the guard knows. The program could be one of these by another name, as in `env /bin/tcs? -c '…'`, or run it, as script runs the shell that `SHELL` names. There is no end to the ways to do either, so the guard looks for none of them. */
 const ANY_SHELLS: Shell[] = [
   ...SHELLS,
-  // csh, which has no descriptors and no `<<-`. It looks for the end of a `<<-EOF` in a line `-EOF`, which a command written for the others doesn't have.
-  { redirs: [">>&!", ">>&", ">>!", ">&!", ">!", ...REDIRS.filter((redir) => redir !== "<<-")], descriptor: /^(?!)/, describesBoth: false, endsAtDash: false, ranges: false, openHeredocs: true },
-  // ksh
-  { redirs: ["<>;", ">;", "<<#", ...REDIRS], descriptor: /^(\d|\{[A-Za-z_]\w*\})$/, describesBoth: false, endsAtDash: false, ranges: false, openHeredocs: false },
-  // fish, whose own redirections are those with a `?`
-  { redirs: ["&>>?", "&>>", "&>?", "&>", ">>?", ">?", "<?", ...REDIRS], descriptor: /^\d+$/, describesBoth: false, endsAtDash: false, ranges: false, openHeredocs: false },
+  // csh ends a heredoc at its word with its quotes, and is read as ending it without them too, in case one does that
+  { ...CSH, quotedEnds: true },
+  CSH,
+  // ksh, which also moves to a place in a file with `<#` and `>#`
+  { redirs: ["<>;", ">;", "<<#", "<##", "<#", ">#", ...REDIRS], descriptor: /^(\d|\{[A-Za-z_]\w*\})$/, describesBoth: false, endsAtDash: false, ranges: false, openHeredocs: false },
+  // fish, which has redirections with a `?`, and whose `>|` is a pipe
+  { redirs: ["&>>?", "&>>", "&>?", "&>", ">>?", ">?", "<?", ...REDIRS.filter((redir) => redir !== ">|")], descriptor: /^\d+$/, describesBoth: false, endsAtDash: false, ranges: false, openHeredocs: false },
 ];
 
 /** Whether the program is plainly one of SHELLS, by its name alone or in a folder of the system. */
 const isPlainShell = (program: Word) => /^(\/bin\/|\/usr\/bin\/)?(sh|bash|zsh|dash)$/.test(program.text);
 
-/** The text that a program runs itself as one of SHELLS, among its words and the texts that a `<<<` gives it, or null when that isn't plain: the word right after its `-c`, or the text on stdin when it has only options. Anything else that it is given, that text could hand to any shell, as in `bash -c './x -c "$0"' '…'`. */
+/** The text that a program runs itself as one of SHELLS, among its words and the texts that a `<<<` gives it, or null when that isn't plain: the word right after its `-c`, or the text on stdin when it has only options. That text has one line, since a program that the first line runs could read the others from stdin. Anything else that the shell is given, its text could hand to any shell, as in `bash -c './x -c "$0"' '…'`. */
 function ranBy(program: Word, words: Word[], onStdin: Word[]): Word | null {
   if (!isPlainShell(program)) return null;
+  // The options that take the next word as their value, as in `-euo pipefail` or bash's `-O extglob`. To zsh, `-O` takes none.
+  const takesNext = path.basename(program.text) === "zsh" ? /^[-+][A-Za-z]*o$/ : /^([-+][A-Za-z]*[oO]|--(rcfile|init-file))$/;
   for (let at = 0; at < words.length; at++) {
     const { text } = words[at]!;
     if (/^-[A-Za-z]*c[A-Za-z]*$/.test(text)) return words[at + 1] ?? null;
     if (!/^[-+]./.test(text) || text === "--") return null;
-    if (/^[-+][A-Za-z]*o$/.test(text)) at++; // Its value, as in `-euo pipefail`.
+    if (takesNext.test(text)) at++;
   }
-  return onStdin.length === 1 ? onStdin[0]! : null;
+  return onStdin.length === 1 && !onStdin[0]!.text.includes("\n") ? onStdin[0]! : null;
 }
 
 /** The shells that read a redirection in ways of their own, such as ksh's `>;` and fish's `>?`. The guard doesn't know them all, so a command given to one of them may have none. */
@@ -411,7 +419,8 @@ function lex(command: string, shell: Shell): Token[] {
       i++;
       for (const { text, heredoc } of waiting.splice(0)) {
         const written = command.slice(i).split("\n");
-        const indent = text === "<<-" ? /^\t+/ : text === "<<#" ? /^[ \t]+/ : null; // The shell takes the tabs, and only tabs, off each line of a `<<-`, its last one too. ksh takes spaces off those of a `<<#` as well.
+        // The shell takes the tabs, and only tabs, off each line of a `<<-`, its last one too. ksh takes tabs and spaces off those of a `<<#`, but no more than its first line has.
+        const indent = text === "<<-" ? /^\t+/ : text === "<<#" ? new RegExp(`^[ \\t]{0,${/^[ \t]*/.exec(written[0]!)![0].length}}`) : null;
         const lines = indent !== null ? written.map((line) => line.replace(indent, "")) : written;
         const found = lines.indexOf(heredoc!.delimiter);
         if (found < 0 && !shell.openHeredocs) throw new Unreadable();
@@ -461,9 +470,9 @@ function lex(command: string, shell: Shell): Token[] {
         const start = i;
         while (i < command.length && !" \t\n;&|()<>".includes(command[i]!)) i++;
         const raw = command.slice(start, i);
-        const delimiter = raw.replace(/['"\\]/g, "");
-        if (delimiter === "") throw new Unreadable();
-        redir.heredoc = { delimiter, body: "", quoted: delimiter !== raw };
+        const unquoted = raw.replace(/['"\\]/g, "");
+        if (unquoted === "") throw new Unreadable();
+        redir.heredoc = { delimiter: shell.quotedEnds ? raw : unquoted, body: "", quoted: unquoted !== raw };
         waiting.push(redir);
       }
     } else if (char === "'") {
@@ -829,7 +838,6 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
  */
 function* runBy(words: Word[]): Generator<string> {
   const texts = words.map((word) => word.text);
-  const raws = words.map((word) => word.raw);
   for (let at = 0; at < texts.length; at++) {
     const text = texts[at]!;
     const name = path.basename(text);
