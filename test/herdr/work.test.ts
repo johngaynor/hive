@@ -20,14 +20,14 @@ const SIGNAL = "-52 dBm · noise -94 dBm";
 /** What each read of a round answers, in the order the Work block asks them: tests.ts, this computer, its Wi-Fi and the latency. */
 const ROUND = [says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI, LATENCY(18)];
 
-/** What Herdr is asked to do for each choice: the Vibe blocks, with Agents and the chat in the middle, hidden or shown, and the Work block the other way round. Work then shows the terminals, and Vibe leaves the view that shows as it is. */
+/** What Herdr is asked to do for each choice: the Vibe blocks, with the chat in the middle and Agents in the side, hidden or shown, and the Work block the other way round. Work then shows the terminals, and Vibe leaves the view that shows as it is. */
 const RUNS = (choice: "vibe" | "work") => {
   const [vibe, work] = choice === "work" ? ["layout.hide", "layout.show"] : ["layout.show", "layout.hide"];
   const terminals = choice === "work" ? [["layout.select", { stack: "right-body", child: "work" }]] : [];
-  return [...["hive-tests", "hive-services", "hive-limits", "middle"].map((id) => [vibe, { id }]), [work, { id: "hive-work" }], ...terminals];
+  return [...["hive-tests", "hive-services", "hive-limits", "middle", "side"].map((id) => [vibe, { id }]), [work, { id: "hive-work" }], ...terminals];
 };
-/** What Herdr is asked to do in hive-v2: show Vibe's sidebar, hide the middle and the Work block, and show the terminals. */
-const V2_RUNS = [...RUNS("vibe").slice(0, 3), ["layout.hide", { id: "middle" }], ["layout.hide", { id: "hive-work" }], ["layout.select", { stack: "right-body", child: "work" }]];
+/** What Herdr is asked to do in hive-v2: show Vibe's sidebar, hide the middle, the side and the Work block, and show the terminals. */
+const V2_RUNS = [...RUNS("vibe").slice(0, 3), ["layout.hide", { id: "middle" }], ["layout.hide", { id: "side" }], ["layout.hide", { id: "hive-work" }], ["layout.select", { stack: "right-body", child: "work" }]];
 /** Those of the bar's block, which bar.test.ts checks, are left out. */
 const layoutRuns = () => world.runs.filter(([what, asked]: [string, { id?: string }]) => (what === "layout.hide" || what === "layout.show" || what === "layout.select") && asked?.id !== "hive-bar");
 const selects = () => world.runs.filter(([what]: [string]) => what === "layout.select");
@@ -94,7 +94,7 @@ for (const [choice, from] of [["work", "vibe"], ["vibe", "work"]] as const) {
 
 /** Each row is the layout of hive on, from which V2 is clicked. */
 for (const from of ["vibe", "work"] as const) {
-  test(`in ${from}, a click on V2 in the row of tabs has Herdr switch to the layout hive-v2, shows Vibe's sidebar and the terminals there with the middle hidden, and keeps ${from} for the way back`, async () => {
+  test(`in ${from}, a click on V2 in the row of tabs has Herdr switch to the layout hive-v2, shows Vibe's sidebar and the terminals there with the middle and the side hidden, and keeps ${from} for the way back`, async () => {
     await start(from);
     world.layout = stack(from === "work" ? "work" : "dashboard");
     world.answer = (what: string) => {
