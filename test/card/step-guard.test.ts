@@ -1088,6 +1088,38 @@ const GUARDED: [command: string, says: string][] = [
   ["for f in a b; do git log --output=x; done", "refused"],
   ["watch -n 5 git push origin main", "refused"],
   ["bash <<< 'git log --output=x'", "refused"],
+  ["git log -1 --output=/tmp/claude/x", "refused"],
+  ["git log -1 --output ../x", "refused"],
+  ["git show --outp=../x", "refused"],
+  ["git diff --output=../x", "refused"],
+  ["git log -1 --output=log.txt", "refused"],
+  // git's -O, which reads a file for the order of a diff, only from the folder.
+  ["git diff -O../outside.txt HEAD~1", "refused"],
+  ["git log -p -O../outside.txt", "refused"],
+  ["git log -O ../outside.txt", "refused"],
+  ["git log -pO../outside.txt", "refused"],
+  ["git show -O../outside.txt", "refused"],
+  ["git show -O/etc/hosts", "refused"],
+  ["git log -Ooutside-link", "refused"],
+  ["git log -O$HOME/x", "refused"],
+  ["git log -U -O../outside.txt", "refused"],
+  ["git log -p -O 2>&1 ../outside.txt", "refused"],
+  ["git log -p{S,O../outside.txt}", "refused"],
+  ["cd src && git log -Oorder.txt", "refused"],
+  ["timeout 5 git log -O../outside.txt", "refused"],
+  ["git diff -Oorder.txt HEAD~1", "nothing"],
+  ["git log -O order.txt", "nothing"],
+  // What looks like an option can be the value of the one before it, so the word after it is still read.
+  ["git log --author -S -O../outside.txt", "refused"],
+  ["git log --author -O --output=x", "refused"],
+  ["git diff --src-prefix -S ../outside.txt README.md", "refused"],
+  // An O in the value of another option, which as -O would name a file outside.
+  ...["diff", "log", "show"].flatMap((sub) => [..."SGIUMCBXl", ...(sub === "diff" ? "" : "Ln")].map((letter): [string, string] => [`git ${sub} -${letter}O/etc`, "nothing"])),
+  ["git log -SOther", "nothing"],
+  ["git log -S Other", "nothing"],
+  ["git log --oneline -5", "nothing"],
+  ["git log --author=O", "nothing"],
+  ["git show HEAD~1:README.md", "nothing"],
   // The file of a redirection, which can sit anywhere in a command, is none of its words.
   ["2>&1 git log --output=x", "refused"],
   [">x git show --output=y", "refused"],
@@ -1195,6 +1227,9 @@ const GUARDED: [command: string, says: string][] = [
   ["git diff HEAD@{1}..HEAD@{2}", "nothing"],
 ];
 
+/** Commands that run only in the card's own folder, with the git folders that the session began with. */
+const PLACED = ["git fetch origin", "gh pr view 1", "hive test", "hive test watch", "hive test --changed"];
+
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
   const { args, folder, checkout } = await cardSession(t);
   const outsideFile = path.join(path.dirname(folder), "outside.txt");
@@ -1217,6 +1252,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
+  for (const command of ["git log -O../outside.txt", "cd src && git log -O order.txt"]) assert.match(await guardWhy(args, folder, { command }), /as in `git diff -Oorder\.txt`, with no `cd` before it/, `and so does that of ${command}`);
   for (const command of ["git show $sha", "git log --out{put,}=x"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word out .* a commit by its name or hash, .* an option by its full name/,`and so does that of ${command}`);
   assert.match(await guardWhy(args, folder, { command: "git add src/{a,b}.ts" }), /^Write each word out/, "a brace expansion is refused with how to do without it");
   // A session that may change files but push nothing, as research's, is guarded the same.
@@ -1226,20 +1262,27 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   await runStep(factory, factory.steps.research!, newRun("A card", edits));
   assert.equal(await guardSays(research.calls()[0]!.args, edits, { command: "git restore --pathspec-from-file=../outside.txt" }), "refused", "research's session reads no file outside its folder through git");
   assert.equal(await guardSays(args, folder, { command: "cat ~/.hive/name", dangerouslyDisableSandbox: true }), "refused", "no command runs outside the sandbox when it asks to");
-  for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, checkout, { command }), "refused", `${command} runs only in the card's folder`);
+  for (const command of PLACED) assert.equal(await guardSays(args, checkout, { command }), "refused", `${command} runs only in the card's folder`);
+  const below = path.join(folder, "below");
+  mkdirSync(below);
+  assert.match(await guardWhy(args, below, { command: "hive test" }), /^hive test runs only in the card's own folder, not in one below it, /);
   const dotGit = path.join(folder, ".git");
   const own = readFileSync(dotGit, "utf8");
   writeFileSync(dotGit, `gitdir: ${path.join(checkout, ".git")}\n`); // As an agent could, to have git run the hooks and settings of another git folder.
-  for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the git folder that the session began with`);
+  for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the git folder that the session began with`);
   writeFileSync(dotGit, own);
   // As an agent could, to have git take its settings and hooks from a folder of its own, if the sandbox let it write there.
   const commondir = path.join(git(folder, "rev-parse", "--path-format=absolute", "--git-dir"), "commondir");
   const shared = readFileSync(commondir, "utf8");
   mkdirSync(path.join(folder, "settings"));
   writeFileSync(commondir, `${path.join(folder, "settings")}\n`);
-  for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the shared git folder that the session began with`);
+  for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the shared git folder that the session began with`);
   writeFileSync(commondir, shared);
-  assert.equal(await guardSays(args, folder, { command: "git fetch origin" }), "nothing", "and runs again once it has that");
+  const gitDir = path.dirname(commondir);
+  renameSync(gitDir, `${gitDir}-moved`);
+  for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} doesn't run once the git folder is gone`);
+  renameSync(`${gitDir}-moved`, gitDir);
+  for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "nothing", `${command} runs again once it has that`);
 });
 
 /** Each row is a gh command with a body of many lines, what the guard hands Claude Code in its place before the path of the file with the body, and the body that the file holds. */

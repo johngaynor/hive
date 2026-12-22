@@ -1,0 +1,272 @@
+// Notes where the git folders of a worktree are as hive makes it, and refuses to
+// go on there once the worktree leads to others. Whoever can write the
+// worktree's .git could otherwise have hive's git, which runs outside every
+// sandbox, obey the settings of a git folder of their own. The notes are in
+// ~/.hive, where nothing in a sandbox can write. This only reads files, and
+// starts no git.
+
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { HiveError, saidBy } from "../error.ts";
+import { hiveFolder, read, save } from "../files.ts";
+import { plain } from "../plain.ts";
+
+/** A checkout and its git folders, as they are to be. */
+export interface GitPlace {
+  folder: string;
+  /** Its own git folder. */
+  gitDir: string;
+  /** The one that all the repo's worktrees share, where git finds their settings and hooks. */
+  commonDir: string;
+}
+
+/** The file that leads elsewhere than it is to, and where, or null when it leads nowhere. When it can't be read as a path, `unread` says why. */
+export interface Astray {
+  file: ".git" | "commondir";
+  to: string | null;
+  unread?: string;
+}
+
+/** That hive runs no git in a worktree, since it leads to other git folders than hive noted, or its note can't be read. */
+export class NoGitThere extends HiveError {}
+
+/** That git can't go through the worktrees of a repo, since the commondir of one of them can't be read or names no folder. git fails at such a one, or waits for good when it is a named pipe, whichever worktree it is asked about. */
+export class NoListing extends HiveError {
+  /** The shared git folder of the repo. */
+  shared: string;
+
+  constructor(message: string, shared: string) {
+    super(message);
+    this.shared = shared;
+  }
+}
+
+/** The folder of ~/.hive that has the notes. */
+const PLACES = "git-places";
+
+/** Notes where the worktree in `folder`, which hive has just made, has its git folders, over any older note. Only what makes a worktree may call it, since a .git that was replaced later would be noted as the right one. */
+export function notePlace(folder: string): void {
+  const gitDir = real(gitDirOf(folder));
+  const place: GitPlace = { folder: real(folder), gitDir, commonDir: real(commonDirOf(gitDir)) };
+  hiveFolder(PLACES);
+  save(noteOf(place.folder), `${JSON.stringify(place, null, 2)}\n`);
+}
+
+/** Removes the note of the worktree that was in `folder`, if there is one. */
+export function forgetPlace(folder: string): void {
+  rmSync(noteOf(realOrGone(folder)), { force: true });
+}
+
+/**
+ * Throws a NoGitThere when `folder` is in a worktree that hive noted, and that no
+ * longer leads to its git folders. It goes by the nearest folder upwards with a
+ * note, whatever .git is on the way there, since git passes by one that it can't
+ * use. A worktree with no note is let be, and gets none. So is a folder that
+ * can't be entered, where no git can start either.
+ */
+export function checkPlace(folder: string): void {
+  let at: string;
+  try {
+    at = real(folder);
+    lstatSync(path.join(at, ".git"), { throwIfNoEntry: false });
+  } catch {
+    return;
+  }
+  for (; ; at = path.dirname(at)) {
+    const place = notedIn(at);
+    if (place !== null) {
+      const astray = leadsAstray(place);
+      if (astray !== null) throw new NoGitThere(refusal(place, astray));
+      return;
+    }
+    if (path.dirname(at) === at) return;
+  }
+}
+
+/** Throws a NoListing when git can't go through the worktrees of the repo that `folder` is in, as it does to list them, to make or remove one, to delete a branch and to fetch. It looks at each of them, with a note or without. */
+export function checkListing(folder: string): void {
+  const shared = sharedBy(folder);
+  if (shared === null) return;
+  for (const { gitDir } of worktreesIn(shared)) {
+    const common = namedBy(() => commonDirOf(gitDir));
+    if (common.to !== null && realOf(common.to) !== null) continue;
+    const file = path.join(gitDir, "commondir");
+    throw new NoListing(`git can't go through the worktrees of the repo, since the commondir of ${gitDir} ${leads(file, common)}, and should lead to ${shared}. To put it right, make ${file} a file with only this line: "${shared}".`, shared);
+  }
+}
+
+/** The worktrees of the repo whose shared git folder is `shared`, as `git worktree list` gives them, but with no git: each one's own git folder, its folder, and its branch, or null when it is on none, or HEAD names one that git's rules refuse. git leaves out one whose gitdir can't be read too. */
+export function worktreesIn(shared: string): { gitDir: string; folder: string; branch: string | null }[] {
+  let names: string[];
+  try {
+    names = readdirSync(path.join(shared, "worktrees"));
+  } catch {
+    return []; // It has none, or git can't open the folder either.
+  }
+  return names.flatMap((name) => {
+    const gitDir = path.join(shared, "worktrees", name);
+    const dotGit = tried(() => lineOf(path.join(gitDir, "gitdir"), ""));
+    if (dotGit === null) return [];
+    const folder = (path.isAbsolute(dotGit) ? dotGit : path.resolve(gitDir, dotGit)).replace(/\/\.git$/, "");
+    const branch = tried(() => lineOf(path.join(gitDir, "HEAD"), "ref: refs/heads/"));
+    return [{ gitDir, folder, branch: branch !== null && canBeBranch(branch) ? branch : null }];
+  });
+}
+
+/** What no name of a branch has, by the rules of `git check-ref-format --branch`. */
+const NO_BRANCH = [/^-/, /^HEAD$/, /[\0-\x20\x7f~^:?*[\\]/, /\.\./, /@\{/, /\.$/, /(^|\/)(\.|\/|$)/, /\.lock(\/|$)/];
+
+/** Whether git's rules let a branch have this name. Another in HEAD could have gh take it for something else, such as the URL of a pull request of another repo. */
+function canBeBranch(name: string): boolean {
+  return !NO_BRANCH.some((rule) => rule.test(name));
+}
+
+/** The shared git folder of the repo that `folder` is in, or null when it is in none, or its files don't say. */
+function sharedBy(folder: string): string | null {
+  return tried(() => {
+    let at = real(folder);
+    while (lstatSync(path.join(at, ".git"), { throwIfNoEntry: false }) === undefined) {
+      if (path.dirname(at) === at) throw new NamesNone(`${folder} is in no repo`);
+      at = path.dirname(at);
+    }
+    return real(commonDirOf(real(gitDirOf(at))));
+  });
+}
+
+/**
+ * Which file has the checkout lead to other git folders than those of `place`, or
+ * null when none does. One whose .git still names its own git folder, where that
+ * is gone or can't be opened, isn't astray: git can't use it either.
+ */
+export function leadsAstray({ folder, gitDir, commonDir }: GitPlace): Astray | null {
+  const named = namedBy(() => gitDirOf(folder));
+  if (named.to === null) return { file: ".git", ...named };
+  const [own, noted] = [realOf(named.to), realOf(gitDir)];
+  if (own === null && noted === null && path.normalize(named.to) === gitDir) return null; // With git's setting for relative paths, it names it with .. in it.
+  if (own === null || own !== noted) return { file: ".git", ...named };
+  const common = namedBy(() => commonDirOf(own));
+  const shared = common.to === null ? null : realOf(common.to);
+  return shared !== null && shared === realOf(commonDir) ? null : { file: "commondir", ...common };
+}
+
+/** What `find` gives as where a file leads, or null when it fails, with why when that is not that the file is gone or names nothing. */
+function namedBy(find: () => string): Omit<Astray, "file"> {
+  try {
+    return { to: find() };
+  } catch (error) {
+    return error instanceof NamesNone || (error as NodeJS.ErrnoException).code === "ENOENT" ? { to: null } : { to: null, unread: saidBy(error) };
+  }
+}
+
+/** That a .git or commondir names no folder. */
+class NamesNone extends Error {}
+
+/** What to say of a worktree that leads astray, on one line, since the watch lists it so. */
+function refusal({ folder, gitDir, commonDir }: GitPlace, astray: Astray): string {
+  const { whose, at, should, line } =
+    astray.file === ".git"
+      ? { whose: "its .git", at: path.join(folder, ".git"), should: gitDir, line: `gitdir: ${gitDir}` }
+      : { whose: "the commondir of its git folder", at: path.join(gitDir, "commondir"), should: commonDir, line: commonDir };
+  return `hive runs no git in the worktree ${folder}, since ${whose} ${leads(at, astray)}, and should lead to ${should}. Something has changed it since hive made the worktree, and git would obey the settings there. To put it right, make ${at} a file with only this line: "${line}". If you changed it yourself, as with git worktree repair after you moved the repo, remove hive's note of where it led instead: "${noteOf(folder)}".`;
+}
+
+/** What to say of where the .git or commondir at `at` leads. */
+function leads(at: string, { to, unread }: Omit<Astray, "file">): string {
+  return unread !== undefined ? `can't be read as a path (${unread})` : to === null ? "leads to no git folder" : leadsTo(at, to);
+}
+
+/** How the .git or commondir at `at` leads to `to`. That is `at` itself when it is a folder or a link to one, and also when it is a file that names itself. Of a link to a file, it says where the link leads and not what the file has, since whoever made the link may not be able to read that file, such as one with a key in it. */
+function leadsTo(at: string, to: string): string {
+  const own = lstatSync(at, { throwIfNoEntry: false }); // There is none when a git folder has no commondir.
+  if (own?.isSymbolicLink()) return `is a link that leads to ${shown(realOf(at) ?? at)}`;
+  return to === at && own?.isDirectory() ? "is a folder itself" : `leads to ${shown(to)}`;
+}
+
+/** How much of a path from a .git or commondir is shown. */
+const LONGEST = 300;
+
+/** The path that a .git or commondir names, in quotes, on one line, with a sign for each control character, and cut when it is long. Anyone may have written it, and what hive says of it is also in what a chat in a space's folder is told. */
+function shown(to: string): string {
+  const whole = [...to];
+  const cut = whole.length > LONGEST ? `${whole.slice(0, LONGEST).join("")}…` : to;
+  const signs = cut.replace(/[\t\n\r]/g, (mark) => String.fromCharCode(0x2400 + mark.charCodeAt(0))).replace(/[\u2028\u2029]/g, "�"); // plain leaves these.
+  return `"${plain(signs).replace(/["\\]/g, "\\$&")}"`; // Without a \ before each \ too, one before a quote would seem to end the path there.
+}
+
+/**
+ * The note of the worktree in `folder`, a real path, or null when it has none.
+ * Throws a NoGitThere when the note can't be read. When it can't be told whether
+ * there is one, as when ~/.hive is closed, only a folder whose .git is a file may
+ * have one: a repo's main folder, which has none, works on then.
+ */
+function notedIn(folder: string): GitPlace | null {
+  const file = noteOf(folder);
+  try {
+    const text = read(file);
+    return text === null ? null : { ...(JSON.parse(text) as GitPlace), folder };
+  } catch (error) {
+    const isSeen = tried(() => (lstatSync(file), file)) !== null;
+    if (!isSeen && !lstatSync(path.join(folder, ".git"), { throwIfNoEntry: false })?.isFile()) return null;
+    throw new NoGitThere(`hive runs no git in ${folder}, since its note of where the git folder is, ${file}, can't be read: ${saidBy(error)}.`);
+  }
+}
+
+/** The file with the note of the worktree in `folder`, a real path. */
+function noteOf(folder: string): string {
+  return path.join(homedir(), ".hive", PLACES, `${createHash("sha256").update(folder).digest("hex")}.json`);
+}
+
+/** The git folder that the .git of `folder` is or names. */
+function gitDirOf(folder: string): string {
+  const dotGit = path.join(folder, ".git");
+  if (statSync(dotGit).isDirectory()) return dotGit;
+  return from(folder, lineOf(dotGit, "gitdir: "));
+}
+
+/** The shared git folder that the git folder `gitDir`, a real path, names. A repo's own names none, and is that itself. */
+function commonDirOf(gitDir: string): string {
+  const file = path.join(gitDir, "commondir");
+  return lstatSync(file, { throwIfNoEntry: false }) === undefined ? gitDir : from(gitDir, lineOf(file, ""));
+}
+
+/** The path `to`, as a file in `folder` names it. Each .. stays in it, which path.resolve would take off as text: after a link, the system goes up from where the link leads, and git goes by that. */
+function from(folder: string, to: string): string {
+  return path.isAbsolute(to) ? to : `${folder}/${to}`;
+}
+
+/** What the file has after `start`, just as git takes it: all of it but the ends of lines at its end. Git keeps a space there, so that it names another folder. Throws when it is no regular file, before it reads any of it, since a read of a pipe or a device may never end. Throws too when the file isn't UTF-8, since git goes by its bytes, and the text would name another folder, and when it has a NUL in it, where git takes the path to end. */
+function lineOf(file: string, start: string): string {
+  if (!statSync(file).isFile()) throw new Error("it is no regular file");
+  const bytes = readFileSync(file);
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error("it isn't UTF-8");
+  }
+  if (text.includes("\0")) throw new Error("it has a NUL in it");
+  const rest = text.slice(start.length).replace(/[\r\n]+$/, "");
+  if (!text.startsWith(start) || rest === "") throw new NamesNone(`${file} names no folder`);
+  return rest;
+}
+
+const real = (folder: string) => realpathSync.native(folder);
+
+/** The real path of a folder, or null when it is gone or can't be reached. */
+const realOf = (folder: string) => tried(() => real(folder));
+
+/** The real path of a folder, or what it was when the folder is gone. */
+function realOrGone(folder: string): string {
+  return tried(() => real(folder)) ?? (path.dirname(folder) === folder ? folder : path.join(realOrGone(path.dirname(folder)), path.basename(folder)));
+}
+
+/** What `find` gives, or null when it fails. */
+function tried(find: () => string): string | null {
+  try {
+    return find();
+  } catch {
+    return null;
+  }
+}
