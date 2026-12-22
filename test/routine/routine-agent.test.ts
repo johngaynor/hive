@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileOf } from "../../src/git/git.ts";
-import { throwawayOf } from "../../src/git/worktree.ts";
+import { makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
 import { readEnded } from "../../src/routine/ended.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { API_KEY, answered, clonedRepo, commands, event, fakeClaude, fakeKeychain, inSpace, linkSecondRepo, ownSpaceFolder, setAccount, setBilling, setEnv, subagentEvent, subagentStarted, swap } from "../fake-claude.ts";
@@ -20,6 +20,18 @@ test("hive do from the folder of a space with one repo does the routine on that 
   const file = /^The report is kept in (.*)$/m.exec(stdout)![1]!;
   assert.equal(path.dirname(path.dirname(file)), path.join(checkout, ".git/hive-reports"));
   assert.deepEqual(endedIn(checkout), { name: "flaky-tests", passed: 1, failed: 0, problem: null, card: { what: "none" } });
+});
+
+test("hive do starts no routine while the commondir of a card's worktree names no folder, and says what to put right, and nothing of a checkout that it never made", (t) => {
+  const claude = fakeClaude(t, []);
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  const file = path.join(checkout, ".git/worktrees/a-card/commondir");
+  writeFileSync(file, "/gone/too\n");
+  const { status, stdout, stderr } = hive(checkout, "do", "flaky-tests");
+  const shared = path.join(checkout, ".git");
+  assert.deepEqual([status, stdout, stderr], [1, "", `git can't go through the worktrees of the repo, since the commondir of ${path.dirname(file)} leads to "/gone/too", and should lead to ${shared}. To put it right, make ${file} a file with only this line: "${shared}".\n`]);
+  assert.deepEqual([claude.calls(), readdirSync(path.dirname(folder))], [[], ["a-card"]]);
 });
 
 /** Where hive is run in the cases on --repo: in the space's folder, or in the main folder of its repo web, and whether the space has the repo api too. */
