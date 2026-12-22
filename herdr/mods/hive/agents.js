@@ -4,12 +4,13 @@
 // in its folder. A click on one that waits for your answer shows what it asks,
 // in the Dashboard, and one on a stuck card why it is stuck. openCard does
 // that, for a click on a card in the Factories chart too. In the folder of a space
-// with several repos, it has the cards of all of them, each with its repo's name. The Dependencies tab beside it has the
-// open issues of the space's Linear team as cards in columns by how many steps they wait, and the Issues tab after that
-// lists them by status. issues.js reads and draws both.
+// with several repos, it has the cards of all of them, each with its repo's name.
 //
-// The panel, with its three tabs, is in a column of its own at the far right of
-// the window, which Work and V2 hide, as layout.js says.
+// It is the top one of the two sections in the column at the far right of the
+// window, which Work and V2 hide, as layout.js says. The one under it shows
+// Dependencies or Issues, the open issues of the space's Linear team, as
+// issues-section.js says. Each has a search box of its own, and this one's finds
+// cards. The two share the form of their heads, `head` and `pill` here.
 //
 // A card that is running has Stop, which runs `hive stop` in its folder. What
 // that says when it fails is under the card's line.
@@ -28,7 +29,7 @@ import { shownAs, stopOf } from "./answers.js";
 import { beeIn } from "./bee.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
-import { ACROSS_SAMPLES, Issues, MONO, READ, SAMPLES, activeSpace, body as issuesBody, dependenciesBody, numberWidth } from "./issues.js";
+import { MONO, numberWidth } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { small, tag } from "./switch.js";
 import { age, goTo, tabFor } from "./tabs.js";
@@ -36,8 +37,6 @@ import { NO_REPO } from "./watching.js";
 
 /** How often a card's time is drawn again, which counts in minutes. */
 const AGE_MS = 30_000;
-/** How often the open issues are read again, whichever tab shows, since the Issues tab always has their count. */
-const ISSUES_MS = 60_000;
 /** How long `hive stop` gets. It gives up by itself after about 20 seconds, and says why, so this is well over that. */
 const STOP_MS = 60_000;
 /** Below this width there is no room for the steps. The line under a card's title names the one it is on. */
@@ -45,8 +44,6 @@ const NO_STEPS = 400;
 /** The most bees that a working card's line starts with, one for each open subagent, and how big each is. */
 const MOST_BEES = 3;
 const BEE = 16;
-/** What draws each tab that lists the open issues. */
-const ISSUE_TABS = { deps: dependenciesBody, issues: issuesBody };
 
 /** The colour of each status. */
 export const COLORS = { Stuck: "ansi1", "No PR": "blocked", "Approve?": "blocked", Asking: "blocked", "See PR": "blocked", Working: "working", "On PR": "muted", Finished: "done" };
@@ -96,50 +93,20 @@ export class AgentsSection {
   constructor(cx) {
     this.search = InputState.new({ placeholder: "Search" });
     this.search.on("change", (_event, cx) => cx.notify());
-    /** Which list shows: the cards ("agents"), or the open issues of the space's Linear team, by how many steps they wait ("deps") or by status ("issues"). */
-    this.tab = "agents";
-    this.issues = new Issues();
     /** The presses of Stop, as stopOf in answers.js has them. */
     this.presses = new Map();
-    /** The id of the issue whose card the pointer is on in Dependencies, which lights it, its lines, the cards they join and those of its sub-issues, or null. */
-    this.lit = null;
     if (checking()) return;
     tellSent({}); // Herdr has just started, so no answer is on its way.
     cx.timer.every(AGE_MS, (cx) => {
       if (window()?.visible !== false) cx.notify();
     });
-    cx.timer.every(ISSUES_MS, (cx) => this.issues.open(cx));
   }
 
-  draw(t, _narrow, width, _height, cx) {
-    const at = seen();
-    const search = this.search.value();
-    this.issues.follow(cx);
-    const view = {
-      tab: this.tab,
-      width,
-      // Just after you go to another space, what was read is still of the one before, whose label isn't this one's.
-      issues: this.issues.state(at.space === activeSpace()?.id ? at.label ?? null : null),
-      pick: (tab, cx) => {
-        this.tab = tab;
-        if (tab in ISSUE_TABS) this.issues.open(cx);
-        cx.notify();
-      },
-      presses: this.presses,
-      stop: (card, cx) => this.stop(card, cx),
-      lit: {
-        id: this.lit,
-        enter: (id) => (this.lit = id),
-        // The pointer can come onto another card before it is said to have left this one, which then stays lit.
-        leave: (id) => {
-          if (this.lit === id) this.lit = null;
-        },
-      },
-    };
-    return section(t, this.search, at, search, width >= NO_STEPS, (cx) => {
+  draw(t, _narrow, width) {
+    return section(t, this.search, seen(), this.search.value(), width >= NO_STEPS, (cx) => {
       this.search.set_value("");
       cx.notify();
-    }, view);
+    }, { presses: this.presses, stop: (card, cx) => this.stop(card, cx) });
   }
 
   /** Runs hive stop for the card, unless that was pressed already, since a click can come before the button is drawn as dimmed. */
@@ -165,41 +132,29 @@ export class AgentsSection {
   /** All the cards are drawn only once: the check stops a drawing that takes too long. */
   samples(t) {
     const none = () => {};
-    const agents = { tab: "agents", width: 600, issues: READ, pick: none, presses: PRESSES, stop: none };
     return [
-      [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, "", agents],
-      [{ repo: "/code/api", cards: CARDS }, "csv", agents],
-      [{ repo: "/code/api", cards: CARDS }, "no such card", agents],
-      [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: { ...READ, list: null } }],
-      [{ repo: null, cards: [] }, "", agents],
-      [{ repo: null, repos: REPOS, cards: CARDS.slice(0, 3).map((card, i) => ({ ...card, repo: REPOS[i % 2].name })), noRepo: NO_REPO }, "", agents],
-      [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO }, "", agents],
-      [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO, unread: UNREAD }, "", agents],
-      [{ repo: null, cards: [], noRepo: NO_REPO }, "", agents],
-      ...SAMPLES.map(([tab, issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, width: 600, issues, pick: none }]),
-    ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
-  }
-
-  /** The issues in the folder of a space with several repos, apart from the others, which leave little room in one check. */
-  acrossSamples(t) {
-    const none = () => {};
-    return ACROSS_SAMPLES.map(([tab, issues, search], i) => div().id(`across-sample-${i}`).h(240).flex_none()
-      .child(section(t, this.search, { repo: null, repos: REPOS, cards: CARDS.slice(0, 3), noRepo: NO_REPO }, search, true, none, { tab, width: 600, issues, pick: none })));
+      [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, ""],
+      [{ repo: "/code/api", cards: CARDS }, "csv"],
+      [{ repo: "/code/api", cards: CARDS }, "no such card"],
+      [{ repo: "/code/api", cards: [] }, ""],
+      [{ repo: null, cards: [] }, ""],
+      [{ repo: null, repos: REPOS, cards: CARDS.slice(0, 3).map((card, i) => ({ ...card, repo: REPOS[i % 2].name })), noRepo: NO_REPO }, ""],
+      [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO }, ""],
+      [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO, unread: UNREAD }, ""],
+      [{ repo: null, cards: [], noRepo: NO_REPO }, ""],
+    ].map(([at, search], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, { presses: PRESSES, stop: none })));
   }
 }
 
 function section(t, box, at, search, steps, clear, view) {
   const answered = new Map(Object.entries(sent()));
   const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
-  const count = view.issues.list?.length ?? 0;
-  const top = head(t, box, cards.length, count, search, clear, view);
-  if (view.tab in ISSUE_TABS) return v_flex().size_full().bg(t.background).child(top).child(ISSUE_TABS[view.tab](t, view.issues, search, cards, view.width, view.lit));
   const shown = found(cards, search);
   const note = noteOf(at) ?? (shown.length === 0 && cards.length > 0 ? "No card matches the search." : null);
   // Of all the cards, and not only those the search finds, so that the column holds still as you type.
   const idWidth = numberWidth(cards.map(({ id }) => id));
   return v_flex().size_full().bg(t.background)
-    .child(top)
+    .child(head(t, "agents", [pill(t, "Agents", true, cards.length)], box, search, clear))
     .when(note !== null, (el) => el.child(div().flex_none().px(16).py(8).text_size(12).text_color(at.problem ? t.ansi1 : t.muted).child(note)))
     .children(unreadRepos(at).map((line) => div().flex_none().px(16).py(8).text_size(12).text_color(t.ansi1).child(line)))
     .child(v_flex().id("agents").flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar()
@@ -229,30 +184,28 @@ export function unreadNote({ repo, problem, noRepo }) {
   return null;
 }
 
-/** A tab of the head. The one that shows is the filled pill, with its count at its end. */
-function pill(t, name, shows, count, click) {
-  return h_flex().id(`tab-${name}`).flex_none().px(10).py(3).gap(6).items_center().rounded(6).cursor_pointer()
+/** A pill of a head, for this section and that of issues-section.js. The one whose list shows is filled, with its count at its end. With no `click`, a click on it does nothing. */
+export function pill(t, name, shows, count, click) {
+  return h_flex().id(`tab-${name}`).flex_none().px(10).py(3).gap(6).items_center().rounded(6)
     .when(shows, (el) => el.bg(t.foreground).text_color(t.background))
     .when(!shows, (el) => el.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
-    .on_click((_event, cx) => click(cx))
+    .when(click !== undefined, (el) => el.cursor_pointer().on_click((_event, cx) => click(cx)))
     .child(div().font_semibold().child(name))
     .when(count > 0, (el) => el.child(div().opacity(0.7).child(String(count))));
 }
 
-/** The three tabs, Agents, Dependencies and Issues, and the search box, which is for the list that shows. What is typed in it stays when another one is picked. Dependencies has no count, since it is of the issues that Issues counts. */
-function head(t, box, count, issues, search, clear, { tab, pick }) {
+/** The head of a section, this one's or that of issues-section.js: its `pills`, and its search box, `box`, with `search` in it, which Escape and × `clear`. The ids of the box and its × start with `id`. */
+export function head(t, id, pills, box, search, clear) {
   return h_flex().h(40).flex_none().pl(12).pr(12).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
-    .child(pill(t, "Agents", tab === "agents", count, (cx) => pick("agents", cx)))
-    .child(pill(t, "Dependencies", tab === "deps", 0, (cx) => pick("deps", cx)))
-    .child(pill(t, "Issues", tab === "issues", issues, (cx) => pick("issues", cx)))
-    .child(h_flex().id("agents-search").flex_1().min_w(0).h(26).pr(3).gap(2).items_center().rounded(6).border_1().border_color(t.border)
+    .children(pills)
+    .child(h_flex().id(`${id}-search`).flex_1().min_w(0).h(26).pr(3).gap(2).items_center().rounded(6).border_1().border_color(t.border)
       .on_key_down((event, cx) => {
         if (event.key !== "escape" || search === "") return;
         cx.stop_propagation();
         clear(cx);
       })
       .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground))
-      .when(search !== "", (el) => el.child(div().id("agents-clear").flex_none().px(5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+      .when(search !== "", (el) => el.child(div().id(`${id}-clear`).flex_none().px(5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .tooltip("Clear the search").on_click((_event, cx) => clear(cx)).child("×"))));
 }
 
