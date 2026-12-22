@@ -92,7 +92,7 @@ interface Event {
   usage_limit?: { resets_at?: number | null; rate_limit_type?: string };
   /** Of a `rate_limit_event`: whether the request was `rejected`, and when the limit resets. */
   rate_limit_info?: { status?: string; resetsAt?: number; rateLimitType?: string };
-  /** Of what a subagent says, does or is told: the call of the tool that started it. Null or not there for the session's own agent. */
+  /** Of a subagent's event, such as a tool that it uses: the call of the tool that started the subagent. Null or not there for the session's own agent. */
   parent_tool_use_id?: string | null;
   /** Beside a `parent_tool_use_id`, the subagent's description. */
   task_description?: string;

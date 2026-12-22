@@ -15,14 +15,14 @@ test("each line on what a subagent does starts with its description, and the age
     subagentStarted("one", defects),
     subagentEvent("one", defects, "user", { type: "text", text: "Read the change." }),
     subagentStarted("two", tests),
-    // The name is the one that it started with, whether or not its events say it.
+    // The name is the one that it started with, also when its events have none, or another.
     subagentEvent("one", undefined, "assistant", bash("echo hi")),
     subagentEvent("two", undefined, "assistant", { type: "text", text: "\nI'll read the tests.\nAll of them." }, { type: "tool_use", name: "Read", input: { file_path: `${checkout}/test/a.ts` } }),
     subagentEvent("one", defects, "user", { type: "tool_result", is_error: true, content: "Exit code 1\nNo such file" }),
     subagentEvent("one", defects, "assistant", { type: "text", text: " \n" }),
     event("assistant", bash("git diff")),
     `${JSON.stringify({ type: "system", subtype: "task_notification", tool_use_id: "one", status: "completed" })}\n`,
-    subagentEvent("one", undefined, "assistant", bash("echo late")),
+    subagentEvent("one", "Another description", "assistant", bash("echo late")),
     subagentEvent("two", tests, "assistant", bash("a".repeat(200))),
     subagentEvent("three", "Not seen to start\nbut named", "assistant", bash("echo three")),
     subagentStarted("four", "A command in the background", "local_bash"),
