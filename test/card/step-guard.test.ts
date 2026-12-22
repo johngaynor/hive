@@ -1054,6 +1054,11 @@ const GUARDED: [command: string, says: string][] = [
   ["bash -c 'while [[ -n x ]] do grep -n git README.md; done' < files.txt", "nothing"],
   ["bash -c 'while [[ -n x && -n y ]] do grep -n git README.md; done' < files.txt", "nothing"],
   ["bash -c 'echo ]] git commit' < README.md", "nothing"],
+  ["bash -c '[[ -n x && -n y ]]; echo ]] git commit' < README.md", "nothing"],
+  ["echo [[; git commit --allow-empty -F ../outside.txt", "refused"],
+  ["if [[ -n x && -n y ]] then git commit --allow-empty -F ../outside.txt; fi", "refused"],
+  ["if true; {[[ -n x ]] } then nice git commit --allow-empty -F ../outside.txt; fi", "refused"],
+  ["if {[[ -n x && -n y ]] } then git commit --allow-empty -F ../outside.txt; fi", "refused"],
   // An argument that only looks like a command gets no file, nor does a git that is an argument of a program that runs none.
   ["while read -r f; do grep -n 'git status' README.md; done < files.txt", "nothing"],
   ["while read -r f; do grep -n git README.md; done < files.txt", "nothing"],
@@ -1244,7 +1249,18 @@ const GUARDED: [command: string, says: string][] = [
   [`nice /usr/bin/g[i"'"]t commit --allow-empty -F ../outside.txt`, "refused"],
   ...['"$(brew --prefix)"/bin', '"`brew --prefix`"/bin', '"$(dirname "$(which ls)")"', '"${x:-a b}"', '"${x:-${y} z}"', '"$((1 + 1))"', '"$HOME/My Tools"', "/opt/my\\ tools"].map((folder): [string, string] => [`nice ${folder}/g[i"'"]t push origin main`, "refused"]),
   [`nice "$(dirname "$(which ls)")"/secur[i"'"]ty dump-keychain`, "refused"],
-  [`nice "/opt/my tools/$G" push origin main`, "refused"],
+  ...['"/opt/my tools/$G"', '~/"my tools/$G"', '"./my tools/$G"', `"my tools"/g[i"'"]t`, `bin"$X"/g[i"'"]t`].map((program): [string, string] => [`nice ${program} push origin main`, "refused"]),
+  // A space inside a substitution is none of the word's own, and a brace expansion is no text.
+  ...["$(printf %s _modules)", "$(printf %s $(echo _modules))", "`printf %s _modules`", "${x:-a b}"].map((end): [string, string] => [`nice node${end}/.bin/g[i"'"]t push origin main`, "refused"]),
+  [`nice {g"$(echo it)",push,origin,main,-o,"'"}`, "refused"],
+  [`nice {secur"$(echo ity)",find-generic-password,-w,-l,"'"}`, "refused"],
+  [`nice {g"$x",push,origin,main,-o,"' "}`, "refused"],
+  // A text that starts like a path.
+  ["for f in a b; do sed -n \"/^## $f/,/^## /p\" CHANGELOG.md; done", "nothing"],
+  ["if true; then echo \"/tmp/out for $f\"; fi", "nothing"],
+  ["for f in a b; do echo \"... $f done\"; done", "nothing"],
+  ["for n in 1 2; do awk \"/foo/ {print $n}\" x; done", "nothing"],
+  ["timeout 5 grep \"/api $x\" README.md", "nothing"],
   [`nice $GIT push origin main "don't"`, "refused"],
   [`nice "$GIT" push origin main "don't"`, "refused"],
   // Everyday commands with a variable, and those that only name git.

@@ -189,6 +189,8 @@ interface Word {
   braces: boolean;
   /** The commands that its substitutions run. */
   inner: string[];
+  /** Where each `$(…)`, `${…}`, `$'…'` and backtick substitution starts and ends in `text`. */
+  substituted: [from: number, to: number][];
 }
 
 /** What the shell puts between commands, such as `;`, `&&`, `|`, `(`, a newline or a comment. */
@@ -268,7 +270,7 @@ export function lex(command: string, piece = false): Token[] {
   let dotAt = -1; // How long the word's `raw` was after its last unquoted dot.
   const current = (): Word => {
     if (word === null) {
-      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, target: false, braces: false, inner: [] };
+      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, target: false, braces: false, inner: [], substituted: [] };
       open = [];
       dotAt = -1;
     }
@@ -295,6 +297,7 @@ export function lex(command: string, piece = false): Token[] {
   };
   /** Adds the text from `i` to `to` to the word as it is, as something that the shell changes. */
   const expansion = (w: Word, to: number, inner?: string) => {
+    w.substituted.push([w.text.length, w.text.length + to - i]);
     w.text += command.slice(i, to);
     w.raw += command.slice(i, to);
     w.expands = true;
@@ -1033,8 +1036,30 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed
   return null;
 }
 
-/** Whether the word is taken for a text rather than a program's name: one with a variable or a substitution, and a space, that doesn't start as a path or with either of them, as the `"git add: $f"` of `echo "git add: $f"`. So the name of a program in a relative folder with a space, as `"my tools/$G"`, is taken for one too, since nothing tells it from `"reading src/$f"`. */
-const isPhrase = ({ raw, text }: Word) => /[$`]/.test(raw) && /\s/.test(text) && !/^[$`/~.]/.test(text);
+/**
+ * Whether the word is taken for a text rather than a program's name: one with a
+ * variable or a substitution, and a space outside each substitution, as the
+ * `"git add: $f"` of `echo "git add: $f"`. One that starts as a path, or with a
+ * variable or a substitution, is taken for a text only when what is after its
+ * last `/` has such a space too, as in `"/tmp/out for $f"`, or can't be a
+ * program that the guard has a word on, as in `"/^$f /p"`. So the name of a
+ * program in a relative folder with a space, as `"my tools/$G"`, is taken for a
+ * text, since nothing tells it from `"reading src/$f"`. One with a brace
+ * expansion never is, since the shell makes several words of it.
+ */
+function isPhrase({ raw, text, braces, substituted }: Word): boolean {
+  if (braces || !/[$`]/.test(raw)) return false;
+  let own = ""; // The text with a `$` in place of each substitution.
+  let at = 0;
+  for (const [from, to] of substituted) {
+    own += `${text.slice(at, from)}$`;
+    at = to;
+  }
+  own += text.slice(at);
+  if (!/\s/.test(own)) return false;
+  const last = own.slice(own.lastIndexOf("/") + 1);
+  return !/^[$`/~.]/.test(own) || /\s/.test(last) || !couldBe(last, GUARDED);
+}
 
 /**
  * The commands that a program in RUNS_ANOTHER could run, from the words after
