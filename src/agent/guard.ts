@@ -805,7 +805,7 @@ function kindOf(part: Token[], piece = false): Kind | null {
     const isRun = here.size > 0 && runsStdin(words.filter((word) => !here.has(word)));
     if (texts.some((text) => isGuarded(text, piece || !isRun))) return "hidden";
     const given = textOf(name, rest);
-    for (const text of runBy(name, rest)) if (isGuarded(text, piece || !(JOINS_WORDS.has(name) || text === given))) return "hidden";
+    for (const text of runBy(rest)) if (isGuarded(text, piece || !(JOINS_WORDS.has(name) || text === given))) return "hidden";
     return null;
   }
   if (name === "security") return "security";
@@ -1033,60 +1033,6 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed
   return null;
 }
 
-/** The words of the shell that a command can start after also when other words stand before them, as in `function f { git log; }` or `if [[ -n x ]] then git log`. */
-const RESTARTS = new Set(["{", "}", "do", "then", "else", "elif", "always", "]]"]);
-
-/** The programs in RUNS_ANOTHER whose words are texts, scripts and their arguments, and no program's name. */
-const TAKES_SCRIPT = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "osascript", "eval", "source", "."]);
-
-/**
- * Which of the words after `program`, which is in RUNS_ANOTHER, are only
- * arguments of a plain program before them, as all after `echo` are in
- * `do echo "git add: $f"`, and so can't be a program themselves. A word's text
- * can't tell the two apart, since a variable in it can hold anything, but its
- * place can. A plain program is a name written out, with no quotes, that isn't
- * in RUNS_ANOTHER. Where the guard can't tell whether a word is one, as right
- * after an option, whose value it could be, it isn't taken for one.
- */
-function areArguments(program: string, words: Word[]): boolean[] {
-  let after: "wrapper" | "plain" | "script" = "wrapper"; // What the next word is after.
-  let inFind = false; // Whether `find` came before, which can run a command after another.
-  let own = 0; // How many words of its own the wrapper still takes before the command, as `timeout 5 …` does.
-  let isValue = false; // Whether the next word could be the value of an option.
-  const enter = (name: string) => {
-    after = name === "script" ? name : name === "find" || TAKES_SCRIPT.has(name) || !(RUNS_ANOTHER.has(name) || COMES_BEFORE.has(name)) ? "plain" : "wrapper";
-    if (name === "find") inFind = true;
-    own = ["timeout", "gtimeout", "repeat"].includes(name) ? 1 : 0;
-    isValue = false;
-  };
-  enter(program);
-  return words.map((given) => {
-    let word = given;
-    if (RESTARTS.has(word.raw)) {
-      enter("{");
-      return false;
-    }
-    if (word.raw.startsWith("{") && word.raw !== "{}" && !word.braces) {
-      enter("{"); // zsh's brace with no space after it.
-      word = unbraced(word);
-    }
-    const { raw, text, quoted, expands, braces } = word;
-    const isArgument = after === "plain";
-    if (inFind && (braces || /^-(exec|ok)/.test(text) || (text.startsWith("-") && expands))) enter("{"); // Each of its commands is after an `-exec`, `-execdir`, `-ok` or `-okdir`.
-    if (isArgument || after === "script") return isArgument; // `script` has a file of its own before the command, on a Mac.
-    if (isValue && !text.startsWith("-")) isValue = false;
-    else if (text.startsWith("-")) isValue = braces || /[$`*?[]/.test(raw) || !(text === "--" || /^-[^-].*=|^--[^=]+=|^-[^-]*[^A-Za-z-]$/.test(text)); // One such as `-n5`, `-I{}` or `--user=x` has its value already.
-    else if (isAssignment(word)) return false;
-    else if (own > 0) own--;
-    else if (["[", "[[", ":"].includes(raw)) enter(raw);
-    else {
-      const name = path.basename(text).toLowerCase(); // A Mac's disk usually ignores case.
-      if (!quoted && !expands && (RUNS_ANOTHER.has(name) || /^(\.{0,2}\/)?[A-Za-z][\w./+@:-]*$/.test(text))) enter(name);
-    }
-    return false;
-  });
-}
-
 /**
  * The commands that a program in RUNS_ANOTHER could run, from the words after
  * it, for `kindOf`, and for `readsBehind` when the program joins them: those
@@ -1103,23 +1049,19 @@ function areArguments(program: string, words: Word[]): boolean[] {
  * each word as a start would make the work grow with the square of the words
  * at each wrapper. Each is also given as it is written, for the programs that
  * don't read their words once more, such as `nice`: with its quotes off, a
- * quoted `'` would hide the words after it. But one that starts at a text with a
- * variable that is only an argument, as the `"git add: $f"` of
- * `echo "git add: $f"`, isn't, since a program with a variable in its name could
- * be any. Each is made only as it is read, so that once the guard has spent its
- * budget on the command, no more are made.
+ * quoted `'` would hide the words after it. Each is made only as it is read, so
+ * that once the guard has spent its budget on the command, no more are made.
  */
-function* runBy(program: string, words: Word[]): Generator<string> {
+function* runBy(words: Word[]): Generator<string> {
   const texts = words.map((word) => word.text);
   const raws = words.map((word) => word.raw);
-  const isArgument = areArguments(program, words);
   for (let at = 0; at < texts.length; at++) {
     const text = texts[at]!;
     const name = path.basename(text);
     if (GUARDED.includes(name) || !/^[\w@%+=:,./-]+$/.test(text) || isAssignment(words[at]!) || /^[A-Za-z_]\w*\+?=/.test(text) || WORDS_FROM_ELSEWHERE.has(name) || MOVES.has(name)) {
       const [asRead, asWritten] = [texts.slice(at).join(" "), raws.slice(at).join(" ")];
       yield asRead;
-      if (asWritten !== asRead && !(isArgument[at]! && /[$`]/.test(raws[at]!) && /\s/.test(text))) yield asWritten;
+      if (asWritten !== asRead) yield asWritten;
     }
   }
   yield* texts;
@@ -1167,7 +1109,7 @@ function readsBehind(words: Word[], pieces: boolean, place: Place, cwd: string, 
     } else if (SHELLS.has(program) || JOINS_WORDS.has(program) || program === "env") {
       const rest = after();
       const given = program === "env" ? splitByEnv(rest) : textOf(program, rest);
-      const texts = JOINS_WORDS.has(program) ? runBy(program, rest) : given === null || given === undefined ? [] : [given];
+      const texts = JOINS_WORDS.has(program) ? runBy(rest) : given === null || given === undefined ? [] : [given];
       for (const text of texts) {
         const why = gitReadsOf(text, place, cwd, moved, stdin);
         if (why !== null) return { why, moved };
