@@ -35,7 +35,7 @@ The spec 0.2.0 has hooks, and shared settings, blueprints and workers that a fac
 | `workers/<name>/worker.md` | `hooks`, also an empty list | `workers/<name>: it has hooks, which hive can't run yet` |
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
 | `factory.yaml`, in a step | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
-| `factory.yaml`, in a `blueprint` that extends | `params`, `staffing`, `workers` or `gateOverrides` | `factory.yaml blueprint: it has staffing, which hive can't read yet`, one for each |
+| `factory.yaml`, in a `blueprint` that extends | `params`, `staffing` or `workers` | `factory.yaml blueprint: it has staffing, which hive can't read yet`, one for each |
 | `workers/<name>/worker.md`, in a worker that extends | `params` | `workers/<name>: it has params, which hive can't read yet` |
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
 
@@ -133,13 +133,33 @@ What a card gets comes from here:
 
 | From the import | From the factory itself |
 | -- | -- |
-| The whole blueprint, with hive's own `x-` keys, such as `x-may` | `name`, `repositories`, `workerDefaults` and every other key of `factory.yaml` |
+| The whole blueprint, with hive's own `x-` keys, such as `x-may`, and with its gates as `gateOverrides` changes them | `name`, `repositories`, `workerDefaults` and every other key of `factory.yaml` |
 | Each prompt file that the blueprint's steps name | The workers in its own `workers/` |
 | The workers that it selects | |
 
 The import's own `workerDefaults` don't come with it. So a shared worker with no model of its own runs on the one in the factory's `workerDefaults`.
 
-**hive expands such a factory into a plain one,** with no `extends` and no `imports/`, and a card goes through that. It does so for `hive run`, the watch, `hive show`, `hive factories`, `hive space new` and `hive space factory`. A factory that imports and extends nothing is read from its own folder, as ever.
+**A factory can change the gates of the blueprint that it extends,** with `gateOverrides`, by the step and then the gate. With this one, hive asks at the plan step of every card, and not only of one with [the gate's label](step-keys.md#asking-at-a-gate-only-by-a-label):
+
+```yaml
+blueprint:
+  extends: base/default
+  gateOverrides:
+    plan:
+      approve-plan: { when: "" }
+```
+
+| What is written | What the gate then is |
+| -- | -- |
+| `null` | Gone. A step with no gate left has no `gates` |
+| `prompt` or `outputs`, for a gate that the step has | The same gate, with that text in place of the import's |
+| A `when` with text, for a gate that the step has | The same gate, with that text in place of the import's. Its `x-label` stays, so hive asks the same cards as before |
+| `when: ""`, or one of only spaces, for a gate that the step has | The same gate with neither `when` nor `x-label`, so hive asks every card |
+| A gate that the step doesn't have | A new gate, after those that the step has, with that `prompt` and `outputs`, which it needs, and its `when` if that has text. It has no `x-label`, so hive asks every card |
+
+What isn't written of a gate stays as the import has it. `gateOverrides` can't set an `x-label`, which the spec's schema refuses there.
+
+**hive expands such a factory into a plain one,** with no `extends`, no `gateOverrides` and no `imports/`, and a card goes through that. It does so for `hive run`, the watch, `hive show`, `hive factories`, `hive space new` and `hive space factory`. A factory that imports and extends nothing is read from its own folder, as ever.
 
 - **Each expanded factory has a folder of its own,** `~/.hive/expanded/<hash>/`, where the hash is the SHA-256 of its files. hive writes it into a folder beside that one, which gets its name only once all the files are there and hive has read them as a factory with no problem. The same files always give the same folder, and hive never changes one.
 - **What is expanded once isn't expanded again.** A `.json` file beside the folders keeps which one a factory's own files gave, so hive needs neither the network nor the fetched copy again until one of those files changes.
@@ -182,6 +202,10 @@ These are problems of the factory, beside those of its import files above. `<rep
 | It names an import that isn't there | `factory.yaml blueprint: it extends base/default, and there is no imports/base.yaml` |
 | It names what the import doesn't select | `factory.yaml blueprint: it extends base/default, and imports/base.yaml doesn't select the blueprint default` |
 | It names a part of the spec's own, under `warp/` or `team/` | `factory.yaml blueprint: it extends warp/default, and hive has none of the spec's own parts` |
+| `gateOverrides` names a step that the import doesn't have | `factory.yaml blueprint: its gateOverrides names the stage audit, which base/default doesn't have` |
+| It has `null` for a gate that the step doesn't have | `factory.yaml blueprint: its gateOverrides removes the gate sign-off of review, which base/default doesn't have` |
+| It adds a gate with no `prompt`, or with no `outputs` | `factory.yaml blueprint: its gateOverrides adds the gate sign-off to review with no prompt`, or `with no outputs`, one for each |
+| It sets an `x-label` | `factory.yaml blueprint.gateOverrides.plan.approve-plan: must NOT have additional properties: x-label` |
 | A prompt file of the blueprint would be in the place of the `factory.yaml`, an import file or a `worker.md`, also in other capitals | `factory.yaml <step>: its prompt <file> is where the expanded factory keeps a file of its own` |
 | hive can't write in `~/.hive/expanded` | `hive can't keep the expanded factory in ~/.hive/expanded: `, and then why |
 
