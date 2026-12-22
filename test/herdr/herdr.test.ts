@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { cardsOf, routinesOf } from "../../herdr/mods/hive/cards.ts";
-import type { Dispatcher, Notifier, Routines } from "../../herdr/mods/hive/cards.ts";
+import type { Dispatcher, Notifier, Routines, UnreadRepo } from "../../herdr/mods/hive/cards.ts";
 import { aboutSpace } from "../../herdr/mods/hive/chats.js";
 import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
 import { SessionError } from "../../src/agent/claude.ts";
@@ -707,14 +707,20 @@ test("from the folder of a space with two repos, the panel has the cards of both
   assert.equal(inRepo.across, null);
 });
 
-/** Each row is the hive.yaml of each of a space's two repos, on origin's default branch, or null for none, and the teams whose issues the panel then lists. */
-const TEAMS: [what: string, api: string | null, own: string | null, teams: string[]][] = [
+/** Each row is the hive.yaml of each of a space's two repos, on origin's default branch, or null for none, the teams whose issues the panel then lists, why it can't tell the team of api, or null when it can, and what else is so of the two repos, given their main folders. */
+const TEAMS: [what: string, api: string | null, own: string | null, teams: string[], why?: RegExp | null, make?: (t: TestContext, api: string, own: string) => void][] = [
   ["a team each", "issues: LAB\n", "issues: WEB\n", ["LAB", "WEB"]],
   ["the same team", "issues: LAB\n", "issues: LAB\n", ["LAB"]],
   ["github and a team", "issues: github\n", "issues: WEB\n", ["WEB"]],
   ["no issues and no file", "commands: []\n", null, []],
+  ["a team each, and are in another space too", "issues: LAB\n", "issues: WEB\n", ["LAB", "WEB"], null, (t, api, own) => [api, own].forEach((repo) => inSpace(t, repo, { name: "beta" }))],
+  ["a team each, one with no origin any more", "issues: LAB\n", "issues: WEB\n", ["WEB"], null, (_, api) => git(api, "remote", "remove", "origin")],
+  ["a team each, one with no default branch of origin here", "issues: LAB\n", "issues: WEB\n", ["WEB"], /git remote set-head origin --auto/, (_, api) => git(api, "remote", "set-head", "origin", "--delete")],
+  ["what isn't YAML and a team", "issues: [\n", "issues: WEB\n", ["WEB"], /it isn't YAML/],
+  ["a key that hive doesn't know and a team", "issues: LAB\nteam: LAB\n", "issues: WEB\n", ["WEB"], /hive doesn't know the key team/],
+  ["what is no team's key and no file", "issues: web\n", null, [], /issues has to be github, or a team's key/],
 ];
-for (const [what, api, own, teams] of TEAMS) {
+for (const [what, api, own, teams, why = null, make = () => {}] of TEAMS) {
   test(`from the folder of a space with two repos that name ${what}, the panel has those teams, as last fetched, and the folder and the repos to start their issues in`, (t) => {
     const first = clonedRepo(t);
     const second = clonedRepo(t, { space: false });
@@ -727,9 +733,13 @@ for (const [what, api, own, teams] of TEAMS) {
       git(checkout, "fetch", "--quiet", "origin");
     }
     second.commitToOrigin("hive.yaml", "issues: NEW\n"); // It isn't fetched, so it doesn't count yet.
+    make(t, second.checkout, first.checkout);
     const { label, start, across } = printed<ReturnType<typeof cardsOf>>(space);
     assert.deepEqual([label, start], [`Space/${path.basename(space)}`, START]);
-    assert.deepEqual(across, {
+    const { unread, ...rest } = across!;
+    assert.deepEqual(unread.map(({ name }) => name), why === null ? [] : ["api"]);
+    if (why !== null) assert.match(unread[0]!.why, why);
+    assert.deepEqual(rest, {
       folder: space,
       teams,
       repos: [{ name: "api", folder: second.checkout, links: ["api", "api-too"] }, { name, folder: first.checkout, links: [name] }],
@@ -836,10 +846,12 @@ test("from the folder of a space with three repos, of which git can't open one a
   cardAt(own, "A card", []);
   rmSync(path.join(jobs, ".git/HEAD"));
   const read = () => {
-    const { repo, repos, cards, unread } = printed<ReturnType<typeof cardsOf>>(space);
-    return { repo, repos, cards: cards.map(({ title, repo }) => [title, repo]), unread: unread.map(({ name, why }) => [name, why.split(":")[0]]) };
+    const { repo, repos, cards, unread, across } = printed<ReturnType<typeof cardsOf>>(space);
+    const named = (repos: UnreadRepo[]) => repos.map(({ name, why }) => [name, why.split(":")[0]]);
+    return { repo, repos, cards: cards.map(({ title, repo }) => [title, repo]), unread: named(unread), teamless: named(across!.unread) };
   };
-  const two = { repo: null, repos: [{ name: "api", folder: api }, { name, folder: own }], cards: [["A card", name]] };
+  // Only of the one that git can't open can its team not be told either.
+  const two = { repo: null, repos: [{ name: "api", folder: api }, { name, folder: own }], cards: [["A card", name]], teamless: [["jobs", "fatal"]] };
   assert.deepEqual(read(), { ...two, unread: [["jobs", "fatal"]] }, "only one that git can't open");
   mkdirSync(path.join(api, ".git/hive-watch.lock")); // No file, so it can't be read.
   assert.deepEqual(read(), { ...two, unread: [["jobs", "fatal"], ["api", "EISDIR"]] });

@@ -44,6 +44,9 @@
 // that a repo of the space names in its hive.yaml, in one list, and only when none
 // names one, those of the team set in the settings. Each row of Issues and Block
 // Chains then has the name of its issue's repo, by its label Repo/<name>, as a Tag.
+// While the team of one of the repos can't be told, nothing is read, since an issue
+// that one of its issues blocks would pass for one that can start. The tabs then say
+// which repo and why, and keep what was last read in that folder.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
@@ -94,6 +97,11 @@ function acrossHere() {
 /** The keys of the teams whose issues are listed in the space you are in. */
 function teamsHere() {
   return teamsOf(acrossHere(), teamFor(activeSpace()?.id));
+}
+
+/** The repos of the space you are in whose team can't be told, each with why, when it has several. */
+function unreadHere() {
+  return acrossHere()?.unread ?? []; // Just after an update of the panel, there can still be none.
 }
 
 /** Has the space with the id `id` keep `key` for its team, or none with null. It is the id of the space that was asked about, whichever one is active now. */
@@ -149,31 +157,41 @@ export const ACROSS_SAMPLES = [
   ["issues", READ_ACROSS, ""],
   ["chains", { ...READ_ACROSS, problem: `WEB: ${STALE.problem}` }, ""],
   ["issues", { ...READ_ACROSS, list: [] }, ""],
+  ["issues", { ...READ_ACROSS, teams: ["LAB"], list: null, unread: [{ name: "web", why: "hive.yaml can't be used, since it isn't YAML." }, { name: "docs", why: "fatal: not a git repository" }] }, ""],
 ];
 
 export class Issues {
   /** The keys of the teams that `list` and `problem` are of, as one text, and the open issues read, or null before the first. */
   of = null;
+  /** The folder of the space with several repos that they were read in, or null when it was elsewhere. */
+  folder = null;
   list = null;
   problem = null;
   busy = false;
+
+  /** Whether what was read is of the teams of the space you are in. While the team of one of its repos can't be told, its teams aren't all known, so it goes by the space's folder. */
+  mine() {
+    if (this.of === null) return false;
+    if (unreadHere().length > 0) return this.folder === acrossHere().folder;
+    const teams = teamsHere();
+    return teams.length > 0 && teams.join(" ") === this.of;
+  }
 
   /**
    * What the tabs show now: the issues that are the space's own, by its label, `label`, as `list`, and all that were
    * read, as `all`. With `label` null, `list` has all of them. Nothing of other teams shows, and what was read of these
    * stays up while they are read again. `repos` has the space's repos, by which each row names its own, in the folder of
-   * a space with several, and is null elsewhere.
+   * a space with several, and is null elsewhere. `unread` has those of them whose team can't be told, each with why.
    */
   state(label) {
-    const teams = teamsHere();
-    const mine = teams.length > 0 && teams.join(" ") === this.of;
+    const mine = this.mine();
     const all = mine ? this.list : null;
-    return { teams, list: all && ownIssues(all, label), all, label, repos: acrossHere()?.repos ?? null, problem: mine ? this.problem : null };
+    return { teams: teamsHere(), list: all && ownIssues(all, label), all, label, repos: acrossHere()?.repos ?? null, problem: mine ? this.problem : null, unread: unreadHere() };
   }
 
-  /** Reads the issues again, as either tab is clicked, and every minute whichever tab shows. */
+  /** Reads the issues again, as either tab is clicked, and every minute whichever tab shows, but not while a repo's team can't be told. */
   open(cx) {
-    if (!checking() && !this.busy && teamsHere().length > 0) this.read(cx);
+    if (!checking() && !this.busy && unreadHere().length === 0 && teamsHere().length > 0) this.read(cx);
   }
 
   /** Reads them when the space has teams that aren't those they are of, as at the start, when they are of none. It is called while drawing. */
@@ -186,6 +204,7 @@ export class Issues {
     const teams = teamsHere();
     const key = teams.join(" ");
     if (this.of !== key) [this.of, this.list, this.problem] = [key, null, null];
+    this.folder = acrossHere()?.folder ?? null;
     this.busy = true;
     cx.spawn(async (cx) => {
       let list = null;
@@ -198,9 +217,9 @@ export class Issues {
         problem = error.message;
       }
       this.busy = false;
-      if (teamsHere().join(" ") !== key) {
+      if (!this.mine()) {
         // You have gone to another space meanwhile, or its teams have changed. Nothing is of these teams any more, so that coming back reads them again. The draw after this reads the others'.
-        [this.of, this.list, this.problem] = [null, null, null];
+        [this.of, this.folder, this.list, this.problem] = [null, null, null, null];
         return cx.notify();
       }
       // What was read before still shows when this read failed.
@@ -303,13 +322,13 @@ function depCard(t, { issue, space, left, top, width, height }, card, lit, point
 }
 
 /** What the search finds of the space's own issues, as `shown`, and an element with the note above them, when there is one, and the line that the search found none, which is for the tab to add its list to. */
-function noted(t, { teams, list, problem }, search) {
+function noted(t, { teams, list, problem, unread = [] }, search) {
   const count = list === null ? null : list.length;
   const shown = foundIssues(list ?? [], search);
-  const note = issuesNote({ teams, count, problem });
+  const note = issuesNote({ teams, count, problem, unread });
   const none = noMatch({ count, found: shown.length });
   const el = v_flex().flex_1().min_h(0).w_full()
-    .when(note !== null, (el) => el.child(line(note, problem ? t.ansi1 : t.muted)))
+    .when(note !== null, (el) => el.child(line(note, problem || unread.length > 0 ? t.ansi1 : t.muted)))
     .when(none !== null, (el) => el.child(line(none, t.muted)));
   return { shown, el };
 }

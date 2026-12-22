@@ -21,7 +21,7 @@ import type { EndedRoutine } from "../../../src/routine/ended.ts";
 import { END, readFactory, readRoutine } from "../../../src/factory/factory.ts";
 import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/card/log.ts";
 import type { Did, Entry } from "../../../src/card/log.ts";
-import { readAt } from "../../../src/git/origin.ts";
+import { hasOrigin, readAt } from "../../../src/git/origin.ts";
 import { progressOf } from "../../../src/runner/progress.ts";
 import { dispatcherOf, notifierOf } from "../../../src/runner/reach.ts";
 import { MOST_TIMES, isFinished, issuesShown, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/position.ts";
@@ -31,7 +31,7 @@ import { standsHere } from "../../../src/runner/stands.ts";
 import { HiveError, saidBy } from "../../../src/error.ts";
 import { SpacesUnread, linkedRepos, openedRepos, repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
 import type { LinkedRepo, OtherRepo } from "../../../src/space/space.ts";
-import { checkoutOf } from "../../../src/git/git.ts";
+import { checkoutOf, works } from "../../../src/git/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
 import type { Run } from "../../../src/card/run-types.ts";
@@ -139,6 +139,8 @@ export interface Across {
   teams: string[];
   /** Each repo that git opens, with the names of all of its links, any of which a `Repo/` label can have. */
   repos: LinkedRepo[];
+  /** The repos of the space whose team can't be told, each with why: those that git can't open, those whose hive.yaml there can't be used, and those where origin's default branch isn't known. Their teams are missing from `teams`. */
+  unread: UnreadRepo[];
 }
 
 /** All that a step said as it ended, or why its session gave no answer. */
@@ -229,16 +231,32 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
     const { cards, unread } = cardsAcross(found.repos);
     // Not by spaceLabel, which can't tell the space of a repo that is in another one too.
     const label = `Space/${path.basename(path.resolve(folder))}`;
-    return { ...none, label, cards, start: [...HIVE, "run"], noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder), unread: [...found.unread, ...unread] };
+    return { ...none, label, cards, start: [...HIVE, "run"], noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder, found.unread), unread: [...found.unread, ...unread] };
   }
   return { ...none, noRepo: null };
 }
 
-/** What the space in `folder`, which has several repos, has for the issues of all of them. `github` is no team, and a repo that names no place adds none. */
-function acrossOf(folder: string): Across {
+/** What the space in `folder`, which has several repos, has for the issues of all of them. `closed` has those that git can't open, whose teams can't be told either. `github` is no team, and a repo that names no place adds none. */
+function acrossOf(folder: string, closed: UnreadRepo[]): Across {
   const repos = linkedRepos(folder);
-  const teams = repos.flatMap((repo) => issuesOf(repo.folder) ?? []).filter((place) => place !== "github");
-  return { folder, teams: [...new Set(teams)], repos };
+  const teams = new Set<string>();
+  const unread = [...closed];
+  for (const { name, folder: main } of repos) {
+    try {
+      const place = placeAcross(main);
+      if (place !== null && place !== "github") teams.add(place);
+    } catch (error) {
+      unread.push({ name, why: saidBy(error) }); // Any error, as one from git, which isn't a HiveError.
+    }
+  }
+  return { folder, teams: [...teams], repos, unread };
+}
+
+/** The same as placeOf, for a repo of a space with several. One with no origin names no place, since no run starts in it. It throws when the repo's place can't be told, also when origin's default branch isn't known here, and then says what to do. */
+function placeAcross(repo: string): string | null {
+  if (works(repo, "rev-parse", "--verify", "--quiet", `${ORIGIN_HEAD}^{commit}`)) return placeOf(repo);
+  if (!hasOrigin(repo)) return null;
+  throw new HiveError(`git doesn't know origin's default branch in ${repo}. Run there: git fetch origin && git remote set-head origin --auto`);
 }
 
 /** Of a space's folder, its one repo, or why it has none, which hive says as a HiveError, with those that git opens when they are several. `unread` has those that git can't open, which hive doesn't count when it looks for the one. Null when the folder is no space's. */
@@ -314,16 +332,22 @@ function routinesToStart(): Routines["can"] {
   });
 }
 
+/** The commit that origin's default branch was on when it was last fetched. */
+const ORIGIN_HEAD = "refs/remotes/origin/HEAD";
+
 /**
- * Where the repo's hive.yaml says a routine's card goes, whose team also has the repo's issues, in the commit that origin's default branch was on when it was
- * last fetched, as refs/remotes/origin/HEAD names it. Origin isn't asked, as the panel asks no network. Null when that
- * names no place, or when there is no such ref or file, or the file can't be used, as hive do would then say.
+ * Where the repo's hive.yaml says a routine's card goes, whose team also has the repo's issues, in the commit of
+ * ORIGIN_HEAD. Origin isn't asked, as the panel asks no network. Null when that names no place, or has no such file. It
+ * throws when there is no such ref, or the file can't be used.
  */
+function placeOf(repo: string): string | null {
+  const file = readAt(repo, ORIGIN_HEAD, COMMANDS_FILE);
+  return file === null ? null : parseHiveFile(file).issues;
+}
+
+/** The same, for the Routines tab, but null also when it can't be told, as hive do would then say why. */
 function issuesOf(repo: string): string | null {
-  return unlessGone(() => {
-    const file = readAt(repo, "refs/remotes/origin/HEAD", COMMANDS_FILE);
-    return file === null ? null : parseHiveFile(file).issues;
-  });
+  return unlessGone(() => placeOf(repo));
 }
 
 /** How many runs of the tests in a routine's checkout wait, when the dispatcher's workers have those of the checkouts in `testing`. One that began before the dispatcher did goes on here without it. */

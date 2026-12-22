@@ -645,8 +645,41 @@ for (const [what, seen, tip] of CANT) {
 const SHOP = {
   ...SEEN, repo: null, label: "Space/shop", noRepo: "The space /s/shop has more than one repo.",
   repos: [{ name: "api", folder: "/code/api" }, { name: "web", folder: "/code/web" }],
-  across: { folder: "/s/shop", teams: ["LAB", "WEB"], repos: [{ name: "api", folder: "/code/api", links: ["api", "api-too"] }, { name: "web", folder: "/code/web", links: ["web"] }] },
+  across: { folder: "/s/shop", teams: ["LAB", "WEB"], repos: [{ name: "api", folder: "/code/api", links: ["api", "api-too"] }, { name: "web", folder: "/code/web", links: ["web"] }], unread: [] as object[] },
 };
+
+test("in the folder of a space with several repos, when the team of one can't be told, the tabs say which and why in red, read no others' issues, and keep what the last read found", async () => {
+  const broken = { ...SHOP, across: { ...SHOP.across, teams: ["LAB"], unread: [{ name: "web", why: "hive.yaml isn't YAML" }] } };
+  const note = { text: "Couldn't tell which Linear team web names, so no issues are read: hive.yaml isn't YAML", color: "ansi1" };
+  for (const kept of [TEAMS, {}]) {
+    newWorld({ kept: { ...kept, "hive-seen": broken } });
+    const { minute, pick, draw, pill } = await panel();
+    for (const tab of ["Issues", "Block Chains", "Dependencies"]) {
+      pick(tab);
+      assert.deepEqual(draw().texts.filter(({ color }) => color === "ansi1"), [note], tab);
+      assert.ok(!draw().texts.some(({ text }) => text.startsWith("This space has no Linear team")), tab);
+    }
+    minute();
+    assert.deepEqual([world.asked.length, pill()], [0, ["Issues"]], "with nothing of api's shown as if that were all");
+  }
+
+  newWorld({ kept: { ...TEAMS, "hive-seen": SHOP } });
+  const { minute, pick, answer, draw, texts } = await panel();
+  pick("Issues");
+  world.kept["hive-seen"] = broken; // While the read is under way.
+  await answer(OK("LAB-1", "WEB-1"));
+  assert.ok(draw().texts.some(({ text, color }) => text === note.text && color === note.color));
+  assert.ok(texts().includes("LAB-1") && texts().includes("WEB-1"));
+  minute();
+  assert.equal(world.asked.length, 1);
+  world.kept["hive-seen"] = { ...broken, across: { ...broken.across, folder: "/s/other" } };
+  assert.ok(!texts().includes("WEB-1"), "they aren't another space's");
+
+  world.kept["hive-seen"] = SHOP;
+  assert.ok(texts().includes("WEB-1") && !texts().includes(note.text));
+  minute();
+  assert.equal(world.asked.length, 2, "it is read again once every team can be told");
+});
 
 test("in the folder of a space with several repos, the issues of every repo's team are read at once, and with no team there, those of the team in the settings", async () => {
   newWorld({ kept: { ...TEAMS, "hive-seen": SHOP } });
