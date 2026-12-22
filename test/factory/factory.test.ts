@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { FactoryError, REVIEW_ROLE, firstStep, graphOf, mermaid, readFactory, readRoutine } from "../../src/factory/factory.ts";
 import { DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, swap } from "../fake-claude.ts";
 
@@ -566,6 +567,27 @@ const SPEC_HEAD = 'schemaVersion: "0.2.0"\nname: A factory\nrepositories: []\n';
 const DEFAULTS = "workerDefaults: { model: opus }\n";
 const HOOKS = "[{ format: cursor, path: /hooks }]";
 const NOT_RUN = "it has hooks, which hive can't run yet";
+const NO_AUTH = "its harness has auth, which hive can't carry out yet";
+
+/** The factory.yaml and the top of the worker.md of a one-step factory whose workerDefaults have a harness with `auth`. */
+function authInDefaults(auth: string): [spec: string, worker: string] {
+  return [`${SPEC_HEAD}workerDefaults: { harness: { type: claude-code, model: opus, auth: ${auth} } }\n${blueprint("to: end")}`, ""];
+}
+
+/** The same of one whose worker has it. */
+function authInWorker(auth: string): [spec: string, worker: string] {
+  return [`${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `harness: { type: claude-code, model: opus, auth: ${auth} }\n`];
+}
+
+/** A folder with a factory of one worker, by its factory.yaml and the top of its worker.md, which is removed after the test. */
+function oneStep(t: TestContext, spec: string, worker: string): string {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  writeFileSync(path.join(folder, "factory.yaml"), `${spec}\n`);
+  mkdirSync(path.join(folder, "workers/one"), { recursive: true });
+  writeFileSync(path.join(folder, "workers/one/worker.md"), worker === "" ? "You look." : `---\n${worker}---\nYou look.`);
+  return folder;
+}
 
 /**
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
@@ -582,6 +604,10 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
     [`hooks: ${hooks} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, hooks: ${hooks} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_RUN}`],
     [`hooks: ${hooks} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `hooks: ${hooks}\n`, `workers/one: ${NOT_RUN}`],
   ]),
+  ...["{ source: environment }", "{ source: secret, secretName: CLAUDE_KEY }"].flatMap((auth): [string, string, string, string][] => [
+    [`harness.auth: ${auth} in workerDefaults`, ...authInDefaults(auth), `factory.yaml workerDefaults: ${NO_AUTH}`],
+    [`harness.auth: ${auth} in a worker`, ...authInWorker(auth), `workers/one: ${NO_AUTH}`],
+  ]),
   ["extends and no workerDefaults", `${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
   ["agentDefaults and no workerDefaults", `${SPEC_HEAD}agentDefaults: { model: opus }\n${blueprint("to: end")}`, "", "factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults"],
   ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet", "factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet"],
@@ -591,11 +617,7 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
 
 for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
   test(`a factory or a routine with ${what} is refused`, (t) => {
-    const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
-    t.after(() => rmSync(folder, { recursive: true }));
-    writeFileSync(path.join(folder, "factory.yaml"), `${spec}\n`);
-    mkdirSync(path.join(folder, "workers/one"), { recursive: true });
-    writeFileSync(path.join(folder, "workers/one/worker.md"), worker === "" ? "You look." : `---\n${worker}---\nYou look.`);
+    const folder = oneStep(t, spec, worker);
     for (const read of [readFactory, readRoutine]) {
       assert.throws(() => read(folder), (error) => {
         assert.ok(error instanceof FactoryError, String(error));
@@ -603,6 +625,20 @@ for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
         return true;
       });
     }
+  });
+}
+
+/** Each row is a one-step factory, as above, with a key that hive refuses, but with a value that sets nothing, so it passes. */
+const SETS_NOTHING: [what: string, spec: string, worker: string][] = [
+  ["harness.auth: null in workerDefaults", ...authInDefaults("null")],
+  ["harness.auth: null in a worker", ...authInWorker("null")],
+];
+
+for (const [what, spec, worker] of SETS_NOTHING) {
+  test(`a factory or a routine with ${what} passes`, (t) => {
+    const folder = oneStep(t, spec, worker);
+    assert.equal(readFactory(folder).agents.one!.model, "opus");
+    assert.equal(readRoutine(folder).agent.model, "opus");
   });
 }
 
