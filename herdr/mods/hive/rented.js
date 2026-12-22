@@ -8,7 +8,8 @@
 // are drawn as on the Machines tab's cards, by machines.js, and readings.js has
 // the words for what a machine is doing. Under the table is a chart of how many
 // machines there were in the last 24 hours, the human's own and the rented ones,
-// which rented-chart.js works out.
+// which rented-chart.js works out. Pointing at a bar says its figures, and how many
+// runs there were.
 //
 // rented.ts reads that from the dispatcher, and the level from its file, and asks
 // AWS where the dispatcher can't say, as the tab is opened and every 15
@@ -85,8 +86,8 @@ const SEVERAL = [
 const LEVEL_OFF = { level: "off", text: "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\nNo machine is rented.\nNo dispatcher is running, so this counts once one runs." };
 const LEVEL_FOR_A_WHILE = { level: "low", text: "The level is low until 22 Dec 16:02, and then off: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\n1 machine is rented." };
 const LEVEL_NO_AWS = { level: "low", text: "The level is low: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\nHow many machines are rented can't be told.\nhive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again." };
-/** The chart at SAMPLED of a day with a line in each quarter hour in which `isKept`, counted back from now: 4 own machines, and rented ones that come and go. */
-const chartWhere = (isKept) => machinesChart(Array.from({ length: 96 }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * 15 * MINUTE).toISOString(), own: i % 40 < 30 ? 4 : 3, rented: Math.max(0, 12 - (i % 32)) })), SAMPLED);
+/** The chart at SAMPLED of a day with a line in each quarter hour in which `isKept`, counted back from now: 4 own machines, rented ones that come and go, and runs that wait until they have come. */
+const chartWhere = (isKept) => machinesChart(Array.from({ length: 96 }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * 15 * MINUTE).toISOString(), own: i % 40 < 30 ? 4 : 3, rented: Math.max(0, 12 - (i % 32)), running: 4, waiting: i % 32 })), SAMPLED);
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it, each with its width and height: before the first read, with several machines up in a wide tab and in a narrow one, with none, and a dispatcher that doesn't say, without a reason and with one. Then with the level: at off, set for a while, also in a narrow tab, and with a reason from AWS. Last with how the dropdowns and Set stand, where that isn't as at first: with each menu open, while Set runs, with a refusal, and with a level that can't be read. After those, with the chart: of a full day, of a day with a gap in a narrow tab, with no line at all, and with lines that can't be read. */
 const SAMPLES = [
   [null, 1000, 80],
@@ -272,16 +273,15 @@ function plot(t, id, { bars, scale }) {
         .children(scale.map((figure, i) => h_flex().absolute().right(0).top(`${100 - part(i)}%`).mt(-7).h(14).items_center().child(String(figure)))))
       .child(div().id(`${id}-well`).relative().flex_1().min_w(0).h(PLOT).overflow_hidden().rounded(4).bg(t.surface)
         .children(scale.slice(1).map((_, i) => div().absolute().left(0).top(`${part(i)}%`).w_full().h(1).bg(t.border)))
-        .child(div().id(`${id}-bars`).absolute().left(0).top(0).size_full().flex().children(bars.map((each) => bar(t, each))))));
+        .child(div().id(`${id}-bars`).absolute().left(0).top(0).size_full().flex().children(bars.map((each, i) => bar(t, `${id}-bar-${i}`, each))))));
 }
 
-/** A bar is as wide as its share of the chart, and its parts are from the bottom up. One with no line kept, or with no machine, is empty. */
-function bar(t, each) {
-  const box = div().flex_1().min_w(0);
-  const parts = each === null ? [] : SERIES.filter(([key]) => each[key] > 0);
-  if (parts.length === 0) return box;
-  return box.h_full().pr(1).flex().flex_col_reverse().overflow_hidden()
-    .children(parts.map(([key, , color]) => div().flex_none().w_full().h(`${each[key]}%`).bg(t[color])));
+/** A bar is as wide as its share of the chart, and its parts are from the bottom up. Its place takes the pointer over the whole height of the chart, also with no machine. One with no line kept is empty and says nothing. */
+function bar(t, id, each) {
+  const box = div().id(id).flex_1().min_w(0);
+  if (each === null) return box;
+  return box.h("100%").pr(1).flex().flex_col_reverse().overflow_hidden().hover((s) => s.bg(t.hover)).tooltip(each.tip)
+    .children(SERIES.filter(([key]) => each[key] > 0).map(([key, , color]) => div().flex_none().w_full().h(`${each[key]}%`).bg(t[color])));
 }
 
 /** The width of the column that the longest name fits in beside its light, up to a limit. */
