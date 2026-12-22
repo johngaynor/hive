@@ -117,13 +117,33 @@ test("a line of the load that can't be written is left out, and why is said once
   assert.deepEqual(minutes(), [7]);
 });
 
-test("the lines of the load that are older than 7 days are dropped at a start and once a day, and every other one stays as it was", (t) => {
+/** Lines that are damaged: one that isn't the dispatcher's, one of 8 days ago with no figures, and one that was cut off. */
+const [FOREIGN, BARE, CUT] = ["null\n", `${JSON.stringify({ time: new Date(BEGAN - 8 * DAY * MINUTE).toISOString() })}\n`, '{"time":"2026'];
+/** Lines of just over 7 days, of 7 days and of just under. */
+const [OVER, EVEN, UNDER] = [lineOf(-7 * DAY - 5), lineOf(-7 * DAY), lineOf(-7 * DAY + 5)];
+/** Each row is what the file has as the dispatcher starts, and what it has then. */
+const STARTS: [what: string, had: string, has: string][] = [
+  ["drops the lines older than 7 days, and keeps the others as they were", lineOf(-8 * DAY) + OVER + EVEN + UNDER + lineOf(-1), EVEN + UNDER + lineOf(-1)],
+  ["drops every line when all are older than 7 days", lineOf(-8 * DAY) + OVER, ""],
+  ["drops the damaged lines along with an old one", FOREIGN + OVER + BARE + UNDER + CUT, UNDER],
+  ["leaves the file as it was with no old line, also with damaged ones", FOREIGN + BARE + UNDER + CUT, FOREIGN + BARE + UNDER + CUT],
+];
+for (const [what, had, has] of STARTS) {
+  test(`a start of the dispatcher ${what}, in the file of the load`, (t) => {
+    begin(t);
+    const file = dispatcherFile("load.jsonl");
+    writeFileSync(file, had);
+    openLoads(assert.fail);
+    assert.equal(readFileSync(file, "utf8"), has);
+  });
+}
+
+test("the lines of the load that are older than 7 days are also dropped once a day, and only the user can read the file then", (t) => {
   const { at } = begin(t);
   const file = dispatcherFile("load.jsonl");
-  const [old, under, newer] = [lineOf(-8 * DAY), lineOf(-7 * DAY + 5), lineOf(-1)];
-  writeFileSync(file, old + under + newer, { mode: 0o644 });
+  const [under, newer] = [UNDER, lineOf(-1)];
+  writeFileSync(file, OVER + under + newer, { mode: 0o644 });
   const look = openLoads(assert.fail);
-  assert.equal(readFileSync(file, "utf8"), under + newer);
   assert.equal(statSync(file).mode & 0o777, 0o600);
   at(6);
   look(Date.now(), () => COUNTS);
@@ -133,29 +153,46 @@ test("the lines of the load that are older than 7 days are dropped at a start an
   assert.equal(readFileSync(file, "utf8"), newer + lineOf(6) + lineOf(NEXT_DAY));
 });
 
-test("when the old lines of the load can't be dropped, the file stays as it was and still gets its lines, and why is said once, until they can be", (t) => {
+test("when the old lines of the load can't be dropped, the file stays as it was and still gets its lines, it is tried again the next day, and why is said once, until they can be or the reason is another", (t) => {
   const { at } = begin(t);
   const file = dispatcherFile("load.jsonl");
   const [old, newer] = [lineOf(-8 * DAY), lineOf(-1)];
+  const has = () => readFileSync(file, "utf8");
   writeFileSync(file, old + newer);
-  mkdirSync(`${file}.new`); // Which save writes first, so that the file can be read and not replaced.
+  const blocks = `${file}.new`; // Which save writes first, so that with a folder there the file can be read and not replaced.
+  mkdirSync(blocks);
   const said: string[] = [];
   const look = openLoads((text) => said.push(text));
-  assert.equal(readFileSync(file, "utf8"), old + newer);
-  for (const minute of [1, NEXT_DAY]) {
+  /** What is said as the clock comes to that minute. */
+  const saysAt = (minute: number) => {
     at(minute);
     look(Date.now(), () => COUNTS);
-  }
-  assert.equal(readFileSync(file, "utf8"), old + newer + lineOf(1) + lineOf(NEXT_DAY));
-  const [first = "", ...more] = said;
+    return said.splice(0);
+  };
+  const [first = "", ...more] = said.splice(0);
   assert.deepEqual(more, []);
   const [before, after] = [`The lines of ${file} that are older than 7 days can't be dropped: EISDIR`, ". The dispatcher tries again once a day, and the file grows until it can."];
   assert.ok(first.startsWith(before) && first.endsWith(after), first);
-  rmSync(`${file}.new`, { recursive: true });
-  at(NEXT_DAY + DAY);
-  look(Date.now(), () => COUNTS);
-  assert.equal(readFileSync(file, "utf8"), newer + lineOf(1) + lineOf(NEXT_DAY) + lineOf(NEXT_DAY + DAY));
-  assert.equal(said.length, 1);
+  assert.equal(has(), old + newer);
+  assert.deepEqual(saysAt(1), []);
+  rmSync(blocks, { recursive: true });
+  assert.deepEqual(saysAt(2), []);
+  assert.equal(has(), old + newer + lineOf(1) + lineOf(2), "it could be dropped now, and isn't tried again on the same day");
+  mkdirSync(blocks);
+  assert.deepEqual(saysAt(NEXT_DAY), [], "the reason is the same");
+  assert.equal(has(), old + newer + lineOf(1) + lineOf(2) + lineOf(NEXT_DAY));
+  rmSync(blocks, { recursive: true });
+  assert.deepEqual(saysAt(NEXT_DAY + DAY), []);
+  assert.equal(has(), newer + lineOf(1) + lineOf(2) + lineOf(NEXT_DAY) + lineOf(NEXT_DAY + DAY));
+  writeFileSync(file, old + newer);
+  mkdirSync(blocks);
+  assert.deepEqual(saysAt(NEXT_DAY + 2 * DAY), [first], "again, since they could be dropped in between");
+  rmSync(file);
+  mkdirSync(file); // Now it can't be read either, nor get its line.
+  const [other = "", unkept = "", ...rest] = saysAt(NEXT_DAY + 3 * DAY);
+  assert.ok(other !== first && other.startsWith(before) && other.endsWith(after), other);
+  assert.match(unkept, /^How many machines and runs there are can't be kept/);
+  assert.deepEqual(rest, []);
 });
 
 /** A dispatcher in this process with this computer, studio, and mini and mini-2, which are rented, connected. */
