@@ -14,7 +14,7 @@ import { position } from "./position.ts";
 import { stopRun } from "./stop.ts";
 import { factoryFor } from "./run-factory.ts";
 import { ChangedRun, cancellationOf, holdOf, isLocked, readRun } from "./run-file.ts";
-import { offBranch, worktreesOf, wrongWith } from "../git/worktree.ts";
+import { hasOwnBranch, offBranch, ownBranch, worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
 
 /** How a card stands once it is stopped. */
@@ -114,12 +114,12 @@ async function findAndKeep(checkout: string, since?: () => string | undefined): 
   if (checkout === repo) return null;
   const card = worktrees.find(({ folder }) => folder === checkout);
   if (card === undefined) return "git doesn't list the worktree in this folder, as when it was moved by hand, which git worktree repair puts right when you run it here";
-  return keepFound(repo, card, since);
+  return keepFound(repo, card, { since });
 }
 
 /** Keeps the pull request of `card` unmerged, a card of the repo whose main folder is `repo`. Something other than hive changed its run, or what its worktree leads to, as `error` says. GitHub would go by the auto-merge that is on already, whatever is pushed from here on. Gives back what is wrong with the card, and why GitHub may still merge it, if it may. */
 export async function keepChanged(repo: string, card: Worktree | OffBranch, error: ChangedRun | NoGitThere): Promise<string> {
-  return changedAnd(error, await keepFound(repo, card));
+  return changedAnd(error, await keepFound(repo, card, { isCard: error instanceof ChangedRun })); // Only a card has a run. hive notes the worktree of a routine too.
 }
 
 /** What is wrong with a card that something other than hive changed, as `error` says, and why GitHub may still merge its pull request, unless `mayMerge` is null. */
@@ -127,16 +127,32 @@ function changedAnd(error: ChangedRun | NoGitThere, mayMerge: string | null): st
   return `${error.message}${mayMerge === null ? "" : ` GitHub may still merge its pull request, since ${mayMerge}.`}`;
 }
 
-/** Finds the pull request of `card`, opened since what `since` gives, and keeps it unmerged. Gives back why GitHub may still merge it, or null. It asks from `repo`, the repo's main folder, since hive may run neither git nor gh in the card's own. It never fails. */
-async function keepFound(repo: string, card: Worktree | OffBranch, since: () => string | undefined = () => undefined): Promise<string | null> {
+/**
+ * Finds the pull request of `card`, opened since what `since` gives, and keeps
+ * it unmerged. Gives back why GitHub may still merge it, or null. A worktree on
+ * another branch than the card's own may have one from either, so it looks for
+ * both. It asks from `repo`, the repo's main folder, since hive may run neither
+ * git nor gh in the card's own. Without `isCard`, the worktree may be a
+ * routine's, which is on no branch and has no pull request. It never fails.
+ */
+async function keepFound(repo: string, { folder, branch }: Worktree | OffBranch, { since = () => undefined, isCard = true }: { since?: () => string | undefined; isCard?: boolean } = {}): Promise<string | null> {
+  const whys = new Set<string>();
   try {
-    if (card.branch === null) return offBranch(card.folder, repo);
-    const from = { folder: repo, branch: card.branch };
-    const pull = await readPull(from, since());
-    return pull && (await keepUnmerged(from, pull));
+    if (branch === null) return isCard || hasOwnBranch(folder, repo) ? offBranch(folder, repo) : null;
   } catch (error) {
     return wrongWith(error);
   }
+  for (const one of new Set([branch, ownBranch(folder)])) {
+    try {
+      const from = { folder: repo, branch: one };
+      const pull = await readPull(from, since());
+      const why = pull && (await keepUnmerged(from, pull));
+      if (why !== null) whys.add(why);
+    } catch (error) {
+      whys.add(wrongWith(error));
+    }
+  }
+  return whys.size === 0 ? null : [...whys].join(", and ");
 }
 
 /** Turns auto-merge off on the open pull request of a card that was stopped, or whose run something else changed, when it is on. Gives back why it can't, or null. */

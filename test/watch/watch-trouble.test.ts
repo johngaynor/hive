@@ -1,7 +1,7 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,7 +10,7 @@ import { END } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
 import { lockRun, readRun, recordOf, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { makeWorktree } from "../../src/git/worktree.ts";
+import { makeThrowaway, makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { breakPs, commands, copyOfFactory, ghPull, newRun, setEnv, until } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, FAILED, ON, SLICE, handoff, idle, opened, runFile, waitingClaude, watched, writeRun } from "../fake-watch.ts";
 
@@ -43,6 +43,18 @@ function unreadRecord(folder: string): void {
   assert.throws(() => saveRun(run), /EISDIR/);
 }
 
+const commondirOf = (folder: string) => path.join(git(folder, "rev-parse", "--absolute-git-dir"), "commondir");
+
+/** Each row is a commondir with which git itself can't list the worktrees of the repo, what makes it so, and what hive says of where it leads. Git waits for good at the last. */
+const NO_LIST: [what: string, spoil: (file: string) => void, leads: string][] = [
+  ["names a folder whose parent folder is gone", (file) => writeFileSync(file, "/gone/too\n"), 'leads to "/gone/too"'],
+  ["is empty", (file) => writeFileSync(file, ""), "leads to no git folder"],
+  ["can't be opened", (file) => chmodSync(file, 0o000), "can't be read as a path \\(EACCES: .*\\)"],
+  ["is a folder", (file) => (rmSync(file), mkdirSync(file)), "can't be read as a path \\(it is no regular file\\)"],
+  ["is a link that leads nowhere", (file) => (rmSync(file), symlinkSync("gone", file)), "leads to no git folder"],
+  ["is a named pipe", (file) => (rmSync(file), execFileSync("mkfifo", [file])), "can't be read as a path \\(it is no regular file\\)"],
+];
+
 /** Each row is something that goes wrong with one card, and how the card stands then, or null when it is no card any more. */
 const WRONG: [what: string, spoil: (folder: string, t: TestContext) => void, text: RegExp | null][] = [
   ["hive can't tell is running, since ps fails,", (folder, t) => (t.after(lockRun(folder)!), breakPs(t)), /^Couldn't tell whether this card is running, since ps failed: ps: no more processes$/],
@@ -54,6 +66,11 @@ const WRONG: [what: string, spoil: (folder: string, t: TestContext) => void, tex
   ["has a worktree whose .git was replaced",(folder) => writeFileSync(path.join(folder, ".git"), `gitdir: ${path.join(folder, "theirs")}\n`), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to ".*\/a-card\/theirs", and should lead to .*\/\.git\/worktrees\/a-card\. /],
   ["has a worktree whose .git is a link that leads nowhere", (folder) => (rmSync(path.join(folder, ".git")), symlinkSync("gone", path.join(folder, ".git"))), null],
   ["lost its worktree, but for a folder that something made again", (folder) => (rmSync(folder, { recursive: true }), mkdirSync(`${folder}/node_modules`, { recursive: true })), null],
+  ...NO_LIST.map(([what, spoil, leads]): [string, (folder: string) => void, RegExp] => [
+    `has a worktree whose commondir ${what}`,
+    (folder) => spoil(commondirOf(folder)),
+    new RegExp(`^hive runs no git in the worktree .*/a-card, since the commondir of its git folder ${leads}, and should lead to .*/\\.git\\. `),
+  ]),
 ];
 
 for (const [what, spoil, text] of WRONG) {
@@ -72,6 +89,31 @@ for (const [what, spoil, text] of WRONG) {
     assert.ok(wrong?.needsYou ?? true);
   });
 }
+
+test("while the commondir of one card's worktree is a named pipe, hive makes and removes no other worktree, and says what to put right", async (t) => {
+  const { checkout, folder, gh, watch } = watched(t, [opened]);
+  const other = makeWorktree(checkout, "Other");
+  saveRun({ ...newRun("Other", other.folder), handoffs: [opened] });
+  gh.set({ [BRANCH]: ghPull(), [other.branch]: ghPull({ state: "MERGED", headRefOid: git(other.folder, "rev-parse", "HEAD") }) });
+  const file = commondirOf(folder);
+  rmSync(file);
+  execFileSync("mkfifo", [file]);
+  const shared = path.join(checkout, ".git");
+  const why = `git can't go through the worktrees of the repo, since the commondir of ${path.dirname(file)} can't be read as a path (it is no regular file), and should lead to ${shared}. To put it right, make ${file} a file with only this line: "${shared}".`;
+
+  const stands = async () => (await pass(watch)).find(({ card }) => card === "other");
+  assert.equal((await stands())!.text, `merged, but its worktree is still there, since git can't remove it: ${why}`);
+  assert.throws(() => makeWorktree(checkout, "Third"), (error) => (error as Error).message === why);
+  assert.equal(git(checkout, "branch", "--list", "card/third"), "", "or the card couldn't be started again");
+  const routine = `${checkout}-worktrees/routine`;
+  assert.throws(() => makeThrowaway(checkout, routine, "HEAD"), (error) => (error as Error).message.endsWith(why));
+  assert.deepEqual(worktreesOf(checkout), { repo: checkout, worktrees: [{ folder, branch: BRANCH }, other] });
+
+  rmSync(file);
+  writeFileSync(file, `${shared}\n`);
+  assert.equal(await stands(), undefined);
+  assert.equal(existsSync(other.folder), false);
+});
 
 /** Each row is what goes wrong just as the watch takes a card up, what GitHub says of its pull request, the words of the gh command that it goes wrong at, the shell command that spoils it, given the card's run and its factory, and how the card stands then. */
 const SPOILT: [what: string, pull: object, at: string, spoil: (run: string, factory: string) => string, text: RegExp][] = [

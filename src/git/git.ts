@@ -8,7 +8,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { HiveError } from "../error.ts";
 import { read } from "../files.ts";
-import { checkPlace } from "./place.ts";
+import { checkListing, checkPlace } from "./place.ts";
 
 /** The checkout that `folder` is in, or null when it isn't in one. Throws, as git does, when it is in a worktree whose .git was replaced. */
 export function checkoutOf(folder: string): string | null {
@@ -113,6 +113,8 @@ function withoutHooks(printed: string): string[] {
  * but starts no git inside it, and so sees no edits there. In a worktree that
  * hive made and that no longer leads to its own git folders, it starts no git, and
  * throws a HiveError, as checkPlace says. So does each function here that runs git.
+ * A git that would go through all of the repo's worktrees, which one of them
+ * keeps it from, isn't started either, as checkListing says.
  */
 export function git(folder: string, ...args: string[]): string {
   return gitWith(folder, {}, args);
@@ -149,6 +151,7 @@ interface Raw {
 /** Runs git as git does, but gives back all that it printed, with the space at its ends. */
 export function gitRaw(folder: string, { input, env, ...limits }: Raw, ...args: string[]): string {
   checkPlace(folder); // First, since hooksOff starts a git too.
+  if (args[0] === "worktree" || (args[0] === "branch" && args.includes("-D"))) checkListing(folder); // These go through all of the repo's worktrees.
   return execFileSync("git", [...ALWAYS, ...hooksOff(folder, args), ...args], { ...limits, cwd: folder, encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...env, [OFF]: "false" } });
 }
 

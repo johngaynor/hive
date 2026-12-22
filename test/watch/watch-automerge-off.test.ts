@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { git } from "../../src/git/git.ts";
+import { makeThrowaway, throwawayOf } from "../../src/git/worktree.ts";
 import { holdOf, readRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { ghPull } from "../fake-claude.ts";
@@ -49,35 +50,55 @@ for (const [what, spoil, why] of STAYS_ON) {
   });
 }
 
-/** Each row is why hive runs no git in a card's worktree, and how that comes about. `theirs` is the git folder of another repo. */
-const REFUSED: [why: string, spoil: (folder: string, theirs: string) => void][] = [
-  ["note can't be read", (folder) => writeFileSync(path.join(homedir(), ".hive/git-places", `${createHash("sha256").update(folder).digest("hex")}.json`), "{")],
-  [".git was replaced", (folder, theirs) => writeFileSync(path.join(folder, ".git"), `gitdir: ${theirs}\n`)],
-  ["commondir was replaced", (folder, theirs) => writeFileSync(path.join(git(folder, "rev-parse", "--absolute-git-dir"), "commondir"), `${theirs}\n`)],
-];
-/** Each row is how the card stands besides, whether the watch asks GitHub to turn auto-merge off, and why GitHub may still merge it, or null when it doesn't. */
-const BESIDES: [what: string, spoil: (folder: string) => object, asks: boolean, why: string | null][] = [
-  ["", () => ({}), true, null],
-  [" and whose run was changed", (folder) => (writeFileSync(runFile(folder), "{}"), {}), true, null],
-  [" when GitHub refuses", () => ({ refuses: "HTTP 502" }), true, "auto-merge couldn't be turned off: HTTP 502"],
-  [" when its worktree is on no branch", (folder) => (detach(folder), {}), false, "its worktree is on no branch, and needs to go back to card/a-card"],
+/** What the watch can't go on with a card for: how that comes about, where `theirs` is the git folder of another repo, and what it says. */
+type Spoilt = [what: string, spoil: (folder: string, theirs: string) => void, says: RegExp];
+const DOT_GIT: Spoilt = [".git was replaced", (folder, theirs) => writeFileSync(path.join(folder, ".git"), `gitdir: ${theirs}\n`), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to ".*\/other\/\.git", .*"\.$/];
+const CHANGED: Spoilt = ["run was changed", (folder) => writeFileSync(runFile(folder), "{}"), /^The run in .*hive-run\.json was changed by something other than hive.*\.$/];
+const commondir = (theirs: (other: string) => string) => (folder: string, other: string) => writeFileSync(path.join(git(folder, "rev-parse", "--absolute-git-dir"), "commondir"), `${theirs(other)}\n`);
+
+const onAnother = (folder: string) => (git(folder, "checkout", "--quiet", "-b", "other"), {});
+const offAny = (folder: string) => (detach(folder), {});
+const NO_BRANCH = "its worktree is on no branch, and needs to go back to card/a-card";
+
+/** Each row is that, how the card stands besides, whether the watch asks GitHub to turn auto-merge off, and why GitHub may still merge it, or null when it doesn't. */
+const SEEN_TO: [spoilt: Spoilt, besides: string, stands: (folder: string) => object, asks: boolean, why: string | null][] = [
+  [["note can't be read", (folder) => writeFileSync(path.join(homedir(), ".hive/git-places", `${createHash("sha256").update(folder).digest("hex")}.json`), "{"), /^hive runs no git in .*\/a-card, since its note of .* can't be read: .*\.$/], "", () => ({}), true, null],
+  [["commondir was replaced", commondir((other) => other), /^hive runs no git in the worktree .*\/a-card, since the commondir of its git folder leads to ".*\/other\/\.git", .*"\.$/], "", () => ({}), true, null],
+  [["commondir names a folder whose parent folder is gone", commondir(() => "/gone/too"), /^hive runs no git in the worktree .*\/a-card, since the commondir of its git folder leads to "\/gone\/too", .*"\.$/], "", () => ({}), true, null],
+  [["commondir names a folder whose parent folder is gone", commondir(() => "/gone/too"), /^hive runs no git in the worktree .*\/a-card, since the commondir of its git folder leads to "\/gone\/too", .*"\.$/], ", with its worktree on no branch", offAny, false, NO_BRANCH],
+  [DOT_GIT, "", () => ({}), true, null],
+  [DOT_GIT, ", and its run changed", (folder) => (writeFileSync(runFile(folder), "{}"), {}), true, null],
+  [DOT_GIT, ", when GitHub refuses", () => ({ refuses: "HTTP 502" }), true, "auto-merge couldn't be turned off: HTTP 502"],
+  [DOT_GIT, ", with its worktree on no branch", offAny, false, NO_BRANCH],
+  [DOT_GIT, ", with its worktree on another branch", onAnother, true, null],
+  [DOT_GIT, ", with its worktree on another branch, when GitHub refuses", (folder) => ({ ...onAnother(folder), refuses: "HTTP 502" }), true, "auto-merge couldn't be turned off: HTTP 502"],
+  [CHANGED, ", with its worktree on another branch", onAnother, true, null],
 ];
 
-for (const [refused, refuse] of REFUSED) {
-  for (const [what, spoil, asks, why] of BESIDES) {
-    test(`the watch sees to the auto-merge of a card whose ${refused}${what}`, async (t) => {
-      const { checkout, folder, gh, watch } = watched(t, [opened]);
-      gh.set({ [BRANCH]: ghPull({ ...ON, ...spoil(folder) }) });
-      refuse(folder, path.join(path.dirname(checkout), "other", ".git"));
-      const [status] = await pass(watch);
-      assert.match(status!.text, /^hive runs no git in .*\/a-card, since /);
-      assert.equal(status!.text.split("hive runs no git").length, 2, "it says so once");
-      assert.equal(/ GitHub may still merge its pull request, since (.*)\.$/.exec(status!.text)?.[1] ?? null, why);
-      assert.deepEqual(gh.merges().map(({ asked }) => asked), asks ? [TURN_OFF] : []);
-      assert.equal(status!.needsYou, true);
-    });
-  }
+for (const [[spoilt, spoil, says], besides, stands, asks, why] of SEEN_TO) {
+  test(`the watch sees to the auto-merge of a card whose ${spoilt}${besides}`, async (t) => {
+    const { checkout, folder, gh, watch } = watched(t, [opened]);
+    gh.set({ [BRANCH]: ghPull({ ...ON, ...stands(folder) }) });
+    spoil(folder, path.join(path.dirname(checkout), "other", ".git"));
+    const [status] = await pass(watch);
+    const [said, mayMerge] = status!.text.split(" GitHub may still merge its pull request, since ");
+    assert.match(said!, says);
+    assert.equal(mayMerge, why === null ? undefined : `${why}.`);
+    assert.deepEqual(gh.merges().map(({ asked }) => asked), asks ? [TURN_OFF] : []);
+    assert.equal(status!.needsYou, true);
+  });
 }
+
+test("the watch says nothing of a pull request for a routine's checkout whose .git was replaced, which has none", async (t) => {
+  const { checkout, watch } = watched(t, [opened]);
+  const folder = throwawayOf(checkout, "a-routine");
+  makeThrowaway(checkout, folder, "HEAD");
+  const [, spoil] = DOT_GIT;
+  spoil(folder, path.join(path.dirname(checkout), "other", ".git"));
+  const status = (await pass(watch)).find(({ card }) => card === "a-routine");
+  assert.match(status!.text, /^hive runs no git in the worktree .*\/a-routine, since its \.git leads to /);
+  assert.doesNotMatch(status!.text, /GitHub may still merge/);
+});
 
 /** Each row is what a card with auto-merge on is sent back for, and a file that its fix changes. */
 const FIXES: [what: string, problem: object, file: string, merges: boolean][] = [

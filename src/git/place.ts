@@ -6,7 +6,7 @@
 // starts no git.
 
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError, saidBy } from "../error.ts";
@@ -31,6 +31,17 @@ export interface Astray {
 
 /** That hive runs no git in a worktree, since it leads to other git folders than hive noted, or its note can't be read. */
 export class NoGitThere extends HiveError {}
+
+/** That git can't go through the worktrees of a repo, since the commondir of one of them can't be read or names no folder. git fails at such a one, or waits for good when it is a named pipe, whichever worktree it is asked about. */
+export class NoListing extends HiveError {
+  /** The shared git folder of the repo. */
+  shared: string;
+
+  constructor(message: string, shared: string) {
+    super(message);
+    this.shared = shared;
+  }
+}
 
 /** The folder of ~/.hive that has the notes. */
 const PLACES = "git-places";
@@ -74,6 +85,47 @@ export function checkPlace(folder: string): void {
   }
 }
 
+/** Throws a NoListing when git can't go through the worktrees of the repo that `folder` is in, as it does to list them, and to make or remove one. It looks at each of them, with a note or without. */
+export function checkListing(folder: string): void {
+  const shared = sharedBy(folder);
+  if (shared === null) return;
+  for (const { gitDir } of worktreesIn(shared)) {
+    const common = namedBy(() => commonDirOf(gitDir));
+    if (common.to !== null && realOf(common.to) !== null) continue;
+    const file = path.join(gitDir, "commondir");
+    throw new NoListing(`git can't go through the worktrees of the repo, since the commondir of ${gitDir} ${leads(file, common)}, and should lead to ${shared}. To put it right, make ${file} a file with only this line: "${shared}".`, shared);
+  }
+}
+
+/** The worktrees of the repo whose shared git folder is `shared`, as `git worktree list` gives them, but with no git: each one's own git folder, its folder, and its branch, or null when it is on none. git leaves out one whose gitdir can't be read too. */
+export function worktreesIn(shared: string): { gitDir: string; folder: string; branch: string | null }[] {
+  let names: string[];
+  try {
+    names = readdirSync(path.join(shared, "worktrees"));
+  } catch {
+    return []; // It has none, or git can't open the folder either.
+  }
+  return names.flatMap((name) => {
+    const gitDir = path.join(shared, "worktrees", name);
+    const dotGit = tried(() => lineOf(path.join(gitDir, "gitdir"), ""));
+    if (dotGit === null) return [];
+    const folder = (path.isAbsolute(dotGit) ? dotGit : path.resolve(gitDir, dotGit)).replace(/\/\.git$/, "");
+    return [{ gitDir, folder, branch: tried(() => lineOf(path.join(gitDir, "HEAD"), "ref: refs/heads/")) }];
+  });
+}
+
+/** The shared git folder of the repo that `folder` is in, or null when it is in none, or its files don't say. */
+function sharedBy(folder: string): string | null {
+  return tried(() => {
+    let at = real(folder);
+    while (lstatSync(path.join(at, ".git"), { throwIfNoEntry: false }) === undefined) {
+      if (path.dirname(at) === at) throw new NamesNone(`${folder} is in no repo`);
+      at = path.dirname(at);
+    }
+    return real(commonDirOf(real(gitDirOf(at))));
+  });
+}
+
 /**
  * Which file has the checkout lead to other git folders than those of `place`, or
  * null when none does. One whose .git still names its own git folder, where that
@@ -103,13 +155,17 @@ function namedBy(find: () => string): Omit<Astray, "file"> {
 class NamesNone extends Error {}
 
 /** What to say of a worktree that leads astray, on one line, since the watch lists it so. */
-function refusal({ folder, gitDir, commonDir }: GitPlace, { file, to, unread }: Astray): string {
+function refusal({ folder, gitDir, commonDir }: GitPlace, astray: Astray): string {
   const { whose, at, should, line } =
-    file === ".git"
+    astray.file === ".git"
       ? { whose: "its .git", at: path.join(folder, ".git"), should: gitDir, line: `gitdir: ${gitDir}` }
       : { whose: "the commondir of its git folder", at: path.join(gitDir, "commondir"), should: commonDir, line: commonDir };
-  const leads = unread !== undefined ? `can't be read as a path (${unread})` : to === null ? "leads to no git folder" : leadsTo(at, to);
-  return `hive runs no git in the worktree ${folder}, since ${whose} ${leads}, and should lead to ${should}. Something has changed it since hive made the worktree, and git would obey the settings there. To put it right, make ${at} a file with only this line: "${line}". If you changed it yourself, as with git worktree repair after you moved the repo, remove hive's note of where it led instead: "${noteOf(folder)}".`;
+  return `hive runs no git in the worktree ${folder}, since ${whose} ${leads(at, astray)}, and should lead to ${should}. Something has changed it since hive made the worktree, and git would obey the settings there. To put it right, make ${at} a file with only this line: "${line}". If you changed it yourself, as with git worktree repair after you moved the repo, remove hive's note of where it led instead: "${noteOf(folder)}".`;
+}
+
+/** What to say of where the .git or commondir at `at` leads. */
+function leads(at: string, { to, unread }: Omit<Astray, "file">): string {
+  return unread !== undefined ? `can't be read as a path (${unread})` : to === null ? "leads to no git folder" : leadsTo(at, to);
 }
 
 /** How the .git or commondir at `at` leads to `to`. That is `at` itself when it is a folder or a link to one, and also when it is a file that names itself. */
@@ -163,7 +219,7 @@ function gitDirOf(folder: string): string {
 /** The shared git folder that the git folder `gitDir`, a real path, names. A repo's own names none, and is that itself. */
 function commonDirOf(gitDir: string): string {
   const file = path.join(gitDir, "commondir");
-  return statSync(file, { throwIfNoEntry: false }) === undefined ? gitDir : from(gitDir, lineOf(file, ""));
+  return lstatSync(file, { throwIfNoEntry: false }) === undefined ? gitDir : from(gitDir, lineOf(file, ""));
 }
 
 /** The path `to`, as a file in `folder` names it. Each .. stays in it, which path.resolve would take off as text: after a link, the system goes up from where the link leads, and git goes by that. */

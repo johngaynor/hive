@@ -1,4 +1,4 @@
-// Starts hive: resume, test
+// Starts hive: resume, stop, test
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -167,7 +167,7 @@ for (const [what, replace, says] of REPLACED) {
   });
 }
 
-for (const args of [["resume"], ["test"], ["test", "--changed"]]) {
+for (const args of [["resume"], ["stop"], ["test"], ["test", "--changed"]]) {
   test(`hive ${args.join(" ")} fails in a worktree whose .git was replaced, and starts nothing`, (t) => {
     const claude = fakeClaude(t, [asks]);
     const made = cardWorktree(t);
