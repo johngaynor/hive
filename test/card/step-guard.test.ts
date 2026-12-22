@@ -186,6 +186,7 @@ for (const [what, run, outside] of SANDBOXES) {
     commitToOrigin(".claude/settings.json", JSON.stringify({ sandbox: loose }));
     git(checkout, "worktree", "add", "--quiet", "-b", "another", path.join(path.dirname(checkout), "another"));
     const shared = path.join(checkout, ".git");
+    git(checkout, "config", "maintenance.auto", "false"); // A newer git would prune what is no worktree of its own, as the ones below, after the fetch before the session.
     const elsewhere = path.join(shared, "elsewhere");
     mkdirSync(elsewhere);
     symlinkSync(elsewhere, path.join(shared, "worktrees", "linked"));
