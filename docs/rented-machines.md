@@ -90,7 +90,7 @@ aws ec2 wait image-available --image-ids <image>
 aws ec2 terminate-instances --instance-ids <instance>
 ```
 
-**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. It stays good when hive changes, since each machine updates hive at boot. Make a new one when `rent/setup.sh` or `rent/image.sh` has changed.
+**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. Make a new one when a file in `rent/` has changed: at its first boot, a machine runs the `rent/boot.sh` that the image has, and one that is out of date may fail before it updates hive. The image stays good when anything else in hive changes, since that script updates it before the worker starts.
 
 **Make a launch template,** with a security group that lets nothing in but SSH from your own address:
 
@@ -118,7 +118,7 @@ hive machine price ubuntu@rent-1 0.16
 aws ec2 run-instances --launch-template LaunchTemplateName=hive-rent-arm64 --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=rent-1}]'
 ```
 
-**When it takes no runs,** sign in over SSH, with the key that you used for the machine that became the image. `~/.hive/rent-boot.log` there says what the boot did, and why it stopped. It tries each step for 5 minutes. To have it try again, run `~/projects/hive/rent/boot.sh`.
+**When it takes no runs,** sign in over SSH, with the key that you used for the machine that became the image. `~/.hive/rent-boot.log` there says what the boot did, and why it stopped. It tries each step for 5 minutes, but for the last, the install of the worker, which it tries once. A wrong `Name` tag, or none, stops it at once. To have it try again, run `~/projects/hive/rent/boot.sh`.
 
 ## Join it to Tailscale
 

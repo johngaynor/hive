@@ -27,6 +27,7 @@ esac
 sudo true # So that a user who can't use sudo hears so at once.
 
 checkout=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+. "$checkout/rent/plain.sh"
 units=~/.config/systemd/user
 # Holds the key that a machine has in Tailscale, which is made as soon as Tailscale runs, before it joins.
 tailscale_state=/var/lib/tailscale/tailscaled.state
@@ -41,7 +42,7 @@ if command -v tailscale > /dev/null && sudo test -e "$tailscale_state"; then
   if [[ $said =~ $pattern ]]; then backend=${BASH_REMATCH[1]}; fi
   case $backend in
     NeedsLogin) ;;
-    '' | NoState) refuse "This script can't tell whether this machine is joined to Tailscale, so it changed nothing: $said" ;;
+    '' | NoState) refuse "This script can't tell whether this machine is joined to Tailscale, so it changed nothing: $(printf %s "$said" | plain)" ;;
     *) refuse "This machine is joined to Tailscale. Run sudo tailscale logout first, so that the image isn't." ;;
   esac
 fi

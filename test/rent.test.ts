@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { plain } from "../src/plain.ts";
 
 const RENT = path.join(import.meta.dirname, "../rent");
 const SETUP = path.join(RENT, "setup.sh");
@@ -76,13 +77,14 @@ const TOKEN = "t0ken\\with&all?";
 /**
  * The stand-in for each command, which goes by the name that it is called by.
  * It adds what it is given to the file calls. A call that fits the pattern
- * $FAILS fails $TIMES times, and says $SAYS. sudo runs only other stand-ins.
+ * $FAILS fails $TIMES times, and says $SAYS. One that fits $ANSWERS works and
+ * prints $ANSWER. sudo runs only other stand-ins.
  */
 const STAND_IN = `#!/bin/bash
 me=\${0##*/} call="\${0##*/} $*"
 case $me in
-  id) if [ "$1" = -un ]; then echo ubuntu; else echo 1000; fi; exit ;;
-  uname) echo aarch64; exit ;;
+  id) if [ "$1" = -un ]; then echo ubuntu; else echo "$USER_ID"; fi; exit ;;
+  uname) echo "$PROCESSOR"; exit ;;
 esac
 echo "$call" >> "$BOX/calls"
 case $call in
@@ -101,6 +103,7 @@ if [[ $call == $FAILS ]]; then
     exit 1
   fi
 fi
+if [[ $call == $ANSWERS ]]; then echo "$ANSWER"; exit; fi
 case $call in
   curl*/api/token) echo a-session ;;
   curl*/tags/instance/Name) if [ -n "$NAME" ]; then printf '%s\\n200' "$NAME"; else printf 'Not Found\\n404'; fi ;;
@@ -126,17 +129,17 @@ function machine(t: TestContext, missing: string[] = []) {
   for (const folder of ["bin", "home", "run", "100% hive/bin"]) mkdirSync(at(folder), { recursive: true });
   cpSync(RENT, at("100% hive/rent"), { recursive: true });
   writeFileSync(at("stand-in"), STAND_IN, { mode: 0o755 });
-  writeFileSync(at("os-release"), "ID=ubuntu\nVERSION_ID=24.04\n");
+  writeFileSync(at("os-release"), UBUNTU);
   const image = at("100% hive/rent/image.sh");
   writeFileSync(image, readFileSync(image, "utf8").replace("/etc/os-release", at("os-release")));
   for (const command of ["aws", "curl", "git", "id", "loginctl", "npm", "snap", "sudo", "systemctl", "tailscale", "uname"]) {
     if (!missing.includes(command)) symlinkSync(at("stand-in"), at("bin", command));
   }
   symlinkSync(at("stand-in"), at("100% hive/bin/hive"));
-  for (const tool of ["cat", "chmod", "cp", "dirname", "ln", "mkdir", "mktemp", "mv", "rm", "sed"]) {
+  for (const tool of ["cat", "chmod", "cp", "dirname", "ln", "mkdir", "mktemp", "mv", "perl", "rm", "sed"]) {
     const real = ["/bin", "/usr/bin"].map((folder) => path.join(folder, tool)).find((file) => existsSync(file));
     assert.ok(real !== undefined, `${tool} is on this computer`);
-    symlinkSync(real, at("bin", tool));
+    writeFileSync(at("bin", tool), `#!/bin/bash\nexec ${real} "$@"\n`, { mode: 0o755 }); // No link, since a Mac's perl looks for the rest of itself beside it.
   }
   /** Runs a script of rent/ whole. A sleep only moves the clock on, and is in the calls too. */
   function run(script: string, env: Record<string, string> = {}) {
@@ -144,10 +147,11 @@ function machine(t: TestContext, missing: string[] = []) {
     const start = `export SCRIPT=$$; sleep() { echo "sleep $1" >> "$BOX/calls"; SECONDS=$((SECONDS + $1)); }; . "$1"`;
     const { status, stdout, stderr } = spawnSync("/bin/bash", ["-c", start, "bash", at("100% hive/rent", script)], {
       encoding: "utf8",
-      env: { BOX: box, HOME: at("home"), XDG_RUNTIME_DIR: at("run"), TMPDIR: at("run"), PATH: at("bin"), KEY, TOKEN, NAME: "rent-7", KILLS: "", FAILS: "", TIMES: "1000", SAYS: "", STATUS: "", ...env },
+      env: { BOX: box, HOME: at("home"), XDG_RUNTIME_DIR: at("run"), TMPDIR: at("run"), PATH: at("bin"), KEY, TOKEN, NAME: "rent-7", KILLS: "", FAILS: "", TIMES: "1000", SAYS: "", ANSWERS: "", ANSWER: "", STATUS: "", USER_ID: "1000", PROCESSOR: "aarch64", ...env },
     });
     const all = existsSync(at("calls")) ? readFileSync(at("calls"), "utf8") : "";
     for (const secret of [KEY, TOKEN]) assert.ok(!`${stdout}${stderr}${all}`.includes(secret), `a secret is shown, or given to a command: ${stdout}${stderr}${all}`);
+    assert.equal(`${stdout}${stderr}`, plain(`${stdout}${stderr}`), "each control character is shown as a sign");
     assert.deepEqual(readdirSync(at("run")), [], "the script leaves no file of its own");
     const calls = all.replaceAll(box, "").replace(/hive-boot\.\w+/g, "hive-boot.X").split("\n").slice(0, -1);
     return { status, stdout, stderr, calls: calls.filter((call) => !call.startsWith("sleep ")), sleeps: calls.filter((call) => call === "sleep 10").length };
@@ -160,7 +164,7 @@ const mode = (file: string) => statSync(file).mode & 0o777;
 const asks = (rest: string) => `curl --silent --show-error --max-time 10 --header X-aws-ec2-metadata-token: a-session --write-out \\n%{http_code} http://169.254.169.254/latest/meta-data/${rest}`;
 const reads = (name: string) => `aws ssm get-parameter --region us-east-2 --name /hive/rent/${name} --with-decryption --query Parameter.Value --output text --cli-connect-timeout 10 --cli-read-timeout 20`;
 const JOINS = "tailscale up --auth-key=file:/run/hive-boot.X/key --hostname=rent-7 --timeout=30s";
-const SESSION = "curl --silent --show-error --fail --max-time 10 --request PUT --header X-aws-ec2-metadata-token-ttl-seconds: 300 http://169.254.169.254/latest/api/token";
+const SESSION = "curl --silent --show-error --max-time 10 --fail --request PUT --header X-aws-ec2-metadata-token-ttl-seconds: 300 http://169.254.169.254/latest/api/token";
 const NAMED = [SESSION, asks("tags/instance/Name")];
 /** All that rent/boot.sh calls, in order, on a machine on which each step works at once. */
 const BOOT = [
@@ -191,40 +195,48 @@ test("rent/boot.sh finds its name and secrets, joins Tailscale, updates hive and
 });
 
 const NO_TAG = "This machine has no Name tag that it can read, so it starts no worker. Its launch template has to allow tags in the instance metadata.";
-for (const name of ["web-1", "rent-0", "rent-01", "rent-7x", "my-rent-7", "rent-", ""]) {
-  test(`rent/boot.sh starts no worker and reads no parameter with ${name === "" ? "no Name tag" : `the Name tag ${name}`}`, (t) => {
+/** What a terminal would act on, with characters of each kind that plain has a sign for, and some that stay. */
+const CONTROLS = "\u001b[2J\u0007\b\u000b\u001f\u007f\u0080\u009f é\t☕";
+for (const name of ["web-1", "rent-0", "rent-01", "rent-7x", "my-rent-7", "rent-", `rent-7${CONTROLS}`, ""]) {
+  test(`rent/boot.sh starts no worker and reads no parameter with ${name === "" ? "no Name tag" : `the Name tag ${plain(name)}`}`, (t) => {
     const { status, stdout, stderr, calls, sleeps } = machine(t).run("boot.sh", { NAME: name });
-    const why = name === "" ? NO_TAG : `This machine's Name tag is "${name}", and not rent-<number>, so it starts no worker.`;
+    const why = name === "" ? NO_TAG : `This machine's Name tag is "${plain(name)}", and not rent-<number>, so it starts no worker.`;
     assert.deepEqual([status, stdout, stderr, calls, sleeps], [1, "", `${why}\n`, NAMED, 0]);
   });
 }
 
 const STILL = (step: string) => `This machine takes no runs: ${step} still fails after 5 minutes.`;
-const BOTH = `${KEY} and ${TOKEN}`;
+const BOTH = `${KEY}${CONTROLS} and ${TOKEN}`;
+const BOTH_HIDDEN = `It broke: <hidden>${plain(CONTROLS)} and <hidden>`;
+const NAMING = STILL("reading its name and region from AWS");
 const PARAMETERS = STILL("reading its parameters from Parameter Store");
 const UPDATE = STILL("updating hive");
-/** Each row is what never works, the calls that fail, what they say, how often the script waits at most, its last line, and the commands that it has called by then. */
-const NEVER: [what: string, fails: string, says: string, waits: number, last: string, commands: string[]][] = [
-  ["the metadata service", "curl*", "", 30, STILL("reading its name and region from AWS"), ["curl"]],
-  ["the read of the key, which aws shows", "aws*tailscale-key*", KEY, 30, PARAMETERS, ["curl", "aws"]],
-  ["the read of the dispatcher", "aws*dispatcher*", BOTH, 30, PARAMETERS, ["curl", "aws"]],
-  ["Tailscale", "tailscale*", BOTH, 30, STILL("joining Tailscale"), ["curl", "aws", "sudo", "tailscale"]],
-  ["the write of the token", "", "", 30, STILL("writing the workers' token"), ["curl", "aws", "sudo", "tailscale"]],
-  ["git", "git*", BOTH, 30, UPDATE, ["curl", "aws", "sudo", "tailscale", "git"]],
-  ["npm", "npm*", BOTH, 30, UPDATE, ["curl", "aws", "sudo", "tailscale", "git", "npm"]],
-  ["the install of the worker", "hive*", BOTH, 0, "This machine takes no runs: its worker can't be installed.", ["curl", "aws", "sudo", "tailscale", "git", "npm", "hive"]],
+/** Each row is what never works, what the stand-ins do for that, a line that says why, how often the script waits at most, its last line, and the commands that it has called by then. */
+const NEVER: [what: string, env: Record<string, string>, why: string, waits: number, last: string, commands: string[]][] = [
+  ["the metadata service", { FAILS: "curl*", SAYS: CONTROLS }, `It broke: ${plain(CONTROLS)}`, 30, NAMING, ["curl"]],
+  ["the read of the Name tag, with a 500", { ANSWERS: "curl*/instance/Name", ANSWER: "Oops\n500" }, "The instance metadata service answered 500 for tags/instance/Name.", 30, NAMING, ["curl"]],
+  ["the read of the region, with a 500", { ANSWERS: "curl*/region", ANSWER: "Oops\n500" }, "The instance metadata service answered 500 for placement/region.", 30, NAMING, ["curl"]],
+  ["the read of the region, which there is none of", { ANSWERS: "curl*/region", ANSWER: "Not Found\n404" }, "The instance metadata service doesn't say the region.", 30, NAMING, ["curl"]],
+  ["the read of the key, which aws shows", { FAILS: "aws*tailscale-key*", SAYS: KEY }, "It broke: <hidden>", 30, PARAMETERS, ["curl", "aws"]],
+  ["the read of the token, which is empty", { ANSWERS: "aws*/hive/rent/token*" }, "The parameter /hive/rent/token is empty.", 30, PARAMETERS, ["curl", "aws"]],
+  ["the read of the dispatcher", { FAILS: "aws*dispatcher*", SAYS: BOTH }, BOTH_HIDDEN, 30, PARAMETERS, ["curl", "aws"]],
+  ["Tailscale", { FAILS: "tailscale*", SAYS: BOTH }, BOTH_HIDDEN, 30, STILL("joining Tailscale"), ["curl", "aws", "sudo", "tailscale"]],
+  ["the write of the token", {}, "", 30, STILL("writing the workers' token"), ["curl", "aws", "sudo", "tailscale"]],
+  ["git", { FAILS: "git*", SAYS: BOTH }, BOTH_HIDDEN, 30, UPDATE, ["curl", "aws", "sudo", "tailscale", "git"]],
+  ["npm", { FAILS: "npm*", SAYS: BOTH }, BOTH_HIDDEN, 30, UPDATE, ["curl", "aws", "sudo", "tailscale", "git", "npm"]],
+  ["the install of the worker", { FAILS: "hive*", SAYS: BOTH }, BOTH_HIDDEN, 0, "This machine takes no runs: its worker can't be installed.", ["curl", "aws", "sudo", "tailscale", "git", "npm", "hive"]],
 ];
 
-for (const [what, fails, says, waits, last, commands] of NEVER) {
+for (const [what, env, why, waits, last, commands] of NEVER) {
   test(`rent/boot.sh ends with 1, hides the secrets and does nothing after it when this never works: ${what}`, (t) => {
     const { at, run } = machine(t);
-    if (fails === "") writeFileSync(at("home/.hive"), ""); // A file, so that the folder in it can't be made.
-    const { status, stdout, stderr, calls, sleeps } = run("boot.sh", { FAILS: fails, SAYS: says });
+    if (why === "") writeFileSync(at("home/.hive"), ""); // A file, so that the folder in it can't be made.
+    const { status, stdout, stderr, calls, sleeps } = run("boot.sh", env);
     assert.deepEqual([status, stdout, stderr.trimEnd().split("\n").at(-1)], [1, "", last]);
     // The clock also has the time that the calls take, so that there can be fewer waits on a slow computer.
     assert.ok(sleeps <= waits && sleeps >= waits - 10, `it waited ${sleeps} times`);
     assert.deepEqual([...new Set(calls.map((call) => call.split(" ")[0]))], commands);
-    if (says !== "") assert.ok(stderr.includes(`It broke: ${says === KEY ? "<hidden>" : "<hidden> and <hidden>"}\n`), stderr);
+    if (why !== "") assert.ok(stderr.split("\n").includes(why), stderr);
   });
 }
 
@@ -289,13 +301,36 @@ WantedBy=default.target
   assert.deepEqual([existsSync(at("state")), mode(log)], [false, 0o600]);
 });
 
+const UBUNTU = "ID=ubuntu\nVERSION_ID=24.04\n";
+/** Each row is a machine, its /etc/os-release or null when it has none, its user's ID, its processor, and whether the script takes it. */
+const MACHINES: [what: string, release: string | null, user: string, processor: string, takes: boolean][] = [
+  ["an x86_64 processor", UBUNTU, "1000", "x86_64", true],
+  ["another processor", UBUNTU, "1000", "riscv64", false],
+  ["root as its user", UBUNTU, "0", "aarch64", false],
+  ["another version of Ubuntu", "ID=ubuntu\nVERSION_ID=22.04\n", "1000", "aarch64", false],
+  ["another system", "ID=debian\nVERSION_ID=24.04\n", "1000", "aarch64", false],
+  ["no /etc/os-release", null, "1000", "aarch64", false],
+];
+
+for (const [what, release, user, processor, takes] of MACHINES) {
+  test(`rent/image.sh ${takes ? "takes" : "refuses, and changes nothing on,"} a machine with ${what}`, (t) => {
+    const { at, run } = machine(t);
+    if (release === null) rmSync(at("os-release"));
+    else writeFileSync(at("os-release"), release);
+    const { status, stderr, calls } = run("image.sh", { USER_ID: user, PROCESSOR: processor });
+    if (takes) assert.deepEqual([status, stderr, calls], [0, "", ["sudo true", TESTS_STATE, ...READY]]);
+    else assert.deepEqual([status, stderr, calls, readdirSync(at("home"))], [1, "This script gets Ubuntu 24.04 ready to become an image, for a user who isn't root.\n", [], []]);
+  });
+}
+
 const JOINED = "This machine is joined to Tailscale. Run sudo tailscale logout first, so that the image isn't.";
 /** Each row is what the machine has, the file that shows it, what Tailscale says of itself, why the script refuses, and what it has called by then. */
 const HOLDS: [what: string, file: string, status: string, why: string, calls: string[]][] = [
   ["the workers' token", "home/.hive/dispatcher/token", "", "This machine has the workers' token, in ~/.hive/dispatcher/token. An image of it would hold that secret. Remove it first.", []],
   ["Tailscale, joined and running", "state", '{"BackendState": "Running"}', JOINED, [TESTS_STATE, ASKS_STATUS]],
   ["Tailscale, joined and stopped", "state", '{"BackendState": "Stopped"}', JOINED, [TESTS_STATE, ASKS_STATUS]],
-  ["a Tailscale that can't say whether it is joined", "state", "failed to connect", "This script can't tell whether this machine is joined to Tailscale, so it changed nothing: failed to connect", [TESTS_STATE, ASKS_STATUS]],
+  ["a Tailscale that can't say whether it is joined", "state", `no${CONTROLS}`, `This script can't tell whether this machine is joined to Tailscale, so it changed nothing: no${plain(CONTROLS)}`, [TESTS_STATE, ASKS_STATUS]],
+  ["a Tailscale that is still starting", "state", '{"BackendState": "NoState"}', `This script can't tell whether this machine is joined to Tailscale, so it changed nothing: {"BackendState": "NoState"}`, [TESTS_STATE, ASKS_STATUS]],
   ["a worker", "home/.config/systemd/user/hive.worker.service", "", "A hive worker is installed on this machine. Run bin/hive uninstall worker first, so that the image starts none under this name.", [TESTS_STATE]],
 ];
 

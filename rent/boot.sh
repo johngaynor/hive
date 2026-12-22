@@ -10,6 +10,7 @@
 set -euo pipefail
 
 checkout=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+. "$checkout/rent/plain.sh"
 metadata=http://169.254.169.254/latest
 PATH=$PATH:/snap/bin # Where aws is, which a unit may not have on its PATH.
 
@@ -26,14 +27,15 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 work=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/hive-boot.XXXXXX")
 
-# Prints a text with <hidden> in place of the key, the token and any other value given after it.
+# Prints a text with <hidden> in place of the key, the token and any other value
+# given after it, and with a sign in place of each control character.
 hidden() {
   local text=$1 secret
   shift
   for secret in "$@" "$key" "$token"; do
     [ -z "$secret" ] || text=${text//"$secret"/<hidden>}
   done
-  printf '%s\n' "$text"
+  printf '%s\n' "$text" | plain
 }
 
 # Runs a command, and shows what it said only when it fails, with the secrets hidden.
@@ -60,10 +62,17 @@ patiently() {
   done
 }
 
+# Runs curl, passes on what it got, and shows what it said when it fails.
+fetch() {
+  curl --silent --show-error --max-time 10 "$@" 2> "$work/said" && return
+  hidden "$(cat -- "$work/said")" >&2
+  return 1
+}
+
 # Asks the instance metadata service for a path, and puts the answer in $answer, which is empty when it has none.
 ask() {
   local said code
-  said=$(curl --silent --show-error --max-time 10 --header "X-aws-ec2-metadata-token: $session" --write-out '\n%{http_code}' "$metadata/meta-data/$1") || return 1
+  said=$(fetch --header "X-aws-ec2-metadata-token: $session" --write-out '\n%{http_code}' "$metadata/meta-data/$1") || return 1
   code=${said##*$'\n'}
   answer=${said%$'\n'*}
   case $code in
@@ -79,14 +88,14 @@ ask() {
 # A wrong name or none ends the script here: trying again wouldn't change it.
 read_name() {
   local session answer
-  session=$(curl --silent --show-error --fail --max-time 10 --request PUT --header "X-aws-ec2-metadata-token-ttl-seconds: 300" "$metadata/api/token") || return 1
+  session=$(fetch --fail --request PUT --header "X-aws-ec2-metadata-token-ttl-seconds: 300" "$metadata/api/token") || return 1
   ask tags/instance/Name || return 1
   if [ -z "$answer" ]; then
     echo "This machine has no Name tag that it can read, so it starts no worker. Its launch template has to allow tags in the instance metadata." >&2
     exit 1
   fi
   if ! [[ $answer =~ ^rent-[1-9][0-9]*$ ]]; then
-    echo "This machine's Name tag is \"$answer\", and not rent-<number>, so it starts no worker." >&2
+    echo "This machine's Name tag is \"$(printf %s "$answer" | plain)\", and not rent-<number>, so it starts no worker." >&2
     exit 1
   fi
   name=$answer
