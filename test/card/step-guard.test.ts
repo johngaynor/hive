@@ -629,15 +629,15 @@ const GUARDED: [command: string, says: string][] = [
   ["env {-v,-S'git commit -F ../outside.txt'}", "refused"],
   ["env -S 'git\\_commit' --{file=../outside.txt,trailer='x:{'}", "refused"],
   ["env git log --stat -- src/git/{git,code}.ts", "refused"],
-  ["env git log -Sgit -- src/{a,b}.ts", "refused"],
-  ["env -i git log --stat -- src/{a,b}.ts", "refused"],
-  ["env NAME=git sh -c 'echo \"$@\"' sh src/{a,b}.ts", "refused"],
+  ["time -o git sh -c 'echo x' sh src/{a,b}.ts", "refused"], // A git before the program that takes text counts too.
   ["time /bin/BASH -c 'git commit --'{file=../outside.txt,date='a b'}", "refused"], // A Mac's disk usually ignores case.
   ["time git log -S'git' -- src/{a,b}.ts", "nothing"],
   ["timeout 5 echo src/{a,b}.ts watch git", "nothing"],
   // Braces in quotes that are refused too, and those that aren't, as the doc says.
   ["time git commit -m 'fix {a,b}'", "refused"],
   ["git diff -- 'src/{a,b}.ts'", "refused"],
+  ["if ! env git log --grep='{a,b}'; then true; fi", "refused"],
+  ["time git log --grep='{a,b}'", "nothing"],
   ["sh -c \"git commit -m 'fix {a,b}'\"", "nothing"],
   // git in a text, which runs none.
   ["if grep -q 'run git add' docs/{a,b}.md; then true; fi", "nothing"],
