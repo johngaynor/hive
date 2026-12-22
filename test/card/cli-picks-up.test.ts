@@ -68,5 +68,6 @@ test("a card from a Linear issue, whose key is in LINEAR_API_KEY, leaves the key
   const [inHive, inGit] = [path.join(process.env.HOME!, ".hive"), path.join(checkout, ".git")].map(allIn) as [string, string];
   assert.notEqual(inHive, "");
   for (const file of [fileOf(`${checkout}-worktrees/lab-12-export-orders`), path.join(checkout, ".git/hive-log.jsonl")]) assert.ok(inGit.includes(readFileSync(file, "utf8")), `${file} was looked through`);
-  for (const [where, text] of [["~/.hive", inHive], ["git's folder", inGit]] as const) assert.ok(!text.includes(KEY), `the key is in a file in ${where}`);
+  // Git's folder goes first, since the space in ~/.hive links to the checkout, so that what is in one is found in both.
+  for (const [where, text] of [["git's folder", inGit], ["~/.hive", inHive]] as const) assert.ok(!text.includes(KEY), `the key is in a file in ${where}`);
 });
