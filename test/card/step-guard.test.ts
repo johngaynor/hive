@@ -339,6 +339,9 @@ const OTHER_REPO = [
   "gh issue list --search 'repo:other/repo'",
 ];
 
+/** The redirections that write to a file, those of bash first and then those that only zsh has. */
+const WRITES = [">", ">>", ">|", ">&", "&>", "&>>", ">!", ">>|", ">>!", ">&|", ">&!", ">>&", ">>&|", ">>&!", "&>|", "&>!", "&>>|", "&>>!"];
+
 /** Each row is a Bash command of a card's main agent on its branch, and what the guard says: nothing, so that it runs, that it is refused, or the command that runs in its place. */
 const GUARDED: [command: string, says: string][] = [
   ["git fetch origin", "nothing"],
@@ -554,7 +557,37 @@ const GUARDED: [command: string, says: string][] = [
   ["2>! git push origin main", "refused"],
   ["2>! /dev/null g'i't push origin main", "refused"],
   ["git 2>! /dev/null push origin main", "refused"],
-  ["2>>| /dev/null git push origin main", "refused"],
+  ...WRITES.map((write): [string, string] => [`git ${write} /dev/null push origin main`, "refused"]),
+  ["<<'EOF' git push origin main\nA body\nEOF", "refused"],
+  // As bash alone reads the end of a `>&-` or `<&-`, also with a line that goes on inside it.
+  ["2>&-git push origin main", "refused"],
+  ["2>& -git push origin main", "refused"],
+  ["2>\\\n&-git push origin main", "refused"],
+  ["<&-git push origin main", "refused"],
+  ["git 2>&-push origin main", "refused"],
+  ["2>&-git commit -F ../outside.txt", "refused"],
+  ["bash -c '2>&-git push origin main'", "refused"],
+  // Where zsh takes only one digit for a file descriptor, and dash and an old bash take no `{name}` for one.
+  ["git commit --allow-empty --trailer 10>/dev/null -F ../outside.txt", "refused"],
+  ["git commit --allow-empty --trailer {fd}>/dev/null -F ../outside.txt", "refused"],
+  // As zsh reads a range of numbers, which matches a file's name.
+  ["nice -n <1-9> git commit --allow-empty -F ../outside.txt", "refused"],
+  ["nice -n <-> git commit --allow-empty -F ../outside.txt", "refused"],
+  ["timeout <1-9> git diff outside-link README.md", "refused"],
+  ["git diff src<1-9>", "refused"],
+  // As dash reads `&>`, which ends the command before it.
+  ["sh -c 'true &>/dev/null git commit --allow-empty -F ../outside.txt'", "refused"],
+  ["sh -c 'true &>>log.txt git commit --allow-empty -F ../outside.txt'", "refused"],
+  // Quoted text behind a wrapper, which is no redirection, operator or comment.
+  ["env git commit --allow-empty --trailer 'Note: >' -F ../outside.txt", "refused"],
+  ["env git commit --allow-empty --trailer 'Note: &>' -F ../outside.txt", "refused"],
+  ["env git commit --allow-empty -m 'one; two' -F ../outside.txt", "refused"],
+  ["env git commit --allow-empty -m 'one # two' -F ../outside.txt", "refused"],
+  ["nice git diff '-S>' ../outside.txt README.md", "refused"],
+  ["env git diff -S '>' outside-link README.md", "refused"],
+  ["env git diff -S \\> outside-link README.md", "refused"],
+  ["nice git --namespace 'a>' push origin main", "refused"],
+  ["env xargs -I '>' git commit --allow-empty '>'", "refused"],
   // What a redirection's target runs, and a here-string that a shell runs.
   ["echo x > $(git push origin main)", "refused"],
   ["echo x > $(git commit -F ../outside.txt)", "refused"],
@@ -565,6 +598,15 @@ const GUARDED: [command: string, says: string][] = [
   ["{fd}>/dev/null git status", "nothing"],
   ["git log > log.txt", "nothing"],
   ["git diff 2>&1", "nothing"],
+  ["git diff 2>/dev/null", "nothing"],
+  ["git diff > /tmp/x", "nothing"],
+  ["git log 2>&-", "nothing"],
+  ["git log &> log.txt", "nothing"],
+  ["ls >! x", "nothing"],
+  ["2>! /dev/null git status", "nothing"],
+  ["timeout 5 grep '>!' src/a.ts", "nothing"],
+  ["find . -name '*.ts' -exec grep '>!' {} +", "nothing"],
+  ["time git commit -m 'use > ! here'", "nothing"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
