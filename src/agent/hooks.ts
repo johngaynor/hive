@@ -6,7 +6,7 @@
 // Claude Code's temporary folders, aren't looked at here, and neither is a hook
 // that git's config defines by itself, as `hook.<name>.command`.
 
-import { readlinkSync, realpathSync } from "node:fs";
+import { existsSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { settingOf } from "../git/git.ts";
 
@@ -33,8 +33,9 @@ export function hooksFor(folder: string, shared: string, env: NodeJS.ProcessEnv)
   const from = [set || hooks];
   if (written?.startsWith(OPTIONAL)) {
     const behind = settingOf(folder, withHooksEntry(env, written.slice(OPTIONAL.length)), "core.hooksPath", "--type=path") ?? "";
-    // When nothing is there, git has no path for it, or gives an earlier core.hooksPath, and can use the shared `hooks` until something is.
-    if (set !== behind) from.push(behind, hooks);
+    from.push(behind);
+    // Until something is there, git can use the shared `hooks`. What it gives doesn't tell, since that can be an earlier core.hooksPath, even one with the same path.
+    if (!existsSync(path.isAbsolute(behind) ? behind : `${folder}/${behind}`)) from.push(hooks);
   }
   if (!from.some((place) => canWrite(place, folder, shared))) return null;
   return canWrite(hooks, folder, shared) ? "/dev/null" : hooks;

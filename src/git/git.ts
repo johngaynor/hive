@@ -67,7 +67,8 @@ const REPO_VARIABLES = [
 for (const name of REPO_VARIABLES) delete process.env[name];
 
 /**
- * What every git that hive runs is given before its command. Git can have refs
+ * What every git that hive runs is given before its command, but for the one of
+ * settingOf, which only reads what the settings are without it. Git can have refs
  * that put another commit in the place of one, and an agent can make those, so
  * here they don't count. This git also runs outside every sandbox, and what an
  * agent, a test or a container wrote in the worktree could have it run a
