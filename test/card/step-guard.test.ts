@@ -422,33 +422,44 @@ const OPTIONAL_PATHS: [what: string, value: (outside: string) => string, linked?
   ["in the worktree", () => ".husky"],
   ["outside it", (outside) => path.join(outside, "theirs")],
   ["in the home folder, from `~`", () => "~/theirs"],
+  ["outside it, and the shared hooks folder is a link into the worktree", (outside) => path.join(outside, "theirs"), "../.husky"],
   ["outside it, by a relative path, and the shared hooks folder is a link into the worktree", () => "../theirs", "../.husky"],
 ];
 
 /** Has the stand-in for git answer with the path behind the prefix. */
 const PRINTS_PATH = () => `set -- -c "core.hooksPath=\${set#:(optional)}" "$@"`;
 
-/** Each row is what a git does when it is asked for the path of an optional core.hooksPath, whose value is in `$set`, and for each of OPTIONAL_PATHS in turn, what the session's git is to take its hooks from, or null for what it is set to. The folder is there only in a row with `there`. An older git takes the prefix as a part of the path, and so the folder for one of the worktree. */
-const ANSWERS: [what: string, answer: (outside: string) => string, expected: ("shared" | "/dev/null" | null)[], there?: "there"][] = [
-  ["prints nothing, since it isn't there", () => "exit 0", ["shared", null, null, "/dev/null"]],
-  ["fails, since it isn't there", () => "exit 1", ["shared", null, null, "/dev/null"]],
-  ["prints an earlier value, since it isn't there", (outside) => `printf '%s\\0' "${outside}/earlier"; exit 0`, ["shared", null, null, "/dev/null"]],
-  ["prints an earlier value with the same path, since it isn't there", PRINTS_PATH, ["shared", null, null, "/dev/null"]],
-  ["prints its path, since it is there", PRINTS_PATH, ["shared", null, null, null], "there"],
-  ["doesn't know the prefix", () => `printf '%s\\0' "$set"; exit 0`, ["shared", "shared", "shared", "/dev/null"]],
+/** Each row is what a git does when it is asked for the path of an optional core.hooksPath, whose value is in `$set`, and for each of OPTIONAL_PATHS in turn, what the session's git is to take its hooks from, or null for what it is set to. Nothing is at the path but what `put` puts there. An older git takes the prefix as a part of the path, and so the folder for one of the worktree. */
+const ANSWERS: [what: string, answer: (outside: string) => string, expected: ("shared" | "/dev/null" | null)[], put?: (at: string, outside: string) => void][] = [
+  ["prints nothing, since it isn't there", () => "exit 0", ["shared", null, null, "/dev/null", "/dev/null"]],
+  ["fails, since it isn't there", () => "exit 1", ["shared", null, null, "/dev/null", "/dev/null"]],
+  ["prints an earlier value, since it isn't there", (outside) => `printf '%s\\0' "${outside}/earlier"; exit 0`, ["shared", null, null, "/dev/null", "/dev/null"]],
+  ["prints an earlier value with the same path, since it isn't there", PRINTS_PATH, ["shared", null, null, "/dev/null", "/dev/null"]],
+  ["prints an earlier value with the same path, since it is a link that leads nowhere", PRINTS_PATH, ["shared", null, null, "/dev/null", "/dev/null"], (at, outside) => linkAt(at, path.join(outside, "nowhere"))],
+  ["prints its path, since it is there", PRINTS_PATH, ["shared", null, null, null, null], (at) => mkdirSync(at)],
+  [
+    "prints its path, since it is a link to a folder that is there",
+    PRINTS_PATH,
+    ["shared", null, null, null, null],
+    (at, outside) => {
+      mkdirSync(path.join(outside, "linked"));
+      linkAt(at, path.join(outside, "linked"));
+    },
+  ],
+  ["doesn't know the prefix", () => `printf '%s\\0' "$set"; exit 0`, ["shared", "shared", "shared", "/dev/null", "/dev/null"]],
 ];
 
 // A stand-in, since a machine has only one git.
-for (const [does, answer, expected, there] of ANSWERS) {
+for (const [does, answer, expected, put] of ANSWERS) {
   for (const [n, [what, value, linked]] of OPTIONAL_PATHS.entries()) {
     test(`hive takes the right hooks folder when core.hooksPath is an optional folder ${what}, and git ${does}`, (t) => {
       const { checkout } = clonedRepo(t);
       const hooks = path.join(checkout, ".git", "hooks");
       const optional = value(path.dirname(checkout));
       git(checkout, "config", "core.hooksPath", `:(optional)${optional}`);
-      if (there) {
+      if (put) {
         const at = path.resolve(checkout, optional.replace(/^~/, process.env.HOME!));
-        mkdirSync(at);
+        put(at, path.dirname(checkout));
         t.after(() => rmSync(at, { recursive: true, force: true }));
       }
       if (linked !== undefined) {
