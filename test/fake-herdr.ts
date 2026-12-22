@@ -22,7 +22,7 @@ function counted(method: (...args: any[]) => any): (...args: any[]) => any {
   };
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, font, background, border colour as `edge`, width, height, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft`, least width as `leastWide`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips`, cuts its text on one line as `cut` and scrolls sideways as `scrollsX`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, what the pointer coming onto it or leaving it does, as `hover`, and what changes its look under the pointer, as `hovered`. */
+/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, font, background, border colour as `edge`, width, height, both as `side` when `size` gives them, the gap between what is in it as `apart`, how round its corners are as `corner`, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft`, least width as `leastWide`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips`, cuts its text on one line as `cut` and scrolls sideways as `scrollsX`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, what the pointer coming onto it or leaving it does, as `hover`, and what changes its look under the pointer, as `hovered`. */
 function element(): any {
   world.elements = (world.elements ?? 0) + 1;
   world.calls = (world.calls ?? 0) + 1;
@@ -47,6 +47,9 @@ function element(): any {
     if (name === "bg") return (color: string) => ((target.fill = color), proxy);
     if (name === "w") return (width: number | string) => ((target.wide = width), proxy);
     if (name === "h") return (height: number | string) => ((target.high = height), proxy);
+    if (name === "size") return (side: number) => ((target.side = side), proxy);
+    if (name === "gap") return (apart: number) => ((target.apart = apart), proxy);
+    if (name === "rounded") return (corner: number) => ((target.corner = corner), proxy);
     if (name === "left") return (left: number) => ((target.atLeft = left), proxy);
     if (name === "top") return (top: number) => ((target.atTop = top), proxy);
     if (name === "min_w") return (width: number) => ((target.leastWide = width), proxy);

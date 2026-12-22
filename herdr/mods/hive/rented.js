@@ -6,7 +6,10 @@
 // its price, since when it is up and what it has cost since then. A narrow tab
 // leaves out the price and since when. The light, the name and what it is doing
 // are drawn as on the Machines tab's cards, by machines.js, and readings.js has
-// the words for what a machine is doing.
+// the words for what a machine is doing. Under the table is a chart of how many
+// machines there were in the last 24 hours, the human's own and the rented ones,
+// which rented-chart.js works out. Pointing at a bar says its figures, and how many
+// runs there were.
 //
 // rented.ts reads that from the dispatcher, and the level from its file, and asks
 // AWS where the dispatcher can't say, as the tab is opened and every 15
@@ -23,6 +26,7 @@ import { appHome, checking, exec, spaces, window } from "herdr";
 import { BLINK_MS, button, dropdown } from "./dropdown.js";
 import { about, head } from "./machines.js";
 import { otherMac, short } from "./readings.js";
+import { machinesChart } from "./rented-chart.js";
 import { closedHere } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
 
@@ -50,6 +54,16 @@ const MONO = "JetBrains Mono";
 /** How wide a character of that is at size 12. */
 const MONO_WIDTH = 7.2;
 
+const CHART_HEAD = "Runs and machines, last 24 hours";
+const NOTHING_KEPT = "Nothing is kept of the last 24 hours yet.";
+/** What a bar of the chart stacks, from the bottom up, each with its key in what rented-chart.js gives, its name in the legend and its colour in the theme. */
+const SERIES = [["own", "own machines", "muted"], ["rented", "rented machines", "accent"]];
+/** The chart's height, the width of its figures and the gap after them, and the least that its 96 bars are wide together, each 3 with a gap of 1. In a narrower tab, it scrolls. */
+const PLOT = 190;
+const FIGURES = 24;
+const FIGURES_GAP = 8;
+const LEAST_BARS = 96 * 4;
+
 /** The choices of the two dropdowns, each with its key and its words. That of a time is what level.ts takes, but for the first, which is none. LEVELS in src/runner/level.ts has the levels too. */
 const LEVELS = ["off", "low", "moderate", "aggressive", "max"].map((level) => [level, level]);
 const FOREVER = "forever";
@@ -72,7 +86,9 @@ const SEVERAL = [
 const LEVEL_OFF = { level: "off", text: "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\nNo machine is rented.\nNo dispatcher is running, so this counts once one runs." };
 const LEVEL_FOR_A_WHILE = { level: "low", text: "The level is low until 22 Dec 16:02, and then off: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\n1 machine is rented." };
 const LEVEL_NO_AWS = { level: "low", text: "The level is low: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\nHow many machines are rented can't be told.\nhive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again." };
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it, each with its width and height: before the first read, with several machines up in a wide tab and in a narrow one, with none, and a dispatcher that doesn't say, without a reason and with one. Then with the level: at off, set for a while, also in a narrow tab, and with a reason from AWS. Last with how the dropdowns and Set stand, where that isn't as at first: with each menu open, while Set runs, with a refusal, and with a level that can't be read. */
+/** The chart at SAMPLED of a day with a line in each quarter hour in which `isKept`, counted back from now: 4 own machines, rented ones that come and go, and runs that wait until they have come. */
+const chartWhere = (isKept) => machinesChart(Array.from({ length: 96 }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * 15 * MINUTE).toISOString(), own: i % 40 < 30 ? 4 : 3, rented: Math.max(0, 12 - (i % 32)), running: 4, waiting: i % 32 })), SAMPLED);
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it, each with its width and height: before the first read, with several machines up in a wide tab and in a narrow one, with none, and a dispatcher that doesn't say, without a reason and with one. Then with the level: at off, set for a while, also in a narrow tab, and with a reason from AWS. Last with how the dropdowns and Set stand, where that isn't as at first: with each menu open, while Set runs, with a refusal, and with a level that can't be read. After those, with the chart: of a full day, of a day with a gap in a narrow tab, with no line at all, and with lines that can't be read. */
 const SAMPLES = [
   [null, 1000, 80],
   [{ machines: SEVERAL, cost: COST }, 1000, 220],
@@ -89,6 +105,10 @@ const SAMPLES = [
   [{ level: LEVEL_OFF, machines: [], cost: null }, 1000, 216, { ...AT_REST, picked: { level: "low" }, busy: true }],
   [{ level: LEVEL_FOR_A_WHILE, machines: [], cost: COST }, 1000, 240, { ...AT_REST, why: "Max holds 32 machines, at about $4.20 an hour, so it needs a time." }],
   [{ level: { level: null, text: "~/.hive/dispatcher/rent-level has no level that hive knows." }, machines: [], cost: null }, 1000, 180],
+  [{ machines: SEVERAL.slice(-1), cost: COST, chart: chartWhere(() => true) }, 1000, 400],
+  [{ machines: [], cost: COST, chart: chartWhere((i) => i < 20 || i > 50) }, 420, 360],
+  [{ machines: [], cost: COST, chart: null }, 1000, 140],
+  [{ machines: [], cost: null, chart: { problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" } }, 1000, 120],
 ];
 
 /** Has level.ts set the level, for that time or with none from now on, and gives back why it couldn't, or null. */
@@ -226,7 +246,42 @@ function page(t, id, data, width, now, set, on) {
     .children(data === null ? [line("Looking…")]
       : data.problem !== undefined ? [line(CANT_SAY).tooltip(data.problem)]
       : data.cost === null ? [line(CANT_SAY)]
-      : [line(totals(data)), ...(data.machines.length === 0 ? [div().child(NONE_UP)] : [table(t, id, data.machines, width, now)])]);
+      : [line(totals(data)), ...(data.machines.length === 0 ? [div().child(NONE_UP)] : [table(t, id, data.machines, width, now)])])
+    .children(data?.chart === undefined ? [] : [chart(t, `${id}-chart`, data.chart)]);
+}
+
+/** The chart of the last 24 hours under its head, or what there is to say in its place. `its` is what rented.ts gives of it. */
+function chart(t, id, its) {
+  const box = v_flex().id(id).flex_none().w_full().gap(8)
+    .child(div().font_semibold().text_color(t.foreground).child(CHART_HEAD));
+  if (its === null) return box.child(div().child(NOTHING_KEPT));
+  if (its.problem !== undefined) return box.child(div().text_color(t.ansi1).child(`Couldn't read the last 24 hours: ${its.problem}`));
+  return box.child(plot(t, id, its))
+    .child(h_flex().id(`${id}-legend`).flex_none().flex_wrap().gap(10)
+      .children(SERIES.map(([, name, color]) => h_flex().flex_none().gap(6).items_center()
+        .child(div().flex_none().size(6).bg(t[color]))
+        .child(div().flex_none().child(name)))));
+}
+
+/** The bars and the scale that rented-chart.js has worked out, as runs.js draws those of the Tests tab. */
+function plot(t, id, { bars, scale }) {
+  const part = (i) => (100 * i) / (scale.length - 1);
+  return div().id(`${id}-plot`).flex_none().w_full().overflow_x_scroll()
+    // Above and below is room for half of the highest and of the lowest figure.
+    .child(h_flex().w_full().min_w(FIGURES + FIGURES_GAP + LEAST_BARS).py(7).gap(FIGURES_GAP).items_start().text_size(11).text_color(t.dim)
+      .child(div().id(`${id}-scale`).relative().flex_none().w(FIGURES).h(PLOT)
+        .children(scale.map((figure, i) => h_flex().absolute().right(0).top(`${100 - part(i)}%`).mt(-7).h(14).items_center().child(String(figure)))))
+      .child(div().id(`${id}-well`).relative().flex_1().min_w(0).h(PLOT).overflow_hidden().rounded(4).bg(t.surface)
+        .children(scale.slice(1).map((_, i) => div().absolute().left(0).top(`${part(i)}%`).w_full().h(1).bg(t.border)))
+        .child(div().id(`${id}-bars`).absolute().left(0).top(0).size_full().flex().children(bars.map((each, i) => bar(t, `${id}-bar-${i}`, each))))));
+}
+
+/** A bar is as wide as its share of the chart, and its parts are from the bottom up. Its place takes the pointer over the whole height of the chart, also with no machine. One with no line kept is empty and says nothing. */
+function bar(t, id, each) {
+  const box = div().id(id).flex_1().min_w(0);
+  if (each === null) return box;
+  return box.h("100%").pr(1).flex().flex_col_reverse().overflow_hidden().hover((s) => s.bg(t.hover)).tooltip(each.tip)
+    .children(SERIES.filter(([key]) => each[key] > 0).map(([key, , color]) => div().flex_none().w_full().h(`${each[key]}%`).bg(t[color])));
 }
 
 /** The width of the column that the longest name fits in beside its light, up to a limit. */

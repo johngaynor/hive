@@ -4,15 +4,16 @@
 // factory that its cards go through, or in red why none starts, and then each
 // factory that the space can name, its own first and then hive's, with whose it
 // is, a mark on the one in use, and what is wrong with one that can't be used. One
-// that isn't in use and can be has a button Use, as said below. A click on the row
-// itself does nothing: the Factories tab is what draws the factories. Repos has
+// that isn't in use and can be has a button Use. A click on the row itself does
+// nothing: the Factories tab is what draws the factories. Repos has
 // each link in the space's repos/: its name, its label in Linear when the space has
 // several repos, its Linear team, whether a watch runs for it, and its main folder,
-// or in red why it can't be used. It takes no click either. space.ts leaves out a
-// link whose name starts with a dot when it leads to no repo. Designs has the link
-// on claude.ai that the space names for each kind of design, and when its files
-// were saved from there, or in red why they, or the space's hive.yaml, can't be
-// read or used.
+// or in red why it can't be used, with a button Remove. The row itself takes no
+// click either. space.ts leaves out a link whose name starts with a dot when it
+// leads to no repo. Under them is a box for a repo's main folder, and a button Add.
+// Designs has the link on claude.ai that the space names for each kind of design,
+// and when its files were saved from there, or in red why they, or the space's
+// hive.yaml, can't be read or used.
 //
 // space.ts reads it with hive's own code, as the tab opens and every few seconds
 // while it shows. It is given the name of the space of the repo you are in, which
@@ -20,12 +21,14 @@
 // by when there is no such name. This works out nothing about spaces. It only
 // says which one to read, and draws what that says.
 //
-// Use changes the factory in the space's hive.yaml, after a look at what that
-// would write. space-set.ts makes both with hive's own code. The look opens under
-// the row, with the lines that would go and come, Apply and Cancel, or with why
-// hive refuses the change, and Close. One look is open at a time, and it closes
-// when the tab is left or shows another space. After a change the row has a line
-// on what it means, until then, and the space is read again at once.
+// Add has repo.ts say what adding the repo would change, and shows that under the
+// box: a look, with Apply, which has repo.ts make that change, and Cancel. Remove
+// does the same for taking its row's repo out, with the look under the row, and Use
+// for having the space's hive.yaml name its row's factory, with space-set.ts in
+// place of repo.ts. Only one look is open at a time. The tab then reads the space
+// again at once. Why hive refuses shows in the look's place. Leaving the tab, or
+// going to another space, closes the look. To check a factory can take a while, so
+// a look at one can be cancelled, or another one opened, before it has its lines.
 //
 // What main.js last read can still be of the Herdr space before, so until it has
 // looked at this one, the tab says Looking…. A read that fails says why in red,
@@ -35,7 +38,7 @@
 // starts, and with no space there is New space…: the Factories tab's buttons,
 // which factories.js draws, and which start the same chats.
 import { div } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
 import { here as chatHere } from "./chat.js";
 import { panel } from "./dashboard.js";
@@ -50,16 +53,22 @@ import { ONE_UNREAD, spaceWatch } from "./watching.js";
 /** The part of the layout that it is. */
 const PART = "space";
 const READ_MS = 5000;
-/** How long space-set.ts gets, in milliseconds. To check a factory, it may fetch what that imports. Herdr's own limit would end it at 30 seconds. */
-const SET_MS = 120_000;
-const FACTORY_SET = "Cards under way keep the factory that they started with.";
-const NOTHING_CHANGED = "Nothing was changed.";
 const HAS_CLAUDE_MD = "Has a CLAUDE.md, which each step of its cards is given";
 const NO_CLAUDE_MD = "Has no CLAUDE.md";
 const NO_SPACE = "This folder is in no hive space.";
 const NO_REPOS = "No repos.";
 const NO_TEAM = "no team";
 const ELSEWHERE = "it is on another computer";
+const NEEDS_LABEL = "Each Linear issue then needs the label of its repo to start from Todo:";
+const ONLY_LINK = "Only the link goes, never the repo itself. Its cards under way go on.";
+const NO_REPO_LEFT = "No card of the space starts until it has a repo again.";
+const NOTHING_CHANGED = "Nothing was changed.";
+const START_AGAIN = "A running hive watch of these repos has to be started again.";
+const FACTORY_SET = "Cards under way keep the factory that they started with.";
+/** How long space-set.ts gets, in milliseconds. To check a factory, it may fetch what that imports. Herdr's own limit would end it at 30 seconds. */
+const SET_MS = 120_000;
+/** How changing the space stands at first: no look open, no script that runs, for no row of a repo or a factory, whose square is `faint` for half of each blink, and no repo and no factory changed yet. */
+const AT_REST = { look: null, busy: null, at: null, factory: null, faint: false, changed: false, used: null };
 // A factory's, a repo's or a design's row, as the design system's CardRow has one that doesn't open: `row-height` high
 // at least, with `radius-control` corners and `space-2_5` between its parts. Its name is `ui` in `fg-2`, its words
 // `ui-sm-semibold` and the lines under it `ui-xs`, and a design's link and state `ui-sm` in `fg-3`.
@@ -71,11 +80,8 @@ const TAG_GAP = 6;
 const TAG_LINE_GAP = 2;
 /** How wide the kinds of the designs are, so that their links start in line. */
 const KIND_WIDTH = 80;
-/** How far in from the row's start what is under a factory's name is, which is under the name itself. */
+/** How far in what is under a factory's name starts, which is under the name itself. */
 const UNDER_NAME = 20;
-const MONO = "JetBrains Mono";
-/** How the changes stand at first: no look that is open, no row that was changed, and no change being applied, whose button's square is `faint` for half of each blink. */
-const AT_REST = { look: null, done: null, applying: false, faint: false };
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const HIVES = [{ name: "default", whose: "hive", used: true }, { name: "docs", whose: "hive", used: false }];
@@ -102,10 +108,19 @@ const BROKEN = {
   designsProblem: "/Users/you/.hive/spaces/web/hive.yaml can't be used:\n- hive doesn't know the design logo, only system and prototypes\nPut it right there. hive reads it again each time.",
 };
 const UNREAD = "hive can't read your spaces: EACCES: permission denied, scandir '/Users/you/.hive/spaces'";
-const DOCS = "factory:hive:docs";
-const LOOKED = { key: DOCS, stage: "open", lines: { removed: ["factory: default # for now"], added: ["factory: hive:docs # for now"] } };
-const REFUSED = { key: DOCS, stage: "failed", unchanged: true, why: "The factory of the space api can't be set, since hive:docs is no factory that it can name: a hive.yaml that says factory: hive:docs names the factory hive:docs, but hive ships no factory docs.\nThe factories that hive ships: default" };
-// Each is what the tab knows, the Herdr space's folder and whether that is on another computer, why the last chat couldn't start, if so, and how the changes stand, where that isn't as at first.
+const MADE = { hiveYaml: { removed: [], added: [] }, links: { made: [{ link: "repos/shop", to: "/Users/you/code/shop" }], removed: [] } };
+const LOOK = { space: "api", folder: "~/code/shop", change: { ...MADE, repoLabels: ["Repo/api", "Repo/docs", "Repo/shop", "Repo/web"] } };
+const EVERY_CHANGE = { ...LOOK, change: { links: { ...MADE.links, removed: [{ link: "repos/old", to: `/Users/you/code/${"a-long-folder-".repeat(12)}` }] }, hiveYaml: { removed: ["factory: small"], added: ["factory: default"] } } };
+const REFUSED = { ...LOOK, why: "The repo of the space api can't be changed, since the repo /Users/you/code/shop is in the space web already, and no card starts in a repo that is in more than one:\n  /Users/you/.hive/spaces/web" };
+const GOES = { space: "api", link: "docs", change: { hiveYaml: MADE.hiveYaml, links: { made: [], removed: [{ link: "repos/docs", to: "/Users/you/code/docs" }] } } };
+const NOT_OUT = { space: "api", link: "docs", why: "The repo of the space api can't be taken out, since \"docs\" is the name of no link in its repos.\nThe links in it:\n  repos/api → /Users/you/code/api" };
+// API with less around what a sample is there for, since one check may draw no more than test/herdr/samples-size.test.ts says.
+const SMALLER = { ...UNNAMED, repos: ONE_REPO };
+const FACTORIES_ONLY = { ...UNNAMED, repos: [] };
+const DOCS = "hive:docs";
+const USES = { space: "api", factory: DOCS, change: { hiveYaml: { removed: ["factory: default # for now"], added: ["factory: hive:docs # for now"] }, links: { made: [], removed: [] } } };
+const NOT_USED = { space: "api", factory: DOCS, why: "The factory of the space api can't be set, since hive:docs is no factory that it can name: a hive.yaml that says factory: hive:docs names the factory hive:docs, but hive ships no factory docs.\nThe factories that hive ships: default" };
+// Each is what the tab knows, the Herdr space's folder and whether that is on another computer, why the last chat couldn't start, if so, and how changing the space stands, where that isn't as at first.
 const SAMPLES = [
   [{}],
   [{ space: API }],
@@ -121,21 +136,34 @@ const SAMPLES = [
   [{ space: { ...API, repos: ONE_REPO } }],
   [{ space: { ...API, repos: [] } }],
   [{ space: { ...API, repos: [], reposProblem: "EACCES: permission denied, scandir '/Users/you/.hive/spaces/api/repos'" } }],
-  [{ space: API }, undefined, undefined, { look: { key: DOCS, stage: "reading" } }],
-  [{ space: API }, undefined, undefined, { look: LOOKED }],
-  [{ space: API }, undefined, undefined, { look: { ...LOOKED, stage: "applying" }, applying: true }],
-  [{ space: API }, undefined, undefined, { look: REFUSED }],
-  [{ space: API }, undefined, undefined, { look: { key: DOCS, stage: "failed", unchanged: false, why: "node ended with 137" } }],
-  [{ space: { ...API, uses: "hive's factory docs", factories: API.factories.map((each) => ({ ...each, used: each.name === "docs" })) } }, undefined, undefined, { done: { key: DOCS, line: FACTORY_SET } }],
+  [{ space: API }, undefined, undefined, { busy: "look" }],
+  [{ space: API }, undefined, undefined, { look: LOOK }],
+  [{ space: API }, undefined, undefined, { look: LOOK, busy: "apply", faint: true }],
+  [{ space: API }, undefined, undefined, { look: EVERY_CHANGE }],
+  [{ space: SMALLER }, undefined, undefined, { look: REFUSED }],
+  [{ space: SMALLER }, undefined, undefined, { look: { ...LOOK, why: "EIO: i/o error, symlink", unsure: true } }],
+  [{ space: SMALLER }, undefined, undefined, { changed: true }],
+  [{ space: API }, undefined, undefined, { busy: "look", at: "docs" }],
+  [{ space: { ...API, repos: BROKEN_LINKS } }, undefined, undefined, { look: { ...GOES, link: "old" } }],
+  [{ space: API }, undefined, undefined, { look: { ...GOES, change: { ...GOES.change, repoLabels: ["Repo/api", "Repo/web"] } } }],
+  [{ space: { ...API, repos: ONE_REPO } }, undefined, undefined, { look: { ...GOES, link: "api", change: { ...GOES.change, noRepoLeft: true } }, busy: "apply" }],
+  [{ space: API }, undefined, undefined, { look: NOT_OUT }],
+  [{ space: { ...API, repos: ONE_REPO } }, undefined, undefined, { look: NOT_OUT }],
+  [{ space: FACTORIES_ONLY }, undefined, undefined, { busy: "look", factory: DOCS }],
+  [{ space: FACTORIES_ONLY }, undefined, undefined, { look: USES }],
+  [{ space: FACTORIES_ONLY }, undefined, undefined, { look: USES, busy: "apply", factory: DOCS }],
+  [{ space: FACTORIES_ONLY }, undefined, undefined, { look: NOT_USED }],
+  [{ space: { ...FACTORIES_ONLY, factories: HIVES.slice(0, 1) } }, undefined, undefined, { look: { ...NOT_USED, why: "node ended with 137", unsure: true } }],
+  [{ space: { ...FACTORIES_ONLY, uses: "hive's factory docs", factories: API.factories.map((each) => ({ ...each, used: each.name === "docs" })) } }, undefined, undefined, { used: DOCS }],
 ];
 
-export function samples(t) {
-  return SAMPLES.map(([known, at = { folder: "/code/api", away: false }, problem = null, set = {}], i) =>
-    div().id(`space-sample-${i}`).w(720).h(known.space ? 800 : 120).flex_none().child(page(t, `space-sample-${i}-view`, known, { ...at, problem, change: () => {} }, { ...AT_REST, ...set }, { open: () => {}, apply: () => {}, close: () => {} })));
+/** The folder that Add takes what is `typed` for, or null when that is blank, and Add does nothing. */
+export function folderIn(typed) {
+  return typed.trim() || null;
 }
 
-/** What the mod's `script` prints as JSON, run with `args` and the `options` of exec, if any, or `{ problem }` when it failed or couldn't be run. */
-async function printed(script, args, ...options) {
+/** What the mod's `script` prints when it is given `args`, run with the `options` of exec, if any, or `{ problem }` with why it failed. */
+async function saidBy(script, args, ...options) {
   try {
     const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/${script}`, ...args], ...options);
     if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
@@ -145,11 +173,14 @@ async function printed(script, args, ...options) {
   }
 }
 
-/** What space.ts says of the space called `name`, or that `folder` is in, or `{ problem }` when it couldn't be read. */
-const take = (name, folder) => printed("space.ts", [name, folder]);
+/** What hive says of the change that `of` names, by its space and the folder, the link or the factory, as it makes it when `applies`, and otherwise only looks at it. */
+function saidOf({ space, folder, link, factory }, applies) {
+  if (factory !== undefined) return saidBy("space-set.ts", [applies ? "apply" : "look", "factory", space, factory], { timeout: SET_MS });
+  return saidBy("repo.ts", [space, ...(link === undefined ? [folder] : ["--remove", link]), ...(applies ? ["--apply"] : [])]);
+}
 
-/** What space-set.ts says of the change that `args` name, which it only looks at or applies, by `verb`: the change, `{ refused }` when hive refuses it, or `{ problem }` when that can't be told. */
-const setWith = (verb, args) => printed("space-set.ts", [verb, ...args], { timeout: SET_MS });
+/** Whether a script runs that keeps every button of a change from taking a click: any but one that only looks at a factory. */
+const waitsFor = ({ busy, factory }) => busy === "apply" || (busy === "look" && factory === null);
 
 /** The id of the Herdr space you are in, and what space.ts is to be given there, as `ask`. That is null when it can't be asked, with why as `problem`, or with none when main.js hasn't looked at this Herdr space yet. */
 function where() {
@@ -175,17 +206,26 @@ export class SpaceView {
   over = {};
   chats = new ChatStarter();
   /**
-   * How the changes stand, as AT_REST has it at first. `look` is the look that is open: the `key` of its row, the Herdr
-   * space `of` and the hive `space` that it is of, what space-set.ts is given after the verb, as `args`, the line that
-   * the row has once it is applied, as `line`, and its `stage`. That is `reading`, then `open`, with the `lines` of
-   * hive.yaml, and `applying`, or `failed`, with `why` and whether it is known that nothing was changed, as `unchanged`.
-   * `done` is the last change that was made, with the same `key`, `of`, `space` and `line`. `applying` outlasts both.
+   * How changing the space stands: the `look` that is open, or null, how repo.ts or space-set.ts runs, as `busy`, "look" for
+   * a dry run or "apply", or null, the name of the link that it was last run to take out, as `at`, or null for Add, the
+   * `factory` that it runs for, such as hive:docs, or null, whether the square of the button at work is `faint`, whether a
+   * repo was added or taken out since the tab was opened, as `changed`, and the factory that was last set since then, as
+   * `used`, or null. A look has the `space` and the `folder` to add, the name of the `link` to take out or the `factory` to
+   * use, that the script was given, and the `change` that it gave, or `why` it gave none, and whether that leaves it
+   * `unsure` that nothing was changed.
    */
-  set = AT_REST;
-  /** How many changes have ended. A read that began before the last of them did may have the old hive.yaml. */
-  sets = 0;
+  edit = AT_REST;
+  /** The Herdr space that `edit` is of. */
+  editOf = null;
+  /** How often `edit` was put back to rest. What a script says that began before the last time isn't shown. */
+  rests = 0;
+  /** How often a script was run, or one that looks at a factory was given up. What one says that isn't the last is dropped. */
+  runs = 0;
+  /** How many changes have ended. A read that began before the last of them did may have the old repos or factory. */
+  changes = 0;
 
   constructor(cx) {
+    this.box = InputState.new({ placeholder: "Main folder of a repo" }); // It can't be made while drawing.
     if (checking()) return;
     cx.timer.every(READ_MS, (cx) => {
       this.note();
@@ -194,64 +234,104 @@ export class SpaceView {
     cx.timer.every(BLINK_MS, (cx) => this.blink(cx));
   }
 
-  /** Notes whether the tab shows, and forgets the look and the line after a change once it is left or is of another space. A change that is being applied is kept until it has ended. */
+  /** What `herdr-app check` draws: the tab for each of SAMPLES. */
+  samples(t) {
+    return SAMPLES.map(([known, at = { folder: "/code/api", away: false }, problem = null, edit = {}], i) =>
+      div().id(`space-sample-${i}`).w(720).h(known.space ? 800 : 120).flex_none().child(page(t, `space-sample-${i}-view`, known, { ...at, problem, change: () => {} }, this.editing({ ...AT_REST, ...edit }))));
+  }
+
+  /** Turns the square of a button at work faint or back, only while its script runs and the tab can be seen, since a redraw draws the whole window again. */
+  blink(cx) {
+    if (!waitsFor(this.edit) || shown() !== PART || window()?.visible === false) return;
+    this.edit = { ...this.edit, faint: !this.edit.faint };
+    cx.notify();
+  }
+
+  /** Notes whether the tab shows. Once it is left, or shows another Herdr space, the look and the line after a change are gone. */
   note() {
     this.open = shown() === PART;
     const { id } = where();
-    const here = (it) => it !== null && this.open && it.of === id && (this.known.of !== id || this.known.space === undefined || this.known.space?.name === it.space);
-    const { look, done, applying } = this.set;
-    if (look !== null && !applying && !here(look)) this.set = { ...this.set, look: null };
-    if (done !== null && !here(done)) this.set = { ...this.set, done: null };
+    if (!this.open || id !== this.editOf) this.rest();
+    this.editOf = id;
   }
 
-  /** Turns the square of Applying… faint or back, only while a change is applied and the tab can be seen, since a redraw draws the whole window again. */
-  blink(cx) {
-    if (!this.set.applying || shown() !== PART || window()?.visible === false) return;
-    this.set = { ...this.set, faint: !this.set.faint };
+  /** Closes the look and drops the lines after a change, but not that a script runs that the buttons wait for. */
+  rest() {
+    this.giveUp();
+    const { busy, at, factory } = this.edit;
+    this.edit = { ...AT_REST, busy, at, factory };
+    this.rests += 1;
+  }
+
+  /** Waits no more for a script that only looks at a factory, if one runs. */
+  giveUp() {
+    if (this.edit.busy === null || waitsFor(this.edit)) return;
+    this.runs += 1;
+    this.edit = { ...this.edit, busy: null, factory: null };
+  }
+
+  /** Looks at what adding the folder in the box to the space that shows would change. */
+  lookAt(cx) {
+    const folder = folderIn(this.box.value());
+    if (folder !== null) this.openLook({ folder }, cx);
+  }
+
+  /** Looks at what a change to the space that shows would do, in place of a look that is open: adding the repo in `folder`, taking out the one whose link is called `link`, or using `factory`, as hive.yaml names it. */
+  openLook(what, cx) {
+    const { of, space } = this.known;
+    if (waitsFor(this.edit) || !space || of !== where().id) return;
+    this.edit = { ...this.edit, look: null };
+    this.run("look", { space: space.name, ...what }, cx);
+  }
+
+  /** Makes the change of the look that is open, whatever is in the box by now. */
+  apply(cx) {
+    const { busy, look } = this.edit;
+    if (busy !== null || look?.change === undefined) return;
+    const { change: _, ...of } = look;
+    this.run("apply", of, cx);
+  }
+
+  /** Closes the look, but not while its change is made. */
+  close(cx) {
+    if (waitsFor(this.edit)) return;
+    this.giveUp();
+    this.edit = { ...this.edit, look: null };
     cx.notify();
   }
 
-  /** Opens `look` in place of the one that is open, and asks what its change would write. While a change is applied it does nothing, since a click can come before the buttons are drawn as dimmed. */
-  openLook(look, cx) {
-    if (this.set.applying) return;
-    const reading = { ...look, stage: "reading" };
-    this.set = { ...this.set, look: reading };
+  /** Has hive look at the change that `of` names, as saidOf takes it, or make it when `busy` is "apply", and shows what it says, unless the tab was left meanwhile, or the look closed or replaced. After "apply", it reads the space again at once. */
+  run(busy, of, cx) {
+    const { rests } = this;
+    const { folder, link, factory } = of;
+    const run = ++this.runs;
+    this.edit = { ...this.edit, busy, at: link ?? null, factory: factory ?? null, faint: false };
     cx.notify();
     cx.spawn(async (cx) => {
-      const { hiveYaml, refused, problem } = await setWith("look", look.args);
+      const said = await saidOf(of, busy === "apply");
+      const why = said.refused ?? said.problem;
       this.note();
-      if (this.set.look !== reading) return; // It was closed or replaced meanwhile.
-      const why = refused ?? problem;
-      this.set = { ...this.set, look: why === undefined ? { ...look, stage: "open", lines: hiveYaml } : { ...look, stage: "failed", why, unchanged: true } }; // A look writes nothing, however it ends.
+      if (run !== this.runs) return;
+      this.edit = { ...this.edit, busy: null, factory: null, faint: false };
+      if (rests === this.rests) {
+        if (why !== undefined) this.edit.look = { ...of, why, unsure: busy === "apply" && said.refused === undefined };
+        else if (busy === "look") this.edit.look = { ...of, change: said };
+        else if (factory !== undefined) this.edit = { ...this.edit, look: null, used: factory };
+        else this.edit = { ...this.edit, look: null, changed: true };
+      }
+      if (busy === "apply") {
+        if (why === undefined && folder !== undefined && folderIn(this.box.value()) === folder) this.box.set_value(""); // Not over what was typed meanwhile.
+        this.changes += 1;
+        this.busy = false;
+        this.look(cx);
+      }
       cx.notify();
     });
   }
 
-  /** Closes `look`, if it is still the one that is open. */
-  closeLook(look, cx) {
-    if (this.set.applying || this.set.look !== look) return;
-    this.set = { ...this.set, look: null };
-    cx.notify();
-  }
-
-  /** Makes the change of `look`, if it is still the one that is open, and then reads the space again at once. */
-  apply(look, cx) {
-    if (this.set.applying || this.set.look !== look) return;
-    this.set = { ...this.set, look: { ...look, stage: "applying" }, applying: true, faint: false };
-    cx.notify();
-    cx.spawn(async (cx) => {
-      const { refused, problem } = await setWith("apply", look.args);
-      const why = refused ?? problem;
-      const { key, of, space, line } = look;
-      this.set = why === undefined
-        ? { ...AT_REST, done: { key, of, space, line } }
-        : { ...AT_REST, done: this.set.done, look: { ...look, stage: "failed", why, unchanged: refused !== undefined } };
-      this.sets += 1;
-      this.busy = false;
-      this.note();
-      this.look(cx);
-      cx.notify();
-    });
+  /** What the sections Factory and Repos need to draw how changing the space stands, as `edit` has it, with whether the buttons wait for a script, as `waits`. */
+  editing(edit) {
+    return { ...edit, waits: waitsFor(edit), box: this.box, lookAt: (cx) => this.lookAt(cx), use: (factory, cx) => this.openLook({ factory }, cx), remove: (link, cx) => this.openLook({ link }, cx), apply: (cx) => this.apply(cx), close: (cx) => this.close(cx) };
   }
 
   /** Reads the space while the tab shows, one read at a time, and draws it again when it has changed. */
@@ -261,10 +341,10 @@ export class SpaceView {
     this.busy = true;
     const key = JSON.stringify([id, ask]);
     this.read = key;
-    const { sets } = this;
+    const { changes } = this;
     cx.spawn(async (cx) => {
-      const { space, problem } = await take(...ask);
-      if (sets !== this.sets) return; // Another read goes on in its place, or the next one is to come.
+      const { space, problem } = await saidBy("space.ts", ask);
+      if (changes !== this.changes) return; // Another read goes on in its place, or the next one is to come.
       this.busy = false;
       const now = where();
       if (JSON.stringify([now.id, now.ask]) !== key) {
@@ -272,6 +352,7 @@ export class SpaceView {
         return this.look(cx);
       }
       const before = JSON.stringify(this.known);
+      if (problem === undefined && space?.name !== this.known.space?.name) this.rest(); // The look is of the space that showed before.
       this.known = problem === undefined ? { of: id, space } : { ...(this.known.of === id ? this.known : {}), of: id, problem };
       if (JSON.stringify(this.known) !== before) cx.notify(); // A redraw draws the whole window again.
     });
@@ -287,24 +368,17 @@ export class SpaceView {
     if (this.open && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     else if (!open || over.asked !== asked || JSON.stringify([id, ask]) !== this.read) this.look(cx);
     const known = this.known.of === id ? this.known : {};
-    const { look, done } = this.set;
-    /** `it` when it is of the space that shows, or else null. A change that is applied may be of another. */
-    const ofShown = (it) => (it !== null && it.of === id && it.space === known.space?.name ? it : null);
-    return page(t, PART, problem === undefined ? known : { ...known, problem }, this.chats.here(), { ...this.set, look: ofShown(look), done: ofShown(done) }, {
-      open: (what, cx) => this.openLook({ ...what, of: id }, cx),
-      apply: (look, cx) => this.apply(look, cx),
-      close: (look, cx) => this.closeLook(look, cx),
-    });
+    return page(t, PART, problem === undefined ? known : { ...known, problem }, this.chats.here(), this.editing(this.edit));
   }
 }
 
-/** The whole tab. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, and `chat` what the buttons need, as factories.js has it. `set` is how the changes stand, as SpaceView has it, and `on` what opens a look, applies it and closes it. */
-function page(t, id, { space, problem }, chat, set, on) {
+/** The whole tab. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, `chat` what the buttons that start one need, as factories.js has it, and `edit` what changing the space needs, as SpaceView's `editing` gives it. */
+function page(t, id, { space, problem }, chat, edit) {
   return v_flex().id(id).size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(12).text_color(t.muted)
     .when(problem !== undefined, (el) => el.child(div().id(`${id}-unread`).text_color(t.ansi1).child(`Couldn't read the space: ${problem}`)))
     .children(space === undefined ? (problem === undefined ? [div().child("Looking…")] : [])
       : space === null ? [div().child(NO_SPACE), h_flex().w_full().child(newSpaceButton(t, id, chat))]
-      : [spaceSection(t, id, space, chat), factorySection(t, id, space, set, on), reposSection(t, id, space), designsSection(t, id, space)])
+      : [spaceSection(t, id, space, chat), factorySection(t, id, space, edit), reposSection(t, id, space, edit), designsSection(t, id, space)])
     .when(chat.problem !== null, (el) => el.child(div().id(`${id}-chat-problem`).text_color(t.ansi1).child(chat.problem)));
 }
 
@@ -322,47 +396,73 @@ function spaceSection(t, id, { name, folder, label, claudeMd, problem }, chat) {
     .child(div().id(`${id}-claude-md`).child(claudeMd ? HAS_CLAUDE_MD : NO_CLAUDE_MD));
 }
 
-function factorySection(t, id, { name, uses, problem, factories }, set, on) {
+/** A factory as hive.yaml names it, with whose it is, so that one of hive's that the space has its own of by that name can be used too. */
+const named = ({ whose, name }) => `${whose}:${name}`;
+
+/** The factory in use or why there is none, the rows of the factories, and the look at one of them, under its row, or under them all when that row is gone meanwhile, so that why it couldn't be used can still be read. */
+function factorySection(t, id, { uses, problem, factories }, edit) {
+  const { look } = edit;
+  const lost = look?.factory !== undefined && !factories.some((each) => named(each) === look.factory);
   return panel(t, `${id}-factories`)
     .child(title("Factory"))
     .child(problem === undefined ? div().id(`${id}-uses`).text_color(t.foreground).child(uses) : div().id(`${id}-problem`).text_color(t.ansi1).child(problem))
-    .child(v_flex().w_full().gap(2).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, name, each, set, on))));
+    .child(v_flex().w_full().gap(2).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, each, `${id}-look`, edit))))
+    .when(lost, (el) => el.child(lookPart(t, `${id}-look`, edit)));
 }
 
-/** What a row has under it of a change to what it shows, by the row's `key`: the look that is open, with the lines of hive.yaml that would go and come, or why it failed, and the line after a change. It has none of these when neither is of that row. */
-function changeUnder(t, id, key, { look, done, applying, faint }, on) {
-  const under = () => v_flex().w_full().pl(UNDER_NAME).py(4).gap(6);
-  const buttons = (...all) => h_flex().gap(8).items_center().children(all);
-  const words = (part, text, color) => div().id(`${id}-${part}`).text_size(12).text_color(color).child(text);
-  const lines = (part, sign, all, color) => all.map((line, i) => words(`${part}-${i}`, `${sign} ${line}`, color).font_family(MONO));
-  const press = (part, label, click) => button(t, `${id}-${part}`, label, { busy: false }, applying ? undefined : click);
-  const cancel = () => press("cancel", "Cancel", (cx) => on.close(look, cx));
-  const drawn = {
-    reading: () => [words("reading", "Looking…", t.muted), buttons(cancel())],
-    open: () => [
-      ...lines("removed", "-", look.lines.removed, t.dim), ...lines("added", "+", look.lines.added, t.foreground),
-      buttons(applying ? button(t, `${id}-apply`, "Applying…", { busy: true, faint }) : press("apply", "Apply", (cx) => on.apply(look, cx)), cancel()),
-    ],
-    failed: () => [words("why", look.why, t.ansi1), ...(look.unchanged ? [words("unchanged", NOTHING_CHANGED, t.ansi1)] : []), buttons(press("close", "Close", (cx) => on.close(look, cx)))],
-  };
-  drawn.applying = drawn.open;
-  return [
-    ...(done?.key === key ? [under().child(words("done", done.line, t.muted))] : []),
-    ...(look?.key === key ? [under().id(`${id}-look`).children(drawn[look.stage]())] : []),
-  ];
-}
-
-function reposSection(t, id, { repos, reposProblem }) {
+/** The rows of the repos, the box that adds one, and the look that is open, unless it is at a factory: under its row for a link that goes, and otherwise under the box, also when that row is gone meanwhile, so that why it couldn't be taken out can still be read. */
+function reposSection(t, id, { repos, reposProblem }, edit) {
+  const { look } = edit;
+  const under = look?.link === undefined ? -1 : repos.findIndex(({ name }) => name === look.link);
+  const opened = () => lookPart(t, `${id}-look`, edit);
   return panel(t, `${id}-repos`)
     .child(title("Repos"))
     .child(reposProblem !== undefined ? div().id(`${id}-repos-unread`).text_color(t.ansi1).child(`Couldn't read the repos: ${reposProblem}`)
       : repos.length === 0 ? div().id(`${id}-no-repos`).child(NO_REPOS)
-      : v_flex().w_full().gap(2).children(repos.map((each, i) => repoRow(t, `${id}-repo-${i}`, each))));
+      : v_flex().w_full().gap(2).children(repos.flatMap((each, i) => [repoRow(t, `${id}-repo-${i}`, each, edit), ...(i === under ? [div().w_full().px(8).pb(4).child(opened())] : [])])))
+    .child(addRow(t, `${id}-add`, edit))
+    .when(look !== null && look.factory === undefined && under === -1, (el) => el.child(opened()))
+    .when(edit.changed, (el) => el.child(div().id(`${id}-changed`).child(START_AGAIN)));
 }
 
-/** A link in the space's repos/: its name, its label when it has one, its Linear team and whether its watch runs, with its main folder under them, and in red which of these can't be read, or why the link can't be used. It takes no click. */
-function repoRow(t, id, { name, main, label, team, teamProblem, watch, problem }) {
+/** The box for a repo's main folder, as `field` in settings.js draws one, with the button Add beside it, which takes no click while the buttons wait. */
+function addRow(t, id, { box, busy, at, factory, waits, faint, lookAt }) {
+  const looks = busy === "look" && at === null && factory === null;
+  return h_flex().w_full().gap(8).items_center()
+    .child(h_flex().id(`${id}-box`).flex_1().min_w(0).h(26).pr(3).items_center().rounded(RADIUS_CONTROL).border_1().border_color(t.input)
+      .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground)))
+    .child(button(t, id, looks ? "Looking…" : "Add", { busy: looks, faint }, waits ? undefined : lookAt));
+}
+
+/** The look that is open: each link and each line of the space's hive.yaml that would change, for a repo that goes that only its link does, that no card then starts, when no repo is left, and the labels that are then needed, with Apply and Cancel, or in red why there is no such change, with Close. */
+function lookPart(t, id, { look, busy, faint, apply, close }) {
+  const { link: goes, change, why, unsure } = look;
+  const applies = busy === "apply";
+  const shut = (label) => button(t, `${id}-close`, label, { busy: false, faint }, busy === null ? close : undefined);
+  const part = v_flex().id(id).w_full().gap(4);
+  if (why !== undefined) {
+    return part.child(div().id(`${id}-why`).text_color(t.ansi1).child(why))
+      .when(!unsure, (el) => el.child(div().child(NOTHING_CHANGED)))
+      .child(h_flex().child(shut("Close")));
+  }
+  const { links, hiveYaml, repoLabels, noRepoLeft } = change;
+  const lines = [
+    ...links.made.map(({ link, to }) => `${link} → ${to}`),
+    ...links.removed.map(({ link, to }) => `${link} → ${to}, removed`),
+    ...hiveYaml.removed.map((line) => `- ${line}`),
+    ...hiveYaml.added.map((line) => `+ ${line}`),
+  ];
+  return part.children(lines.map((line) => div().w_full().text_color(t.foreground).child(line)))
+    .when(goes !== undefined, (el) => el.child(div().id(`${id}-only-link`).w_full().child(ONLY_LINK)))
+    .when(noRepoLeft === true, (el) => el.child(div().id(`${id}-no-repo-left`).w_full().child(NO_REPO_LEFT)))
+    .when(repoLabels !== undefined, (el) => el.child(div().id(`${id}-labels`).w_full().child(`${NEEDS_LABEL} ${repoLabels.join(", ")}`)))
+    .child(h_flex().gap(8).child(button(t, `${id}-apply`, applies ? "Applying…" : "Apply", { busy: applies, faint }, apply)).child(shut("Cancel")));
+}
+
+/** A link in the space's repos/: its name, its label when it has one, its Linear team and whether its watch runs, with its main folder under them, and in red which of these can't be read, or why the link can't be used. It takes no click but on Remove at its end, which takes none while the buttons wait. */
+function repoRow(t, id, { name, main, label, team, teamProblem, watch, problem }, { busy, at, waits, faint, remove }) {
   const usable = problem === undefined;
+  const looks = busy === "look" && at === name;
   const { words, below } = usable ? spaceWatch([watch]) : { words: null, below: null };
   const red = [problem, teamProblem === undefined ? undefined : `Couldn't read the team: ${teamProblem}`, below ?? undefined].filter((line) => line !== undefined);
   const tags = [
@@ -371,18 +471,25 @@ function repoRow(t, id, { name, main, label, team, teamProblem, watch, problem }
     ...(usable && below === null ? [tag(t, `${id}-watch`, words)] : []),
   ];
   return v_flex().id(id).w_full().min_h(ROW_HEIGHT).px(8).py(4).gap(2).justify_center().rounded(RADIUS_CONTROL)
-    .child(h_flex().w_full().flex_wrap().gap(ROW_GAP).items_center()
-      .child(div().id(`${id}-name`).min_w(0).truncate().text_size(13).text_color(usable ? t.muted : t.ansi1).child(name))
-      .when(tags.length > 0, (el) => el.child(h_flex().id(`${id}-tags`).min_w(0).flex_wrap().gap_x(TAG_GAP).gap_y(TAG_LINE_GAP).items_center().children(tags))))
+    .child(h_flex().w_full().gap(ROW_GAP).items_center()
+      .child(h_flex().flex_1().min_w(0).flex_wrap().gap(ROW_GAP).items_center()
+        .child(div().id(`${id}-name`).min_w(0).truncate().text_size(13).text_color(usable ? t.muted : t.ansi1).child(name))
+        .when(tags.length > 0, (el) => el.child(h_flex().id(`${id}-tags`).min_w(0).flex_wrap().gap_x(TAG_GAP).gap_y(TAG_LINE_GAP).items_center().children(tags))))
+      .child(button(t, `${id}-remove`, looks ? "Looking…" : "Remove", { busy: looks, faint }, waits ? undefined : (cx) => remove(name, cx))))
     .when(main !== undefined, (el) => el.child(div().id(`${id}-main`).w_full().truncate().text_size(11).text_color(t.dim).tooltip(main).child(main)))
     .children(red.map((line, i) => div().id(`${id}-problem-${i}`).text_size(11).text_color(t.ansi1).child(line)));
 }
 
-/** A factory that the space called `space` can name: a mark when it is the one in use, its name, whose it is, at the end Use when it isn't in use and can be, and under it what is wrong with it when it can't be used, and what changeUnder has of it. The row itself takes no click. */
-function row(t, id, space, { name, whose, used, problems }, set, on) {
-  const value = `${whose}:${name}`; // As hive.yaml names it, so that one of hive's that the space has its own of by that name can be used too.
-  const key = `factory:${value}`;
-  const use = (cx) => on.open({ key, space, args: ["factory", space, value], line: FACTORY_SET }, cx);
+/** A factory: a mark when it is the one in use, its name, whose it is, at its end Use when it isn't in use and can be, and under it what is wrong with it when it can't be used, the line after it was set, and the look at it, with the id `lookId`. It takes no click but on Use, which takes none while the buttons wait. */
+function row(t, id, each, lookId, edit) {
+  const { name, whose, used, problems } = each;
+  const { look, busy, factory, waits, use, close } = edit;
+  const value = named(each);
+  const under = [
+    ...(edit.used === value ? [div().id(`${id}-set`).child(FACTORY_SET)] : []),
+    ...(busy === "look" && factory === value ? [v_flex().id(lookId).w_full().gap(4).child(div().child("Looking…")).child(h_flex().child(button(t, `${lookId}-close`, "Cancel", { busy: false }, close)))] : []),
+    ...(look?.factory === value ? [lookPart(t, lookId, edit)] : []),
+  ];
   return v_flex().id(id).w_full().min_h(ROW_HEIGHT).px(8).py(4).gap(2).justify_center().rounded(RADIUS_CONTROL)
     .child(h_flex().w_full().flex_wrap().gap(ROW_GAP).items_center()
       .child(div().id(`${id}-mark`).flex_none().w(10).text_color(t.accent).when(used, (el) => el.child("●")))
@@ -390,9 +497,9 @@ function row(t, id, space, { name, whose, used, problems }, set, on) {
       .child(tag(t, `${id}-whose`, whose === "hive" ? "hive's" : "the space's"))
       .when(used, (el) => el.child(div().id(`${id}-word`).flex_none().text_size(12).font_semibold().text_color(t.accent).child("in use")))
       .when(problems !== undefined, (el) => el.child(div().id(`${id}-unusable`).flex_none().text_size(12).font_semibold().text_color(t.ansi1).child("can't be used")))
-      .when(!used && problems === undefined, (el) => el.child(div().flex_1()).child(button(t, `${id}-use`, "Use", { busy: false }, set.applying ? undefined : use))))
+      .when(!used && problems === undefined, (el) => el.child(div().flex_1()).child(button(t, `${id}-use`, "Use", { busy: false }, waits ? undefined : (cx) => use(value, cx)))))
     .children((problems ?? []).map((problem, i) => div().id(`${id}-problem-${i}`).pl(UNDER_NAME).text_size(11).text_color(t.ansi1).child(`- ${problem}`)))
-    .children(changeUnder(t, id, key, set, on));
+    .children(under.map((part) => div().w_full().pl(UNDER_NAME).pb(4).child(part)));
 }
 
 function designsSection(t, id, { designs, designsProblem }) {

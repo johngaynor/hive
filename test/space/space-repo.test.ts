@@ -211,6 +211,52 @@ test("hive space repo --remove <name> --json gives the one link that it removed,
   }
 });
 
+/** Each row is what the space's repos has beside the link to A before one is taken out, how it comes about, the name of the link that goes, and what --json then says of the repos that are left. */
+const LEFT: [what: string, set: (it: { t: TestContext; a: string; b: string; space: string }) => void, goes: (own: string) => string, says: (own: string) => { noRepoLeft?: true; repoLabels?: string[] }][] = [
+  [
+    "two other repos",
+    ({ t, a, b, space }) => {
+      symlinkSync(b, path.join(space, "repos/web"));
+      linkSecondRepo(t, space, a);
+    },
+    () => "web",
+    (own) => ({ repoLabels: ["Repo/api", `Repo/${own}`].sort() }),
+  ],
+  [
+    "another repo that is linked twice, whose first link goes",
+    ({ b, space }) => ["again", "web"].forEach((name) => symlinkSync(b, path.join(space, "repos", name))),
+    () => "again",
+    (own) => ({ repoLabels: [`Repo/${own}`, "Repo/web"].sort() }),
+  ],
+  [
+    "two other repos and a link that leads to itself",
+    ({ t, a, b, space }) => {
+      symlinkSync(b, path.join(space, "repos/web"));
+      linkSecondRepo(t, space, a);
+      symlinkSync("loop", path.join(space, "repos/loop"));
+    },
+    () => "web",
+    (own) => ({ repoLabels: ["Repo/api", `Repo/${own}`].sort() }),
+  ],
+  ["a second link to A", ({ a, space }) => symlinkSync(a, path.join(space, "repos/again")), () => "again", () => ({})],
+  ["nothing else", () => {}, (own) => own, () => ({ noRepoLeft: true })],
+  ["only a link that leads to itself, which may be a repo", ({ space }) => symlinkSync("loop", path.join(space, "repos/loop")), (own) => own, () => ({})],
+];
+
+for (const [what, set, goes, says] of LEFT) {
+  test(`hive space repo --remove <name> --json says which labels are needed, or that no repo is left, when the space has beside its repo ${what}`, (t) => {
+    const it = twoRepos(t);
+    const { a, space, name, old } = it;
+    const own = path.basename(old);
+    set({ t, ...it });
+    const { status, stdout, stderr } = hive(a, "space", "repo", name, "--remove", goes(own), "--json");
+    assert.equal(status, 0, stderr || stdout);
+    const { noRepoLeft, repoLabels, untouched } = JSON.parse(stdout) as { noRepoLeft?: true; repoLabels?: string[]; untouched: string[] };
+    assert.deepEqual({ noRepoLeft, repoLabels }, { noRepoLeft: undefined, repoLabels: undefined, ...says(own) });
+    assert.ok(!untouched.some((note) => note.includes("Repo/")), "what it says to a person has no word of labels");
+  });
+}
+
 /** Each row is which repo a watch runs for, if any: the one that the space has, or the one that is put in its place, and whether --remove takes the space's out with none in its place. */
 const WATCHES: [runs: null | "old" | "new", remove: boolean][] = [[null, false], ["old", false], ["new", false], ["old", true]];
 
@@ -244,6 +290,7 @@ for (const add of [false, true]) {
         hiveYaml: { removed: [], added: [] },
         links: { made: [{ link: "repos/repo", to: b }], removed: add ? [] : [{ link: old, to: a }] },
         untouched: add ? [labelsNote(name, [[path.basename(old), a], ["repo", b]])] : [],
+        ...(add ? { repoLabels: [`Repo/${path.basename(old)}`, "Repo/repo"] } : {}),
       });
       if (dry) assert.deepEqual(spacesAndRepos(), before);
       else assert.deepEqual(readdirSync(path.join(space, "repos")).sort(), add ? [path.basename(old), "repo"] : ["repo"]);
