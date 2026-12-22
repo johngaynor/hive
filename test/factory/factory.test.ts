@@ -612,6 +612,7 @@ const SPEC_HEAD = 'schemaVersion: "0.2.0"\nname: A factory\nrepositories: []\n';
 const DEFAULTS = "workerDefaults: { model: opus }\n";
 const HOOKS = "[{ format: cursor, path: /hooks }]";
 const NOT_RUN = "it has hooks, which hive can't run yet";
+const NO_POLICY = "it has a networkPolicy, which hive can't carry out yet";
 const NOT_ELSEWHERE = "it names a runner, and hive runs every agent on this computer";
 
 /**
@@ -628,6 +629,10 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
     [`hooks: ${hooks}`, `${SPEC_HEAD}hooks: ${hooks}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: ${NOT_RUN}`],
     [`hooks: ${hooks} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, hooks: ${hooks} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_RUN}`],
     [`hooks: ${hooks} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `hooks: ${hooks}\n`, `workers/one: ${NOT_RUN}`],
+  ]),
+  ...["{}", "{ deniedHosts: [example.com] }"].flatMap((policy): [string, string, string, string][] => [
+    [`networkPolicy: ${policy}`, `${SPEC_HEAD}networkPolicy: ${policy}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: ${NO_POLICY}`],
+    [`networkPolicy: ${policy} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `networkPolicy: ${policy}\n`, `workers/one: ${NO_POLICY}`],
   ]),
   ["a runner in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: big }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_ELSEWHERE}`],
   ["a runner in a worker", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "runner: big\n", `workers/one: ${NOT_ELSEWHERE}`],
@@ -688,6 +693,8 @@ const TAKEN: [what: string, head: string, worker?: string][] = [
   ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n`],
   ["runner: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "runner: null\n"],
   ["a runner in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { runner: big }\n`],
+  ["networkPolicy: null", `${SPEC_HEAD}networkPolicy: null\n${DEFAULTS}`],
+  ["networkPolicy: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "networkPolicy: null\n"],
 ];
 
 for (const [what, head, worker] of TAKEN) {
