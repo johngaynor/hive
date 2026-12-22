@@ -68,9 +68,9 @@ export function sharedDefault(t: TestContext, change: (factory: string) => void 
 /** The factory.yaml of a factory whose blueprint extends `from`. */
 export const extending = (from = "base/default") => `schemaVersion: "0.2.0"\nname: Strict\nrepositories: []\nworkerDefaults: { harness: { type: claude-code, model: "" } }\nblueprint: { extends: ${from} }\n`;
 
-/** An import file that takes the factory in that repo, as sharedDefault has it at `sha`. */
-export const importing = (sha: string, blueprints = "default", workers = "foreman, reviewer") =>
-  `source: acme/parts@${sha}\npath: factories/default\nblueprints: { include: [${blueprints}] }\nworkers: { include: [${workers}] }\n`;
+/** An import file that takes the factory in `folder` of that repo at `sha`, which is the one of sharedDefault unless another is given. */
+export const importing = (sha: string, blueprints = "default", workers = "foreman, reviewer", folder = "factories/default") =>
+  `source: acme/parts@${sha}\npath: ${folder}\nblueprints: { include: [${blueprints}] }\nworkers: { include: [${workers}] }\n`;
 
 /** Makes a factory in `folder` that takes its blueprint and its workers from the factory in that repo at `sha`, in place of what is there, and gives back `folder`. */
 export function strict(folder: string, sha: string): string {
