@@ -34,6 +34,7 @@ const OPEN: [what: string, note: (folder: string) => void, handoffs: Handoff[], 
   ["one open", has(1, DEFECTS), TO_REVIEW, "review is running 1 subagent: Read for defects, since 14:02"],
   ["several open", has(3, DEFECTS, SECURITY, TESTS), TO_REVIEW, "review is running 3 subagents: Read for defects, Read for security, Read for tests, since 14:02"],
   ["some ended", has(3, SECURITY), TO_REVIEW, "review is running 1 of 3 subagents: Read for security, since 14:02"],
+  ["one open on a card that was sent back", has(1, DEFECTS), TO_PR, "pr is running 1 subagent: Read for defects, since 14:02, as its pull request conflicts with main"],
   ["two open while the tests run", has(2, DEFECTS, TESTS), TO_PR, "pr is running the tests on mini, since 14:02, as its pull request conflicts with main: 143 so far, 1 failed · 2 subagents", (folder) => {
     lockTests(folder);
     noteTests(folder, "running the tests on mini");
