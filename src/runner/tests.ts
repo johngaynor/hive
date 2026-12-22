@@ -35,7 +35,7 @@ import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "../card/position.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
 import { openOwn } from "../files.ts";
-import { fileOf, git } from "../git/git.ts";
+import { fileOf, git, gitRaw } from "../git/git.ts";
 import { routineIn } from "../routine/routine-note.ts";
 import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
@@ -1005,7 +1005,7 @@ export function onMachine(machine: string, script: string): string[] {
 /** The checkout as it stands, with what isn't committed and without what git ignores, as a gzipped tar. */
 function pack(folder: string): Buffer {
   const options = { cwd: folder, maxBuffer: Infinity };
-  const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { ...options, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); // Or git's own errors would go to the terminal as they are.
+  const listed = gitRaw(folder, { maxBuffer: Infinity }, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
   // Git lists a deleted file until that is committed, and one in conflict several times.
   const files = [...new Set(listed.split("\0"))].filter((file) => file !== "" && lstatSync(path.join(folder, file), { throwIfNoEntry: false }));
   // Without these two, a Mac adds files and headers of its own, which Linux doesn't know.

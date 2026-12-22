@@ -2,9 +2,10 @@
 // worktree, where no commit and no agent comes across them, and those of no one
 // card in the folder that all of the repo's worktrees share.
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import { read } from "../files.ts";
 
 /** The checkout that `folder` is in, or null when it isn't in one. */
@@ -66,9 +67,23 @@ const REPO_VARIABLES = [
 for (const name of REPO_VARIABLES) delete process.env[name];
 
 /**
+ * What every git that hive runs is given before its command. Git can have refs
+ * that put another commit in the place of one, and an agent can make those, so
+ * here they don't count. This git also runs outside every sandbox, and what an
+ * agent, a test or a container wrote in the worktree could have it run a
+ * program there, so it runs no hook, wherever the repo has them, and no
+ * core.fsmonitor. Git gives what -c sets on to the git that it starts in a
+ * submodule, or in a repo inside the worktree that is staged, whose own config
+ * could name one.
+ */
+const ALWAYS = ["--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+
+/**
  * Runs git in `folder` and gives back what it printed. When git fails, the
- * error's `stderr` says why. Git can have refs that put another commit in the
- * place of one, and an agent can make those, so here they don't count.
+ * error's `stderr` says why. Every git of hive's goes through this file, since
+ * ALWAYS counts only here. A status or a diff is given --ignore-submodules=dirty,
+ * which still sees a submodule at another commit, whatever the repo's settings
+ * say, but starts no git inside it.
  */
 export function git(folder: string, ...args: string[]): string {
   return gitWith(folder, {}, args);
@@ -90,8 +105,30 @@ export function gitUnasked(folder: string, timeout: number, ...args: string[]): 
   return gitWith(folder, { GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", GCM_INTERACTIVE: "never" }, args, timeout);
 }
 
+/** What gitRaw takes besides git's own arguments. */
+interface Raw {
+  /** What git reads on its stdin, which is empty without it. */
+  input?: string;
+  /** After how many milliseconds git is stopped, as in gitUnasked. */
+  timeout?: number;
+  /** How much git may print, in bytes, when that is more than Node takes by itself. */
+  maxBuffer?: number;
+  /** What git's environment has besides hive's own. */
+  env?: Record<string, string>;
+}
+
+/** Runs git as git does, but gives back all that it printed, with the space at its ends. */
+export function gitRaw(folder: string, { input, env, ...limits }: Raw, ...args: string[]): string {
+  return execFileSync("git", [...ALWAYS, ...args], { ...limits, cwd: folder, encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
+}
+
+/** Runs git as gitRaw does, without holding up what else this process does. It is stopped after `timeout` milliseconds, or on `signal`. */
+export async function gitAside(folder: string, limits: { timeout?: number; signal?: AbortSignal }, ...args: string[]): Promise<string> {
+  return (await promisify(execFile)("git", [...ALWAYS, ...args], { ...limits, cwd: folder })).stdout;
+}
+
 function gitWith(folder: string, env: Record<string, string>, args: string[], timeout?: number): string {
-  return execFileSync("git", ["--no-replace-objects", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env }, timeout }).trim();
+  return gitRaw(folder, { env, timeout }, ...args).trim();
 }
 
 /** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, gave no answer, so that is an error and not a no. */

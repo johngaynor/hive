@@ -4,17 +4,15 @@
 // copy of the default branch up to date with what merges. Also makes and
 // removes the checkout of a routine, which has no branch.
 
-import { execFile } from "node:child_process";
 import { existsSync, rmSync, rmdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import { readRepo } from "../repo/commands.ts";
 import { copyDesigns, copyKeptDesign, copyOwnDesign, repoNamed } from "../repo/design.ts";
 import type { NamedDesigns } from "../repo/design.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
-import { git, works } from "./git.ts";
+import { git, gitAside, works } from "./git.ts";
 import { isStarting, readRun } from "../card/run-file.ts";
 
 export interface Worktree {
@@ -96,7 +94,7 @@ const MOST_FETCHES = 5;
 
 function fetch(checkout: string, tries = MOST_FETCHES): void {
   try {
-    git(checkout, "fetch", "--quiet", "origin");
+    git(checkout, "fetch", "--quiet", "--no-recurse-submodules", "origin");
   } catch (error) {
     if (tries === 1 || !wasOvertaken(error)) throw error;
     fetch(checkout, tries - 1);
@@ -151,7 +149,7 @@ function cutOff(repo: string, { folder, branch }: Worktree | OffBranch): CutOff 
 /** The work in a worktree that would go with it and its branch, or nothing when there is none. */
 function workIn(folder: string, branch: string): string {
   try {
-    const changes = git(folder, "--no-optional-locks", "status", "--porcelain") !== "";
+    const changes = git(folder, "--no-optional-locks", "status", "--porcelain", "--ignore-submodules=dirty") !== "";
     const commits = git(folder, "rev-list", "--max-count=1", "HEAD", `refs/heads/${branch}`, "--not", "--remotes=origin") !== "";
     return [...(changes ? ["changes that aren't committed"] : []), ...(commits ? ["commits that aren't on origin"] : [])].join(" and ");
   } catch {
@@ -202,16 +200,16 @@ function isThere(folder: string): boolean {
  */
 export function removeWorktree({ folder, branch }: Worktree, commit: string): string | null {
   const { repo } = worktreesOf(folder);
-  if (git(folder, "status", "--porcelain") !== "") return "it has changes that aren't committed";
+  if (git(folder, "status", "--porcelain", "--ignore-submodules=dirty") !== "") return "it has changes that aren't committed";
   // The pull request may have gone on from here on GitHub, so its newest commit may have to be fetched.
   const merged = () => works(folder, "merge-base", "--is-ancestor", "HEAD", commit);
-  if (!merged() && !(works(folder, "fetch", "--quiet", "origin", commit) && merged())) return "it has commits that aren't in the pull request";
+  if (!merged() && !(works(folder, "fetch", "--quiet", "--no-recurse-submodules", "origin", commit) && merged())) return "it has commits that aren't in the pull request";
   const ours = branch.startsWith(CARD_BRANCH);
   try {
     // The branch on origin goes first, since a card whose worktree is gone isn't looked at again. GitHub may have deleted it already.
     const there = ours ? git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split("\t")[0]! : "";
     if (there !== "" && there !== commit) return "its branch on GitHub has changed since the merge";
-    // The lease has origin refuse when someone pushes meanwhile. No code is pushed, so the repo's pre-push hook has nothing to check.
+    // The lease has origin refuse when someone pushes meanwhile. No code is pushed, so the repo's pre-push hook, which hive's git doesn't run, would have nothing to check.
     if (there !== "") git(repo, "push", "--quiet", "--no-verify", `--force-with-lease=refs/heads/${branch}:${commit}`, "origin", `:refs/heads/${branch}`);
     git(repo, "worktree", "remove", folder);
     git(repo, "branch", "--quiet", "-D", branch); // GitHub has its commits. After a squash, -d would refuse.
@@ -237,7 +235,7 @@ export function dropWorktree(folder: string): string | null {
   }
   const branch = CARD_BRANCH + path.basename(folder);
   const tip = git(repo, "for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`);
-  if (git(folder, "status", "--porcelain") !== "") return "it has changes that aren't committed";
+  if (git(folder, "status", "--porcelain", "--ignore-submodules=dirty") !== "") return "it has changes that aren't committed";
   // The worktree may have gone off its branch, so what each is at has to be there.
   for (const commit of tip === "" ? ["HEAD"] : ["HEAD", tip]) {
     if (!works(folder, "merge-base", "--is-ancestor", commit, main.commit)) return `it has commits that aren't on ${main.branch}`;
@@ -295,7 +293,7 @@ export async function pullDefaultBranch(repo: string, tries = MOST_FETCHES): Pro
   const own = `refs/heads/${branch}`;
   try {
     // A connection that was cut, as when the computer slept, could otherwise keep the watch waiting for good.
-    await promisify(execFile)("git", ["fetch", "--quiet", "origin", branch], { cwd: repo, timeout: 60_000 });
+    await gitAside(repo, { timeout: 60_000 }, "fetch", "--quiet", "--no-recurse-submodules", "origin", branch);
   } catch (error) {
     if (tries > 1 && wasOvertaken(error)) return pullDefaultBranch(repo, tries - 1);
     throw new HiveError(`Couldn't fetch from origin: ${saidBy(error)}`);

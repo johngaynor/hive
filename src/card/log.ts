@@ -145,7 +145,7 @@ export function endedIn(checkout: string, { tests }: Tested): number | undefined
 
 /** Which code `checkout` has now: its commit, whether there are changes that aren't committed, and the tree of all that it has. Files that git ignores don't count, and new ones do, whatever the user's own settings for git say. */
 function codeIn(checkout: string): Pick<Entry, "commit" | "uncommitted" | "tree"> {
-  const changes = git(checkout, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal");
+  const changes = git(checkout, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty");
   return { commit: git(checkout, "rev-parse", "HEAD"), uncommitted: changes !== "" || undefined, tree: treeIn(checkout) };
 }
 
