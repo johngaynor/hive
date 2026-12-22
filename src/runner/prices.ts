@@ -8,6 +8,9 @@ import { hostname } from "node:os";
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
 import { OWN, bare, dispatcherFile, isName, isOwnName, ownName } from "./reach.ts";
+import type { WorkerState } from "./reach.ts";
+import { costOf, savedTimes, timesAt } from "./rented.ts";
+import type { UpTime } from "./rented.ts";
 import { standsHere } from "./stands.ts";
 import { isOf, nameOf } from "./tiers.ts";
 
@@ -22,6 +25,8 @@ export interface Listed {
   name: string;
   /** Whether its worker is there, or undefined when the dispatcher is of an older hive, which doesn't say. */
   isConnected: boolean | undefined;
+  /** Since when it is up and what it has cost, for one that is connected and has a price, or undefined when the dispatcher is of an older hive. */
+  rented?: WorkerState["rented"];
 }
 
 /** What this computer is called: the name that the user gave it, or null for none, and its hostname. */
@@ -55,6 +60,15 @@ function priceLines(text: string, here: Here): PriceLine[] {
   return text.split("\n").flatMap((line) => lineIn(line) ?? []).filter(({ name }) => !isHere(name, here));
 }
 
+/** The price of the machine for an hour, by its first line, or null when it has none. */
+const priceOf = (lines: PriceLine[], worker: string): number | null => lines.find(({ name }) => isOf(name, worker))?.price ?? null;
+
+/** The price of each worker for an hour that the text of the file gives, by the dispatcher's name for the worker, or null for one that isn't rented. */
+export function pricesIn(text: string, here = hereNow()): (worker: string) => number | null {
+  const lines = priceLines(text, here);
+  return (worker) => priceOf(lines, worker);
+}
+
 /** Those that are connected first, so that a name that two have stands for one that is there. */
 function connectedFirst(others: Listed[]): Listed[] {
   return [...others].sort((a, b) => Number(b.isConnected === true) - Number(a.isConnected === true)); // Which is stable.
@@ -81,7 +95,7 @@ export function priced(before: string, others: Listed[], given: string, price: s
   const lines = priceLines(before, here);
   const known = connectedFirst(others);
   const name = nameOf(given, lines, known.map((one) => one.name), here.own, "price");
-  const was = lines.find((line) => isOf(line.name, name))?.price ?? null;
+  const was = priceOf(lines, name);
   const kept = before.split("\n").filter((line) => {
     const one = lineIn(line);
     return one === null || !isOf(one.name, name);
@@ -94,26 +108,42 @@ export function priced(before: string, others: Listed[], given: string, price: s
   return { text, said: `${said}\nNo machine called ${name} is connected, so its price counts once one by that name connects.` };
 }
 
-/** A line for each rented machine by name, with its price and whether it is connected, or what to say when there is none. The dispatcher's own name for a machine comes before the file's. It throws a HiveError when the dispatcher can't say whether one of them is connected. */
-export function listed(text: string, others: Listed[], here: Here): string {
+/** A moment in local time, such as 20 Dec 14:02. */
+function momentOf(time: number): string {
+  const at = new Date(time);
+  const clock = [at.getHours(), at.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
+  return `${at.getDate()} ${at.toLocaleDateString("en-US", { month: "short" })} ${clock}`;
+}
+
+/** Since when the machine is up, or that it isn't connected, and what it has cost, in dollars. `gone` are the times of those that aren't connected. */
+function upOf(known: Listed[], gone: UpTime[], name: string): { stands: string; cost: number } {
+  if (!isThere(known, name)) {
+    const [last] = gone.filter((time) => isOf(time.name, name)).sort((a, b) => b.heard - a.heard);
+    return { stands: "not connected", cost: last === undefined ? 0 : costOf(last) };
+  }
+  const its = known.find((one) => isOf(one.name, name))!;
+  if (its.rented === undefined) throw new HiveError(`The dispatcher is of an older hive, so it can't say since when ${its.name} is up. Stop it, then start it again.`);
+  return { stands: `since ${momentOf(its.rented.since)}`, cost: its.rented.cost };
+}
+
+/** A line for each rented machine by name, with its price, since when it is up and its cost so far, or what to say when there is none. `gone` are the times of the machines that aren't connected. The dispatcher's own name for a machine comes before the file's. It throws a HiveError when the dispatcher can't say how one of them stands. */
+export function listed(text: string, others: Listed[], gone: UpTime[], here: Here): string {
   const lines = priceLines(text, here);
   const known = connectedFirst(others);
   const rows = lines
     .filter(({ name }, i) => lines.findIndex((line) => isOf(line.name, name)) === i) // The first line of a machine counts.
-    .map(({ price, name }) => ({
-      name: known.find((one) => isOf(one.name, name))?.name ?? name,
-      costs: `$${price} an hour`,
-      stands: isThere(known, name) ? "connected" : "not connected",
-    }))
-    .sort((a, b) => (a.name < b.name ? -1 : 1));
+    .map(({ price, name }) => {
+      const { stands, cost } = upOf(known, gone, name);
+      return [known.find((one) => isOf(one.name, name))?.name ?? name, `$${price} an hour`, stands, `$${cost.toFixed(2)}`];
+    })
+    .sort(([a], [b]) => (a! < b! ? -1 : 1));
   if (rows.length === 0) return "No machine has a price, so none counts as rented. Set one with hive machine price <name> <dollars>.";
-  const widest = (cells: string[]) => Math.max(...cells.map((cell) => cell.length));
-  const [names, costs] = [widest(rows.map((row) => row.name)), widest(rows.map((row) => row.costs))];
-  return rows.map((row) => `${row.name.padEnd(names)}  ${row.costs.padEnd(costs)}  ${row.stands}`).join("\n");
+  const widths = rows[0]!.map((_, i) => Math.max(...rows.map((row) => row[i]!.length)));
+  return rows.map((row) => row.map((cell, i) => cell.padEnd(widths[i]!)).join("   ").trimEnd()).join("\n");
 }
 
 /** The file as it is now, or empty when there is none. It throws a HiveError when it can't be read. */
-function pricesText(): string {
+export function pricesText(): string {
   const file = dispatcherFile("prices");
   try {
     return read(file) ?? "";
@@ -125,7 +155,7 @@ function pricesText(): string {
 /** The machines that the dispatcher of this computer lists beside it, or none when none runs. */
 async function othersNow(): Promise<Listed[]> {
   const stands = await standsHere();
-  return (stands?.machines.slice(1) ?? []).map(({ name, isConnected }) => ({ name, isConnected }));
+  return (stands?.machines.slice(1) ?? []).map(({ name, isConnected, rented }) => ({ name, isConnected, rented }));
 }
 
 const hereNow = (): Here => ({ own: ownName(), host: hostname() });
@@ -142,7 +172,10 @@ export async function setPrice(given: string, price: string): Promise<string> {
   return said;
 }
 
-/** The rented machines, each with its price and whether it is connected. */
+/** The rented machines, each with its price, since when it is up and its cost so far. Those that aren't connected go by the times that the dispatcher saved, which are there with none running too. It throws a HiveError as listed does, and when a file can't be read. */
 export async function pricesNow(): Promise<string> {
-  return listed(pricesText(), await othersNow(), hereNow());
+  const text = pricesText(); // Before the dispatcher reads it, which then has each price that is in it.
+  const others = await othersNow();
+  const here = hereNow();
+  return listed(text, others, timesAt(savedTimes(), Date.now(), [], pricesIn(text, here)), here);
 }

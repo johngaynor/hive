@@ -6,6 +6,8 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { expanded } from "../../src/factory/expand.ts";
+import { readFactory } from "../../src/factory/factory.ts";
 import { factoryOf } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
@@ -13,6 +15,7 @@ import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { DEFAULT, clonedHive, clonedRepo, inSpace, linearInTurn, linkSecondRepo, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import "../leftovers.ts";
 
 const SPACES = path.join(homedir(), ".hive/spaces");
@@ -228,6 +231,14 @@ const REFUSED_FACTORY: [what: string, ask: (t: TestContext, checkout: string) =>
       return ["acme", "space:broken"];
     },
     ["the space acme's factory broken, which it names, can't be used:\n- factory.yaml: "],
+  ],
+  [
+    "the space's own factory has an import with a problem",
+    (t, checkout) => {
+      strict(path.join(inSpace(t, checkout), "factories/broken"), "main");
+      return ["acme", "space:broken"];
+    },
+    ["the space acme's factory broken, which it names, can't be used:\n- imports/base.yaml: its source names \"main\", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>"],
   ],
   ["hive.yaml isn't YAML", (t, checkout) => (inSpace(t, checkout, { file: "factory: [default\n" }), ["acme", "default"]), ["hive.yaml isn't YAML", "Put it right by hand"]],
   ["hive.yaml is a list", (t, checkout) => (inSpace(t, checkout, { file: "- a list\n" }), ["acme", "default"]), ["hive.yaml isn't a mapping of keys to values", "Put it right by hand"]],
@@ -1199,6 +1210,19 @@ test("hive space remove deletes the space, its links and its own factories, and 
   assert.equal(listed.spaces.find((one) => one.name === name), undefined);
 });
 
+test("hive space remove isn't held back by a card under way whose factory was expanded from one of the space's own, which goes on", (t) => {
+  const { sha } = sharedDefault(t, () => {}, { ownHome: false });
+  const { checkout, space, name } = spaced(t);
+  const from = strict(path.join(space, "factories/small"), sha);
+  const card = "Goes through what small expanded to";
+  const { folder } = makeWorktree(checkout, card);
+  saveRun({ ...newRun(card, folder), factory: expanded(from), from });
+  const { status, stderr } = hive(checkout, "space", "remove", name);
+  assert.deepEqual([status, stderr], [0, ""]);
+  assert.equal(existsSync(space), false);
+  assert.equal(readFactory(readRun(folder)!.factory).name, "Strict");
+});
+
 test("hive space remove says that a watch of the repo starts no card until the repo is in a space again, only when one runs", (t) => {
   for (const runs of [true, false]) {
     const { checkout, name } = spaced(t);
@@ -1407,14 +1431,15 @@ for (const [what, ask, says] of RENAME_REFUSED) {
   });
 }
 
-/** Each row is whose factory a card under way in the space's repo runs through, and whether that stops the rename. */
-const UNDER_WAY: [whose: string, stops: boolean, linked: boolean][] = [
+/** Each row is whose factory a card under way in the space's repo runs through, whether that stops the rename, whether the space's own is a link, and whether the card runs through the folder that it was expanded into. */
+const UNDER_WAY: [whose: string, stops: boolean, linked: boolean, imports?: true][] = [
   ["the space's own", true, false],
   ["the space's own, a link to a folder outside the space,", true, true],
   ["hive's", false, false],
+  ["the space's own, which was expanded from what it imports,", false, false, true],
 ];
 
-for (const [whose, stops, linked] of UNDER_WAY) {
+for (const [whose, stops, linked, imports] of UNDER_WAY) {
   test(`a card under way through ${whose} factory ${stops ? "stops hive space rename until it is done" : "doesn't stop hive space rename"}, and hive factories lists the space by its new name`, (t) => {
     const { checkout, space, old, now } = toRename(t, ["small"]);
     if (linked) {
@@ -1425,6 +1450,10 @@ for (const [whose, stops, linked] of UNDER_WAY) {
     const { folder } = makeWorktree(checkout, "A card");
     const run = newRun("A card", folder);
     saveRun(stops ? { ...run, factory: path.join(space, "factories/small") } : run);
+    if (imports) {
+      const from = strict(path.join(space, "factories/small"), sharedDefault(t, () => {}, { ownHome: false }).sha);
+      saveRun({ ...run, factory: expanded(from), from });
+    }
     if (stops) {
       const before = spaces();
       for (const more of [[], ["--dry-run"]]) {

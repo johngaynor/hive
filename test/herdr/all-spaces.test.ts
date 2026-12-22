@@ -12,8 +12,8 @@ import type { SpaceCards } from "../../herdr/mods/hive/all-spaces.ts";
 import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import type { Card } from "../../herdr/mods/hive/cards.ts";
 import { HiveError } from "../../src/error.ts";
-import { saveRun } from "../../src/card/run-file.ts";
-import { makeWorktree } from "../../src/git/worktree.ts";
+import { readRun, saveRun } from "../../src/card/run-file.ts";
+import { makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { clonedRepo, newRun, ownSpaceFolder } from "../fake-claude.ts";
 
@@ -61,6 +61,17 @@ test("all-spaces.ts prints each space by name, with its factory, its watch and i
   assert.ok(unread.why?.startsWith(`The space ${ownSpaceFolder(broken!)} has no repo`), unread.why);
   assert.equal(after.agents, "Agents: 0 working, 0 wait for you, 3 stuck or failed");
   for (const checkout of [one, two, empty]) assert.deepEqual(find(after, checkout!), find(before, checkout!), "the others are as they were");
+});
+
+test("a card whose factory was expanded has the folder of its own factory, as the Factories tab lists that, and all-spaces.ts gives its name", (t) => {
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "Sort the orders");
+  const { folder } = worktreesOf(checkout).worktrees[0]!;
+  const from = path.join(ownSpaceFolder(checkout), "factories/small");
+  saveRun({ ...readRun(folder)!, from });
+  assert.deepEqual(cardsOf([checkout]).cards.map(({ factory, steps }) => [factory, steps[0]]), [[from, "plan"]]);
+  const space = printed().spaces.find(({ name }) => name === path.basename(ownSpaceFolder(checkout)))!;
+  assert.deepEqual(space.cards!.map(({ factory }) => factory), ["small"]);
 });
 
 /** Each row is how a space comes to be as it is, given its folder and its repo's main folder, and what all-spaces.ts then says of it, beside another space that it leaves as it was. */

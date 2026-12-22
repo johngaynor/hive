@@ -1,0 +1,87 @@
+// What the tests of what a factory imports share: a repo on disk that git takes
+// for one on github.com, and factories that import from it. It calls no test(),
+// since test/count.ts loads it only once.
+
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import path from "node:path";
+import type { TestContext } from "node:test";
+import { git } from "../../src/git/git.ts";
+import { setEnv } from "../fake-claude.ts";
+import { FACTORY } from "../fake-cli.ts";
+
+export function tempFolder(t: TestContext): string {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(folder, { recursive: true }));
+  return folder;
+}
+
+/** Writes each of `files`, by its name in imports/, in `folder`, and gives back `folder`. */
+export function withImports(folder: string, files: Record<string, string>): string {
+  mkdirSync(path.join(folder, "imports"), { recursive: true });
+  for (const [name, text] of Object.entries(files)) writeFileSync(path.join(folder, "imports", name), text);
+  return folder;
+}
+
+/**
+ * Has git take a folder on disk for github.com, with the repo acme/parts there.
+ * `commit` has `change` change the files of that repo, whose folder it is given,
+ * and gives back the commit. This test gets a home folder of its own, unless
+ * `ownHome` is false, as for one that needs a space, which is in the home that
+ * all of its file's tests share.
+ */
+export function sharedRepo(t: TestContext, { ownHome = true }: { ownHome?: boolean } = {}) {
+  const folder = tempFolder(t);
+  const [home, hub, work] = ["home", "hub", "work"].map((name) => path.join(folder, name)) as [string, string, string];
+  for (const made of [home, hub]) mkdirSync(made);
+  if (ownHome) setEnv(t, "HOME", home);
+  setEnv(t, "GIT_CONFIG_COUNT", "1");
+  setEnv(t, "GIT_CONFIG_KEY_0", `url.${hub}/.insteadOf`);
+  setEnv(t, "GIT_CONFIG_VALUE_0", "https://github.com/");
+  const repo = path.join(hub, "acme/parts.git");
+  git(folder, "init", "--quiet", "--initial-branch=main", work);
+  git(folder, "init", "--quiet", "--bare", "--initial-branch=main", repo);
+  const commit = (change: (work: string) => void): string => {
+    change(work);
+    git(work, "add", "--all");
+    git(work, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--message=A commit");
+    git(work, "push", "--quiet", repo, "main");
+    return git(work, "rev-parse", "HEAD");
+  };
+  const sources = path.join(homedir(), ".hive/sources");
+  const fetched = path.join(sources, "exact/github.com/acme/parts");
+  /** What is in the folder that holds the repo's commits, a fetch's own folder too. */
+  const kept = () => (existsSync(fetched) ? readdirSync(fetched).sort() : []);
+  return { repo, commit, sources, fetched, kept };
+}
+
+/** The repo of sharedRepo with a copy of the test factory in factories/default, which `change` changes. `sha` is its commit. */
+export function sharedDefault(t: TestContext, change: (factory: string) => void = () => {}, options: { ownHome?: boolean } = {}) {
+  const shared = sharedRepo(t, options);
+  const sha = shared.commit((work) => {
+    cpSync(FACTORY, path.join(work, "factories/default"), { recursive: true });
+    change(path.join(work, "factories/default"));
+  });
+  return { ...shared, sha };
+}
+
+/** The factory.yaml of a factory whose blueprint extends `from`. */
+export const extending = (from = "base/default") => `schemaVersion: "0.2.0"\nname: Strict\nrepositories: []\nworkerDefaults: { harness: { type: claude-code, model: "" } }\nblueprint: { extends: ${from} }\n`;
+
+/** An import file that takes the factory in that repo, as sharedDefault has it at `sha`. */
+export const importing = (sha: string, blueprints = "default", workers = "foreman, reviewer") =>
+  `source: acme/parts@${sha}\npath: factories/default\nblueprints: { include: [${blueprints}] }\nworkers: { include: [${workers}] }\n`;
+
+/** Makes a factory in `folder` that takes its blueprint and its workers from the factory in that repo at `sha`, in place of what is there, and gives back `folder`. */
+export function strict(folder: string, sha: string): string {
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(folder, "factory.yaml"), extending());
+  return withImports(folder, { "base.yaml": importing(sha) });
+}
+
+/** Writes the worker called `name` of the factory in `folder`, with `settings` at its top. */
+export function writeWorker(folder: string, name: string, settings: string, prompt: string): void {
+  mkdirSync(path.join(folder, "workers", name), { recursive: true });
+  writeFileSync(path.join(folder, "workers", name, "worker.md"), `---\n${settings}\n---\n${prompt}\n`);
+}

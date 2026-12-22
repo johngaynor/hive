@@ -847,10 +847,15 @@ export function fickleOrigin(t: TestContext, checkout: string, does: OriginDoes[
   writeFileSync(script, ["#!/bin/sh", `echo >> '${calls}'`, `case $(wc -l < '${calls}' | tr -d ' ') in`, ...at, "esac", 'exec git-upload-pack "$@"', ""].join("\n"));
   chmodSync(script, 0o755);
   git(checkout, "config", "remote.origin.uploadpack", script);
+  waitLess(t);
+  return () => (existsSync(calls) ? readFileSync(calls, "utf8").length : 0);
+}
+
+/** Has hive wait 1 second for each try at a repo on GitHub, with no pause between. */
+export function waitLess(t: TestContext): void {
   const { limits, pause } = PATIENCE;
   Object.assign(PATIENCE, { limits: limits.map(() => 1), pause: 0 });
   t.after(() => Object.assign(PATIENCE, { limits, pause }));
-  return () => (existsSync(calls) ? readFileSync(calls, "utf8").length : 0);
 }
 
 /** The name of the space that only the clonedRepo in `checkout` is in. */
