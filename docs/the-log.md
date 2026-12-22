@@ -43,7 +43,7 @@ The `done`, `needs-human` or `failed` line of [a step that gives its findings](s
 
 So `jq -c 'select(.findings)' .git/hive-log.jsonl` shows each such line.
 
-To see how often each step ran, how long it took and what it cost, run `hive log` from any checkout of the repo, a card's worktree too. In the folder of a [space](spaces.md#spaces) with one repo, it sums up the log of that repo. With several, it sums up that of each, under a line with the repo's name and a colon, such as `api:`, in the order of the names, with a blank line between repos. A repo that can't be opened has the reason there instead, and `hive log` then exits with 1. For a repo, it prints a line for each step that has ended, the tests of a step such as `build/tests` among them, sorted by name, with every line of it that has a time:
+To see how often each step ran, how long it took and what it cost, run `hive log` from any checkout of the repo, a card's worktree too. In the folder of a [space](spaces.md#spaces) with one repo, it sums up the log of that repo. With several, it sums up that of each, under a line with the repo's name and a colon, such as `api:`, in the order of the names, with a blank line between repos. A repo that can't be opened has the reason there instead, and `hive log` then exits with 1. When a link of the space can't be followed, or its `repos/` can't be read, `hive log` sums up none, says why and exits with 1. For a repo, it prints a line for each step that has ended, the tests of a step such as `build/tests` among them, sorted by name, with every line of it that has a time:
 
 ```
 build: 41 runs, 512 minutes, $63.10

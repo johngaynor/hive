@@ -337,6 +337,12 @@ test("hive log prints, in the folder of a space with one repo, what it prints in
   assert.match(stdout, /^plan: 1 runs, 1 minutes, \$2\.00\n/);
 });
 
+/** Has git refuse the repo in `checkout`, as it does for one that another user owns. */
+function gitRefuses(t: TestContext, checkout: string): void {
+  const { PATH } = process.env;
+  commands(t, { git: `case "$(pwd -P) $*" in "${checkout} "*--show-toplevel*) echo 'fatal: detected dubious ownership' >&2; exit 128 ;; esac\nPATH="${PATH}" exec git "$@"` });
+}
+
 /** Each row is what else holds of a space with two repos, what makes it so, given the space's folder and the main folders of its repos, by name, which may give back a function that undoes it, why hive can't open the first repo, api, or null when it can, and the exit code. */
 const SPACES: [what: string, set: (t: TestContext, space: string, api: string, own: string) => (() => void) | void, closed: ((api: string) => string) | null, code: number][] = [
   ["one has nothing logged", () => {}, null, 0],
@@ -352,11 +358,12 @@ const SPACES: [what: string, set: (t: TestContext, space: string, api: string, o
     (api) => `EACCES: permission denied, lstat '${api}/.git'`,
     1,
   ],
+  ["git refuses one, as for its owner", (t, _, api) => gitRefuses(t, api), () => "fatal: detected dubious ownership", 1],
   [
-    "git refuses one, as for its owner",
-    (t, _, api) => {
-      const { PATH } = process.env;
-      commands(t, { git: `case "$(pwd -P) $*" in "${api} "*--show-toplevel*) echo 'fatal: detected dubious ownership' >&2; exit 128 ;; esac\nPATH="${PATH}" exec git "$@"` });
+    "git refuses one, which is linked again after both",
+    (t, space, api) => {
+      symlinkSync(api, path.join(space, "repos/web"));
+      gitRefuses(t, api);
     },
     () => "fatal: detected dubious ownership",
     1,
@@ -378,6 +385,44 @@ for (const [what, set, closed, code] of SPACES) {
       assert.deepEqual([status, stdout, stderr], [code, `api:\n${first}\n\n${path.basename(path.dirname(checkout))}:\n${own}`, ""]);
     } finally {
       undo?.(); // So that the repo can be cleared away.
+    }
+  });
+}
+
+/** Each row is a way that the links of a space with two good repos can't be read, what makes it so, given the space's repos folder, which may give back a function that undoes it, and why hive then says that it can't. */
+const UNREAD: [what: string, set: (t: TestContext, repos: string) => (() => void) | void, why: (repos: string) => string][] = [
+  ["a third link leads to itself", (_, repos) => symlinkSync("loop", path.join(repos, "loop")), (repos) => `ELOOP: too many symbolic links encountered, realpath '${repos}/loop'`],
+  [
+    "a third link leads through a folder that can't be opened",
+    (t, repos) => {
+      const { checkout } = clonedRepo(t, { space: false });
+      symlinkSync(checkout, path.join(repos, "shop"));
+      chmodSync(path.dirname(checkout), 0o000);
+      return () => chmodSync(path.dirname(checkout), 0o755);
+    },
+    (repos) => `EACCES: permission denied, realpath '${repos}/shop'`,
+  ],
+  [
+    "its repos folder can't be read",
+    (_, repos) => {
+      chmodSync(repos, 0o000);
+      return () => chmodSync(repos, 0o755);
+    },
+    (repos) => `EACCES: permission denied, scandir '${repos}'`,
+  ],
+];
+for (const [what, set, why] of UNREAD) {
+  test(`hive log, in the folder of a space with two repos, sums up none and says why, when ${what}`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout);
+    linkSecondRepo(t, space, checkout);
+    const repos = path.join(space, "repos");
+    const undo = set(t, repos);
+    try {
+      const { status, stdout, stderr } = hive(space, "log");
+      assert.deepEqual([status, stdout, stderr], [1, "", `hive can't read your spaces, so it can't tell which factory this repo's cards go through: ${why(repos)}\n`]);
+    } finally {
+      undo?.(); // So that the folders can be cleared away.
     }
   });
 }
