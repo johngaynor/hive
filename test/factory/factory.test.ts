@@ -595,7 +595,7 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
   ]),
   ["a runner in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: big }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_ELSEWHERE}`],
   ["a runner in a worker", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "runner: big\n", `workers/one: ${NOT_ELSEWHERE}`],
-  ["extends and no workerDefaults",`${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
+  ["extends and no workerDefaults", `${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
   ["agentDefaults and no workerDefaults", `${SPEC_HEAD}agentDefaults: { model: opus }\n${blueprint("to: end")}`, "", "factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults"],
   ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet", "factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet"],
   ["a step that extends", `${SPEC_HEAD}${DEFAULTS}blueprint: { worker: one, start: { to: look }, stages: { look: { extends: shared/flow, to: end } } }`, "", "factory.yaml look: it extends a shared blueprint, which hive can't read yet"],
@@ -615,14 +615,14 @@ for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
   });
 }
 
-/** Each row is a one-step factory, as in NOT_YET, with a key that hive doesn't read and leaves alone. */
-const LEFT_ALONE: [what: string, spec: string, worker: string][] = [
+/** Each row is a one-step factory, by the same two files as in NOT_YET, with something that hive lets pass. */
+const LET_PASS: [what: string, spec: string, worker: string][] = [
   ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n${blueprint("to: end")}`, ""],
   ["runner: null in a worker", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "runner: null\n"],
   ["a runner in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { runner: big }\n${blueprint("to: end")}`, ""],
 ];
 
-for (const [what, spec, worker] of LEFT_ALONE) {
+for (const [what, spec, worker] of LET_PASS) {
   test(`a factory or a routine with ${what} can be used`, (t) => {
     const folder = oneStep(t, spec, worker);
     for (const read of [readFactory, readRoutine]) assert.doesNotThrow(() => read(folder));
