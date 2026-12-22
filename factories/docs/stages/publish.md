@@ -53,3 +53,5 @@ Push nothing yet after a fix, or after changes that the review asked for: hand o
 - **With everything pushed,** give the link to the pull request, and what the human should read in it. Don't say who merges it, since you can't tell.
 
 When `gh` is missing or not signed in, or the repo has no `origin`, push nothing and hand off as failed, with what it said. When the pull request was closed without merging, don't reopen it or open another: hand off as needs-human, asking whether to stop here. If anything else fails, hand off as failed, with what went wrong and what you already tried. Don't work around it.
+
+<slot name="additional_instructions" description="More instructions for this step."/>

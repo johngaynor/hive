@@ -51,7 +51,6 @@ The spec also lets a factory say where its repos are hosted. hive works with Git
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
 | `factory.yaml`, in a step | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
 | `factory.yaml`, in a `blueprint` that extends | `staffing.foreman` | `factory.yaml blueprint: it has staffing.foreman, which hive can't read yet` |
-| `workers/<name>/worker.md`, in a worker that extends | `params` | `workers/<name>: it has params, which hive can't read yet` |
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
 | `factory.yaml` | An entry of `codeForges` other than `github` | `factory.yaml: its codeForges has gitlab, and hive can only work with github`, one for each |
 | `factory.yaml`, in an entry of `repositories` | A `codeForge` other than `github` | `factory.yaml: its repository acme/api is on gitlab, and hive can only work with github`, one for each |
@@ -123,7 +122,7 @@ They work in the prompt of a step, in a file or in `factory.yaml`, and in the te
 - **A choice** gives what is in the `<when>` that its `default` names, and nothing of the others.
 - **All other text stays as it is,** but for blank space at the start and the end of the prompt, which hive takes off as ever. A parameter that gives nothing takes its lines out, and leaves one blank line where there was one on each side of it.
 
-A factory that extends a shared blueprint can fill the parameters of its steps' prompts, [with `params`](#what-a-factory-can-extend). hive can't fill those of a shared worker yet, so it [refuses `params` in a worker](#what-hive-refuses-of-020).
+A factory that extends a shared blueprint can fill the parameters of its steps' prompts, [with `params`](#what-a-factory-can-extend), and a worker that extends a shared one can fill those of that worker's text, with `params` and with its own text.
 
 **How the tags are written:**
 
@@ -138,7 +137,7 @@ A wrong declaration is a problem of the factory, listed with those of its steps 
 | When | Problem |
 | -- | -- |
 | A choice's `default` names none of its values | `stages/pr.md: its choice issue_link has the default open, which is none of its values` |
-| Two parameters of one prompt have the same name, also a slot and a choice, or a shared worker's and that of the worker that extends it | `stages/pr.md: it declares issue_link twice` |
+| Two parameters of one prompt have the same name, also a slot and a choice | `stages/pr.md: it declares issue_link twice` |
 | Two `<when>` of a choice have the same value | `stages/pr.md: its choice issue_link has the value closes twice` |
 | A slot or a choice has no `name`, a choice no `default`, or a `<when>` no `value`, also when it is empty | `stages/pr.md: its tag <slot description="More."/> has no name`, or `has no default` or `has no value` |
 | A tag is never closed | `stages/pr.md: its tag <slot name="commit_message"> is never closed` |
@@ -149,6 +148,22 @@ A wrong declaration is a problem of the factory, listed with those of its steps 
 | A slot has two `<default>` | `stages/pr.md: its slot commit_message has more than one <default>` |
 | There is text in a slot outside its `<default>`, or in a choice outside its `<when>`, which no agent would read | `stages/pr.md: its slot commit_message has text outside its <default>: `, and then the first line of it |
 | A line that starts with a tag has other text or another tag on it, or the tag isn't whole, such as one over two lines, a value with no quotes or a word with no value, as in `<slot required name="more"/>` | `stages/pr.md: a tag must be whole and alone on its line, which this isn't: `, and then the line |
+
+### The parameters of the default factory
+
+[`factories/default`](../factories/default/factory.yaml) declares these. A step's are filled [with `params`](#what-a-factory-can-extend), and a worker's by [a worker that extends it](#filling-a-shared-workers-parameters). [The docs factory has its own](the-docs-factory.md#its-parameters).
+
+| Parameter | In | By default | What it changes |
+| -- | -- | -- | -- |
+| `additional_instructions` | Every step: `research`, `fast`, `plan`, `build`, `review`, `qa` and `pr` | Nothing | Adds instructions at the end of the step's prompt, and in `plan` just before its example |
+| `additional_instructions` | Both workers, `foreman` and `reviewer` | Nothing | Adds instructions at the end of the worker's text, which it reads at each of its steps |
+| `commit_message` | `build` and `fast`, each by itself | Where the repo has no rules, a Conventional Commits message of the card's type | What that step says of a commit message, after the repo's own rules |
+| `pr_title` | `pr` | Where the repo has no rules, a title like the build step's commits | What the step says of the pull request's title, after the repo's own rules |
+| `issue_link`, a choice | `pr` | `link_only`: no word such as `Closes` goes before the card's link | What goes before the card's link in the pull request's description. With `closes`, that is `Closes` |
+| `more_done_when_rules` | `plan` | Nothing | Adds rules to those for the Done when list. Write each as a list item, which starts with `- ` |
+| `review_leave_out` | `review` | Style, preferences and what can't be tied to a failure, but for a repeated test case | The sentence on what to leave out when findings are written, and no other. The prompt still says that a repeated test case is a finding, and that a reader reports only what it can tie to a failure, or a test case that is missing, too weak or repeated |
+
+**A text takes the place of the whole default sentence,** its "Where the repo has none" too. So a `commit_message` or a `pr_title` that is to hold only where the repo has no rules has to say so itself, as in `Where the repo has none, start the message with the ticket's number.`
 
 ## Imports
 
@@ -226,7 +241,7 @@ blueprint:
 - **`base/default`** is the import's alias, and the name of a blueprint that its import file selects.
 - **A blueprint goes by the name of its folder in the shared repo.** With `path: factories/default`, the import gives the blueprint `default`, the one in `factories/default/factory.yaml`, and no other. So an import that selects a blueprint needs a `path`. One that selects only workers can go without, and takes them from the `workers/` at the repo's root.
 - **Each worker that an import selects is a worker of the factory,** with nothing more to write. A factory with a blueprint of its own can import workers too.
-- **A worker of the factory's own can extend a shared one,** with `extends: base/reviewer` at the top of its `worker.md`. Each setting that it has takes the place of the shared one's, and a `model` or a `harness` of its own takes the place of both. So a `harness` with only a `reasoningLevel` loses the shared worker's model, and has to name the model too to keep it. Its prompt comes after the shared one's, with an empty line between. It takes the shared worker's place only when it has the same name. Under any other name, it is one more worker.
+- **A worker of the factory's own can extend a shared one,** with `extends: base/reviewer` at the top of its `worker.md`. Each setting that it has takes the place of the shared one's, and a `model` or a `harness` of its own takes the place of both. So a `harness` with only a `reasoningLevel` loses the shared worker's model, and has to name the model too to keep it. Its prompt is the shared one's, which its `params` and its own text can fill, as [said below](#filling-a-shared-workers-parameters). It takes the shared worker's place only when it has the same name. Under any other name, it is one more worker.
 
 **A factory can give steps of the shared blueprint to other workers,** with `staffing`, and take the rest as it is:
 
@@ -312,14 +327,37 @@ blueprint:
 - **The expanded factory has the text in the place of the tags,** in the prompt's file, or in the step's `prompt` in `factory.yaml` when the shared blueprint has it there, or when another step has the same file. No tag is left in any step's prompt. `params` can't leave a prompt in `factory.yaml` with no text at all, which the spec's schema refuses. One that has none by its defaults alone, such as a single slot with no default that nothing fills, is an empty file in the expanded factory, `empty.md`, or `empty-2.md` and so on when a prompt has that name already.
 - **A text can't declare a parameter,** so it can have no line that [is a tag](#parameters-of-a-prompt).
 
+#### Filling a shared worker's parameters
+
+**A worker that extends a shared one can change a sentence of its text,** with `params`, by the parameter, and add text of its own, where the shared `worker.md` [declares a parameter](#parameters-of-a-prompt) for it. When the shared reviewer has the slots `tone` and `additional_instructions`, this one fills both:
+
+```markdown
+---
+extends: base/reviewer
+params:
+  tone: Write each finding as a question.
+---
+Send back any change that has no test.
+```
+
+- **`params` go by the rules of a blueprint's,** as in the table above, but for `{ text: "" }`, which the spec's schema refuses in a worker.
+- **The worker's own text fills `additional_instructions`,** wherever the shared text has that. When `params` gives it a text too, the worker's own wins. With neither, the slot gives its default.
+- **A shared worker with no `additional_instructions` takes no text.** A worker that extends it with text of its own is a problem of the factory: `workers/strict-reviewer: it has text of its own, and base/reviewer declares no additional_instructions for it to fill`. To mend that, put the line `<slot name="additional_instructions"/>` in the shared `worker.md`, where the text is to go, and move the import to the commit that has it. Without text of its own, the worker needs no such slot.
+- **The expanded `worker.md` has the text in the place of the tags,** and no `params`. Neither a text in `params` nor the worker's own can have a line that is a tag.
+
+#### Extending a factory that extends
+
 **The factory that is imported can import and extend too,** at any depth. So a team's `strict`, which extends `default` and changes its reviewer, can be extended in turn, with no need to repeat what it changed.
 
 - **hive expands the inner factory first,** as it would for a card of its own, and the outer one extends what that gave. So `staffing`, `workers` and `gateOverrides` go by the steps, workers and gates that the inner factory has once it is expanded.
 - **A factory that extends a blueprint settles the parameters of that one's prompts,** each with its `params` or the default. So when `strict` extends `default`, a factory that extends `strict` can't fill what a prompt of `default` declares, and is told that the prompt doesn't declare it. An inner factory with a blueprint of its own settles nothing for the outer one, also when it imports workers.
+- **A worker that extends settles the parameters of the shared one in the same way.** So when the reviewer of `strict` extends that of `default`, a worker that extends the one of `strict` can fill nothing in it, and can have no text of its own. A worker that `strict` only imports keeps its parameters, for the outer factory to fill.
 - **A worker that the inner factory imports can be selected too,** as one of the inner factory's own. The blueprint still goes by the last folder of the import's `path`.
 - **An inner import file goes by [the same rules](#imports) as an outer one,** such as a commit by its 40-character SHA. What is wrong with it is a problem of the outer factory, after the chain that leads to it: `imports/base.yaml: acme/parts at <sha>: imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`.
 - **A chain can't come back to a factory that it has already been through,** which is the same repo, commit and `path`, with the owner and the repo in any capitals. hive looks for that before it fetches any import of a factory, and fetches none of them when one comes back.
-- **What hive can't read yet, it refuses in an inner factory too:** a step that extends, `extends` for settings, `params` in a worker, and the spec's own parts under `warp/` and `team/`.
+- **What hive can't read yet, it refuses in an inner factory too:** a step that extends, `extends` for settings, and the spec's own parts under `warp/` and `team/`.
+
+#### The expanded factory
 
 **hive expands such a factory into a plain one,** with no `extends`, no `staffing`, no `workers` in its blueprint, no `gateOverrides`, no `params` and no `imports/`, and a card goes through that. It does so for `hive run`, the watch, `hive show`, `hive factories`, `hive space new` and `hive space factory`. A factory that imports and extends nothing is read from its own folder, as ever.
 
@@ -387,6 +425,11 @@ These are problems of the factory, beside those of its import files above. `<rep
 | It names a parameter that the step's prompt doesn't declare | `factory.yaml blueprint: its params names commit_style of build, which stages/build.md of base/default doesn't declare`, or `which the prompt of build in base/default doesn't declare` for a prompt in `factory.yaml` |
 | It gives a choice a string that is none of its values | `factory.yaml blueprint: its params gives issue_link of pr the value shut, and it has only link_only and closes` |
 | It gives a text that has a line which starts with a declaration tag, also one that hive can't read | `factory.yaml blueprint: its params gives more of plan a text with the line <slot name="x"/>, which is a declaration tag` |
+| A worker that extends has text of its own, and the shared one doesn't declare `additional_instructions` | `workers/strict-reviewer: it has text of its own, and base/reviewer declares no additional_instructions for it to fill`. [What to do about it](#filling-a-shared-workers-parameters) |
+| Its own text has a line which starts with a declaration tag, also one that hive can't read | `workers/reviewer: its own text has the line <slot name="x"/>, which is a declaration tag` |
+| Its `params` names a parameter that the shared worker doesn't declare | `workers/reviewer: its params names tone, which base/reviewer doesn't declare` |
+| It gives a choice a string that is none of its values | `workers/reviewer: its params gives link the value shut, and it has only alone and closes` |
+| It gives a text that has such a line | `workers/reviewer: its params gives how a text with the line <slot name="x"/>, which is a declaration tag` |
 | A prompt file of the blueprint would be in the place of the `factory.yaml`, an import file or a `worker.md`, also in other capitals | `factory.yaml <step>: its prompt <file> is where the expanded factory keeps a file of its own` |
 | hive can't write in `~/.hive/expanded` | `hive can't keep the expanded factory in ~/.hive/expanded: `, and then why |
 

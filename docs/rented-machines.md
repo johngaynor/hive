@@ -278,7 +278,20 @@ The sign-in needs these permissions, as a policy. The last lets it give the mach
 
 **It is `off` until you set another level,** and the dispatcher then rents nothing. The level is kept in `~/.hive/dispatcher/rent-level`, so it holds when the dispatcher starts again. When that file can't be read or has no level in it, the dispatcher says so and stays at the level that it had, which is `off` when it has just started.
 
-`hive rent level` alone says the level, how many machines are rented, and why when AWS can't be reached or when no machine could be rented.
+**`--for` sets a level for a while,** after which the level before holds again, so you can't forget to turn renting off:
+
+```sh
+hive rent level low --for 2h
+```
+
+The time is a whole number from 1 up with `m` for minutes or `h` for hours, such as `30m`. Any other time is refused, and the level stays as it was.
+
+- **When the time is over,** the machines are given back by the rules of the level that holds then. This goes by the clock, so it is the same when the dispatcher was stopped meanwhile or started again. A level that the dispatcher has read also ends on time when the file can't be read any more by then.
+- **A level that you set without `--for`** holds from then on, whatever was set for a while.
+- **A level that you set for a while over another one for a while** goes back to that one when its time isn't over yet, and otherwise to the one before it.
+- **When the file can't be read or has no level in it,** `--for` is refused, since the level to go back to isn't known. Set one without `--for` first.
+
+`hive rent level` alone says the level, until when it holds and which one is next if it was set for a while, how many machines are rented, and why when AWS can't be reached or when no machine could be rented.
 
 The dispatcher looks every 15 seconds which runs wait and which machines AWS lists. At `off`, it asks AWS only when one of `rent-1` to `rent-32` has [a price](tests.md#what-rented-machines-cost), which each keeps that hive has rented. So on a computer where hive has never rented, it doesn't call `aws` at all.
 
