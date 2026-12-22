@@ -1,9 +1,10 @@
 // Adds a repo to a hive space beside those that it has, as hive space repo --add
 // does, with --apply after the space's name and the repo's main folder, and
 // without it only looks at what that would change. It prints the change as JSON,
-// or { refused } with why when hive refuses it or can't take what it was given. The
-// Space tab runs this, so that hive's own code makes the link. It has no way to
-// put one repo in place of all of them, or to take one out.
+// or { refused } with why when hive refuses it or can't take what it was given. On
+// any other error, it prints that on stderr and ends with 1. The Space tab runs
+// this, so that hive's own code makes the link. It has no way to put one repo in
+// place of all of them, or to take one out.
 //
 // No shell has read the folder, so a ~ at its start is turned into the home folder
 // here. Any other folder has to be a whole path, since Herdr runs this in a folder
@@ -36,4 +37,9 @@ function said(args: string[]): SpaceChange | { refused: string } {
   }
 }
 
-console.log(JSON.stringify(said(process.argv.slice(2)), (_key, value) => (typeof value === "string" ? plain(value) : value)));
+try {
+  console.log(JSON.stringify(said(process.argv.slice(2)), (_key, value) => (typeof value === "string" ? plain(value) : value)));
+} catch (error) {
+  console.error(plain(`Error: ${(error as Error).message}`)); // Not left to Node, which would print a path in it as it is. space.js looks for the "Error: ".
+  process.exitCode = 1;
+}

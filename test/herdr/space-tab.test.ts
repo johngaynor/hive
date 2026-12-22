@@ -3,7 +3,7 @@
 // hive space that you are in, how the tab, space.js, draws that, and how the tab
 // adds a repo to the space through repo.ts.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import type { TestContext } from "node:test";
@@ -655,6 +655,21 @@ for (const [what, args, why] of REFUSED) {
     const end = typeof why === "string" ? why : why(had, other);
     assert.ok(refused.endsWith(end), `${refused}\ndoesn't end with\n${end}`);
     assert.deepEqual(rest, {});
+    assert.deepEqual(linksIn(space), before);
+  });
+}
+
+for (const flags of [[], ["--apply"]]) {
+  test(`repo.ts ${["acme", "<folder>", ...flags].join(" ")} fails on an error that isn't hive's own with its line for the tab, control characters as signs, and makes no link`, (t) => {
+    const space = inSpace(t, clonedRepo(t, { space: false }).checkout);
+    const { checkout } = clonedRepo(t, { space: false });
+    const main = path.join(path.dirname(checkout), "go\u001bne");
+    renameSync(checkout, main);
+    const lock = path.join(main, ".git/hive-watch.lock");
+    loop(lock); // So whether a watch runs can't be read, and the error quotes the path.
+    const before = linksIn(space);
+    const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/repo.ts"), "acme", main, ...flags], { encoding: "utf8" });
+    assert.deepEqual({ status, stdout, stderr }, { status: 1, stdout: "", stderr: `Error: ELOOP: too many symbolic links encountered, stat '${lock.replace("\u001b", "␛")}'\n` });
     assert.deepEqual(linksIn(space), before);
   });
 }
