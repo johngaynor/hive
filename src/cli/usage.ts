@@ -20,7 +20,7 @@ export const USAGE = `Usage:
   hive space factory <space> --repo <name> --remove [--dry-run] [--json]
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
                               With --repo, set it only for the space's repo with the link repos/<name>, under repo-factories,
-                              or with --remove too, take it out, so that the repo's cards go through the space's factory again.
+                              or with --remove too, take it out, so that the repo's next cards go by the space's factory again.
                               The file's comments and other keys stay as they were, and cards under way keep their factory.
                               Each check is made first, and a refusal writes nothing. --dry-run and --json as above
   hive space design <space> <system|prototypes> <link> [--dry-run] [--json]

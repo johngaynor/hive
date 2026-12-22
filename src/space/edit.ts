@@ -23,7 +23,7 @@ import { quoted } from "../plain.ts";
 import { FactoryError, readFactory } from "../factory/factory.ts";
 import { checkoutOf, git } from "../git/git.ts";
 import { readRun } from "../card/run-file.ts";
-import { SpacesUnread, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
+import { SpacesUnread, factoryOfSpace, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
 import { watchOf } from "../watch/file.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -593,7 +593,7 @@ export function setFactory({ space, factory, dryRun = false }: { space: string; 
   return change;
 }
 
-/** Sets the factory that the hive.yaml of the space `space` in ~/.hive/spaces names under repo-factories for its repo `repo`, by the name of any of the repo's links, to `factory`, as setFactory does, or with a null factory takes the repo out, and repo-factories with it when it is left empty. A repo that is named there already, also by another of its links, has that entry changed, the first by name when there are several, since hive goes by that one. Taking it out takes out all of them, so that none takes its place. It refuses what setFactory does, a name that is no repo of the space, and a repo-factories that isn't a mapping. Taking out a repo that isn't named there writes nothing, and says so. */
+/** Sets the factory that the hive.yaml of the space `space` in ~/.hive/spaces names under repo-factories for its repo `repo`, by the name of any of the repo's links, to `factory`, as setFactory does, or with a null factory takes the repo out, and repo-factories with it when it is left empty. A repo that is named there already, also by another of its links, has that entry changed, the first by name when there are several, since hive goes by that one. Taking it out takes out all of them, so that none takes its place, and says why no card of the repo starts then when the space's own factory is missing or can't be used. It refuses what setFactory does, a name that is no repo of the space, and a repo-factories that isn't a mapping. Taking out a repo that isn't named there writes nothing, and says so. */
 export function setRepoFactory({ space, repo, factory, dryRun = false }: { space: string; repo: string; factory: string | null; dryRun?: boolean }): SpaceChange {
   const verb = factory === null ? "taken out" : "set";
   const refuse = (why: string) => new HiveError(`The factory of the repo ${repo} of the space ${space === "" ? "with no name" : space} can't be ${verb}, since ${why}`);
@@ -608,13 +608,15 @@ export function setRepoFactory({ space, repo, factory, dryRun = false }: { space
   const keys = isMap(named) ? named.items.map(({ key }) => key) : [];
   const entries = links.flatMap((link) => keys.filter((key) => isScalar(key) && key.value !== null && String(key.value) === link));
 
-  const kept = "Cards under way keep the factory that they started with.";
+  let next = `Only the cards of the repo ${repo} that start from now on go through ${factory}.`;
   if (factory === null) {
     if (!isMap(named) || entries.length === 0) {
       return { space, folder, written: false, hiveYaml: { removed: [], added: [] }, links: { made: [], removed: [] }, untouched: [`The space ${space} names no factory for the repo ${repo}, so nothing was written.`] };
     }
     for (const key of entries) named.delete(key);
     if (named.items.length === 0) doc.delete("repo-factories");
+    const unusable = whyUnusable(folder);
+    next = unusable === null ? `The cards of the repo ${repo} that start from now on go through the space's factory again.` : `No card of the repo ${repo} starts from now on, until the space's factory can be used:\n${unusable}`;
   } else if (blank || !isMap(named)) {
     // A new mapping, since a key with no value takes no entry, and {} would stay on one line. It keeps the comments of what was there.
     const fresh = doc.createNode({ [repo]: factory });
@@ -628,10 +630,21 @@ export function setRepoFactory({ space, repo, factory, dryRun = false }: { space
     written: !dryRun,
     hiveYaml: lineDiff(before, after),
     links: { made: [], removed: [] },
-    untouched: [factory === null ? `${kept} The cards of the repo ${repo} that start from now on go through the space's factory again.` : `${kept} Only the cards of the repo ${repo} that start from now on go through ${factory}.`],
+    untouched: [`Cards under way keep the factory that they started with. ${next}`],
   };
   if (!dryRun) writeSpaceYaml(folder, file, after);
   return change;
+}
+
+/** Why no card can go through the factory that `factory` of the space in `space` names, in the words that hive run gives, or null when one can. */
+function whyUnusable(space: string): string | null {
+  try {
+    factoryOfSpace(space);
+    return null;
+  } catch (error) {
+    if (error instanceof HiveError) return error.message;
+    throw error;
+  }
 }
 
 /** Sets the link of the design of `kind` that the hive.yaml of the space `space` in ~/.hive/spaces names under design to `link`, or with a null link takes that kind out, and design with it when it is left empty. The file's comments and other keys stay as they were, and a space with no hive.yaml gets one. It refuses a kind that hive doesn't know, a link that isn't one artifact on claude.ai, by the same check as the design key, a space that isn't there, and a hive.yaml, or a design in it, that hive can't edit. Taking out a kind that the space doesn't name writes nothing, and says so. Cards under way keep the copy of the design that they have. */
