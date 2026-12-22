@@ -11,7 +11,7 @@ import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { hiveFolder, save } from "../../src/files.ts";
-import { keepHeld } from "../../src/runner/off.ts";
+import { keepHeld, namesIn } from "../../src/runner/off.ts";
 import { OWN } from "../../src/runner/reach.ts";
 import { LIMIT, NAMED, didIn, dispatcherIn, keepBusy, otherComputer, ownHome, portOf, repoWithFile, startDispatcher, startNamed, startTest, startWorker, tokenOf, until } from "../dispatching.ts";
 import type { Computer, Dispatching } from "../dispatching.ts";
@@ -166,6 +166,7 @@ test("keepHeld adds a worker of another user on a computer that is held already,
   const home = ownHome(t, "exit 0");
   hiveFolder("dispatcher");
   save(path.join(home, ".hive/dispatcher/held"), "a@mini.local\n");
-  keepHeld(["a@Mini", "b@mini", OWN]);
-  assert.deepEqual(namesOf(home, "held"), ["a@mini.local", "b@mini", OWN]);
+  const names = ["#c@mini", "\\d@mini"]; // A line with the first would be a comment, so each has a \ before it.
+  for (let i = 0; i < 2; i++) assert.deepEqual(namesIn(keepHeld(["a@Mini", "b@mini", OWN, ...names])), ["a@mini.local", "b@mini", OWN, ...names]);
+  assert.deepEqual(namesOf(home, "held"), ["a@mini.local", "b@mini", OWN, "\\#c@mini", "\\\\d@mini"]);
 });

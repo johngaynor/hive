@@ -22,6 +22,8 @@ Run `hive test --changed` while you work. It picks the areas of what changed aga
 
 Run `hive test --changed` as your last run before a commit. The pull request's checks run all the tests.
 
+A test file that you add gets a line in `test/times.txt` with its measured time, or `test/shards.test.ts` fails. [How hive's own tests are dealt out to shards](docs/tests.md#how-hives-own-tests-are-dealt-out-to-shards) says how to get the time. `hive test --changed` can't place that list, so it then runs all the tests.
+
 Many tests start `src/cli.ts` as a process of its own, so what a test imports doesn't say all that it needs. So each test file that starts it names the hive commands that it starts, in a line among the comments at its top, as in `// Starts hive: run, resume, test`, or says `// Starts hive: none`. A one-word name stands for every command that starts with it, so `install` stands for `install worker`, `install notifier` and the rest. The `commands:` of `test/changed.yaml` gives the modules that `src/cli.ts` calls for each command that it handles. So:
 
 - A test file that you add, and that starts the CLI, names its commands, or none.
