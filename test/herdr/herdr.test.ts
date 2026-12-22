@@ -55,10 +55,8 @@ function watchDid(checkout: string, ...texts: string[]) {
 /** What cards.ts prints when it is given these folders. */
 const printed = <Read = object>(...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as Read & { dispatcher: Dispatcher; notifier: Notifier };
 
-/** The command that starts a card, once its issue's name is added at the end. */
-const START = ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "run"];
 /** The command that starts the watch of every repo of a space. */
-const WATCH = [...START.slice(0, 2), "watch"];
+const WATCH = ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "watch"];
 
 const only = (folder: string) => cardsOf([folder]).cards.map(({ status, text }) => [status, text]);
 
@@ -656,16 +654,15 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   const read = (...folders: string[]) => printed<ReturnType<typeof cardsOf> & { version: string }>(...folders);
   const hive = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../package.json"), "utf8")) as { version: string };
   const all = read(path.join(nowhere, "gone"), nowhere, folder);
-  const { repo, cards, watch, start, version, dispatcher, notifier } = all;
+  const { repo, cards, watch, version, dispatcher, notifier } = all;
   assert.equal(Object.hasOwn(all, "web"), false, "nothing of hive web");
   assert.equal(repo, checkout);
-  assert.deepEqual(start, START);
   assert.equal(version, hive.version, "hive's own, whatever the repo");
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, space: null, noRepo: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
 test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
@@ -709,7 +706,7 @@ test("from the folder of a space with two repos, the panel has the cards of both
     ["Asks long", "Asking", "api"],
   ]);
   assert.deepEqual(repos, [{ name: "api", folder: api }, { name, folder: own }]);
-  assert.deepEqual([rest.repo, rest.label, rest.watch, rest.start, rest.space], [null, `Space/${path.basename(space)}`, null, START, space]);
+  assert.deepEqual([rest.repo, rest.label, rest.watch, rest.space], [null, `Space/${path.basename(space)}`, null, space]);
   for (const part of [`The space ${space} has more than one repo`, `\n  api → ${api}\n`, `\n  ${name} → ${own}\n`]) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
 
   const inRepo = cardsOf([own, space]);
@@ -749,7 +746,7 @@ const TEAMS: [what: string, api: string | null, own: string | null, teams: strin
   ["what is no team's key and no file", "issues: web\n", null, [], /issues has to be github, or a team's key/],
 ];
 for (const [what, api, own, teams, why = null, make = () => {}] of TEAMS) {
-  test(`from the folder of a space with two repos that name ${what}, the panel has those teams, as last fetched, and the folder and the repos to start their issues in`, (t) => {
+  test(`from the folder of a space with two repos that name ${what}, the panel has those teams, as last fetched, with the space's folder and its repos`, (t) => {
     const first = clonedRepo(t);
     const second = clonedRepo(t, { space: false });
     const space = ownSpaceFolder(first.checkout);
@@ -762,8 +759,8 @@ for (const [what, api, own, teams, why = null, make = () => {}] of TEAMS) {
     }
     second.commitToOrigin("hive.yaml", "issues: NEW\n"); // It isn't fetched, so it doesn't count yet.
     make(t, second.checkout, first.checkout);
-    const { label, start, across } = printed<ReturnType<typeof cardsOf>>(space);
-    assert.deepEqual([label, start], [`Space/${path.basename(space)}`, START]);
+    const { label, across } = printed<ReturnType<typeof cardsOf>>(space);
+    assert.equal(label, `Space/${path.basename(space)}`);
     const { unread, ...rest } = across!;
     assert.deepEqual(unread.map(({ name }) => name), why === null ? [] : ["api"]);
     if (why !== null) assert.match(unread[0]!.why, why);
@@ -850,7 +847,7 @@ for (const [what, make, says, unread = []] of NO_ONE_REPO) {
     const space = ownSpaceFolder(checkout);
     make(t, space, checkout);
     const { noRepo, ...rest } = printed<ReturnType<typeof cardsOf>>(space);
-    assert.deepEqual([rest.repo, rest.repos, rest.unread.map(({ name }) => name), rest.label, rest.cards, rest.watch, rest.watches, rest.did, rest.didUnread, rest.start, rest.space], [null, null, unread, null, [], null, null, null, null, null, space]);
+    assert.deepEqual([rest.repo, rest.repos, rest.unread.map(({ name }) => name), rest.label, rest.cards, rest.watch, rest.watches, rest.did, rest.didUnread, rest.space], [null, null, unread, null, [], null, null, null, null, space]);
     for (const part of says(space, checkout)) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
   });
 }
@@ -903,19 +900,19 @@ for (const [what, make, why, opens, watched, lost] of UNREAD) {
     cardAt(api, "Another card", []);
     const [apiDid, ownDid] = [watchDid(api, "The watch started"), watchDid(own, "The watch started")];
     make(t, api);
-    const { repo, repos, label, watch, watches, did, didUnread, start, cards, unread } = printed<ReturnType<typeof cardsOf>>(space);
+    const { repo, repos, label, watch, watches, did, didUnread, cards, unread } = printed<ReturnType<typeof cardsOf>>(space);
     assert.deepEqual(cards.map(({ title }) => title), ["A card"]);
     assert.deepEqual(unread.map(({ name }) => name), ["api"]);
     assert.match(unread[0]!.why, why);
     if (opens) {
       const name = path.basename(path.dirname(checkout));
-      assert.deepEqual([repo, repos?.map(({ name }) => name), label, watch, start], [null, ["api", name], `Space/${path.basename(space)}`, null, START]);
+      assert.deepEqual([repo, repos?.map(({ name }) => name), label, watch], [null, ["api", name], `Space/${path.basename(space)}`, null]);
       assert.deepEqual(did, [...(lost ? [] : apiDid.map((line) => ({ ...line, repo: "api" }))), ...ownDid.map((line) => ({ ...line, repo: name }))]);
       assert.deepEqual(didUnread, lost ? unread : []);
       return assert.deepEqual(watches, [watched ? { name: "api", running: true, process: processOf(api), why: null } : { name: "api", running: null, process: null, why: unread[0]!.why }, { name, running: false, process: null, why: null }]);
     }
     const alone = cardsOf([own]);
-    assert.deepEqual([repo, repos, label, watch, watches, start], [own, null, alone.label, alone.watch, null, alone.start], "the rest is as with that one repo");
+    assert.deepEqual([repo, repos, label, watch, watches], [own, null, alone.label, alone.watch, null], "the rest is as with that one repo");
     assert.deepEqual([did, didUnread, watch!.did], [null, null, ownDid]);
   });
 }

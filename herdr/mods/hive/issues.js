@@ -1,21 +1,13 @@
 // The Issues tab of the Agents section: the open issues of the Linear team that
 // the space you are in has, by status, with the sub-issues under their parents.
-// Both tabs list only the space's own issues: those with the label of the repo's
+// It lists only the space's own issues: those with the label of the repo's
 // space, Space/<name>, and those with no Space label. One with another space's
 // label is left out, unless the label can't be told, as with no repo, and the
-// count is of those listed. Its blockers still come from the team's whole list,
-// so an issue that another space's issue blocks stays blocked, and in Block
-// Chains that issue shows over it, only there, with a tag that names its space.
-// While the space's label can be told, one with no Space label has a tag, no
-// space, in both tabs, since the watch won't start it from Todo until it has the
-// space's label, which pointing at the tag names. hive puts it on no issue.
-// One that has a card in the repo is marked. A click on one opens it in Linear.
-// The Block Chains tab has the same issues in four sections: at the top those that
-// are ready to start, then the blocked ones, each under what blocks it, then the
-// unblocked ones, and last, dulled, those with sub-issues, which hive never builds.
-// One that is ready to start is an unblocked one in the backlog with no card, and
-// is with the unblocked ones too. An unblocked one that blocks others is also with
-// the blocked ones.
+// count is of those listed. While the space's label can be told, one with no
+// Space label has a tag, no space, since the watch won't start it from Todo
+// until it has the space's label, which pointing at the tag names. hive puts it
+// on no issue. One that has a card in the repo is marked. A click on one opens
+// it in Linear.
 // The Dependencies tab has the same issues as small cards, each with its
 // identifier and status, in columns by how many steps they wait for, as graph.js
 // places them, with another space's issue that blocks one of them, and those with
@@ -28,22 +20,18 @@
 // card is on, or a parent's status and how far its sub-issues are, and a click
 // opens it in Linear.
 //
-// Each row of Ready to start has Start at its end, which agents.js runs. The row
-// says under its title that the issue is starting, or why it couldn't be started.
-// The section's heading has Start all, which starts each issue that shows there.
-//
 // issues.ts reads them, with hive's own code, as load.ts does for load.js. It is
-// one read for all three tabs. They are read whichever tab shows, since Issues always
+// one read for both tabs. They are read whichever tab shows, since Issues always
 // has their count: when the panel starts, every minute, which agents.js times,
 // and when you go to a space with another team, or set another one in the
-// settings. A click on any of the three reads them too. Nothing is read while the
+// settings. A click on either of the two reads them too. Nothing is read while the
 // window can't be seen, or for a space with no team. This also keeps each
 // space's team.
 //
 // In the folder of a space with several repos, the issues are those of every team
 // that a repo of the space names in its hive.yaml, in one list, and only when none
-// names one, those of the team set in the settings. Each row of Issues and Block
-// Chains then has the name of its issue's repo, by its label Repo/<name>, as a Tag.
+// names one, those of the team set in the settings. Each row of Issues then has
+// the name of its issue's repo, by its label Repo/<name>, as a Tag.
 // While the team of one of the repos can't be told, nothing is read, since an issue
 // that one of its issues blocks would pass for one that can start. The tabs then say
 // which repo and why, and what was last read there can still show below that.
@@ -53,10 +41,9 @@ import { appHome, checking, exec, setShared, shared, spaces, window } from "herd
 import { COLORS, smallBar, stepBars, stepsTip } from "./agents.js";
 import { foundIssues } from "./find.js";
 import { graphOf, subIssueCounts, subIssueKinds } from "./graph.js";
-import { chainsOf, groupsOf, ownIssues, repoNameOf } from "./groups.js";
+import { groupsOf, ownIssues, repoNameOf } from "./groups.js";
 import { seen } from "./seen.js";
-import { startOf } from "./starting.js";
-import { small, tag } from "./switch.js";
+import { tag } from "./switch.js";
 import { issuesNote, noMatch, teamOf, teamsOf, withTeam } from "./teams.js";
 
 /** What Herdr keeps of the teams: the key of each space's, by the space's id. */
@@ -70,7 +57,7 @@ export const activeSpace = () => spaces().find((space) => space.active);
  * to say why before this stops it.
  */
 export const READ_MS = 90_000;
-/** How much further in a sub-issue starts than its parent, and a blocked issue than its blocker. */
+/** How much further in a sub-issue starts than its parent. */
 const INDENT = 20;
 /** The font of the numbers, whose every letter is 0.6 of its size wide, so that their column can be just as wide as the longest needs. */
 export const MONO = "JetBrains Mono";
@@ -109,7 +96,7 @@ export function setTeam(key, id) {
   if (id !== undefined) setShared(TEAMS, withTeam(shared(TEAMS), id, key));
 }
 
-/** The issues that `herdr-app check` draws. i2 is the only one with sub-issues, which are one that is done, i1 in progress, i3 not started, a cancelled one and a trashed one, and it blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so i4 is unblocked. It is the first that blocks i3, so it is the head of a chain. i5, i6 and i7 are ready to start: i6 is starting, and i7 couldn't be started. All but i8 are the space's own, api's: i6 and i7 have no label of a space, so each has the tag no space. i8 is of the space web, and blocks i9, so Block Chains shows it over i9 with its space's tag. */
+/** The issues that `herdr-app check` draws. i2 is the only one with sub-issues, which are one that is done, i1 in progress, i3 not started, a cancelled one and a trashed one, and it blocks i1, which blocks i3, as i4 does too. What blocks i4 isn't in the list, so nothing listed blocks i4. i5, i6 and i7 have no relations. All but i8 are the space's own, api's: i6 and i7 have no label of a space, so each has the tag no space. i8 is of the space web, and blocks i9, so Dependencies has it as a card too. */
 const ISSUES = [
   { id: "i9", identifier: "LAB-1240", title: "Email the receipts", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/api"], blockers: [{ id: "i8" }] },
   { id: "i8", identifier: "LAB-1239", title: "Send mail from the shop", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/web"], blockers: [] },
@@ -124,38 +111,29 @@ const ISSUES = [
 /** A team's issues as they were read, in the space api, and the same when a later read failed. */
 export const READ = { teams: ["LAB"], list: ownIssues(ISSUES, "Space/api"), all: ISSUES, label: "Space/api", repos: null, problem: null };
 const STALE = { ...READ, problem: "Couldn't reach Linear. Check your connection, and try again." };
-const SAMPLE_PRESSES = { "LAB-1237": {}, "LAB-1238": { ended: 1, why: "LAB-1238 Round the prices is blocked, so hive doesn't start it yet. It waits for:\n- OPS-7 Agree on the rounding, https://linear.app/acme/issue/OPS-7" } };
-/** How the starts of those issues stand, as `chainsBody` takes them. */
-export const SAMPLE_STARTS = { cant: null, of: (identifier) => startOf(SAMPLE_PRESSES[identifier], 2), start() {} };
 /**
  * What `herdr-app check` draws, so that a mistake in any of the states fails it: the tab, the issues, and the search.
  * Herdr's check gives all the samples together little time, so only what the tabs draw differently is here for each of
- * them: all the issues, a search that finds a sub-issue without its parent and its blockers, and one that finds only the
- * issue that is starting, which dims Start all.
+ * them: all the issues, and a search that finds a sub-issue without its parent and its blockers.
  */
 export const SAMPLES = [
   ["issues", STALE, ""],
-  ["chains", STALE, ""],
   ["issues", READ, "csv"],
-  ["chains", READ, "csv"],
-  ["chains", READ, "count the orders"],
   ["issues", STALE, "no such issue"],
-  ["chains", { ...READ, list: [] }, ""],
   ["issues", { ...READ, list: null }, ""],
-  ["chains", { ...READ, list: null, problem: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear." }, ""],
+  ["issues", { ...READ, list: null, problem: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear." }, ""],
   ["issues", { teams: [], list: null, problem: null }, ""],
   ["deps", READ, ""],
   ["deps", READ, "csv"],
   ["deps", STALE, ""],
   ["deps", { ...READ, list: [] }, ""],
 ];
-/** The same issues in the folder of a space with several repos, of two teams: i7, which couldn't be started, has no repo, i9 the name of none of them, and the others one of the two. */
+/** The same issues in the folder of a space with several repos, of two teams: i7 has no repo, i9 the name of none of them, and the others one of the two. */
 const ACROSS = ISSUES.map((issue, i) => ({ ...issue, labels: [...issue.labels, ...({ i7: [], i9: ["Repo/docs"] }[issue.id] ?? [["Repo/web", "Repo/orders-api"][i % 2]])] }));
 const READ_ACROSS = { ...READ, teams: ["LAB", "WEB"], list: ownIssues(ACROSS, READ.label), all: ACROSS, repos: [{ name: "orders", links: ["orders", "orders-api"] }, { name: "web", links: ["web"] }] };
 /** What `herdr-app check` draws of such a space, as SAMPLES has it. */
 export const ACROSS_SAMPLES = [
-  ["issues", READ_ACROSS, ""],
-  ["chains", { ...READ_ACROSS, problem: `WEB: ${STALE.problem}` }, ""],
+  ["issues", { ...READ_ACROSS, problem: `WEB: ${STALE.problem}` }, ""],
   ["issues", { ...READ_ACROSS, list: [] }, ""],
   ["issues", { ...READ_ACROSS, teams: ["LAB"], list: null, unread: [{ name: "web", why: "hive.yaml can't be used, since it isn't YAML." }, { name: "docs", why: "fatal: not a git repository" }] }, ""],
 ];
@@ -231,12 +209,36 @@ export class Issues {
 
 /** The Issues tab, by status. `cards` are the repo's. */
 export function body(t, state, search, cards) {
-  return found(t, state, search, "issues", (shown, _all, label) => groupsOf(shown, cards, label));
+  const { shown, el } = noted(t, state, search);
+  const groups = groupsOf(shown, cards, state.label ?? null);
+  // One width for the numbers of every row in the list, so that they line up.
+  const width = numberWidth(shown.map(({ identifier }) => identifier));
+  return el.child(v_flex().id("issues").flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(groups.flatMap((one) => group(t, one, width, state.repos ?? null))));
 }
 
-/** The Block Chains tab, with the issues that are ready to start, the blocked ones, each under its blocker, the unblocked ones, and those with sub-issues. `cards` are the repo's. `starts` is for Start and Start all: why nothing can be started, or null, as `cant`, how the start `of` an issue stands by its identifier, as startOf in starting.js gives it, and what a click does with the identifiers of the issues to start, as `start`. */
-export function chainsBody(t, state, search, cards, starts) {
-  return found(t, state, search, "chains", (shown, all, label) => chainsOf(shown, all, cards, label), starts);
+/** A group's name as a heading, and its rows, whose numbers are in a column `width` wide, and which name their repos when there are `repos`. */
+function group(t, { name, rows }, width, repos) {
+  return [
+    h_flex().flex_none().w_full().px(10).pt(8).pb(2).gap(10).items_center().text_size(11)
+      .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.muted).child(name)),
+    ...rows.map((one) => row(t, one, width, repos)),
+  ];
+}
+
+/** An issue's row, with its number whole in a column `width` wide, which the title gives up room to. One with a `noSpace`, the space's label, has no label of a space, so the watch won't start it from Todo: a tag says so, and names that label. In the folder of a space with several repos, which `repos` are, each has the name of its own as a Tag, or `no repo` in the colour of a warning, since hive then can't tell where to start it. */
+function row(t, { issue, depth, hasCard, noSpace }, width, repos) {
+  const { id, identifier, title, url, state } = issue;
+  const repo = repos === null ? null : repoNameOf(issue, repos);
+  return h_flex().id(`issue-${id}`).flex_none().w_full().min_h(36).pl(10 + depth * INDENT).pr(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
+    .hover((s) => s.bg(t.hover))
+    .on_click((_event, cx) => cx.open_url(url))
+    .child(div().id(`issue-id-${id}`).flex_none().w(width).font_family(MONO).text_color(t.dim).child(identifier))
+    .child(v_flex().flex_1().min_w(0)
+      .child(div().id(`issue-title-${id}`).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title)))
+    .when(repos !== null, (el) => el.child(tag(t, `issue-repo-${id}`, repo ?? "no repo", repo === null ? t.blocked : t.muted)))
+    .when(noSpace !== null, (el) => el.child(div().id(`issue-no-space-${id}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).tooltip(`The watch won't start it from Todo until it has the label ${noSpace}`).child("no space")))
+    .when(hasCard, (el) => el.child(div().id(`issue-card-${id}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.working).tooltip("It has a card in this repo already").child("card")))
+    .child(div().flex_none().w(84).truncate().text_color(t.muted).child(state.name));
 }
 
 /**
@@ -246,7 +248,7 @@ export function chainsBody(t, state, search, cards, starts) {
  * null, as `id`, and what the pointer coming onto a card and leaving it do with the card's id, as `enter` and `leave`.
  * That card, its lines, the cards at their other ends and the cards of its sub-issues are in the accent colour.
  */
-export function dependenciesBody(t, state, search, cards, _starts, width, lit = { id: null, enter() {}, leave() {} }) {
+export function dependenciesBody(t, state, search, cards, width, lit = { id: null, enter() {}, leave() {} }) {
   const { shown, el } = noted(t, state, search);
   const graph = graphOf(shown, state.all ?? [], state.label ?? null, width - 12);
   const litLinks = new Set(graph.links.filter(({ from, to }) => lit.id !== null && (from === lit.id || to === lit.id)));
@@ -333,63 +335,6 @@ function noted(t, { teams, list, problem, unread = [] }, search) {
   return { shown, el };
 }
 
-/** What the search finds of the space's own issues, in the element `id`, or why there is nothing to show. `grouped` gives the named groups of what it finds, from that, the team's whole list, from which blockers come, and the space's label, or null when that can't be told. Only Block Chains has `starts`. */
-function found(t, state, search, id, grouped, starts) {
-  const { shown, el } = noted(t, state, search);
-  const groups = grouped(shown, state.all ?? [], state.label ?? null);
-  // One width for the numbers of every row in the list, also those of another space's blockers, so that they line up.
-  const width = numberWidth(groups.flatMap(({ rows }) => rows.map(({ issue }) => issue.identifier)));
-  return el.child(v_flex().id(id).flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(groups.flatMap((one) => group(t, one, width, starts, state.repos ?? null))));
-}
-
-/** A group's name as a heading, and its rows, whose numbers are in a column `width` wide, and which name their repos when there are `repos`. Only a section of Block Chains can be `dulled`. The heading of Ready to start, whose rows are all `ready`, has Start all at its end. */
-function group(t, { name, dulled = false, rows }, width, starts, repos) {
-  return [
-    h_flex().flex_none().w_full().px(10).pt(8).pb(2).gap(10).items_center().text_size(11)
-      .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.muted).child(name))
-      .when(rows[0].ready === true, (el) => el.child(startAll(t, rows.map(({ issue }) => issue.identifier), starts))),
-    ...rows.map((one) => row(t, one, width, dulled, starts, repos)),
-  ];
-}
-
-/** Start all, which starts the issues of the section's rows, dimmed while they are all starting, or with why none can be. */
-function startAll(t, identifiers, { cant, of, start }) {
-  const starting = identifiers.every((identifier) => of(identifier).starting);
-  const does = starting ? [] : cant !== null ? [cant] : ["Start each issue that shows here, one after the other", (_event, cx) => start(identifiers, cx)];
-  return div().flex_none().text_size(12).child(small(t, "start-all", "Start all", ...does));
-}
-
 function line(text, color) {
   return div().flex_none().px(16).py(8).text_size(12).text_color(color).child(text);
-}
-
-/** An issue's row, with its number whole in a column `width` wide, which the title gives up room to. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold. A `ready` one is in Ready to start, and has a Start of its own. The elements of both have ids of their own, since the issue has a row in Unblocked too. One with a `space` is of that other space, and in Blocked only as a blocker: a tag says which. One with a `noSpace`, the space's label, has no label of a space, so the watch won't start it from Todo: a tag says so, and names that label. In the folder of a space with several repos, which `repos` are, each has the name of its own as a Tag, or `no repo` in the colour of a warning, since hive then can't tell where to start it. What another space's issue is labelled with is a repo of that space, so it shows as it is. */
-function row(t, { issue, depth, hasCard, blockers = [], head = false, ready = false, space = null, noSpace = null }, width, dulled, starts, repos) {
-  const { id, identifier, title, url, state } = issue;
-  const repo = repos === null ? null : repoNameOf(issue, space === null ? repos : []);
-  const { starting, why } = ready ? starts.of(identifier) : { starting: false, why: null };
-  const names = blockers.map((blocker) => blocker.identifier);
-  const key = ready ? `ready-${id}` : head ? `head-${id}` : id;
-  return h_flex().id(`issue-${key}`).flex_none().w_full().min_h(36).pl(10 + depth * INDENT).pr(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
-    .hover((s) => s.bg(t.hover))
-    .on_click((_event, cx) => cx.open_url(url))
-    .child(div().id(`issue-id-${key}`).flex_none().w(width).font_family(MONO).text_color(dulled ? t.muted : t.dim).child(identifier))
-    .child(v_flex().flex_1().min_w(0)
-      .child(div().id(`issue-title-${key}`).truncate().text_size(13).when(head, (el) => el.font_semibold()).text_color(dulled ? t.muted : t.foreground).tooltip(title).child(title))
-      .when(starting, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.working).child("Starting…")))
-      .when(why !== null, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.ansi1).child(why))))
-    .when(names.length > 0, (el) => el.child(div().id(`issue-blockers-${key}`).flex_none().text_color(t.muted).tooltip(`Blocked by ${names.join(" and ")}`).child(`by ${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ""}`)))
-    .when(space !== null, (el) => el.child(div().id(`issue-space-${key}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).tooltip(`Of the space ${space}, not this one`).child(space)))
-    .when(repos !== null, (el) => el.child(tag(t, `issue-repo-${key}`, repo ?? "no repo", repo === null ? t.blocked : t.muted)))
-    .when(noSpace !== null, (el) => el.child(div().id(`issue-no-space-${key}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).tooltip(`The watch won't start it from Todo until it has the label ${noSpace}`).child("no space")))
-    .when(hasCard, (el) => el.child(div().id(`issue-card-${key}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.working).tooltip("It has a card in this repo already").child("card")))
-    .child(div().flex_none().w(84).truncate().text_color(t.muted).child(state.name))
-    .when(ready, (el) => el.child(startButton(t, identifier, starting, starts)));
-}
-
-/** Start, dimmed while the issue is starting, or with why it can't be. The box keeps a click from the row, also one on the dimmed button, such as the second of a double click. */
-function startButton(t, identifier, starting, { cant, start }) {
-  const does = starting ? [] : cant !== null ? [cant] : ["Start its card, as hive run does", (_event, cx) => start([identifier], cx)];
-  return div().id(`start-box-${identifier}`).flex_none().on_click((_event, cx) => cx.stop_propagation())
-    .child(small(t, `start-${identifier}`, "Start", ...does));
 }
