@@ -71,8 +71,7 @@ mkdir -p ~/.hive "$units"
 (umask 077 && : >> ~/.hive/rent-boot.log)
 chmod 600 ~/.hive/rent-boot.log
 
-# In a unit's line, \ goes before a " or another \, and %% is a %. The : has systemd leave each $ as it is.
-script=$(printf %s "$checkout/rent/boot.sh" | sed 's/["\\]/\\&/g; s/%/%%/g')
+script=$(in_unit "$checkout/rent/boot.sh")
 cat > "$units/hive.rent-boot.service" << EOF
 [Unit]
 Description=hive: has this rented machine take test runs
