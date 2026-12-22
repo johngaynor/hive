@@ -36,6 +36,7 @@ import { setTimeout } from "node:timers/promises";
 import { HIVE, codeIn, hasChanged } from "../git/code.ts";
 import { checkoutOf } from "../git/git.ts";
 import { noteDid } from "../card/log.ts";
+import { tryAgain } from "../card/run-factory.ts";
 import type { Status, Watch } from "./types.ts";
 import { readRequired } from "./automerge.ts";
 import type { CheckRule } from "./automerge.ts";
@@ -122,6 +123,7 @@ function followRest(watch: Watch, stop: AbortSignal): void {
 export async function pass(watch: Watch, stop?: AbortSignal): Promise<Status[]> {
   const machines = machinesNow(watch); // Asked meanwhile, since the dispatcher may take a while to answer.
   watch.foundParents.clear();
+  tryAgain();
   let asks: Asks | undefined;
   const asksOnce = () => (asks ??= readAsks(watch.repo));
   let statuses: Promise<Statuses> | undefined;
