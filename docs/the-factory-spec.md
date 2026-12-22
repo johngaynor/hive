@@ -28,11 +28,16 @@ hive reads no older version beside it. A factory of 0.1 needs only that first li
 
 The spec 0.2.0 has hooks, and shared settings, blueprints and workers that a factory takes in with `extends`. Of these, hive carries out only a factory's blueprint and workers that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, so hive doesn't pass over the rest: each is a problem of the factory, listed with all its other problems, and the factory, or routine, can't be used.
 
+`mcpServers`, `secrets` and `cloudProviders` promise a worker MCP servers, secrets or a sign-in to a cloud, and hive can't give an agent any of them yet. The worker would run, and be paid for, without the tool or the credential that it was promised, so hive refuses these too. An empty one, such as `secrets: []`, promises nothing, and passes.
+
 | In | Key | Problem |
 | -- | -- | -- |
 | `factory.yaml` | `hooks`, also an empty list | `factory.yaml: it has hooks, which hive can't run yet` |
 | `factory.yaml`, in `workerDefaults` | `hooks`, also an empty list | `factory.yaml workerDefaults: it has hooks, which hive can't run yet` |
 | `workers/<name>/worker.md` | `hooks`, also an empty list | `workers/<name>: it has hooks, which hive can't run yet` |
+| `factory.yaml` | `mcpServers`, `secrets` or `cloudProviders`, unless it is empty | `factory.yaml: it has mcpServers, which hive can't give an agent yet`, one for each |
+| `factory.yaml`, in `workerDefaults` | `mcpServers` or `secrets`, unless it is empty | `factory.yaml workerDefaults: it has mcpServers, which hive can't give an agent yet`, one for each |
+| `workers/<name>/worker.md` | `mcpServers` or `secrets`, unless it is empty | `workers/<name>: it has secrets, which hive can't give an agent yet`, one for each |
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
 | `factory.yaml`, in a step | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
 | `factory.yaml`, in a `blueprint` that extends | `params` or `staffing.foreman` | `factory.yaml blueprint: it has staffing.foreman, which hive can't read yet`, one for each |
@@ -41,7 +46,7 @@ The spec 0.2.0 has hooks, and shared settings, blueprints and workers that a fac
 
 **A routine can't extend anything yet.** Its problems are `factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet`, `workers/<name>: it extends a shared worker, which hive can't read yet`, and `imports/base.yaml: a routine can't use what it imports yet` for each import file with nothing else wrong.
 
-Every other key of the spec that hive doesn't read, such as `mcpServers` or `networkPolicy`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. The schema itself refuses `params` in a worker that extends nothing.
+Every other key of the spec that hive doesn't read, such as `integrations`, `requiredRepos` or `scorerDefaults`, is let through by the schema and left alone. That goes for an `mcpServers` or a `secrets` in `scorerDefaults` too, since hive has no scorers. Left alone too are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. The schema itself refuses `params` in a worker that extends nothing.
 
 ## Files that can't be read
 

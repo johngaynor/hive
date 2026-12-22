@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { FactoryError, REVIEW_ROLE, firstStep, graphOf, mermaid, readFactory, readRoutine } from "../../src/factory/factory.ts";
 import { DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, swap } from "../fake-claude.ts";
 
@@ -410,6 +410,7 @@ for (const [what, swaps, lines] of UNSAFE) {
 /** Each row breaks a copy of the test factory one way: the file, what to swap for what, and the problem it gives. */
 const BROKEN: [what: string, file: string, from: string, to: string, problem: string][] = [
   ["a key OFS doesn't have", "factory.yaml", "outputs: The plan, on one page.", "output: The plan.", "factory.yaml blueprint.stages.plan: must NOT have additional properties: output"],
+  ["nothing for its secrets", "factory.yaml", "\nblueprint:\n", "\nsecrets: null\nblueprint:\n", "factory.yaml secrets: must be array"],
   ["an agent that isn't there", "factory.yaml", "worker: reviewer", "worker: critic", "factory.yaml review: there is no agent critic in workers/"],
   ["a step that isn't there", "factory.yaml", "stage: pr,", "stage: ship,", "factory.yaml qa: it goes to ship, which isn't a step"],
   ["a first step that isn't there", "factory.yaml", "stage: plan, when: Any other", "stage: end, when: Any other", "factory.yaml start: it goes to end, which isn't a step"],
@@ -566,6 +567,18 @@ const SPEC_HEAD = 'schemaVersion: "0.2.0"\nname: A factory\nrepositories: []\n';
 const DEFAULTS = "workerDefaults: { model: opus }\n";
 const HOOKS = "[{ format: cursor, path: /hooks }]";
 const NOT_RUN = "it has hooks, which hive can't run yet";
+const MCP_SERVERS = "{ tickets: { command: tickets-mcp } }";
+const SECRETS = "[NPM_TOKEN]";
+
+/** Writes a factory with this factory.yaml, whose one worker, one, has `worker` at the top of its worker.md, and gives its folder. */
+function withOneWorker(t: TestContext, spec: string, worker: string): string {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  writeFileSync(path.join(folder, "factory.yaml"), `${spec}\n`);
+  mkdirSync(path.join(folder, "workers/one"), { recursive: true });
+  writeFileSync(path.join(folder, "workers/one/worker.md"), worker === "" ? "You look." : `---\n${worker}---\nYou look.`);
+  return folder;
+}
 
 /**
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
@@ -582,6 +595,12 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
     [`hooks: ${hooks} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, hooks: ${hooks} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_RUN}`],
     [`hooks: ${hooks} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `hooks: ${hooks}\n`, `workers/one: ${NOT_RUN}`],
   ]),
+  ...[["mcpServers", MCP_SERVERS], ["secrets", SECRETS]].flatMap(([key, value]): [string, string, string, string][] => [
+    [key!, `${SPEC_HEAD}${key}: ${value}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: it has ${key}, which hive can't give an agent yet`],
+    [`${key} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, ${key}: ${value} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: it has ${key}, which hive can't give an agent yet`],
+    [`${key} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${key}: ${value}\n`, `workers/one: it has ${key}, which hive can't give an agent yet`],
+  ]),
+  ["cloudProviders", `${SPEC_HEAD}cloudProviders: { aws: { roleArn: "arn:aws:iam::123456789012:role/worker" } }\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has cloudProviders, which hive can't give an agent yet"],
   ["extends and no workerDefaults", `${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
   ["agentDefaults and no workerDefaults", `${SPEC_HEAD}agentDefaults: { model: opus }\n${blueprint("to: end")}`, "", "factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults"],
   ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet", "factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet"],
@@ -591,11 +610,7 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
 
 for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
   test(`a factory or a routine with ${what} is refused`, (t) => {
-    const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
-    t.after(() => rmSync(folder, { recursive: true }));
-    writeFileSync(path.join(folder, "factory.yaml"), `${spec}\n`);
-    mkdirSync(path.join(folder, "workers/one"), { recursive: true });
-    writeFileSync(path.join(folder, "workers/one/worker.md"), worker === "" ? "You look." : `---\n${worker}---\nYou look.`);
+    const folder = withOneWorker(t, spec, worker);
     for (const read of [readFactory, readRoutine]) {
       assert.throws(() => read(folder), (error) => {
         assert.ok(error instanceof FactoryError, String(error));
@@ -603,6 +618,26 @@ for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
         return true;
       });
     }
+  });
+}
+
+/** Each row is a one-step factory, as in NOT_YET, with a key that hive doesn't carry out and has no reason to refuse there. */
+const LEFT_ALONE: [what: string, spec: string, worker: string][] = [
+  ...[["mcpServers", "{}"], ["secrets", "[]"]].flatMap(([key, empty]): [string, string, string][] => [
+    [`${key}: ${empty}`, `${SPEC_HEAD}${key}: ${empty}\n${DEFAULTS}${blueprint("to: end")}`, ""],
+    [`${key}: ${empty} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, ${key}: ${empty} }\n${blueprint("to: end")}`, ""],
+    [`${key}: ${empty} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${key}: ${empty}\n`],
+  ]),
+  ["cloudProviders: {}", `${SPEC_HEAD}cloudProviders: {}\n${DEFAULTS}${blueprint("to: end")}`, ""],
+  ["mcpServers in scorerDefaults", `${SPEC_HEAD}scorerDefaults: { mcpServers: ${MCP_SERVERS} }\n${DEFAULTS}${blueprint("to: end")}`, ""],
+  ["secrets in scorerDefaults", `${SPEC_HEAD}scorerDefaults: { secrets: ${SECRETS} }\n${DEFAULTS}${blueprint("to: end")}`, ""],
+];
+
+for (const [what, spec, worker] of LEFT_ALONE) {
+  test(`a factory or a routine with ${what} passes`, (t) => {
+    const folder = withOneWorker(t, spec, worker);
+    assert.deepEqual(Object.keys(readFactory(folder).steps), ["look"]);
+    assert.equal(readRoutine(folder).step.name, "look");
   });
 }
 
