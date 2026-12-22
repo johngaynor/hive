@@ -315,7 +315,7 @@ The time is a whole number from 1 up with `m` for minutes or `h` for hours, such
 - **A level that you set for a while over another one for a while** goes back to that one when its time isn't over yet, and otherwise to the one before it.
 - **When the file can't be read or has no level in it,** `--for` is refused, since the level to go back to isn't known. Set one without `--for` first.
 
-`hive rent level` alone says the level, until when it holds and which one is next if it was set for a while, how many machines are rented, and why when AWS can't be reached or when a machine couldn't be rented.
+`hive rent level` alone says the level, until when it holds and which one is next if it was set for a while, how many machines are rented, and why when AWS can't be reached or when a machine couldn't be rented. The Rented tab in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr) shows the same at its top.
 
 The dispatcher looks every 15 seconds which runs wait and which machines AWS lists. At `off`, it asks AWS only when one of `rent-1` to `rent-32` has [a price](tests.md#what-rented-machines-cost), which each keeps that hive has rented. So on a computer where hive has never rented, it doesn't call `aws` at all.
 
