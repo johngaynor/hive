@@ -1,16 +1,17 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { END } from "../../src/factory/factory.ts";
-import { git } from "../../src/git/git.ts";
+import { fileOf, git } from "../../src/git/git.ts";
+import { latestOf } from "../../src/git/origin.ts";
 import { lockRun, readRun, recordOf, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { makeWorktree } from "../../src/git/worktree.ts";
+import { dropWorktree, makeThrowaway, makeWorktree, pullDefaultBranch, worktreesOf } from "../../src/git/worktree.ts";
 import { breakPs, commands, copyOfFactory, ghPull, newRun, setEnv, until } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, FAILED, ON, SLICE, handoff, idle, opened, runFile, waitingClaude, watched, writeRun } from "../fake-watch.ts";
 
@@ -43,6 +44,18 @@ function unreadRecord(folder: string): void {
   assert.throws(() => saveRun(run), /EISDIR/);
 }
 
+const commondirOf = (folder: string) => path.join(git(folder, "rev-parse", "--absolute-git-dir"), "commondir");
+
+/** Each row is a commondir with which git itself can't list the worktrees of the repo, what makes it so, and what hive says of where it leads. Git waits for good at the last. */
+const NO_LIST: [what: string, spoil: (file: string) => void, leads: string][] = [
+  ["names a folder whose parent folder is gone", (file) => writeFileSync(file, "/gone/too\n"), 'leads to "/gone/too"'],
+  ["is empty", (file) => writeFileSync(file, ""), "leads to no git folder"],
+  ["can't be opened", (file) => chmodSync(file, 0o000), "can't be read as a path \\(EACCES: .*\\)"],
+  ["is a folder", (file) => (rmSync(file), mkdirSync(file)), "can't be read as a path \\(it is no regular file\\)"],
+  ["is a link that leads nowhere", (file) => (rmSync(file), symlinkSync("gone", file)), "leads to no git folder"],
+  ["is a named pipe", (file) => (rmSync(file), execFileSync("mkfifo", [file])), "can't be read as a path \\(it is no regular file\\)"],
+];
+
 /** Each row is something that goes wrong with one card, and how the card stands then, or null when it is no card any more. */
 const WRONG: [what: string, spoil: (folder: string, t: TestContext) => void, text: RegExp | null][] = [
   ["hive can't tell is running, since ps fails,", (folder, t) => (t.after(lockRun(folder)!), breakPs(t)), /^Couldn't tell whether this card is running, since ps failed: ps: no more processes$/],
@@ -51,7 +64,14 @@ const WRONG: [what: string, spoil: (folder: string, t: TestContext) => void, tex
   ["has a run that something else changed", (folder) => writeFileSync(runFile(folder), JSON.stringify({ ...readRun(folder)!, card: "Another card" })), /^The run in .*hive-run\.json was changed by something other than hive, .* delete .* and go on with the card\. Otherwise, start it again once its worktree and branch are gone\.$/],
   ["has a run whose record can't be read", (folder) => unreadRecord(folder), /^hive can't tell whether the run in .*hive-run\.json is as it saved it, .* EISDIR/],
   ["has a run that is gone and whose record can't be read", (folder) => (unreadRecord(folder), rmSync(runFile(folder))), /^hive can't tell whether the run in .*hive-run\.json is as it saved it, .* EISDIR/],
+  ["has a worktree whose .git was replaced",(folder) => writeFileSync(path.join(folder, ".git"), `gitdir: ${path.join(folder, "theirs")}\n`), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to ".*\/a-card\/theirs", and should lead to .*\/\.git\/worktrees\/a-card\. /],
+  ["has a worktree whose .git is a link that leads nowhere", (folder) => (rmSync(path.join(folder, ".git")), symlinkSync("gone", path.join(folder, ".git"))), null],
   ["lost its worktree, but for a folder that something made again", (folder) => (rmSync(folder, { recursive: true }), mkdirSync(`${folder}/node_modules`, { recursive: true })), null],
+  ...NO_LIST.map(([what, spoil, leads]): [string, (folder: string) => void, RegExp] => [
+    `has a worktree whose commondir ${what}`,
+    (folder) => spoil(commondirOf(folder)),
+    new RegExp(`^hive runs no git in the worktree .*/a-card, since the commondir of its git folder ${leads}, and should lead to .*/\\.git\\. `),
+  ]),
 ];
 
 for (const [what, spoil, text] of WRONG) {
@@ -70,6 +90,83 @@ for (const [what, spoil, text] of WRONG) {
     assert.ok(wrong?.needsYou ?? true);
   });
 }
+
+// Not the pipe, since the git that hive runs in such a worktree itself waits for good, as the doc says.
+for (const [what, spoil, leads] of NO_LIST.filter(([what]) => what !== "is a named pipe")) {
+  test(`a worktree made by hand, which has no note, whose commondir ${what} doesn't keep the watch from the cards`, async (t) => {
+    const { checkout, gh, watch } = watched(t, [opened]);
+    const byHand = path.join(path.dirname(checkout), "by-hand");
+    git(checkout, "worktree", "add", "--quiet", "--detach", byHand);
+    gh.set({ [BRANCH]: ghPull() });
+    spoil(commondirOf(byHand));
+    assert.match((await pass(watch)).find(({ card }) => card === "a-card")!.text, /^ready to merge/);
+    assert.throws(() => makeWorktree(checkout, "Third"), new RegExp(`since the commondir of .*/worktrees/by-hand ${leads}, and should lead to `));
+  });
+}
+
+/** Whether each card has merged at a commit that is here or that is only on origin, and what is wrong with the commondir of another one. git waits for good at the pipe. */
+const MERGED: [at: string, isHere: boolean, what: string][] = [
+  ["a commit that is here", true, "is empty"],
+  ["a commit that is here", true, "is a named pipe"],
+  ["a commit that isn't here yet", false, "is empty"],
+  ["a commit that isn't here yet", false, "is a named pipe"],
+];
+
+for (const [at, isHere, what] of MERGED) {
+  test(`while the commondir of one card's worktree ${what}, hive fetches nothing, makes no worktree, removes not that of a card that merged at ${at}, and says what to put right`, async (t) => {
+    const { checkout, folder, gh, watch, commitToOrigin } = watched(t, [opened]);
+    const other = makeWorktree(checkout, "Other");
+    saveRun({ ...newRun("Other", other.folder), handoffs: [opened] });
+    const moved = commitToOrigin(); // So that main has moved too.
+    const merged = isHere ? git(other.folder, "rev-parse", "HEAD") : moved;
+    const elsewhere = path.join(path.dirname(checkout), "other");
+    git(elsewhere, "push", "--quiet", path.join(path.dirname(checkout), "origin.git"), `${merged}:refs/heads/${other.branch}`);
+    gh.set({ [BRANCH]: ghPull(), [other.branch]: ghPull({ state: "MERGED", headRefOid: merged }) });
+    const onOrigin = () => git(checkout, "ls-remote", "origin", `refs/heads/${other.branch}`).split("\t")[0];
+    const file = commondirOf(folder);
+    const [, spoil, leads] = NO_LIST.find(([one]) => one === what)!;
+    spoil(file);
+    const shared = path.join(checkout, ".git");
+    const why = `git can't go through the worktrees of the repo, since the commondir of ${path.dirname(file)} ${leads.replaceAll("\\", "")}, and should lead to ${shared}. To put it right, make ${file} a file with only this line: "${shared}".`;
+    const says = (message: string) => (error: unknown) => (assert.equal((error as Error).message, message), true);
+
+    const stands = async () => (await pass(watch)).find(({ card }) => card === "other");
+    assert.equal((await stands())!.text, `merged, but its worktree is still there, since git can't remove it: ${why}`);
+    assert.equal(onOrigin(), merged, "its branch on origin stays too");
+    assert.throws(() => latestOf(checkout), says(why));
+    await assert.rejects(pullDefaultBranch(checkout), says(`Couldn't fetch from origin: ${why}`));
+    assert.equal(dropWorktree(other.folder), why);
+    assert.throws(() => makeWorktree(checkout, "Third"), says(why));
+    assert.equal(git(checkout, "branch", "--list", "card/third"), "", "or the card couldn't be started again");
+    const routine = `${checkout}-worktrees/routine`;
+    assert.throws(() => makeThrowaway(checkout, routine, "HEAD"), says(`Couldn't make a worktree at ${routine}: ${why}`));
+    assert.deepEqual(worktreesOf(checkout), { repo: checkout, worktrees: [{ folder, branch: BRANCH }, other] });
+
+    rmSync(file);
+    writeFileSync(file, `${shared}\n`);
+    assert.equal(await stands(), undefined);
+    assert.deepEqual([existsSync(other.folder), onOrigin()], [false, ""]);
+    assert.equal(latestOf(checkout).commit, moved);
+  });
+}
+
+test("what a file holds that a commondir is a link to is neither shown nor saved", async (t) => {
+  const { checkout, folder, gh, watch } = watched(t, [opened]);
+  const other = makeWorktree(checkout, "Other");
+  saveRun({ ...newRun("Other", other.folder), handoffs: [opened] });
+  gh.set({ [BRANCH]: ghPull(), [other.branch]: ghPull({ state: "MERGED", headRefOid: git(other.folder, "rev-parse", "HEAD") }) });
+  const hidden = path.join(path.dirname(checkout), "hosts.yml");
+  writeFileSync(hidden, "oauth_token: gho_hidden\n");
+  const file = commondirOf(folder);
+  rmSync(file);
+  symlinkSync(hidden, file);
+  const stands = await pass(watch);
+  const saved = readFileSync(fileOf(other.folder, "hive-pull.json"), "utf8");
+  const leads = `is a link that leads to "${hidden}", and should lead to ${checkout}/.git.`;
+  for (const card of ["a-card", "other"]) assert.ok(stands.find((one) => one.card === card)!.text.includes(leads), JSON.stringify(stands));
+  assert.ok((JSON.parse(saved) as { text: string }).text.includes(leads), saved);
+  assert.doesNotMatch(JSON.stringify(stands) + saved, /gho_hidden/);
+});
 
 /** Each row is what goes wrong just as the watch takes a card up, what GitHub says of its pull request, the words of the gh command that it goes wrong at, the shell command that spoils it, given the card's run and its factory, and how the card stands then. */
 const SPOILT: [what: string, pull: object, at: string, spoil: (run: string, factory: string) => string, text: RegExp][] = [
