@@ -1,0 +1,87 @@
+schemaVersion: "0.2.0"
+name: Default
+repositories: []                # none, since it works in any repo
+workerDefaults:
+  harness: { type: claude-code, model: "" }
+blueprint:
+  worker: foreman               # the main agent
+  start:
+    to:                         # hive chooses, by the labels of the card's issue
+      - { stage: research, when: The card has the label research of the group Flow., x-label: Flow/research }
+      - { stage: fast, when: The card has the label fast of the group Flow., x-label: Flow/fast }
+      - { stage: plan, when: Any other card. }
+  stages:
+    research:
+      worker: foreman
+      x-model: fable
+      x-web: true               # the only step that can search the web and read pages
+      x-subagents: true         # its agent may start subagents, since it starts a reader for each line of inquiry, and reads pages through the subagent web-fetch. Only review has this too
+      x-may: edit               # it may change files, but not commit, push or open a pull request, so a page that steers it can't have it push: read, edit or change
+      x-services: none          # the repo's services that are up while it runs: none, data, all, or a list of their names
+      prompt: { file: stages/research.md }
+      outputs: The Research section, with what the human approved and turned down at its end.
+      to:
+        - { stage: plan, when: The human approved something. }
+        - { stage: end, when: The human approved nothing. }
+    fast:                       # plans, builds and runs the tests of what changed, in one step, with no review or qa after it
+      worker: foreman
+      x-model: opus
+      x-may: change             # it may change files, commit, push and open a pull request
+      x-services: data          # as build has
+      x-tests: first            # its runs of the tests go out before every other run that waits in the dispatcher's queue
+      prompt: { file: stages/fast.md }
+      outputs: What changed, and how each Done when item is met.
+      to: pr
+    plan:
+      worker: foreman
+      x-model: opus
+      x-may: change
+      x-services: none
+      prompt: { file: stages/plan.md }
+      outputs: The plan, on one page.
+      gates:                    # hive asks only a card that had the gate's x-label as it started
+        approve-plan: { prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: The card has the label approve-plan of the group Flow., x-label: Flow/approve-plan }
+      to: build
+    build:
+      worker: foreman
+      x-model: opus
+      x-may: change
+      x-services: data          # the repo's databases and caches, such as postgres and redis
+      prompt: { file: stages/build.md }
+      outputs: What changed, and how each Done when item is met.
+      to: review
+    review:
+      worker: reviewer          # a separate agent
+      x-model: opus
+      x-subagents: true         # it starts three readers of the change, for defects, security and tests, after its own pass
+      x-may: read               # the only one that a worker other than the blueprint's can have
+      x-services: all           # the whole stack, to check the change running
+      x-findings: true          # the grade and class of each finding, and who found it first, go to hive's log
+      prompt: { file: stages/review.md }
+      inputs: The card, the plan and the change, not the chat.
+      outputs: Each Done when item, met or not, and any defects.
+      to:
+        - { stage: qa, when: Nothing must be fixed. }
+        - { stage: build, when: Something must be fixed. }
+    qa:
+      worker: foreman
+      x-model: opus
+      x-may: change
+      x-services: all           # as review has, so that the stack stays up from review to pr
+      prompt: { file: stages/qa.md }
+      outputs: Each Done when item that shows in the app, seen to work or not, and the folder that hive test kept, or why there was nothing to try.
+      to:
+        - { stage: pr, when: "Every item that shows in the app was seen to work, or there was nothing to try." }
+        - { stage: build, when: An item didn't work. }
+    pr:
+      worker: foreman
+      x-model: sonnet
+      x-may: change
+      x-card: Flow/fast         # for a failed check that the change doesn't explain: each card is one failed test, so one fast step finds the cause and fixes it
+      x-services: all           # as review and qa have, so that the stack stays up across them
+      x-keep-services: true     # the stack stays up while the pull request waits, and gives up its slot to a card that needs one
+      prompt: { file: stages/pr.md }
+      outputs: The link to the pull request, or a fix for the reviewer to check.
+      to:
+        - { stage: end, when: The pull request is open and has all of the work. }
+        - { stage: review, when: "You settled a conflict, fixed a failed check or made the changes of the human's review, and have not pushed it." }

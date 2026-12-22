@@ -15,7 +15,7 @@ import { clock } from "../../src/agent/resets.ts";
 import { END } from "../../src/factory/factory.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { CLI, LIMIT, test } from "../dispatching.ts";
-import { PLAN_GATE, answered, clonedRepo, copyOfDefault, fakeClaude, newRun, ownSpaceFolder, setEnv, swap, until } from "../fake-claude.ts";
+import { PLAN_GATE, answered, clonedRepo, copyOfFactory, fakeClaude, newRun, ownSpaceFolder, setEnv, swap, until } from "../fake-claude.ts";
 import { FACTORY, asks } from "../fake-cli.ts";
 import { fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram } from "../fake-telegram.ts";
@@ -121,7 +121,7 @@ const PLANNED: Run["handoffs"] = [{ step: "plan", text: "The plan.", next: "buil
 
 /** A factory whose plan step has a gate after it. */
 function gated(t: TestContext): string {
-  const factory = copyOfDefault(t);
+  const factory = copyOfFactory(t);
   swap(factory, "factory.yaml", PLAN_GATE, "approval: { prompt: Approve the plan., outputs: Approved. }");
   return factory;
 }

@@ -18,11 +18,11 @@ import { noteRoutine } from "../../src/routine/routine-note.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, cardAt, hiveTest, logOf, uses } from "../dispatching.ts";
-import { answered, clonedRepo, commands, fakeGh, modeOf, newRun, setEnv, until } from "../fake-claude.ts";
+import { FACTORY, answered, clonedRepo, commands, fakeGh, modeOf, newRun, setEnv, until } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { remember } from "../leftovers.ts";
 
-const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));
+const factory = readFactory(FACTORY);
 
 /** Prints a line, and a warning in colour. */
 const PRINTS = 'echo "$@ in $PWD"; printf "\\033[31ma warning\\033[0m\\r\\n" >&2';

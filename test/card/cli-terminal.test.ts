@@ -10,7 +10,7 @@ import { END } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { PLAN_GATE, answered, clonedRepo, commands, copyOfDefault, event, fakeClaude, fakeGh, fakeGhIssue, ghIssue, ghPull, newRun, setEnv, swap, until } from "../fake-claude.ts";
+import { PLAN_GATE, answered, clonedRepo, commands, copyOfFactory, event, fakeClaude, fakeGh, fakeGhIssue, ghIssue, ghPull, newRun, setEnv, swap, until } from "../fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "../fake-cli.ts";
 import "../leftovers.ts";
 
@@ -102,7 +102,7 @@ const OTHERS_WROTE: [what: string, set: (t: TestContext) => string[], to: "stdou
   [
     "the prompt of a gate",
     (t) => {
-      const folder = copyOfDefault(t);
+      const folder = copyOfFactory(t);
       swap(folder, "factory.yaml", PLAN_GATE, `approve: { prompt: ${JSON.stringify(HIDES)}, outputs: A yes. }`);
       return ["show", folder];
     },
@@ -112,7 +112,7 @@ const OTHERS_WROTE: [what: string, set: (t: TestContext) => string[], to: "stdou
   [
     "an error that hive doesn't expect",
     (t) => {
-      const folder = path.join(copyOfDefault(t), HIDES);
+      const folder = path.join(copyOfFactory(t), HIDES);
       mkdirSync(folder);
       copyFileSync(path.join(FACTORY, "factory.yaml"), path.join(folder, "factory.yaml"));
       writeFileSync(path.join(folder, "workers"), ""); // It should be a folder. The error names its path.

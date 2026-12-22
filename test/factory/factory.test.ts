@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { FactoryError, REVIEW_ROLE, firstStep, graphOf, mermaid, readFactory, readRoutine } from "../../src/factory/factory.ts";
-import { DOCS, copyOfDefault, copyWithNoModels, swap } from "../fake-claude.ts";
+import { DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, swap } from "../fake-claude.ts";
 
 const DEFAULT = path.join(import.meta.dirname, "../../factories/default");
 
@@ -20,17 +20,18 @@ test("the default factory reads as plan, build, review, qa, pr, with research fi
   assert.equal(factory.mainAgent, "foreman");
   const steps = Object.values(factory.steps);
   assert.deepEqual(
-    steps.map((step) => [step.name, step.agent, step.gates.map((gate) => gate.name), step.next.map((next) => next.step)]),
+    steps.map((step) => [step.name, step.agent, step.gates.map((gate) => gate.name), step.next.map(({ step, when }) => [step, when])]),
     [
-      ["research", "foreman", [], ["plan", "end"]],
-      ["fast", "foreman", [], ["pr"]],
-      ["plan", "foreman", ["approve-plan"], ["build"]],
-      ["build", "foreman", [], ["review"]],
-      ["review", "reviewer", [], ["qa", "build"]],
-      ["qa", "foreman", [], ["pr", "build"]],
-      ["pr", "foreman", [], ["end", "review"]],
+      ["research", "foreman", [], [["plan", "The human approved something."], ["end", "The human approved nothing."]]],
+      ["fast", "foreman", [], [["pr", undefined]]],
+      ["plan", "foreman", ["approve-plan"], [["build", undefined]]],
+      ["build", "foreman", [], [["review", undefined]]],
+      ["review", "reviewer", [], [["qa", "Nothing must be fixed."], ["build", "Something must be fixed."]]],
+      ["qa", "foreman", [], [["pr", "Every item that shows in the app was seen to work, or there was nothing to try."], ["build", "An item didn't work."]]],
+      ["pr", "foreman", [], [["end", "The pull request is open and has all of the work."], ["review", "You settled a conflict, fixed a failed check or made the changes of the human's review, and have not pushed it."]]],
     ],
   );
+  assert.deepEqual(Object.values(factory.agents).map(({ name, role }) => [name, role]), [["foreman", "foreman"], ["reviewer", REVIEW_ROLE]], "the watch merges no commit by itself that a worker with the reviewer's role didn't see");
   for (const { name, prompt } of [...steps, ...Object.values(factory.agents)]) assert.notEqual(prompt, "", `${name} has a prompt`);
   assert.deepEqual(steps.map(({ model }) => model), ["fable", "opus", "opus", "opus", "opus", "opus", "sonnet"], "research runs on Fable, pr, the mechanical step, on Sonnet, and every other step on Opus");
   assert.equal(factory.steps.fast!.outputs, factory.steps.build!.outputs, "fast hands off what build does");
@@ -42,6 +43,7 @@ test("the default factory reads as plan, build, review, qa, pr, with research fi
   assert.deepEqual(steps.filter(({ card }) => card !== "").map(({ name, card }) => [name, card]), [["pr", "Flow/fast"]], "only pr gives cards, which start at fast");
   assert.deepEqual(steps.map(({ services }) => services), ["none", "data", "none", "data", "all", "all", "all"], "fast and build have the data, and review, qa and pr the whole stack, which stays up across them");
   assert.deepEqual(graphOf(factory).steps.map(({ services }) => services), ["none", "data", "none", "data", "all", "all", "all"], "the graph has them too");
+  assert.deepEqual(steps.filter(({ keepServices }) => keepServices).map(({ name }) => name), ["pr"], "only pr leaves the stack up while its pull request is open");
   assert.deepEqual(steps.filter(({ testsFirst }) => testsFirst).map(({ name }) => name), ["fast"], "only the fast track's runs of the tests go out before the others");
   const gate = { name: "approve-plan", prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: "The card has the label approve-plan of the group Flow.", label: "Flow/approve-plan" };
   assert.deepEqual(factory.steps.plan!.gates, [gate], "plan asks only a card with the label Flow/approve-plan");
@@ -314,7 +316,7 @@ for (const [labels, step] of FIRST) {
 }
 
 test("a step runs on its own model, or else its agent's, or else the factory's", (t) => {
-  const folder = copyWithNoModels(t);
+  const folder = copyOfFactoryWithNoModels(t);
   swap(folder, "factory.yaml", 'model: ""', "model: opus");
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: null\n");
@@ -327,20 +329,20 @@ test("a step runs on its own model, or else its agent's, or else the factory's",
 });
 
 test("without x-may, a step of the main agent may change and a step of any other may only read", (t) => {
-  const folder = copyOfDefault(t);
+  const folder = copyOfFactory(t);
   const file = path.join(folder, "factory.yaml");
   writeFileSync(file, readFileSync(file, "utf8").replace(/^ +x-may: .*\n/gm, ""));
   assert.deepEqual(Object.values(readFactory(folder).steps).map(({ name, may }) => [name, may]), [["research", "change"], ["fast", "change"], ["plan", "change"], ["build", "change"], ["review", "read"], ["qa", "change"], ["pr", "change"]]);
 });
 
 test("a step of the main agent can have x-may: read", (t) => {
-  const folder = copyOfDefault(t);
+  const folder = copyOfFactory(t);
   swap(folder, "factory.yaml", "x-may: edit ", "x-may: read ");
   assert.equal(readFactory(folder).steps.research!.may, "read");
 });
 
 test("a step with x-subagents: false may start no subagents", (t) => {
-  const folder = copyOfDefault(t);
+  const folder = copyOfFactory(t);
   swap(folder, "factory.yaml", "x-subagents: true ", "x-subagents: false ");
   assert.equal(readFactory(folder).steps.research!.subagents, false);
 });
@@ -354,7 +356,7 @@ const ROLES: [what: string, to: string, role: string][] = [
 
 for (const [what, to, role] of ROLES) {
   test(`each agent has the role that its worker.md gives, and the reviewer ${what} has ${role}`, (t) => {
-    const folder = copyOfDefault(t);
+    const folder = copyOfFactory(t);
     swap(folder, "workers/reviewer/worker.md", "workerRole: review", to);
     const { agents } = readFactory(folder);
     assert.deepEqual([agents.foreman!.role, agents.reviewer!.role], ["foreman", role]);
@@ -366,7 +368,7 @@ const NODE = String.raw`(?:[A-Za-z]\w*|step\d+\["[^"]*"\]|start\(\(start\)\)|don
 /** A line that Mermaid draws: one edge, its label in quotes with no bare " inside. */
 const EDGE = new RegExp(String.raw`^  ${NODE} -->(?:\|"[^"]*"\|)? ${NODE}$`);
 
-/** Each row changes a copy of the default factory with swaps in its factory.yaml, and has lines that its flowchart then holds. */
+/** Each row changes a copy of the test factory with swaps in its factory.yaml, and has lines that its flowchart then holds. */
 const UNSAFE: [what: string, swaps: [from: string, to: string][], lines: string[]][] = [
   [
     "a step whose name has a space and a quote",
@@ -378,9 +380,9 @@ const UNSAFE: [what: string, swaps: [from: string, to: string][], lines: string[
   ["a when with a quote, a bar and a line break", [["when: Nothing must be fixed. }", String.raw`when: "Nothing \"must\" |\n  be fixed." }`]], ['  review -->|"Nothing #quot;must#quot; | be fixed."| qa']],
 ];
 
-/** The swaps that rename the default factory's step `from` to `to`, at each place it is named. */
+/** The swaps that rename the test factory's step `from` to `to`, at each place it is named. */
 function renamed(from: string, to: string): [string, string][] {
-  const edges = readFileSync(path.join(DEFAULT, "factory.yaml"), "utf8").split(`stage: ${from},`).length - 1;
+  const edges = readFileSync(path.join(FACTORY, "factory.yaml"), "utf8").split(`stage: ${from},`).length - 1;
   return [
     [`    ${from}:\n`, `    ${to}:\n`],
     [`to: ${from}\n`, `to: ${to}\n`],
@@ -390,7 +392,7 @@ function renamed(from: string, to: string): [string, string][] {
 
 for (const [what, swaps, lines] of UNSAFE) {
   test(`the flowchart of a factory with ${what} is one that Mermaid can draw`, (t) => {
-    const folder = copyOfDefault(t);
+    const folder = copyOfFactory(t);
     for (const [from, to] of swaps) swap(folder, "factory.yaml", from, to);
     const [first, ...edges] = mermaid(graphOf(readFactory(folder))).split("\n");
     assert.equal(first, "flowchart LR");
@@ -399,7 +401,7 @@ for (const [what, swaps, lines] of UNSAFE) {
   });
 }
 
-/** Each row breaks a copy of the default factory one way: the file, what to swap for what, and the problem it gives. */
+/** Each row breaks a copy of the test factory one way: the file, what to swap for what, and the problem it gives. */
 const BROKEN: [what: string, file: string, from: string, to: string, problem: string][] = [
   ["a key OFS doesn't have", "factory.yaml", "outputs: The plan, on one page.", "output: The plan.", "factory.yaml blueprint.stages.plan: must NOT have additional properties: output"],
   ["an agent that isn't there", "factory.yaml", "worker: reviewer", "worker: critic", "factory.yaml review: there is no agent critic in workers/"],
@@ -645,7 +647,7 @@ const asLink = (file: string) => (folder: string) => {
 };
 const NO_ENTRY = "ENOENT: no such file or directory";
 
-/** Each row is something of a factory that is there and can't be read, how it is made so in a copy of the default one, which gives the folder that it closed, and the start of each problem it gives. */
+/** Each row is something of a factory that is there and can't be read, how it is made so in a copy of the test factory, which gives the folder that it closed, and the start of each problem it gives. */
 const UNREADABLE: [what: string, make: (folder: string) => string | void, ...starts: string[]][] = [
   ["its own folder closed", closing("."), "factory.yaml: it can't be read: EACCES", "workers: it can't be read: EACCES"],
   ["a factory.yaml that is a link to nothing", asLink("factory.yaml"), `factory.yaml: it can't be read: ${NO_ENTRY}`],
@@ -666,7 +668,7 @@ const UNREADABLE: [what: string, make: (folder: string) => string | void, ...sta
 ];
 for (const [what, make, ...starts] of UNREADABLE) {
   test(`a factory with ${what} is refused, with why`, (t) => {
-    const folder = copyOfDefault(t);
+    const folder = copyOfFactory(t);
     const shut = make(folder);
     try {
       assert.throws(() => readFactory(folder), (error) => {
@@ -681,16 +683,16 @@ for (const [what, make, ...starts] of UNREADABLE) {
 }
 
 test("what is in workers/ with no worker.md, such as a stray file or a link to a folder, is no worker", (t) => {
-  const folder = copyOfDefault(t);
+  const folder = copyOfFactory(t);
   writeFileSync(path.join(folder, "workers/notes.md"), "Notes.");
   mkdirSync(path.join(folder, "workers/empty"));
   symlinkSync("../stages", path.join(folder, "workers/linked"));
-  assert.deepEqual(readFactory(folder), readFactory(DEFAULT));
+  assert.deepEqual(readFactory(folder), readFactory(FACTORY));
 });
 
 for (const [what, file, from, to, problem] of BROKEN) {
   test(`a factory with ${what} is refused`, (t) => {
-    const folder = copyOfDefault(t);
+    const folder = copyOfFactory(t);
     swap(folder, file, from, to);
     assert.throws(() => readFactory(folder), (error) => {
       assert.ok(error instanceof FactoryError);

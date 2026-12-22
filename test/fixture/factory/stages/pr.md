@@ -1,0 +1,2 @@
+This is the pr step of the test factory. Take in the branch with `git log --oneline origin/main..HEAD`, `git log --oneline HEAD..origin/<branch>` and `git merge origin/<branch>`, and push it with `git push -u origin <branch>`.
+Open the pull request with `gh pr create --base <default branch> --title <title> --body-file - <<'EOF'`, change it with `gh pr edit --title <title> --body-file - <<'EOF'` or `gh pr edit --body-file - <<'EOF'`, and look at it with `gh pr view` and at a check with `gh run view <run> --log-failed`.

@@ -869,14 +869,14 @@ export function leaveSpace(checkout: string): void {
   rmSync(path.join(home, ".hive/spaces", ownSpace(checkout)), { recursive: true });
 }
 
-/** Puts the repo with its main folder in `checkout` in the space called `name`, whose hive.yaml says `file`, or isn't there when that is null. The space has a factory of its own by each name in `factories`, a copy of hive's default. The space is made in the tests' own home folder, and goes when the test ends. Gives back its folder. */
+/** Puts the repo with its main folder in `checkout` in the space called `name`, whose hive.yaml says `file`, or isn't there when that is null. The space has a factory of its own by each name in `factories`, a copy of the test factory. The space is made in the tests' own home folder, and goes when the test ends. Gives back its folder. */
 export function inSpace(t: TestContext, checkout: string, { name = "acme", file = "factory: default\n", factories = [] }: { name?: string; file?: string | null; factories?: string[] } = {}): string {
   const space = path.join(home, ".hive/spaces", name);
   t.after(() => rmSync(space, { recursive: true, force: true }));
   mkdirSync(path.join(space, "repos"), { recursive: true });
   symlinkSync(checkout, path.join(space, "repos", path.basename(path.dirname(checkout)))); // Each clonedRepo is called repo, and only the folder it is in has a name of its own.
   if (file !== null) writeFileSync(path.join(space, "hive.yaml"), file);
-  for (const factory of factories) cpSync(path.join(import.meta.dirname, "../factories/default"), path.join(space, "factories", factory), { recursive: true });
+  for (const factory of factories) cpSync(FACTORY, path.join(space, "factories", factory), { recursive: true });
   return space;
 }
 
@@ -892,7 +892,7 @@ export function clonedHive(t: TestContext): ReturnType<typeof clonedRepo> {
   const repo = clonedRepo(t);
   const root = path.join(import.meta.dirname, "..");
   const other = path.join(path.dirname(repo.checkout), "other"); // What commitToOrigin pushes from.
-  for (const name of ["src", "schemas", "bin", "factories", "package.json"]) cpSync(path.join(root, name), path.join(other, name), { recursive: true, verbatimSymlinks: true });
+  for (const name of ["src", "schemas", "bin", "factories", "test/fixture", "package.json"]) cpSync(path.join(root, name), path.join(other, name), { recursive: true, verbatimSymlinks: true });
   git(other, "add", "--all");
   repo.commitToOrigin();
   git(repo.checkout, "pull", "--quiet", "--ff-only");
@@ -945,23 +945,26 @@ export function event(type: "assistant" | "user", ...content: object[]): string 
   return `${JSON.stringify({ type, message: { content } })}\n`;
 }
 
-/** A copy of the default factory, for a test to change. */
-export function copyOfDefault(t: TestContext): string {
+/** The test factory, for a test that needs some factory to run a card through, so that a change to one that hive ships doesn't break it. A card that starts through a space's `factory: default` goes through DEFAULT instead. */
+export const FACTORY = path.join(import.meta.dirname, "fixture/factory");
+
+/** A copy of the test factory, for a test to change. */
+export function copyOfFactory(t: TestContext): string {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(folder, { recursive: true }));
-  cpSync(path.join(import.meta.dirname, "../factories/default"), folder, { recursive: true });
+  cpSync(FACTORY, folder, { recursive: true });
   return folder;
 }
 
-/** A copy of the default factory with no model on any step, for a test to set its own. */
-export function copyWithNoModels(t: TestContext): string {
-  const folder = copyOfDefault(t);
+/** A copy of the test factory with no model on any step, for a test to set its own. */
+export function copyOfFactoryWithNoModels(t: TestContext): string {
+  const folder = copyOfFactory(t);
   const file = path.join(folder, "factory.yaml");
   writeFileSync(file, readFileSync(file, "utf8").replace(/^ +x-model: .*\n/gm, ""));
   return folder;
 }
 
-/** The gate after plan in the default factory's factory.yaml, which asks only a card with its label, for a test to swap for one that asks every card. */
+/** The gate after plan in the test factory's factory.yaml, which asks only a card with its label, for a test to swap for one that asks every card. */
 export const PLAN_GATE = 'approve-plan: { prompt: "Approve the plan, or say what to change.", outputs: "Approved, or what to change.", when: The card has the label approve-plan of the group Flow., x-label: Flow/approve-plan }';
 
 /** Puts `to` in place of the first `from` in one of the folder's files. */
@@ -974,10 +977,13 @@ export function swap(folder: string, file: string, from: string, to: string): vo
 /** Who can read, write and open a file or folder, such as 0o600. */
 export const modeOf = (file: string) => statSync(file).mode & 0o777;
 
+/** The default factory that hive ships, which a space's `factory: default` leads to, for a test to compare with. */
+export const DEFAULT = path.join(import.meta.dirname, "../factories/default");
+
 /** The other factory that hive ships, which shares no step or worker name with the default one. */
 export const DOCS = path.join(import.meta.dirname, "../factories/docs");
 
-/** A run that nothing has happened in yet. */
+/** A run through the test factory that nothing has happened in yet. */
 export function newRun(card: string, folder: string): Run {
-  return { factory: path.join(import.meta.dirname, "../factories/default"), card, folder, started: "2026-01-01T00:00:00.000Z", handoffs: [] };
+  return { factory: FACTORY, card, folder, started: "2026-01-01T00:00:00.000Z", handoffs: [] };
 }

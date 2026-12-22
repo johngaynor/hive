@@ -88,7 +88,7 @@ for (const [wanted, address, names, hosts, file, said, url] of SERVICES_UP) {
   });
 }
 
-/** Each row is a step of the default factory, its x-services, what ~/.hive/address holds, whether it gives a card beside what it asks, and the line that its hand-off ends with, or null when it ends as the agent gave it, and with the card. */
+/** Each row is a step of the test factory, its x-services, what ~/.hive/address holds, whether it gives a card beside what it asks, and the line that its hand-off ends with, or null when it ends as the agent gave it, and with the card. */
 const APP_LINES: [step: string, wanted: StepServices, address: string | null, gives: boolean, line: string | null][] = [
   ["review", "all", "::1\n", false, "Running on the tailnet: web at http://[::1]:56009"],
   ["review", "all", "::1\n", true, "Running on the tailnet: web at http://[::1]:56009"],
@@ -130,7 +130,7 @@ for (const [what, wanted, fails, error, downs] of NO_SERVICES) {
   });
 }
 
-/** Each row is what the repo's hive.yaml has, and the step that runs, of the default factory. */
+/** Each row is what the repo's hive.yaml has, and the step that runs, of the test factory. */
 const NO_DOCKER: [what: string, yaml: string | null, step: string][] = [
   ["a repo with no services, at a step that wants data", null, "build"],
   ["a repo with services, at a step that wants none", SERVICES_YAML, "plan"],

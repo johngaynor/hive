@@ -9,7 +9,7 @@ import type { Handoff } from "../../src/card/run-types.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
-import { KEY, answered, clonedRepo, commitAll, copyOfDefault, fakeClaude, leaveSpace, newRun, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
+import { KEY, answered, clonedRepo, commitAll, copyOfFactory, fakeClaude, leaveSpace, newRun, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
 import { SECRETS, allows, factory, rulesIn, toldAsAllowed } from "./step-shared.ts";
 
 /** What Claude Code is told that the main agent may run, in a repo that names no commands. */
@@ -77,13 +77,13 @@ test("the hand-off of any other agent than the main one has the commit that the 
 /** What an agent that runs the tests is told of how long they can take. */
 const HOUR = /A run through `hive dispatcher` is also ended, as failed, once it has gone on for 1 hour\. Its wait in the queue doesn't count, and has no limit\./;
 
-/** The default factory, with plan's x-may as read, as a step of the main agent that may only read. */
+/** The test factory, with plan's x-may as read, as a step of the main agent that may only read. */
 const readPlan: Factory = { ...factory, steps: { ...factory.steps, plan: { ...factory.steps.plan!, may: "read" } } };
 
 /** What the agent of a step that may only read is told to do instead of what is refused. */
 const READS_INSTEAD = [/`python3 -`, `node -e` or a heredoc that a shell runs: use the Read tool/, /`\/tmp` included: put what you have to say in your hand-off/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/];
 
-/** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. One that runs the tests is also told how long they can take, where the failed ones are, and to run fewer only by area. A row may name the factory that the step is of, which is otherwise the default one. */
+/** Each row is a step, and what its agent is told to do instead of what is refused: an inline script, a file outside the folder, a substitution and a read outside the folder. One that runs the tests is also told how long they can take, where the failed ones are, and to run fewer only by area. A row may name the factory that the step is of, which is otherwise the test factory. */
 const TOLD: [step: string, instead: RegExp[], from?: Factory][] = [
   ["plan", [HOUR, /Your commands run in a sandbox, where they can't read the user's keys or reach the network\. Only these run outside it, each on its own and only in these forms: `hive test`, with `--changed`, names of areas or none; `git fetch origin`; `git push -u origin <the card's branch>`, never forced and to no other branch; and `gh` with its body as text or on stdin, [^.]*, never from a file\./,/`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder, or pass the text on stdin/, /`\$\(…\)` or backticks: run the commands one by one/, /read outside this folder: go by what the repo has/, /After a run in which tests failed, wherever it ran, those come last in what it prints, [^.]*\. Only a run that was ended after 1 hour doesn't list them\./,/Never change how the repo runs its tests, such as its `test` script, to run fewer of them/, /To run fewer tests, name areas, as in `hive test <area> <area>`/, /When hive refuses areas, it says why\. Then run `hive test` with none, which runs all the tests/]],
   ["research", [HOUR, /`python3 -`, `node -e` or a heredoc that a shell runs: use the Edit and Write tools/, /`\/tmp` included: write it in this folder\.\n/, /To run fewer tests, name areas, as in `hive test <area> <area>`/]],
@@ -170,7 +170,7 @@ const NO_WAKEUP = ["--disallowedTools=ScheduleWakeup"];
 const NO_SUBAGENTS = ["--disallowedTools=ScheduleWakeup,Agent,Workflow"];
 const READ_ONLY = ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"];
 
-/** Each row is a step, what its agent may run in a repo that names the commands `just lint` and `gh api user`, and the tools that it can't use. A row may name the factory that the step is of, which is otherwise the default one. */
+/** Each row is a step, what its agent may run in a repo that names the commands `just lint` and `gh api user`, and the tools that it can't use. A row may name the factory that the step is of, which is otherwise the test factory. */
 const ALLOWED: [step: string, tools: string, disallowed: string[], from?: Factory][] = [
   ["research", `${NO_PUSH_TOOLS},Bash(just lint),Bash(gh api user),WebSearch,WebFetch`, NO_WAKEUP],
   ["plan", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`, NO_SUBAGENTS],
@@ -198,7 +198,7 @@ for (const [step, tools, disallowed, from = factory] of ALLOWED) {
 }
 
 test("an agent that may only read can use the web too, at a step that has it", async (t) => {
-  const folder = copyOfDefault(t);
+  const folder = copyOfFactory(t);
   swap(folder, "factory.yaml", "worker: reviewer ", "x-web: true\n      worker: reviewer ");
   const withWeb = readFactory(folder);
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Met.", next: "pr" })]);

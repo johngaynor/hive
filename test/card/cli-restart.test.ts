@@ -31,9 +31,9 @@ test("a watch over hive's own repo starts itself again when a merge changes hive
   fakeGh(t).set({ "card/a-card": ghPull() });
   const { checkout, commitToOrigin } = clonedHive(t);
   const { folder } = makeWorktree(checkout, "A card");
-  const factory = path.join(checkout, "factories/default");
+  const factory = path.join(checkout, "test/fixture/factory");
   saveRun({ ...newRun("A card", folder), factory, handoffs: [{ step: "pr", text: "The link.", next: END, session: "main", answers: [] }] });
-  const [schema, spec] = ["schemas/ofs-0.2.0/factory.schema.json", "factories/default/factory.yaml"];
+  const [schema, spec] = ["schemas/ofs-0.2.0/factory.schema.json", "test/fixture/factory/factory.yaml"];
   commitToOrigin(schema, readFileSync(path.join(checkout, schema), "utf8").replace('"properties": {', '"properties": { "color": {},'));
   commitToOrigin(spec, `color: blue\n${readFileSync(path.join(checkout, spec), "utf8")}`);
 

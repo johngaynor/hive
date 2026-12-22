@@ -428,7 +428,7 @@ for (const [what, handoffs, model] of MODELS) {
     t.after(() => rmSync(factory, { recursive: true }));
     cpSync(run.factory, factory, { recursive: true });
     const spec = path.join(factory, "factory.yaml");
-    // Only plan names a model, whatever the default factory's steps name.
+    // Only plan names a model, whatever the test factory's steps name.
     writeFileSync(spec, readFileSync(spec, "utf8").replace(/^ +x-model: .*\n/gm, "").replace("to: build\n", "to: build\n      x-model: fable\n"));
     saveRun({ ...run, factory });
     assert.equal(cardsOf([checkout]).cards[0]!.model, model);
@@ -437,7 +437,7 @@ for (const [what, handoffs, model] of MODELS) {
 
 /** Each row is a card's run, and whether it is saved with a copy of its factory in a folder of its own. */
 const FACTORIES: [what: string, copied: boolean][] = [
-  ["through hive's default factory", false],
+  ["through the test factory", false],
   ["through a factory in another folder", true],
 ];
 for (const [what, copied] of FACTORIES) {

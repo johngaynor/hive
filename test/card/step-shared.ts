@@ -1,12 +1,12 @@
 // What the tests of a card's step, in test/card/step-*.test.ts, share: the
-// default factory, what each session is kept from, and how to read what an
+// test factory, what each session is kept from, and how to read what an
 // agent was given. It calls no test(), since test/count.ts loads it only once.
 
 import assert from "node:assert/strict";
 import path from "node:path";
 import { readFactory } from "../../src/factory/factory.ts";
 
-export const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));
+export const factory = readFactory(path.join(import.meta.dirname, "../fixture/factory"));
 
 // These move where gh's, git's and Claude Code's sign-ins are, which a session then hides too. Whoever runs the tests may have them set, as an agent's session has CLAUDE_CONFIG_DIR, so the tests start without them, as if the sign-ins were at their default places.
 for (const name of ["GH_CONFIG_DIR", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR"]) delete process.env[name];
