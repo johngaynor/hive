@@ -518,8 +518,8 @@ const MOST_PULLS = 1000;
 const USES = "x-uses";
 const MOST_USES = 365;
 
-/** hive's own key on an edge of the start: the label of the cards that take it. */
-const LABEL = "x-label";
+/** hive's own key on an edge of the start, for the label of the cards that take it, and on a gate, for that of the cards that it asks. */
+export const LABEL = "x-label";
 
 type OfsEdges = string | { stage: string; when: string; [LABEL]?: unknown }[];
 
