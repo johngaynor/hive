@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ import { ChangedRun, readRun, recordOf, saveRun, unprovenRun } from "../../src/c
 import { HiveError } from "../../src/error.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { dropWorktree, makeWorktree } from "../../src/git/worktree.ts";
-import { clonedRepo, newRun, spoilRecords } from "../fake-claude.ts";
+import { clonedRepo, closeRecords, newRun, spoilRecords } from "../fake-claude.ts";
 
 /** A card whose run hive has saved. */
 function saved(t: TestContext) {
@@ -86,11 +86,14 @@ for (const [what, spoil] of UNREADABLE) {
   });
 }
 
-/** Each row is why hive can't keep the record of a run, how that comes about, given the file of the record, and how the reason begins. */
-const UNKEPT: [what: string, spoil: (record: string, t: TestContext) => void, why: string][] = [
-  ["the folder of its records can't be read", (_, t) => spoilRecords(t), "ENOTDIR: "],
-  ["the record can't be read", (record) => (rmSync(record), mkdirSync(record)), "EISDIR: "],
-  ["the record can't be written", (record) => mkdirSync(`${record}.new`), "EISDIR: "],
+/** Each row is why hive can't keep the record of a run, how that comes about, given the file of the record, and what the reason names. */
+const UNKEPT: [what: string, spoil: (record: string, t: TestContext) => void, why: RegExp][] = [
+  ["the folder of its records can't be read", (_, t) => spoilRecords(t), /\bENOTDIR\b/],
+  ["the record can't be read", (record) => (rmSync(record), mkdirSync(record)), /\bEISDIR\b/],
+  ["the record can't be written", (record) => mkdirSync(`${record}.new`), /\bEISDIR\b/],
+  ["there is no record and one can't be written", (record) => (rmSync(record), mkdirSync(`${record}.new`)), /\bEISDIR\b/],
+  ["there is no record and the folder of its records can't be written", (record, t) => (rmSync(record), closeRecords(t)), /\bEACCES\b/],
+  ["there is no record, a save was cut off, and the folder of its records can't be written", (record, t) => (renameSync(record, `${record}.new`), closeRecords(t)), /\bEACCES\b/],
 ];
 for (const [what, spoil, why] of UNKEPT) {
   test(`a save says so when ${what}, and leaves the run as it was`, (t) => {
@@ -100,7 +103,7 @@ for (const [what, spoil, why] of UNKEPT) {
     spoil(record, t);
     assert.throws(
       () => saveRun({ ...run, card: "Another" }),
-      (error) => error instanceof HiveError && error.message.startsWith(`hive can't save the run in ${file}, since it can't read or write its record ${record}. ${why}`),
+      (error) => error instanceof HiveError && error.message.startsWith(`hive can't keep a record of the run in ${file}, since it can't read or write ${record}. `) && why.test(error.message),
     );
     assert.equal(readFileSync(file, "utf8"), before);
   });

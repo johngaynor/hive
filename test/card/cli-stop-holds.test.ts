@@ -15,7 +15,7 @@ import { ChangedRun, holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, sav
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { clonedRepo, commands, copyOfFactory, fakeClaude, fakeGh, fromChat, ghPull, newRun, spoilRecords, until } from "../fake-claude.ts";
+import { clonedRepo, closeRecords, commands, copyOfFactory, fakeClaude, fakeGh, fromChat, ghPull, newRun, spoilRecords, until } from "../fake-claude.ts";
 import { CLI, FACTORY, STOP, asks, hive, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
@@ -103,15 +103,22 @@ for (const [where, folderOf, says] of UNSTOPPABLE) {
   });
 }
 
-test("hive run leaves no worktree and no branch behind when the folder of hive's records can't be read", (t) => {
-  const { calls } = fakeClaude(t, [asks]);
-  const { checkout } = clonedRepo(t);
-  spoilRecords(t);
-  const { status, stderr } = hive(checkout, "run", FACTORY, "A card");
-  assert.equal(status, 1);
-  assert.match(stderr, /^hive can't save the run in .*hive-run\.json, since it can't read or write its record .*\/\.hive\/saved-runs\/\w+\. ENOTDIR: .*\n$/);
-  assert.deepEqual([existsSync(`${checkout}-worktrees/a-card`), git(checkout, "branch", "--list", "card/a-card"), calls().length], [false, "", 0]);
-});
+/** Each row is what hive can't do with the folder of its records, how that comes about, and the error that hive run names then. */
+const UNKEPT: [what: string, spoil: (t: TestContext) => void, why: string][] = [
+  ["read", spoilRecords, "ENOTDIR"],
+  ["written", closeRecords, "EACCES"],
+];
+for (const [what, spoil, why] of UNKEPT) {
+  test(`hive run leaves no worktree and no branch behind when the folder of hive's records can't be ${what}`, (t) => {
+    const { calls } = fakeClaude(t, [asks]);
+    const { checkout } = clonedRepo(t);
+    spoil(t);
+    const { status, stderr } = hive(checkout, "run", FACTORY, "A card");
+    assert.equal(status, 1);
+    assert.match(stderr, new RegExp(`^hive can't keep a record of the run in .*hive-run\\.json, since it can't read or write .*/\\.hive/saved-runs/\\w+\\. ${why}: .*\\n$`));
+    assert.deepEqual([existsSync(`${checkout}-worktrees/a-card`), git(checkout, "branch", "--list", "card/a-card"), calls().length], [false, "", 0]);
+  });
+}
 
 /** A card that has been through all its steps, with what GitHub says of its pull request. Its repo is in no space, which only a start needs. */
 function ended(t: TestContext, pull: object | string) {

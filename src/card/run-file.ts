@@ -7,7 +7,7 @@
 // run, and takes no run that differs from its record.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, rmSync, statSync, utimesSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "../error.ts";
@@ -27,20 +27,28 @@ export class ChangedRun extends HiveError {}
  * vouch for what was there before. The record also says which folder the run is
  * of, and that only once the run is there, so a run that isn't there though the
  * record names its folder was removed. Throws a HiveError when the record can't
- * be read or written.
+ * be read or written, and leaves the run as it was then. So the new record is
+ * written beside its place before the run is, and only put there afterwards.
  */
 export function saveRun(run: Run): void {
   const file = fileOf(run.folder);
   const text = `${JSON.stringify(run, null, 2)}\n`;
   const record = recordFile(file);
+  const identity = identityOf(run.folder);
   keeping(file, record, () => {
     const before = recorded(record);
     hiveFolder(RECORDS);
     if (before !== null) save(record, [...before, hashOf(text)].join("\n"));
+    rmSync(newOf(record), { force: true }); // One that a save left which was cut off could be written also in a folder where nothing can be renamed.
+    writeOwn(newOf(record), [hashOf(text), identity].join("\n"));
   });
   save(file, text);
-  const identity = identityOf(run.folder);
-  keeping(file, record, () => save(record, [hashOf(text), identity].join("\n")));
+  keeping(file, record, () => renameSync(newOf(record), record));
+}
+
+/** Where the new `record` is written, before it is put in its place. */
+function newOf(record: string): string {
+  return `${record}.new`;
 }
 
 /** Does `act`, a part of a save of the run in `file` that is only about its record. Throws a HiveError that names the record when that fails. */
@@ -48,7 +56,7 @@ function keeping(file: string, record: string, act: () => void): void {
   try {
     act();
   } catch (error) {
-    throw new HiveError(`hive can't save the run in ${file}, since it can't read or write its record ${record}. ${(error as Error).message}. Put that right first, such as what is in the way there, or who may read and write it.`);
+    throw new HiveError(`hive can't keep a record of the run in ${file}, since it can't read or write ${record}. ${(error as Error).message}. Put that right first, such as what is in the way there, or who may read and write it.`);
   }
 }
 
@@ -66,6 +74,7 @@ export function recordOf(checkout: string): { isThere: () => boolean; drop: () =
   const drop = () => {
     try {
       rmSync(record, { force: true });
+      rmSync(newOf(record), { force: true });
     } catch {} // One that is left does no harm, since it names another folder than that of a new worktree there, and a new run writes over it.
   };
   return { isThere: () => existsSync(record), drop };
