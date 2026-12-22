@@ -9,9 +9,11 @@ export const USAGE = `Usage:
                               and what is wrong with any that can't be used. With --json, for a program, with each usable factory's graph
   hive imports <factory>      Fetch what a factory imports and print where it is
   hive expand <factory>       Print the factory that a card gets from one that imports
-  hive space new <name> --repo <main folder> [--factory <factory>] [--dry-run] [--json]
+  hive space new <name> --repo <main folder>... [--factory <factory>] [--dry-run] [--json]
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
-                              the factory, hive:default when none is given. Each check is made first, and a refusal writes nothing.
+                              the factory, hive:default when none is given. Give --repo once for each repo: each gets a link named after
+                              its folder. With several, an issue needs the label of its repo, Repo/<name>, to start from Todo or by a merge,
+                              and hive prints each label. Each check is made first, and a refusal writes nothing.
                               With --dry-run, say what would be written and write nothing of the space, though hive may still fetch
                               and expand a factory that imports, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
   hive space factory <space> <factory> [--dry-run] [--json]
