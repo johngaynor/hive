@@ -1,8 +1,12 @@
 // Prints the hive space that you are in, as JSON, for the Space tab to draw: its
 // name, its folder, its label in Linear, whether it has a CLAUDE.md, the factory
 // that its cards go through, why no card of it starts, each factory that it can
-// name, and the designs that it names, with when each was saved. It is null when
-// you are in none, and why in its place when hive can't tell which one it is.
+// name, each link in its repos/, with the repo's main folder, its Linear team,
+// whether a watch runs for it and its label, or why it can't be used, and the
+// designs that it names, with when each was saved. It is null when you are in none,
+// and why in its place when hive can't tell which one it is. A link in repos/ whose
+// name starts with a dot, such as .DS_Store, is left out when it leads to no repo.
+// It asks no network for a repo's team, which it reads as origin was last fetched.
 //
 // It is given the name of the space of the repo you are in, or "" when the panel
 // can't tell that, and the folder of the Herdr space, or "". The folder counts
@@ -12,13 +16,15 @@
 
 import { homedir } from "node:os";
 import path from "node:path";
-import { HiveError } from "../../../src/error.ts";
+import { HiveError, saidBy } from "../../../src/error.ts";
 import { checkoutOf } from "../../../src/git/git.ts";
 import { worktreesOf } from "../../../src/git/worktree.ts";
 import { DESIGN_KINDS, savedDesign, spaceNamed, whenSaved } from "../../../src/repo/design.ts";
 import type { DesignKind, NamedDesign } from "../../../src/repo/design.ts";
-import { SpacesUnread, listSpaces, spaceAt, spaceDesigns, spaceOf, spacesWith } from "../../../src/space/space.ts";
-import type { FactoryListing, SpaceListing } from "../../../src/space/space.ts";
+import { SpacesUnread, eachLink, hasSeveralRepos, listSpaces, spaceAt, spaceDesigns, spaceOf, spacesWith } from "../../../src/space/space.ts";
+import type { FactoryListing, LinkOrWhy, SpaceListing } from "../../../src/space/space.ts";
+import { placeAcross, watchesOf } from "./cards.ts";
+import type { RepoWatch } from "./cards.ts";
 
 /** A space as the tab shows it. */
 export interface ShownSpace {
@@ -33,11 +39,30 @@ export interface ShownSpace {
   problem?: string;
   /** Its own factories, then hive's, each with what is wrong with it when it can't be used. */
   factories: Pick<FactoryListing, "name" | "whose" | "used" | "problems">[];
+  /** Each link in its repos/, in order, also one that can't be used, but for one whose name starts with a dot and that leads to no repo. */
+  repos: ShownRepo[];
+  /** Why its repos/ can't be read, when it can't. `repos` is then empty. */
+  reposProblem?: string;
   /** Each kind of design, with the link that its hive.yaml names, if any, and when it was saved from that link, such as "2026-12-19 16:46 UTC", if it was, or as `problem` why its files can't be read. */
   designs?: { kind: DesignKind; link?: string; saved?: string; problem?: string }[];
   /** Why there are no `designs`, when its hive.yaml can't be read or the `design` in it can't be used. */
   designsProblem?: string;
 }
+
+/** A link in the space's repos/ as the tab shows it: a repo that can be used, or why it can't. */
+export type ShownRepo =
+  | {
+      name: string;
+      /** The repo's main folder. */
+      main: string;
+      /** The key of the Linear team that its hive.yaml names in `issues`, on origin's default branch as last fetched, or null when it names none or that can't be read. */
+      team: string | null;
+      teamProblem?: string;
+      watch: RepoWatch;
+      /** The label in Linear that its issues need, `Repo/<name>`, when the space has several repos. */
+      label?: string;
+    }
+  | { name: string; main?: string; problem: string };
 
 /** The space called `name`, or else the one that `folder` is of, or null when that is in none. It throws a HiveError when `folder` is in a checkout whose repo is in several, or when the spaces can't be read. */
 function spaceHere(name: string, folder: string): ShownSpace | null {
@@ -69,8 +94,35 @@ function shownOf({ name, folder, claudeMd, uses, problem, factories }: SpaceList
     ...(uses === undefined ? {} : { uses: uses.called }),
     ...(problem === undefined ? {} : { problem }),
     factories: factories.map(({ name, whose, used, problems }) => ({ name, whose, used, ...(problems === undefined ? {} : { problems }) })),
+    ...reposOf(folder),
     ...shownDesigns(folder),
   };
+}
+
+/** The links in the repos/ of the space in `folder` that eachLink gives, or why that can't be read. */
+function reposOf(folder: string): Pick<ShownSpace, "repos" | "reposProblem"> {
+  try {
+    const several = hasSeveralRepos(folder); // Not linkedRepos, which counts the same but throws for a link that leads to itself.
+    return { repos: eachLink(folder).map((link) => repoOf(link, several)) };
+  } catch (error) {
+    if (!(error instanceof SpacesUnread)) throw error;
+    return { repos: [], reposProblem: error.why };
+  }
+}
+
+function repoOf({ name, main, why }: LinkOrWhy, several: boolean): ShownRepo {
+  if (why !== null) return { name, ...(main === null ? {} : { main }), problem: why };
+  return { name, main, ...teamOf(main), watch: watchesOf([{ name, folder: main }], [])[0]!, ...(several ? { label: `Repo/${name}` } : {}) };
+}
+
+/** The Linear team of the repo in `main`, or why it can't be read. `github` is no team. */
+function teamOf(main: string): { team: string | null; teamProblem?: string } {
+  try {
+    const place = placeAcross(main);
+    return { team: place === "github" ? null : place };
+  } catch (error) {
+    return { team: null, teamProblem: saidBy(error) }; // Any error, as one from git, which isn't a HiveError.
+  }
 }
 
 /** The designs that the hive.yaml of the space in `folder` names, or why they can't be told, which is no reason not to show the rest of the space. */

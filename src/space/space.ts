@@ -15,7 +15,7 @@
 // folder says how its repos relate. Every step of its repos' cards is given its
 // text, with the space's name and folder and each repo's, read as each step starts.
 
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
@@ -225,15 +225,66 @@ function reposOrClosed(space: string): RepoOrClosed[] {
     const main = ifThere(() => realpathSync.native(path.join(space, "repos", link)));
     if (main === null || seen.has(main)) continue;
     seen.add(main);
-    try {
-      git(main, "rev-parse", "--show-toplevel");
-      repos.push({ name: link, main, closed: null });
-    } catch (error) {
-      const closed = whyClosed(main, error);
-      if (closed !== null) repos.push({ name: link, main, closed });
-    }
+    const { opens, closed } = triedAt(main);
+    if (opens || closed !== null) repos.push({ name: link, main, closed });
   }
   return repos;
+}
+
+/** Whether git opens the repo in `main`, and why not, as `closed`, when there is one that it can't open. */
+function triedAt(main: string): { opens: boolean; closed: string | null } {
+  try {
+    git(main, "rev-parse", "--show-toplevel");
+    return { opens: true, closed: null };
+  } catch (error) {
+    return { opens: false, closed: whyClosed(main, error) };
+  }
+}
+
+/** A link in the `repos` of a space, by name, with the main folder of its repo, or why it can't be used, with the folder that it leads to, or null when it can't be followed there. */
+export type LinkOrWhy = { name: string; main: string; why: null } | { name: string; main: string | null; why: string };
+
+/** Each link in the `repos` of the space in `space`, in order, also a second one to the same repo, and one that can't be used, which leaves the others as they are. One whose name starts with a dot is left out when it leads to no repo, so that a stray .DS_Store counts for nothing. It throws a SpacesUnread when it can't read `repos` itself. */
+export function eachLink(space: string): LinkOrWhy[] {
+  return linkNames(space).flatMap((name): LinkOrWhy[] => {
+    const link = path.join(space, "repos", name);
+    const none = (main: string | null, why: string) => (name.startsWith(".") ? [] : [{ name, main, why }]);
+    let main: string;
+    try {
+      main = realpathSync.native(link);
+    } catch (error) {
+      const { code, message } = error as NodeJS.ErrnoException;
+      if (code !== "ENOENT" && code !== "ENOTDIR") return [{ name, main: null, why: message }];
+      let target: string;
+      try {
+        target = readlinkSync(link);
+      } catch {
+        return []; // It was taken away or replaced since the links were listed.
+      }
+      return none(null, `It leads to ${missingAt(path.isAbsolute(target) ? target : `${path.dirname(link)}/${target}`)}, which isn't there`);
+    }
+    const { opens, closed } = triedAt(main);
+    if (closed !== null) return [{ name, main, why: closed }];
+    return opens ? [{ name, main, why: null }] : none(main, `It leads to ${main}, which is no git checkout`);
+  });
+}
+
+/** Where `file`, a whole path at which nothing is, really leads: each link on the way is followed as the system does it, a relative one from the real folder that it is in, up to the first name that isn't there. */
+function missingAt(file: string): string {
+  let real = "/";
+  const rest = file.split("/");
+  while (rest.length > 0) {
+    const next = path.join(real, rest.shift()!);
+    try {
+      const target = readlinkSync(next);
+      if (path.isAbsolute(target)) real = "/";
+      rest.unshift(...target.split("/"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EINVAL") return path.join(next, ...rest);
+      real = next; // It is there, and is no link.
+    }
+  }
+  return real;
 }
 
 /** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo there. Where hive refused to run git, there is one, also when its .git is gone. */
