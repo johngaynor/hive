@@ -1294,33 +1294,55 @@ function readerOfStdin(run: Word[]): Reader | null {
   const xargs = programsIn(split, (name) => name === "xargs")[0];
   const words = xargs === undefined ? [] : xargsRuns(split.slice(xargs + 1));
   const reader = readerIn(split);
-  if (reader !== null) return { ...reader, words };
-  return words.length === 0 ? null : { set: setIn(split)(split.length), data: true, words, finds: words.every((command) => path.basename(command.split(" ", 1)[0]!) === "find" && !FIND_RUNS.test(command)) };
+  const set = words.length > 0 && setIn(split)(split.length); // Anywhere, as `env` can set one after `xargs`.
+  if (reader !== null) return { ...reader, set: reader.set || set, words };
+  return words.length === 0 ? null : { set, data: true, words, finds: words.every((command) => path.basename(command.split(" ", 1)[0]!) === "find" && !FIND_RUNS.test(command)) };
 }
 
-/** That program, but for an `xargs` that gives its words to another. */
+/** Whether a command in a text sets a variable, which it could do for a program in it that reads stdin. */
+const setsIn = (text: string) => /(^|[^\w$])[A-Za-z_]\w*\+?=/.test(text);
+
+/**
+ * Those programs together, but for an `xargs` that gives its words to another.
+ * There can be more than one, as in `find -exec sh \; -exec sh \;`, and any of
+ * them could get the text. So `set` is whether a variable is set for one of
+ * them, and `data` whether what each reads may be only arguments.
+ */
 function readerIn(run: Word[]): Omit<Reader, "words"> | null {
   const setBefore = setIn(run);
-  const setAnywhere = setBefore(run.length); // For a program that puts what it reads after its own words, where `env` can set one.
+  const found: { set: boolean; data: boolean }[] = [];
   for (const at of programsIn(run, (name) => SHELLS.has(name) || name === "." || name === "source")) {
-    const shell = SHELLS.has(path.basename(run[at]!.text));
-    if (shell ? shellAt(run, at).stdin : run[at + 1] !== undefined && namesStdin(run[at + 1]!)) return { set: setBefore(at) };
+    if (SHELLS.has(path.basename(run[at]!.text))) {
+      const { command, stdin } = shellAt(run, at);
+      if (stdin) found.push({ set: setBefore(at) || (command !== undefined && setsIn(command.text)), data: false });
+    } else if (run[at + 1] !== undefined && namesStdin(run[at + 1]!)) found.push({ set: setBefore(at), data: false });
   }
-  const script = programsIn(run, (name) => name === "script")[0];
-  if (script !== undefined && scriptAt(run, script).stdin) return { set: setBefore(script) };
-  // With a plain command right after it, as in `parallel echo`, it takes only arguments there. Any later word could be the value of an option.
-  const parallel = programsIn(run, (name) => name === "parallel")[0];
-  if (parallel !== undefined) {
-    const next = run[parallel + 1]?.text ?? "";
+  for (const at of programsIn(run, (name) => name === "script")) {
+    const { command, stdin } = scriptAt(run, at);
+    if (stdin) found.push({ set: setBefore(at) || (command !== undefined && setsIn(command)), data: false });
+  }
+  const listed = run.findLastIndex((word) => /^:::\+?$/.test(word.text));
+  const lastWord = run.findLastIndex((word) => !word.text.startsWith("-"));
+  for (const at of programsIn(run, (name) => name === "parallel")) {
+    // With a plain command right after it, as in `parallel echo`, it takes only arguments there. Any later word could be the value of an option.
+    const next = run[at + 1]?.text ?? "";
     const plain = /^[A-Za-z./][\w./-]*$/.test(next) && !RUNS_ANOTHER.has(path.basename(next));
-    const after = run.slice(parallel + 1);
-    if (!plain && !after.some((word) => /^:::\+?$/.test(word.text))) return { set: setAnywhere, data: after.some((word) => !word.text.startsWith("-")) };
+    if (!plain && listed < at) found.push({ set: setBefore(run.length), data: lastWord > at }); // It puts what it reads after its own words, where `env` can set one.
   }
-  const again = run.findIndex((word) => READS_AGAIN.has(path.basename(word.text)) && !SHELLS.has(path.basename(word.text)));
-  if (again < 0) return null;
-  const after = run.slice(again + 1);
-  const reads = after.some((word) => word.inner.some((inner) => GIVES_STDIN.test(inner))) || [...attachedIn(run), ...after.map((word) => word.text)].some((text) => /\s/.test(text) && commandReadsStdin(text));
-  return reads ? { set: setBefore(again) } : null;
+  // The programs that read a word again, by the last word in which a command reads stdin.
+  const again = (word: Word) => READS_AGAIN.has(path.basename(word.text)) && !SHELLS.has(path.basename(word.text));
+  const first = run.findIndex(again);
+  if (first >= 0) {
+    const reads = (text: string) => /\s/.test(text) && commandReadsStdin(text);
+    const attached = attachedIn(run).filter(reads);
+    const texts = run.map(({ text, inner }, at) => at > first && (inner.some((command) => GIVES_STDIN.test(command)) || reads(text)));
+    const last = attached.length > 0 ? run.length : texts.lastIndexOf(true);
+    if (last >= 0) {
+      const at = run.findLastIndex((word, i) => i < last && again(word));
+      found.push({ set: setBefore(at) || attached.some(setsIn) || run.some((word, i) => texts[i] && setsIn(word.text)), data: false });
+    }
+  }
+  return found.length === 0 ? null : { set: found.some((one) => one.set), data: found.every((one) => one.data) };
 }
 
 /** Whether the command is given a stdin of its own: whether its last redirection of descriptor 0, which is the one that counts, is a text with no substitution in it, which could pass on the stdin that it had, or a plain file that isn't that stdin. */
@@ -1389,7 +1411,8 @@ function onStdin(tokens: Token[]): Given[] {
         }
       }
     }
-    if ((reader !== null && !reader.finds && !own) || innerOf(part).some(commandReadsStdin)) shared.add(reader?.set ?? false);
+    if (reader !== null && !reader.finds && !own) shared.add(reader.set);
+    for (const inner of innerOf(part)) if (commandReadsStdin(inner)) shared.add(reader?.set === true || setsIn(inner)); // What it prints can be the command of the program around it.
   }
   for (const set of shared) for (const text of others) given.push({ text, set, sure: false });
   // xargs makes one command of the words of many lines.
