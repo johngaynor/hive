@@ -482,6 +482,7 @@ const WORKER_FILLED: [what: string, shared: string, params: object | undefined, 
   ["additional_instructions, with no text of its own", `One.\n\n${SLOT}\n\nTwo.`, { additional_instructions: "Be kind." }, "", "One.\n\nBe kind.\n\nTwo."],
   ["nothing, and has a text of its own", `One.\n\n${SLOT}\n\nTwo.`, undefined, "Be strict.\n\nBe quick.", "One.\n\nBe strict.\n\nBe quick.\n\nTwo."],
   ["additional_instructions and a slot, and has a text of its own", `One.\n${HOW}\n\n${SLOT}\n\nTwo.`, { how: "Ours.", additional_instructions: "Be kind." }, "Be strict.", "One.\nOurs.\n\nBe strict.\n\nTwo."],
+  ["nothing for a choice additional_instructions, and has a text of its own", `One.\n${LINK.replace("link", "additional_instructions")}\nTwo.`, undefined, "Be strict.", "One.\nBe strict.\nTwo."],
 ];
 for (const [what, shared, params, text, prompt] of WORKER_FILLED) {
   test(`a worker that extends a shared one and whose params give ${what} has its prompt so filled, and no tag or params`, (t) => {
@@ -822,6 +823,33 @@ const WRONG: [what: string, wrong: Wrong][] = [
       shared: reviewing(HOW),
       local: (folder) => writeWorker(folder, "reviewer", 'extends: base/reviewer\nparams: { how: { text: "" } }', ""),
       problems: () => [": must be string", ".text: must NOT have fewer than 1 characters", String.raw`.text: must match pattern "\S"`, ": must match exactly one schema in oneOf"].map((why) => `workers/reviewer/worker.md params.how${why}`),
+    },
+  ],
+  // With no shared worker to read, only what is wrong with the import is said.
+  [
+    "has a worker that extends one of an import file with a problem",
+    {
+      local: (folder) => { withImports(folder, { "base.yaml": importing("main") }); reviewer("extends: base/reviewer")(folder); },
+      problems: () => [`${BASE}: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`],
+    },
+  ],
+  [
+    "has a worker that extends one that may be in an imports that is closed",
+    {
+      local: (folder) => {
+        reviewer("extends: base/reviewer")(folder);
+        chmodSync(path.join(folder, "imports"), 0o000);
+        return path.join(folder, "imports");
+      },
+      problems: (_, folder) => [`imports: it can't be read: EACCES: permission denied, scandir '${folder}/imports'`],
+    },
+  ],
+  [
+    "has a worker that extends one of a factory that can't be used",
+    {
+      shared: write("stages/plan.md", "<slot/>"),
+      local: reviewer("extends: base/reviewer"),
+      problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: stages/plan.md: its tag <slot/> has no name`],
     },
   ],
   // The result, which hive's own rules are checked on.
