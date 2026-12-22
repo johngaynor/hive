@@ -83,6 +83,7 @@ for (const [step, own] of HOOKS) {
 
     const { args } = claude.calls()[0]!;
     assert.deepEqual(args.filter((arg) => arg.startsWith("--setting-sources")), ["--setting-sources="], "Claude Code reads none itself");
+    assert.ok(args.includes("--strict-mcp-config"), "it loads none of the MCP servers of whoever runs it");
     const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
     assert.deepEqual(settings.hooks.SessionStart, real.hooks.SessionStart);
     assert.deepEqual(settings.hooks.PreToolUse.slice(0, 1), real.hooks.PreToolUse);

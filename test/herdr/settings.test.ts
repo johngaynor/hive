@@ -1785,7 +1785,22 @@ for (const [file, mode] of [[null, "subscription"], ["subscription\n", "subscrip
   });
 }
 
+/** Puts stand-ins in the tests' home folder for the files that Claude Code keeps its own sign-in in, until the test ends. Gives back what checks that they are still the same, with no other file beside them. */
+function ownSignIn(t: TestContext): () => void {
+  const home = process.env.HOME!;
+  const folder = path.join(home, ".claude");
+  const files = [[path.join(folder, ".credentials.json"), '{"claudeAiOauth":"my own"}'], [path.join(home, ".claude.json"), '{"oauthAccount":"my own"}']] as const;
+  t.after(() => [folder, files[1][0]].forEach((made) => rmSync(made, { recursive: true, force: true })));
+  mkdirSync(folder);
+  for (const [file, text] of files) writeFileSync(file, text);
+  return () => {
+    for (const [file, text] of files) assert.equal(readFileSync(file, "utf8"), text, `${file} is claude's own, and stays as it was`);
+    assert.deepEqual(readdirSync(folder), [".credentials.json"]);
+  };
+}
+
 test("what the panel's script sets is what hive's next agent is billed to, also with no ~/.hive before", async (t) => {
+  const sameSignIn = ownSignIn(t);
   fakeKeychain(t, API_KEY);
   rmSync(HIVE, { recursive: true, force: true });
   t.after(() => rmSync(FILE, { force: true }));
@@ -1793,6 +1808,7 @@ test("what the panel's script sets is what hive's next agent is billed to, also 
     assert.deepEqual(run(mode), BILLED(mode));
     assert.equal(readFileSync(FILE, "utf8"), `${mode}\n`);
     assert.equal((await whoPays()).key, key);
+    sameSignIn();
   }
 });
 
@@ -1842,14 +1858,19 @@ const runAccount = (...args: string[]) => runScript("account.ts", ...args);
 const ACCOUNT_FILE = path.join(HIVE, "account");
 
 test("the account that the panel's script sets is the one that hive's next agent works on, and the default needs no ~/.hive", async (t) => {
+  const sameSignIn = ownSignIn(t);
   rmSync(HIVE, { recursive: true, force: true });
   assert.deepEqual(runAccount("--default"), ON(null));
+  sameSignIn();
   const folders = setAccount(t, null, "second", "--default");
+  // So that a copy of that account's sign-in over your own would show.
+  for (const file of [".credentials.json", ".claude.json"]) writeFileSync(path.join(folders, "second", file), '{"signedInTo":"second"}');
   for (const [args, name] of [[["--folder", "second"], "second"], [["--folder", "--default"], "--default"], [["--default"], null]] as const) {
     assert.deepEqual(runAccount(...args), ON(name));
     assert.deepEqual(runAccount(), ON(name), "it says the same when it only reads");
     assert.equal(existsSync(ACCOUNT_FILE) ? readFileSync(ACCOUNT_FILE, "utf8") : null, name && `${name}\n`);
     assert.equal((await whoPays()).folder, name && path.join(folders, name));
+    sameSignIn();
   }
 });
 
