@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { plain } from "../../src/plain.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { LIMIT, otherComputer, portOf, rowsIn, startDispatcher, startWorker, tokenOf } from "../dispatching.ts";
-import { answered, clonedRepo, commands, modeOf, until } from "../fake-claude.ts";
+import { SAYS_VERSION, answered, clonedRepo, commands, modeOf, until } from "../fake-claude.ts";
 import { FLAKY, endedIn, hive, logOf, numbered, stateOf, testing, uses } from "./routine-shared.ts";
 
 test("hive do starts an agent on origin's newest commit, keeps what each run of the tests that it makes printed, reports how many passed and what it says, prints its card, logs and counts each run, and leaves only the report", (t) => {
@@ -90,7 +90,7 @@ test("with a dispatcher running, the runs that a routine's agent starts at once 
   const { home, said: dispatcherSaid } = await startDispatcher(t, `${both('$(cat "$HOME/other")')}; echo "run $$"; printf "passed\\npassed\\n" >> "$HIVE_TESTS_REPORT"`);
   const computer = otherComputer(t, tokenOf(home));
   writeFileSync(path.join(home, "other"), computer.home);
-  computer.put("just", `${both(home)}; echo "from mini $$"; printf "passed\\npassed\\npassed\\n" >> "$HIVE_TESTS_REPORT"`);
+  computer.put("just", `${SAYS_VERSION}${both(home)}; echo "from mini $$"; printf "passed\\npassed\\npassed\\n" >> "$HIVE_TESTS_REPORT"`);
   startWorker(computer, portOf(home), "mini");
   await until("mini takes runs", () => dispatcherSaid().includes("mini: takes runs.\n"));
   const folder = commands(t, { claude: `${atOnce(4)}; printf '%s' '${answered("s1", { report: "None is flaky.", card: null })}'` });
