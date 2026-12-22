@@ -22,7 +22,7 @@ function counted(method: (...args: any[]) => any): (...args: any[]) => any {
   };
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, background, border colour as `edge`, width, height, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft`, least width as `leastWide`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips` and scrolls sideways as `scrollsX`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, and what the pointer coming onto it or leaving it does, as `hover`. */
+/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, font, background, border colour as `edge`, width, height, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft`, least width as `leastWide`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips` and scrolls sideways as `scrollsX`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, and what the pointer coming onto it or leaving it does, as `hover`. */
 function element(): any {
   world.elements = (world.elements ?? 0) + 1;
   world.calls = (world.calls ?? 0) + 1;
@@ -43,6 +43,7 @@ function element(): any {
     if (name === "text_color") return (color: string) => ((target.color = color), proxy);
     if (name === "text_size") return (size: number) => ((target.textSize = size), proxy);
     if (name === "font_semibold") return () => ((target.bold = true), proxy);
+    if (name === "font_family") return (font: string) => ((target.font = font), proxy);
     if (name === "bg") return (color: string) => ((target.fill = color), proxy);
     if (name === "w") return (width: number | string) => ((target.wide = width), proxy);
     if (name === "h") return (height: number | string) => ((target.high = height), proxy);
