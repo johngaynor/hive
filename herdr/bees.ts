@@ -1,12 +1,12 @@
 // Makes the bees that fly around the pixel hive, in herdr/mods/hive/pixel/. There
-// are 8 places for them, with one GIF for each place and mood: bee-1.gif to
-// bee-8.gif for a card that is working, agitated-1.gif to agitated-8.gif for one
-// that asks you, and furious-1.gif to furious-8.gif for one that is stuck. Run it
+// are 16 places for them, with one GIF for each place and mood: bee-1.gif to
+// bee-16.gif for a card that is working, agitated-1.gif to agitated-16.gif for one
+// that asks you, and furious-1.gif to furious-16.gif for one that is stuck. Run it
 // with `node herdr/bees.ts`. It takes no arguments and gives the same files each
 // time.
 //
 // A working card's bee also has a small bee behind it for each subagent that the
-// card has open, up to 3: bee-1-with-1.gif to bee-8-with-3.gif, where the first
+// card has open, up to 3: bee-1-with-1.gif to bee-16-with-3.gif, where the first
 // number is the place and the second how many small bees there are. They are the
 // small bee that is behind the hive, and follow the card's bee along its loop.
 //
@@ -151,6 +151,14 @@ const LOOPS: Loop[] = [
   { frames: 96, start: 0.15, way: 1, across: 160, down: 100, tilt: 0.01, x: 212, y: 124, bob: 3, bobs: 5 },
   { frames: 136, start: 0.65, way: -1, across: 182, down: 90, tilt: -0.03, x: 216, y: 138, bob: 5, bobs: 4 },
   { frames: 108, start: 0.9, way: 1, across: 140, down: 110, tilt: 0.02, x: 218, y: 128, bob: 4, bobs: 8 },
+  { frames: 124, start: 0.3, way: -1, across: 176, down: 102, tilt: 0.02, x: 214, y: 130, bob: 5, bobs: 6 },
+  { frames: 104, start: 0.7, way: 1, across: 146, down: 78, tilt: -0.015, x: 218, y: 132, bob: 4, bobs: 5 },
+  { frames: 132, start: 0.05, way: 1, across: 186, down: 98, tilt: 0.025, x: 216, y: 126, bob: 6, bobs: 3 },
+  { frames: 116, start: 0.5, way: -1, across: 136, down: 92, tilt: -0.025, x: 214, y: 136, bob: 3, bobs: 7 },
+  { frames: 144, start: 0.85, way: -1, across: 166, down: 112, tilt: 0.005, x: 220, y: 128, bob: 5, bobs: 4 },
+  { frames: 92, start: 0.2, way: 1, across: 124, down: 64, tilt: -0.01, x: 216, y: 134, bob: 4, bobs: 6 },
+  { frames: 148, start: 0.6, way: 1, across: 180, down: 82, tilt: 0.03, x: 212, y: 130, bob: 6, bobs: 5 },
+  { frames: 88, start: 0.45, way: -1, across: 156, down: 106, tilt: -0.02, x: 218, y: 124, bob: 3, bobs: 4 },
 ];
 
 /** Where a bee is at `frame`: the middle of its body, in the pixels of the GIF, and whether it is in front of the hive. */

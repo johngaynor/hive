@@ -309,7 +309,7 @@ When the dispatcher can't say how its machines stand, the section says why in pl
 - **A furious bee around the hive is a card that is stuck,** in the repo you are in. There is one for each card with the status **Stuck**. It is red in the face, with angry brows and a puff of steam, and flies in a zigzag. Once you resume the card or answer it, a calm bee takes its place.
 - **A bee that flies to a mini is a test run that went there.** The bees and the path to a mini show while it runs tests. One that can't be reached is dark.
 
-Up to 8 bees fly around the hive. With more cards than that, the furious bees show first, then the agitated ones, then the calm ones. They follow the cards within 5 seconds, which is how often the panel reads them, and so do the small bees as subagents start and return.
+Up to 16 bees fly around the hive. With more cards than that, the furious bees show first, then the agitated ones, then the calm ones. They follow the cards within 5 seconds, which is how often the panel reads them, and so do the small bees as subagents start and return.
 
 The hive sleeps only while no card is working, stuck or waiting for your answer and none of the machines runs tests.
 
