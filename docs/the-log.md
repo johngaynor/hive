@@ -43,7 +43,7 @@ The `done`, `needs-human` or `failed` line of [a step that gives its findings](s
 
 So `jq -c 'select(.findings)' .git/hive-log.jsonl` shows each such line.
 
-To see how often each step ran, how long it took and what it cost, run `hive log` from any checkout of the repo, a card's worktree too. It prints a line for each step that has ended, the tests of a step such as `build/tests` among them, sorted by name, with every line of it that has a time:
+To see how often each step ran, how long it took and what it cost, run `hive log` from any checkout of the repo, a card's worktree too. In the folder of a space with several repos, `hive log --repo web` does it for the repo of that name, by [its link in the space](spaces.md#spaces). It prints a line for each step that has ended, the tests of a step such as `build/tests` among them, sorted by name, with every line of it that has a time:
 
 ```
 build: 41 runs, 512 minutes, $63.10

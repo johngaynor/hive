@@ -160,9 +160,9 @@ function listRoutines(): string {
   return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
 }
 
-/** What hive log says: a summary of the log of the steps that cards ran in this checkout. */
-export function log(): string {
-  return logSummary(checkout());
+/** What hive log says: a summary of the log of the steps that cards ran in the repo that hive is run in, or with `repo`, in the one that --repo named. */
+export async function log(repo?: string): Promise<string> {
+  return logSummary(repo === undefined ? checkout() : await pickedRepo("card", repo)); // "card" only words the refusal for no name, and there is one here.
 }
 
 /** Says how the watch stands of the repo of the checkout this is in, or, in the folder of a space with several repos, of each of them, as a paragraph each. There, a repo for which that fails has the reason as its paragraph, and hive exits with 1. */

@@ -70,7 +70,8 @@ try {
   else if (command === "do" && args[0] === "--repo") await (args.length === 3 ? doRoutine(args[2]!, args[1]!) : fail(USAGE, 2)); // Before the next one, which would take --repo for a routine.
   else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
-  else if (command === "log" && args.length === 0) say(log());
+  else if (command === "log" && args[0] === "--repo") args.length === 2 ? say(await log(args[1]!)) : fail(USAGE, 2);
+  else if (command === "log" && args.length === 0) say(await log());
   else if (command === "watch" && args.length === 0) await watch();
   else if (command === "watching" && args.length === 0) say(watching());
   else if (command === "design" && args.length === 0) say(design());
