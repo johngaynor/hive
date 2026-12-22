@@ -226,8 +226,8 @@ function unescaped(text: string, start: number, find: string): number {
   throw new Unreadable();
 }
 
-/** What an expansion is in, where a `'` starts no quote: double quotes, or the text of a heredoc. */
-type Quoted = false | "quotes" | "heredoc";
+/** What an expansion is in, where a `'` starts no quote: double quotes, the text of a heredoc, or arithmetic. */
+type Quoted = false | "quotes" | "heredoc" | "arithmetic";
 
 /** What stands in a text for the output of a command that an expansion runs, which can't be told: a variable, so that it could be anything. */
 const OUTPUT = "${_}";
@@ -242,6 +242,7 @@ function expansionEnd(text: string, at: number, quoted: Quoted, inner: string[],
   if (text[at] === "`") {
     const end = unescaped(text, at + 1, "`");
     const command = text.slice(at + 1, end).replace(quoted === "quotes" ? /\\([\\`$"])/g : /\\([\\`$])/g, "$1");
+    if (quoted === "arithmetic" && command.includes('\\"')) throw new Unreadable(); // Some shells take the escape off there, and others keep it.
     inner.push(command);
     if (quoted === "heredoc" && command.includes('\\"')) inner.push(command.replaceAll('\\"', '"')); // Some shells take these off there too.
     return end + 1;
@@ -299,7 +300,7 @@ function arithmeticEnd(text: string, start: number, command: boolean, inner: str
       i = quotedEnd(text, i + 1, "\\()[]", inner);
     } else if (char === "$" || char === "`") {
       plain += "§";
-      const end = expansionEnd(text, i, "quotes", inner);
+      const end = expansionEnd(text, i, "arithmetic", inner);
       i = end > i ? end : i + (/^\$(\w+|[@*#?$!-])?/.exec(text.slice(i, i + 200))?.[0].length ?? 1);
     } else {
       i++;
@@ -400,8 +401,11 @@ export function lex(command: string): Token[] {
 /** The words of the shell after which a command starts, when they are themselves where one could. */
 const BEFORE_COMMAND = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "coproc"]);
 
-/** Whether a command that starts with this word clearly takes the words after it as arguments, so that a `case` among them isn't the shell's own. That isn't so after a word of any shell, as in zsh's `repeat 1 case …`, or after a variable. */
-const takesArguments = (first: string | null) => first !== null && /^[\w./][\w./-]*$/.test(first) && first !== "for" && !RUNS_ANOTHER.has(first);
+/** The words of a shell, zsh's among them, after which one may take a later word for its own. */
+const TAKES_WORDS = new Set([...BEFORE_COMMAND, "for", "foreach", "select", "function", "repeat", "noglob", "nocorrect"]);
+
+/** Whether a command that starts with this word clearly takes the words after it as arguments, so that a `case` among them isn't the shell's own. That isn't so after a word of any shell, as in zsh's `repeat 1 case …`, or just after a variable. */
+const takesArguments = (first: string | null) => first !== null && /^([\w./][\w./-]*|\[)$/.test(first) && !TAKES_WORDS.has(first);
 
 /**
  * What a `)` in a substitution belongs to: a `(`, the `(` of a list as in
@@ -420,7 +424,8 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
   const open: Open[] = [];
   let begins = true; // Whether a command starts at the next word, so that a word of the shell counts as one.
-  let first: string | null = null; // The word that the command started with.
+  let first: string | null = null; // The word that the command started with, after its variables once there is one.
+  let testing = false; // Whether a `[[` is open.
   let word: Word | null = null;
   let i = start;
   let braced: boolean[] = []; // The unquoted braces open in the word, each with whether it has had a `,` or `..`.
@@ -453,9 +458,17 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       begins = false;
     } else {
       if (inSubstitution) keyword(word.raw);
+      if (begins && word.raw === "[[") testing = true;
       begins = begins && BEFORE_COMMAND.has(word.raw);
-      first = begins ? null : (first ?? word.raw);
+      if (begins) first = null;
+      else if (first === null || SETS.test(first)) first = word.raw;
       tokens.push(word);
+      if (testing && word.raw === "]]") {
+        tokens.push({ kind: "op", text: ";" }); // In zsh, a command can follow it with nothing between them, as in `if [[ … ]] then`.
+        testing = false;
+        begins = true;
+        first = null;
+      }
     }
     word = null;
   };
@@ -1056,6 +1069,9 @@ function withSplit(words: Word[]): Word[] {
  */
 const gitsIn = (words: Word[]) => programsIn(words, (name) => name === "git");
 
+/** The words of the shell that can follow the end of a condition with nothing between them in zsh, as in `if { … } then`. */
+const AFTER_CONDITION = new Set(["then", "do", "else", "elif", "{"]);
+
 /** Where a program that `wanted` takes is the one that is run, among the words of a command. One that `command -v` only looks up isn't, nor is a name that `find` looks for. */
 function programsIn(words: Word[], wanted: (name: string) => boolean): number[] {
   const found: number[] = [];
@@ -1070,7 +1086,15 @@ function programsIn(words: Word[], wanted: (name: string) => boolean): number[] 
     skip = name === "timeout" || name === "gtimeout" || name === "repeat" ? 1 : 0;
     maybe = false;
   };
-  for (let at = 0; at < words.length; at++) {
+  let at = 0;
+  /** Goes past the arguments of the program at `at`, to where another command could start. */
+  const pass = () => {
+    if (finding) return enter("find");
+    do at++;
+    while (at < words.length && !AFTER_CONDITION.has(words[at]!.raw));
+    enter("then");
+  };
+  for (; at < words.length; at++) {
     const { text } = words[at]!;
     const name = path.basename(text);
     if (finding && (text === ";" || text === "+")) enter("find");
@@ -1083,8 +1107,7 @@ function programsIn(words: Word[], wanted: (name: string) => boolean): number[] 
       if (wanted(name)) found.push(at);
     } else if (text.startsWith("-")) {
       if (program === "command" && /^-\w*[vV]/.test(text)) {
-        if (!finding) break;
-        enter("find");
+        pass();
         continue;
       }
       maybe = /^--[^=]+$/.test(text);
@@ -1093,14 +1116,12 @@ function programsIn(words: Word[], wanted: (name: string) => boolean): number[] 
     } else if (wanted(name)) {
       found.push(at);
       if (maybe) maybe = false;
-      else if (finding) enter("find");
-      else break;
+      else pass();
     } else if (RUNS_ANOTHER.has(name)) enter(name);
-    else if (SETS.test(text) || text.startsWith("$")) continue;
+    else if (SETS.test(text) || text.startsWith("$") || (program === "env" && text.includes("="))) continue;
     else if (maybe) maybe = false;
     else if (skip > 0) skip--;
-    else if (finding) enter("find");
-    else break;
+    else pass();
   }
   return found;
 }
@@ -1125,7 +1146,7 @@ function mayVanish({ raw, quoted, expands }: Word): boolean {
 /** Whether the word names a command's own stdin, or what another descriptor has, in any spelling, or could by a glob or a variable, or is what a `<(cat)` gives. A folder of another name, as in `~/dev/x.sh`, isn't `/dev`. */
 function namesStdin({ text, expands, inner }: Word): boolean {
   const file = path.posix.normalize(text);
-  const could = expands && (/^\/(dev|proc|[^/]*[$*?[{][^/]*)\//.test(file) || /\/(stdin|fd\/[^/]*)$/.test(file));
+  const could = expands && (/^\/(dev|proc|[^/]*[$*?[{][^/]*)\//.test(file) || /\/(stdin|fd\/[^/]*)$|(^|\/)dev\/[^/]*[*?[{][^/]*$/.test(file));
   return could || /(^|\/)(dev\/(stdin|fd\/)|proc\/[^/]+\/fd\/)/.test(file) || inner.some((command) => GIVES_STDIN.test(command));
 }
 
@@ -1161,6 +1182,9 @@ function shellAt(words: Word[], at: number): { command?: Word | undefined; stdin
   return { stdin: stdin || next === undefined || mayVanish(next) || namesStdin(next) };
 }
 
+/** Whether the program runs the words that it is given last as a command, as `env` and `timeout` do. */
+const runsWords = (name: string) => RUNS_ANOTHER.has(name) && !SHELLS.has(name) && name !== "find";
+
 /** The command that the `script` at `at` is given by `-c`, if any, and whether it takes commands from its stdin. It starts a shell that does when it is given none, by `-c` or after the name of its file. */
 function scriptAt(run: Word[], at: number): { command?: string; stdin: boolean } {
   let words = 0;
@@ -1168,7 +1192,7 @@ function scriptAt(run: Word[], at: number): { command?: string; stdin: boolean }
     const { text } = run[i]!;
     const command = ATTACHED_NEXT.test(text) ? (run[i + 1]?.text ?? "") : /^(?:-[a-zA-Z]*?c|--c[a-z]*=)([\s\S]+)$/.exec(text)?.[1];
     if (command !== undefined) return { command, stdin: commandReadsStdin(command) };
-    if (/^-[a-zA-Z]*[tTIOBmoE]$/.test(text)) i++; // Its value.
+    if (/^-[a-zA-Z]*[tTIOBmoE]$/.test(text) && !run[i + 1]?.text.startsWith("-")) i++; // Its value, which not every `script` takes.
     else if (!text.startsWith("-") && ++words === 2) return { stdin: false };
   }
   return { stdin: true };
@@ -1180,8 +1204,8 @@ function setIn(run: Word[]): (at: number) => boolean {
   return (at) => first >= 0 && first < at;
 }
 
-/** Whether a program in the words of a command takes commands from its stdin, and whether a variable is set for it, or null when none does. */
-function readerOfStdin(words: Word[]): { set: boolean } | null {
+/** Whether a program in the words of a command takes commands from its stdin, and whether a variable is set for it, or null when none does. `words` is whether it takes the words of one from there, as `xargs env` does, on one line or on many. */
+function readerOfStdin(words: Word[]): { set: boolean; words?: boolean } | null {
   const run = withSplit(words);
   const setBefore = setIn(run);
   for (const at of programsIn(run, (name) => SHELLS.has(name) || name === "." || name === "source")) {
@@ -1190,9 +1214,16 @@ function readerOfStdin(words: Word[]): { set: boolean } | null {
   }
   const script = programsIn(run, (name) => name === "script")[0];
   if (script !== undefined && scriptAt(run, script).stdin) return { set: setBefore(script) };
-  // With a command, as in `parallel echo`, it takes only arguments there.
+  // With a plain command right after it, as in `parallel echo`, it takes only arguments there. Any later word could be the value of an option.
   const parallel = programsIn(run, (name) => name === "parallel")[0];
-  if (parallel !== undefined && !run.slice(parallel + 1).some((word) => /^([A-Za-z./]|:::)/.test(word.text))) return { set: setBefore(parallel) };
+  if (parallel !== undefined) {
+    const next = run[parallel + 1]?.text ?? "";
+    const plain = /^[A-Za-z./][\w./-]*$/.test(next) && !RUNS_ANOTHER.has(path.basename(next));
+    if (!plain && !run.slice(parallel + 1).some((word) => /^:::\+?$/.test(word.text))) return { set: setBefore(parallel) };
+  }
+  // A shell or a find gets these words as its arguments, and shellAt has judged the shell.
+  const xargs = programsIn(run, (name) => name === "xargs")[0];
+  if (xargs !== undefined && run.slice(xargs + 1).some((word) => runsWords(path.basename(word.text)))) return { set: setBefore(xargs), words: true };
   const again = run.findIndex((word) => READS_AGAIN.has(path.basename(word.text)) && !SHELLS.has(path.basename(word.text)));
   if (again < 0) return null;
   const after = run.slice(again + 1);
@@ -1239,17 +1270,25 @@ interface Given {
  * and whether a variable is set for it. One that is given no stdin of its own
  * could get any text in the command but one that git or gh is given: that of
  * its group, as in `{ sh; } <<'EOF'`, or what `cat` passes on to it by a pipe.
+ * Those are given once for all such shells, so that the work doesn't grow with
+ * the shells times the texts.
  */
 function onStdin(tokens: Token[]): Given[] {
   const parts = commandsIn(tokens);
   if (parts.every((part) => textsOf(part).length === 0)) return [];
   const others = parts.flatMap((part) => (["git", "gh"].includes(wordsOf(part).find((word) => !isAssignment(word))?.text ?? "") ? [] : textsOf(part)));
-  return parts.flatMap((part) => {
+  const given: Given[] = [];
+  const shared = new Set<boolean>(); // Whether a variable is set, for each kind of shell that gets the others.
+  let words = false;
+  for (const part of parts) {
     const reader = readerOfStdin(wordsOf(part));
-    const own = reader === null ? [] : textsOf(part).map((text) => ({ text, set: reader.set, sure: true }));
-    const any = (reader !== null && !hasOwnStdin(part)) || innerOf(part).some(commandReadsStdin);
-    return [...own, ...(any ? others.map((text) => ({ text, set: reader?.set ?? false, sure: false })) : [])];
-  });
+    if (reader?.words) words = true;
+    if (reader !== null) for (const text of textsOf(part)) given.push({ text, set: reader.set, sure: !reader.words });
+    if ((reader !== null && !hasOwnStdin(part)) || innerOf(part).some(commandReadsStdin)) shared.add(reader?.set ?? false);
+  }
+  for (const set of shared) for (const text of others) given.push({ text, set, sure: false });
+  // xargs makes one command of the words of many lines.
+  return words ? [...given, ...given.map((one) => ({ ...one, text: one.text.replaceAll("\n", " "), sure: false }))] : given;
 }
 
 /** The words of the command that a shell, `eval`, `script` or `fish` among the words reads again, as one text for each, and whether a variable is set for it. */
@@ -1283,8 +1322,9 @@ const MOVES = new Set(["cd", "pushd", "popd"]);
  * git.
  */
 function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, set = false): string | null {
+  const left = moved || wordsOf(tokens).some((word) => MOVES.has(path.basename(word.text)));
   for (const given of onStdin(tokens)) {
-    const why = gitReadsOf(given.text, place, cwd, moved || wordsOf(tokens).some((word) => MOVES.has(path.basename(word.text))), set || given.set, given.sure);
+    const why = gitReadsOf(given.text, place, cwd, left, set || given.set, given.sure);
     if (why !== null) return why;
   }
   for (const part of commandsIn(tokens)) {
