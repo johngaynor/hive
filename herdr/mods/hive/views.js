@@ -1,7 +1,7 @@
 // The row of tabs over the right side, which switches between the Dashboard, the
 // Space tab, which space.js draws, the
 // All spaces tab, which all-spaces.js draws, the Services tab and the Rented tab, which
-// rented.js draws. Those five are words. Space, All spaces and Rented have no count, since they only show. The row looks like the row of
+// rented.js draws. Those five are words. Space, All spaces and Rented have no count, since nothing in them waits for you. The row looks like the row of
 // chats, which chat.js draws. Near its end are the buttons Vibe, Work and V2,
 // which switch the layout, as layout.js does it, the one that is on lit. They are in the row of every layout, so that you can always get back.
 // At its end are seven icons, in this order: the two arrows show the Routines tab, the computer

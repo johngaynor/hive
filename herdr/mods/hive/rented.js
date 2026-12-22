@@ -12,10 +12,15 @@
 // AWS where the dispatcher can't say, as the tab is opened and every 15
 // seconds while it shows. It isn't in what the Tests section shares, since the
 // costs go up all the time, and each change there has all of Herdr drawn again.
-// It only shows: nothing in it can be clicked.
+//
+// Under the level are two dropdowns, for a level and for how long, and a button
+// Set, which sets it through level.ts, as hive rent level does. The tab then reads
+// again at once. Why it was refused shows until the next Set or until the tab is
+// closed. Nothing else in the tab can be clicked.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
+import { BLINK_MS, button, dropdown } from "./dropdown.js";
 import { about, head } from "./machines.js";
 import { otherMac, short } from "./readings.js";
 import { closedHere } from "./tabs.js";
@@ -45,6 +50,13 @@ const MONO = "JetBrains Mono";
 /** How wide a character of that is at size 12. */
 const MONO_WIDTH = 7.2;
 
+/** The choices of the two dropdowns, each with its key and its words. That of a time is what level.ts takes, but for the first, which is none. LEVELS in src/runner/level.ts has the levels too. */
+const LEVELS = ["off", "low", "moderate", "aggressive", "max"].map((level) => [level, level]);
+const FOREVER = "forever";
+const TIMES = [[FOREVER, "until I change it"], ["30m", "30 minutes"], ["1h", "1 hour"], ["2h", "2 hours"], ["4h", "4 hours"]];
+/** How the dropdowns and Set stand at first: nothing picked, no menu open, no Set that runs, whose square is `faint` for half of each blink, and none that was refused. */
+const AT_REST = { picked: {}, menu: null, busy: false, faint: false, why: null };
+
 const COST = { today: 4.2, week: 11.05 };
 /** The moment at which the samples are drawn. */
 const SAMPLED = 130 * MINUTE;
@@ -60,7 +72,7 @@ const SEVERAL = [
 const LEVEL_OFF = { level: "off", text: "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\nNo machine is rented.\nNo dispatcher is running, so this counts once one runs." };
 const LEVEL_FOR_A_WHILE = { level: "low", text: "The level is low until 22 Dec 16:02, and then off: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\n1 machine is rented." };
 const LEVEL_NO_AWS = { level: "low", text: "The level is low: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\nHow many machines are rented can't be told.\nhive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again." };
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it, each with its width and height: before the first read, with several machines up in a wide tab and in a narrow one, with none, and a dispatcher that doesn't say, without a reason and with one. Then with the level: at off, set for a while, also in a narrow tab, and with a reason from AWS. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it, each with its width and height: before the first read, with several machines up in a wide tab and in a narrow one, with none, and a dispatcher that doesn't say, without a reason and with one. Then with the level: at off, set for a while, also in a narrow tab, and with a reason from AWS. Last with how the dropdowns and Set stand, where that isn't as at first: with each menu open, while Set runs, with a refusal, and with a level that can't be read. */
 const SAMPLES = [
   [null, 1000, 80],
   [{ machines: SEVERAL, cost: COST }, 1000, 220],
@@ -68,11 +80,26 @@ const SAMPLES = [
   [{ machines: [], cost: COST }, 1000, 80],
   [{ machines: [], cost: null }, 1000, 80],
   [{ problem: "The dispatcher gave no answer in 5 seconds." }, 1000, 80],
-  [{ level: LEVEL_OFF, machines: [], cost: null }, 1000, 180],
-  [{ level: LEVEL_FOR_A_WHILE, machines: SEVERAL.slice(-1), cost: COST }, 1000, 340],
-  [{ level: LEVEL_FOR_A_WHILE, machines: SEVERAL.slice(-1), cost: COST }, 420, 420],
-  [{ level: LEVEL_NO_AWS, machines: [], cost: COST }, 1000, 220],
+  [{ level: LEVEL_OFF, machines: [], cost: null }, 1000, 216],
+  [{ level: LEVEL_FOR_A_WHILE, machines: SEVERAL.slice(-1), cost: COST }, 1000, 376],
+  [{ level: LEVEL_FOR_A_WHILE, machines: SEVERAL.slice(-1), cost: COST }, 420, 456],
+  [{ level: LEVEL_NO_AWS, machines: [], cost: COST }, 1000, 256],
+  [{ level: LEVEL_OFF, machines: [], cost: null }, 1000, 350, { ...AT_REST, menu: "level" }],
+  [{ level: LEVEL_OFF, machines: [], cost: null }, 420, 420, { ...AT_REST, picked: { level: "low", time: "30m" }, menu: "time" }],
+  [{ level: LEVEL_OFF, machines: [], cost: null }, 1000, 216, { ...AT_REST, picked: { level: "low" }, busy: true }],
+  [{ level: LEVEL_FOR_A_WHILE, machines: [], cost: COST }, 1000, 240, { ...AT_REST, why: "Max holds 32 machines, at about $4.20 an hour, so it needs a time." }],
+  [{ level: { level: null, text: "~/.hive/dispatcher/rent-level has no level that hive knows." }, machines: [], cost: null }, 1000, 180],
 ];
+
+/** Has level.ts set the level, for that time or with none from now on, and gives back why it couldn't, or null. */
+async function setTo(level, ...time) {
+  try {
+    const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/level.ts`, level, ...time]);
+    return code === 0 ? null : stderr.trim() || `node ended with ${code}`;
+  } catch (error) {
+    return error.message;
+  }
+}
 
 /** What rented.ts says, or `{ problem }` when that couldn't be read. Old figures would pass for those now. */
 async function take() {
@@ -93,23 +120,70 @@ export class RentedView {
   open = false;
   /** The space and the tab that this was last drawn over, and how often a view had been asked for by then. */
   over = {};
+  /** How the dropdowns and Set stand: what is picked, by `level` and `time`, which of the two is open, or null, whether level.ts runs, whether the square of Set is faint then, and why the last Set was refused, or null. */
+  set = AT_REST;
+  /** How many Sets have ended. A read that began before the last of them did may have the old level. */
+  sets = 0;
 
   constructor(cx) {
     if (checking()) return;
     cx.timer.every(READ_MS, (cx) => {
-      this.open = shown() === "rented";
+      this.look();
       this.read(cx);
     });
+    cx.timer.every(BLINK_MS, (cx) => this.blink(cx));
+  }
+
+  /** Turns the square of Set faint or back, only while level.ts runs and the tab can be seen, since a redraw draws the whole window again. */
+  blink(cx) {
+    if (!this.set.busy || shown() !== "rented" || window()?.visible === false) return;
+    this.set = { ...this.set, faint: !this.set.faint };
+    cx.notify();
+  }
+
+  /** Notes whether the tab shows. Once it is closed, what was picked and why Set was refused are forgotten, but not that level.ts runs. */
+  look() {
+    this.open = shown() === "rented";
+    if (!this.open) this.set = { ...AT_REST, busy: this.set.busy };
   }
 
   read(cx) {
     if (this.busy || !this.open || window()?.visible === false) return;
     this.busy = true;
+    const { sets } = this;
     cx.spawn(async (cx) => {
+      const data = await take();
+      if (sets !== this.sets) return; // Another read goes on in its place, or the next one is to come.
       const before = JSON.stringify(this.data);
-      this.data = await take();
+      this.data = data;
       this.busy = false;
-      if (JSON.stringify(this.data) !== before) cx.notify(); // A redraw draws the whole window again.
+      if (JSON.stringify(data) !== before) cx.notify(); // A redraw draws the whole window again.
+    });
+  }
+
+  /** Changes how the dropdowns stand, but not while level.ts runs, since a click can come before they are drawn as dimmed. */
+  change(more, cx) {
+    if (this.set.busy) return;
+    this.set = { ...this.set, ...more };
+    cx.notify();
+  }
+
+  /** Sets the level that the dropdowns say, once at a time, and then reads again at once. */
+  apply(cx) {
+    const { busy, picked } = this.set;
+    const level = picked.level ?? this.data?.level?.level;
+    if (busy || !level) return;
+    const time = picked.time ?? FOREVER;
+    this.set = { ...AT_REST, picked, busy: true };
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const why = await setTo(level, ...(time === FOREVER ? [] : [time]));
+      this.set = { ...AT_REST, why };
+      this.sets += 1;
+      this.busy = false;
+      this.look();
+      this.read(cx);
+      cx.notify();
     });
   }
 
@@ -118,22 +192,37 @@ export class RentedView {
     const now = { space: space?.id, tab: space?.tabs.find((tab) => tab.active)?.id, asked };
     const { over, open } = this;
     this.over = now;
-    this.open = shown() === "rented"; // It is also drawn while it doesn't show.
+    this.look(); // It is also drawn while it doesn't show.
     if (this.open && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     else if (!open || over.asked !== asked) this.read(cx);
-    return page(t, "rented", this.data, width, Date.now());
+    return page(t, "rented", this.data, width, Date.now(), this.set, {
+      toggle: (which, cx) => this.change({ menu: this.set.menu === which ? null : which }, cx),
+      pick: (which, key, cx) => this.change({ menu: null, picked: { ...this.set.picked, [which]: key } }, cx),
+      apply: (cx) => this.apply(cx),
+    });
   }
 }
 
 export function samples(t) {
-  return SAMPLES.map(([data, width, height], i) => div().id(`rented-sample-${i}`).h(height).flex_none().child(page(t, `rented-sample-${i}-view`, data, width, SAMPLED)));
+  return SAMPLES.map(([data, width, height, set = AT_REST], i) => div().id(`rented-sample-${i}`).h(height).flex_none().child(page(t, `rented-sample-${i}-view`, data, width, SAMPLED, set, {})));
 }
 
-/** `data` is what `take` gives, or null before the first read. It has no level when rented.ts couldn't be run. */
-function page(t, id, data, width, now) {
+/** The two dropdowns and the button Set, in a row that wraps in a narrow tab. `level` is the one that holds, or null for none that can be read. */
+function controls(t, id, level, { picked, menu, busy, faint }, { toggle, pick, apply }) {
+  const one = (which, choices, value, width) => dropdown(t, `${id}-${which}`, { choices, value, width, open: menu === which, waits: busy }, (cx) => toggle(which, cx), (key, cx) => pick(which, key, cx));
+  const chosen = picked.level ?? level;
+  return h_flex().flex_none().flex_wrap().items_start().gap(8)
+    .child(one("level", LEVELS, chosen, 120))
+    .child(one("time", TIMES, picked.time ?? FOREVER, 150))
+    .child(button(t, id, busy ? "Setting…" : "Set", { busy, faint }, chosen === null ? undefined : apply));
+}
+
+/** `data` is what `take` gives, or null before the first read. It has no level when rented.ts couldn't be run. `set` is how the dropdowns and Set stand, and `on` what a click on them does. */
+function page(t, id, data, width, now, set, on) {
   const line = (text) => div().id(`${id}-line`).child(text);
   return v_flex().id(id).size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(12).text_color(t.muted)
-    .children(data?.level === undefined ? [] : [div().id(`${id}-level`).child(data.level.text)]) // It has several lines, and wraps.
+    .children(data?.level === undefined ? [] : [div().id(`${id}-level`).child(data.level.text), controls(t, `${id}-set`, data.level.level, set, on)]) // The text has several lines, and wraps.
+    .children(set.why === null ? [] : [div().id(`${id}-why`).text_color(t.ansi1).child(set.why)])
     .children(data === null ? [line("Looking…")]
       : data.problem !== undefined ? [line(CANT_SAY).tooltip(data.problem)]
       : data.cost === null ? [line(CANT_SAY)]
