@@ -15,7 +15,7 @@
 // folder says how its repos relate. Every step of its repos' cards is given its
 // text, with the space's name and folder and each repo's, read as each step starts.
 
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
@@ -213,15 +213,66 @@ function reposOrClosed(space: string): RepoOrClosed[] {
     const main = ifThere(() => realpathSync.native(path.join(space, "repos", link)));
     if (main === null || seen.has(main)) continue;
     seen.add(main);
-    try {
-      git(main, "rev-parse", "--show-toplevel");
-      repos.push({ name: link, main, closed: null });
-    } catch (error) {
-      const closed = whyClosed(main, error);
-      if (closed !== null) repos.push({ name: link, main, closed });
-    }
+    const { opens, closed } = triedAt(main);
+    if (opens || closed !== null) repos.push({ name: link, main, closed });
   }
   return repos;
+}
+
+/** Whether git opens the repo in `main`, and why not, as `closed`, when there is one that it can't open. */
+function triedAt(main: string): { opens: boolean; closed: string | null } {
+  try {
+    git(main, "rev-parse", "--show-toplevel");
+    return { opens: true, closed: null };
+  } catch (error) {
+    return { opens: false, closed: whyClosed(main, error) };
+  }
+}
+
+/** A link in the `repos` of a space, by name, with the main folder of its repo, or why it can't be used, with the folder that it leads to, or null when it can't be followed there. */
+export type LinkOrWhy = { name: string; main: string; why: null } | { name: string; main: string | null; why: string };
+
+/** Each link in the `repos` of the space in `space`, in order, also a second one to the same repo, and one that can't be used, which leaves the others as they are. One whose name starts with a dot is left out when it leads to no repo, so that a stray .DS_Store counts for nothing. It throws a SpacesUnread when it can't read `repos` itself. */
+export function eachLink(space: string): LinkOrWhy[] {
+  return linkNames(space).flatMap((name): LinkOrWhy[] => {
+    const link = path.join(space, "repos", name);
+    const none = (main: string | null, why: string) => (name.startsWith(".") ? [] : [{ name, main, why }]);
+    let main: string;
+    try {
+      main = realpathSync.native(link);
+    } catch (error) {
+      const { code, message } = error as NodeJS.ErrnoException;
+      if (code !== "ENOENT" && code !== "ENOTDIR") return [{ name, main: null, why: message }];
+      let target: string;
+      try {
+        target = readlinkSync(link);
+      } catch {
+        return []; // It was taken away or replaced since the links were listed.
+      }
+      return none(null, `It leads to ${missingAt(path.isAbsolute(target) ? target : `${path.dirname(link)}/${target}`)}, which isn't there`);
+    }
+    const { opens, closed } = triedAt(main);
+    if (closed !== null) return [{ name, main, why: closed }];
+    return opens ? [{ name, main, why: null }] : none(main, `It leads to ${main}, which is no git checkout`);
+  });
+}
+
+/** Where `file`, a whole path at which nothing is, really leads: each link on the way is followed as the system does it, a relative one from the real folder that it is in, up to the first name that isn't there. */
+function missingAt(file: string): string {
+  let real = "/";
+  const rest = file.split("/");
+  while (rest.length > 0) {
+    const next = path.join(real, rest.shift()!);
+    try {
+      const target = readlinkSync(next);
+      if (path.isAbsolute(target)) real = "/";
+      rest.unshift(...target.split("/"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EINVAL") return path.join(next, ...rest);
+      real = next; // It is there, and is no link.
+    }
+  }
+  return real;
 }
 
 /** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo there. Where hive refused to run git, there is one, also when its .git is gone. */
@@ -507,13 +558,8 @@ export function whyNotHere(whose: IssueRepo, { space, label }: RepoInSpace): str
 export function factoryOf(checkout: string): string {
   const space = spaceOf(checkout);
   const { factory, byRepo } = writtenFactories(space);
-  const link = namedLink(space, byRepo, checkout);
+  const link = namedLink(space, byRepo, realpathSync.native(worktreesOf(checkout).repo));
   return usableFolder(link === undefined ? factoryNamed(space, factory) : factoryNamed(space, byRepo[link], link));
-}
-
-/** The folder of the factory that `factory` of the space in `space` names, for its repos that `repo-factories` doesn't name. It throws as factoryOf does for one of those, but for what spaceOf throws. */
-export function factoryOfSpace(space: string): string {
-  return usableFolder(factoryIn(space));
 }
 
 /** The folder of a factory that a space names. It throws when the factory can't be used, and says so when it is the space's own. */
@@ -537,16 +583,27 @@ export function whoseFactory(folder: string): string {
   return `the factory in ${full}`;
 }
 
-/** A space in ~/.hive/spaces, as `hive factories` lists it. */
-export interface SpaceListing {
+/** The factory that a space's hive.yaml names, for the space or for one of its repos, as `hive factories` lists it. */
+interface NamedFactory {
+  /** The factory, when what is named resolves to one that the space or hive has. */
+  uses?: { written: string; name: string; whose: "space" | "hive"; folder: string; called: string };
+  /** What is wrong with what is named, so that no card goes through it. When that is the factory, it is what factoryOf says. */
+  problem?: string;
+}
+
+/** A name under `repo-factories` of a space's hive.yaml. One that is no link to a repo's main folder, as isMisnamed tells, or to a repo that git can't open has only a problem. One that leads to where hive refuses to run git has no problem for that, though no card starts there. */
+export interface RepoListing extends NamedFactory {
+  name: string;
+}
+
+/** A space in ~/.hive/spaces, as `hive factories` lists it. Its `uses` and `problem` are about `factory` of its hive.yaml alone, and so not about a repo that has a factory of its own. */
+export interface SpaceListing extends NamedFactory {
   name: string;
   folder: string;
   /** Whether it has a CLAUDE.md that each step of its cards is given, as spaceClaudeMd says: false when it is missing, isn't a file, can't be read or is blank. */
   claudeMd: boolean;
-  /** The factory that its hive.yaml names, when that resolves to one that the space or hive has. */
-  uses?: { written: string; name: string; whose: "space" | "hive"; folder: string; called: string };
-  /** Why no card of the space starts, as factoryOf says it, when one doesn't. */
-  problem?: string;
+  /** Each name under `repo-factories` of its hive.yaml, when there is any and the file can be read. */
+  repos?: RepoListing[];
   /** The space's own factories, then hive's. */
   factories: FactoryListing[];
 }
@@ -573,24 +630,12 @@ export function listSpaces(): SpaceListing[] {
   const names = (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".") && ifThere(() => statSync(path.join(all, name)).isDirectory()) === true).sort();
   return names.map((name) => {
     const space = path.join(all, name);
-    let uses: SpaceListing["uses"];
-    try {
-      const { written, name: bare, folder, own } = factoryIn(space);
-      uses = { written, name: bare, whose: own ? "space" : "hive", folder, called: whoseFactory(folder) };
-    } catch (error) {
-      if (!(error instanceof HiveError)) throw error;
-    }
-    let problem: string | undefined;
-    try {
-      factoryOfSpace(space);
-    } catch (error) {
-      if (!(error instanceof HiveError)) throw error;
-      problem = error.message;
-    }
+    const named = namedFactory(() => factoryIn(space));
+    const repos = repoListings(space);
     const shipped = factories();
     const listing = (name: string, whose: "space" | "hive"): FactoryListing => {
       const folder = whose === "space" ? path.join(space, "factories", name) : path.join(FACTORIES, name);
-      const entry: FactoryListing = { name, whose, folder, called: whoseFactory(folder), used: uses?.folder === folder };
+      const entry: FactoryListing = { name, whose, folder, called: whoseFactory(folder), used: named.uses?.folder === folder };
       if (whose === "space" && shipped.includes(name)) entry.hides = true;
       try {
         entry.graph = graphOf(readFactory(expanded(folder)));
@@ -604,11 +649,72 @@ export function listSpaces(): SpaceListing[] {
       name,
       folder: space,
       claudeMd: spaceClaudeMd(space) !== null,
-      ...(uses === undefined ? {} : { uses }),
-      ...(problem === undefined ? {} : { problem }),
+      ...named,
+      ...(repos.length === 0 ? {} : { repos }),
       factories: [...ownFactories(space).map((one) => listing(one, "space")), ...shipped.map((one) => listing(one, "hive"))],
     };
   });
+}
+
+/** What `find` gives as `hive factories` lists it, with why no card goes through it when it throws a HiveError or what it gives can't be used. */
+function namedFactory(find: () => ResolvedFactory): NamedFactory {
+  const named: NamedFactory = {};
+  try {
+    const found = find();
+    const { written, name, folder, own } = found;
+    named.uses = { written, name, whose: own ? "space" : "hive", folder, called: whoseFactory(folder) };
+    usableFolder(found);
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    named.problem = error.message;
+  }
+  return named;
+}
+
+/** How a problem with a name itself under `repo-factories` starts, and not one with the repo or the factory. */
+const namesFor = (name: string) => `Its hive.yaml names a factory for the repo ${name}, `;
+
+/** That `name`, under `repo-factories` of a space's hive.yaml, is no repo of the space. */
+const noSuchRepo = (name: string) => `${namesFor(name)}which the space doesn't have`;
+
+/** Whether the problem of a RepoListing is that its name is no link to a repo's main folder. It is then a sentence of its own about the space's hive.yaml. */
+export const isMisnamed = ({ name, problem }: RepoListing) => problem?.startsWith(namesFor(name)) === true;
+
+/** Each name under `repo-factories` of the hive.yaml of the space in `space`, with the factory that is named for the cards of that repo. That of a repo that is named by several of its links is the same for each, as factoryOf has it. None when the file can't be used, which the space's own problem says. Only the links that are named are followed, so that no other one keeps the space from being listed. */
+function repoListings(space: string): RepoListing[] {
+  let byRepo: WrittenFactories["byRepo"];
+  try {
+    ({ byRepo } = writtenFactories(space));
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return [];
+  }
+  return Object.keys(byRepo).map((name) => ({
+    name,
+    ...namedFactory(() => {
+      const link = namedLink(space, byRepo, mainNamed(space, name)) ?? name;
+      return factoryNamed(space, byRepo[link], link);
+    }),
+  }));
+}
+
+/** The main folder of the repo that the link `name` in the space's repos/ leads to, or the worktree that it leads to when hive refuses to run git there. It throws a HiveError with the problem of a RepoListing when the space has no such link, when it leads to no checkout or to another folder of one, by which no card goes, and when there is a repo that git can't open. */
+function mainNamed(space: string, name: string): string {
+  const leads = linkNames(space).includes(name) ? ifThere(() => realpathSync.native(path.join(space, "repos", name))) : null;
+  if (leads === null) throw new HiveError(noSuchRepo(name));
+  let main: string;
+  try {
+    git(leads, "rev-parse", "--show-toplevel");
+    const own = path.join(leads, ".git");
+    if (existsSync(own)) git(leads, "rev-parse", "--resolve-git-dir", own); // Git passes over a .git that it can't open, and may have taken a repo further up in its place.
+    main = realpathSync.native(worktreesOf(leads).repo);
+  } catch (error) {
+    if (error instanceof HiveError) return leads;
+    const closed = whyClosed(leads, error);
+    throw new HiveError(closed === null ? noSuchRepo(name) : `hive can't open this repo: ${closed}`);
+  }
+  if (main !== leads) throw new HiveError(`${namesFor(name)}but its link leads to ${leads}, and not to the repo's main folder, which is ${main}. So no card goes by what is named there`);
+  return main;
 }
 
 /** The names of the factories that hive ships. */
@@ -724,12 +830,10 @@ function factoryNamed(space: string, written: unknown, repo?: string): ResolvedF
 /** The factory that `factory` in the hive.yaml of the space in `space` names. */
 const factoryIn = (space: string) => factoryNamed(space, writtenFactories(space).factory);
 
-/** The first by name of the links in the space's repos/ that `byRepo` names and that lead to the repo that `checkout` is of, or undefined when none does. Only the names of links are looked at, so that no path is one. */
-function namedLink(space: string, byRepo: WrittenFactories["byRepo"], checkout: string): string | undefined {
+/** The first by name of the links in the space's repos/ that `byRepo` names and that lead to the repo whose main folder is `main`, with no link in its path, or undefined when none does. Only the names of links are looked at, so that no path is one. */
+function namedLink(space: string, byRepo: WrittenFactories["byRepo"], main: string): string | undefined {
   const named = linkNames(space).filter((link) => Object.hasOwn(byRepo, link));
-  if (named.length === 0) return undefined;
-  const own = realpathSync.native(worktreesOf(checkout).repo);
-  return named.find((link) => ifThere(() => realpathSync.native(path.join(space, "repos", link))) === own);
+  return named.find((link) => ifThere(() => realpathSync.native(path.join(space, "repos", link))) === main);
 }
 
 /** A factory that a space's hive.yaml names, as resolveFactory finds it. */

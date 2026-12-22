@@ -30,7 +30,7 @@ export const LEVELS = {
 
 export type Level = keyof typeof LEVELS;
 
-const isLevel = (word: string): word is Level => Object.hasOwn(LEVELS, word);
+export const isLevel = (word: string): word is Level => Object.hasOwn(LEVELS, word);
 
 const WORDS = Object.keys(LEVELS);
 const NAMED = `The levels are ${WORDS.slice(0, -1).join(", ")} and ${WORDS.at(-1)}.`;
@@ -94,10 +94,13 @@ function endOf(time: string, from: number): number {
   return ends;
 }
 
+/** Why max is refused with no time, up to what to do instead, which each place that it is set from says in its own way. */
+export const MAX_NEEDS_A_TIME = "Max holds 32 machines, at about $4.20 an hour, so it needs a time";
+
 /** Sets the level to the one that the user named, for that `time` or from now on, and says what it does. It throws a HiveError when there is none of that name, when the time is none, when max has no time, or when the file can't be saved. For a time, it also does when the file can't be read or understood, since the level after it isn't known then. */
 export async function setLevel(word: string, time?: string): Promise<string> {
   if (!isLevel(word)) throw new HiveError(`There is no level called ${word}. ${NAMED}`);
-  if (LEVELS[word].holds && time === undefined) throw new HiveError("Max holds 32 machines, at about $4.20 an hour, so it needs a time, as in hive rent level max --for 2h.");
+  if (LEVELS[word].holds && time === undefined) throw new HiveError(`${MAX_NEEDS_A_TIME}, as in hive rent level max --for 2h.`);
   const now = Date.now();
   let levels: Levels = { forAWhile: [], last: word };
   if (time !== undefined) {
@@ -140,7 +143,7 @@ function described(levels: Levels, at: number): string {
   const { level, ends } = holdsAt(levels, at);
   const { most, spares, idle, holds } = LEVELS[level];
   const start = `The level is ${level}${ends === null ? "" : ` until ${momentOf(ends)}, and then ${levelAt(levels, ends)}`}`;
-  if (level === "off") return `${start}: the dispatcher rents no machines, and gives each one that is rented back as soon as it has no run.`;
+  if (level === "off") return `${start}: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.`;
   if (holds) return `${start}: the dispatcher rents ${most} machines at once, on spot only, and gives none back for being idle.`;
   const [beside, stays] = spares === 0 ? ["", ""] : [` and ${spares} spare`, " The spare stays while a run waits or a rented machine has one."];
   return `${start}: the dispatcher rents a machine for each run that waits${beside}, ${most} at most, and gives each back after ${idle / MINUTE} minutes with no run.${stays}`;
@@ -173,7 +176,7 @@ async function rentingNow(level: Level): Promise<RentingState> {
 /** What to say of a machine that was just rented by hand, or nothing when the dispatcher keeps it for a while. */
 export function rentedByHand(): string | null {
   try {
-    return levelNow() === "off" ? "The level is off, so the dispatcher gives each machine back as soon as it has no run. To have it keep them for longer, set another with hive rent level." : null;
+    return levelNow() === "off" ? "The level is off, so the dispatcher gives each machine back once it has no run and no run waits for it. To have it keep them for longer, set another with hive rent level." : null;
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     return `When the dispatcher gives it back can't be told. ${error.message}`;
