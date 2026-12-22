@@ -4,6 +4,7 @@
 // whose worktree is gone.
 
 import path from "node:path";
+import { FactoryError } from "../factory/factory.ts";
 import { readRepo } from "../repo/commands.ts";
 import { noteDid } from "../card/log.ts";
 import { readRun, runnerOf } from "../card/run-file.ts";
@@ -41,11 +42,14 @@ async function update({ repo, on }: Watch): Promise<Status | null> {
  * after a step with `x-keep-services: true`, while what the watch last saw of
  * its pull request is that it is open, or nothing yet, or that GitHub couldn't
  * be asked. It comes down once that pull request is closed, merged or not
- * there. Each that it brings down is noted by
- * its card. It runs only for a repo whose hive.yaml names services, since only
- * those have stacks. When Docker can't be asked, or a stack can't be brought
- * down, it says why once, until that changes, and tries again on the next pass.
- * It never fails.
+ * there. While the factory of a run that went to its end, as wentToEnd says,
+ * can't be expanded, its stack is left too, since only the factory says whether
+ * the step keeps it. That of any other run comes down then, such as one that was
+ * sent back from its end, or waits there for the issues of its failed cases.
+ * Each that it brings down is noted by its card. It runs only for a repo whose
+ * hive.yaml names services, since only those have stacks. When Docker can't be
+ * asked, or a stack can't be brought down, it says why once, until that changes,
+ * and tries again on the next pass. It never fails.
  */
 function sweepStacks(watch: Watch, asks: () => Asks, stop?: AbortSignal): void {
   if (watch.ending || stop?.aborted === true) return;
@@ -73,7 +77,7 @@ function sweepStacks(watch: Watch, asks: () => Asks, stop?: AbortSignal): void {
           since = pull === "none" ? "it has no pull request" : pull === "closed" ? "its pull request is closed" : "its pull request merged";
         }
       } catch (error) {
-        wrong ??= wrongWith(error); // Such as ps that can't say whether its hive still goes. It is left until it can.
+        wrong ??= error instanceof FactoryError ? error.inOneLine : wrongWith(error); // Such as ps that can't say whether its hive still goes, or a factory that can't be expanded now. It is left until it can.
         continue;
       }
       const why = stackDown(watch.repo, stack);
