@@ -550,6 +550,25 @@ test("when a later look at a space with several repos fails, its teams, repos an
   assert.deepEqual([problem, across, label], ["Error: broken", SHOP.across, "Space/shop"]);
 });
 
+/** Each row is the Herdr space's folder, the folder of the terminal in its active tab and of the one in its other tab, and the folders that cards.ts is given. */
+const GIVEN: [what: string, folder: string | undefined, near: string, far: string, given: string[]][] = [
+  ["the terminals are elsewhere", "/s/shop", "/code/api", "/code/web", ["/code/api", "/code/web", "/s/shop"]],
+  ["the nearest terminal is in that folder too", "/s/shop", "/s/shop", "/code/web", ["/s/shop", "/code/web", "/s/shop"]],
+  ["both terminals are in one folder", "/s/shop", "/code/api", "/code/api", ["/code/api", "/s/shop"]],
+  ["the Herdr space has no folder", undefined, "/code/api", "/s/shop", ["/code/api", "/s/shop", ""]],
+];
+for (const [what, folder, near, far, given] of GIVEN) {
+  test(`the panel gives cards.ts the terminals' folders, the nearest first, and the Herdr space's own last, when ${what}`, async () => {
+    const tabs = [{ id: "t1", name: "far", active: false }, { id: "t2", name: "near", active: true }];
+    newWorld({ spaces: [{ id: "s1", name: "shop", active: true, folder, tabs }], panes: [{ pane: "p1", tab: "t1", cwd: far }, { pane: "p2", tab: "t2", cwd: near }] });
+    fakeHerdr();
+    const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+    (new Hive() as any).init({}, context());
+    const asked = world.asked.map(([, args]: [string, string[]]) => args).find(([file]: string[]) => file!.endsWith("/cards.ts"));
+    assert.deepEqual(asked.slice(1), given);
+  });
+}
+
 /** Each row is the labels of an issue in the space of SHOP, and what its row's Tag says, and in which colour. */
 const REPO_TAGS: [name: string, labels: string[], says: string, color: string][] = [
   ["LAB-1", ["Space/shop", "Repo/web"], "web", "muted"],
