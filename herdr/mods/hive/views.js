@@ -11,8 +11,9 @@
 // has no count, since no routine needs anything from you.
 //
 // The right side is narrow in Vibe, between Chat and the Agents panel. When the row
-// doesn't fit, the words scroll sideways in the room that the buttons and the icons
-// leave, so that those always show.
+// doesn't fit, the words give up their room first, and scroll sideways in what the
+// buttons and the icons leave. Where even those don't fit, the end of the row, with the
+// gear, is cut off.
 //
 // The layout has it above the stack with the ten, so it is there in all of
 // them. It reads which one shows from the layout each time it is drawn, since a
