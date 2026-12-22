@@ -87,6 +87,64 @@ When hive reads a factory, or a routine, a file of it that is there and can't be
 
 **Which factories and routines there are is settled before that.** Of those that hive ships, in `factories/` and `routines/` of its own checkout, hive knows only the ones whose `factory.yaml` it can find. So one in a closed folder, or whose `factory.yaml` is a link that leads nowhere, is left out with no problem told. A space's own are the folders in its `factories/`, so a link there that leads nowhere is none.
 
+## Parameters of a prompt
+
+A prompt can declare parameters: places in its text that something else could fill, each with a default. **The way to declare them is Warp's, and not the spec's.** The Open Factory Spec has `params` to fill a parameter, and doesn't say how a prompt declares one. The tags here are those of Warp's public [warpdotdev/factory-components](https://github.com/warpdotdev/factory-components), as its `docs/maintaining.md` gives them:
+
+```
+<slot name="additional_instructions" description="More instructions for this step."/>
+
+<slot name="commit_message" description="How a commit message is written.">
+<default>
+Write a Conventional Commits message.
+</default>
+</slot>
+
+<choice name="issue_link" default="link_only" description="Whether the pull request closes the issue.">
+<when value="link_only" description="Give the link alone.">
+Put no word such as `Closes` before it.
+</when>
+<when value="closes" description="Close the issue on merge.">
+Put `Closes` before it.
+</when>
+</choice>
+```
+
+They work in the prompt of a step, in a file or in `factory.yaml`, and in the text of a `worker.md`, of a factory and of a routine alike. In a gate's `prompt`, or a step's `inputs` or `outputs`, they are plain text.
+
+**The agent reads the default of each parameter, and never a tag:**
+
+- **A slot** gives what is in its `<default>`, or nothing when it has none.
+- **A choice** gives what is in the `<when>` that its `default` names, and nothing of the others.
+- **All other text stays as it is,** but for blank space at the start and the end of the prompt, which hive takes off as ever. A parameter that gives nothing takes its lines out, and leaves one blank line where there was one on each side of it.
+
+hive can't fill a parameter with anything else yet, so it [refuses `params`](#what-hive-refuses-of-020).
+
+**How the tags are written:**
+
+- **Each tag is on a line of its own,** whole, and can be indented, as under a list item. After other text, a list marker or a backtick, it is plain text.
+- **A placeholder is plain text too,** such as a line that starts with `<default branch>` or `<when it fails>`: one of the four names in lowercase, then only other words up to its `>`. With a `=` after one of the words, a `/>` at its end, or no `>` on the line, hive takes it for a tag, and says so when it can't read it.
+- **A slot needs a `name`,** a choice a `name` and a `default`, and each `<when>` a `value`, in quotes. A `description` can be left out. hive passes over any other attribute.
+- **A `<default>` or a `<when>` can be empty,** also as `<default/>` or `<when value="none"/>`. Nothing can be nested in one.
+- **A tag in a code block is a tag there too.** Nothing public says how Warp reads one, so this is hive's own choice. To show a tag as text, put something before it on its line.
+
+A wrong declaration is a problem of the factory, listed with those of its steps and workers, so no card starts with it. Before each comes where it is: the prompt's file, such as `stages/pr.md`, `workers/<name>/worker.md`, or `factory.yaml <step>` for a prompt written there. A file that two steps share has each problem once.
+
+| When | Problem |
+| -- | -- |
+| A choice's `default` names none of its values | `stages/pr.md: its choice issue_link has the default open, which is none of its values` |
+| Two parameters of one prompt have the same name, also a slot and a choice, or a shared worker's and that of the worker that extends it | `stages/pr.md: it declares issue_link twice` |
+| Two `<when>` of a choice have the same value | `stages/pr.md: its choice issue_link has the value closes twice` |
+| A slot or a choice has no `name`, a choice no `default`, or a `<when>` no `value`, also when it is empty | `stages/pr.md: its tag <slot description="More."/> has no name`, or `has no default` or `has no value` |
+| A tag is never closed | `stages/pr.md: its tag <slot name="commit_message"> is never closed` |
+| A closing tag has no opening one | `stages/pr.md: its tag </slot> has no opening one` |
+| A tag is inside a `<default>` or a `<when>` | `stages/pr.md: its tag <slot name="more"/> is inside <default>, which can only have text in it` |
+| Another tag than `<default>` is right inside a slot, or than `<when>` inside a choice | `stages/pr.md: its tag <slot name="more"/> is inside <slot name="commit_message">, which can only have <default> in it` |
+| A `<default>` is in no slot, or a `<when>` in no choice | `stages/pr.md: its tag <default> is in no <slot>` |
+| A slot has two `<default>` | `stages/pr.md: its slot commit_message has more than one <default>` |
+| There is text in a slot outside its `<default>`, or in a choice outside its `<when>`, which no agent would read | `stages/pr.md: its slot commit_message has text outside its <default>: `, and then the first line of it |
+| A line that starts with a tag has other text or another tag on it, or the tag isn't whole, such as one over two lines, a value with no quotes or a word with no value, as in `<slot required name="more"/>` | `stages/pr.md: a tag must be whole and alone on its line, which this isn't: `, and then the line |
+
 ## Imports
 
 A factory, or a routine, can name shared parts in a git repo, in an import file: `imports/<alias>.yaml` or `imports/<alias>.yml` in its folder. The name of the file without its ending is the import's alias.
