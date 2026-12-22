@@ -55,6 +55,24 @@ test("each step runs on its own model, and the main agent carries on one session
   ]);
 });
 
+test("each step works at its agent's effort, also in a session that is carried on, and never at the one in hive's own environment", async (t) => {
+  const folder = copyOfFactoryWithNoModels(t);
+  swap(folder, "factory.yaml", 'model: ""', 'model: "", reasoningLevel: high');
+  swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { reasoningLevel: null }");
+  const mixed = readFactory(folder);
+  setEnv(t, "CLAUDE_CODE_EFFORT_LEVEL", "max");
+  const claude = fakeClaude(t, ["main", "main", "other"].map((session) => answered(session, { status: "done", handoff: "Done." })));
+  const run = newRun("A card", claude.folder);
+  for (const step of ["plan", "build", "review"]) run.handoffs.push(await runStep(mixed, mixed.steps[step]!, run));
+
+  const given = claude.calls().map(({ args, effortLevel }) => [args.filter((arg) => /^--(resume|effort)\b/.test(arg)), effortLevel]);
+  assert.deepEqual(given, [
+    [["--effort=high"], null],
+    [["--resume=main", "--effort=high"], null],
+    [[], null],
+  ]);
+});
+
 test("what the agent says and does is told as it goes, a short line at a time", async (t) => {
   const { checkout } = clonedRepo(t);
   const use = (name: string, input: object) => event("assistant", { type: "tool_use", name, input });

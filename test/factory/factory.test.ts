@@ -335,6 +335,28 @@ test("a step runs on its own model, or else its agent's, or else the factory's",
   assert.deepEqual(models(), ["opus", "opus", "opus", "haiku", "fable", "opus", "opus"]);
 });
 
+/** Each row is the reasoningLevel in workerDefaults, what the reviewer's worker.md has beside its role, and the effort that the reviewer then works at. */
+const EFFORTS: [byDefault: string, own: string, effort: string][] = [
+  ["high", "", "high"],
+  ["high", "model: sonnet", "high"],
+  ["high", "harness: { model: sonnet }", "high"],
+  ["high", "harness: { reasoningLevel: null }", ""],
+  ["high", 'harness: { reasoningLevel: "" }', ""],
+  ["null", "", ""],
+  ...["low", "medium", "high", "xhigh", "max"].map((level): [string, string, string] => ["null", `harness: { reasoningLevel: ${level} }`, level]),
+  ["high", "harness: { reasoningLevel: low }", "low"],
+];
+
+for (const [byDefault, own, effort] of EFFORTS) {
+  test(`with reasoningLevel: ${byDefault} in workerDefaults, a worker with ${own || "no harness"} works at ${effort || "no set"} effort`, (t) => {
+    const folder = copyOfFactoryWithNoModels(t);
+    swap(folder, "factory.yaml", 'model: ""', `model: "", reasoningLevel: ${byDefault}`);
+    swap(folder, "workers/reviewer/worker.md", "workerRole: review", `workerRole: review\n${own}`);
+    const { reviewer, foreman } = readFactory(folder).agents;
+    assert.deepEqual([reviewer!.effort, foreman!.effort], [effort, byDefault === "null" ? "" : byDefault]);
+  });
+}
+
 test("without x-may, a step of the main agent may change and a step of any other may only read", (t) => {
   const folder = copyOfFactory(t);
   const file = path.join(folder, "factory.yaml");
@@ -467,6 +489,14 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
     `factory.yaml plan: its x-tests can only be first, not ${said}`,
   ]),
   ["an agent hive can't run", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: codex }", "workers/reviewer: it runs on codex, and hive can only run claude-code"],
+  ...["ultra", "ultracode"].map((level): [string, string, string, string, string] => [
+    `an agent whose reasoningLevel is ${level}`,
+    "workers/reviewer/worker.md",
+    "workerRole: review",
+    `workerRole: review\nharness: { reasoningLevel: ${level} }`,
+    `workers/reviewer: its reasoningLevel is "${level}", and hive can only give low, medium, high, xhigh or max`,
+  ]),
+  ["a reasoningLevel in workerDefaults that hive can't give", "factory.yaml", 'model: ""', 'model: "", reasoningLevel: ultra', 'factory.yaml workerDefaults: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max'],
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
   ["nothing for a repo", "factory.yaml", "repositories: []", "repositories: [null]", "factory.yaml repositories.0: must be object"],
   ["text for its codeForges", "factory.yaml", "repositories: []", "codeForges: gitlab\nrepositories: []", "factory.yaml codeForges: must be array"],
