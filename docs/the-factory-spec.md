@@ -26,7 +26,7 @@ hive reads no older version beside it. A factory of 0.1 needs only that first li
 
 ## What hive refuses of 0.2.0
 
-The spec 0.2.0 has hooks, and shared settings, blueprints and workers that a factory takes in with `extends`. Of these, hive carries out only a factory's blueprint and workers that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, so hive doesn't pass over the rest: each is a problem of the factory, listed with all its other problems, and the factory, or routine, can't be used.
+The spec 0.2.0 has hooks, a `networkPolicy`, and shared settings, blueprints and workers that a factory takes in with `extends`. Of these, hive carries out only a factory's blueprint and workers that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, so hive doesn't pass over the rest: each is a problem of the factory, listed with all its other problems, and the factory, or routine, can't be used.
 
 hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes of its own, which hive doesn't have, so an agent that was meant to run in one would run on your own computer. `runner: null` names none, and passes.
 
@@ -37,6 +37,8 @@ The spec also lets a factory say where its repos are hosted. hive works with Git
 | `factory.yaml` | `hooks`, also an empty list | `factory.yaml: it has hooks, which hive can't run yet` |
 | `factory.yaml`, in `workerDefaults` | `hooks`, also an empty list | `factory.yaml workerDefaults: it has hooks, which hive can't run yet` |
 | `workers/<name>/worker.md` | `hooks`, also an empty list | `workers/<name>: it has hooks, which hive can't run yet` |
+| `factory.yaml` | `networkPolicy`, also an empty `{}`, but not `null` | `factory.yaml: it has a networkPolicy, which hive can't carry out yet` |
+| `workers/<name>/worker.md` | `networkPolicy`, also an empty `{}`, but not `null` | `workers/<name>: it has a networkPolicy, which hive can't carry out yet` |
 | `factory.yaml`, in `workerDefaults` | `runner`, unless it is `null` | `factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer` |
 | `workers/<name>/worker.md` | `runner`, unless it is `null` | `workers/<name>: it names a runner, and hive runs every agent on this computer` |
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
@@ -60,11 +62,13 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 - **hive's guard,** `src/agent/guard.ts`, which checks the commands of every agent. A new rule there is a change to hive.
 - **The repo's own `.claude/settings.json`,** from the default branch on GitHub. Its hooks run outside the sandbox too, so one that runs a script in the worktree can run what the agent made of it, as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says.
 
+**A `networkPolicy` is refused since it would say what isn't so.** In the spec, a factory with no policy may reach the network, while in hive [a command in the sandbox](what-an-agent-can-do.md) reaches no host, but for `localhost` at a step whose services are up. So `deniedHosts` alone would ask hive to open the network to those commands. And `{}`, which in the spec denies all egress but the platform's, would be false in hive, since not all that an agent does is in that sandbox. The tests that `hive test` runs can reach any host, the `git` and `gh` commands that need your sign-in reach GitHub, and the web tools of a step with [`x-web: true`](step-keys.md#letting-a-step-use-the-web) reach the web. Taking the key out changes none of this. `networkPolicy: null` sets nothing, so it passes.
+
 **A routine can't extend anything yet.** Its problems are `factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet`, `workers/<name>: it extends a shared worker, which hive can't read yet`, and `imports/base.yaml: a routine can't use what it imports yet` for each import file with nothing else wrong.
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
-Every other key of the spec that hive doesn't read, such as `mcpServers` or `networkPolicy`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. `scorerDefaults` is left alone too, also with a `runner` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+Every other key of the spec that hive doesn't read, such as `mcpServers`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. `scorerDefaults` is left alone too, also with a `runner` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
 ## Files that can't be read
 
@@ -126,10 +130,12 @@ base: johngaynor/hive-factories at 131a6e04ef01c287967a0470a55a9cf48b05b907, its
 - **An import with a `path`** has it in its line, as above, and one without has only the commit's folder. When the commit has no such folder, that is a problem: `<file>: <owner>/<repo> at <sha> has no folder <path>`. A link in the repo doesn't count as a folder, since it can lead out of the commit.
 - **When git can't fetch a commit,** the problem ends with the last line that git printed: `<file>: git couldn't fetch <sha> of <owner>/<repo>: `.
 - **When GitHub gives no answer or can't be reached,** hive tries up to 3 times in all: 15 seconds each for the first two and 60 for the last, with a pause of 2 seconds between them. The problem then ends with `it gave no answer in 60 seconds, the last of 3 tries`, or with what git printed and `, the last of 3 tries`. A refusal isn't tried again.
-- **Such a stall adds up.** Each import that isn't fetched yet can take about a minute and a half, one after the other, each time that hive expands the factory. So two of them can hold a pass of the watch for about three minutes. `hive factories` and Herdr's Factories tab expand every space's own factories, and the one that a space uses twice.
+- **Such a stall adds up.** Each import that isn't fetched yet can take about a minute and a half, one after the other, each time that hive expands the factory. So two of them can hold a pass of the watch for about three minutes. The imports of an import count too, and hive knows of them only once that one is fetched. So with GitHub down, a chain stops at its first commit that isn't fetched yet, after about a minute and a half. When each is answered only on its last try, a chain of three holds a pass for about four and a half minutes. What was fetched is kept, so the next pass asks only for the rest. `hive factories` and Herdr's Factories and All spaces tabs expand every space's own factories, and the one that a space uses twice. For cards under way, a pass tries each factory that it can't expand only once, however many cards go through it.
+- **To show a card under way, or the tests that it runs, Herdr never fetches what the card's factory imports,** since it reads them again and again. While such an import isn't fetched, the card is stuck there, and its text is the first problem of its factory, such as `<folder> can't be used: <file>: <sha> of <owner>/<repo> isn't fetched yet`. That stays so until something else has fetched it, such as a pass of the watch or `hive resume`. What the tabs expand of each space's own factories, as said above, does fetch.
 - **When hive can't make, read or write its folders there,** such as with a file in the place of one, the problem is `<file>: hive can't keep <owner>/<repo> in ~/.hive/sources: `, and then why.
 - **With a problem, it says `<folder>'s imports can't be used:`,** lists each one, and exits with 1. It fetches nothing while any import file has a problem.
 - **With no import files,** it says `<folder> imports nothing.`
+- **It fetches only the folder's own imports,** and not those that an imported factory has itself. hive fetches these when it expands the factory.
 - **It doesn't read `factory.yaml`,** so it also works on a factory that `hive show` refuses.
 - **It isn't needed before a card starts,** since hive fetches what isn't there yet whenever it expands a factory, as the next part says.
 - **git asks for no name or password,** neither in the terminal nor through an askpass program. For a repo that needs a sign-in, it takes one that your credential helper has saved, and with none the fetch fails.
@@ -211,11 +217,23 @@ blueprint:
 
 What isn't written of a gate stays as the import has it. `gateOverrides` can't set an `x-label`, which the spec's schema refuses there.
 
+**The factory that is imported can import and extend too,** at any depth. So a team's `strict`, which extends `default` and changes its reviewer, can be extended in turn, with no need to repeat what it changed.
+
+- **hive expands the inner factory first,** as it would for a card of its own, and the outer one extends what that gave. So `staffing`, `workers` and `gateOverrides` go by the steps, workers and gates that the inner factory has once it is expanded.
+- **A worker that the inner factory imports can be selected too,** as one of the inner factory's own. The blueprint still goes by the last folder of the import's `path`.
+- **An inner import file goes by [the same rules](#imports) as an outer one,** such as a commit by its 40-character SHA. What is wrong with it is a problem of the outer factory, after the chain that leads to it: `imports/base.yaml: acme/parts at <sha>: imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`.
+- **A chain can't come back to a factory that it has already been through,** which is the same repo, commit and `path`, with the owner and the repo in any capitals. hive looks for that before it fetches any import of a factory, and fetches none of them when one comes back.
+- **What hive can't read yet, it refuses in an inner factory too:** a step that extends, `extends` for settings, `params`, and the spec's own parts under `warp/` and `team/`.
+
 **hive expands such a factory into a plain one,** with no `extends`, no `staffing`, no `workers` in its blueprint, no `gateOverrides` and no `imports/`, and a card goes through that. It does so for `hive run`, the watch, `hive show`, `hive factories`, `hive space new` and `hive space factory`. A factory that imports and extends nothing is read from its own folder, as ever.
 
 - **Each expanded factory has a folder of its own,** `~/.hive/expanded/<hash>/`, where the hash is the SHA-256 of its files. hive writes it into a folder beside that one, which gets its name only once all the files are there and hive has read them as a factory with no problem. The same files always give the same folder, and hive never changes one.
-- **What is expanded once isn't expanded again.** A `.json` file beside the folders keeps which one a factory's own files gave, so hive needs neither the network nor the fetched copy again until one of those files changes. A newer hive that refuses more, or makes something else of the same files, expands it again.
+- **What is expanded once isn't expanded again.** A `.json` file beside the folders keeps which one a factory's own files gave, so hive needs neither the network nor the fetched copy again until one of those files changes. An inner factory that imports or extends something has a folder and such a file of its own, so two factories that extend it have it expanded only once. A newer hive that refuses more, or makes something else of the same files, expands it again.
 - **A card stays with the folder that it started with,** and so do its sub-issues and what its merge starts, as [Spaces](spaces.md#spaces) says. A change to the factory, such as a newer commit in its import file, counts for the next card.
+- **A card under way goes on when its factory comes to extend an import.** A card that started through a factory that extends nothing is saved with that factory's own folder. The hive that runs a card's steps reads the factory once, as it starts, and runs them all with that. So a card whose hive is running goes on with the old steps until that hive ends. When the folder has become one that extends, the next pass of the watch, `hive resume` or `hive answer` expands it, saves the card with the expanded folder, and has it go on from where it is. A pass does so for each card that no hive runs, also one that waits for you, is stopped or is at its pull request, unless its worktree is on no branch, its pull request has merged or can't be read. From then on the card stays with that folder, as any other card does, and hive still says whose factory it is.
+- **What looks at a card while its hive runs reads the factory anew each time,** though the steps don't. So `hive test` in a step takes the step's `x-services` and `x-tests`, and the `x-card` label for a flaky test, from what the folder expands to by then. While that can't be used, or lacks a step that the card has been at or goes to, `hive test` ends with that problem before any test runs, and the watch's list and Herdr show the problem in place of the step that runs.
+- **When hive can't expand it as the card is to go on,** such as while GitHub can't be reached, the card takes no step and is left as it was. `hive resume` and the watch's list say `<folder> can't be used:` and each problem. The next pass, or the next `hive resume`, tries again.
+- **When what it expands to lacks a step that the card has been at or goes to,** the card is left as it was too, and they say `<name> has no step <step> any more, so this run can't go on. Start it again.` It also goes on once the factory's own folder gives one that has the step.
 - **Nothing removes these folders.** When you delete one by hand, a card under way through it can't go on: `factory.yaml: there isn't one in <folder>`.
 - **No agent can write there,** or read it, as with what is fetched.
 
@@ -241,12 +259,13 @@ These are problems of the factory, beside those of its import files above. `<rep
 | -- | -- |
 | An import selects a blueprint and has no `path` | `<file>: it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder` |
 | There is no `factory.yaml` in the import's folder, also when it selects only workers | `<file>: <repo> has no factory.yaml in <path>` |
-| The factory there can't be used itself | `<file>: the factory in <path> of <repo> can't be used:`, and then each of its problems as `<file>: <problem>` |
+| The factory there can't be used itself, and imports and extends nothing | `<file>: the factory in <path> of <repo> can't be used:`, and then each of its problems as `<file>: <problem>` |
 | hive can't look into its folder, such as when it was closed after it was fetched | `<file>: the factory in <path> of <repo> can't be read: `, and then why |
-| It has an `imports`, or an `extends` anywhere | `<file>: the factory in <path> imports something itself, which hive can't follow yet` |
+| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it has params, which hive can't read yet`. At each depth, one more `<file>: <repo>: ` comes before it |
+| An import leads back to a factory that the chain has already been through | `<file>: it comes back to a factory that it has already been through: acme/one at <sha>, its folder factories/a, then acme/two at <sha>, its folder factories/b, then acme/one at <sha>, its folder factories/a`, after the `<file>: <repo>: ` of each factory on the way, as above |
 | The import selects a blueprint of another name than its folder's | `<file>: it selects the blueprint strict, and <path> gives only default` |
 | It selects a worker that isn't there | `<file>: it selects the worker auditor, and <path> has no workers/auditor/worker.md` |
-| A file that hive would read there, or a folder on the way to it, is a link, also of a worker that isn't selected | `<file>: stages/plan.md in <path> is a link, and hive takes only files` |
+| A file that hive would read there, or a folder on the way to it, is a link, also an import file, or the `worker.md` of a worker that isn't selected | `<file>: stages/plan.md in <path> is a link, and hive takes only files` |
 | One import selects two workers whose names are the same on a Mac, such as in other capitals | `<file>: it selects the workers reviewer and Reviewer, which are one on a Mac` |
 | Two imports select a worker of the same name, also in other capitals | `imports/other.yaml: it selects the worker reviewer, which imports/base.yaml selects too` |
 | A worker of the factory's own has the name of one that an import selects, also in other capitals, and doesn't extend the one of exactly that name | `workers/reviewer: imports/base.yaml selects a worker of that name too` |

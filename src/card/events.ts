@@ -13,6 +13,7 @@ import { sourceOf } from "./source.ts";
 import { readLines } from "./log.ts";
 import { hiveFolder, save, writeOwn } from "../files.ts";
 import { lock } from "../lock.ts";
+import { plain } from "../plain.ts";
 import type { Run } from "./run-types.ts";
 import { readSeen } from "../watch/file.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
@@ -79,7 +80,7 @@ export function noteEvent(event: EventName, fields: () => EventFields): void {
   } catch (error) {
     if (said) return;
     said = true;
-    console.error(`hive couldn't write to ${file}, so it notes no events for now: ${wrongWith(error)}`);
+    console.error(plain(`hive couldn't write to ${file}, so it notes no events for now: ${wrongWith(error)}`));
   }
 }
 
