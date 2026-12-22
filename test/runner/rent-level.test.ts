@@ -12,8 +12,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import type { TestContext } from "node:test";
+import { USAGE } from "../../src/cli/usage.ts";
 import { lock } from "../../src/lock.ts";
+import { levelNow, setLevel } from "../../src/runner/level.ts";
 import { switchMachine } from "../../src/runner/off.ts";
+import { momentOf } from "../../src/runner/prices.ts";
 import { HOST, PROTOCOL, asText, ask, dispatcherFile, tokenHere } from "../../src/runner/reach.ts";
 import type { Line } from "../../src/runner/reach.ts";
 import { decide } from "../../src/runner/scaler.ts";
@@ -23,6 +26,7 @@ import { CLI, LIMIT, dispatchHere, ownHome, repoWithFile, startTest, test, until
 import type { Here } from "../dispatching.ts";
 import { cloudAws, fakeAws } from "../fake-aws.ts";
 import type { AwsAnswer, Cloud } from "../fake-aws.ts";
+import { setEnv } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { MINUTE, switchOff } from "./dispatcher-shared.ts";
 
@@ -161,6 +165,14 @@ const names = (count: number) => Array.from({ length: count }, (_, i) => `rent-$
 const sorted = (all: string[]) => [...all].sort();
 const allEnded = (runs: HandedIn[]) => until("every run has ended", () => runs.every(({ hasEnded }) => hasEnded()));
 const isFree = (name: string) => async () => (await standsHere())!.machines.some((one) => one.name === name && one.state === "idle");
+
+/** Waits until the machine, which has no run any more, is given back by the rules of off: within a minute by the test's clock, where low takes 3. The first look can come before its worker has asked for another run. */
+async function givenBackAtOnce({ cloud, look }: Scene, name: string): Promise<void> {
+  let leaving: string[] = [];
+  for (let looks = 0; looks < 4 && leaving.length === 0; looks++) leaving = await look();
+  assert.deepEqual(leaving, [name], "it is given back within a minute");
+  await until("it is terminated", () => cloud.terminated().length > 0);
+}
 
 /** Each row is a level, or null when none was set, how many runs wait, how many machines are rented for them, and how long each has no run before it is given back. */
 const AT_LEVELS: [level: string | null, waiting: number, rents: number, idle: number][] = [
@@ -525,7 +537,8 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
   [
     "with no level set, a machine that was rented by hand is given back as soon as it has no run, and one without the tag stays",
     null,
-    async ({ cloud, look, works, handsIn }) => {
+    async (scene) => {
+      const { cloud, look, works, handsIn } = scene;
       for (const [name, isTagged] of [["rent-1", true], ["rent-2", false]] as const) cloud.add(name, isTagged);
       writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n0.16 ubuntu@rent-2\n");
       const machine = await works("ubuntu@rent-1");
@@ -539,10 +552,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       machine.passAll();
       await allEnded([run]);
       await until("it has no run", isFree("ubuntu@rent-1"));
-      await until("it is terminated", async () => {
-        await look(); // The first can come before the worker has asked for another run.
-        return cloud.terminated().length > 0;
-      });
+      await givenBackAtOnce(scene, "rent-1");
       await machine.leave();
       await look();
       await look();
@@ -585,6 +595,83 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await handsIn("b");
       await look();
       assert.deepEqual(cloud.launched(), ["rent-2"]);
+    },
+  ],
+  [
+    "a level set for 30 minutes has a machine rented for a run that waits, and after that the level is off again and the machine is given back once it has no run",
+    "off",
+    async (scene) => {
+      const { cloud, look, works, handsIn } = scene;
+      await busyMini(scene);
+      const run = await handsIn("a");
+      await look();
+      assert.deepEqual(cloud.launched(), []);
+      await setLevel("low", "30m");
+      await look();
+      assert.deepEqual(cloud.launched(), ["rent-1"]);
+      const machine = await works("ubuntu@rent-1");
+      await until("rent-1 has the run", () => machine.has() !== null);
+      assert.deepEqual([await look(30 * MINUTE - LOOK - SECOND), levelNow()], [[], "low"]);
+      assert.deepEqual([await look(), levelNow()], [[], "off"]);
+      machine.passAll();
+      await allEnded([run]);
+      await until("it has no run", isFree("ubuntu@rent-1"));
+      await givenBackAtOnce(scene, "rent-1");
+      assert.deepEqual([cloud.launched(), cloud.terminated()], [["rent-1"], ["rent-1"]]);
+    },
+  ],
+  [
+    "a dispatcher that starts again within the time of a level goes on with it until the same moment",
+    "off",
+    async (scene) => {
+      const { cloud, look, pass, works, handsIn } = scene;
+      await setLevel("low", "30m");
+      pass(10 * MINUTE);
+      await scene.again();
+      await busyMini(scene);
+      await handsIn("a");
+      await look();
+      assert.deepEqual(cloud.launched(), ["rent-1"]);
+      const machine = await works("ubuntu@rent-1");
+      await until("rent-1 has the run", () => machine.has() !== null);
+      await handsIn("b");
+      await look(20 * MINUTE - LOOK - SECOND);
+      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"], "the level holds for one more second");
+      await handsIn("c");
+      await look();
+      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+    },
+  ],
+  [
+    "a dispatcher that starts again after the time of a level goes by the level before",
+    "off",
+    async (scene) => {
+      const { cloud, look, pass, handsIn } = scene;
+      await setLevel("low", "30m");
+      pass(30 * MINUTE);
+      await scene.again();
+      await busyMini(scene);
+      await handsIn("a");
+      await look();
+      await look();
+      assert.deepEqual(cloud.launched(), []);
+    },
+  ],
+  [
+    "a level for a while also ends on time when its file can't be understood any more by then",
+    "off",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      await busyMini(scene);
+      await setLevel("low", "30m");
+      await look();
+      writeFileSync(dispatcherFile("rent-level"), "fast\n");
+      await handsIn("a");
+      await look();
+      assert.deepEqual(cloud.launched(), ["rent-1"], "the level is still low");
+      await handsIn("b");
+      await look(30 * MINUTE);
+      assert.deepEqual(cloud.launched(), ["rent-1"]);
     },
   ],
   [
@@ -679,6 +766,31 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
 
 for (const [what, level, play] of SCENES) test(what, async (t) => play(await sceneOf(t, level), t));
 
+/** Each row is the levels that are set, each with the minute at which it is and the time that it is set for, if any, and then which level holds at some minutes. */
+const IN_TURN: [what: string, sets: [minute: number, level: string, time?: string][], holds: [minute: number, level: string][]][] = [
+  ["a level for a while over none", [[0, "low", "30m"]], [[0, "low"], [29.99, "low"], [30, "off"]]],
+  ["a level without a time over one for a while", [[0, "low", "2h"], [10, "moderate"]], [[10, "moderate"], [120, "moderate"], [9_999, "moderate"]]],
+  ["a level for a shorter while over one for a longer while", [[0, "moderate", "2h"], [10, "low", "30m"]], [[10, "low"], [39.99, "low"], [40, "moderate"], [119.99, "moderate"], [120, "off"]]],
+  ["a level for a longer while over one for a shorter while", [[0, "moderate"], [0, "low", "30m"], [10, "off", "2h"]], [[10, "off"], [30, "off"], [129.99, "off"], [130, "moderate"]]],
+];
+
+for (const [what, sets, holds] of IN_TURN) {
+  test(`${what} holds for its time, and then the one before does`, async (t) => {
+    ownHome(t, "exit 0");
+    const start = Date.now();
+    t.mock.timers.enable({ apis: ["Date"], now: start });
+    for (const [minute, level, time] of sets) {
+      t.mock.timers.setTime(start + minute * MINUTE);
+      await setLevel(level, time);
+    }
+    const held = holds.map(([minute]) => {
+      t.mock.timers.setTime(start + minute * MINUTE);
+      return [minute, levelNow()];
+    });
+    assert.deepEqual(held, holds);
+  });
+}
+
 const NOW = 1_000 * MINUTE;
 const run = (more: Partial<RunFact> = {}): RunFact => ({ of: "a", isTaken: false, isWanted: true, hasFree: false, isRuledOut: () => false, ...more });
 /** That the run may not go to rent-1. */
@@ -755,6 +867,9 @@ const NO_SIGN_IN = "Unable to locate credentials";
 /** An answer of aws with two machines. */
 const TWO: AwsAnswer = { prints: { Reservations: [{ Instances: names(2).map((name) => ({ InstanceId: `i-${name}`, InstanceType: "c8g.2xlarge", LaunchTime: "2026-12-22T14:02:00+00:00", State: { Name: "running" }, Tags: [{ Key: "hive-rent", Value: "yes" }, { Key: "Name", Value: name }] })) }] } };
 
+/** An answer of aws with none. */
+const NONE: AwsAnswer = { prints: { Reservations: [] } };
+
 /** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, what the dispatcher says of how it rents, or 500 for an error, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
 interface Around {
   file?: string | null;
@@ -763,8 +878,41 @@ interface Around {
   aws?: AwsAnswer;
 }
 
-/** Each row is what is there, the level that the command is given, or none, how it ends, the file with the level then, and how often it calls aws. The test's home folder is ~ in what it says. */
-const SAYS: [what: string, around: Around, level: string | null, ends: { status: number; stdout: string; stderr: string }, file: string | null, calls: number][] = [
+interface Ended {
+  status: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs hive rent level with those arguments, and gives back how it ends, with ~ for the test's home folder. Its local time is that of Kolkata. */
+function rentLevel(t: TestContext, args: string[]): Promise<Ended> {
+  setEnv(t, "TZ", "Asia/Kolkata");
+  return new Promise((resolve) => {
+    execFile(process.execPath, [CLI, "rent", "level", ...args], { timeout: LIMIT, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
+      const [out, err] = [stdout, stderr].map((text) => text.replaceAll(process.env.HOME!, "~"));
+      resolve({ status: error === null ? 0 : (error.code as number), stdout: out!, stderr: err! });
+    });
+  });
+}
+
+/** What hive says of a level that holds until then, from what it says of one with no end. */
+const until1602 = (said: string, next: string) => said.replace(":", ` until 22 Dec 16:02, and then ${next}:`);
+const AT_1602 = "2099-12-22T10:32:00.000Z"; // By the clock of Kolkata.
+const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive and off. Set one with hive rent level <level>.\n";
+
+/** Each row is what is there, what the command is given, or null for nothing, how it ends, the file with the level then, and how often it calls aws. The test's home folder is ~ in what it says. */
+const SAYS: [what: string, around: Around, given: string | string[] | null, ends: Ended, file: string | null, calls: number][] = [
+  ["says until when a level for a while holds, and which one is next", { file: `low ${AT_1602}\noff\n`, aws: NONE }, null, { status: 0, stdout: `${until1602(LOW, "off")}No machine is rented.\n${NO_DISPATCHER}`, stderr: "" }, `low ${AT_1602}\noff\n`, 1],
+  ["says until when off holds", { file: `off ${AT_1602}\nlow\n` }, null, { status: 0, stdout: `${until1602(OFF, "low")}No machine is rented.\n${NO_DISPATCHER}`, stderr: "" }, `off ${AT_1602}\nlow\n`, 0],
+  ["says which level for a while is next", { file: `low ${AT_1602}\nmoderate 2099-12-23T10:32:00.000Z\noff\n`, aws: NONE }, null, { status: 0, stdout: `${until1602(LOW, "moderate")}No machine is rented.\n${NO_DISPATCHER}`, stderr: "" }, `low ${AT_1602}\nmoderate 2099-12-23T10:32:00.000Z\noff\n`, 1],
+  ["says no time once that of a level for a while is over", { file: "low 2020-12-22T10:32:00.000Z\noff\n" }, null, { status: 0, stdout: `${OFF}No machine is rented.\n${NO_DISPATCHER}`, stderr: "" }, "low 2020-12-22T10:32:00.000Z\noff\n", 0],
+  ...[`low ${AT_1602}\n`, "low soon\noff\n", "low\noff\n", `fast ${AT_1602}\noff\n`, `low ${AT_1602} more\noff\n`, "low 2099-12-22\noff\n", ""].map((file): (typeof SAYS)[number] => [`says so when the file has ${JSON.stringify(file)}`, { file }, null, { status: 1, stdout: "", stderr: NO_LEVEL }, file, 0]),
+  ["sets a level with no end over one for a while", { file: `low ${AT_1602}\noff\n` }, "moderate", { status: 0, stdout: MODERATE + NO_DISPATCHER, stderr: "" }, "moderate\n", 0],
+  ...["0m", "-1h", "1.5h", "2", "2d", "h", "02h", `${"9".repeat(20)}h`].map((time): (typeof SAYS)[number] => [`refuses the time ${time}`, { file: "moderate\n" }, ["low", "--for", time], { status: 1, stdout: "", stderr: `hive rent level can't be set for ${time}. Give a whole number from 1 up with m or h, as in 30m or 2h.\n` }, "moderate\n", 0]),
+  ["refuses a level that is none before its time", { file: "low\n" }, ["fast", "--for", "0m"], { status: 1, stdout: "", stderr: "There is no level called fast. The levels are low, moderate, aggressive and off.\n" }, "low\n", 0],
+  ["sets no level for a while when the file can't be read, since what holds after it isn't known", { file: "a folder" }, ["low", "--for", "2h"], { status: 1, stdout: "", stderr: "The level at which the dispatcher rents can't be read from ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, read\n" }, "a folder", 0],
+  ["sets no level for a while over a word that is none, since what holds after it isn't known", { file: "fast\n" }, ["low", "--for", "2h"], { status: 1, stdout: "", stderr: NO_LEVEL }, "fast\n", 0],
+  ...[["--for"], ["low", "--for"], ["low", "--for", ""], ["--for", "2h"], ["--for", "2h", "low"], ["low", "2h"], ["low", "for", "2h"], ["low", "--for", "2h", "more"]].map((args): (typeof SAYS)[number] => [`${args.map((arg) => arg || '""').join(" ")} prints the usage`, { file: "moderate\n" }, args, { status: 2, stdout: "", stderr: `${USAGE}\n` }, "moderate\n", 0]),
   ["sets low", { dispatcher: { renting: { rented: 0, why: null } } }, "low", { status: 0, stdout: LOW, stderr: "" }, "low\n", 0],
   ["sets moderate", { file: "low\n", dispatcher: { renting: { rented: 0, why: null } } }, "moderate", { status: 0, stdout: MODERATE, stderr: "" }, "moderate\n", 0],
   ["sets aggressive", { file: "low\n", dispatcher: { renting: { rented: 0, why: null } } }, "aggressive", { status: 0, stdout: AGGRESSIVE, stderr: "" }, "aggressive\n", 0],
@@ -788,7 +936,7 @@ const SAYS: [what: string, around: Around, level: string | null, ends: { status:
   ["says so when the level can't be saved", { file: "a folder" }, "low", { status: 1, stdout: "", stderr: "The level can't be saved to ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, rename '~/.hive/dispatcher/rent-level.new' -> '~/.hive/dispatcher/rent-level'\n" }, "a folder", 0],
 ];
 
-for (const [what, { file = null, dispatcher, hasPrice = false, aws = "never" }, level, ends, after, calls] of SAYS) {
+for (const [what, { file = null, dispatcher, hasPrice = false, aws = "never" }, given, ends, after, calls] of SAYS) {
   test(`hive rent level ${what}`, async (t) => {
     if (dispatcher === undefined) ownHome(t, "exit 0");
     else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify({ workers: [], waiting: [], ...(dispatcher === 500 ? {} : dispatcher) })));
@@ -799,14 +947,22 @@ for (const [what, { file = null, dispatcher, hasPrice = false, aws = "never" }, 
     if (hasPrice === "a folder") mkdirSync(dispatcherFile("prices"));
     else if (hasPrice) writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-2\n");
     const called = fakeAws(t, aws);
-    const ended = await new Promise((resolve) => {
-      execFile(process.execPath, [CLI, "rent", "level", ...(level === null ? [] : [level])], { timeout: LIMIT, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
-        const [out, err] = [stdout, stderr].map((text) => text.replaceAll(process.env.HOME!, "~"));
-        resolve({ status: error === null ? 0 : error.code, stdout: out, stderr: err });
-      });
-    });
-    assert.deepEqual(ended, ends);
+    assert.deepEqual(await rentLevel(t, given === null ? [] : [given].flat()), ends);
     if (after !== "a folder") assert.equal(existsSync(at) ? readFileSync(at, "utf8") : null, after);
     assert.equal(called().length, calls);
+  });
+}
+
+for (const [time, lasts] of [["2h", 120 * MINUTE], ["1m", MINUTE]] as const) {
+  test(`hive rent level low --for ${time} sets low until then, and says until when`, async (t) => {
+    ownHome(t, "exit 0");
+    const before = Date.now();
+    const ended = await rentLevel(t, ["low", "--for", time]);
+    const after = Date.now();
+    const file = readFileSync(dispatcherFile("rent-level"), "utf8");
+    const [, moment] = /^low (\S+)\noff\n$/.exec(file) ?? assert.fail(file);
+    const ends = Date.parse(moment!);
+    assert.ok(ends >= before + lasts && ends <= after + lasts, file);
+    assert.deepEqual(ended, { status: 0, stdout: LOW.replace(":", ` until ${momentOf(ends)}, and then off:`) + NO_DISPATCHER, stderr: "" });
   });
 }

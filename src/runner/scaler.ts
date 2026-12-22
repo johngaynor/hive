@@ -6,7 +6,7 @@
 // Nothing here holds up the dispatcher or ends it: what fails is said once, and
 // tried again later.
 
-import { LEVELS, levelNow } from "./level.ts";
+import { LEVELS, NEVER_SET, levelAt, readLevels } from "./level.ts";
 import type { Level } from "./level.ts";
 import { SwitchedOn, giveBack, mayBeRented, mayHaveRented, rentUpTo, rentedInstances, workerOn } from "./instances.ts";
 import type { Instance } from "./instances.ts";
@@ -162,9 +162,10 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   let began = Date.now();
   const stopping = new AbortController();
   const { signal } = stopping;
-  let level: Level = "off";
+  /** The levels as it last read them. A level that was set for a while ends by the clock, also when the file can't be read by then. */
+  let levels = NEVER_SET;
   try {
-    level = levelNow(); // The spare is asked for before the first look too.
+    levels = readLevels(); // The spare is asked for before the first look too.
   } catch {
     // The first look says why.
   }
@@ -232,12 +233,12 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
 
   const lookNow = async () => {
     try {
-      level = levelNow();
+      levels = readLevels();
       failed.delete("level");
     } catch (error) {
-      fails("level", error); // The level stays as it was.
+      fails("level", error); // The levels stay as they were.
     }
-    if (level === "off" && !mayHaveRented()) {
+    if (levelAt(levels, Date.now()) === "off" && !mayHaveRented()) {
       failed.delete("list");
       failed.delete("rent");
       [rented, isListed] = [[], true];
@@ -257,6 +258,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     const machines = machinesIn(instances);
     [rented, isListed] = [machines.map(({ name }) => name), true];
     for (const name of [...failed.keys()]) if (name.startsWith("give back ") && !rented.includes(name.slice("give back ".length))) failed.delete(name);
+    const level = levelAt(levels, Date.now()); // It may have ended while AWS answered.
     const { rent, idle, silent } = decide(level, now, machines, Date.now(), used);
     for (const name of idle) startGivingBack(name, false);
     for (const name of silent) startGivingBack(name, true);
@@ -268,7 +270,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     /** Asked anew once no other hive rents, since one may have just then. */
     const many = (there: Instance[]) => {
       const then = facts();
-      return then === null ? 0 : decide(level, then, machinesIn(there), Date.now(), used).rent;
+      return then === null ? 0 : decide(levelAt(levels, Date.now()), then, machinesIn(there), Date.now(), used).rent;
     };
     /** Whether a run that waits may not go to a machine of that name, such as one that couldn't be started on the machine that had it before. */
     const avoids = (name: string) => waitingIn(facts()?.runs ?? []).some((run) => !mayGoTo(run, workerOn(name)));
@@ -303,7 +305,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     state: () => {
       const now = facts();
       const names = known();
-      const spare = now !== null && isInUse(now, names) ? sparesOf(level, now.workers, names.filter((name) => !leaving.has(name))).length : 0;
+      const spare = now !== null && isInUse(now, names) ? sparesOf(levelAt(levels, Date.now()), now.workers, names.filter((name) => !leaving.has(name))).length : 0;
       return { rented: isListed ? rented.length : null, why: failed.get("list")?.why ?? failed.get("rent")?.why ?? null, ...(spare === 0 ? {} : { spare }) };
     },
     stop: async () => {
