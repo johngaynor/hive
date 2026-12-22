@@ -273,6 +273,7 @@ for (const [what, args, where, code, says] of NO_STEP) {
     assert.deepEqual(leftOutputs(checkout), []);
     assert.equal(existsSync(outputOf(folder)), false, "no run has printed anything");
     assert.equal(claude.calls().length, 0);
-    assert.deepEqual(readRun(folder)!.handoffs, handoffs, "none is marked as resumed");
+    const left = readRun(folder)!.handoffs.map(({ noted, ...handoff }) => handoff); // That the events file has the question is all that may be new.
+    assert.deepEqual(left, handoffs, "no hand-off is added, or marked as resumed");
   });
 }
