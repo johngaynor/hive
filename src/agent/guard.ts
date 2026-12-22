@@ -518,7 +518,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       const at = command.indexOf("\n", i);
       tokens.push({ kind: "op", text: "#" });
       i = at < 0 ? command.length : at;
-    } else if (command.startsWith("((", i) && word === null && open.at(-1) !== "pattern" && (begins || isWord(tokens.at(-1), /^(for|then|do|else|elif|\{)$/))) {
+    } else if (command.startsWith("((", i) && word === null && open.at(-1) !== "pattern" && (begins || isWord(tokens.findLast((token) => token.kind !== "redir"), /^(for|if|while|until|then|do|else|elif|\{|\}|\]\])$/))) {
       const w: Word = { kind: "word", text: ":", raw: ":", quoted: false, expands: false, braces: false, inner: [] }; // Arithmetic runs nothing but its substitutions.
       i = arithmeticEnd(command, i + 2, true, w.inner);
       tokens.push(w, { kind: "op", text: ";" }); // A command can follow it with nothing between them, as in `for ((…)) do`.
@@ -633,9 +633,12 @@ const CLOSES = new Set(["]]", "}"]);
 
 /**
  * The commands among the tokens, each with the words and redirections between
- * two operators. What follows a word of CLOSES is given as a command too, once
- * for each command. The whole stays, since such a word can also be only an
- * argument, as in `git commit -m ]] -n`, which cut in two would hide its option.
+ * two operators. What follows each word of CLOSES is given as a command too, up
+ * to the end of the whole, with the redirections between them. The whole stays,
+ * and none ends at a later such word, since that can also be only an argument,
+ * as in `git commit -m ]] -n`, which cut in two would hide its option. What
+ * follows one spends the budget, since many of them would make the work grow
+ * with the square of the words.
  */
 function commandsIn(tokens: Token[]): Token[][] {
   const commands: Token[][] = [[]];
@@ -643,11 +646,23 @@ function commandsIn(tokens: Token[]): Token[][] {
     if (token.kind === "op") commands.push([]);
     else commands.at(-1)!.push(token);
   }
-  const closes = (token: Token | undefined) => token?.kind === "word" && CLOSES.has(token.raw);
+  const closes = (token: Token) => token.kind === "word" && CLOSES.has(token.raw);
   return commands.flatMap((command) => {
     if (command.length === 0) return [];
-    const after = command.findIndex((token, at) => token.kind === "word" && !closes(token) && closes(command[at - 1]));
-    return after < 0 ? [command] : [command, command.slice(after)];
+    const given = [command];
+    let next: Token | undefined; // The first word after `at`.
+    let size = 0; // How long all that is after `at` is.
+    for (let at = command.length - 1; at >= 0; at--) {
+      const token = command[at]!;
+      if (closes(token) && next !== undefined && !closes(next)) {
+        budget -= size;
+        if (budget < 0) break; // judge() refuses the command then.
+        given.push(command.slice(at + 1));
+      }
+      if (token.kind === "word") next = token;
+      size += 1 + (token.kind === "word" ? token.raw.length : token.kind === "redir" ? (token.target?.raw.length ?? 0) + (token.heredoc?.body.length ?? 0) : 0);
+    }
+    return given;
   });
 }
 
@@ -762,7 +777,7 @@ const judged = new Map<string, boolean>();
 /** What `gitReadsOf` said of each command, by whether a command before it may have moved and whether a variable was set for it, so that each is read once. */
 const readsSaid = new Map<string, string | null>();
 
-/** How many characters `isGuarded` and `gitReadsOf` may still be given for the command that `judge()` is given, which it sets. A command can name commands within commands, as a wrapper of quoted words, which the guard reads again at each level, so no shape of its words could take more of the guard's time than this. Past it, `isGuarded` says yes to all, `gitReadsOf` refuses, and `judge()` refuses the command, and says why. A guard that answers too late can't say why, and before Claude Code v2.1.295 it refuses nothing. */
+/** How many characters `isGuarded` and `gitReadsOf` may still be given, and `commandsIn`, `xargsRuns` and `withWords` may still give, for the command that `judge()` is given, which it sets.A command can name commands within commands, as a wrapper of quoted words, which the guard reads again at each level, so no shape of its words could take more of the guard's time than this. Past it, `isGuarded` says yes to all, `gitReadsOf` refuses, and `judge()` refuses the command, and says why. A guard that answers too late can't say why, and before Claude Code v2.1.295 it refuses nothing. */
 let budget = Infinity;
 
 /** What `judge()` lets the guard read again of a command of this length: a few times the command itself, and enough for every command that an agent writes. */
@@ -1163,7 +1178,7 @@ function namesStdin({ text, expands, inner }: Word): boolean {
   return could || /(^|\/)(dev\/(stdin|fd\/)|proc\/[^/]+\/fd\/)/.test(file) || inner.some((command) => GIVES_STDIN.test(command));
 }
 
-/** The command that the shell at `at` is given by `-c`, if any, and whether it takes commands from its stdin. It does unless it clearly has a script or a command that doesn't, or is only asked its version. An option that isn't known here could take the word after it, so then it does too. */
+/** The command that the shell at `at` is given by `-c`, if any, and whether it takes commands from its stdin, or, with only marks for its command, as the `{}` or `%` of `xargs`, from what fills those in. It does unless it clearly has a script or a command that doesn't, or is only asked its version. An option that isn't known here could take the word after it, so then it does too. */
 function shellAt(words: Word[], at: number): { command?: Word | undefined; stdin: boolean } {
   const fish = path.basename(words[at]!.text) === "fish";
   let command = false;
@@ -1191,23 +1206,49 @@ function shellAt(words: Word[], at: number): { command?: Word | undefined; stdin
     i += text.replace(/[^oO]/g, "").length; // Each takes a value of its own.
   }
   const next = words[i]?.text === ";" ? undefined : words[i]; // The end of what `find -exec` runs.
-  if (command) return { command: next, stdin: next === undefined || next.text === "{}" || next.inner.some((inner) => GIVES_STDIN.test(inner)) || commandReadsStdin(next.text) };
+  if (command) return { command: next, stdin: next === undefined || /^[^\w\s/:]+$/.test(next.text) || next.inner.some((inner) => GIVES_STDIN.test(inner)) || commandReadsStdin(next.text) };
   return { stdin: stdin || next === undefined || mayVanish(next) || namesStdin(next) };
 }
 
-/** Whether the words after `xargs` name a program that runs the words that it is given last as a command, as `env` and `timeout` do. A shell or a find gets them as its arguments, and shellAt has judged the shell. */
-function xargsRuns(words: Word[]): boolean {
-  const runs = ({ text }: Word) => {
-    const name = path.basename(text);
-    return RUNS_ANOTHER.has(name) && !SHELLS.has(name) && name !== "find";
-  };
+/**
+ * The commands after `xargs`, each as text, that run the words that they are
+ * given last as a command, as `env` and `timeout` do, or a shell that has no
+ * script or command yet. `find` is among them, which does with an `-exec`. An
+ * option could have its value attached or in the next word, as `-Eend` and
+ * `-0n 4` do, so both readings count. Each spends the budget.
+ */
+function xargsRuns(words: Word[]): string[] {
+  const found: string[] = [];
+  const starts = new Set([0]); // Where a word is that `xargs` could read as an option or as the command.
   for (let i = 0; i < words.length; i++) {
+    if (!starts.has(i)) continue;
     const { text } = words[i]!;
-    if (!text.startsWith("-")) return runs(words[i]!);
-    if (/^--[^=]+$/.test(text)) return words.slice(i).some(runs); // The next word may be its value.
-    if (/^-[a-zA-Z0-9]*[EIJLRSPadns]$/.test(text)) i++; // Its value.
+    if (text.startsWith("-")) {
+      const takesNext = /^-[a-zA-Z0-9]*[EIJLRSPadns]$/.test(text);
+      if (!takesNext || text.length > 2) starts.add(i + 1);
+      if (takesNext || /^--[^=]+$/.test(text)) starts.add(i + 2);
+      continue;
+    }
+    const name = path.basename(text);
+    if (!RUNS_ANOTHER.has(name) || (SHELLS.has(name) && !shellAt(words, i).stdin)) continue;
+    const command = words.slice(i).map((word) => word.text).join(" ");
+    budget -= command.length;
+    if (budget < 0) break; // judge() refuses the command then.
+    found.push(command);
   }
-  return false;
+  return found;
+}
+
+/** A `find` that runs a command, in a text that starts with it. */
+const FIND_RUNS = /^\S*\s([\s\S]*\s)?-(exec|ok)(dir)?(\s|$)/;
+
+/** The commands that `xargs` makes of one that it is given, as xargsRuns says it, and of the words of a text: with all of them on one line, and with those of each line, which spends the budget. */
+function withWords(command: string, text: string): string[] {
+  const lines = text.split("\n");
+  budget -= command.length * lines.length;
+  if (budget < 0) return []; // judge() refuses the command then.
+  const made = [...new Set([`${command} ${lines.join(" ")}`, lines.map((line) => `${command} ${line}`).join("\n")])];
+  return path.basename(command.split(" ", 1)[0]!) === "find" ? made.filter((one) => FIND_RUNS.test(one)) : made;
 }
 
 /** The command that the `script` at `at` is given by `-c`, if any, and whether it takes commands from its stdin. It starts a shell that does when it is given none, by `-c` or after the name of its file. */
@@ -1232,9 +1273,32 @@ function setIn(run: Word[]): (at: number) => boolean {
   return (at) => first >= 0 && first < at;
 }
 
-/** Whether a program in the words of a command takes commands from its stdin, and whether a variable is set for it, or null when none does. `words` is whether it takes the words of one from there, as `xargs env` does, on one line or on many, and `data` whether they may be only arguments. */
-function readerOfStdin(words: Word[]): { set: boolean; words?: boolean; data?: boolean } | null {
-  const run = withSplit(words);
+/**
+ * What takes commands from its stdin: whether a variable is set for it, and
+ * whether what it reads may be only arguments. `words` are the commands that
+ * `xargs` gives the words that it reads, on one line or on many, as in `xargs
+ * env`. With `finds`, each of those is a `find`, so that the words are a command
+ * only together with it.
+ */
+interface Reader {
+  set: boolean;
+  data?: boolean;
+  words: string[];
+  finds?: boolean;
+}
+
+/** The program in the words of a command that takes commands from its stdin, or null when none does. */
+function readerOfStdin(run: Word[]): Reader | null {
+  const split = withSplit(run);
+  const xargs = programsIn(split, (name) => name === "xargs")[0];
+  const words = xargs === undefined ? [] : xargsRuns(split.slice(xargs + 1));
+  const reader = readerIn(split);
+  if (reader !== null) return { ...reader, words };
+  return words.length === 0 ? null : { set: setIn(split)(split.length), data: true, words, finds: words.every((command) => path.basename(command.split(" ", 1)[0]!) === "find") };
+}
+
+/** That program, but for an `xargs` that gives its words to another. */
+function readerIn(run: Word[]): Omit<Reader, "words"> | null {
   const setBefore = setIn(run);
   const setAnywhere = setBefore(run.length); // For a program that puts what it reads after its own words, where `env` can set one.
   for (const at of programsIn(run, (name) => SHELLS.has(name) || name === "." || name === "source")) {
@@ -1251,8 +1315,6 @@ function readerOfStdin(words: Word[]): { set: boolean; words?: boolean; data?: b
     const after = run.slice(parallel + 1);
     if (!plain && !after.some((word) => /^:::\+?$/.test(word.text))) return { set: setAnywhere, data: after.some((word) => !word.text.startsWith("-")) };
   }
-  const xargs = programsIn(run, (name) => name === "xargs")[0];
-  if (xargs !== undefined && xargsRuns(run.slice(xargs + 1))) return { set: setAnywhere, words: true, data: true };
   const again = run.findIndex((word) => READS_AGAIN.has(path.basename(word.text)) && !SHELLS.has(path.basename(word.text)));
   if (again < 0) return null;
   const after = run.slice(again + 1);
@@ -1272,7 +1334,10 @@ function commandReadsStdin(text: string): boolean {
   budget -= text.length;
   if (budget < 0) return true;
   try {
-    return commandsIn(lex(text)).some((part) => (!hasOwnStdin(part) && readerOfStdin(wordsOf(part)) !== null) || innerOf(part).some(commandReadsStdin));
+    return commandsIn(lex(text)).some((part) => {
+      const reader = hasOwnStdin(part) ? null : readerOfStdin(wordsOf(part));
+      return (reader !== null && !reader.finds) || innerOf(part).some(commandReadsStdin);
+    });
   } catch {
     return false; // It is refused as it is, as one that can't be read.
   }
@@ -1311,9 +1376,18 @@ function onStdin(tokens: Token[]): Given[] {
   let words = false;
   for (const part of parts) {
     const reader = readerOfStdin(wordsOf(part));
-    if (reader?.words) words = true;
-    if (reader !== null) for (const text of textsOf(part)) given.push({ text, set: reader.set, sure: !reader.data });
-    if ((reader !== null && !hasOwnStdin(part)) || innerOf(part).some(commandReadsStdin)) shared.add(reader?.set ?? false);
+    const own = hasOwnStdin(part);
+    if (reader !== null) {
+      if (reader.words.length > 0 && !reader.finds) words = true;
+      if (!reader.finds) for (const text of textsOf(part)) given.push({ text, set: reader.set, sure: !reader.data });
+      for (const command of reader.words) {
+        for (const text of own ? textsOf(part) : [...textsOf(part), ...others]) {
+          if (budget < 0) break;
+          for (const made of withWords(command, text)) given.push({ text: made, set: reader.set, sure: false });
+        }
+      }
+    }
+    if ((reader !== null && !reader.finds && !own) || innerOf(part).some(commandReadsStdin)) shared.add(reader?.set ?? false);
   }
   for (const set of shared) for (const text of others) given.push({ text, set, sure: false });
   // xargs makes one command of the words of many lines.
