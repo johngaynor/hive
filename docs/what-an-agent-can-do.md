@@ -18,7 +18,7 @@ That is at a step with [`x-may: change`](step-keys.md#what-a-steps-agent-may-do)
 Any other agent gets a fresh session each time and can only read, since its step can only have `x-may: read`.
 Both can also run commands that only read, as Claude Code judges them, and those that [the repo's `hive.yaml` names](more-commands-for-the-agents.md#more-commands-for-the-agents).
 Any other command that changes something is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
-Only an agent at a step with [`x-web: true`](step-keys.md#letting-a-step-use-the-web) can search the web and read pages.
+Only an agent at a step with [`x-web: true`](step-keys.md#letting-a-step-use-the-web) can search the web and read pages. Any other, a routine's too, is refused Claude Code's tools `WebSearch` and `WebFetch`, which do that.
 
 **Every agent of a card can also read the other repos of the card's [space](spaces.md#spaces), and change nothing in them.** In a space with an `api`, a `web` and a `mobile` repo, a card of `mobile` can read how `web` does a feature that it ports. Each step is told each other repo's name, which is that of its link in the space's `repos`, and its folder, and that it may only read there. It reads them with the Read, Grep and Glob tools and with commands that only read, such as `cat` or `grep -r`.
 
