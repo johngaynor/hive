@@ -1,6 +1,7 @@
 // The Tests section: each machine that runs tests, with a bar for how far its
 // run is, and how many runs wait for one. The bar is striped while no one knows
-// how many tests there are, and dulled when the machine can't be reached.
+// how many tests there are, and dulled when the machine can't be reached. A
+// machine that is switched off for test runs and has no run is left out.
 //
 // While a dispatcher runs on this computer, tests.ts has its machines and its
 // queue. Without one, it has this computer alone, and the section says how to
@@ -210,7 +211,7 @@ async function look() {
 
 function section(t, narrow, at) {
   const box = v_flex().id("tests").size_full().overflow_y_scrollbar().bg(t.chrome).border_t(1).border_color(t.border).text_size(11).line_height(1.25).text_color(t.muted);
-  const rows = at?.rows ?? [];
+  const rows = (at?.rows ?? []).filter(({ state }) => state !== "off"); // The Machines tab shows those, and switches them back on.
   if (narrow) return box.items_center().py(10).gap(8).children(rows.map((row) => div().id(`light-${row.name}`).p(3).child(light(t, row)).tooltip(`${row.name}: ${row.more ?? row.text}`)));
   const busy = rows.filter(({ state }) => state === "busy").length;
   const says = at === null ? "Looking…" : rows.length === 0 ? "" : `${busy} of ${rows.length} busy, ${at.waiting} in queue`;
@@ -226,7 +227,7 @@ function section(t, narrow, at) {
 function machine(t, { name, state, text, more, since, tests, areas, shard }, width) {
   const failed = tests?.failed ?? 0;
   const of = tag(areas, shard);
-  const color = { busy: t.muted, idle: t.dim, off: t.dim, unreachable: t.ansi1 }[state];
+  const color = { busy: t.muted, idle: t.dim, unreachable: t.ansi1 }[state];
   return v_flex().id(`machine-${name}`).flex_none().w_full().pt(2).pb(6).gap(2).tooltip(`${name}: ${more ?? text}`)
     .child(h_flex().gap(6).items_center()
       .child(light(t, { state }))
@@ -259,7 +260,7 @@ export function light(t, { state }) {
 function bar(t, state, tests) {
   const track = h_flex().flex_1().h(4).rounded(2).overflow_hidden();
   if (state === "unreachable") return track.bg(t.dim).opacity(0.17);
-  if (state === "idle" || state === "off") return track.bg(t.surface);
+  if (state === "idle") return track.bg(t.surface);
   if (tests === null || tests.all === null) return track.bg(t.surface).child(div().size_full().opacity(0.5).child(paint(STRIPES, t.accent)));
   return track.bg(t.surface).child(div().h_full().w(`${(100 * tests.ended) / tests.all}%`).rounded(2).bg(t.accent));
 }
