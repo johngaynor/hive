@@ -47,7 +47,7 @@ import type { AppUrl } from "../../../src/services/app.ts";
 import { isTesting, readTests, testersIn } from "../../../src/runner/tests-report.ts";
 import { readLook, readSeen, watchOf } from "../../../src/watch/file.ts";
 import type { Need } from "../../../src/watch/file.ts";
-import { cutOffStart, hasGone, isBeingStarted, offBranch, worktreesOf } from "../../../src/git/worktree.ts";
+import { cutOffStart, hasGone, offBranch, worktreesOf } from "../../../src/git/worktree.ts";
 import { stoppedText } from "../../../src/agent/resets.ts";
 import type { OffBranch, Worktree } from "../../../src/git/worktree.ts";
 
@@ -585,9 +585,8 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder) : stand) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
-    const isChanged = error instanceof ChangedRun;
-    if (made === undefined || (isChanged && isBeingStarted(repo, worktree))) return null; // The run of one that is being started isn't there yet, and the record is that of an earlier card.
-    const stand = isChanged && running ? { status: "Working" as const, stop } : {}; // Its agent goes on all the same, so it can be stopped.
+    if (made === undefined) return null;
+    const stand = error instanceof ChangedRun && running ? { status: "Working" as const, stop } : {}; // Its agent goes on all the same, so it can be stopped.
     return { ...card, ...stand, since: card.since || made.mtimeMs, text: error instanceof FactoryError ? error.inOneLine : firstLine((error as Error).message) };
   }
 }

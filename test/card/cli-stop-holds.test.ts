@@ -22,16 +22,28 @@ import { remember } from "../leftovers.ts";
 /** Changes the run of the card in `folder` as something other than hive would, straight in its file. */
 const change = (folder: string) => writeFileSync(fileOf(folder), JSON.stringify({ ...readRun(folder)!, card: "Another card" }));
 
-/** Each row is a way to stop a card that a chat started, given its folder and the process that the Dashboard has for it, and what is done to its run first, if anything. */
-const CHAT_STOPS: [how: string, stop: (folder: string, pid: number) => { status: number | null; stderr: string }, first?: (folder: string) => void][] = [
-  ["hive stop", (folder) => hive(folder, "stop")],
-  ["the panel's script for Stop, given the card's process", (_, pid) => spawnSync(process.execPath, [STOP, String(pid)], { encoding: "utf8" })],
-  ["once something else has changed its run, hive stop", (folder) => hive(folder, "stop"), change],
-  ["once something else has removed its run, hive stop", (folder) => hive(folder, "stop"), (folder) => rmSync(fileOf(folder))],
+const AUTO_MERGE = { autoMergeRequest: { mergeMethod: "SQUASH" } };
+const TURN_OFF = "https://gh.test/1 --disable-auto";
+const REFUSED = "auto-merge couldn't be turned off: HTTP 502";
+const mayMerge = (why: string) => `GitHub may still merge its pull request by itself, since ${why}\nOnce that is put right, run this again:\n  node ${CLI} stop\n`;
+
+const GOES_ON = `The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n  node ${CLI} resume\n  node ${CLI} answer "<what to change>"\n`;
+const CHANGED_AS_IT_RAN = /^The card has stopped\. The run in .*hive-run\.json was changed by something other than hive, so this card can't go on\. .* once its worktree and branch are gone\.\n$/;
+const GONE_AS_IT_RAN = /^The card has stopped\. The run that hive saved in .*hive-run\.json is gone, so this card can't go on\. .*\n$/;
+
+/** Each row is a way to stop a card that a chat started and whose pull request has auto-merge on, given its folder and the process that the Dashboard has for it, what that prints, what is done to its run first, if anything, and whether auto-merge then can't be turned off. */
+const CHAT_STOPS: [how: string, stop: (folder: string, pid: number) => { status: number | null; stdout: string; stderr: string }, says: string | RegExp, first?: (folder: string) => void, refuses?: true][] = [
+  ["hive stop", (folder) => hive(folder, "stop"), GOES_ON],
+  ["the panel's script for Stop, given the card's process", (_, pid) => spawnSync(process.execPath, [STOP, String(pid)], { encoding: "utf8" }), ""],
+  ["once something else has changed its run, hive stop", (folder) => hive(folder, "stop"), CHANGED_AS_IT_RAN, change],
+  ["once something else has removed its run, hive stop", (folder) => hive(folder, "stop"), GONE_AS_IT_RAN, (folder) => rmSync(fileOf(folder))],
+  ["once something else has changed its run, and with auto-merge that can't be turned off, hive stop", (folder) => hive(folder, "stop"), CHANGED_AS_IT_RAN, change, true],
 ];
-for (const [how, stop, first] of CHAT_STOPS) {
+for (const [how, stop, says, first, refuses = false] of CHAT_STOPS) {
   test(`${how} stops a card that a chat started, and its agent`, async (t) => {
     const { started, ended } = workingClaude(t);
+    const gh = fakeGh(t);
+    gh.set({ "card/a-card": ghPull({ ...AUTO_MERGE, ...(refuses ? { refuses: "HTTP 502" } : {}) }) });
     const { checkout } = clonedRepo(t);
     const folder = path.join(`${checkout}-worktrees`, "a-card");
     const { printed } = await fromChat(checkout, "run", FACTORY, "A card");
@@ -40,8 +52,11 @@ for (const [how, stop, first] of CHAT_STOPS) {
 
     remember();
     first?.(folder);
-    const { status, stderr } = stop(folder, cardsOf([checkout]).cards[0]!.pid!);
-    assert.equal(status, 0, stderr);
+    const { status, stdout, stderr } = stop(folder, cardsOf([checkout]).cards[0]!.pid!);
+    assert.deepEqual([status, stderr], refuses ? [1, mayMerge(REFUSED)] : [0, ""]);
+    if (typeof says === "string") assert.equal(stdout, says);
+    else assert.match(stdout, says);
+    assert.deepEqual(gh.merges().map(({ asked }) => asked), first === undefined ? [] : [TURN_OFF]);
     await until("the hive and its agent have ended", () => !isLocked(folder));
     assert.ok(existsSync(ended), "the agent was interrupted");
     if (first === undefined) assert.deepEqual(readRun(folder)!.handoffs, []);
@@ -91,8 +106,6 @@ function ended(t: TestContext, pull: object | string) {
   return { checkout, folder, calls: claude.calls, merges: () => gh.merges().map(({ asked }) => asked) };
 }
 
-const AUTO_MERGE = { autoMergeRequest: { mergeMethod: "SQUASH" } };
-const TURN_OFF = "https://gh.test/1 --disable-auto";
 const HELD = `The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n  node ${CLI} resume\n`;
 
 /** Has the card in `folder` go through a factory that has come to extend an import since it started. */
@@ -106,7 +119,7 @@ const HOLDS: [what: string, pull: object | string, asked: string[], why: string 
   ["waits for you to merge it", ghPull(), [], null],
   ["has auto-merge on", ghPull(AUTO_MERGE), [TURN_OFF], null],
   ["has auto-merge on, while its factory has come to extend an import", ghPull(AUTO_MERGE), [TURN_OFF], null, extendedSince],
-  ["has auto-merge on that can't be turned off", ghPull({ ...AUTO_MERGE, refuses: "HTTP 502" }), [TURN_OFF], "auto-merge couldn't be turned off: HTTP 502"],
+  ["has auto-merge on that can't be turned off", ghPull({ ...AUTO_MERGE, refuses: "HTTP 502" }), [TURN_OFF], REFUSED],
   ["can't be asked about", "error connecting to api.github.com", [], "GitHub couldn't be asked about its pull request: error connecting to api.github.com"],
   ["can't be found, as its worktree is on no branch", ghPull(AUTO_MERGE), [], "its worktree is on no branch, and needs to go back to card/a-card", (folder) => git(folder, "checkout", "--quiet", "--detach")],
 ];
@@ -118,7 +131,7 @@ for (const [what, pull, asked, why, first] of HOLDS) {
     const { status, stdout, stderr } = hive(folder, "stop");
     assert.deepEqual(readRun(folder), before);
     assert.equal(stdout, HELD);
-    assert.equal(stderr, why === null ? "" : `GitHub may still merge its pull request by itself, since ${why}\nOnce that is put right, run this again:\n  node ${CLI} stop\n`);
+    assert.equal(stderr, why === null ? "" : mayMerge(why));
     assert.equal(status, why === null ? 0 : 1);
     assert.equal(holdOf(folder).isOn(), true);
     assert.deepEqual(merges(), asked);

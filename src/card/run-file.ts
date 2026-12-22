@@ -24,7 +24,9 @@ export class ChangedRun extends HiveError {}
  * killed, at any moment, so the record has the text before and the new one until
  * the new one is in place. The one before is by the record, never by the file,
  * which may be forged. With no record, the run goes first, since nobody can
- * vouch for what was there before.
+ * vouch for what was there before. The record also says which folder the run is
+ * of, and that only once the run is there, so a run that isn't there though the
+ * record names its folder was removed.
  */
 export function saveRun(run: Run): void {
   const file = fileOf(run.folder);
@@ -34,7 +36,7 @@ export function saveRun(run: Run): void {
   hiveFolder(RECORDS);
   if (before !== null) save(record, [...before, hashOf(text)].join("\n"));
   save(file, text);
-  save(record, hashOf(text));
+  save(record, [hashOf(text), identityOf(run.folder)].join("\n"));
 }
 
 /** Saves a run that hasn't got any further, such as one whose factory was expanded, so that savedAt still gives when it was saved before. */
@@ -51,7 +53,7 @@ export function recordOf(checkout: string): { isThere: () => boolean; drop: () =
   const drop = () => {
     try {
       rmSync(record, { force: true });
-    } catch {} // One that is left does no harm, since a new worktree there drops it, and a new run writes over it.
+    } catch {} // One that is left does no harm, since it names another folder than that of a new worktree there, and a new run writes over it.
   };
   return { isThere: () => existsSync(record), drop };
 }
@@ -61,9 +63,31 @@ function recordFile(file: string): string {
   return path.join(homedir(), ".hive", RECORDS, hashOf(realpathSync.native(path.dirname(file))));
 }
 
-/** The hashes of the texts that hive may have saved last, by `record`, or null when there is no record. */
+/** The lines of `record`, or null when there is no record: the hashes of the texts that hive may have saved last, and the identity of the folder that it saved one in. */
 function recorded(record: string): string[] | null {
   return read(record)?.split("\n") ?? null;
+}
+
+/** The lines of the record of the run in `file`, as `recorded` gives them. Throws a ChangedRun when they can't be read, since that can't tell whether the run is as hive saved it. */
+function recordedOf(file: string): string[] | null {
+  const record = recordFile(file);
+  try {
+    return recorded(record);
+  } catch (error) {
+    throw new ChangedRun(`hive can't tell whether the run in ${file} is as it saved it, so this card can't go on, since its record can't be read. ${(error as Error).message}.`);
+  }
+}
+
+/**
+ * What tells the folder of a worktree from one that was made in its place later,
+ * wherever it is moved, or null when it is gone. A Mac never gives the number of
+ * a folder to another one, while its time of birth can be changed. Elsewhere the
+ * number is given again, and nothing can change the time.
+ */
+function identityOf(folder: string): string | null {
+  const stat = statSync(folder, { bigint: true, throwIfNoEntry: false });
+  if (stat === undefined) return null;
+  return process.platform === "darwin" ? `folder ${stat.ino}` : `folder ${stat.ino} ${stat.birthtimeNs}`;
 }
 
 function hashOf(text: string): string {
@@ -92,7 +116,7 @@ function readRunIn(file: string, checkout: string): Run | null {
   if (!existsSync(file)) {
     if (!isMissing(file, checkout)) return null;
     // Looked for again, since a hive that saved its first run just now had the run there before its record.
-    if (!existsSync(file)) throw new ChangedRun(`The run that hive saved in ${file} is gone, so this card can't go on. Something other than hive removed it, or this card's start was cut off where an earlier card's worktree had been. Look at what its worktree and branch hold, and start the card again once they are gone.`);
+    if (!existsSync(file)) throw new ChangedRun(`The run that hive saved in ${file} is gone, so this card can't go on. Something other than hive removed it. Look at what its worktree and branch hold, and start the card again once they are gone. To keep the worktree for something else, delete ${recordFile(file)}.`);
   }
   try {
     // The folder is where the run is found, since the one it was saved with may have been moved.
@@ -103,25 +127,21 @@ function readRunIn(file: string, checkout: string): Run | null {
   }
 }
 
-/** Whether there is a record of a run in `file`, which isn't there, though its worktree in `checkout` is. A worktree that is being removed loses its run too. */
+/** Whether hive saved a run in `file`, which isn't there, though its worktree in `checkout` is. A worktree that is being removed loses its run too, and one that was made where another was removed by hand finds the record of that one's run. */
 function isMissing(file: string, checkout: string): boolean {
-  return existsSync(path.join(checkout, ".git")) && existsSync(path.dirname(file)) && existsSync(recordFile(file));
+  if (!existsSync(path.join(checkout, ".git")) || !existsSync(path.dirname(file))) return false;
+  const identity = identityOf(checkout);
+  return identity !== null && (recordedOf(file)?.includes(identity) ?? false);
 }
 
 /** The text of the run in `file`, once it is seen to be one that hive saved, or to have no record. */
 function readSaved(file: string): string {
-  const record = recordFile(file);
   for (let reads = 0; reads < MOST_READS; reads++) {
     const text = readFileSync(file, "utf8");
-    let hashes: string[] | null;
-    try {
-      hashes = recorded(record);
-    } catch (error) {
-      throw new ChangedRun(`hive can't tell whether the run in ${file} is as it saved it, so this card can't go on, since its record can't be read. ${(error as Error).message}.`);
-    }
-    if (hashes === null || hashes.includes(hashOf(text))) return text;
+    const lines = recordedOf(file);
+    if (lines === null || lines.includes(hashOf(text))) return text;
   }
-  throw new ChangedRun(`The run in ${file} was changed by something other than hive, so this card can't go on. If the file is right as it is, such as when you changed it yourself, delete ${record} and go on with the card. Otherwise, start it again once its worktree and branch are gone.`);
+  throw new ChangedRun(`The run in ${file} was changed by something other than hive, so this card can't go on. If the file is right as it is, such as when you changed it yourself, delete ${recordFile(file)} and go on with the card. Otherwise, start it again once its worktree and branch are gone.`);
 }
 
 /** Keeps the run in `checkout` to this process until the function it gives back is called. Gives null when a hive has it already, or one that was killed left its agent there. */

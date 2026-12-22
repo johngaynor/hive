@@ -20,11 +20,13 @@ import type { OffBranch, Worktree } from "../git/worktree.ts";
 export interface Stopped {
   /** Whether it has been through all its steps, so that only its pull request is left. */
   atEnd: boolean;
-  /** Why GitHub may still merge that by itself, or null when it doesn't. */
+  /** What is wrong with its run, which something other than hive changed or removed as the card ran, so that it can't go on, or null when nothing is. */
+  changed: string | null;
+  /** Why GitHub may still merge the pull request of a card at its end, or of one whose run was changed, by itself, or null when it doesn't. */
   mayMerge: string | null;
 }
 
-/** Stops the card in `checkout`, or holds it when it is at its end. Throws a HiveError with the reason when it can do neither. One whose run something else changed is stopped too while it runs, and otherwise its pull request is kept unmerged, and the reason says what is wrong. */
+/** Stops the card in `checkout`, or holds it when it is at its end. Throws a HiveError with the reason when it can do neither. One whose run something else changed is stopped too while it runs. Its pull request is kept unmerged, whether it runs or not, and when it doesn't, the reason says what is wrong. */
 export async function stopCard(checkout: string): Promise<Stopped> {
   if (!isLocked(checkout)) {
     try {
@@ -34,10 +36,28 @@ export async function stopCard(checkout: string): Promise<Stopped> {
     }
   }
   if (!isWaiting(checkout)) await stopRunning(checkout);
-  if (!isAtEnd(checkout)) return { atEnd: false, mayMerge: null };
+  if (!isAtEnd(checkout)) return stoppedMidway(checkout);
   holdOf(checkout).put();
   if (isLocked(checkout)) await stopRunning(checkout); // The watch took it up just before the hold was there to see.
-  return isAtEnd(checkout) ? { atEnd: true, mayMerge: await findAndKeep(checkout) } : { atEnd: false, mayMerge: null };
+  return isAtEnd(checkout) ? { atEnd: true, changed: null, mayMerge: await findAndKeep(checkout) } : stoppedMidway(checkout);
+}
+
+/** How the card in `checkout` stands, which was stopped and isn't known to be at its end. When something other than hive changed its run, its pull request is kept unmerged. */
+async function stoppedMidway(checkout: string): Promise<Stopped> {
+  const changed = changeIn(checkout);
+  return { atEnd: false, changed, mayMerge: changed === null ? null : await keepFound(cardIn(checkout)) };
+}
+
+/** What is wrong with the run in `checkout`, when something other than hive changed or removed it, or null. What else may be wrong with it is for hive resume to say. */
+function changeIn(checkout: string): string | null {
+  try {
+    readRun(checkout);
+    return null;
+  } catch (error) {
+    if (error instanceof ChangedRun) return error.message;
+    if (error instanceof HiveError) return null;
+    throw error;
+  }
 }
 
 /**

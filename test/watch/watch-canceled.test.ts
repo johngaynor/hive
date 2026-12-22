@@ -207,6 +207,27 @@ test("a card whose run something else changed as it runs is still interrupted wi
   await Promise.all([idle(first), idle(next)]);
 });
 
+/** Each row is what something other than hive did to the run of a card as it runs, so that the run names no issue any more, and what the watch says of the card. */
+const NAMELESS: [what: string, spoil: (run: string) => void, says: RegExp][] = [
+  ["removed", (run) => rmSync(run), /^The run that hive saved in .*hive-run\.json is gone, [^:]*$/],
+  ["damaged", (run) => writeFileSync(run, "{"), /^The run in .*hive-run\.json was changed by something other than hive, .* once its worktree and branch are gone\.$/],
+  ["emptied", (run) => writeFileSync(run, "{}"), /^The run in .*hive-run\.json was changed by something other than hive, .* once its worktree and branch are gone\.$/],
+];
+for (const [what, spoil, says] of NAMELESS) {
+  test(`a card whose run something else ${what} as it runs isn't stopped from Linear, and the watch says only what is wrong with the run`, async (t) => {
+    const { folder, gh, newWatch } = fromLinear(t, [opened]);
+    const { requests } = statusLinear(t, { "LAB-12": "canceled" });
+    gh.set({ [BRANCH]: ghPull(ON) });
+    t.after(lockRun(folder)!);
+    spoil(runFile(folder));
+    const [status] = await pass(newWatch());
+    assert.match(status!.text, says);
+    assert.deepEqual([status!.needsYou, holdOf(folder).isOn(), isLocked(folder)], [true, false, true]);
+    assert.deepEqual(gh.merges().map(({ asked }) => asked), [TURN_OFF]);
+    assert.deepEqual(requests, [], "Linear is asked about no issue");
+  });
+}
+
 const READY = `ready to merge, ${URL}`;
 const YOURS = `stopped by you after pr was done, ${URL}`;
 /** Each row is what is done before each pass: the human puts the hold on or lifts it, or the issue moves to a status of that type. With each, how the card is listed after the pass, whose hold it has, and how often it was noted as stopped by then. */

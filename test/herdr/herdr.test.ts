@@ -30,6 +30,7 @@ import { agentNote, lockRun, lockStart, readRun, recordOf as savedRecordOf, save
 import { lockTests, noteTests, reportTests } from "../../src/runner/tests-report.ts";
 import { lockRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
+import { underWayThrough } from "../../src/space/edit.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv } from "../fake-claude.ts";
@@ -641,17 +642,24 @@ test("the panel reads the same each time of a card whose run can't be read, sinc
 const CHANGED = /^The run in .*hive-run\.json was changed by something other than hive/;
 const GONE = /^The run that hive saved in .*hive-run\.json is gone/;
 /** Each row is a card whose run something other than hive changed or removed: what is done to the run, whether a hive has the card, and what the panel says of it. */
-const CHANGED_RUNS: [what: string, spoil: (file: string) => void, runs: boolean, says: RegExp][] = [
+const CHANGED_RUNS: [what: string, spoil: (file: string, t: TestContext) => void, runs: boolean, says: RegExp][] = [
   ["whose run something else changed as it runs", (file) => writeFileSync(file, "{}"), true, CHANGED],
   ["whose run something else removed as it runs", (file) => rmSync(file), true, GONE],
   ["whose run something else changed", (file) => writeFileSync(file, "{}"), false, CHANGED],
   ["whose run something else removed", (file) => rmSync(file), false, GONE],
+  // An agent's commands can write the lock of a start too.
+  ["whose run something else changed as it runs, with the lock of a start held", (file, t) => (writeFileSync(file, "{}"), holdStart(file, t)), true, CHANGED],
+  ["whose run something else removed as it runs, with the lock of a start held", (file, t) => (rmSync(file), holdStart(file, t)), true, GONE],
 ];
+/** Holds the lock of a start of the card whose run is in `file`, until the test ends. */
+function holdStart(file: string, t: TestContext): void {
+  t.after(lockStart(path.resolve(file, "../../../.."), path.basename(path.dirname(file)))!);
+}
 for (const [what, spoil, runs, says] of CHANGED_RUNS) {
   test(`the panel has ${runs ? "Stop" : "no Stop"} on a card ${what}, and says what is wrong`, (t) => {
     const { checkout } = clonedRepo(t);
     const { folder } = cardAt(checkout, "A card", []);
-    spoil(fileOf(folder));
+    spoil(fileOf(folder), t);
     if (runs) t.after(lockRun(folder)!);
     const [card] = cardsOf([checkout]).cards;
     assert.match(card!.text, says);
@@ -659,13 +667,27 @@ for (const [what, spoil, runs, says] of CHANGED_RUNS) {
   });
 }
 
-test("a card that is being started where an earlier one was removed by hand is in neither list", async (t) => {
-  const { checkout } = clonedRepo(t);
-  const { folder } = cardAt(checkout, "A card", []);
-  rmSync(fileOf(folder)); // The record of the earlier one is still there, as while git makes the worktree.
-  t.after(lockStart(checkout, path.basename(folder))!);
-  assert.deepEqual([await pass(newWatch(checkout)), cardsOf([checkout]).cards], [[], []]);
-});
+/** Each row is a worktree made where that of a card was removed by hand, which leaves the record of the card's run: what it is, its branch, and whether a card is being started there. */
+const REMADE: [what: string, branch: string, starts: boolean][] = [
+  ["your own worktree", "my-branch", false],
+  ["a card that is being started", "card/a-card", true],
+];
+for (const [what, branch, starts] of REMADE) {
+  test(`${what}, where a card's was removed by hand, is in neither list, and its pull request keeps its auto-merge`, async (t) => {
+    const gh = fakeGh(t);
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", []);
+    git(checkout, "worktree", "remove", "--force", folder);
+    git(checkout, "branch", "-D", "card/a-card");
+    git(checkout, "worktree", "add", "--quiet", "-b", branch, folder);
+    assert.ok(savedRecordOf(folder).isThere(), "git gave it the same folder of its own, so the record is by its name");
+    gh.set({ [branch]: ghPull({ autoMergeRequest: { mergeMethod: "SQUASH" } }) });
+    if (starts) t.after(lockStart(checkout, path.basename(folder))!);
+    assert.deepEqual([await pass(newWatch(checkout)), cardsOf([checkout]).cards], [[], []]);
+    assert.deepEqual(gh.merges(), []);
+    assert.deepEqual(underWayThrough(checkout, checkout), [], "nor does it keep a change of the space from going on");
+  });
+}
 
 test("the panel leaves out a card whose worktree is being removed", (t) => {
   const { checkout } = clonedRepo(t);

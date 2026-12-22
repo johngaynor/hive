@@ -7,7 +7,7 @@ import type { TestContext } from "node:test";
 import type { Handoff, Run } from "../../src/card/run-types.ts";
 import { END } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
-import { holdOf, readRun, recordOf, saveRun } from "../../src/card/run-file.ts";
+import { holdOf, lockStart, readRun, recordOf, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CHECK_RULE, DOCS, FREE_PLAN, copyOfFactory, didOf, ghPull, newRun, swap } from "../fake-claude.ts";
@@ -129,9 +129,8 @@ for (const [what, hiveFile, pull, aged, asked, text, needsYou] of MERGES) {
 const UNREVIEWED = `ready to merge, ${URL}, but its newest commit wasn't reviewed, so it waits for you to merge it`;
 const NO_RECORD = `ready to merge, ${URL}, but hive has no record of which commit was reviewed, so it waits for you to merge it`;
 const UNRECORDED = `ready to merge, ${URL}, but hive has no record that it saved this run, so it waits for you to merge it`;
-const CHANGED =/^The run in .*hive-run\.json was changed by something other than hive, so this card can't go on\. .* once its worktree and branch are gone\.$/;
-
-const GONE = /^The run that hive saved in .*hive-run\.json is gone, so this card can't go on\. .* start the card again once they are gone\.$/;
+const CHANGED = /^The run in .*hive-run\.json was changed by something other than hive, so this card can't go on\. .* once its worktree and branch are gone\.$/;
+const GONE = /^The run that hive saved in .*hive-run\.json is gone, so this card can't go on\. .* start the card again once they are gone\. To keep the worktree for something else, delete .*saved-runs\/[0-9a-f]{64}\.$/;
 
 /** A copy of the test factory in which nothing is reviewed. */
 function unreviewing(t: TestContext): string {
@@ -232,6 +231,9 @@ const SINCE: [what: string, change: (card: Since) => void, waits: string | RegEx
   ],
   ["a review in a run that something removed", ({ folder }) => (reviewAt(folder), rmSync(runFile(folder))), GONE],
   ["a review in a run that something removed, and auto-merge on", ({ folder }) => (reviewAt(folder), rmSync(runFile(folder))), GONE, true],
+  // An agent's commands can write the lock of a start too, so it says nothing of a run that hive saved.
+  ["a forged run in a factory with no review step, the lock of a start held, and auto-merge on", ({ t, folder }) => (forge(folder, { factory: unreviewing(t) }), t.after(lockStart(folder, "a-card")!)), CHANGED, true],
+  ["a review in a run that something removed, the lock of a start held, and auto-merge on", ({ t, folder }) => (reviewAt(folder), rmSync(runFile(folder)), t.after(lockStart(folder, "a-card")!)), GONE, true],
 ];
 
 for (const required of [true, false]) {

@@ -139,11 +139,11 @@ export async function stop(): Promise<void> {
   } catch (error) {
     if (!(error instanceof ChangedRun)) throw error; // What runs such a card is stopped all the same.
   }
-  const { atEnd, mayMerge } = await stopCard(folder);
-  if (atEnd) {
-    say(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);
-    if (mayMerge !== null) fail(`GitHub may still merge its pull request by itself, since ${mayMerge}\nOnce that is put right, run this again:\n${commands(folder, "stop")}`);
-  } else say(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
+  const { atEnd, changed, mayMerge } = await stopCard(folder);
+  if (atEnd) say(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);
+  else if (changed !== null) say(`The card has stopped. ${changed}`);
+  else say(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
+  if (mayMerge !== null) fail(`GitHub may still merge its pull request by itself, since ${mayMerge}\nOnce that is put right, run this again:\n${commands(folder, "stop")}`);
 }
 
 /** Does the routine called `name` on the repo that hive is run in, or on the one called `repo` from its space's folder. With no `name`, lists the routines. */

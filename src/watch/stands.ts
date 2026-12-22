@@ -28,7 +28,7 @@ import { readLook, readSeen, saveLook, saveSeen } from "./file.ts";
 import type { Need, Seen } from "./file.ts";
 import { answerFrom, goOnFromTodo, mayGoOn, readReply, stopChanged, stopIfCanceled } from "./linear.ts";
 import type { Statuses } from "./linear.ts";
-import { cutOffStart, isBeingStarted, isWorktree, offBranch, wrongWith } from "../git/worktree.ts";
+import { cutOffStart, isWorktree, offBranch, wrongWith } from "../git/worktree.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
 
 export { look, machinesNow, noteMachines, tellPanel };
@@ -120,7 +120,6 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, 
   } catch (error) {
     if (!isWorktree(card.folder)) return null; // A hive that broke the card down has removed it meanwhile, or a human has.
     if (!(error instanceof ChangedRun)) return needsYou(wrongWith(error));
-    if (isBeingStarted(watch.repo, card)) return null; // Its run isn't there yet, and the record is that of an earlier card.
     const text = await keepChanged(card, error);
     try {
       await stopChanged(watch, card, stop);

@@ -52,17 +52,39 @@ test("a save that was cut off over a run that something else changed doesn't vou
   assert.throws(() => readRun(folder), ChangedRun);
 });
 
-test("a run that hive saved and that is gone isn't taken for none, but the record of a worktree that was removed by hand doesn't outlast a new one", (t) => {
+test("a run that hive saved and that is gone isn't taken for none, also once its worktree is moved, until its record is deleted", (t) => {
   const { checkout, folder, file } = saved(t);
+  const isGone = (error: unknown) => error instanceof ChangedRun && error.message.startsWith(`The run that hive saved in ${file} is gone`);
   rmSync(file);
-  assert.throws(() => readRun(folder), (error) => error instanceof ChangedRun && error.message.startsWith(`The run that hive saved in ${file} is gone`));
+  assert.throws(() => readRun(folder), isGone);
+  const moved = `${folder}-moved`;
+  git(checkout, "worktree", "move", folder, moved);
+  assert.throws(() => readRun(moved), isGone);
+  recordOf(moved).drop();
+  assert.equal(readRun(moved), null);
+});
 
+test("the record of a worktree that was removed by hand says nothing of a new one there, also when the first save in that is cut off", (t) => {
+  const { checkout, folder, run, file } = saved(t);
   const record = recordOf(folder);
   git(checkout, "worktree", "remove", "--force", folder);
-  git(checkout, "branch", "-D", "card/a-card");
   assert.ok(record.isThere(), "git doesn't know of it");
-  assert.equal(makeWorktree(checkout, "A card").folder, folder);
+  git(checkout, "worktree", "add", "--quiet", "-b", "my-branch", folder);
   assert.equal(readRun(folder), null);
+
+  mkdirSync(`${file}.new`);
+  assert.throws(() => saveRun(run), /EISDIR/);
+  assert.equal(readRun(folder), null);
+  rmdirSync(`${file}.new`);
+  saveRun(run);
+  assert.deepEqual(readRun(folder), run);
+  rmSync(file);
+  assert.throws(() => readRun(folder), ChangedRun);
+
+  git(checkout, "worktree", "remove", "--force", folder);
+  git(checkout, "branch", "-D", "card/a-card");
+  assert.equal(makeWorktree(checkout, "A card").folder, folder);
+  assert.equal(record.isThere(), false, "a card's new worktree takes it away");
 });
 
 test("a run still goes on once its worktree is moved, and its record goes with an unused worktree", (t) => {
