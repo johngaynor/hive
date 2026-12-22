@@ -353,9 +353,11 @@ Idle cost      $0.40     $2.40     $2.40
 
 A day begins at midnight by the local time, and `7 days` and `30 days` are today and the 6 or 29 days before it. A time that goes over midnight counts on each day for its part, with its runs and its cost spread evenly over it.
 
-- **A machine counts once it has left,** which is when it has been gone for 5 minutes, or once its price has changed, for the time before that. One that is still up isn't in the figures.
-- **Time from before hive kept the runs isn't counted.** With no other in the last 30 days, the command says `No rented machine's time has been counted yet. From now on, each one's is once it has left.`
-- **It goes only by [the file of what they cost](tests.md#the-file-of-what-they-cost),** so it asks neither the dispatcher nor AWS, and works with no dispatcher running. It leaves out a line that is damaged. When the file can't be read, it ends with 1 and says why.
+- **A machine counts once it has left,** which is when it has been gone for 5 minutes, or once its price has changed, for the time before that. One that is still up isn't in the figures. When there is one with a price, the last line says `Machines that are still up count once they have left.`
+- **Time from before hive kept the runs isn't counted.** When there is some in the last 30 days, a line below the figures says how much, as `2 stretches from before hive kept this aren't counted. They cost $0.64.` A stretch is a time that a machine was up at one price. One that began before the 30 days adds only the cost of its part within them.
+- **With nothing counted in the last 30 days,** the command says `No rented machine's time has been counted yet. From now on, each one's is once it has left.` Below that is only the line on stretches from before, when there are any.
+- **The figures go only by [the file of what they cost](tests.md#the-file-of-what-they-cost).** The command leaves out a line that is damaged, and doesn't say so. When there are figures, it also reads which machines are still up from `~/.hive/dispatcher/up`, where the dispatcher keeps them. When it can't read one of these files, it ends with 1 and says why.
+- **It asks neither the dispatcher nor AWS,** so it works with no dispatcher running.
 
 ## Give it back
 
