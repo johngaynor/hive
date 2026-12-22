@@ -42,7 +42,7 @@ import type { AppUrl } from "../../../src/services/app.ts";
 import { isTesting, readTests, testersIn } from "../../../src/runner/tests-report.ts";
 import { readLook, readSeen, watchOf } from "../../../src/watch/file.ts";
 import type { Need } from "../../../src/watch/file.ts";
-import { cutOffStart, isWorktree, offBranch, worktreesOf } from "../../../src/git/worktree.ts";
+import { cutOffStart, hasGone, offBranch, worktreesOf } from "../../../src/git/worktree.ts";
 import { stoppedText } from "../../../src/agent/resets.ts";
 import type { OffBranch, Worktree } from "../../../src/git/worktree.ts";
 
@@ -388,7 +388,9 @@ interface Going {
 
 /** The main folder of the repo that `checkout` is of, the routines that run on it and those that ended. With no `missed`, as in one repo, those that can't be read are left out with no word. */
 function routinesIn(checkout: string, missed: Missed = () => {}): { repo: string; going: Going[]; ended: EndedRoutine[] } {
-  const { repo, worktrees } = worktreesOf(checkout);
+  const { repo, worktrees } = worktreesOf(checkout, ({ branch }, error) => {
+    if (branch === null) missed(error); // A routine's checkout is on no branch, so one on a branch is a card's, or the human's.
+  });
   const going = worktrees.flatMap(({ folder }) => {
     const routine = inCheckout(folder, missed, () => routineRunning(folder));
     return routine === null ? [] : [{ folder, missed, ...routine }];
@@ -411,7 +413,7 @@ function inCheckout<T>(folder: string, missed: Missed, read: () => T): T | null 
   try {
     return read();
   } catch (error) {
-    if (isWorktree(folder)) missed(error);
+    if (!hasGone(folder)) missed(error);
     return null;
   }
 }

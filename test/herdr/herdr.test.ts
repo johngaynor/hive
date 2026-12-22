@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, cpSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -1343,26 +1343,44 @@ const BOTH = (own: string): [string, string][] => [["of-own", own], ["of-api", "
 const ONLY_OWN = (own: string): [string, string][] => [["of-own", own]];
 const PS_FAILS = /^Couldn't tell whether .*, since ps failed: It is broken\.$/;
 
-/** Each row is what is so of a space with the repo api beside its own, given api's main folder, the repos some of whose routines the panel then can't read, each with how its why starts, and the repo that it gives for each routine that ended, given the name of the space's own. The routine that runs on the space's own is there in each. */
-const UNREAD_ROUTINES: [what: string, make: (t: TestContext, api: string, space: string) => void, unread: [name: string, why: RegExp][], has: (own: string) => [id: string, repo?: string][]][] = [
-  ["whose record of routines can't be read", (_, api) => folderAt(recordOf(api)), [["api", /^EISDIR: /]], ONLY_OWN],
-  ["whose worktrees git can't list", (t, api) => failGit(t, api, "worktree", "fatal: It is broken."), [["api", /^fatal: It is broken\.$/]], ONLY_OWN],
-  ["with a routine whose note can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-routine.txt")), [["api", /^EISDIR: /]], BOTH],
+/** Has no one open the checkout, until the function it gives back is called, as the test's folder couldn't be cleared away otherwise. */
+function closed(folder: string): () => void {
+  chmodSync(folder, 0o000);
+  return () => chmodSync(folder, 0o755);
+}
+
+/** Puts something in a repo that can't be read, given its main folder, and gives back what is to be undone, if anything. */
+type Breaks = (t: TestContext, checkout: string, space: string) => void | (() => void);
+
+/** Each row is what is so of a repo of which a routine can't be read, how its why starts, and whether the routine that ended there can still be read. Its other routines can. */
+const BROKEN: [what: string, make: Breaks, why: RegExp, record: boolean][] = [
+  ["whose record of routines can't be read", (_, api) => folderAt(recordOf(api)), /^EISDIR: /, false],
+  ["with a routine whose checkout can't be opened", (t, api) => closed(runsIn(t, api)), /^EACCES: /, true],
+  ["with a routine whose note can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-routine.txt")), /^EISDIR: /, true],
   [
     "with two routines whose notes are damaged",
     (t, api) => ["flaky-tests-1", "flaky-tests-2"].forEach((name) => writeFileSync(fileOf(runsIn(t, api, name), "hive-routine.txt"), "{")),
-    [["api", /JSON/]],
-    BOTH,
+    /JSON/,
+    true,
   ],
-  ["with a routine whose lock can't be read", (_, api) => folderAt(fileOf(routineAt(api, "flaky-tests-1"), "hive-routine.lock")), [["api", /^EISDIR: /]], BOTH],
+  [
+    "with a routine whose note is damaged, and then a record that can't be read",
+    (t, api) => {
+      writeFileSync(fileOf(runsIn(t, api), "hive-routine.txt"), "{");
+      folderAt(recordOf(api));
+    },
+    /JSON/,
+    false,
+  ],
+  ["with a routine whose lock can't be read", (_, api) => folderAt(fileOf(routineAt(api, "flaky-tests-1"), "hive-routine.lock")), /^EISDIR: /, true],
   [
     "with a routine that ps can't look for",
     (t, api) => {
       runsIn(t, api);
       failPs(t);
     },
-    [["api", PS_FAILS]],
-    BOTH,
+    PS_FAILS,
+    true,
   ],
   [
     "with a routine that has no line for its end, and whose hive ps can't look for",
@@ -1370,12 +1388,35 @@ const UNREAD_ROUTINES: [what: string, make: (t: TestContext, api: string, space:
       appendFileSync(recordOf(api), `${JSON.stringify({ time: "2026-01-05T09:00:00.000Z", id: "cut", name: "flaky-tests", by: `${process.pid} Thu Jan  1 00:00:00 2026` })}\n`);
       failPs(t);
     },
-    [["api", PS_FAILS]],
-    BOTH,
+    PS_FAILS,
+    true,
   ],
-  ["with a routine that runs, whose runs of the tests can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-routine-runs.json")), [["api", /^EISDIR: /]], BOTH],
-  ["with a routine that runs, whose list of its runs of the tests is damaged", (t, api) => writeFileSync(fileOf(runsIn(t, api), "hive-routine-runs.json"), "{"), [["api", /JSON/]], BOTH],
+  ["with a routine that runs, whose runs of the tests can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-routine-runs.json")), /^EISDIR: /, true],
+  ["with a routine that runs, whose list of its runs of the tests is damaged", (t, api) => writeFileSync(fileOf(runsIn(t, api), "hive-routine-runs.json"), "{"), /JSON/, true],
+  ["with a routine that runs, whose lock of the tests can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-tests.lock")), /^EISDIR: /, true],
+  ["with a routine that runs, whose lock of one run of the tests can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-tests-1.lock")), /^EISDIR: /, true],
+];
+for (const [what, make, , hasEnded] of BROKEN) {
+  test(`in a repo ${what}, the panel has the routines that it can read, with no word of the others`, (t) => {
+    const { checkout } = clonedRepo(t);
+    record(checkout, ends("a"));
+    const { pid } = holding(t, routineAt(checkout, "flaky-tests-9"), () => "hive-routine.lock");
+    const undo = make(t, checkout, "");
+    try {
+      const { running, ended, unread } = printed<{ routines: RoutinesHere }>(checkout).routines;
+      assert.deepEqual([running.map((routine) => routine.pid), ended.map(({ id }) => id), unread], [[pid], hasEnded ? ["a"] : [], []]);
+    } finally {
+      undo?.();
+    }
+  });
+}
+
+/** Each row is what is so of a space with the repo api beside its own, given api's main folder, the repos some of whose routines the panel then can't read, each with how its why starts, the repo that it gives for each routine that ended, given the name of the space's own, and whether api's worktrees can't be listed. Each repo has a routine that runs and can be read, which is there otherwise. */
+const UNREAD_ROUTINES: [what: string, make: Breaks, unread: [name: string, why: RegExp][], has: (own: string) => [id: string, repo?: string][], shut?: true][] = [
+  ...BROKEN.map(([what, make, why, hasEnded]): (typeof UNREAD_ROUTINES)[number] => [what, make, [["api", why]], hasEnded ? BOTH : ONLY_OWN]),
+  ["whose worktrees git can't list", (t, api) => failGit(t, api, "worktree", "fatal: It is broken."), [["api", /^fatal: It is broken\.$/]], ONLY_OWN, true],
   ["whose cards can't be read, though its routines can", (_, api) => folderAt(path.join(api, ".git/hive-watch.lock")), [], BOTH],
+  ["with a card whose checkout can't be opened, which is no routine's", (_, api) => closed(makeWorktree(api, "A card").folder), [], BOTH],
   ["that can be read, beside a third that git can't open", (t, _, space) => linkClosed(t, space), [["admin", /^fatal: not a git repository/]], BOTH],
   [
     "whose record of routines can't be read, beside a third that git can't open",
@@ -1386,25 +1427,46 @@ const UNREAD_ROUTINES: [what: string, make: (t: TestContext, api: string, space:
     [["admin", /^fatal: not a git repository/], ["api", /^EISDIR: /]],
     ONLY_OWN,
   ],
-  ["that git can't open, which leaves one", (_, api) => rmSync(path.join(api, ".git/HEAD")), [["api", /^fatal: not a git repository/]], () => [["of-own"]]],
+  ["that git can't open, which leaves one", (_, api) => rmSync(path.join(api, ".git/HEAD")), [["api", /^fatal: not a git repository/]], () => [["of-own"]], true],
 ];
-for (const [what, make, unread, has] of UNREAD_ROUTINES) {
+for (const [what, make, unread, has, shut] of UNREAD_ROUTINES) {
   test(`from the folder of a space with a repo ${what}, the panel has the routines that it can read, and names each repo whose it can't, with why`, (t) => {
     const { checkout } = clonedRepo(t);
     const space = ownSpaceFolder(checkout);
     const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
     record(api, ends("of-api", { time: "2026-01-05T10:00:00.000Z" }));
     record(own, ends("of-own"));
-    const { pid } = holding(t, routineAt(own, "flaky-tests-1"), () => "hive-routine.lock");
-    make(t, api, space);
-    const { routines } = printed<{ routines: RoutinesHere }>(space);
-    const ended = has(path.basename(path.dirname(checkout)));
-    assert.deepEqual(routines.ended.map(({ id, repo }) => (repo === undefined ? [id] : [id, repo])), ended);
-    assert.deepEqual(routines.running.map((routine) => [routine.pid, routine.repo]), [[pid, ended[0]![1]]]);
-    assert.deepEqual(routines.unread.map(({ name }) => name), unread.map(([name]) => name));
-    for (const [i, [, why]] of unread.entries()) assert.match(routines.unread[i]!.why, why);
+    const [ofApi, ofOwn] = [api, own].map((repo) => holding(t, routineAt(repo, "flaky-tests-9"), () => "hive-routine.lock").pid);
+    const undo = make(t, api, space);
+    try {
+      const { routines } = printed<{ routines: RoutinesHere }>(space);
+      const ended = has(path.basename(path.dirname(checkout)));
+      assert.deepEqual(routines.ended.map(({ id, repo }) => (repo === undefined ? [id] : [id, repo])), ended);
+      assert.deepEqual(routines.running.map((routine) => [routine.pid, routine.repo]), [...(shut ? [] : [[ofApi, "api"]]), [ofOwn, ended[0]![1]]]);
+      assert.deepEqual(routines.unread.map(({ name }) => name), unread.map(([name]) => name));
+      for (const [i, [, why]] of unread.entries()) assert.match(routines.unread[i]!.why, why);
+    } finally {
+      undo?.();
+    }
   });
 }
+
+test("in the folder of a space with several repos, the panel names the repo of a routine whose checkout can't be opened any more as the dispatcher is asked which runs go on", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const folder = runsIn(t, checkout);
+  let undo = () => {};
+  await fakeDispatcher(t, (to) => {
+    undo = closed(folder);
+    to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] }));
+  });
+  try {
+    const { running, unread } = await routinesHere({ repo: null, repos: [{ name: "api", folder: checkout }], unread: [] });
+    assert.deepEqual([running, unread.map(({ name }) => name)], [[], ["api"]]);
+    assert.match(unread[0]!.why, /EACCES/);
+  } finally {
+    undo();
+  }
+});
 
 test("the panel's script for the issues gives the issues, or the team, as the panel draws them", async (t) => {
   const issue = { id: "id-1", identifier: "LAB-1", title: "Export", url: "https://linear.app/acme/issue/LAB-1", createdAt: "2026-01-01T10:00:00.000Z", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null };
