@@ -160,9 +160,12 @@ function listRoutines(): string {
   return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
 }
 
-/** What hive log says: a summary of the log of the steps that cards ran in this checkout. */
+/** What hive log says: a summary of the log of the steps that cards ran in the repo of the checkout this is in, or, in the folder of a space with several repos, of each of them, under its name. */
 export function log(): string {
-  return logSummary(checkout());
+  const several = severalHere();
+  const repos = several === null ? [] : linkedRepos(several.space);
+  if (repos.length < 2) return logSummary(checkout()); // One repo that is linked twice is refused there.
+  return repos.map(({ name, folder }) => `${name}:\n${logSummary(folder)}`).join("\n\n");
 }
 
 /** Says how the watch stands of the repo of the checkout this is in, or, in the folder of a space with several repos, of each of them, as a paragraph each. There, a repo for which that fails has the reason as its paragraph, and hive exits with 1. */

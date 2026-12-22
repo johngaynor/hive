@@ -7,7 +7,8 @@ import { test } from "node:test";
 import { NOTHING_LOGGED, summary } from "../../src/card/log-summary.ts";
 import type { Entry } from "../../src/card/log.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { clonedRepo } from "../fake-claude.ts";
+import { clonedRepo, inSpace, linkSecondRepo } from "../fake-claude.ts";
+import { hive } from "../fake-cli.ts";
 
 const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
 
@@ -323,3 +324,22 @@ test("hive log, in a card's worktree, says that nothing is logged until there is
   const { status, stdout } = log();
   assert.deepEqual([status, stdout.split("\n")], [0, ["plan: 1 runs, 2 minutes, $0.50", "review: 1 runs, 1 minutes, $1.00", "", "Sent back from review to build: 1 time, on 1 card", "Findings: 1, on 1 card", "  1 Minor: unclear name", "  Found first by defects: 1 Minor, on 1 card", "Asked the human: 1 time, on 1 card", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0", ""]]);
 });
+
+/** Each row is how many repos a space has, and what hive log prints in its folder, given what it prints in the main folder of each repo, in the order of their names, and the name of the first one linked. */
+const SPACES: [repos: string, count: number, prints: (said: string[], own: string) => string][] = [
+  ["one repo, what it prints in that repo's main folder", 1, ([own]) => own!],
+  ["two repos, what it prints in the main folder of each, by name, under its name, also when one has nothing logged", 2, ([api, own], name) => `api:\n${api}\n${name}:\n${own}`],
+];
+for (const [what, count, prints] of SPACES) {
+  test(`hive log prints, in the folder of a space with ${what}`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), `${line({ card: "a-card", run: "1", step: "plan", event: "done", seconds: 60, cost: 2 })}\n`);
+    const space = inSpace(t, checkout); // Its link is called hive-…, so api comes before it, though it is linked after it.
+    const repos = count === 1 ? [checkout] : linkSecondRepo(t, space, checkout);
+    const said = repos.map((repo) => hive(repo, "log").stdout);
+    assert.match(said.at(-1)!, /^plan: 1 runs, 1 minutes, \$2\.00\n/);
+    if (count === 2) assert.equal(said[0], `${NOTHING_LOGGED}\n`);
+    const { status, stdout, stderr } = hive(space, "log");
+    assert.deepEqual([status, stdout, stderr], [0, prints(said, path.basename(path.dirname(checkout))), ""]);
+  });
+}
