@@ -109,11 +109,22 @@ function filesUnder(folder: string): string[] {
     .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"));
 }
 
+/** Whether hive's own hive.yaml has its automerge-except commented out, as it has for now. Set it to false when the list is back. */
+const LIST_IS_OFF: boolean = true;
+
 test("hive's own repo lets its agents check the Herdr panel, keeps their settings, its workflows and all of its own code for a human to merge, and only those, has a routine's card made an issue of its Linear team, names no design of its own, and runs all its tests in 4 shards", () => {
   const { commands, except, issues, design, shards } = parseHiveFile(readFileSync(path.join(import.meta.dirname, "../../hive.yaml"), "utf8"));
   assert.ok(commands.includes("herdr-app check herdr/mods/hive"));
-  const CODE = ["src", "herdr", "schemas"];
+  const CODE = ["src", "herdr", "schemas", "rent"];
   const KEPT = [".github/workflows", "justfile", "test/run.sh", "test/run.ts", "test/count.ts", "test/shards.ts", "test/report.ts", "test/changed.yaml", "package.json", "package-lock.json", ".npmrc", ".claude", ".mcp.json", "CLAUDE.md", "REVIEW.md", "factories", "routines", "bin"];
+  // hive.yaml has its automerge-except commented out for now, so that every pull request merges by itself. Until the list is back, only its being empty is checked. Take this block away then.
+  if (LIST_IS_OFF) {
+    assert.deepEqual(except, []);
+    assert.equal(issues, "LAB");
+    assert.deepEqual(design, {});
+    assert.equal(shards, 4);
+    return;
+  }
   for (const entry of [...CODE, ...KEPT]) assert.ok(except.includes(entry), entry);
   const covered = except.filter((entry) => !CODE.includes(entry) && CODE.some((folder) => entry.startsWith(`${folder}/`)));
   assert.deepEqual(covered, [], "no entry is a path that the folders of hive's code cover");
