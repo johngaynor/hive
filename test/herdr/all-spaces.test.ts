@@ -4,7 +4,7 @@
 // and how the tab, all-spaces.js, draws the group of a space from that.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { TestContext } from "node:test";
 import path from "node:path";
 import { test } from "node:test";
@@ -77,12 +77,41 @@ test("a card whose factory was expanded has the folder of its own factory, as th
   assert.deepEqual(space.cards!.map(({ factory }) => factory), ["small"]);
 });
 
+/** Links another repo with a card into the space as `name`, and gives back its main folder. */
+function linkRepo(t: TestContext, space: string, name: string): string {
+  const { checkout } = clonedRepo(t, { space: false });
+  cardAt(checkout, `A card of ${name}`);
+  symlinkSync(checkout, path.join(space, "repos", name));
+  return checkout;
+}
+
+/** What all-spaces.ts says of a space, in short: `several` has the first word of why for each repo that is unread, whether a watch runs for each, and the title and repo of each card, `asBefore` says that it is as it was, and the others are parts of what it says. */
+type Says = Partial<SpaceCards> & { whyStarts?: string; problemHas?: string; several?: { unread: string[][]; watches: (string | boolean | null)[][]; cards: string[][] }; asBefore?: true };
+
 /** Each row is how a space comes to be as it is, given its folder and its repo's main folder, and what all-spaces.ts then says of it, beside another space that it leaves as it was. */
-const SPACES: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string) => Partial<SpaceCards> & { whyStarts?: string; problemHas?: string }][] = [
+const SPACES: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string) => Says][] = [
+  [
+    "has two repos, of which the cards and the watch of one can't be read",
+    (t, space) => mkdirSync(path.join(linkRepo(t, space, "api"), ".git/hive-watch.lock")), // No file, so it can't be read.
+    (space) => ({ watch: null, why: undefined, several: { unread: [["api", "EISDIR"]], watches: [["api", null], [path.basename(space), false]], cards: [["Sort the orders", path.basename(space)]] } }),
+  ],
+  [
+    "has three repos, of which git can't open one",
+    (t, space) => {
+      linkRepo(t, space, "api");
+      rmSync(path.join(linkRepo(t, space, "admin"), ".git/HEAD"));
+    },
+    (space) => ({ watch: null, why: undefined, several: { unread: [["admin", "fatal"]], watches: [["admin", null], ["api", false], [path.basename(space), false]], cards: [["A card of api", "api"], ["Sort the orders", path.basename(space)]] } }),
+  ],
+  [
+    "has two repos, of which git can open only one, which is as a space with that one repo",
+    (t, space) => rmSync(path.join(linkRepo(t, space, "api"), ".git/HEAD")),
+    () => ({ asBefore: true }),
+  ],
   [
     "has one repo that is linked twice, so its cards can't be read",
     (_, space, checkout) => symlinkSync(checkout, path.join(space, "repos/api")),
-    (space) =>({ factory: "hive's factory default", watch: null, cards: null, whyStarts: `The space ${space} has more than one repo` }),
+    (space) => ({ factory: "hive's factory default", watch: null, cards: null, whyStarts: `The space ${space} has more than one repo` }),
   ],
   [
     "names a factory that neither it nor hive has, which leaves its cards to be read",
@@ -99,8 +128,15 @@ for (const [what, make, says] of SPACES) {
     const before = printed();
     make(t, ownSpaceFolder(mine!), mine!);
     const after = printed();
-    const { whyStarts, problemHas, ...expected } = says(ownSpaceFolder(mine!));
+    const { whyStarts, problemHas, several, asBefore, ...expected } = says(ownSpaceFolder(mine!));
     const space = find(after, mine!);
+    if (asBefore) assert.deepEqual(space, find(before, mine!));
+    if (several !== undefined) {
+      const { unread, watches, cards } = space;
+      assert.deepEqual(unread!.map(({ name, why }) => [name, why.split(":")[0]]), several.unread);
+      assert.deepEqual(watches!.map(({ name, running }) => [name, running]), several.watches);
+      assert.deepEqual(cards!.map(({ title, repo }) => [title, repo]).sort(), several.cards);
+    }
     for (const [key, value] of Object.entries(expected)) assert.deepEqual(space[key as keyof SpaceCards], value, key);
     if (whyStarts !== undefined) assert.ok(space.why?.startsWith(whyStarts), space.why);
     if (problemHas !== undefined) {
@@ -167,12 +203,20 @@ for (const [what, space, watch, rows, red, none = false] of DRAWN) {
     const { ids, texts } = read(view.draw(THEME, false, 720, 700, context()));
     const wordsOf = (id: string) => (ids.has(id) ? read(ids.get(id)).texts.map(({ text }) => text) : null);
     assert.deepEqual(wordsOf("all-spaces-acme-watch"), watch === null ? null : [watch]);
+    const words = ids.get("all-spaces-acme-watch");
+    if (watch !== null) assert.equal("high" in words, ["watch on", "watch off"].includes(watch), "only words with no repo's name are in a Tag, which can't wrap");
     const drawn = [...ids.keys()].filter((id) => /^all-spaces-acme-card-\d+$/.test(id)).map((id) => wordsOf(id)!.slice(0, 3));
     assert.deepEqual(drawn, rows);
     const tag = ids.get("all-spaces-acme-card-0-repo");
     if (space.cards?.[0]?.repo === undefined) assert.equal(tag, undefined, "no Tag");
-    else assert.deepEqual([tag.high, tag.fill, tag.edge, tag.color], [18, "surface", "border", "muted"], "as the design system has a Tag");
+    else {
+      assert.deepEqual([tag.high, tag.fill, tag.edge, tag.color], [18, "surface", "border", "muted"], "as the design system has a Tag");
+      assert.ok("tip" in tag, "a long name is cut, so hovering it says the whole of it");
+      assert.equal(tag.tip, space.cards[0]!.repo);
+    }
     assert.deepEqual(texts.filter(({ color }) => color === "ansi1").map(({ text }) => text), red);
+    const at = (said: string | undefined) => texts.findIndex(({ text }) => text === said);
+    if (red.length > 0 && rows.length > 0) assert.ok(at(watch!) < at(red[0]) && at(red.at(-1)) < at(rows[0]![0]), "what is in red is under the header and over the cards");
     assert.equal(texts.some(({ text }) => text === "No cards."), none);
   });
 }
