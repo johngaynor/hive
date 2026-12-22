@@ -13,8 +13,8 @@
 // has read it again. Its first tag then is the machine's tier, such as tier 2,
 // which hive machine tier sets.
 //
-// The Rented tab's cards are drawn with the same pieces: rowsOf, box, head and
-// about.
+// The rows of the Rented tab's table are drawn with two of the same pieces: head
+// and about.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
@@ -186,7 +186,7 @@ export function samples(t) {
 }
 
 /** The cards side by side in twos, each as high as the one beside it, or all in one column, as the rows of them. `draw` draws a card. */
-export function rowsOf(cards, width, draw) {
+function rowsOf(cards, width, draw) {
   const across = width >= HALF ? 2 : 1;
   const rows = Array.from({ length: Math.ceil(cards.length / across) }, (_, i) => cards.slice(i * across, (i + 1) * across));
   return rows.map((row) => div().flex().flex_row().items_stretch().flex_none().w_full().gap(12)
@@ -195,13 +195,13 @@ export function rowsOf(cards, width, draw) {
 }
 
 /** The box of a card, with nothing in it yet. */
-export const box = (t, id) => v_flex().id(id).flex_1().min_w(0).p(16).gap(12).rounded(4).border_1().border_color(t.border).bg(t.chrome).text_size(12).text_color(t.muted);
+const box = (t, id) => v_flex().id(id).flex_1().min_w(0).p(16).gap(12).rounded(4).border_1().border_color(t.border).bg(t.chrome).text_size(12).text_color(t.muted);
 
-/** The first row of a card: the machine's light and its name. What a tab adds goes at its right end. */
+/** The first row of a card: the machine's light and its name, which is whole in the tooltip, since it can be cut off or lack the user in front. What a tab adds goes at its right end. */
 export function head(t, id, { name, full, state }) {
   return h_flex().gap(8).items_center()
     .child(light(t, { state }))
-    .child(div().id(`${id}-name`).flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).when(full !== name, (el) => el.tooltip(full)).child(name));
+    .child(div().id(`${id}-name`).flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).tooltip(full).child(name));
 }
 
 /** The line of what a machine is doing, in red for one that is unreachable. */
