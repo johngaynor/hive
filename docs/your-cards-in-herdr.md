@@ -381,14 +381,17 @@ The **Rented** tab, right after Services, says what the machines that you rent f
 - **`2 up`** is how many rented machines are connected to the dispatcher now, also one that is switched off or can't take runs, and **`$0.71 an hour`** is what those cost together.
 - **`today` and `7 days`** count every rented machine, also one that has left. They are the least it could be, since a machine also costs before its worker connects.
 - **With none connected,** the line starts with `0 up · $0.00 an hour` and still gives today and 7 days, and below it is `No rented machine is up.`
-- **While no dispatcher runs, or it can't say,** such as one that still runs an older hive after an update, the tab says only `The dispatcher doesn't say what rented machines cost. Start it, or start it again.` Point at that to see why, where there is a reason. A read that fails says this too, and drops the last figures and the cards.
+- **While no dispatcher runs, or it can't say,** such as one that still runs an older hive after an update, the tab says only `The dispatcher doesn't say what rented machines cost. Start it, or start it again.` Point at that to see why, where there is a reason. A read that fails says this too, and drops the last figures and the table.
 
-Below that line is a card for each rented machine that is connected, by name, also one that is switched off or can't take runs, so that you can tell which one to give back:
+Below that line is a table with a row for each rented machine that is connected, also one that is switched off or can't take runs, so that you can compare them and tell which one to give back. The rows are by name, with `rent-2` before `rent-11`. These are its columns:
 
-- **The light, the name and the line under it** are those of the machine's card in the Machines tab: what it is doing and for how long, such as `add-a-json-flag · build · 4m`, `idle · 9m`, `off · 9m`, or `unreachable · 9m` in red. Point at that line for more, such as why it can't take runs.
-- **`$0.357 an hour`** is its price, with up to 4 places after the point. Zeros at the end are left out, so a price that you set as `0.50` shows as `$0.5 an hour`, and `2.00` as `$2 an hour`.
-- **`since 17:25, 2 h 10 min`** is since when it is up, by the local time, and how long that is. The time has no date, also when it is of an earlier day, as in `since 17:30, 50 h 5 min`.
-- **`at least $0.77`** is what it has cost since then, which is the least it could be, as with the totals.
+- **Machine** has the light and the name of the machine's card in the Machines tab. The column is as wide as the longest name needs, up to a limit. Point at a name for all of it, with the user in front if it has one.
+- **Doing** has what it is doing and for how long, as that card does, such as `add-a-json-flag · build · 4m`, `idle · 9m`, `off · 9m`, or `unreachable · 9m` in red. It is cut off with … when it is too long. Point at it for all of it and more, such as why the machine can't take runs.
+- **An hour** has its price, such as `$0.357`, with up to 4 places after the point. Zeros at the end are left out, so a price that you set as `0.50` shows as `$0.5`, and `2.00` as `$2`.
+- **Up since** has since when it is up, by the local time, and how long that is, such as `since 17:25, 2 h 10 min`. The time has no date, also when it is of an earlier day, as in `since 17:30, 50 h 5 min`.
+- **Cost** has what it has cost since then, such as `at least $0.77`, which is the least it could be, as with the totals.
+
+In a tab narrower than 600, the columns An hour and Up since are left out.
 
 The tab reads this as you open it, and every 15 seconds while it shows, but not while Herdr's window can't be seen. Until a read ends, the tab still shows what the last one found, also when you open it again or the window was hidden, so those figures can be old. It has no buttons, and going to another of Herdr's tabs shows your terminals again.
 
