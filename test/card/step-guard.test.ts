@@ -532,6 +532,43 @@ const GUARDED: [command: string, says: string][] = [
   ["env 'GIT_DIR=../a b' git log", "refused"],
   ["env git --namespace 'a;b' push origin main", "refused"],
   ["env git commit -m 'feat: x (LAB-1)'", "nothing"],
+  ["cd .. && env git diff -S'a; b' outside.txt card/README.md", "refused"],
+  // A redirection's file is no word of the command.
+  ["2>/dev/null git commit -n -m x", "refused"],
+  ["git 2>/dev/null commit -n -m x", "refused"],
+  ["{log}>/dev/null git commit -n -m x", "refused"],
+  ["2>/dev/null git push origin main", "refused"],
+  ["echo x > $(git commit -n -m x)", "refused"],
+  ["git diff HEAD~1 > /dev/null", "nothing"],
+  // An option of git before its command, with its value as the next word.
+  ["git --attr-source HEAD commit -n -m x", "refused"],
+  ["env git --attr-source 'a;b' push origin main", "refused"],
+  // A command attached to an option of the program that runs it, or that env splits up.
+  ["env -S'git commit -n -m x'", "refused"],
+  ["env -iS'git commit -n -m x'", "refused"],
+  ["env --split-string='git commit -n -m x'", "refused"],
+  ["env -S 'git commit' -m 'a; b' -n", "refused"],
+  ["nice env -u X -S'git commit' -m 'a; b' -n", "refused"],
+  ["script -q -c'git commit -n -m x' /dev/null", "refused"],
+  ["env -S'git commit -m x'", "nothing"],
+  // A variable set anywhere before git.
+  ["env 'GIT_DIR=../a b' nice git log", "refused"],
+  ["GIT_DIR=../x nice git log", "refused"],
+  ["GIT_DIR=../x sh -c 'git log'", "refused"],
+  ["env GIT_DIR=../x sh -c 'git log'", "refused"],
+  // A command in a default value or a heredoc, or given to a shell on stdin.
+  ["echo ${X:-$(git commit -n -m x)}", "refused"],
+  ["cat <<EOF\n$(git commit -n -m x)\nEOF", "refused"],
+  ["sh <<'EOF'\ngit commit -n -m x\nEOF", "refused"],
+  ["cat <<'EOF'\n$(git commit -n -m x)\nEOF", "nothing"],
+  // git as a word that another program is given.
+  ["if grep -q git < notes.txt; then echo yes; fi", "nothing"],
+  ["timeout 5 grep git < notes.txt", "nothing"],
+  ["if command -v git; then echo git \"found at $(command -v git)\"; fi", "nothing"],
+  ["FOO=1 nice -n 5 echo git", "nothing"],
+  // git behind options with values, which are no program.
+  ["sudo -u git git commit -m 'a; b' -n", "refused"],
+  ["timeout -k 5 10s git commit -m 'a; b' -n", "refused"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
