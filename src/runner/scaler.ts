@@ -1,7 +1,8 @@
 // Rents machines at AWS while runs wait, and gives each back once it is idle, by
-// the level that the user set. At max, it rents them whether runs wait or not, and
-// gives none back for being idle. The dispatcher has it look every second, and says
-// which runs wait and how the workers stand. It goes by the machines that AWS
+// the level that the user set, but none while a run waits that it could take. At
+// max, it rents them whether runs wait or not, and gives none back for being idle.
+// The dispatcher has it look every second, and says which runs wait and how the
+// workers stand. It goes by the machines that AWS
 // lists, so that a dispatcher that starts again knows those of the one before. It
 // tells the dispatcher which those are, which then lists the others no more.
 //
@@ -29,7 +30,7 @@ const HOLD_AGAIN = 60_000;
 /** How long a machine may be up with no worker connected, in milliseconds. */
 const CONNECTS = 10 * 60_000;
 
-/** How long a worker that is connected has to ask for a run, in milliseconds. It looks at its tools first, at its start and after each run. */
+/** How long a worker that is connected has to ask for a run, in milliseconds. It looks at its tools first, at its start and after each run. While a run waits, one that says that it can't run tests has as long, since it looks again every few seconds. docs/rented-machines.md names it too. */
 const ASKS = 60_000;
 
 /** A run that the dispatcher has and that hasn't ended. */
@@ -49,8 +50,8 @@ export interface RunFact {
 /** A worker of another computer that is connected or has a run. */
 export interface WorkerFact {
   name: string;
-  /** `free` is one that asks for a run, `starting` one that is still to ask, and `unable` one that gets none, since it is switched off, held or can't run tests. */
-  stands: "busy" | "free" | "starting" | "unable";
+  /** `free` is one that asks for a run, `starting` one that is still to ask, `failing` one that says that it can't run tests, and `unable` one that gets none, since it is switched off or held. */
+  stands: "busy" | "free" | "starting" | "failing" | "unable";
   /** Since when it has no run, in milliseconds since 1970. */
   since: number;
 }
@@ -86,6 +87,12 @@ function waitingIn(runs: RunFact[]): RunFact[][] {
 
 const mayGoTo = (shards: RunFact[], worker: string) => shards.some((run) => !run.isRuledOut(worker));
 
+/** The workers that could take one of the runs that wait: those that ask for a run or are still to ask, and may get that one. */
+function awaited({ runs, workers }: Facts): WorkerFact[] {
+  const waiting = waitingIn(runs);
+  return workers.filter(({ name, stands }) => (stands === "free" || stands === "starting") && waiting.some((run) => mayGoTo(run, name)));
+}
+
 /** How many of the runs are left once each worker has one that may go to it, for as many of them as can. */
 function leftOver(waiting: RunFact[][], workers: string[]): number {
   const has = new Map<number, RunFact[]>();
@@ -105,7 +112,7 @@ function leftOver(waiting: RunFact[][], workers: string[]): number {
 /** How the machine stands by its workers, of which two users on one machine have one each: the first that is there of a busy one, a free one and so on. */
 function workerOf(workers: WorkerFact[], name: string): WorkerFact | undefined {
   const its = workers.filter((one) => isOf(one.name, name));
-  return (["busy", "free", "starting", "unable"] as const).flatMap((stands) => its.find((one) => one.stands === stands) ?? [])[0];
+  return (["busy", "free", "starting", "failing", "unable"] as const).flatMap((stands) => its.find((one) => one.stands === stands) ?? [])[0];
 }
 
 /** Whether a run waits, or one of the rented machines of those names has one. */
@@ -123,10 +130,13 @@ function sparesOf(level: Level, workers: WorkerFact[], names: string[]): string[
     .map(({ name }) => name);
 }
 
-/** What to do at `now` by the level, where `used` is when the rented machines were last in use before that, as isInUse says. The idle time of a spare counts from then. */
-export function decide(level: Level, facts: Facts, machines: Machine[], now: number, used = 0): Decision {
+/** What to do at `now` by the level, where `used` is when the rented machines were last in use before that, as isInUse says. The idle time of a spare counts from then. `awaitedAt` has when a run last waited that a worker on each machine could take, by the machine's name as bare() has it. No machine is given back while one does, and its idle time counts anew from then. */
+export function decide(level: Level, facts: Facts, machines: Machine[], now: number, used = 0, awaitedAt: ReadonlyMap<string, number> = new Map()): Decision {
   const { runs, workers, getsNone } = facts;
   const { most, spares, idle, holds } = LEVELS[level];
+  const waiting = waitingIn(runs);
+  const wanted = awaited(facts);
+  const isKept = (name: string) => wanted.some((one) => isOf(one.name, name)) || now - (awaitedAt.get(bare(name)) ?? 0) < idle;
   const inUse = isInUse(facts, machines.map(({ name }) => name));
   const spareOnes = sparesOf(level, workers, machines.flatMap(({ name, isLeaving }) => (isLeaving ? [] : [name])));
   const [idleOnes, silent] = [new Set<string>(), new Set<string>()];
@@ -140,15 +150,16 @@ export function decide(level: Level, facts: Facts, machines: Machine[], now: num
       else if (!getsNone(name)) taking.push(workerOn(name));
     } else if (worker.stands !== "busy") {
       const idleSince = spareOnes.includes(name) ? Math.max(worker.since, inUse ? now : used) : worker.since;
-      if (now - idleSince >= (worker.stands === "starting" ? Math.max(idle, ASKS) : idle)) idleOnes.add(name);
-      else if (worker.stands !== "unable") taking.push(worker.name);
+      const hasAsks = worker.stands === "starting" || (worker.stands === "failing" && waiting.length > 0);
+      if (now - idleSince >= (hasAsks ? Math.max(idle, ASKS) : idle)) {
+        if (!isKept(name)) idleOnes.add(name); // One that is kept isn't counted on to take a run, since it had its time to.
+      } else if (worker.stands === "free" || worker.stands === "starting") taking.push(worker.name);
     }
   }
-  const waiting = waitingIn(runs);
   const left = leftOver(waiting, taking);
   const beyond = taking.length - (waiting.length - left); // Those that get none of the runs that wait.
-  const wanted = holds ? most : left + (inUse ? Math.max(0, spares - beyond) : 0);
-  const rent = Math.max(0, Math.min(wanted, most - machines.length));
+  const many = holds ? most : left + (inUse ? Math.max(0, spares - beyond) : 0);
+  const rent = Math.max(0, Math.min(many, most - machines.length));
   return { rent, idle: [...idleOnes], silent: [...silent] };
 }
 
@@ -186,6 +197,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   const known = () => (isListed ? rented : [...new Set([...rented, ...mayBeRented()])]);
   /** When the rented machines were last in use, as isInUse says. It is noted each second, as `seen` is. */
   let used = 0;
+  /** When a run last waited that a worker on each machine could take, by the machine's name as bare() has it. It is noted each second too, and not as a run is handed in, since one that is taken at once doesn't count. */
+  const awaitedAt = new Map<string, number>();
   /** When each machine was launched that no look has seen AWS list yet, by its name. */
   const launched = new Map<string, number>();
   /** When a worker was last connected on each machine, by its name as bare() has it. It is noted each second, also while AWS can't say which machines there are. */
@@ -245,6 +258,11 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     const now = Date.now();
     for (const { name } of workers) seen.set(bare(name), now);
     for (const [name, at] of [...seen]) if (now - at >= CONNECTS) seen.delete(name); // It changes nothing any more.
+  };
+  const noteAwaited = (now: Facts) => {
+    const there = new Set(now.workers.map(({ name }) => bare(name)));
+    for (const name of [...awaitedAt.keys()]) if (!there.has(name)) awaitedAt.delete(name); // One that connects anew begins anew.
+    for (const { name } of awaited(now)) awaitedAt.set(bare(name), Date.now());
   };
   const machinesIn = (instances: Instance[]): Machine[] => {
     const now = Date.now();
@@ -309,7 +327,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     const { holds } = LEVELS[level];
     for (const name of rented) again.delete(name);
     if (holds) for (const name of before) if (!rented.includes(name) && !leaving.has(name) && !again.has(name)) again.set(name, { until: Date.now() + HOLD_AGAIN, refused: null }); // Such as one that AWS took back, or that someone gave back by hand.
-    const { rent, idle, silent } = decide(level, now, machines, Date.now(), used);
+    const { rent, idle, silent } = decide(level, now, machines, Date.now(), used, awaitedAt);
     for (const name of idle) startGivingBack(name, false);
     for (const name of silent) startGivingBack(name, true);
     /** How many of those machines to rent now, without the ones that are to wait. */
@@ -325,7 +343,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       const then = facts();
       if (then === null || holdsNow() !== holds) return 0;
       const its = machinesIn(there);
-      return Math.max(0, nowOf(decide(levelAt(levels, Date.now()), then, its, Date.now(), used).rent, its));
+      return Math.max(0, nowOf(decide(levelAt(levels, Date.now()), then, its, Date.now(), used, awaitedAt).rent, its));
     };
     /** Whether a run that waits may not go to a machine of that name, such as one that couldn't be started on the machine that had it before. A level that holds its machines rents each name all the same, but for one that is to wait. */
     const avoids = (name: string) => (holds ? isLater(name) : waitingIn(facts()?.runs ?? []).some((run) => !mayGoTo(run, workerOn(name))));
@@ -347,6 +365,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       const now = signal.aborted ? null : facts();
       if (now === null) return;
       noteSeen(now);
+      noteAwaited(now);
       if (isInUse(now, known())) used = Date.now();
       if (looking !== null || Date.now() - last < EVERY) return;
       last = Date.now();
