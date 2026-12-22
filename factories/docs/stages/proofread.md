@@ -33,3 +33,5 @@ When an item can be met only if the card also needs a change to code, hand off a
 - Any remarks, which nobody has to act on.
 
 Go on to the publish step when nothing must be fixed, and back to the draft step when something must be.
+
+<slot name="additional_instructions" description="More instructions for this step."/>
