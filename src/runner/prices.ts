@@ -166,16 +166,31 @@ export function othersIn(stands: Stands | null): Listed[] {
 
 const hereNow = (): Here => ({ own: ownName(), host: hostname() });
 
-/** Gives the machine that the user named that price for an hour, or none for 0, and says what it did. It throws a HiveError as priced does, and when the file can't be read. */
+/** Gives the machine that the user named that price for an hour, or none for 0, and says what it did. It throws a HiveError as priced does, and when the file can't be read or saved. */
 export async function setPrice(given: string, price: string): Promise<string> {
   const others = othersIn(await standsHere());
   const before = pricesText();
   const { text, said } = priced(before, others, given, price, hereNow());
-  if (text !== before) {
-    hiveFolder("dispatcher");
-    save(dispatcherFile("prices"), text);
-  }
+  keep(before, text);
   return said;
+}
+
+/** Takes the price of the machine called `given` away, as setPrice does for 0, but without asking the dispatcher, so that it also works when that can't answer. It throws a HiveError when the file can't be read or saved. */
+export function removePrice(given: string): void {
+  const before = pricesText();
+  keep(before, priced(before, [], given, "0", hereNow()).text);
+}
+
+/** Saves the file as `text`, when that isn't what it was `before`. It throws a HiveError when it can't. */
+function keep(before: string, text: string): void {
+  if (text === before) return;
+  const file = dispatcherFile("prices");
+  try {
+    hiveFolder("dispatcher");
+    save(file, text);
+  } catch (error) {
+    throw new HiveError(`The prices of the rented machines can't be saved to ${file}: ${(error as Error).message}`);
+  }
 }
 
 /** The rented machines, each with its price, since when it is up and its cost so far, and what all cost today and in the last 7 days. Those that aren't connected go by the times that the dispatcher saved, which are there with none running too, and so does what all cost then. It throws a HiveError as listed does, and when a file can't be read. */

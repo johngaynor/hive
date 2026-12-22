@@ -4,9 +4,10 @@
 import { once } from "node:events";
 import type { IncomingMessage } from "node:http";
 import { hostname } from "node:os";
+import path from "node:path";
 import { HiveError } from "../error.ts";
-import { OWN, ask, bare, dispatcherHere, ownNameOrOwn } from "./reach.ts";
-import type { State, WorkerState } from "./reach.ts";
+import { OWN, ask, bare, dispatcherFile, dispatcherHere, ownNameOrOwn } from "./reach.ts";
+import type { Dispatcher, State, WorkerState } from "./reach.ts";
 
 /** How long the dispatcher has to answer, in milliseconds. */
 const LIMIT = 5000;
@@ -31,7 +32,13 @@ export interface Stands {
 
 /** How the machines of this computer's dispatcher stand, or null when none runs. It throws a HiveError when the dispatcher can't say. */
 export async function standsHere(limit = LIMIT): Promise<Stands | null> {
-  const dispatcher = dispatcherHere();
+  let dispatcher: Dispatcher | null;
+  try {
+    dispatcher = dispatcherHere();
+  } catch (error) {
+    if (error instanceof HiveError) throw error;
+    throw new HiveError(`The dispatcher can't be reached, since one of its files in ${path.dirname(dispatcherFile("port"))} can't be read: ${(error as Error).message}`);
+  }
   if (dispatcher === null) return null;
   const signal = AbortSignal.timeout(limit);
   let status: number | undefined;
