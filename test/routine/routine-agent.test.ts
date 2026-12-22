@@ -1,12 +1,13 @@
 // Starts hive: do
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { readEnded } from "../../src/routine/ended.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
-import { API_KEY, answered, clonedRepo, commands, fakeKeychain, ownSpaceFolder, setAccount, setBilling, setEnv, swap } from "../fake-claude.ts";
+import { API_KEY, answered, clonedRepo, commands, fakeClaude, fakeKeychain, inSpace, linkSecondRepo, ownSpaceFolder, setAccount, setBilling, setEnv, swap } from "../fake-claude.ts";
 import { FLAKY, cutShortIn, endedIn, hive, numbered, stateOf, testing } from "./routine-shared.ts";
 
 test("hive do from the folder of a space with one repo does the routine on that repo, as from its main folder", (t) => {
@@ -18,6 +19,69 @@ test("hive do from the folder of a space with one repo does the routine on that 
   assert.equal(path.dirname(path.dirname(file)), path.join(checkout, ".git/hive-reports"));
   assert.deepEqual(endedIn(checkout), { name: "flaky-tests", passed: 1, failed: 0, problem: null, card: { what: "none" } });
 });
+
+/** Where hive is run in the cases on --repo: in the space's folder, or in the main folder of its repo web, and whether the space has the repo api too. */
+type RunFrom = "the folder of a space with two repos" | "a checkout in a space with two repos" | "the folder of a space with one repo";
+
+/** The space acme, whose repo is linked as web, and unless the space has one repo, `other`, which is linked as api. `from` is where to run hive. */
+function acme(t: TestContext, where: RunFrom) {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout);
+  const repos = path.join(space, "repos");
+  renameSync(path.join(repos, path.basename(path.dirname(checkout))), path.join(repos, "web")); // The link that it is given is named at random.
+  const other = where === "the folder of a space with one repo" ? null : linkSecondRepo(t, space, checkout)[0]!;
+  return { checkout, other, from: where === "a checkout in a space with two repos" ? checkout : space };
+}
+
+/** What a routine may leave in the repo: its report, its record, a branch or a worktree. */
+const leftIn = (checkout: string) => [stateOf(checkout), existsSync(path.join(checkout, ".git/hive-reports")), readEnded(checkout)];
+
+for (const where of ["the folder of a space with two repos", "a checkout in a space with two repos", "the folder of a space with one repo"] as const) {
+  test(`hive do --repo from ${where} does the routine on the repo of that name, and leaves nothing in another`, (t) => {
+    commands(t, { just: "exit 0", claude: `${testing(1)}; printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });
+    const { checkout, other, from } = acme(t, where);
+    const before = [stateOf(checkout), other === null ? null : leftIn(other)];
+    const { status, stdout, stderr } = hive(from, "do", "--repo", "web", "flaky-tests");
+    assert.deepEqual([status, stderr], [0, ""]);
+    const file = /^The report is kept in (.*)$/m.exec(stdout)![1]!;
+    assert.equal(path.dirname(path.dirname(file)), path.join(checkout, ".git/hive-reports"));
+    assert.deepEqual(endedIn(checkout), { name: "flaky-tests", passed: 1, failed: 0, problem: null, card: { what: "none" } });
+    assert.deepEqual([stateOf(checkout), other === null ? null : leftIn(other)], before);
+  });
+}
+
+/** Each row is where hive do is refused, its arguments, and how what hive says starts, by the main folders of web and of api. That is all that it says, unless the routine is none of hive's, when the list of them comes next. */
+const REFUSED: [what: string, where: RunFrom, args: string[], says: (web: string, api: string) => string][] = [
+  ["no --repo", "the folder of a space with two repos", ["flaky-tests"], (web, api) => `The space acme has several repos, so hive can't tell which one this routine is for:\n  repos/api → ${api}\n  repos/web → ${web}\nName the repo: hive do --repo <name> <routine>\n`],
+  ["a name that no repo has", "the folder of a space with two repos", ["--repo", "shop", "flaky-tests"], (web, api) => `The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/web → ${web}\n`],
+  ["no --repo and a routine that there is none of", "the folder of a space with two repos", ["nope"], () => "There is no routine nope.\nThe routines, "],
+  ["another repo's name", "a checkout in a space with two repos", ["--repo", "api", "flaky-tests"], (_, api) => `This is the repo web, and not api. Run this from ${api}, or from the space's folder.\n`],
+  ["a name that no repo has", "a checkout in a space with two repos", ["--repo", "shop", "flaky-tests"], (web, api) => `This is the repo web, and not shop. The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/web → ${web}\n`],
+  ["a name that no repo has", "the folder of a space with one repo", ["--repo", "shop", "flaky-tests"], (web) => `This is the repo web, and not shop. The space acme has no repo named shop:\n  repos/web → ${web}\n`],
+];
+
+for (const [what, where, args, says] of REFUSED) {
+  test(`hive do with ${what}, from ${where}, is refused, and no agent starts`, (t) => {
+    const claude = fakeClaude(t, []);
+    const { checkout, other, from } = acme(t, where);
+    const stands = () => [checkout, ...(other === null ? [] : [other])].map(leftIn);
+    const before = stands();
+    const { status, stdout, stderr } = hive(from, "do", ...args);
+    assert.deepEqual([status, stdout], [1, ""]);
+    const said = says(checkout, other ?? "");
+    assert.equal(args.includes("nope") ? stderr.slice(0, said.length) : stderr, said);
+    assert.deepEqual(stands(), before);
+    assert.deepEqual(claude.calls(), []);
+  });
+}
+
+for (const args of [["--repo"], ["--repo", "web"], ["--repo", "web", "flaky-tests", "more"]]) {
+  test(`hive do ${args.join(" ")} prints the usage, with exit 2`, (t) => {
+    const { status, stdout, stderr } = hive(acme(t, "the folder of a space with two repos").from, "do", ...args);
+    assert.deepEqual([status, stdout], [2, ""]);
+    assert.match(stderr, /^Usage:\n/);
+  });
+}
 
 test("a routine's agent gets the keychain's Anthropic key when ~/.hive/billing says api", (t) => {
   const folder = commands(t, { claude: `echo "$ANTHROPIC_API_KEY" > "$(dirname "$0")/billed"; printf '%s' '${answered("s1", { report: "Nothing is flaky.", card: null })}'` });
