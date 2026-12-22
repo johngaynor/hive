@@ -2,7 +2,7 @@
 // keyboard, says what its agent does on the way, and gives back its answer.
 
 import { execFile } from "node:child_process";
-import { readdirSync, realpathSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -413,9 +413,10 @@ function sandboxOf(repo: unknown, { folder, may, push, services, others = [] }: 
   const git = may === "change" ? ["git fetch origin", ...(push === undefined ? [] : ["", " -u", " --set-upstream"].map((flag) => `git push${flag} origin ${push}`))] : [];
   const mayRun = may === "change" ? ALLOWED : ALLOWED_NO_PUSH;
   const gh = may === "change" || may === "edit" ? GH_COMMANDS.filter((command) => mayRun.withAny.includes(`gh ${command}`)).map((command) => `gh ${command} *`) : [];
+  const worktrees = worktreesIn(path.join(shared, "worktrees"));
   return {
     enabled: true,
-    failIfUnavailable: true, // Claude Code would otherwise run each command with the user's full rights.
+    failIfUnavailable: true,// Claude Code would otherwise run each command with the user's full rights.
     autoAllowBashIfSandboxed: false, // It would allow any command in the sandbox, as well as those that hive does.
     allowUnsandboxedCommands: false, // Or the agent could ask to run a command outside it.
     excludedCommands: [...tests, ...git, ...gh],
@@ -426,7 +427,7 @@ function sandboxOf(repo: unknown, { folder, may, push, services, others = [] }: 
       // What would have git run a program, outside the sandbox when it fetches or pushes, or when hive runs it: its settings and hooks, and what says where git finds them.
       // What is of submodules, of other worktrees and of hive too, such as a card's run.
       // The other repos too, which Claude Code would let commands write as folders that the session may work in.
-      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersTo(folder, own, shared), ...notOfTheCard(own, shared), ...pathsIn(denyWrite), ...others],
+      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersTo(folder, own, shared, worktrees), ...notOfTheCard(own, shared, worktrees),...pathsIn(denyWrite), ...others],
     },
   };
 }
@@ -436,13 +437,44 @@ const POINTERS = ["commondir", "gitdir", "config.worktree"];
 
 /**
  * The files that say where git finds a worktree's settings and hooks: those of
- * every worktree of the repo, the other cards' too, and with their own names
- * for this one's, as the sandbox takes a wildcard only on macOS. And the
- * worktree's `.git`, which names its git folder.
+ * every worktree of the repo, the other cards' too. And the worktree's `.git`,
+ * which names its git folder. Each worktree that is there as the session starts
+ * is named in full, since on Linux the sandbox takes only a trailing `/**` as a
+ * wildcard in `denyWrite`, though in `denyRead` it takes one anywhere after the
+ * first folder name of a path. The `*` covers the worktrees that are made later,
+ * on a Mac only. `worktrees` are the git folders of the worktrees that are there.
  */
-function pointersTo(folder: string, own: string, shared: string): string[] {
-  const all = POINTERS.map((file) => path.join(shared, "worktrees", "*", file));
-  return [...all, ...POINTERS.map((file) => path.join(own, file)), ...(own === shared ? [] : [path.join(folder, ".git")])];
+function pointersTo(folder: string, own: string, shared: string, worktrees: string[]): string[] {
+  const others = worktrees.filter((other) => other !== own);
+  const pointers = [path.join(shared, "worktrees", "*"), ...others, own].flatMap((of) => POINTERS.map((file) => path.join(of, file)));
+  return [...pointers, ...(own === shared ? [] : [path.join(folder, ".git")])];
+}
+
+/**
+ * The git folders of the worktrees in `all`, by name. One that is a link to a
+ * folder is given with where it leads too, in case the sandbox doesn't follow
+ * it. What is no folder is passed over, as is one that is gone, such as when its
+ * card ends meanwhile. None when `all` isn't there, as in a repo with no worktrees.
+ */
+function worktreesIn(all: string): string[] {
+  const which = `which worktrees are in ${all}`;
+  const names = ifThere(which, () => readdirSync(all)) ?? [];
+  return names.sort().flatMap((name) => {
+    const folder = path.join(all, name);
+    const real = ifThere(which, () => realpathSync(folder));
+    if (real === undefined || ifThere(which, () => statSync(real).isDirectory()) !== true) return [];
+    return real === folder ? [folder] : [folder, real];
+  });
+}
+
+/** What `read` finds in git's folders, or undefined when it isn't there. The session can't start when hive can't read it, since hive couldn't say what to keep from the agent's commands. `what` says what that is. */
+function ifThere<T>(what: string, read: () => T): T | undefined {
+  try {
+    return read();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new SessionError(`the session can't start, since hive can't read ${what}: ${saidBy(error)}`);
+  }
 }
 
 /**
@@ -460,31 +492,17 @@ function pointersTo(folder: string, own: string, shared: string): string[] {
  * there: a sandbox on Linux may make an empty one in its place, and an empty
  * `hive-stopped` is a hold.
  */
-function notOfTheCard(own: string, shared: string): string[] {
+function notOfTheCard(own: string, shared: string, worktrees: string[]): string[] {
   const wildcards = ["worktrees/*/modules", "worktrees/*/modules/**", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"];
   const always = [...["modules", ...wildcards].map((name) => path.join(shared, name)), ...(own === shared ? [] : [path.join(own, "modules")])];
-  const worktrees = path.join(shared, "worktrees");
-  // By their real paths, since a link in one of them would make this one's look like another.
-  const real = realOf(own);
-  const others = namesIn(worktrees).map((name) => path.join(worktrees, name)).filter((folder) => ![real, null].includes(realOf(folder)));
-  const hives = [...new Set([own, shared])].flatMap((folder) => namesIn(folder).filter((name) => name.startsWith("hive-")).map((name) => path.join(folder, name)));
+  // By their real paths, since a link would make this one's look like another. Nor one that this one's is in, as by a link to the shared folder.
+  const real = (folder: string) => ifThere(`where ${folder} leads`, () => realpathSync(folder)) ?? folder;
+  const others = worktrees.filter((other) => !`${real(own)}${path.sep}`.startsWith(`${real(other)}${path.sep}`));
+  const hives = [...new Set([own, shared])].flatMap((folder) => {
+    const names = ifThere(`which files are in ${folder}`, () => readdirSync(folder)) ?? [];
+    return names.filter((name) => name.startsWith("hive-")).map((name) => path.join(folder, name));
+  });
   return [...always, ...others, ...hives];
-}
-
-/** The names of what is in the folder, or none when it isn't there. */
-const namesIn = (folder: string) => ifThere(folder, () => readdirSync(folder)) ?? [];
-
-/** The real path of the folder, or null when it isn't there, as that of a worktree that has just been removed. */
-const realOf = (folder: string) => ifThere(folder, () => realpathSync(folder));
-
-/** What `look` finds of `place` in git's folders, or null when it isn't there. The session can't start when hive can't look, since it couldn't say what to keep from the agent's commands. */
-function ifThere<Found>(place: string, look: () => Found): Found | null {
-  try {
-    return look();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw new SessionError(`the session can't start, since hive can't read ${place}, which it keeps from the agent's commands: ${saidBy(error)}`);
-  }
 }
 
 /**

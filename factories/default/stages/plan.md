@@ -53,6 +53,7 @@ A checklist of three to seven items. A small chore can have fewer. Each item is 
 - **A fix always includes** "A test fails before the fix and passes after." That is what shows the bug was real and is gone. For a test that never ends, section 6 says what shows that it failed.
 - **A change that shouldn't alter behaviour, such as a refactor, always includes** "Existing tests pass without being changed." That is what shows behaviour didn't move.
 - **Don't split by layer.** An API change and the screen that depends on it belong on the same card. A card that stops at the API can't be checked by anyone using the product.
+<slot name="more_done_when_rules" description="More rules for the Done when list, each a list item."/>
 
 If you end up with more than seven items, write them all anyway. Section 8 cuts the card into slices, as it does with a shorter list that holds more than one.
 
@@ -276,6 +277,8 @@ Unless section 8 broke the card down, hand off the Plan in full, in this form. L
 | You can't tell which part of the codebase the work belongs in | Ask the human. Don't guess paths |
 
 If something fails that isn't on this list, hand off as failed, with what went wrong and what you already tried. Don't work around it.
+
+<slot name="additional_instructions" description="More instructions for this step."/>
 
 ## Example
 
