@@ -361,25 +361,43 @@ function writeAddresses(folder: string, addresses: ServiceUp[]): void {
   writeFileSync(file, addresses.map(({ name, host, port }) => `${envName(name)}_HOST=${host}\n${envName(name)}_PORT=${port}\n`).join(""), { flag: "wx" });
 }
 
+/** Throws a HiveError when there is a folder at SERVICES_FILE in `folder`, since what it holds may be someone's, so hive neither removes it nor can write its file there. */
+function refuseFolder(folder: string): void {
+  if (!lstatSync(path.join(folder, SERVICES_FILE), { throwIfNoEntry: false })?.isDirectory()) return;
+  throw new HiveError(`${SERVICES_FILE} in ${folder} is a folder, and hive writes a file there that says where the services are. Remove the folder.`);
+}
+
+/** Removes SERVICES_FILE in `folder`. It never throws, and leaves a folder there, which servicesFor says to remove. */
+function dropAddresses(folder: string): void {
+  try {
+    rmSync(path.join(folder, SERVICES_FILE), { force: true });
+  } catch {
+    // A folder, or a worktree that can't be written to.
+  }
+}
+
 /** What is up for each worktree that this hive brought services up in. */
 const upIn = new Map<string, { names: string[]; addresses: ServiceUp[] }>();
 
 /**
  * Has the services called `names` up for the card in `folder`, and only those,
  * and gives where each is. Those that are up already, as for the step before,
- * are left as they are, but a link that was made at SERVICES_FILE since gives way
- * to the file again. Another set is brought down first, and none brings all
- * down. Throws a HiveError with Docker's reason when they don't come up healthy,
- * once it has brought down what came up.
+ * are left as they are, and so is SERVICES_FILE while it is a plain file. When it
+ * is gone since, or a link was made there, it is written again. Another set is
+ * brought down first, and none brings all down. Throws a HiveError when a folder
+ * is at SERVICES_FILE, and one with Docker's reason when they don't come up
+ * healthy, each once it has brought down what it brought up itself.
  */
 export function servicesFor(folder: string, services: Services, names: string[]): ServiceUp[] {
   const now = upIn.get(folder);
   if (now !== undefined && now.names.join("\n") === names.join("\n")) {
-    if (lstatSync(path.join(folder, SERVICES_FILE), { throwIfNoEntry: false })?.isSymbolicLink()) writeAddresses(folder, now.addresses);
+    refuseFolder(folder);
+    if (!lstatSync(path.join(folder, SERVICES_FILE), { throwIfNoEntry: false })?.isFile()) writeAddresses(folder, now.addresses);
     return now.addresses;
   }
   servicesDown(folder);
   if (names.length === 0) return [];
+  refuseFolder(folder); // Before Docker starts anything.
   const project = projectOf(folder);
   const { hosts, why } = serviceAddresses();
   if (why !== undefined) console.error(why);
@@ -406,7 +424,13 @@ export function servicesFor(folder: string, services: Services, names: string[])
     addresses.push({ name, recipe: service.recipe, host: LOOPBACK, port, ...(outside === undefined ? {} : { url: `http://${isIPv6(tailnet!) ? `[${tailnet}]` : tailnet}:${outside}` }) });
   }
   ignoreFile(folder, SERVICES_FILE); // With it showing as a change, a merged card's worktree couldn't be removed.
-  writeAddresses(folder, addresses);
+  try {
+    refuseFolder(folder); // A service's container can have made one as it came up.
+    writeAddresses(folder, addresses);
+  } catch (error) {
+    docker(folder, ["compose", "-p", project, "down", "-v"]);
+    throw error;
+  }
   noteApp(folder, appsOf(addresses));
   upIn.set(folder, { names, addresses });
   return addresses;
@@ -456,11 +480,10 @@ export function publishedPorts(said: string): (name: string, inside: number, hos
  * still knows to bring them down.
  */
 export function servicesDown(folder: string): void {
-  const file = path.join(folder, SERVICES_FILE);
-  if (!upIn.has(folder) && !existsSync(file)) return;
+  if (!upIn.has(folder) && !existsSync(path.join(folder, SERVICES_FILE))) return;
   if (!docker(folder, ["compose", "-p", projectOf(folder), "down", "-v"]).ok) return;
   upIn.delete(folder);
-  rmSync(file, { force: true });
+  dropAddresses(folder);
   dropApp(folder);
 }
 
@@ -663,7 +686,7 @@ export function stackDown(folder: string, { project, worktree }: Stack): string 
   const down = docker(folder, ["compose", "-p", project, "down", "-v"]);
   if (!down.ok) return down.said || "Docker said nothing of why.";
   upIn.delete(worktree);
-  rmSync(path.join(worktree, SERVICES_FILE), { force: true });
+  dropAddresses(worktree);
   if (existsSync(worktree)) dropApp(worktree);
   return null;
 }
@@ -721,19 +744,26 @@ const SERVICE_VARIABLE = /^([A-Z0-9_]+_(?:HOST|PORT))=(.*)$/;
 
 /**
  * The host and port of each service that SERVICES_FILE in `folder` has, as
- * variables, or none when it isn't there or is a link. Only those of the form that
- * servicesFor writes are taken, since the agent can write the file too, and
+ * variables, or null when nothing is there. When a link or a folder is there, or
+ * the file can't be read, it gives no variables, and `why`. Only those of the form
+ * that servicesFor writes are taken, since the agent can write the file too, and
  * shouldn't set PATH and such for the tests through it.
  */
-export function servicesEnv(folder: string): Record<string, string> {
+export function servicesEnv(folder: string): { env: Record<string, string>; why?: string } | null {
+  const file = path.join(folder, SERVICES_FILE);
+  const there = lstatSync(file, { throwIfNoEntry: false });
+  if (there === undefined) return null;
+  const none = (what: string) => ({ env: {}, why: `${SERVICES_FILE} ${what}, so the tests get no service's address from it.` });
+  if (there.isSymbolicLink()) return none("is a link, though, and hive follows no link there");
+  if (!there.isFile()) return none("isn't a file, though");
   let text: string;
   try {
-    text = readFileSync(path.join(folder, SERVICES_FILE), { encoding: "utf8", flag: constants.O_RDONLY | constants.O_NOFOLLOW });
-  } catch {
-    return {};
+    text = readFileSync(file, { encoding: "utf8", flag: constants.O_RDONLY | constants.O_NOFOLLOW });
+  } catch (error) {
+    return none(`can't be read, though (${(error as NodeJS.ErrnoException).code})`);
   }
   const lines = text.split("\n").map((line) => SERVICE_VARIABLE.exec(line));
-  return Object.fromEntries(lines.filter((found) => found !== null).map(([, name, value]) => [name!, value!]));
+  return { env: Object.fromEntries(lines.filter((found) => found !== null).map(([, name, value]) => [name!, value!])) };
 }
 
 /** A service's name as the start of a variable's: in capitals, with anything but letters and digits as _. */

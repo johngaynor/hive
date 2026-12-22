@@ -393,16 +393,26 @@ test("while a step runs the tests, the watch says so, and the log has when they 
   );
 });
 
-/** Each row is where hive test runs, with a `.hive-services.env` in the checkout: at the step after which hand-offs, or by hand with no run, and whether the dispatcher is asked, and what the file is a link to, when it is one. */
-const SERVICES_RUNS: [what: string, handoffs: Run["handoffs"] | null, through: boolean, linkTo?: "a file" | "nothing"][] = [
+/** Each row is where hive test runs, with a `.hive-services.env` in the checkout: at the step after which hand-offs, or by hand with no run, and whether the dispatcher is asked, and what is there when it isn't a file that hive can read. */
+const SERVICES_RUNS: [what: string, handoffs: Run["handoffs"] | null, through: boolean, made?: "a link to a file" | "a link to nothing" | "a folder" | "unreadable"][] = [
   ["at a step whose services are up, the tests run in the checkout, with their addresses, and not through the dispatcher", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false],
-  ["at a step whose services are up, the tests get nothing from the file when it is a link to a file, and hive says so", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, "a file"],
-  ["at a step whose services are up, the tests get nothing from the file when it is a link to nothing, and hive says so", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, "nothing"],
+  ["at a step whose services are up, the tests get nothing from the file when it is a link to a file, and hive says so", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, "a link to a file"],
+  ["at a step whose services are up, the tests get nothing from the file when it is a link to nothing, and hive says so", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, "a link to nothing"],
+  ["at a step whose services are up, the tests get nothing from the file when it is a folder, and hive says so", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, "a folder"],
+  ["at a step whose services are up, the tests get nothing from the file when it can't be read, and hive says so", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, "unreadable"],
   ["at a step that has no services, the tests go through the dispatcher, whatever file is in the checkout", [], true],
   ["by hand, the tests go through the dispatcher, whatever file is in the checkout", null, true],
 ];
 
-for (const [what, handoffs, through, linkTo] of SERVICES_RUNS) {
+/** What hive test says when it takes no address from the file, by what is there. */
+const NO_ADDRESS = {
+  "a link to a file": ".hive-services.env is a link, though, and hive follows no link there, so the tests get no service's address from it.\n",
+  "a link to nothing": ".hive-services.env is a link, though, and hive follows no link there, so the tests get no service's address from it.\n",
+  "a folder": ".hive-services.env isn't a file, though, so the tests get no service's address from it.\n",
+  unreadable: ".hive-services.env can't be read, though (EACCES), so the tests get no service's address from it.\n",
+};
+
+for (const [what, handoffs, through, made] of SERVICES_RUNS) {
   test(`while a dispatcher runs, ${what}`, async (t) => {
     let asked = false;
     await fakeDispatcher(t, (to) => {
@@ -413,9 +423,12 @@ for (const [what, handoffs, through, linkTo] of SERVICES_RUNS) {
     const { checkout } = clonedRepo(t);
     const card = makeWorktree(checkout, "A card");
     const file = path.join(card.folder, ".hive-services.env");
-    const written = linkTo === undefined ? file : path.join(path.dirname(checkout), "elsewhere.env");
-    if (linkTo !== "nothing") writeFileSync(written, "DB_HOST=localhost\nDB_PORT=55001\nPATH=/nowhere\n");
-    if (linkTo !== undefined) symlinkSync(written, file);
+    const isLink = made === "a link to a file" || made === "a link to nothing";
+    const written = isLink ? path.join(path.dirname(checkout), "elsewhere.env") : file;
+    if (made === "a folder") mkdirSync(file);
+    else if (made !== "a link to nothing") writeFileSync(written, "DB_HOST=localhost\nDB_PORT=55001\nPATH=/nowhere\n");
+    if (isLink) symlinkSync(written, file);
+    if (made === "unreadable") chmodSync(file, 0o000);
     if (handoffs !== null) {
       saveRun({ ...newRun("A card", card.folder), handoffs });
       t.after(lockRun(card.folder)!);
@@ -428,8 +441,8 @@ for (const [what, handoffs, through, linkTo] of SERVICES_RUNS) {
       assert.equal(ran.status, 1);
       assert.match(ran.stderr, /^The dispatcher didn't take the tests\./);
     } else {
-      const said = linkTo === undefined ? "" : ".hive-services.env is a link, though, and hive follows no link there, so the tests get no service's address from it.\n";
-      assert.deepEqual(ran, { status: 0, stdout: linkTo === undefined ? "localhost:55001\n" : ":\n", stderr: `The card's services are up, so the tests run here.\n${said}` }, "only the variables of the services are taken from the file");
+      const said = made === undefined ? "" : NO_ADDRESS[made];
+      assert.deepEqual(ran, { status: 0, stdout: made === undefined ? "localhost:55001\n" : ":\n", stderr: `The card's services are up, so the tests run here.\n${said}` }, "only the variables of the services are taken from the file");
     }
   });
 }
