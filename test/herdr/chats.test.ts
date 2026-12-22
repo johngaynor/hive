@@ -107,13 +107,17 @@ for (const [what, env, profile, security, key, asked, prompt, about, first] of S
 }
 
 const SPACE = "/Users/jo/.hive/spaces/acme";
-const NO_REPO = "The space acme has several repos: api, web.\nhive works from a space's folder only when it has one.";
+const NO_REPO = `The space ${SPACE} has no repo, so hive can't tell which one this is for.\nTo add one, name the repo's main folder:\n  hive space repo "acme" "<repo's main folder>"`;
+const REPOS = [{ name: "api", folder: "/Users/jo/projects/api" }, { name: "web", folder: "/Users/jo/projects/shop-web" }];
+const SEVERAL = `The space ${SPACE} has more than one repo, so hive can't tell which one this is for.`;
+const SEVERAL_REPOS = `This chat is in the folder of the hive space acme, ${SPACE}. It has several repos, each here with its name and its main folder, where its code is:\n\n- api: /Users/jo/projects/api\n- web: /Users/jo/projects/shop-web`;
 const ONE_REPO = `This chat is in the folder of the hive space acme, ${SPACE}. Its one repo is api, whose main folder is /Users/jo/projects/api: the code is there. \`hive\` commands that you run in the space's folder act on that repo.`;
 
 /** Each row is what `cards.ts` gave for a chat's folder, and the line about its space that the chat is told, if any. */
 const ABOUTS: [what: string, read: object, line: string | null][] = [
   ["a space with one repo", { repo: "/Users/jo/projects/api", space: SPACE, noRepo: null }, ONE_REPO],
-  ["a space that can't be used", { repo: null, space: SPACE, noRepo: NO_REPO }, `This chat is in the folder of the hive space acme, ${SPACE}. hive can't work from there, and says why:\n\n${NO_REPO}`],
+  ["a space with several repos", { repo: null, space: SPACE, noRepo: SEVERAL, repos: REPOS }, SEVERAL_REPOS],
+  ["a space that can't be used", { repo: null, space: SPACE, noRepo: NO_REPO, repos: null }, `This chat is in the folder of the hive space acme, ${SPACE}. hive can't work from there, and says why:\n\n${NO_REPO}`],
   ["a folder that is no space's", { repo: "/Users/jo/projects/api", space: null, noRepo: null }, null],
   ["a folder that an older cards.ts said nothing of", { repo: "/Users/jo/projects/api" }, null],
 ];
@@ -126,6 +130,7 @@ for (const [what, read, line] of ABOUTS) {
 /** Each row is how the read of `cards.ts` ends when Start a chat is pressed in the space's folder, and the line about the space that the chat is given. */
 const PRESSES: [what: string, ends: object, about: string][] = [
   ["is told of its space's one repo", { code: 0, stdout: JSON.stringify({ repo: "/Users/jo/projects/api", label: null, cards: [], watch: null, start: null, space: SPACE, noRepo: null }), stderr: "" }, ONE_REPO],
+  ["is told of each of its space's several repos", { code: 0, stdout: JSON.stringify({ repo: null, label: null, cards: [], watch: null, start: null, space: SPACE, noRepo: SEVERAL, repos: REPOS }), stderr: "" }, SEVERAL_REPOS],
   ["in a folder that is no space's is told nothing of it", { code: 0, stdout: JSON.stringify({ repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null }), stderr: "" }, ""],
   ["starts anyway when cards.ts fails", { code: 1, stdout: "", stderr: "Error: no node\n" }, ""],
   ["starts anyway when cards.ts gives what isn't JSON", { code: 0, stdout: "{", stderr: "" }, ""],
