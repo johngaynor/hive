@@ -27,8 +27,8 @@ const EXPANDED = "expanded";
 /** What the records go by. It has to change with what hive makes of the same files, so that no record of an older hive is taken for this one's. */
 const RECORDS = "1";
 
-/** What the spec lets a blueprint that extends have beside that, for changes to the one that it extends, and hive refuses. It reads gateOverrides, and staffing but for the `foreman` there. */
-const CHANGES = ["params", "workers"];
+/** What the spec lets a blueprint that extends have beside that, for changes to the one that it extends, and hive refuses. It reads workers and gateOverrides, and staffing but for the `foreman` there. */
+const CHANGES = ["params"];
 const FOREMAN = "foreman";
 
 /** The files of a factory, by their paths from its folder. */
@@ -78,6 +78,7 @@ export function expanded(folder: string): string {
   const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}), reader);
   const taken = extendsBlueprint ? follow(blueprint.extends, "blueprint", read) : null;
   const staffing = extendsBlueprint ? readStaffing(blueprint.staffing, found, read) : { given: new Map<string, string>(), problems: [] };
+  const replacing = extendsBlueprint ? readReplacing(blueprint.workers, ofSpec, found, read) : { given: new Map<string, string>(), problems: [] };
   const extending = new Map(workers.filter(extendsWorker).map((worker) => [worker.name, follow((worker.settings as { extends?: unknown }).extends, "worker", read)]));
   const problems = [
     ...without(ofSpec, `${SPEC} blueprint.extends`, taken),
@@ -87,6 +88,7 @@ export function expanded(folder: string): string {
     ...(taken !== null && "problem" in taken ? [`${SPEC} blueprint: ${taken.problem}`] : []),
     ...(extendsBlueprint ? CHANGES.filter((key) => Object.hasOwn(blueprint, key)).map((key) => `${SPEC} blueprint: it has ${key}, which hive can't read yet`) : []),
     ...staffing.problems,
+    ...replacing.problems,
     ...workers.flatMap(({ name, settings }) => {
       const extended = extending.get(name) ?? null;
       return [
@@ -116,13 +118,14 @@ export function expanded(folder: string): string {
   if (part !== null && theirs !== undefined) {
     const name = `${part.from.alias}/${part.name}`;
     const staffed = withStaffing(theirs.blueprint, staffing.given, name);
-    const gated = withGates(staffed.blueprint, blueprint?.gateOverrides, name);
-    problems.push(...staffed.problems, ...gated.problems);
+    const replaced = withReplaced(staffed.blueprint, replacing.given, name);
+    const gated = withGates(replaced.blueprint, blueprint?.gateOverrides, name);
+    problems.push(...staffed.problems, ...replaced.problems, ...gated.problems);
     changed = { root: theirs.root, blueprint: gated.blueprint };
   }
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
-  // With no problem, each `extends` names what an import selects, each import is read, and `staffing` names only stages and workers that are there.
+  // With no problem, each `extends` names what an import selects, each import is read, and `staffing` and `workers` name only stages and workers that are there.
   const plain = result(own, changed, extending as Map<string, Part>, shared);
   try {
     return keep(plain, folder, record!);
@@ -182,9 +185,10 @@ function inImport(written: string, kind: Kind, { imports, problems }: ReturnType
  * - `foreman` always gets a problem, and isn't in `given`.
  * - Any other stage whose worker is blank or no text is passed over, since the
  *   schema's problem says that.
- * - Each stage that is left is in `given`, with the plain name of its worker, or
- *   the name as it is written when no such worker is found. One that isn't found
- *   gets a problem, unless workerNamed gives null for it.
+ * - Each stage that is left is in `given`, with the plain name of its worker, also
+ *   when no such worker is found, so that `workers` can name that one with no
+ *   second problem. One that isn't found gets a problem, unless workerNamed gives
+ *   null for it.
  * - Stage names aren't checked here, so one that the shared blueprint doesn't
  *   have, or that the schema refuses, is in `given` too.
  */
@@ -198,10 +202,45 @@ function readStaffing(written: unknown, workers: Worker[] | null, read: ReturnTy
     }
     if (typeof worker !== "string" || worker.trim() === "") continue;
     const named = workerNamed(worker, workers, read);
-    given.set(stage, named !== null && "name" in named ? named.name : worker);
+    given.set(stage, plainName(worker));
     if (named !== null && "problem" in named) problems.push(`${SPEC} blueprint: its staffing gives ${stage} to ${worker}, and ${named.problem}`);
   }
   return { given, problems };
+}
+
+/**
+ * What `written`, the `workers` of a blueprint that extends, says: in `given`, the
+ * plain name of the worker that takes the place of each that it names. `ofSpec`
+ * is what the schema finds wrong with factory.yaml, and `workers` are as
+ * readStaffing has them.
+ *
+ * - One of the spec's own always gets a problem, and isn't in `given`.
+ * - Any other whose new worker the schema refuses is passed over, since that is
+ *   told already.
+ * - A new worker that isn't found gets a problem, unless workerNamed gives null
+ *   for it, and is in `given` all the same.
+ * - Whether the shared blueprint has the worker that is replaced, withReplaced
+ *   checks.
+ */
+function readReplacing(written: unknown, ofSpec: string[], workers: Worker[] | null, read: ReturnType<typeof readImports>): { given: Map<string, string>; problems: string[] } {
+  const given = new Map<string, string>();
+  const problems: string[] = [];
+  for (const [name, other] of Object.entries(mapping(written) ?? {})) {
+    if (name.startsWith("warp/")) {
+      problems.push(`${SPEC} blueprint: its workers names ${name}, and hive has none of the spec's own parts`);
+      continue;
+    }
+    if (typeof other !== "string" || ofSpec.some((problem) => problem.startsWith(`${SPEC} blueprint.workers.${name}:`))) continue;
+    const named = workerNamed(other, workers, read);
+    given.set(name, plainName(other));
+    if (named !== null && "problem" in named) problems.push(`${SPEC} blueprint: its workers puts ${other} in the place of ${name}, and ${named.problem}`);
+  }
+  return { given, problems };
+}
+
+/** The name of a worker that is written as `<alias>/<name>` or by that name, without the alias. */
+function plainName(written: string): string {
+  return written.slice(written.lastIndexOf("/") + 1);
 }
 
 /** The plain name of the worker that `written` names, as `<alias>/<name>` or by that name, or the end of a problem that says why there is none. It is null when none is found and that may be for a problem that is told already: for `<alias>/<name>`, one of that import file or an `imports` that can't be read, and for a plain name, one of any import file, or an `imports` or a `workers/` that can't be read. */
@@ -391,6 +430,28 @@ function withStaffing(blueprint: Record<string, unknown>, given: Map<string, str
     else problems.push(`${SPEC} blueprint: its staffing names the stage ${stage}, which ${name} doesn't have`);
   }
   return { blueprint: { ...blueprint, stages: Object.fromEntries(stages) }, problems };
+}
+
+/**
+ * `blueprint`, an import's once its staffing is changed, with each worker that
+ * `given` names replaced by the one that it gives, in every stage and as the
+ * blueprint's own. `given` is from the `workers` of the factory that extends it as
+ * `name`. There is a problem for each worker that is in none of those places. All
+ * go by the worker that was there before, so two can take each other's place.
+ * `blueprint` stays as it is, and each changed stage is made anew, as withStaffing
+ * does it.
+ */
+function withReplaced(blueprint: Record<string, unknown>, given: Map<string, string>, name: string): { blueprint: Record<string, unknown>; problems: string[] } {
+  const unmet = new Set(given.keys());
+  const replaced = (part: Record<string, unknown>): Record<string, unknown> => {
+    const worker = typeof part.worker === "string" ? given.get(part.worker) : undefined;
+    if (worker === undefined) return part;
+    unmet.delete(part.worker as string);
+    return { ...part, worker };
+  };
+  const stages = Object.entries(mapping(blueprint.stages) ?? {}).map(([stage, read]) => [stage, replaced(mapping(read) ?? {})]);
+  const changed = { ...replaced(blueprint), stages: Object.fromEntries(stages) };
+  return { blueprint: changed, problems: [...unmet].map((worker) => `${SPEC} blueprint: its workers names ${worker}, which no stage of ${name} has as its worker`) };
 }
 
 /**
