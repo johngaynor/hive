@@ -430,6 +430,53 @@ for (const [what, swaps, lines] of UNSAFE) {
   });
 }
 
+const WHENS = '<when value="yes">\nYes.\n</when>\n<when value="no">\nNo.\n</when>';
+const NOT_ALONE = "a tag must be whole and alone on its line, which this isn't:";
+
+/** Each row is a wrong declaration of a parameter, as lines of a prompt, and the problem it gives, after the place it is in. Each is one mistake, and gives one problem. */
+const MISDECLARED: [what: string, lines: string, problem: string][] = [
+  ["a choice whose default is none of its values", `<choice name="link" default="open">\n${WHENS}\n</choice>`, "its choice link has the default open, which is none of its values"],
+  ["a parameter that is declared twice", `<slot name="link"/>\n<choice name="link" default="yes">\n${WHENS}\n</choice>`, "it declares link twice"],
+  ["a value twice in one choice", `<choice name="link" default="yes">\n${WHENS}\n<when value="no"/>\n</choice>`, "its choice link has the value no twice"],
+  ["a slot with no name", '<slot description="More."/>', 'its tag <slot description="More."/> has no name'],
+  ["a choice with no name", `<choice default="yes">\n${WHENS}\n</choice>`, 'its tag <choice default="yes"> has no name'],
+  ["a choice with an empty default", `<choice name="link" default="">\n${WHENS}\n</choice>`, 'its tag <choice name="link" default=""> has no default'],
+  ["a choice with no default", `<choice name="link">\n${WHENS}\n</choice>`, 'its tag <choice name="link"> has no default'],
+  ["a when with no value", `<choice name="link" default="on">\n${WHENS}\n<when description="On.">\nOn.\n</when>\n</choice>`, 'its tag <when description="On."> has no value'],
+  ["a slot that is never closed", '<slot name="one">\n\nText.\n\n<slot name="two"/>', 'its tag <slot name="one"> is never closed'],
+  ["a choice that is never closed", `<choice name="link" default="yes">\n${WHENS}\n<slot name="two">\n<default>\nTwo.\n</default>\n</slot>`, 'its tag <choice name="link" default="yes"> is never closed'],
+  ["a when that is never closed", `<choice name="link" default="no">\n${WHENS.replace("</when>\n", "")}\n</choice>`, 'its tag <when value="yes"> is never closed'],
+  ["a default that is never closed", '<slot name="one">\n<default>\nOne.\n</slot>', "its tag <default> is never closed"],
+  ["a slot that is never opened", "<default>\nOne.\n</default>\n</slot>", "its tag </slot> has no opening one"],
+  ["a choice that is never opened", `${WHENS}\n</choice>`, "its tag </choice> has no opening one"],
+  ["a when that is never opened", `<choice name="link" default="yes">\n${WHENS.replace('<when value="yes">\n', "")}\n</choice>`, "its tag </when> has no opening one"],
+  ["a default in no slot", "<default>\nOne.\n</default>", "its tag <default> is in no <slot>"],
+  ["a when in no choice", '<when value="yes"/>', 'its tag <when value="yes"/> is in no <choice>'],
+  ["a slot inside a default", '<slot name="one">\n<default>\n<slot name="two">\n<default>\nTwo.\n</default>\n</slot>\n</default>\n</slot>', 'its tag <slot name="two"> is inside <default>, which can only have text in it'],
+  ["a slot inside a when", '<choice name="link" default="yes">\n<when value="yes">\n<slot name="two"/>\n</when>\n</choice>', 'its tag <slot name="two"/> is inside <when value="yes">, which can only have text in it'],
+  ["a slot inside a slot", '<slot name="one">\n<slot name="two"/>\n</slot>', 'its tag <slot name="two"/> is inside <slot name="one">, which can only have <default> in it'],
+  ["a default inside a choice", '<choice name="link" default="yes">\n<default>\nYes.\n</default>\n</choice>', 'its tag <default> is inside <choice name="link" default="yes">, which can only have <when> in it'],
+  ["two defaults in a slot", '<slot name="one">\n<default>\nOne.\n</default>\n<default>\nTwo.\n</default>\n</slot>', "its slot one has more than one <default>"],
+  ["text in a slot outside its default", '<slot name="one">\nOne.\n</slot>', "its slot one has text outside its <default>: One."],
+  ["text in a choice outside its arms", `<choice name="link" default="yes">\nPick.\n${WHENS}\n</choice>`, "its choice link has text outside its <when>: Pick."],
+  ["text after a tag", '<slot name="one"/> More.', `${NOT_ALONE} <slot name="one"/> More.`],
+  ["text after a closing tag", '<slot name="one">\n</slot> More.', `${NOT_ALONE} </slot> More.`],
+  ["a whole slot on one line", '<slot name="one"><default>One.</default></slot>', `${NOT_ALONE} <slot name="one"><default>One.</default></slot>`],
+  ["a tag over several lines", '<slot\n  name="one"\n/>', `${NOT_ALONE} <slot`],
+  ["a slot whose name has no value", "<slot name/>", `${NOT_ALONE} <slot name/>`],
+  ["a word before a slot's name", '<slot required name="one"/>', `${NOT_ALONE} <slot required name="one"/>`],
+  ["a word after a slot's name", '<slot name="one" required/>', `${NOT_ALONE} <slot name="one" required/>`],
+  ["a word before a choice's name", `<choice required name="link" default="yes">\n${WHENS}\n</choice>`, `${NOT_ALONE} <choice required name="link" default="yes">`],
+  ["a word before a when's value", `<choice name="link" default="yes">\n${WHENS.replace("<when value", "<when first value")}\n</choice>`, `${NOT_ALONE} <when first value="yes">`],
+  ["a default with a word in it", '<slot name="one">\n<default text/>\n</slot>', `${NOT_ALONE} <default text/>`],
+  ["a slot that is cut short", "<slot/", `${NOT_ALONE} <slot/`],
+  ["a slot that is cut short after a word", '<slot required\n  name="one"/>', `${NOT_ALONE} <slot required`],
+  ["a space before a slot's tag name", '< slot name="one"/>', `${NOT_ALONE} < slot name="one"/>`],
+  ["a closing tag with a word in it", '<slot name="one">\n</slot one>', `${NOT_ALONE} </slot one>`],
+  ["a closing tag with a space in it", '<slot name="one">\n</ slot>', `${NOT_ALONE} </ slot>`],
+  ["a value with no quotes", `<choice name=link default="yes">\n${WHENS}\n</choice>`, `${NOT_ALONE} <choice name=link default="yes">`],
+];
+
 /** Each row breaks a copy of the test factory one way: the file, what to swap for what, and the problem it gives. */
 const BROKEN: [what: string, file: string, from: string, to: string, problem: string][] = [
   ["a key OFS doesn't have", "factory.yaml", "outputs: The plan, on one page.", "output: The plan.", "factory.yaml blueprint.stages.plan: must NOT have additional properties: output"],
@@ -501,6 +548,9 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
   ["nothing for a repo", "factory.yaml", "repositories: []", "repositories: [null]", "factory.yaml repositories.0: must be object"],
   ["text for its codeForges", "factory.yaml", "repositories: []", "codeForges: gitlab\nrepositories: []", "factory.yaml codeForges: must be array"],
+  ...MISDECLARED.map(([what, lines, problem]): [string, string, string, string, string] => [`${what} in a prompt file`, "stages/pr.md", "This is the pr step", `${lines}\nThis is the pr step`, `stages/pr.md: ${problem}`]),
+  ["a slot with no name in a worker's text", "workers/reviewer/worker.md", "You are", "<slot/>\nYou are", "workers/reviewer/worker.md: its tag <slot/> has no name"],
+  ["a slot with no name in a prompt that it holds itself", "factory.yaml", "prompt: { file: stages/pr.md }", 'prompt: "<slot/>"', "factory.yaml pr: its tag <slot/> has no name"],
 ];
 
 /** Each row is a routine that hive has, with its one step, the agent of that, what the step's prompt says of running the tests, what no prompt of it may name, how many merged pull requests hive gives its agent, over how many days it gives the repo's runs of the tests, and whether its agent may start subagents. */
@@ -827,6 +877,23 @@ test("what is in workers/ with no worker.md, such as a stray file or a link to a
   mkdirSync(path.join(folder, "workers/empty"));
   symlinkSync("../stages", path.join(folder, "workers/linked"));
   assert.deepEqual(readFactory(folder), readFactory(FACTORY));
+});
+
+test("wrong declarations are listed with the factory's other problems, in their order, and once for a file that two steps share", (t) => {
+  const folder = copyOfFactory(t);
+  swap(folder, "factory.yaml", "{ file: stages/plan.md }", "{ file: ./stages/pr.md }");
+  swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-web: maybe\n");
+  swap(folder, "stages/pr.md", "This is", '<slot/>\n<slot name="one">\n<choice name="two"/>\nThis is');
+  assert.throws(() => readFactory(folder), (error) => {
+    assert.ok(error instanceof FactoryError);
+    assert.deepEqual(error.problems, [
+      "factory.yaml plan: its x-web must be true or false",
+      "stages/pr.md: its tag <slot/> has no name",
+      'stages/pr.md: its tag <slot name="one"> is never closed',
+      'stages/pr.md: its tag <choice name="two"/> has no default',
+    ]);
+    return true;
+  });
 });
 
 for (const [what, file, from, to, problem] of BROKEN) {

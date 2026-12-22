@@ -6,6 +6,7 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
 import { routineImportProblems } from "./imports.ts";
+import { readParameters, withDefaults } from "./parameters.ts";
 import { isMissing, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { SCHEMA_VERSION, mapping, readYaml } from "./schema.ts";
@@ -163,7 +164,7 @@ export function readFactory(folder: string): Factory {
     if (harness !== HARNESS) problems.push(`workers/${worker}: it runs on ${harness}, and hive can only run ${HARNESS}`);
     const model = settings.harness?.model ?? settings.model ?? workerDefaults.harness?.model ?? workerDefaults.model ?? "";
     const effort = effortOf(settings.harness, `workers/${worker}`, defaultEffort);
-    agents[worker] = { name: worker, description: settings.description ?? "", prompt, model, effort, role: settings.workerRole ?? "custom" };
+    agents[worker] = { name: worker, description: settings.description ?? "", prompt: filled(prompt, `workers/${worker}/worker.md`, problems), model, effort, role: settings.workerRole ?? "custom" };
   }
   const checkAgent = (worker: string, where: string) => {
     if (!Object.hasOwn(agents, worker)) problems.push(`${where}: there is no agent ${worker} in workers/`);
@@ -457,10 +458,17 @@ export function readWorkers(folder: string, reader: Reader = readFile): { worker
   return { workers, problems: workers.flatMap(({ problems }) => problems) };
 }
 
+/** `text`, a prompt, with the default of each parameter that it declares in its place. What is wrong with its declarations is added to `problems`, as of `where`, but for what is there already, since two steps can share a file. */
+function filled(text: string, where: string, problems: string[]): string {
+  const { pieces, problems: found } = readParameters(text);
+  for (const problem of found.map((one) => `${where}: ${one}`)) if (!problems.includes(problem)) problems.push(problem);
+  return withDefaults(pieces).trim();
+}
+
 /** A step's prompt is either written in the spec or in a file of the factory's. */
 function readPrompt(folder: string, prompt: OfsStage["prompt"], where: string, problems: string[]): string {
   if (prompt === undefined) return "";
-  if (typeof prompt === "string") return prompt.trim();
+  if (typeof prompt === "string") return filled(prompt, where, problems);
   const root = path.resolve(folder);
   const file = path.resolve(root, prompt.file);
   if (!file.startsWith(root + path.sep)) problems.push(`${where}: its prompt ${prompt.file} is outside the factory`);
@@ -468,7 +476,7 @@ function readPrompt(folder: string, prompt: OfsStage["prompt"], where: string, p
     const bytes = readFile(file);
     if (bytes === null) problems.push(`${where}: its prompt ${prompt.file} doesn't exist`);
     else if ("why" in bytes) problems.push(`${where}: its prompt ${prompt.file} can't be read: ${bytes.why}`);
-    else return bytes.toString().trim();
+    else return filled(bytes.toString(), path.relative(root, file), problems);
   }
   return "";
 }
