@@ -89,6 +89,9 @@ export const USAGE = `Usage:
                               It can make an issue too, in the team that the repo's hive.yaml names, and start its card,
                               or add to the open one it made before.
                               With no name, list the routines there are
+  hive do --repo <name> <routine>
+                              The same on the repo of that name, from the folder of a space with several repos.
+                              The name is that of the repo's link in the space's repos
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
   hive log                    Sum up the log of the repo you are in: for each step its runs, minutes and dollars, then how often
                               a card was sent back from each step to an earlier one, a step asked you and a run of the tests failed,
