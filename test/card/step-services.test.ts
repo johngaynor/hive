@@ -89,29 +89,39 @@ for (const [wanted, address, names, hosts, file, said, url] of SERVICES_UP) {
   });
 }
 
-/** Each row is what a link at .hive-services.env leads to, and whether it was made before the step or by what runs as the services come up, such as a container's setup. */
-const FILE_LINKS: [to: Target, when: "before the step" | "as the services come up"][] = [
+/** Each row is what a link at .hive-services.env leads to, and whether it was made before the step, by what runs as the services come up, such as a container's setup, or once they are up, before the next step that needs the same. */
+const FILE_LINKS: [to: Target, when: "before the step" | "as the services come up" | "between two steps that need the same services"][] = [
   ["Mine", "before the step"],
   [{ "id": "Mine" }, "before the step"],
   [null, "before the step"],
   ["Mine", "as the services come up"],
   [{ "id": "Mine" }, "as the services come up"],
   [null, "as the services come up"],
+  ["Mine", "between two steps that need the same services"],
+  [{ "id": "Mine" }, "between two steps that need the same services"],
+  [null, "between two steps that need the same services"],
 ];
 
 for (const [to, when] of FILE_LINKS) {
   test(`a link at .hive-services.env to ${describeTarget(to)}, made ${when}, gives way to hive's own file, and what it led to is as it was`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     commitToOrigin("hive.yaml", SERVICES_YAML);
-    fakeDocker(t);
+    const docker = fakeDocker(t);
+    const done = answered("s1", { status: "done", handoff: "Planned." });
+    fakeClaude(t, [done, done]);
+    const step = () => runStep(factory, { ...factory.steps.plan!, services: "data" }, newRun("A card", checkout));
     const file = path.join(checkout, ".hive-services.env");
+    if (when === "between two steps that need the same services") {
+      await step();
+      rmSync(file);
+    }
     const target = linkTo(checkout, ".hive-services.env", to);
     if (when === "as the services come up") {
       rmSync(file);
       commands(t, { docker: `case "$*" in *" up "*) ln -s "${target}" "${file}" ;; esac\nPATH="${process.env.PATH}" exec docker "$@"` });
     }
-    fakeClaude(t, [answered("s1", { status: "done", handoff: "Planned." })]);
-    await runStep(factory, { ...factory.steps.plan!, services: "data" }, newRun("A card", checkout));
+    await step();
+    assert.equal(docker.calls().filter((call) => call.includes(" up ")).length, 1, "services that are up already are left as they are");
     assert.ok(lstatSync(file).isFile(), "it is a file, not a link");
     assert.equal(readFileSync(file, "utf8"), "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\n");
     assert.deepEqual(contentOf(target), to);

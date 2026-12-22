@@ -7,7 +7,7 @@
 // never on every network.
 
 import { spawnSync } from "node:child_process";
-import { constants, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { constants, existsSync, lstatSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { BlockList, isIP, isIPv6 } from "node:net";
 import { homedir, networkInterfaces, totalmem } from "node:os";
 import path from "node:path";
@@ -333,19 +333,30 @@ export function wantedServices(services: Services, wanted: StepServices): string
   return names.filter((name) => needed.has(name));
 }
 
+/** Writes where each service is to SERVICES_FILE in `folder`. What runs in the worktree could make it a link to a file of the user's. So whatever is there goes, and wx follows no link. */
+function writeAddresses(folder: string, addresses: ServiceUp[]): void {
+  const file = path.join(folder, SERVICES_FILE);
+  rmSync(file, { force: true });
+  writeFileSync(file, addresses.map(({ name, host, port }) => `${envName(name)}_HOST=${host}\n${envName(name)}_PORT=${port}\n`).join(""), { flag: "wx" });
+}
+
 /** What is up for each worktree that this hive brought services up in. */
 const upIn = new Map<string, { names: string[]; addresses: ServiceUp[] }>();
 
 /**
  * Has the services called `names` up for the card in `folder`, and only those,
  * and gives where each is. Those that are up already, as for the step before,
- * are left as they are. Another set is brought down first, and none brings all
+ * are left as they are, but a link that was made at SERVICES_FILE since gives way
+ * to the file again. Another set is brought down first, and none brings all
  * down. Throws a HiveError with Docker's reason when they don't come up healthy,
  * once it has brought down what came up.
  */
 export function servicesFor(folder: string, services: Services, names: string[]): ServiceUp[] {
   const now = upIn.get(folder);
-  if (now !== undefined && now.names.join("\n") === names.join("\n")) return now.addresses;
+  if (now !== undefined && now.names.join("\n") === names.join("\n")) {
+    if (lstatSync(path.join(folder, SERVICES_FILE), { throwIfNoEntry: false })?.isSymbolicLink()) writeAddresses(folder, now.addresses);
+    return now.addresses;
+  }
   servicesDown(folder);
   if (names.length === 0) return [];
   const project = projectOf(folder);
@@ -374,10 +385,7 @@ export function servicesFor(folder: string, services: Services, names: string[])
     addresses.push({ name, recipe: service.recipe, host: LOOPBACK, port, ...(outside === undefined ? {} : { url: `http://${isIPv6(tailnet!) ? `[${tailnet}]` : tailnet}:${outside}` }) });
   }
   ignoreFile(folder, SERVICES_FILE); // With it showing as a change, a merged card's worktree couldn't be removed.
-  const file = path.join(folder, SERVICES_FILE);
-  // What runs in the worktree could make it a link to a file of the user's. So whatever is there goes, and wx follows no link.
-  rmSync(file, { force: true });
-  writeFileSync(file, addresses.map(({ name, host, port }) => `${envName(name)}_HOST=${host}\n${envName(name)}_PORT=${port}\n`).join(""), { flag: "wx" });
+  writeAddresses(folder, addresses);
   noteApp(folder, appsOf(addresses));
   upIn.set(folder, { names, addresses });
   return addresses;
