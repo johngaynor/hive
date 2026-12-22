@@ -505,7 +505,7 @@ test("two cards started from one checkout are carried on apart", (t) => {
 test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do and hive log with and without --repo, hive design, hive design saved, hive design card and hive services", () => {
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
-  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +\S/, /\n  hive log --repo <name>\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive services +\S/]) assert.match(stderr, form);
+  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +[^\s-]/, /\n  hive log --repo <name>\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive services +\S/]) assert.match(stderr, form);
 });
 
 for (const command of [["web"], ["install", "web"], ["uninstall", "web"]]) {

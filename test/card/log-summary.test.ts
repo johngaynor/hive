@@ -329,7 +329,7 @@ test("hive log, in a card's worktree, says that nothing is logged until there is
   assert.deepEqual([status, stdout.split("\n")], [0, ["plan: 1 runs, 2 minutes, $0.50", "review: 1 runs, 1 minutes, $1.00", "", "Sent back from review to build: 1 time, on 1 card", "Findings: 1, on 1 card", "  1 Minor: unclear name", "  Found first by defects: 1 Minor, on 1 card", "Asked the human: 1 time, on 1 card", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0", ""]]);
 });
 
-/** Where hive log --repo is run: in the space's folder, or in the main folder of its repo web, and whether the space has the repo api too. */
+/** Where hive log is run: in the space's folder, or in the main folder of its repo web, and whether the space has the repo api too. */
 type RunFrom = "the folder of a space with two repos" | "a checkout in a space with two repos" | "the folder of a space with one repo";
 
 /** The space acme, with the main folder of its repo web, and unless the space has one repo, that of api. Each has a log of its own. `from` is where to run hive. */
@@ -345,12 +345,20 @@ function acme(t: TestContext, where: RunFrom) {
   return { web, api, from: where === "a checkout in a space with two repos" ? web : space };
 }
 
-for (const where of ["the folder of a space with two repos", "a checkout in a space with two repos", "the folder of a space with one repo"] as const) {
-  test(`hive log --repo web from ${where} prints just what hive log prints in the main folder of web`, (t) => {
+/** Each row is where hive log is for the repo web, and its arguments there. */
+const FOR_WEB: [where: RunFrom, args: string[]][] = [
+  ["the folder of a space with two repos", ["--repo", "web"]],
+  ["a checkout in a space with two repos", ["--repo", "web"]],
+  ["the folder of a space with one repo", ["--repo", "web"]],
+  ["the folder of a space with one repo", []],
+];
+
+for (const [where, args] of FOR_WEB) {
+  test(`${["hive log", ...args].join(" ")} from ${where} prints just what hive log prints in the main folder of web`, (t) => {
     const { web, from } = acme(t, where);
     const there = hiveLog(web);
     assert.deepEqual([there.status, there.stdout], [0, `${["web-step: 1 runs, 1 minutes, $1.00", ...NONE].join("\n")}\n`]);
-    const { status, stdout, stderr } = hiveLog(from, "--repo", "web");
+    const { status, stdout, stderr } = hiveLog(from, ...args);
     assert.deepEqual([status, stdout, stderr], [0, there.stdout, ""]);
   });
 }
