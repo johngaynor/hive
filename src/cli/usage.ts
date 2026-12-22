@@ -97,14 +97,14 @@ export const USAGE = `Usage:
                               and whether its worker is connected. It asks the aws command, with this computer's own sign-in
   hive rent up [<n>]          Rent 1 machine at AWS, or <n>, from the launch templates that docs/rented-machines.md names.
                               It gives each its name, tier 4 and its price, and each takes runs a minute or two later.
-                              At the level off, the dispatcher gives each back as soon as it has no run
+                              At the level off, the dispatcher gives each back once it has no run and no run waits for it
   hive rent down <name>       Give that rented machine back: it gets no new runs, and its instance at AWS is terminated once it has no run.
                               The name is the one that hive rent lists. With Ctrl-C before that, the machine is kept
   hive rent down --all        The same for every rented machine
   hive rent level <level>     Have the dispatcher rent a machine at AWS for each run that waits, and give each back once it is idle:
                               low rents 5 at most and gives each back after 3 minutes with no run, moderate rents 8 and gives back after 10,
                               aggressive rents 10 and gives back after 10, with 1 spare among them while a run waits or a rented machine has one,
-                              and off, as it is until you set another, rents none and gives each back as soon as it has no run
+                              and off, as it is until you set another, rents none and gives each back once it has no run and no run waits for it
   hive rent level <level> --for <time>
                               The same for a while, such as 30m or 2h, after which the level before holds again.
                               max is only ever set so: it rents 32 at once, on spot only, whether runs wait or not, and holds them until then
