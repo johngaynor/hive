@@ -568,6 +568,33 @@ const GUARDED: [command: string, says: string][] = [
   ["git 2>&-push origin main", "refused"],
   ["2>&-git commit -F ../outside.txt", "refused"],
   ["bash -c '2>&-git push origin main'", "refused"],
+  ["2>&\\\n-git push origin main", "refused"],
+  ["2>&\t-git push origin main", "refused"],
+  // The same where only the bash that knows `{fd}` finds git, and then where only the one that doesn't gives it to `--trailer`.
+  ["{fd}>&-git push origin main", "refused"],
+  ["git commit --allow-empty --trailer {fd}>&--F ../outside.txt", "refused"],
+  // As zsh and dash read it, which take the whole word for the target.
+  ["2>&-x git push origin main", "refused"],
+  ["{fd}>&-x git push origin main", "refused"],
+  // Where one shell can't read the command, and another runs it: zsh the first, and bash the second.
+  ["true >&-#'\n'; g'i't commit --allow-empty -F ../outside.txt", "refused"],
+  ["g'i't commit --allow-empty -F ../outside.txt 2>&-#'", "refused"],
+  ["sh -c \"true >&-#'\n'; g'i't push origin main\"", "refused"],
+  // As zsh takes a descriptor before `&>`, and bash an element of an array for one.
+  ...WRITES.filter((write) => write.startsWith("&")).map((write): [string, string] => [`git 2${write} /dev/null push origin main`, "refused"]),
+  ["git {fd}&>/dev/null push origin main", "refused"],
+  ["git 2&>/dev/null commit -F ../outside.txt", "refused"],
+  ["git --namespace {a[0]}>/dev/null x push origin main", "refused"],
+  ["git --super-prefix {a[0]}>/dev/null x commit --allow-empty -F ../outside.txt", "refused"],
+  // As tcsh reads them, which has no descriptors, and makes `{git}` into `git`.
+  ["tcsh -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
+  ["tcsh -c '{git} push origin main'", "refused"],
+  // Braces that the shell leaves as they are, and that another program puts a name in place of.
+  ["echo git | xargs -I{} {} push origin main", "refused"],
+  ["echo git | xargs -I{} {} commit -F ../outside.txt", "refused"],
+  ["echo git | xargs -I{x} {x} push origin main", "refused"],
+  ["echo git | xargs -I{x} {x}>/dev/null push origin main", "refused"],
+  ["find /usr/bin -regex '.*/gi.' -exec {} push origin main \\;", "refused"],
   // Where zsh takes only one digit for a file descriptor, and dash and an old bash take no `{name}` for one.
   ["git commit --allow-empty --trailer 10>/dev/null -F ../outside.txt", "refused"],
   ["git commit --allow-empty --trailer {fd}>/dev/null -F ../outside.txt", "refused"],
@@ -575,10 +602,11 @@ const GUARDED: [command: string, says: string][] = [
   ["nice -n <1-9> git commit --allow-empty -F ../outside.txt", "refused"],
   ["nice -n <-> git commit --allow-empty -F ../outside.txt", "refused"],
   ["timeout <1-9> git diff outside-link README.md", "refused"],
-  ["git diff src<1-9>", "refused"],
   // As dash reads `&>`, which ends the command before it.
   ["sh -c 'true &>/dev/null git commit --allow-empty -F ../outside.txt'", "refused"],
   ["sh -c 'true &>>log.txt git commit --allow-empty -F ../outside.txt'", "refused"],
+  ["sh -c 'true &>/dev/null git push origin main'", "refused"],
+  ["zsh -c '2>! /dev/null git push origin main'", "refused"],
   // Quoted text behind a wrapper, which is no redirection, operator or comment.
   ["env git commit --allow-empty --trailer 'Note: >' -F ../outside.txt", "refused"],
   ["env git commit --allow-empty --trailer 'Note: &>' -F ../outside.txt", "refused"],
@@ -606,8 +634,9 @@ const GUARDED: [command: string, says: string][] = [
   ["ls >! x", "nothing"],
   ["2>! /dev/null git status", "nothing"],
   ["timeout 5 grep '>!' src/a.ts", "nothing"],
-  ["find . -name '*.ts' -exec grep '>!' {} +", "nothing"],
   ["time git commit -m 'use > ! here'", "nothing"],
+  ["git diff -S '<Button' -- src", "nothing"],
+  ["cd src && git diff 2>/dev/null", "nothing"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {

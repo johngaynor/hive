@@ -211,6 +211,8 @@ interface Shell {
   redirs: string[];
   /** The word right before a redirection that is a part of it: the number of a file descriptor, or the variable that gets it. */
   descriptor: RegExp;
+  /** Whether that word can be before a `&>` too, which other shells leave to the command. */
+  describesBoth: boolean;
   /** Whether a `>&-` or `<&-` ends at its `-`, so that a word right after it is one of the command's, as `git` is in `2>&-git push`. */
   endsAtDash: boolean;
   /** Whether `<1-9>` matches the numbers in a file's name, as `*` matches any text, and is no redirection. */
@@ -220,28 +222,42 @@ interface Shell {
 /** The redirections of every shell. dash has no `<<<`, and runs no command with one. */
 const REDIRS = ["<<<", "<<-", "<<", "<>", "<&", "<", ">>", ">&", ">|", ">"];
 
-/** The shells that an agent's command could run in, its own or one that the command starts. A redirection that the guard takes for a word, or a word for a redirection, hides a word of git's from it, so it reads a command as each of them does. */
+/** The shells that an agent's own command could run in. A redirection that the guard takes for a word, or a word for a redirection, hides a word of git's from it, so it reads a command as each of them does. */
 const SHELLS: Shell[] = [
-  // bash
-  { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^(\d+|\{[A-Za-z_]\w*\})$/, endsAtDash: true, ranges: false },
+  // bash, which takes `{fd}`, and from 4.1 on an element of an array, as `{fds[0]}`
+  { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^(\d+|\{[A-Za-z_]\w*(\[.*\])?\})$/s, describesBoth: false, endsAtDash: true, ranges: false },
   // The Mac's own bash, 3.2
-  { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^\d+$/, endsAtDash: true, ranges: false },
+  { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^\d+$/, describesBoth: false, endsAtDash: true, ranges: false },
   // zsh, which takes a `|` or a `!` after each that writes
-  { redirs: [...["&>>", "&>", ">>&", ">>", ">&", ">"].flatMap((write) => [`${write}|`, `${write}!`]), "&>>", "&>", ">>&", ...REDIRS], descriptor: /^(\d|\{[A-Za-z_]\w*\})$/, endsAtDash: false, ranges: true },
+  { redirs: [...["&>>", "&>", ">>&", ">>", ">&", ">"].flatMap((write) => [`${write}|`, `${write}!`]), "&>>", "&>", ">>&", ...REDIRS], descriptor: /^(\d|\{[A-Za-z_]\w*(\[.*\])?\})$/s, describesBoth: true, endsAtDash: false, ranges: true },
   // dash
-  { redirs: REDIRS, descriptor: /^\d$/, endsAtDash: false, ranges: false },
+  { redirs: REDIRS, descriptor: /^\d$/, describesBoth: false, endsAtDash: false, ranges: false },
 ];
 
-/** The shells that could each read the command in a way of its own: one stands for them all when it has no redirection. */
-const shellsFor = (command: string) => (/[<>]/.test(command) ? SHELLS : SHELLS.slice(0, 1));
+/** Those that a command within the agent's own could run in: csh and tcsh too, which have no descriptors. */
+const INNER_SHELLS: Shell[] = [...SHELLS, { redirs: [">>&!", ">>&", ">>!", ">&!", ">!", ...REDIRS], descriptor: /^(?!)/, describesBoth: false, endsAtDash: false, ranges: false }];
 
-/** The command as each shell reads it. */
-const readingsOf = (command: string) => shellsFor(command).map((shell) => lex(command, shell));
+/** Those of the shells that could each read the command in a way of its own: one stands for them all when it has no redirection. */
+const shellsFor = (command: string, shells: Shell[]) => (/[<>]/.test(command) ? shells : shells.slice(0, 1));
 
-/** A command that this can't read, as one with a quote that isn't closed. */
+/** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. */
+const readingsOf = (command: string, shells: Shell[]) =>
+  shellsFor(command, shells).map((shell) => {
+    try {
+      return lex(command, shell);
+    } catch (error) {
+      if (error instanceof Unreadable) return null;
+      throw error;
+    }
+  });
+
+/** A command that a shell can't read, as one with a quote that isn't closed. */
 class Unreadable extends Error {}
 
 const CANT_READ = "hive can't read this command. Write it plainly, with each quote closed.";
+
+/** Whether the command has one of the names in it, which is all that can be told of one that can't be read. */
+const hasName = (command: string, names: string[]) => names.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(command));
 
 /** Where the bracket is that closes one just before `start`, with what is quoted in between skipped over. */
 function closing(text: string, start: number, open: string, close: string): number {
@@ -362,7 +378,7 @@ function lex(command: string, shell: Shell): Token[] {
       expansion(current(), i + range[0].length);
     } else if (direct !== undefined) {
       const before = word as Word | null; // The functions above change it, which TypeScript doesn't see.
-      if (char !== "&" && before !== null && shell.descriptor.test(before.raw)) word = null;
+      if ((char !== "&" || shell.describesBoth) && before !== null && shell.descriptor.test(before.raw)) word = null;
       end();
       i = past(direct);
       const redir: Redir = { kind: "redir", text: direct };
@@ -477,7 +493,6 @@ const isAssignment = (word: Word) => /^[A-Za-z_]\w*\+?=/.test(word.raw);
 /** Whether a word that the shell changes, by a glob or a brace, could become one of `names`. One with a variable or a substitution could become anything. */
 function couldBe(raw: string, names: string[]): boolean {
   if (/[$`]/.test(raw)) return true;
-  if (/^\{\w*\}$/.test(raw)) return false; // Braces with no `,` or `..` in them stay as they are.
   let pattern = "";
   for (let i = 0; i < raw.length; i++) {
     const char = raw[i]!;
@@ -494,8 +509,8 @@ function couldBe(raw: string, names: string[]): boolean {
   return names.some((name) => new RegExp(`^${pattern}$`, "i").test(name));
 }
 
-/** What the command in the tokens is, or null when it is none that the guard has a word on. */
-function kindOf(part: Token[]): Kind | null {
+/** What the command in the tokens is, or null when it is none that the guard has a word on. `own` is whether it is of the agent's own command, and not one within it. */
+function kindOf(part: Token[], own = false): Kind | null {
   const words = wordsOf(part);
   // A `{` of its own opens a group, whose first command is the words after it, as after a `(`. It isn't left to `RUNS_ANOTHER`, which would take each argument for a command too, and so refuse `{ echo "$HOME"; }`.
   let start = 0;
@@ -503,6 +518,8 @@ function kindOf(part: Token[]): Kind | null {
   const first = words.findIndex((word, at) => at >= start && !isAssignment(word));
   if (first < 0) return null;
   const program = words[first]!;
+  // The agent's own shell leaves a `{fd}` as it is, where it takes none for a descriptor. In a command within, csh would make `{git}` into `git`, and xargs or find put a name in place of it.
+  if (own && /^\{[A-Za-z_]\w*(\[\w*\])?\}$/.test(program.raw)) return null;
   if (program.expands) return couldBe(program.raw, GUARDED) ? "hidden" : null;
   const name = path.basename(program.text);
   const rest = words.slice(first + 1);
@@ -599,7 +616,7 @@ function realPath(from: string, written: string): string | null {
 
 /** Whether a word that git diff takes as a path names something outside the card's folder, or could. */
 function outside(word: Word, place: Place, cwd: string): boolean {
-  if (/[$`]/.test(word.raw) || word.inner.length > 0 || /[*?[<]/.test(word.raw) || /\{[^}]*(,|\.\.)[^}]*\}/.test(word.raw)) return true;
+  if (/[$`]/.test(word.raw) || word.inner.length > 0 || /[*?[]/.test(word.raw) || /\{[^}]*(,|\.\.)[^}]*\}/.test(word.raw)) return true;
   if (word.text.startsWith("/") || word.text.startsWith("~")) return true;
   try {
     const root = realpathSync(place.folder);
@@ -743,13 +760,9 @@ function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean):
   if (budget < 0) return TOO_MANY;
   const key = `${moved ? "moved" : "here"}\n${command}`;
   if (readsSaid.has(key)) return readsSaid.get(key)!;
-  budget -= command.length * (shellsFor(command).length - 1);
+  budget -= command.length * (shellsFor(command, INNER_SHELLS).length - 1);
   let said: string | null = null;
-  try {
-    for (const tokens of readingsOf(command)) said ??= gitReads(tokens, place, cwd, moved);
-  } catch {
-    said = /(^|[^\w.-])git([^\w.-]|$)/.test(command) ? CANT_READ : null;
-  }
+  for (const tokens of readingsOf(command, INNER_SHELLS)) said ??= tokens !== null ? gitReads(tokens, place, cwd, moved) : hasName(command, ["git"]) ? CANT_READ : null;
   readsSaid.set(key, said);
   return said;
 }
@@ -760,7 +773,7 @@ function isGuarded(command: string): boolean {
   if (budget < 0) return true;
   let said = judged.get(command);
   if (said === undefined) {
-    budget -= command.length * (shellsFor(command).length - 1);
+    budget -= command.length * (shellsFor(command, INNER_SHELLS).length - 1);
     said = guards(command);
     judged.set(command, said);
   }
@@ -769,13 +782,7 @@ function isGuarded(command: string): boolean {
 
 /** What `isGuarded` says of a command that it hasn't judged yet. */
 function guards(command: string): boolean {
-  let readings: Token[][];
-  try {
-    readings = readingsOf(command);
-  } catch {
-    return GUARDED.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(command));
-  }
-  return readings.some((tokens) => innerOf(tokens).some(isGuarded) || commandsIn(tokens).some((part) => kindOf(part) !== null));
+  return readingsOf(command, INNER_SHELLS).some((tokens) => (tokens === null ? hasName(command, GUARDED) : innerOf(tokens).some(isGuarded) || commandsIn(tokens).some((part) => kindOf(part) !== null)));
 }
 
 /** The word, quoted for the shell where it needs to be. */
@@ -899,13 +906,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   judged.clear();
   readsSaid.clear();
   budget = budgetFor(command.length);
-  let readings: Token[][];
-  try {
-    readings = readingsOf(command);
-  } catch {
-    return isGuarded(command) ? { deny: CANT_READ } : null;
-  }
-  const verdicts = readings.map((tokens) => judgeReading(tokens, place, cwd));
+  const verdicts = readingsOf(command, SHELLS).map((tokens) => (tokens !== null ? judgeReading(tokens, place, cwd) : hasName(command, GUARDED) ? { deny: CANT_READ } : null));
   return verdicts.find((verdict) => verdict !== null && "deny" in verdict) ?? verdicts[0]!;
 }
 
@@ -915,7 +916,7 @@ function judgeReading(tokens: Token[], place: Place, cwd: string): Verdict {
   if (reads !== null) return { deny: reads };
   const parts = commandsIn(tokens);
   const nested = innerOf(tokens).some(isGuarded);
-  const found = parts.map(kindOf).find((kind) => kind !== null);
+  const found = parts.map((part) => kindOf(part, true)).find((kind) => kind !== null);
   if (budget < 0) return { deny: TOO_MANY };
   if (found === undefined && !nested) return null;
   if (found === "security") return { deny: "The keychain is out of an agent's reach." };
