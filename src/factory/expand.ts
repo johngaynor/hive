@@ -29,7 +29,10 @@ import { mapping } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "7";
+const RECORDS = "8";
+
+/** The parameter of a shared worker that the own text of a worker that extends it fills. */
+const OWN_TEXT = "additional_instructions";
 
 /** The one key of `staffing` that hive refuses. Of a blueprint that extends, it reads all else that the spec lets it have: the rest of staffing, workers, gateOverrides and params. */
 const FOREMAN = "foreman";
@@ -106,14 +109,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
     ...(taken !== null && "problem" in taken ? [`${SPEC} blueprint: ${taken.problem}`] : []),
     ...staffing.problems,
     ...replacing.problems,
-    ...workers.flatMap(({ name, settings }) => {
-      const extended = extending.get(name) ?? null;
-      return [
-        ...(extended !== null && "problem" in extended ? [`workers/${name}: ${extended.problem}`] : []),
-        // They fill in the shared prompt, so one that went unread would leave it wrong.
-        ...(Object.hasOwn(mapping(settings) ?? {}, "params") ? [`workers/${name}: it has params, which hive can't read yet`] : []),
-      ];
-    }),
+    ...[...extending].flatMap(([name, extended]) => (extended !== null && "problem" in extended ? [`workers/${name}: ${extended.problem}`] : [])),
     ...read.problems,
     ...loops,
     ...takenTwice(read.imports, workers, extending),
@@ -145,10 +141,20 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
     problems.push(...staffed.problems, ...replaced.problems, ...gated.problems, ...its.problems, ...filled.problems);
     changed = filled;
   }
+  const merging = new Map<string, Buffer>();
+  for (const worker of workers) {
+    const extended = extending.get(worker.name);
+    if (extended == null || "problem" in extended) continue;
+    const its = shared.get(extended.from)?.workers.get(extended.name);
+    if (its === undefined) continue; // What is wrong with the import is told already.
+    const filled = withOwn(its, worker, `${extended.from.alias}/${extended.name}`);
+    problems.push(...filled.problems);
+    merging.set(worker.name, merged(its, worker, filled.prompt));
+  }
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
   // With no problem, each `extends` names what an import selects, each import is read, and `staffing`, `workers` and `params` name only what is there.
-  const plain = result(own, changed, extending as Map<string, Part>, shared);
+  const plain = result(own, changed, merging, shared);
   try {
     return keep(plain, folder, record!);
   } catch (error) {
@@ -520,11 +526,34 @@ function freeName(files: string[]): string {
   return name;
 }
 
-/** What `written`, in the `params` of a blueprint, gives a parameter, or null for what the schema refuses. */
+/** What `written`, in the `params` of a blueprint or a worker, gives a parameter, or null for what is no text or a blank string, which the schema refuses. */
 function givenBy(written: unknown): Given | null {
   if (typeof written === "string") return written.trim() === "" ? null : written;
   const text = mapping(written)?.text;
   return typeof text === "string" ? { text } : null;
+}
+
+/** What `written`, the `params` of a worker or those of one stage, gives each parameter, by its name, without what givenBy has as null. */
+function valuesOf(written: unknown): Map<string, Given> {
+  return new Map(Object.entries(mapping(written) ?? {}).flatMap(([parameter, value]): [string, Given][] => {
+    const gives = givenBy(value);
+    return gives === null ? [] : [[parameter, gives]];
+  }));
+}
+
+/** What is wrong with `values`, given to the prompt that `pieces` make, each as the end of a problem that starts with `its params`. `of` comes after the name of a parameter, and `undeclared` says why there is none of that name. */
+function misgiven(pieces: Piece[], values: Map<string, Given>, of: string, undeclared: string): string[] {
+  return [...values].flatMap(([parameter, value]) => {
+    const piece = pieces.find((one) => typeof one !== "string" && one.name === parameter) as Exclude<Piece, string> | undefined;
+    if (piece === undefined) return [`names ${parameter}${of}, ${undeclared}`];
+    if (piece.kind === "choice" && typeof value === "string") {
+      const has = [...piece.arms.keys()];
+      const all = has.length === 1 ? has[0] : `${has.slice(0, -1).join(", ")} and ${has.at(-1)}`;
+      return piece.arms.has(value) ? [] : [`gives ${parameter}${of} the value ${value}, and it has only ${all}`];
+    }
+    const tag = tagIn(typeof value === "string" ? value : value.text);
+    return tag === undefined ? [] : [`gives ${parameter}${of} a text with the line ${tag}, which is a declaration tag`]; // readFactory would read it as one.
+  });
 }
 
 /**
@@ -566,31 +595,14 @@ function withParams(root: string, from: Prompted, params: unknown, name: string)
       wrong(`names the stage ${stage}, which ${name} doesn't have`);
       continue;
     }
-    const values = new Map(Object.entries(mapping(written) ?? {}).flatMap(([parameter, value]): [string, Given][] => {
-      const gives = givenBy(value);
-      return gives === null ? [] : [[parameter, gives]];
-    }));
+    const values = valuesOf(written);
     given.set(stage, values);
     const file = files.get(stage);
     const hasNone = mapping(stages.get(stage))?.prompt === undefined;
     const pieces = hasNone ? [] : piecesOf(stage);
     if (pieces === null) continue;
-    for (const [parameter, value] of values) {
-      const piece = pieces.find((one) => typeof one !== "string" && one.name === parameter) as Exclude<Piece, string> | undefined;
-      if (piece === undefined) {
-        const why = hasNone ? `and ${stage} of ${name} has no prompt` : `which ${file === undefined ? `the prompt of ${stage} in` : `${file} of`} ${name} doesn't declare`;
-        wrong(`names ${parameter} of ${stage}, ${why}`);
-        continue;
-      }
-      if (piece.kind === "choice" && typeof value === "string") {
-        const has = [...piece.arms.keys()];
-        const all = has.length === 1 ? has[0] : `${has.slice(0, -1).join(", ")} and ${has.at(-1)}`;
-        if (!piece.arms.has(value)) wrong(`gives ${parameter} of ${stage} the value ${value}, and it has only ${all}`);
-        continue;
-      }
-      const tag = tagIn(typeof value === "string" ? value : value.text);
-      if (tag !== undefined) wrong(`gives ${parameter} of ${stage} a text with the line ${tag}, which is a declaration tag`); // readFactory would read it as one.
-    }
+    const undeclared = hasNone ? `and ${stage} of ${name} has no prompt` : `which ${file === undefined ? `the prompt of ${stage} in` : `${file} of`} ${name} doesn't declare`;
+    misgiven(pieces, values, ` of ${stage}`, undeclared).forEach(wrong);
   }
   if (problems.length > 0) return { ...from, problems };
 
@@ -616,8 +628,30 @@ function withParams(root: string, from: Prompted, params: unknown, name: string)
   return { blueprint: isChanged ? { ...from.blueprint, stages: Object.fromEntries(stages) } : from.blueprint, prompts, problems };
 }
 
-/** The files of the plain factory that `own` expands to, with `changed` as its blueprint and prompts, whether they are its own or an import's, or null when it has no blueprint, and `extending` the shared worker of each of its own that extends one. */
-function result(own: Own, changed: Prompted | null, extending: Map<string, Part>, shared: Map<Import, Shared>): Files {
+/**
+ * The prompt of `shared`, a worker that an import gives as `name`, with each
+ * parameter that it declares filled as `local`, the worker that extends it, says,
+ * or else with its default. The own text of `local` fills additional_instructions,
+ * also when `params` does. So the prompt declares none after that. It gives what is
+ * wrong with `params` and that text too, and with a problem, the prompt is empty.
+ * The declarations of `shared` are right, since readFactory has read its factory.
+ */
+function withOwn(shared: Worker, local: Worker, name: string): { prompt: string; problems: string[] } {
+  const { pieces } = readParameters(shared.prompt);
+  const values = valuesOf(mapping(local.settings)?.params);
+  const problems = misgiven(pieces, values, "", `which ${name} doesn't declare`).map((why) => `its params ${why}`);
+  if (local.prompt !== "") {
+    const tag = tagIn(local.prompt);
+    if (!pieces.some((piece) => typeof piece !== "string" && piece.name === OWN_TEXT)) problems.push(`it has text of its own, and ${name} declares no ${OWN_TEXT} for it to fill`);
+    else if (tag !== undefined) problems.push(`its own text has the line ${tag}, which is a declaration tag`);
+    values.set(OWN_TEXT, { text: local.prompt });
+  }
+  if (problems.length > 0) return { prompt: "", problems: problems.map((problem) => `workers/${local.name}: ${problem}`) };
+  return { prompt: filledWith(pieces, values).trim(), problems };
+}
+
+/** The files of the plain factory that `own` expands to, with `changed` as its blueprint and prompts, whether they are its own or an import's, or null when it has no blueprint, and `merging` the worker.md of each of its own workers that extends a shared one, by its name. */
+function result(own: Own, changed: Prompted | null, merging: Map<string, Buffer>, shared: Map<Import, Shared>): Files {
   const files: Files = new Map([...own.files].filter(([name]) => !/^imports\//i.test(name)));
   if (changed !== null) {
     const { blueprint, prompts } = changed;
@@ -630,23 +664,19 @@ function result(own: Own, changed: Prompted | null, extending: Map<string, Part>
   for (const [{ workers }, { files: theirs }] of shared) {
     for (const file of workers.filter((name) => !local.has(name)).map((name) => `workers/${name}/worker.md`)) files.set(file, theirs.get(file)!);
   }
-  for (const worker of own.workers) {
-    const extended = extending.get(worker.name);
-    if (extended !== undefined) files.set(`workers/${worker.name}/worker.md`, merged(shared.get(extended.from)!.workers.get(extended.name)!, worker));
-  }
+  for (const [name, bytes] of merging) files.set(`workers/${name}/worker.md`, bytes);
   return files;
 }
 
-/** The worker.md of `local`, which extends `shared`: each setting of its own in place of the shared one's, and its prompt after the shared one. */
-function merged(shared: Worker, local: Worker): Buffer {
-  const { extends: _, ...own } = local.settings as Record<string, unknown>;
+/** The worker.md of `local`, which extends `shared`: each setting of its own in place of the shared one's, and `prompt`, which withOwn gives for the two. */
+function merged(shared: Worker, local: Worker, prompt: string): Buffer {
+  const { extends: _, params: _params, ...own } = local.settings as Record<string, unknown>;
   const theirs = { ...(shared.settings as Record<string, unknown>) };
   // A worker can have only one of the two, which both say what it runs on, so either takes the place of both.
   if (Object.hasOwn(own, "model") || Object.hasOwn(own, "harness")) {
     delete theirs.model;
     delete theirs.harness;
   }
-  const prompt = [shared.prompt, local.prompt].filter((text) => text !== "").join("\n\n");
   return Buffer.from(`---\n${stringify({ ...theirs, ...own }, { lineWidth: 0, aliasDuplicateObjects: false })}---\n${prompt}\n`);
 }
 
