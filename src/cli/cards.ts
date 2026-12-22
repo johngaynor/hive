@@ -28,8 +28,9 @@ import { plain } from "../plain.ts";
 import { runToReport } from "../routine/report-card.ts";
 import { routines } from "../routine/routine.ts";
 import { readRepo } from "../repo/commands.ts";
+import { expanded } from "../factory/expand.ts";
 import { readFactory, readRoutine } from "../factory/factory.ts";
-import { factoryOf, linkedRepos, repoInSpace, reposToWatch, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
+import { factoryOf, linkedRepos, repoInSpace, reposToWatch, severalOrClosed, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
 import type { SpaceOfRepos } from "../space/space.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import { leftOpen } from "../watch/close.ts";
@@ -70,16 +71,16 @@ export async function run(text: string, name?: string): Promise<void> {
   await outliving(async () => {
     const from = await repo();
     if (name !== undefined || card !== null) goToPicked(from); // A card that was read here was picked by its label.
-    await start(factoryOf(from), text, from, card);
+    await start(factoryOf(from), text, from, undefined, card);
   }, repo, name !== undefined);
 }
 
-/** Starts the card in the repo that `from` is of, through the factory in `folder`. `card` is what `text` leads to, when that was read already. */
-export async function start(folder: string, text: string, from?: string, card: Card | null = null): Promise<void> {
-  const factory = readFactory(folder);
+/** Starts the card in the repo that `from` is of, through the factory in `folder`. `own` is that factory's own folder when `folder` is what it was expanded into, as the hive that starts a sub-issue says. `card` is what `text` leads to, when that was read already. */
+export async function start(folder: string, text: string, from?: string, own?: string, card: Card | null = null): Promise<void> {
+  readFactory(expanded(folder)); // As startCard does, but before the card is read, and so is spaceOf below, so that what is said is the same whatever its tracker says.
   from ??= checkout();
-  spaceOf(from); // As startCard does, but before the card is read, so that what is said is the same whatever its tracker says.
-  await begin(from, folder, card ?? (await readCard(text)), (run) => goOn(factory, run, tell), say);
+  spaceOf(from);
+  await begin(from, folder, card ?? (await readCard(text)), (run) => goOn(readFactory(run.factory), run, tell), say, own);
 }
 
 export async function answer(text: string): Promise<void> {
@@ -163,9 +164,13 @@ function listRoutines(): string {
   return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
 }
 
-/** What hive log says: a summary of the log of the steps that cards ran in the repo that hive is run in, or with `repo`, in the one that --repo named. */
+/** What hive log says: a summary of the log of the steps that cards ran in the repo that hive is run in, or with `repo`, in the one that --repo named. In the folder of a space with several repos, with no `repo`, that of each of them, under its name. There, a repo that can't be opened has the reason in place of its summary, and hive exits with 1. */
 export async function log(repo?: string): Promise<string> {
-  return logSummary(repo === undefined ? checkout() : await pickedRepo("card", repo)); // "card" only words the refusal for no name, and there is one here.
+  if (repo !== undefined) return logSummary(await pickedRepo("card", repo)); // "card" only words the refusal for no name, and there is one here.
+  const several = checkoutOf(process.cwd()) === null ? severalOrClosed(process.cwd()) : null; // Not severalHere, which leaves out a repo that can't be opened.
+  if (several === null) return logSummary(checkout()); // One repo that is linked twice is refused there.
+  if (several.repos.some(({ closed }) => closed !== null)) process.exitCode = 1;
+  return several.repos.map(({ name, main, closed }) => `${name}:\n${closed === null ? logSummary(main) : `hive can't open this repo: ${closed}`}`).join("\n\n");
 }
 
 /** Says how the watch stands of the repo of the checkout this is in, or, in the folder of a space with several repos, of each of them, as a paragraph each. There, a repo for which that fails has the reason as its paragraph, and hive exits with 1. */

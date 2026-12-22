@@ -9,6 +9,7 @@ import type { Card } from "./card.ts";
 import { HiveError } from "../error.ts";
 import { noteCardEvent } from "./events.ts";
 import { designsOf } from "../repo/designs-of.ts";
+import { expanded } from "../factory/expand.ts";
 import { firstStep, gateLabels, readFactory } from "../factory/factory.ts";
 import { repoInSpace, repoOfIssue } from "../space/space.ts";
 import type { RepoInSpace } from "../space/space.ts";
@@ -46,11 +47,16 @@ export function isStartedElsewhere(error: unknown, repo: string, name: string): 
  * leaves nothing behind. Nothing else runs in this process meanwhile, so that
  * two that start the same card can't get in each other's way. `byWatch` is
  * whether a watch starts it, which the run keeps from the first, so that the
- * next watch carries it on whenever its watch is stopped.
+ * next watch carries it on whenever its watch is stopped. A factory that imports
+ * is expanded first, and the card stays with the folder that this gives. `from`
+ * is the factory's own folder when `factory` is such a folder already, as it is
+ * for a sub-issue.
  */
-export function startCard(checkout: string, factory: string, { card, labels, issue }: Card, byWatch = false): Started {
+export function startCard(checkout: string, factory: string, { card, labels, issue }: Card, byWatch = false, from?: string): Started {
   refuseOthers(repoInSpace(checkout), card, labels); // Every start comes through here, so this is what keeps a repo with no space, and one that the issue isn't for, from getting a card.
-  const read = readFactory(factory); // When the factory can't be read, nothing is made.
+  const plain = expanded(factory);
+  const read = readFactory(plain); // When the factory can't be read, nothing is made.
+  const own = from ?? (plain === factory ? undefined : factory);
   const start = firstStep(read, labels);
   // The labels that its gates ask for are settled now too, as the start is, so that a later change of label moves nothing.
   const gated = gateLabels(read, labels);
@@ -59,7 +65,7 @@ export function startCard(checkout: string, factory: string, { card, labels, iss
   if (started === null) throw new BeingStarted("This card is being started already, in another terminal.");
   try {
     const { folder, branch } = makeWorktree(checkout, card, (latest) => designsOf(checkout, latest)); // The space's designs too, which git/worktree.ts can't read itself.
-    const run: Run = { factory: path.resolve(factory), card, issue, folder, started: new Date().toISOString(), start, ...(gated.length > 0 ? { labels: gated } : {}), ...(byWatch ? { byWatch } : {}), handoffs: [] };
+    const run: Run = { factory: path.resolve(plain), ...(own === undefined ? {} : { from: path.resolve(own) }), card, issue, folder, started: new Date().toISOString(), start, ...(gated.length > 0 ? { labels: gated } : {}), ...(byWatch ? { byWatch } : {}), handoffs: [] };
     let free: (() => void) | undefined;
     try {
       free = holdRun(folder);

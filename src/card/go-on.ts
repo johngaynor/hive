@@ -147,7 +147,7 @@ async function startSubIssue(repo: string, run: Run, { name, link }: IssueName, 
       tell.say(hadCard);
       return "started";
     }
-    const apart = await startApart(repo, ["run", run.factory, link]);
+    const apart = await startApart(repo, ["run", run.factory, link, ...(run.from === undefined ? [] : ["--from", run.from])]);
     if ("kept" in apart) {
       tell.say(`\n${name} has started, since ${parent} was broken down and nothing blocks it.\n${apart.said}\n${runsOn(apart.kept)}`);
       return "started";
@@ -165,7 +165,7 @@ async function startSubIssue(repo: string, run: Run, { name, link }: IssueName, 
 }
 
 /** What became of the worktree of a card that was broken down, which is gone unless `kept` says why not, and how to start those of its sub-issues that `yours` says, or null when none is the human's to start, with `hive` as hive is run. */
-export function afterwards({ factory }: Run, repo: string, kept: string | null, yours: string | null, hive: string): string {
+export function afterwards({ factory, from }: Run,repo: string, kept: string | null, yours: string | null, hive: string): string {
   const own = `This card's own ${kept === null ? "worktree and branch are gone" : `worktree is still there, since ${kept}. Once that is settled, hive resume there clears it away`}.`;
-  return yours === null ? own : `${own} Start ${yours} from the repo:\n  cd "${repo}"\n  ${hive} run "${factory}" <link>`;
+  return yours === null ? own : `${own} Start ${yours} from the repo:\n  cd "${repo}"\n  ${hive} run "${factory}" <link>${from === undefined ? "" : ` --from "${from}"`}`;
 }
