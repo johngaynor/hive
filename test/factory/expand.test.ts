@@ -91,25 +91,32 @@ for (const [what, damage] of DAMAGED) {
   });
 }
 
-test("a factory that an older hive expanded, whose import names a runner in workerDefaults, is refused all the same", (t) => {
-  const { folder, commit } = strictOf(t);
-  const plain = expanded(folder); // The import's workerDefaults don't go into it, so an older hive made the same one of an import with a runner.
-  const sha = commit((work) => swap(path.join(work, "factories/default"), "factory.yaml", 'model: "" }', 'model: "" }\n  runner: big'));
-  strict(folder, sha);
-  // The record is named as the first hive that kept any named it, by "1" and the factory's own files.
-  const files = createHash("sha256");
-  for (const name of ["factory.yaml", "imports/base.yaml"]) {
-    const bytes = readFileSync(path.join(folder, name));
-    files.update(`${name}\0${bytes.length}\0`).update(bytes);
-  }
-  const record = createHash("sha256").update(`1\0${files.digest("hex")}`).digest("hex");
-  writeFileSync(path.join(path.dirname(plain), `${record}.json`), JSON.stringify(path.basename(plain)));
-  assert.throws(() => expanded(folder), (error) => {
-    assert.ok(error instanceof FactoryError, String(error));
-    assert.deepEqual(error.problems, [`imports/base.yaml: the factory in factories/default of acme/parts at ${sha} can't be used:`, "imports/base.yaml: factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer"]);
-    return true;
+/** Each row is something in an import that an older hive let pass and that doesn't go into the expanded factory, so that hive made the same one of an import without it. It has what the last such hive named its records by, how the import gets it, and the problem it gives now. */
+const OUTDATED: [what: string, records: string, change: (factory: string) => void, problem: string][] = [
+  ["names a runner in workerDefaults", "1", (factory) => swap(factory, "factory.yaml", 'model: "" }', 'model: "" }\n  runner: big'), "factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer"],
+  ["has a wrong declaration in a worker that isn't selected", "3", (factory) => writeWorker(factory, "other", "description: Theirs.", "<slot/>"), "workers/other/worker.md: its tag <slot/> has no name"],
+];
+for (const [what, records, change, problem] of OUTDATED) {
+  test(`a factory that an older hive expanded, whose import ${what}, is refused all the same`, (t) => {
+    const { folder, commit } = strictOf(t);
+    const plain = expanded(folder);
+    const sha = commit((work) => change(path.join(work, "factories/default")));
+    strict(folder, sha);
+    // The record is named as that hive named it, by `records` and the factory's own files.
+    const files = createHash("sha256");
+    for (const name of ["factory.yaml", "imports/base.yaml"]) {
+      const bytes = readFileSync(path.join(folder, name));
+      files.update(`${name}\0${bytes.length}\0`).update(bytes);
+    }
+    const record = createHash("sha256").update(`${records}\0${files.digest("hex")}`).digest("hex");
+    writeFileSync(path.join(path.dirname(plain), `${record}.json`), JSON.stringify(path.basename(plain)));
+    assert.throws(() => expanded(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, [`imports/base.yaml: the factory in factories/default of acme/parts at ${sha} can't be used:`, `imports/base.yaml: ${problem}`]);
+      return true;
+    });
   });
-});
+}
 
 test("a factory expands to the same folder again with neither the repo nor its fetched copy there, and to another when a prompt differs", (t) => {
   const { folder, repo, sources, commit, sha } = strictOf(t);
