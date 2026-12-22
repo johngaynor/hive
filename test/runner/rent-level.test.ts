@@ -1,4 +1,4 @@
-// Starts hive: rent level
+// Starts hive: rent level, test
 // The level at which the dispatcher rents machines at AWS by itself: what hive
 // rent level says of it, how many machines the dispatcher rents while runs wait,
 // and when it gives them back. The dispatcher runs in this process, by a clock
@@ -19,7 +19,7 @@ import type { Line } from "../../src/runner/reach.ts";
 import { decide } from "../../src/runner/scaler.ts";
 import type { Decision, Machine, RunFact, WorkerFact } from "../../src/runner/scaler.ts";
 import { standsHere } from "../../src/runner/stands.ts";
-import { CLI, LIMIT, dispatchHere, ownHome, test, until } from "../dispatching.ts";
+import { CLI, LIMIT, dispatchHere, ownHome, repoWithFile, startTest, test, until } from "../dispatching.ts";
 import type { Here } from "../dispatching.ts";
 import { cloudAws, fakeAws } from "../fake-aws.ts";
 import type { AwsAnswer, Cloud } from "../fake-aws.ts";
@@ -166,6 +166,7 @@ const isFree = (name: string) => async () => (await standsHere())!.machines.some
 const AT_LEVELS: [level: string | null, waiting: number, rents: number, idle: number][] = [
   ["low", 7, 5, 3 * MINUTE],
   ["moderate", 10, 8, 10 * MINUTE],
+  ["aggressive", 10, 10, 10 * MINUTE], // The cap counts the spare too.
   ["off", 7, 0, 0],
   [null, 7, 0, 0],
 ];
@@ -207,7 +208,55 @@ for (const [level, waiting, rents, idle] of AT_LEVELS) {
 }
 
 /** Each row is how things stand, the level, or null when none was set, and what happens then. */
-const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promise<void>][] = [
+const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestContext) => Promise<void>][] = [
+  [
+    "a spare is rented beside the machine for the one run that waits, stays while that one has the run, and is given back 10 minutes after the run ended, with the other one",
+    "aggressive",
+    async (scene) => {
+      const { cloud, look, works, handsIn } = scene;
+      await busyMini(scene);
+      const run = await handsIn("a");
+      await look();
+      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+      const first = await works("ubuntu@rent-1");
+      await until("rent-1 has the run", () => first.has() !== null);
+      await works("ubuntu@rent-2");
+      for (const ms of [LOOK, 10 * MINUTE, 30 * MINUTE, LOOK]) assert.deepEqual(await look(ms), []);
+      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+      first.passAll();
+      await allEnded([run]);
+      await until("rent-1 has no run", isFree("ubuntu@rent-1"));
+      assert.deepEqual(await look(10 * MINUTE - LOOK), []);
+      assert.deepEqual(sorted(await look()), ["rent-1", "rent-2"]);
+      await until("both are terminated", () => cloud.terminated().length >= 2);
+      assert.deepEqual(sorted(cloud.terminated()), ["rent-1", "rent-2"]);
+      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+    },
+  ],
+  [
+    "a run of all the tests goes as one shard fewer than there are idle machines while one of them is the spare",
+    "aggressive",
+    async (scene, t) => {
+      const { cloud, look, works, handsIn } = scene;
+      const mini = await busyMini(scene);
+      await handsIn("a");
+      await look();
+      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+      const first = await works("ubuntu@rent-1");
+      await until("rent-1 has the run", () => first.has() !== null);
+      mini.passAll();
+      await until("mini has no run", isFree("mini"));
+      for (const name of ["ubuntu@rent-2", "studio"]) (await works(name)).passAll();
+      const { machines, renting } = (await standsHere())!;
+      assert.deepEqual([machines.filter(({ state }) => state === "idle").length, renting], [3, { rented: 2, why: null, spare: 1 }]);
+      const split = startTest(t, repoWithFile(t, 3).checkout);
+      assert.equal(await split.ended, 0, split.said());
+      assert.deepEqual(split.said().match(/^The tests run as .*$/gm), ["The tests run as 2 shards, one for each machine that is free, and what they print shows once all have ended."]);
+      first.passAll();
+      await until("rent-1 has no run", isFree("ubuntu@rent-1"));
+      assert.deepEqual((await standsHere())!.renting, { rented: 2, why: null }, "no machine is spare once none is in use");
+    },
+  ],
   [
     "no machine is rented for a run that a free machine of the human's own takes",
     "low",
@@ -458,7 +507,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
       await busyMini(scene);
       await handsIn("a");
       const file = dispatcherFile("rent-level");
-      const said = () => here.said().split(`${file} has no level that hive knows. The levels are low, moderate and off. Set one with hive rent level <level>.\n`).length - 1;
+      const said = () => here.said().split(`${file} has no level that hive knows. The levels are low, moderate, aggressive and off. Set one with hive rent level <level>.\n`).length - 1;
       await look();
       await look();
       assert.deepEqual([said(), cloud.calls()], [1, 0]);
@@ -577,7 +626,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
   ],
 ];
 
-for (const [what, level, play] of SCENES) test(what, async (t) => play(await sceneOf(t, level)));
+for (const [what, level, play] of SCENES) test(what, async (t) => play(await sceneOf(t, level), t));
 
 const NOW = 1_000 * MINUTE;
 const run = (more: Partial<RunFact> = {}): RunFact => ({ of: "a", isTaken: false, isWanted: true, hasFree: false, isRuledOut: () => false, ...more });
@@ -587,7 +636,7 @@ const worker = (stands: WorkerFact["stands"], minutes: number): WorkerFact => ({
 const machine = (minutes: number, isLeaving = false): Machine => ({ name: "rent-1", since: NOW - minutes * MINUTE, isLeaving });
 
 /** Each row is a run that waits, the one machine that is rented, how its worker stands, or null when none is connected, whether it gets no runs once it is, and what to do at low, or at the level that the row ends with. */
-const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: WorkerFact | null, getsNone: boolean, does: Partial<Decision>, level?: "off"][] = [
+const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: WorkerFact | null, getsNone: boolean, does: Partial<Decision>, level?: "off" | "aggressive"][] = [
   ["rents for a run whose hive test is connected", run(), null, null, false, { rent: 1 }],
   ["rents none for a run whose hive test isn't connected", run({ isWanted: false }), null, null, false, {}],
   ["rents none for a run that a free machine with no price can take", run({ hasFree: true }), null, null, false, {}],
@@ -602,6 +651,13 @@ const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: Wor
   ["gives back no machine that is still to ask for a run at off", run(), machine(60), worker("starting", 0), false, {}, "off"],
   ["gives back a machine that never asked for a run at off after a minute", run(), machine(60), worker("starting", 1), false, { idle: ["rent-1"] }, "off"],
   ["gives back no machine that isn't connected yet at off", run(), machine(9), null, false, {}, "off"],
+  ["rents for a run that waits, and a spare", run(), null, null, false, { rent: 2 }, "aggressive"],
+  ["rents a spare beside a free machine that the run may go to", run(), machine(60), worker("free", 1), false, { rent: 1 }, "aggressive"],
+  ["rents one machine beside a free one that the run may not go to, which is the spare then", run(NOT_THERE), machine(60), worker("free", 60), false, { rent: 1 }, "aggressive"],
+  ["rents a spare beside a machine that has the one run", run({ isTaken: true }), machine(60), worker("busy", 1), false, { rent: 1 }, "aggressive"],
+  ["rents a run's machine and a spare beside a machine that is switched off, held or can't run tests, and gives that one back once it is idle", run(), machine(60), worker("unable", 10), false, { rent: 2, idle: ["rent-1"] }, "aggressive"],
+  ["rents no spare once no run waits and no machine has one", run({ isWanted: false }), machine(60), worker("free", 9), false, {}, "aggressive"],
+  ["gives back the machine that was the spare once it is idle and nothing is in use", run({ isWanted: false }), machine(60), worker("free", 10), false, { idle: ["rent-1"] }, "aggressive"],
 ];
 
 for (const [what, one, its, stands, getsNone, does, level = "low"] of DECIDES) {
@@ -610,6 +666,12 @@ for (const [what, one, its, stands, getsNone, does, level = "low"] of DECIDES) {
     assert.deepEqual(decide(level, facts, its === null ? [] : [its], NOW), { rent: 0, idle: [], silent: [], ...does });
   });
 }
+
+test("the level aggressive keeps the machine that is idle longest as the spare, and gives back the other idle one, while a third has a run", async () => {
+  const workers = (["free", "free", "busy"] as const).map((stands, i): WorkerFact => ({ name: `ubuntu@rent-${i + 1}`, stands, since: NOW - [10, 30, 1][i]! * MINUTE }));
+  const machines = names(3).map((name): Machine => ({ name, since: NOW - 60 * MINUTE, isLeaving: false }));
+  assert.deepEqual(decide("aggressive", { runs: [], workers, getsNone: () => false }, machines, NOW), { rent: 0, idle: ["rent-1"], silent: [] });
+});
 
 for (const isFirst of [true, false]) {
   test(`a run that may not go to rent-1 gets rent-2, and one that may go to both gets rent-1, when the first waits ${isFirst ? "longer" : "less long"}`, async () => {
@@ -622,6 +684,7 @@ for (const isFirst of [true, false]) {
 
 const LOW = "The level is low: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\n";
 const MODERATE = "The level is moderate: the dispatcher rents a machine for each run that waits, 8 at most, and gives each back after 10 minutes with no run.\n";
+const AGGRESSIVE = "The level is aggressive: the dispatcher rents a machine for each run that waits and 1 spare, 10 at most, and gives each back after 10 minutes with no run. The spare stays while a run waits or a rented machine has one.\n";
 const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back as soon as it has no run.\n";
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
 const OLDER = "The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n";
@@ -644,9 +707,10 @@ interface Around {
 const SAYS: [what: string, around: Around, level: string | null, ends: { status: number; stdout: string; stderr: string }, file: string | null, calls: number][] = [
   ["sets low", { dispatcher: { renting: { rented: 0, why: null } } }, "low", { status: 0, stdout: LOW, stderr: "" }, "low\n", 0],
   ["sets moderate", { file: "low\n", dispatcher: { renting: { rented: 0, why: null } } }, "moderate", { status: 0, stdout: MODERATE, stderr: "" }, "moderate\n", 0],
+  ["sets aggressive", { file: "low\n", dispatcher: { renting: { rented: 0, why: null } } }, "aggressive", { status: 0, stdout: AGGRESSIVE, stderr: "" }, "aggressive\n", 0],
   ["sets off, also with no dispatcher", { file: "low\n" }, "off", { status: 0, stdout: OFF + NO_DISPATCHER, stderr: "" }, "off\n", 0],
   ["sets a level in place of a word that is none", { file: "fast\n" }, "low", { status: 0, stdout: LOW + NO_DISPATCHER, stderr: "" }, "low\n", 0],
-  ...["fast", "max", "aggressive", "constructor"].map((word): (typeof SAYS)[number] => [`refuses ${word}`, { file: "low\n" }, word, { status: 1, stdout: "", stderr: `There is no level called ${word}. The levels are low, moderate and off.\n` }, "low\n", 0]),
+  ...["fast", "max", "constructor"].map((word): (typeof SAYS)[number] => [`refuses ${word}`, { file: "low\n" }, word, { status: 1, stdout: "", stderr: `There is no level called ${word}. The levels are low, moderate, aggressive and off.\n` }, "low\n", 0]),
   ["sets a level with a dispatcher of an older hive, and says so", { dispatcher: {} }, "low", { status: 0, stdout: LOW + OLDER, stderr: "" }, "low\n", 0],
   ["asks aws itself with a dispatcher of an older hive, and says so", { file: "low\n", dispatcher: {}, aws: TWO }, null, { status: 0, stdout: `${LOW}2 machines are rented.\n${OLDER}`, stderr: "" }, "low\n", 1],
   ["sets a level with a dispatcher that can't answer, and says so", { dispatcher: 500 }, "low", { status: 0, stdout: LOW + ANSWERED_500, stderr: "" }, "low\n", 0],
@@ -659,7 +723,7 @@ const SAYS: [what: string, around: Around, level: string | null, ends: { status:
   ["says why the dispatcher can't reach AWS", { file: "low\n", dispatcher: { renting: { rented: null, why: cantReach(NO_SIGN_IN).trimEnd() } } }, null, { status: 0, stdout: LOW + UNKNOWN + cantReach(NO_SIGN_IN), stderr: "" }, "low\n", 0],
   ["asks aws itself when the dispatcher hasn't looked yet", { file: "low\n", dispatcher: { renting: { rented: null, why: null } }, aws: TWO }, null, { status: 0, stdout: `${LOW}2 machines are rented.\n`, stderr: "" }, "low\n", 1],
   ["says why it can't reach AWS itself", { file: "low\n", aws: { says: NO_SIGN_IN } }, null, { status: 0, stdout: LOW + UNKNOWN + cantReach(NO_SIGN_IN) + NO_DISPATCHER, stderr: "" }, "low\n", 1],
-  ["says so when the file has no level", { file: "fast\n" }, null, { status: 1, stdout: "", stderr: "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate and off. Set one with hive rent level <level>.\n" }, "fast\n", 0],
+  ["says so when the file has no level", { file: "fast\n" }, null, { status: 1, stdout: "", stderr: "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive and off. Set one with hive rent level <level>.\n" }, "fast\n", 0],
   ["says so when the file can't be read", { file: "a folder" }, null, { status: 1, stdout: "", stderr: "The level at which the dispatcher rents can't be read from ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, read\n" }, "a folder", 0],
   ["says so when the level can't be saved", { file: "a folder" }, "low", { status: 1, stdout: "", stderr: "The level can't be saved to ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, rename '~/.hive/dispatcher/rent-level.new' -> '~/.hive/dispatcher/rent-level'\n" }, "a folder", 0],
 ];

@@ -12,19 +12,20 @@ import { standsHere } from "./stands.ts";
 
 const MINUTE = 60_000;
 
-/** The levels: how many machines are rented at most, and how long one has no run before it is given back, in milliseconds. docs/rented-machines.md has them too. */
+/** The levels: how many machines are rented at most, how many of them are spare while the rented ones are in use, and how long one has no run before it is given back, in milliseconds. docs/rented-machines.md has them too. */
 export const LEVELS = {
-  low: { most: 5, idle: 3 * MINUTE },
-  moderate: { most: 8, idle: 10 * MINUTE },
-  off: { most: 0, idle: 0 },
+  low: { most: 5, spares: 0, idle: 3 * MINUTE },
+  moderate: { most: 8, spares: 0, idle: 10 * MINUTE },
+  aggressive: { most: 10, spares: 1, idle: 10 * MINUTE },
+  off: { most: 0, spares: 0, idle: 0 },
 };
 
 export type Level = keyof typeof LEVELS;
 
 const isLevel = (word: string): word is Level => Object.hasOwn(LEVELS, word);
 
-const [first, second, last] = Object.keys(LEVELS);
-const NAMED = `The levels are ${first}, ${second} and ${last}.`;
+const WORDS = Object.keys(LEVELS);
+const NAMED = `The levels are ${WORDS.slice(0, -1).join(", ")} and ${WORDS.at(-1)}.`;
 
 /** The level as the file has it now, or off when there is none. It throws a HiveError when the file can't be read or has no level. */
 export function levelNow(): Level {
@@ -64,9 +65,10 @@ export async function levelText(): Promise<string> {
 }
 
 function described(level: Level): string {
-  const { most, idle } = LEVELS[level];
+  const { most, spares, idle } = LEVELS[level];
   if (level === "off") return "The level is off: the dispatcher rents no machines, and gives each one that is rented back as soon as it has no run.";
-  return `The level is ${level}: the dispatcher rents a machine for each run that waits, ${most} at most, and gives each back after ${idle / MINUTE} minutes with no run.`;
+  const [beside, stays] = spares === 0 ? ["", ""] : [` and ${spares} spare`, " The spare stays while a run waits or a rented machine has one."];
+  return `The level is ${level}: the dispatcher rents a machine for each run that waits${beside}, ${most} at most, and gives each back after ${idle / MINUTE} minutes with no run.${stays}`;
 }
 
 /** What the dispatcher says of how it rents, and what the user is to know when none goes by the level. */
