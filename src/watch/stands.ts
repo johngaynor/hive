@@ -9,6 +9,7 @@ import { noteCardEvent } from "../card/events.ts";
 import { END } from "../factory/factory.ts";
 import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
+import { NoGitThere } from "../git/place.ts";
 import { keepChanged, keepUnmerged } from "../card/hold.ts";
 import { noteDid } from "../card/log.ts";
 import { MOST_TIMES, fixedAt, position, sentFor, waitsFor } from "../card/position.ts";
@@ -70,7 +71,8 @@ function tellPanel(watch: Watch, needs: Need[]): void {
  * Whatever goes wrong is told as how this card stands, so that the watch goes
  * on for the others. A card whose run something other than hive changed has
  * auto-merge turned off too, and is still stopped when its issue is cancelled
- * while it runs. What it saw is saved for the Herdr panel.
+ * while it runs. One in whose worktree hive runs no git has auto-merge turned
+ * off too, but isn't stopped. What it saw is saved for the Herdr panel.
  */
 async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, statuses: () => Promise<Statuses>, required: AsksRequired, stop?: AbortSignal): Promise<Status | null> {
   const { inHand, needsYou } = standsOf(card);
@@ -119,8 +121,9 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, 
     return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", await seeTo(watch, card, run, pull, asks, statuses, required, stop), pull?.url ?? null);
   } catch (error) {
     if (!isWorktree(card.folder)) return null; // A hive that broke the card down has removed it meanwhile, or a human has.
-    if (!(error instanceof ChangedRun)) return needsYou(wrongWith(error));
-    const text = await keepChanged(card, error);
+    if (!(error instanceof ChangedRun || error instanceof NoGitThere)) return needsYou(wrongWith(error));
+    const text = await keepChanged(watch.repo, card, error);
+    if (error instanceof NoGitThere) return needsYou(text); // Whether it runs, and which issue it is of, is in its git folder.
     try {
       await stopChanged(watch, card, stop);
     } catch (wrong) {

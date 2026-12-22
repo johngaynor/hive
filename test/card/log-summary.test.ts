@@ -8,7 +8,7 @@ import type { TestContext } from "node:test";
 import { NOTHING_LOGGED, summary } from "../../src/card/log-summary.ts";
 import type { Entry } from "../../src/card/log.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { clonedRepo, commands, inSpace, linkSecondRepo } from "../fake-claude.ts";
+import { clonedRepo, commands, inSpace, linkLost, linkSecondRepo, whyRefused } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 
 const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
@@ -347,8 +347,8 @@ function gitRefuses(t: TestContext, checkout: string): void {
   commands(t, { git: `case "$(pwd -P) $*" in "${checkout} "*--show-toplevel*) echo 'fatal: detected dubious ownership' >&2; exit 128 ;; esac\nPATH="${PATH}" exec git "$@"` });
 }
 
-/** Each row is what else holds of a space with two repos, what makes it so, given the space's folder and the main folders of its repos, by name, which may give back a function that undoes it, why hive can't open the first repo, api, or null when it can, and the exit code. */
-const SPACES: [what: string, set: (t: TestContext, space: string, api: string, own: string) => (() => void) | void, closed: ((api: string) => string) | null, code: number][] = [
+/** Each row is what else holds of a space with two repos, what makes it so, given the space's folder and the main folders of its repos, by name, which may give back a function that undoes it, why hive can't open the first repo, api, given its main folder and the space's folder, or null when it can, and the exit code. */
+const SPACES: [what: string, set: (t: TestContext, space: string, api: string, own: string) => (() => void) | void, closed: ((api: string, space: string) => string) | null, code: number][] = [
   ["one has nothing logged", () => {}, null, 0],
   ["one is linked again after both", (_, space, __, own) => symlinkSync(own, path.join(space, "repos/web")), null, 0],
   ["a third link leads to a folder that is gone", (_, space, __, own) => symlinkSync(path.join(own, "gone"), path.join(space, "repos/web")), null, 0],
@@ -372,6 +372,7 @@ const SPACES: [what: string, set: (t: TestContext, space: string, api: string, o
     () => "fatal: detected dubious ownership",
     1,
   ],
+  ["one is a worktree whose .git is gone", (t, space) => linkLost(t, path.join(space, "repos/api")), (_, space) => whyRefused(path.join(space, "repos/api")), 1],
 ];
 for (const [what, set, closed, code] of SPACES) {
   test(`hive log prints, in the folder of a space with two repos, what it prints in the main folder of each, or why it can't be opened, under its name and by name, when ${what}`, (t) => {
@@ -385,7 +386,7 @@ for (const [what, set, closed, code] of SPACES) {
     const undo = set(t, space, api, checkout);
     try {
       const { status, stdout, stderr } = hive(space, "log");
-      const first = closed === null ? NOTHING_LOGGED : `hive can't open this repo: ${closed(api)}`;
+      const first = closed === null ? NOTHING_LOGGED : `hive can't open this repo: ${closed(api, space)}`;
       assert.deepEqual([status, stdout, stderr], [code, `api:\n${first}\n\n${path.basename(path.dirname(checkout))}:\n${own}`, ""]);
     } finally {
       undo?.(); // So that the repo can be cleared away.

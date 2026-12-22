@@ -208,7 +208,7 @@ for (const [file, areas] of HIVES_OWN) {
 }
 
 /** Each row is a file of hive's own that nearly all of hive uses, though its path would place it in one area. */
-const HIVES_ALL = ["src/git/git.ts", "src/git/worktree.ts"];
+const HIVES_ALL = ["src/git/git.ts", "src/git/place.ts", "src/git/worktree.ts"];
 
 for (const file of HIVES_ALL) {
   test(`a change to hive's own ${file} runs all the tests, as its test/changed.yaml says`, () => {
