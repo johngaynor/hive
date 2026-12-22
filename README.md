@@ -213,6 +213,7 @@ Each subject has a doc of its own in `docs/`:
 - [Your cards in Herdr](docs/your-cards-in-herdr.md): hive's layout in Herdr, with the Dashboard, the chats and the settings.
 - [Telegram notifications](docs/telegram-notifications.md): what hive tells you in a Telegram chat, and its buttons.
 - [The tests](docs/tests.md): `hive test`, its areas and count, the dispatcher, other machines, and what the tests use.
+- [Rented machines](docs/rented-machines.md): how to rent a Linux machine, have it take test runs, and give it back.
 - [Routines](docs/routines.md): tasks that end in a report, and where their cards go.
 - [The log](docs/the-log.md): the log of the steps and the tests, and `hive log`.
 - [The events file](docs/the-events-file.md): `~/.hive/events.jsonl`, and the events in it.
