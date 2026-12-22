@@ -139,7 +139,7 @@ export interface Across {
   teams: string[];
   /** Each repo that git opens, with the names of all of its links, any of which a `Repo/` label can have. */
   repos: LinkedRepo[];
-  /** The repos of the space whose team can't be told, each with why: those that git can't open, those whose hive.yaml there can't be used, and those where origin's default branch isn't known. Their teams are missing from `teams`. */
+  /** The repos of the space whose team can't be told, each with why: those that git can't open, those whose hive.yaml there can't be read or used, and those where origin's default branch isn't known. Their teams are missing from `teams`. */
   unread: UnreadRepo[];
 }
 
@@ -261,9 +261,11 @@ function acrossOf(folder: string, closed: UnreadRepo[]): Across {
 }
 
 /**
- * The same as placeOf, for a repo of a space with several. One with no origin, or whose origin had no commit when it was
- * cloned and hasn't been fetched from since, names no place, since no run starts in it. It throws when the repo's place
- * can't be told, also when origin's default branch isn't known here, and then says what to do.
+ * The same as placeOf, for a repo of a space with several. One with no origin names no place, since no run starts in it.
+ * One whose origin had no commit when it was cloned, and that hasn't been fetched in since, is taken to name none, as far
+ * as was last fetched. Its origin may have a commit by now, and name a team that is then missing with no word of it until
+ * a fetch. It throws when the repo's place can't be told, also when origin's default branch isn't known here, and then
+ * says what to do.
  */
 function placeAcross(repo: string): string | null {
   // Only whether the ref is there: when git can't read its commit, placeOf throws what git says of that.
@@ -367,14 +369,14 @@ const ORIGIN_HEAD = "refs/remotes/origin/HEAD";
 /**
  * Where the repo's hive.yaml says a routine's card goes, whose team also has the repo's issues, in the commit of
  * ORIGIN_HEAD. Origin isn't asked, as the panel asks no network. Null when that names no place, or has no such file. It
- * throws when there is no such ref, or the file can't be used.
+ * throws when there is no such ref, or the file can't be read or used.
  */
 function placeOf(repo: string): string | null {
   const file = readAt(repo, ORIGIN_HEAD, COMMANDS_FILE);
   return file === null ? null : parseHiveFile(file).issues;
 }
 
-/** The same, for the Routines tab, but null also when it can't be told, as hive do would then say why. */
+/** The same, for the Routines tab, but null also when it can't be told. */
 function issuesOf(repo: string): string | null {
   return unlessGone(() => placeOf(repo));
 }

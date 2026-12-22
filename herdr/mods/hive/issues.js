@@ -46,7 +46,8 @@
 // Chains then has the name of its issue's repo, by its label Repo/<name>, as a Tag.
 // While the team of one of the repos can't be told, nothing is read, since an issue
 // that one of its issues blocks would pass for one that can start. The tabs then say
-// which repo and why, and keep what was last read in that folder.
+// which repo and why, and keep what was last read in that folder, until the issues
+// of another space are read.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
