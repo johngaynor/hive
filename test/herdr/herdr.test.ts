@@ -323,33 +323,34 @@ const subagents = (count: number | string, open: string[], by = thisProcess()) =
 const [DEFECTS, SECURITY, TESTS] = ["Read for defects", "Read for security", "Read for tests"];
 /** The hand-offs of a card that goes on with review, and of one that goes on with pr, which the watch sent back. */
 const [TO_REVIEW, TO_PR] = [[handoff("build", "review")], [{ ...opened, note: { problem: "conflicts with main", commit: "c1", text: "" } }]];
-/** Each row is a state of the note of a card's open subagents, what the note holds, or null where a folder is in its place, or undefined where there is nothing, the card's hand-offs, the line that the panel then has, and what else the card's hive is at, if anything. */
-const OPEN_SUBAGENTS: [what: string, note: string | null | undefined, handoffs: Handoff[], text: string, at?: (folder: string) => void][] = [
-  ["no note", undefined, TO_REVIEW, "review"],
-  ["a note of a process that has ended", subagents(1, [DEFECTS], "99999999 Mon Jan  1 00:00:00 2024"), TO_REVIEW, "review"],
-  ["text that isn't a note", "Read for defects", TO_REVIEW, "review"],
-  ["a line that isn't a subagent", `${subagents(2, [DEFECTS])}\nnull`, TO_REVIEW, "review"],
-  ["a subagent with no description", `${subagents(2, [DEFECTS])}\n${JSON.stringify({ started: Date.now() })}`, TO_REVIEW, "review"],
-  ["a subagent whose start isn't a number", `${subagents(2, [DEFECTS])}\n${JSON.stringify({ description: TESTS, started: "now" })}`, TO_REVIEW, "review"],
-  ["a count that isn't a number", subagents("many", [DEFECTS]), TO_REVIEW, "review"],
-  ["more open than were started", subagents(1, [DEFECTS, TESTS]), TO_REVIEW, "review"],
-  ["none open", subagents(1, []), TO_REVIEW, "review"],
-  ["a folder in the note's place", null, TO_REVIEW, "review"],
-  ["one open", subagents(1, [DEFECTS]), TO_REVIEW, "review, 1 subagent: Read for defects"],
-  ["several open", subagents(3, [DEFECTS, SECURITY, TESTS]), TO_REVIEW, "review, 3 subagents: Read for defects, Read for security, Read for tests"],
-  ["several open, one with a long description that has a control character", subagents(2, [`\u001b${"a".repeat(50)}\nMore`, TESTS]), TO_REVIEW, `review, 2 subagents: ␛${"a".repeat(38)}…, Read for tests`],
-  ["some ended", subagents(3, [SECURITY]), TO_REVIEW, "review, 1 of 3 subagents left: Read for security"],
-  ["one open on a card that was sent back", subagents(1, [DEFECTS]), TO_PR, "pr, 1 subagent: Read for defects, as its pull request conflicts with main"],
-  ["two open while the tests run", subagents(2, [DEFECTS, TESTS]), TO_PR, "pr, running the tests on mini, as its pull request conflicts with main: 143 so far, 1 failed · 2 subagents", (folder) => {
+/** Each row is a state of the note of a card's open subagents, what the note holds, or null where a folder is in its place, or undefined where there is nothing, the card's hand-offs, the line that the panel then has, how many it has open, and what else the card's hive is at, if anything. */
+const OPEN_SUBAGENTS: [what: string, note: string | null | undefined, handoffs: Handoff[], text: string, open: number, at?: (folder: string) => void][] = [
+  ["no note", undefined, TO_REVIEW, "review", 0],
+  ["a note of a process that has ended", subagents(1, [DEFECTS], "99999999 Mon Jan  1 00:00:00 2024"), TO_REVIEW, "review", 0],
+  ["a note of a process whose id is too high, which ps refuses,", subagents(1, [DEFECTS], "99999999999 x"), TO_REVIEW, "review", 0],
+  ["text that isn't a note", "Read for defects", TO_REVIEW, "review", 0],
+  ["a line that isn't a subagent", `${subagents(2, [DEFECTS])}\nnull`, TO_REVIEW, "review", 0],
+  ["a subagent with no description", `${subagents(2, [DEFECTS])}\n${JSON.stringify({ started: Date.now() })}`, TO_REVIEW, "review", 0],
+  ["a subagent whose start isn't a number", `${subagents(2, [DEFECTS])}\n${JSON.stringify({ description: TESTS, started: "now" })}`, TO_REVIEW, "review", 0],
+  ["a count that isn't a number", subagents("many", [DEFECTS]), TO_REVIEW, "review", 0],
+  ["more open than were started", subagents(1, [DEFECTS, TESTS]), TO_REVIEW, "review", 0],
+  ["none open", subagents(1, []), TO_REVIEW, "review", 0],
+  ["a folder in the note's place", null, TO_REVIEW, "review", 0],
+  ["one open", subagents(1, [DEFECTS]), TO_REVIEW, "review, 1 subagent: Read for defects", 1],
+  ["several open", subagents(3, [DEFECTS, SECURITY, TESTS]), TO_REVIEW, "review, 3 subagents: Read for defects, Read for security, Read for tests", 3],
+  ["several open, one with a long description that has a control character", subagents(2, [`\u001b${"a".repeat(50)}\nMore`, TESTS]), TO_REVIEW, `review, 2 subagents: ␛${"a".repeat(38)}…, Read for tests`, 2],
+  ["some ended", subagents(3, [SECURITY]), TO_REVIEW, "review, 1 of 3 subagents left: Read for security", 1],
+  ["one open on a card that was sent back", subagents(1, [DEFECTS]), TO_PR, "pr, 1 subagent: Read for defects, as its pull request conflicts with main", 1],
+  ["two open while the tests run", subagents(2, [DEFECTS, TESTS]), TO_PR, "pr, running the tests on mini, as its pull request conflicts with main: 143 so far, 1 failed · 2 subagents", 2, (folder) => {
     lockTests(folder);
     noteTests(folder, "running the tests on mini");
     reportTests(folder, { passed: 142, failed: 1 });
   }],
-  ["one open during a wait for services", subagents(3, [DEFECTS]), TO_REVIEW, "review, waiting for services, 2nd in line · 1 subagent", (folder) => noteServicesWait(folder, "waiting for services, 2nd in line")],
-  ["two open during a wait for a usage limit", subagents(2, [DEFECTS, TESTS]), TO_REVIEW, `review, waits for the weekly limit, until ${clock(new Date(Math.round(RESETS_AT / 60) * 60_000), new Date())} · 2 subagents`, (folder) => noteLimitWait(folder, limitWaitOf({ resets_at: RESETS_AT, rate_limit_type: "seven_day" })!)],
+  ["one open during a wait for services", subagents(3, [DEFECTS]), TO_REVIEW, "review, waiting for services, 2nd in line · 1 subagent", 1, (folder) => noteServicesWait(folder, "waiting for services, 2nd in line")],
+  ["two open during a wait for a usage limit", subagents(2, [DEFECTS, TESTS]), TO_REVIEW, `review, waits for the weekly limit, until ${clock(new Date(Math.round(RESETS_AT / 60) * 60_000), new Date())} · 2 subagents`, 2, (folder) => noteLimitWait(folder, limitWaitOf({ resets_at: RESETS_AT, rate_limit_type: "seven_day" })!)],
 ];
-for (const [what, note, handoffs, text, at] of OPEN_SUBAGENTS) {
-  test(`the line of a working card says which subagents are open, or that none is, by its note: ${what}`, (t) => {
+for (const [what, note, handoffs, text, open, at] of OPEN_SUBAGENTS) {
+  test(`a working card has how many subagents are open, and its line says which, by its note: ${what}`, (t) => {
     const { checkout } = clonedRepo(t);
     const { folder } = cardAt(checkout, "A card", handoffs);
     t.after(lockRun(folder)!);
@@ -357,7 +358,7 @@ for (const [what, note, handoffs, text, at] of OPEN_SUBAGENTS) {
     if (note === null) mkdirSync(file);
     else if (note !== undefined) writeFileSync(file, note);
     at?.(folder);
-    assert.deepEqual(only(folder), [["Working", text]]);
+    assert.deepEqual(cardsOf([folder]).cards.map((card) => [card.status, card.text, card.subagents]), [["Working", text, open]]);
   });
 }
 
@@ -705,10 +706,12 @@ for (const [what, spoil, runs, says] of CHANGED_RUNS) {
   test(`the panel has ${runs ? "Stop" : "no Stop"} on a card ${what}, and says what is wrong`, (t) => {
     const { checkout } = clonedRepo(t);
     const { folder } = cardAt(checkout, "A card", []);
+    writeFileSync(fileOf(folder, "hive-subagents.txt"), subagents(1, [DEFECTS]));
     spoil(fileOf(folder), t);
     if (runs) t.after(lockRun(folder)!);
     const [card] = cardsOf([checkout]).cards;
     assert.match(card!.text, says);
+    assert.equal(card!.subagents, 1, "it has its open subagent all the same");
     assert.deepEqual([card!.status, card!.stop?.key ?? null, card!.clear], [runs ? "Working" : "Stuck", runs ? folder : null, null]);
   });
 }
