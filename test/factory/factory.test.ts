@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { FactoryError, REVIEW_ROLE, firstStep, graphOf, mermaid, readFactory, readRoutine } from "../../src/factory/factory.ts";
 import { DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, swap } from "../fake-claude.ts";
 
@@ -566,6 +567,7 @@ const SPEC_HEAD = 'schemaVersion: "0.2.0"\nname: A factory\nrepositories: []\n';
 const DEFAULTS = "workerDefaults: { model: opus }\n";
 const HOOKS = "[{ format: cursor, path: /hooks }]";
 const NOT_RUN = "it has hooks, which hive can't run yet";
+const NO_POLICY = "it has a networkPolicy, which hive can't carry out yet";
 
 /**
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
@@ -582,6 +584,10 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
     [`hooks: ${hooks} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, hooks: ${hooks} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_RUN}`],
     [`hooks: ${hooks} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `hooks: ${hooks}\n`, `workers/one: ${NOT_RUN}`],
   ]),
+  ...["{}", "{ deniedHosts: [example.com] }"].flatMap((policy): [string, string, string, string][] => [
+    [`networkPolicy: ${policy}`, `${SPEC_HEAD}networkPolicy: ${policy}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: ${NO_POLICY}`],
+    [`networkPolicy: ${policy} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `networkPolicy: ${policy}\n`, `workers/one: ${NO_POLICY}`],
+  ]),
   ["extends and no workerDefaults", `${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
   ["agentDefaults and no workerDefaults", `${SPEC_HEAD}agentDefaults: { model: opus }\n${blueprint("to: end")}`, "", "factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults"],
   ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet", "factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet"],
@@ -589,13 +595,32 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
   ["a worker that extends", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "extends: shared/one\n", "workers/one: it extends a shared worker, which hive can't read yet"],
 ];
 
+/** A new folder with `spec` as its factory.yaml, and a worker one with `worker` at the top of its worker.md. */
+function oneStep(t: TestContext, spec: string, worker: string): string {
+  const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  writeFileSync(path.join(folder, "factory.yaml"), `${spec}\n`);
+  mkdirSync(path.join(folder, "workers/one"), { recursive: true });
+  writeFileSync(path.join(folder, "workers/one/worker.md"), worker === "" ? "You look." : `---\n${worker}---\nYou look.`);
+  return folder;
+}
+
+/** Each row is a value that sets nothing, of a key that hive refuses otherwise, in a one-step factory as in NOT_YET. */
+const SETS_NOTHING: [what: string, spec: string, worker: string][] = [
+  ["networkPolicy: null", `${SPEC_HEAD}networkPolicy: null\n${DEFAULTS}${blueprint("to: end")}`, ""],
+  ["networkPolicy: null in a worker", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "networkPolicy: null\n"],
+];
+
+for (const [what, spec, worker] of SETS_NOTHING) {
+  test(`a factory or a routine with ${what} can be used`, (t) => {
+    const folder = oneStep(t, spec, worker);
+    for (const read of [readFactory, readRoutine]) assert.doesNotThrow(() => read(folder));
+  });
+}
+
 for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
   test(`a factory or a routine with ${what} is refused`, (t) => {
-    const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
-    t.after(() => rmSync(folder, { recursive: true }));
-    writeFileSync(path.join(folder, "factory.yaml"), `${spec}\n`);
-    mkdirSync(path.join(folder, "workers/one"), { recursive: true });
-    writeFileSync(path.join(folder, "workers/one/worker.md"), worker === "" ? "You look." : `---\n${worker}---\nYou look.`);
+    const folder = oneStep(t, spec, worker);
     for (const read of [readFactory, readRoutine]) {
       assert.throws(() => read(folder), (error) => {
         assert.ok(error instanceof FactoryError, String(error));
