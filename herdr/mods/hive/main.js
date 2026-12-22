@@ -84,14 +84,14 @@ const SECTIONS = {
   bar: (cx) => new BarSection(cx),
 };
 
-/** Where the repo may be, the likeliest first. */
+/** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */
 function folders(space) {
   const active = new Map(space.tabs.map((tab) => [tab.id, tab.active]));
   // Just after you go to another space, this can still be a terminal of the old one. Nor is it a pane when you are in a chat.
   const near = focused()?.pane;
   const nearness = ({ pane, tab }) => (pane === near ? 2 : active.get(tab) ? 1 : 0);
   const here = panes().filter(({ tab }) => active.has(tab)).sort((a, b) => nearness(b) - nearness(a));
-  return [...new Set([...here.map(({ cwd }) => cwd), space.folder].filter(Boolean))];
+  return [...new Set(here.map(({ cwd }) => cwd).filter(Boolean)), space.folder || ""];
 }
 
 function activeSpace() {

@@ -678,7 +678,9 @@ test("from the folder of a space with one repo, the panel has all that it has fr
   assert.deepEqual(routines, printed<{ routines: RoutinesHere }>(checkout).routines);
 
   const other = clonedRepo(t).checkout;
+  cardAt(other, "Another card", []);
   assert.deepEqual([cardsOf([other, space]).repo, cardsOf([space, other]).repo], [other, checkout]);
+  assert.deepEqual(cardsOf([other, space]), { ...cardsOf([other]), space });
 });
 
 test("from the folder of a space with two repos, the panel has the cards of both, each with its repo's name, by status and then age, and still no one repo", (t) => {
@@ -707,10 +709,42 @@ test("from the folder of a space with two repos, the panel has the cards of both
   assert.deepEqual(repos, [{ name: "api", folder: api }, { name, folder: own }]);
   assert.deepEqual([rest.repo, rest.label, rest.watch, rest.space], [null, `Space/${path.basename(space)}`, null, space]);
   for (const part of [`The space ${space} has more than one repo`, `\n  api → ${api}\n`, `\n  ${name} → ${own}\n`]) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
+});
 
-  const inRepo = cardsOf([own, space]);
-  assert.deepEqual([inRepo.repo, inRepo.repos, inRepo.cards.map(({ title, repo }) => [title, repo])], [own, null, [["Stuck long", null], ["Asks since now", null]]], "a terminal in one of them has that one's cards");
-  assert.equal(inRepo.across, null);
+/** Each row is where the nearest terminal is, given a card's worktree, its repo's main folder and a folder in no repo. */
+const NEAREST: [where: string, pick: (worktree: string, main: string, nowhere: string) => string][] = [
+  ["a card's worktree", (worktree) => worktree],
+  ["the main folder of one of the repos", (_, main) => main],
+  ["a folder in no repo", (_, __, nowhere) => nowhere],
+];
+for (const [where, pick] of NEAREST) {
+  test(`with a terminal in ${where}, the panel of a Herdr space in the folder of a space with two repos is still for the whole space`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const space = ownSpaceFolder(checkout);
+    const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+    const { folder } = cardAt(own, "A card", []);
+    cardAt(api, "Another card", []);
+    const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+    t.after(() => rmSync(nowhere, { recursive: true }));
+    const read = cardsOf([pick(folder, own, nowhere), space]);
+    const name = path.basename(path.dirname(checkout));
+    assert.deepEqual(read.cards.map(({ title, repo }) => [title, repo]).sort(), [["A card", name], ["Another card", "api"]]);
+    assert.deepEqual([read.repos?.map(({ name }) => name), read.across?.folder], [["api", name], space]);
+    assert.deepEqual(read, cardsOf([space]));
+  });
+}
+
+test("a terminal in the folder of a space with two repos doesn't make the panel that space's when the Herdr space's own folder is another or none", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const [, own] = linkSecondRepo(t, space, checkout) as [string, string];
+  const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(nowhere, { recursive: true }));
+  for (const last of [nowhere, ""]) {
+    const { repo, repos } = cardsOf([own, space, last]);
+    assert.deepEqual([repo, repos], [own, null], `with "${last}" last`);
+  }
+  assert.deepEqual(cardsOf([""]), cardsOf([]), "no folder is not the one that hive runs in");
 });
 
 /** Puts in place of `checkout` a clone of an origin with no commit yet, as of a repo just made on GitHub. */
@@ -789,7 +823,7 @@ for (const [what, watchesApi, watchesOwn, words] of WATCHED) {
     const { watches, watch } = printed<ReturnType<typeof cardsOf>>(space);
     assert.deepEqual(watches, [{ name: "api", running: watchesApi, why: null }, { name, running: watchesOwn, why: null }]);
     assert.deepEqual([spaceWatch(watches).words, watch], [words(name), null]);
-    assert.equal(cardsOf([own, space]).watches, null, "a terminal in one of them has that one's watch");
+    assert.equal(cardsOf([own]).watches, null, "one of them alone has that one's watch");
   });
 }
 
@@ -904,6 +938,8 @@ for (const [what, make, why, opens, watched, lost] of UNREAD) {
     const alone = cardsOf([own]);
     assert.deepEqual([repo, repos, label, watch, watches], [own, null, alone.label, alone.watch, null], "the rest is as with that one repo");
     assert.deepEqual([did, didUnread, watch!.did], [null, null, ownDid]);
+    const third = clonedRepo(t, { space: false }).checkout;
+    assert.equal(cardsOf([third, space]).repo, third, "the nearest terminal's repo decides, as with one repo");
   });
 }
 
@@ -1129,7 +1165,7 @@ for (const [what, make, listed, why] of API_DID) {
     assert.deepEqual([did, watch], [[...(listed ? apiDid.map((line) => ({ ...line, repo: "api" })) : []), ...ownDid.map((line) => ({ ...line, repo: name }))], null]);
     assert.deepEqual(didUnread!.map(({ name }) => name), why === undefined ? [] : ["api"]);
     if (why !== undefined) assert.match(didUnread![0]!.why, why);
-    const alone = cardsOf([own, space]);
+    const alone = cardsOf([own]);
     assert.deepEqual([alone.did, alone.didUnread, alone.watch!.did], [null, null, ownDid]);
   });
 }
