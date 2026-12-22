@@ -8,6 +8,7 @@ import type { TestContext } from "node:test";
 import { saveRun } from "../../src/card/run-file.ts";
 import { HiveError } from "../../src/error.ts";
 import { checkoutOf, git, gitAside, gitIndexed, gitRaw, gitUnasked, settingOf, works } from "../../src/git/git.ts";
+import { worktreesIn } from "../../src/git/place.ts";
 import { readPull } from "../../src/git/pulls.ts";
 import { dropWorktree, makeThrowaway, makeWorktree, removeThrowaway, removeWorktree } from "../../src/git/worktree.ts";
 import { github } from "../../src/trackers/github.ts";
@@ -77,6 +78,9 @@ const REPLACED: [what: string, replace: (made: Made) => void, says: (made: Made)
   ["commondir goes through a link and back up", ({ own, shared, otherRepo }) => writeFileSync(path.join(own, "commondir"), `${throughLink(own, shared, otherRepo)}\n`), ({ own, shared }) => `the commondir of its git folder leads to "${own}/a/../g", and should lead to ${shared}.`],
   ["commondir isn't UTF-8, beside a link to the right folder that it is like", ({ own, shared }) => writeFileSync(path.join(own, "commondir"), notUtf8(own, shared)), ({ shared }) => `the commondir of its git folder can't be read as a path (it isn't UTF-8), and should lead to ${shared}.`],
   ["commondir has a NUL after the git folder of another repo", ({ own, shared, otherRepo }) => writeFileSync(path.join(own, "commondir"), `${otherRepo}\0${"/..".repeat(otherRepo.split("/").length - 1)}${shared}\n`), ({ shared }) => `the commondir of its git folder can't be read as a path (it has a NUL in it), and should lead to ${shared}.`],
+  // The file may be one that whoever made the link can't read, so what it holds isn't shown.
+  [".git is a link to a file that names the git folder of another repo", ({ folder, otherRepo }) => (writeFileSync(path.join(folder, "hidden"), `gitdir: ${otherRepo}\n`), rmSync(path.join(folder, ".git")), symlinkSync("hidden", path.join(folder, ".git"))), ({ folder, own }) => `its .git is a link that leads to "${folder}/hidden", and should lead to ${own}.`],
+  ["commondir is a link to a file with something else in it", ({ folder, own }) => (writeFileSync(path.join(folder, "hidden"), "token: secret\n"), rmSync(path.join(own, "commondir")), symlinkSync(path.join(folder, "hidden"), path.join(own, "commondir"))), ({ folder, shared }) => `the commondir of its git folder is a link that leads to "${folder}/hidden", and should lead to ${shared}.`],
   // Whoever reads a pipe that nothing writes to waits for good.
   [".git is a named pipe", ({ folder }) => (rmSync(path.join(folder, ".git")), execFileSync("mkfifo", [path.join(folder, ".git")])), ({ own }) => `its .git can't be read as a path (it is no regular file), and should lead to ${own}.`],
   ["commondir is a named pipe", ({ own }) => (rmSync(path.join(own, "commondir")), execFileSync("mkfifo", [path.join(own, "commondir")])), ({ shared }) => `the commondir of its git folder can't be read as a path (it is no regular file), and should lead to ${shared}.`],
@@ -256,6 +260,33 @@ for (const [what, make, remove, goes] of REMOVED) {
     });
   }
 }
+
+test("a routine's checkout stays whole while the commondir of another worktree is empty, and goes once that is put right", (t) => {
+  const { checkout, own, shared } = cardWorktree(t);
+  const folder = path.join(`${checkout}-worktrees`, "a-routine");
+  makeThrowaway(checkout, folder, "HEAD");
+  writeFileSync(path.join(folder, "new"), "");
+  const before = readdirSync(folder);
+  writeFileSync(path.join(own, "commondir"), "");
+  assert.match(removeThrowaway(checkout, folder)!, /^git can't go through the worktrees of the repo, since the commondir of .*\/worktrees\/a-card leads to no git folder, /);
+  assert.deepEqual(readdirSync(folder), before);
+  writeFileSync(path.join(own, "commondir"), `${shared}\n`);
+  assert.equal(removeThrowaway(checkout, folder), null);
+  assert.equal(existsSync(folder), false);
+});
+
+/** Names that HEAD may have after refs/heads/, some of which git takes for no branch. */
+const NAMES = ["main", "card/a-card", "é", "a@b", "a.b", "a-", "{a}", "5", "https://gh.test/5", "-a", "--web", "HEAD", "@{1}", "a@{b", "a..b", ".a", "a/.b", "a.", "a.lock", "a.lock/b", "a b", "a\tb", "a\u007fb", "a~b", "a^b", "a:b", "a?b", "a*b", "a[b", "a\\b", "/a", "a/", "a//b"];
+
+test("hive reads the branch of a worktree as git does, and takes a name that git's rules refuse for none", (t) => {
+  const { checkout, own, shared } = cardWorktree(t);
+  const taken = NAMES.map((name) => {
+    writeFileSync(path.join(own, "HEAD"), `ref: refs/heads/${name}\n`);
+    return worktreesIn(shared).find(({ gitDir }) => gitDir === own)!.branch;
+  });
+  assert.deepEqual(taken, NAMES.map((name) => (!name.startsWith("@{") && works(checkout, "check-ref-format", "--branch", name) ? name : null))); // git reads @{1} there as an older branch.
+  assert.ok(taken.includes("card/a-card") && taken.includes(null));
+});
 
 test("hive notes a worktree over the note of an older one in its place, whose git folder was another", (t) => {
   const { checkout } = clonedRepo(t);

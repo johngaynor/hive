@@ -114,8 +114,9 @@ function withoutHooks(printed: string): string[] {
  * but starts no git inside it, and so sees no edits there. In a worktree that
  * hive made and that no longer leads to its own git folders, it starts no git, and
  * throws a HiveError, as checkPlace says. So does each function here that runs git.
- * A git that would go through all of the repo's worktrees, which one of them
- * keeps it from, isn't started either, as checkListing says.
+ * A git that lists, makes or removes a worktree, deletes a branch or fetches goes
+ * through all of the repo's worktrees. While one of them keeps it from that, it
+ * isn't started either, as checkListing says.
  */
 export function git(folder: string, ...args: string[]): string {
   return gitWith(folder, {}, args);
@@ -152,8 +153,13 @@ interface Raw {
 /** Runs git as git does, but gives back all that it printed, with the space at its ends. */
 export function gitRaw(folder: string, { input, env, ...limits }: Raw, ...args: string[]): string {
   checkPlace(folder); // First, since hooksOff starts a git too.
-  if (args[0] === "worktree" || (args[0] === "branch" && args.includes("-D"))) checkListing(folder); // These go through all of the repo's worktrees.
+  if (goesThroughAll(args)) checkListing(folder);
   return execFileSync("git", [...ALWAYS, ...hooksOff(folder, args), ...args], { ...limits, cwd: folder, encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...env, [OFF]: "false" } });
+}
+
+/** Whether a git with `args` goes through all of the repo's worktrees. A fetch does, to see which commits are here already. */
+function goesThroughAll(args: string[]): boolean {
+  return args[0] === "worktree" || args[0] === "fetch" || (args[0] === "branch" && args.includes("-D"));
 }
 
 /** The value of `setting` for a git in `folder` with the environment `env`, or undefined when that git gives none. `how` has options of `git config`. This git gets nothing of ALWAYS, whose settings would be the answer. It only reads git's settings, and so runs no hook and no core.fsmonitor. */
@@ -192,6 +198,7 @@ async function hooksOffAside(folder: string, limits: { timeout?: number; signal?
 /** Runs git as gitRaw does, without holding up what else this process does. It is stopped after `timeout` milliseconds, or on `signal`. */
 export async function gitAside(folder: string, limits: { timeout?: number; signal?: AbortSignal }, ...args: string[]): Promise<string> {
   checkPlace(folder);
+  if (goesThroughAll(args)) checkListing(folder);
   const off = await hooksOffAside(folder, limits, args);
   return (await promisify(execFile)("git", [...ALWAYS, ...off, ...args], { ...limits, cwd: folder, env: { ...process.env, [OFF]: "false" } })).stdout;
 }

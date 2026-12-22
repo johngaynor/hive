@@ -89,6 +89,46 @@ for (const [[spoilt, spoil, says], besides, stands, asks, why] of SEEN_TO) {
   });
 }
 
+const OTHER_URL = "https://gh.test/2";
+const OFF = "auto-merge couldn't be turned off:";
+
+/** Each row is what GitHub has for the branch other, which the worktree is on, and for the card's own, where null is no pull request and a string is why it can't say, which pull requests the watch asks it to turn auto-merge off on, and why GitHub may still merge one. */
+const OF_EITHER: [what: string, other: object | string | null, own: object | null, asks: string[], why: string | null][] = [
+  ["the pull request is of the branch that its worktree is on", {}, null, [OTHER_URL], null],
+  ["each of the two branches has a pull request", {}, {}, [OTHER_URL, URL], null],
+  ["each of the two branches has a pull request, and GitHub refuses for both", { refuses: "HTTP 502" }, { refuses: "HTTP 503" }, [OTHER_URL, URL], `${OFF} HTTP 502, and ${OFF} HTTP 503`],
+  ["GitHub can't be asked for the pull request of the branch that its worktree is on", "HTTP 504", {}, [URL], "GitHub couldn't be asked about its pull request: HTTP 504"],
+];
+
+for (const [what, other, own, asks, why] of OF_EITHER) {
+  test(`the watch sees to the auto-merge of a card whose .git was replaced when ${what}`, async (t) => {
+    const { checkout, folder, gh, watch } = watched(t, [opened]);
+    onAnother(folder);
+    gh.set({
+      ...(other === null ? {} : { other: typeof other === "string" ? other : ghPull({ ...ON, url: OTHER_URL, ...other }) }),
+      ...(own === null ? {} : { [BRANCH]: ghPull({ ...ON, ...own }) }),
+    });
+    const [, spoil, says] = DOT_GIT;
+    spoil(folder, path.join(path.dirname(checkout), "other", ".git"));
+    const [status] = await pass(watch);
+    const [said, mayMerge] = status!.text.split(" GitHub may still merge its pull request, since ");
+    assert.match(said!, says);
+    assert.equal(mayMerge, why === null ? undefined : `${why}.`);
+    assert.deepEqual(gh.merges().map(({ asked }) => asked), asks.map((url) => `${url} --disable-auto`));
+  });
+}
+
+test("the watch asks GitHub for no pull request by a name in HEAD that can't be a branch, such as the URL of another one", async (t) => {
+  const { folder, gh, watch } = watched(t, [opened]);
+  const [own, head] = [git(folder, "rev-parse", "--absolute-git-dir"), "https://github.com/someone/repo/pull/5"];
+  gh.set({ [BRANCH]: ghPull(), [head]: ghPull({ ...ON, url: OTHER_URL }) });
+  writeFileSync(path.join(own, "HEAD"), `ref: refs/heads/${head}\n`);
+  writeFileSync(path.join(own, "commondir"), "/gone/too\n"); // So that hive reads the branch itself.
+  const [status] = await pass(watch);
+  assert.ok(status!.text.endsWith(` GitHub may still merge its pull request, since ${NO_BRANCH}.`), status!.text);
+  assert.deepEqual(gh.merges(), []);
+});
+
 test("the watch says nothing of a pull request for a routine's checkout whose .git was replaced, which has none", async (t) => {
   const { checkout, watch } = watched(t, [opened]);
   const folder = throwawayOf(checkout, "a-routine");

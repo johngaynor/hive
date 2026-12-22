@@ -85,7 +85,7 @@ export function checkPlace(folder: string): void {
   }
 }
 
-/** Throws a NoListing when git can't go through the worktrees of the repo that `folder` is in, as it does to list them, and to make or remove one. It looks at each of them, with a note or without. */
+/** Throws a NoListing when git can't go through the worktrees of the repo that `folder` is in, as it does to list them, to make or remove one, to delete a branch and to fetch. It looks at each of them, with a note or without. */
 export function checkListing(folder: string): void {
   const shared = sharedBy(folder);
   if (shared === null) return;
@@ -97,7 +97,7 @@ export function checkListing(folder: string): void {
   }
 }
 
-/** The worktrees of the repo whose shared git folder is `shared`, as `git worktree list` gives them, but with no git: each one's own git folder, its folder, and its branch, or null when it is on none. git leaves out one whose gitdir can't be read too. */
+/** The worktrees of the repo whose shared git folder is `shared`, as `git worktree list` gives them, but with no git: each one's own git folder, its folder, and its branch, or null when it is on none, or HEAD names one that git's rules refuse. git leaves out one whose gitdir can't be read too. */
 export function worktreesIn(shared: string): { gitDir: string; folder: string; branch: string | null }[] {
   let names: string[];
   try {
@@ -110,8 +110,17 @@ export function worktreesIn(shared: string): { gitDir: string; folder: string; b
     const dotGit = tried(() => lineOf(path.join(gitDir, "gitdir"), ""));
     if (dotGit === null) return [];
     const folder = (path.isAbsolute(dotGit) ? dotGit : path.resolve(gitDir, dotGit)).replace(/\/\.git$/, "");
-    return [{ gitDir, folder, branch: tried(() => lineOf(path.join(gitDir, "HEAD"), "ref: refs/heads/")) }];
+    const branch = tried(() => lineOf(path.join(gitDir, "HEAD"), "ref: refs/heads/"));
+    return [{ gitDir, folder, branch: branch !== null && canBeBranch(branch) ? branch : null }];
   });
+}
+
+/** What no name of a branch has, by the rules of `git check-ref-format --branch`. */
+const NO_BRANCH = [/^-/, /^HEAD$/, /[\0-\x20\x7f~^:?*[\\]/, /\.\./, /@\{/, /\.$/, /(^|\/)(\.|\/|$)/, /\.lock(\/|$)/];
+
+/** Whether git's rules let a branch have this name. Another in HEAD could have gh take it for something else, such as the URL of a pull request of another repo. */
+function canBeBranch(name: string): boolean {
+  return !NO_BRANCH.some((rule) => rule.test(name));
 }
 
 /** The shared git folder of the repo that `folder` is in, or null when it is in none, or its files don't say. */
@@ -168,11 +177,11 @@ function leads(at: string, { to, unread }: Omit<Astray, "file">): string {
   return unread !== undefined ? `can't be read as a path (${unread})` : to === null ? "leads to no git folder" : leadsTo(at, to);
 }
 
-/** How the .git or commondir at `at` leads to `to`. That is `at` itself when it is a folder or a link to one, and also when it is a file that names itself. */
+/** How the .git or commondir at `at` leads to `to`. That is `at` itself when it is a folder or a link to one, and also when it is a file that names itself. Of a link to a file, it says where the link leads and not what the file has, since whoever made the link may not be able to read that file, such as one with a key in it. */
 function leadsTo(at: string, to: string): string {
-  if (to === at && lstatSync(at).isDirectory()) return "is a folder itself";
-  if (to === at && lstatSync(at).isSymbolicLink()) return `is a link that leads to ${shown(realOf(at) ?? at)}`;
-  return `leads to ${shown(to)}`;
+  const own = lstatSync(at, { throwIfNoEntry: false }); // There is none when a git folder has no commondir.
+  if (own?.isSymbolicLink()) return `is a link that leads to ${shown(realOf(at) ?? at)}`;
+  return to === at && own?.isDirectory() ? "is a folder itself" : `leads to ${shown(to)}`;
 }
 
 /** How much of a path from a .git or commondir is shown. */

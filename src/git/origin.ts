@@ -5,6 +5,7 @@
 
 import { HiveError, saidBy } from "../error.ts";
 import { git, gitRaw, works } from "./git.ts";
+import { checkListing } from "./place.ts";
 
 /** The default branch on origin. */
 export interface Latest {
@@ -55,7 +56,9 @@ export function latestOf(checkout: string): Latest {
 
 /** Fetches the commit when it isn't here yet. */
 export function bringIn(checkout: string, { commit }: Pick<Latest, "commit">, what = DEFAULT_BRANCH): void {
-  if (!isHere(checkout, commit)) ask(checkout, what, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "origin", commit);
+  if (isHere(checkout, commit)) return;
+  checkListing(checkout); // Here too, since ask would say of it that GitHub couldn't be asked.
+  ask(checkout, what, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "origin", commit);
 }
 
 /** Asks origin for its default branch. The commit that it names may not be here yet. */

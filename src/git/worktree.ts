@@ -249,6 +249,11 @@ function isThere(folder: string): boolean {
 export function removeWorktree({ folder, branch }: Worktree, commit: string): string | null {
   const { repo } = worktreesOf(folder);
   if (git(folder, "status", "--porcelain", "--ignore-submodules=dirty") !== "") return "it has changes that aren't committed";
+  try {
+    checkListing(repo); // Before the fetch, which would fail and seem to say that the commit isn't there, and before the branch on origin goes, or only that one would.
+  } catch (error) {
+    return `git can't remove it: ${saidBy(error)}`;
+  }
   // The pull request may have gone on from here on GitHub, so its newest commit may have to be fetched.
   const merged = () => works(folder, "merge-base", "--is-ancestor", "HEAD", commit);
   if (!merged() && !(works(folder, "fetch", "--quiet", "--no-recurse-submodules", "origin", commit) && merged())) return "it has commits that aren't in the pull request";
@@ -256,7 +261,6 @@ export function removeWorktree({ folder, branch }: Worktree, commit: string): st
   if (held !== null) return held;
   const ours = branch.startsWith(CARD_BRANCH);
   try {
-    checkListing(repo); // Or only the branch on origin would go.
     // The branch on origin goes first, since a card whose worktree is gone isn't looked at again. GitHub may have deleted it already.
     const there = ours ? git(repo, "ls-remote", "origin", `refs/heads/${branch}`).split("\t")[0]! : "";
     if (there !== "" && there !== commit) return "its branch on GitHub has changed since the merge";
@@ -327,6 +331,7 @@ const MOST_REMOVALS = 5;
 /** Removes the worktree in `folder` with all that is in it, however far the making of it got. Gives back why when it can't. */
 export function removeThrowaway(checkout: string, folder: string, tries = MOST_REMOVALS): string | null {
   try {
+    checkListing(checkout); // First, or the folder would go, and git would still have the worktree.
     rmSync(folder, { recursive: true, force: true, maxRetries: 3 }); // Not by git, which a signal could end halfway.
     const isListed = git(checkout, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${folder}`);
     // Forced twice, as git takes a worktree that it was stopped in the middle of making for a locked one.
