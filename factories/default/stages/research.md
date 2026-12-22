@@ -173,3 +173,5 @@ Write the Research section again in full, as it is, with two more parts at its e
 | `git status` shows a change that isn't yours | Leave it alone, and say so in the Material |
 
 If something fails that isn't on this list, hand off as failed, with what went wrong and what you already tried.
+
+<slot name="additional_instructions" description="More instructions for this step."/>
