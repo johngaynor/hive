@@ -73,6 +73,9 @@ for (const [what, offered, runs, installs] of NODE) {
 }
 
 const KEY = "tskey-auth-kQ1/x*[y]-SECRET";
+/** The secret of an OAuth client, which can be in the place of the key, and what goes after it for Tailscale. */
+const CLIENT = "tskey-client-kQ1/x*[y]-SECRET";
+const ASKED = "?ephemeral=true&preauthorized=true";
 const TOKEN = "t0ken\\with&all?";
 /** What the clock says, in seconds since 1970. */
 const NOW = 1_798_000_000;
@@ -80,8 +83,9 @@ const NOW = 1_798_000_000;
 /**
  * The stand-in for each command, which goes by the name that it is called by.
  * It adds what it is given to the file calls. A call that fits the pattern
- * $FAILS fails $TIMES times, and says $SAYS. One that fits $ANSWERS works and
- * prints $ANSWER. sudo runs only other stand-ins.
+ * $FAILS fails $TIMES times, and says $SAYS. Before that, aws shows the value
+ * that it was asked for, and tailscale up what its key file holds. One that fits
+ * $ANSWERS works and prints $ANSWER. sudo runs only other stand-ins.
  */
 const STAND_IN = `#!/bin/bash
 me=\${0##*/} call="\${0##*/} $*"
@@ -103,6 +107,7 @@ if [[ $call == $FAILS ]]; then
   if [ "$failed" -lt "$TIMES" ]; then
     echo $((failed + 1)) > "$BOX/failed"
     [ "$me" != aws ] || echo "$value"
+    [ "$me $1" != "tailscale up" ] || echo "$(cat "\${2#--auth-key=file:}")"
     printf 'It broke: %s' "$SAYS" >&2
     exit 1
   fi
@@ -148,15 +153,15 @@ function machine(t: TestContext, missing: string[] = []) {
     writeFileSync(at("bin", tool), `#!/bin/bash\nexec ${real} "$@"\n`, { mode: 0o755 }); // No link, since a Mac's perl looks for the rest of itself beside it.
   }
   /** Runs a script of rent/ whole. A sleep only moves the clock on, and is in the calls too. */
-  function run(script: string, env: Record<string, string> = {}) {
+  function run(script: string, env: Record<string, string> = {}, ...args: string[]) {
     rmSync(at("calls"), { force: true });
     const start = `export SCRIPT=$$; sleep() { echo "sleep $1" >> "$BOX/calls"; SECONDS=$((SECONDS + $1)); }; script=$1; shift; . "$script"`; // Without the shift, the script would have its own path as its first argument.
-    const { status, stdout, stderr } = spawnSync("/bin/bash", ["-c", start, "bash", at("100% hive/rent", script)], {
+    const { status, stdout, stderr } = spawnSync("/bin/bash", ["-c", start, "bash", at("100% hive/rent", script), ...args], {
       encoding: "utf8",
       env: { BOX: box, HOME: at("home"), XDG_RUNTIME_DIR: at("run"), TMPDIR: at("run"), PATH: at("bin"), KEY, TOKEN, NAME: "rent-7", KILLS: "", FAILS: "", TIMES: "1000", SAYS: "", ANSWERS: "", ANSWER: "", STATUS: "", USER_ID: "1000", PROCESSOR: "aarch64", NOW: String(NOW), ...env },
     });
     const all = existsSync(at("calls")) ? readFileSync(at("calls"), "utf8") : "";
-    for (const secret of [KEY, TOKEN]) assert.ok(!`${stdout}${stderr}${all}`.includes(secret), plain(`a secret is shown, or given to a command: ${stdout}${stderr}${all}`));
+    for (const secret of [env["KEY"] ?? KEY, TOKEN]) assert.ok(!`${stdout}${stderr}${all}`.includes(secret), plain(`a secret is shown, or given to a command: ${stdout}${stderr}${all}`));
     assert.equal(`${stdout}${stderr}`, plain(`${stdout}${stderr}`), "each control character is shown as a sign");
     assert.deepEqual(readdirSync(at("run")), [], "the script leaves no file of its own");
     const calls = all.replaceAll(box, "").replace(/hive-boot\.\w+/g, "hive-boot.X").split("\n").slice(0, -1);
@@ -189,20 +194,34 @@ const BOOT = [
   "hive install worker 100.101.102.103 ubuntu@rent-7",
 ];
 
-test("rent/boot.sh has a timer end the machine, finds its name and secrets, joins Tailscale, updates hive and installs the worker, and does so again at the next boot", (t) => {
+/** Each row is what the parameter tailscale-key holds, that value, what the file that tailscale reads holds then, and whether it asks for the tag. */
+const KEYS: [what: string, key: string, file: string, tagged: boolean][] = [
+  ["an auth key", KEY, KEY, false],
+  ["an OAuth client's secret", CLIENT, `${CLIENT}${ASKED}`, true],
+];
+
+for (const [what, key, file, tagged] of KEYS) {
+  test(`rent/boot.sh has a timer end the machine, finds its name and secrets, joins Tailscale with ${what}, updates hive and installs the worker, and does so again at the next boot`, (t) => {
+    const { at, run } = machine(t);
+    const token = at("home/.hive/dispatcher/token");
+    const log = at("home/.hive/rent-boot.log");
+    for (const boot of ["first", "second"]) {
+      const { status, stdout, stderr, calls, sleeps } = run("boot.sh", { KEY: key });
+      assert.deepEqual([status, stdout, stderr, sleeps], [0, "The worker ubuntu@rent-7 is installed.\n", "", 0], boot);
+      assert.deepEqual(calls, BOOT.map((call) => (tagged && call.endsWith(JOINS) ? `${call} --advertise-tags=tag:rent` : call)));
+      assert.deepEqual([readFileSync(at("key-given"), "utf8"), mode(at("key-given"))], [file, 0o600]);
+      assert.deepEqual([readFileSync(token, "utf8"), mode(token), mode(path.dirname(token))], [`${TOKEN}\n`, 0o600, 0o700]);
+      assert.deepEqual(readdirSync(path.dirname(token)), ["token"]);
+      assert.equal(mode(log), 0o600);
+      for (const one of [token, log]) chmodSync(one, 0o644); // The next boot has to take this back.
+    }
+  });
+}
+
+test("rent/end.sh install writes the units of the timer that runs it once a minute, and starts that", (t) => {
   const { at, run } = machine(t);
-  const token = at("home/.hive/dispatcher/token");
-  const log = at("home/.hive/rent-boot.log");
-  for (const boot of ["first", "second"]) {
-    const { status, stdout, stderr, calls, sleeps } = run("boot.sh");
-    assert.deepEqual([status, stdout, stderr, sleeps], [0, "The worker ubuntu@rent-7 is installed.\n", "", 0], boot);
-    assert.deepEqual(calls, BOOT);
-    assert.deepEqual([readFileSync(at("key-given"), "utf8"), mode(at("key-given"))], [KEY, 0o600]);
-    assert.deepEqual([readFileSync(token, "utf8"), mode(token), mode(path.dirname(token))], [`${TOKEN}\n`, 0o600, 0o700]);
-    assert.deepEqual(readdirSync(path.dirname(token)), ["token"]);
-    assert.equal(mode(log), 0o600);
-    for (const file of [token, log]) chmodSync(file, 0o644); // The next boot has to take this back.
-  }
+  const { status, stdout, stderr, calls } = run("end.sh", {}, "install");
+  assert.deepEqual([status, stdout, stderr, calls], [0, "", "", TIMED]);
   const units = at("home/.config/systemd/user");
   assert.deepEqual(readdirSync(units).sort(), ["hive.rent-end.service", "hive.rent-end.timer"]);
   assert.equal(readFileSync(path.join(units, "hive.rent-end.service"), "utf8"), `[Unit]
@@ -297,6 +316,7 @@ const NEVER: [what: string, env: Record<string, string>, why: string, waits: num
   ["the read of the token, which is empty", { ANSWERS: "aws*/hive/rent/token*" }, "The parameter /hive/rent/token is empty.", 30, PARAMETERS, ["curl", "aws"]],
   ["the read of the dispatcher", { FAILS: "aws*dispatcher*", SAYS: BOTH }, BOTH_HIDDEN, 30, PARAMETERS, ["curl", "aws"]],
   ["Tailscale", { FAILS: "tailscale*", SAYS: BOTH }, BOTH_HIDDEN, 30, STILL("joining Tailscale"), ["curl", "aws", "sudo", "tailscale"]],
+  ["Tailscale, which shows the OAuth client's secret that it was given", { KEY: CLIENT, FAILS: "tailscale*" }, `<hidden>${ASKED}`, 30, STILL("joining Tailscale"), ["curl", "aws", "sudo", "tailscale"]],
   ["the write of the token", {}, NOT_TIMED, 30, STILL("writing the workers' token"), ["curl", "aws", "sudo", "tailscale"]],
   ["git", { FAILS: "git*", SAYS: BOTH }, BOTH_HIDDEN, 30, UPDATE, ["curl", "aws", "sudo", "tailscale", "git"]],
   ["npm", { FAILS: "npm*", SAYS: BOTH }, BOTH_HIDDEN, 30, UPDATE, ["curl", "aws", "sudo", "tailscale", "git", "npm"]],

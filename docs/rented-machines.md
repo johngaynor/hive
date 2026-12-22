@@ -41,7 +41,19 @@ The next sections go on by hand, for one machine. To launch machines that do all
 
 A machine that is launched from an image at AWS joins Tailscale and starts its worker by itself at each boot, with nobody signing in to it. This is what you make once for that, with the `aws` CLI on the dispatcher's computer. All of it but the role is in one AWS region, so do it again in each region that you rent in.
 
-**Put what the machines need in Parameter Store.** That is a Tailscale auth key, [reusable and ephemeral](#join-it-to-tailscale), the workers' token, and the Tailscale address of the dispatcher's computer. The first command takes the key: paste it, then press Enter and Ctrl-D. The key and the token are read from files, so that neither is typed on a command line. `file://` needs a whole path, so write `$HOME` there and not `~`.
+**Put what the machines need in Parameter Store.** That is what they join Tailscale with, the workers' token, and the Tailscale address of the dispatcher's computer.
+
+The parameter `/hive/rent/tailscale-key` takes either the secret of a Tailscale OAuth client or a Tailscale auth key that is [reusable and ephemeral](#join-it-to-tailscale). `rent/boot.sh` tells them apart by `tskey-client-` at the start, which only a secret has. Put in the secret as Tailscale shows it, with nothing after it.
+
+**The secret doesn't end, and an auth key ends after 90 days at most.** Machines that are launched after that can't join, until a new key is in the parameter. So use an OAuth client for machines that are to go on without you. Make it once, in Tailscale's admin console:
+
+1. In the access rules, make the tag `tag:rent`, with `autogroup:admin` as its owner.
+2. Make an OAuth client with only the scope Auth Keys, with write access, and the tag `tag:rent`. Its secret is shown once, so copy it then.
+3. Let the access rules have `tag:rent` reach the dispatcher's computer, and your own machines reach `tag:rent`, unless a rule allows everything already. A machine with a tag is no longer one of your own there, so a rule for your own machines doesn't cover it.
+
+`rent/boot.sh` joins a machine with the secret as `tag:rent`, and as ephemeral, so Tailscale removes it by itself some time after it goes offline.
+
+The first command below takes the secret or the key: paste it, then press Enter and Ctrl-D. It and the token are read from files, so that neither is typed on a command line. `file://` needs a whole path, so write `$HOME` there and not `~`.
 
 ```sh
 (umask 077 && cat > ~/.hive/tailscale-key)
@@ -53,7 +65,7 @@ aws ssm put-parameter --name /hive/rent/dispatcher --type String --value <the di
 
 Give no `--key-id`: with a key of your own, the role below couldn't read them.
 
-**A Tailscale auth key ends after 90 days at most.** Machines that are launched after that can't join. So make a new one before then, and put it in the parameter's place with the same first three commands, with `--overwrite` added to the second.
+**To replace an auth key before it ends,** or to put an OAuth client's secret in its place, use the same first three commands, with `--overwrite` added to the second. An image that was made before `rent/boot.sh` could take a secret can't join with one, so make a new image, as below, before you put the secret in.
 
 **Make a role for the machines,** and an instance profile that gives it to them. It may read these parameters and do nothing else:
 
@@ -70,7 +82,7 @@ aws iam create-instance-profile --instance-profile-name hive-rent
 aws iam add-role-to-instance-profile --instance-profile-name hive-rent --role-name hive-rent
 ```
 
-**The tests that run on such a machine can read these parameters too,** the Tailscale key among them. So give the key a tag in Tailscale, and have your access rules there let that tag reach only the dispatcher.
+**The tests that run on such a machine can read these parameters too,** the OAuth client's secret or the auth key among them. Whoever has it can join machines of their own to your Tailscale. So have your access rules there let `tag:rent` reach only the dispatcher's computer, and give an auth key that tag too when you make it.
 
 **Set up the machine that becomes the image.** Rent it on demand, since AWS can't stop a one-time spot instance, with no role, and with a name such as `hive-image`, not `rent-1`. [Set it up](#set-it-up) as above. Then run this there, and go on only when it says `This machine is ready to become an image.`
 
@@ -90,7 +102,7 @@ aws ec2 wait image-available --image-ids <image>
 aws ec2 terminate-instances --instance-ids <instance>
 ```
 
-**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. Make a new one when a file in `rent/` has changed: at its first boot, a machine runs the `rent/boot.sh` that the image has, and one that is out of date may fail before it updates hive. The image stays good when anything else in hive changes, since that script updates it before the worker starts. An image from before machines [ended themselves](#when-a-machine-ends-itself) stays good too: at its first boot, a machine from it gets that from the install of the worker. If that boot fails before the install, nothing ends the machine.
+**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. Make a new one when a file in `rent/` has changed: at its first boot, a machine runs the `rent/boot.sh` that the image has, and one that is out of date may fail before it updates hive. The image stays good when anything else in hive changes, since that script updates it before the worker starts. A machine [ends itself](#when-a-machine-ends-itself) also when its image was made before there was a `rent/end.sh`, since the install of the worker sets it up at the first boot. If that boot fails before the install, nothing ends such a machine.
 
 **Make a launch template,** with a security group that lets nothing in but SSH from your own address:
 
@@ -187,7 +199,7 @@ The worker is then [one that starts by itself](tests.md#a-worker-that-starts-by-
 
 ## Give it back
 
-A machine [from an image](#make-an-image) only has to be terminated. Its worker stops as the machine shuts down, so its run goes back at once, and Tailscale removes the machine by itself some time later, since its key is ephemeral:
+A machine [from an image](#make-an-image) only has to be terminated. Its worker stops as the machine shuts down, so its run goes back at once, and Tailscale removes the machine by itself some time later, since it joined as an ephemeral one:
 
 ```sh
 aws ec2 terminate-instances --instance-ids <instance>
