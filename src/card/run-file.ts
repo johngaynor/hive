@@ -4,7 +4,7 @@
 // worktree is removed. Its hold, its agent and the watch's notes of it are
 // files beside it.
 
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
 import { read, save, writeOwn } from "../files.ts";
@@ -14,6 +14,14 @@ import type { Run } from "./run-types.ts";
 
 export function saveRun(run: Run): void {
   save(fileOf(run.folder), `${JSON.stringify(run, null, 2)}\n`);
+}
+
+/** Saves a run that hasn't got any further, such as one whose factory was expanded, so that savedAt still gives when it was saved before. */
+export function resaveRun(run: Run): void {
+  const file = fileOf(run.folder);
+  const { atime, mtime } = statSync(file);
+  saveRun(run);
+  utimesSync(file, atime, mtime);
 }
 
 /** The run kept in `checkout`, or null when none was started there. */
@@ -204,7 +212,7 @@ function startLock(checkout: string, name: string): string {
   return sharedFile(checkout, `hive-start-${name}.lock`);
 }
 
-/** When the run in `checkout` was last saved, which is when the step it is at began. */
+/** When the run in `checkout` was last saved but by resaveRun, which is when the step it is at began. */
 export function savedAt(checkout: string): Date {
   return statSync(fileOf(checkout)).mtime;
 }
