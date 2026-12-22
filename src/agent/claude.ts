@@ -2,7 +2,7 @@
 // keyboard, says what its agent does on the way, and gives back its answer.
 
 import { execFile } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -443,19 +443,33 @@ const POINTERS = ["commondir", "gitdir", "config.worktree"];
  */
 function pointersTo(folder: string, own: string, shared: string): string[] {
   const all = path.join(shared, "worktrees");
-  const others = foldersIn(all).map((name) => path.join(all, name)).filter((other) => other !== own);
+  const others = worktreesIn(all).filter((other) => other !== own);
   const pointers = [path.join(all, "*"), ...others, own].flatMap((of) => POINTERS.map((file) => path.join(of, file)));
   return [...pointers, ...(own === shared ? [] : [path.join(folder, ".git")])];
 }
 
-/** The names of the folders in `folder`, sorted. None when it isn't there, as in a repo with no worktrees. */
-function foldersIn(folder: string): string[] {
-  try {
-    return readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map(({ name }) => name).sort();
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw new SessionError(`the session can't start, since hive can't read which worktrees are in ${folder}: ${saidBy(error)}`);
-  }
+/**
+ * The git folders of the worktrees in `all`, by name. One that is a link to a
+ * folder is given with where it leads too, in case the sandbox doesn't follow
+ * it. What is no folder is passed over, as is one that is gone, such as when its
+ * card ends meanwhile. None when `all` isn't there, as in a repo with no worktrees.
+ */
+function worktreesIn(all: string): string[] {
+  const ifThere = <T>(read: () => T): T | undefined => {
+    try {
+      return read();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw new SessionError(`the session can't start, since hive can't read which worktrees are in ${all}: ${saidBy(error)}`);
+    }
+  };
+  const names = ifThere(() => readdirSync(all)) ?? [];
+  return names.sort().flatMap((name) => {
+    const folder = path.join(all, name);
+    const real = ifThere(() => realpathSync(folder));
+    if (real === undefined || ifThere(() => statSync(real).isDirectory()) !== true) return [];
+    return real === folder ? [folder] : [folder, real];
+  });
 }
 
 /**
