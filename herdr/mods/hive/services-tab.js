@@ -30,7 +30,7 @@ import { choice, small } from "./switch.js";
 import { closedHere } from "./tabs.js";
 import { hereName } from "./tests.js";
 import { asked, show, shown } from "./views.js";
-import { startWatch, stopWatch } from "./watch.js";
+import { startWatch, stopWatch, stopWatches } from "./watch.js";
 import { NO_REPO, ONE_UNREAD, SOME_WATCHED, STARTS_MS, STOPS_MS, dispatcherLine, keyOf, notifierLine, watchLine, whenOf } from "./watching.js";
 
 /** The part of the layout that it is. */
@@ -169,14 +169,12 @@ function pressWatch(cx) {
   const { watches, across } = at;
   const of = watches ? across.folder : at.repo;
   if (button === "Start") startWatch(of, watches ? { start: across.watch } : at.watch);
-  else {
-    const running = watches ? watches.flatMap(({ process }) => process ?? []) : [at.watch.running];
-    // Each has a process group of its own, so none hears the interrupt of another.
-    cx.spawn((cx) => Promise.all(running.map(async (process) => {
-      await stopWatch(of, process); // Why it couldn't is among the presses.
-      cx.notify();
-    })));
-  }
+  else cx.spawn(async (cx) => {
+    // Why it couldn't is among the presses.
+    if (watches) await stopWatches(of, watches.flatMap(({ process }) => process ?? []));
+    else await stopWatch(of, at.watch.running);
+    cx.notify();
+  });
   cx.notify();
   cx.timer.after(button === "Start" ? STARTS_MS : STOPS_MS, (cx) => cx.notify());
 }

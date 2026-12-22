@@ -17,29 +17,49 @@ export function noteStart(of) {
 
 /** Interrupts what runs for `of`, as noteStart has that, and notes it for those tabs. It gives back why it couldn't, or null. */
 export function stopNoted(of, running) {
-  const { starts: { [of]: _started, ...starts }, stops } = presses();
-  tellPresses({ starts, stops });
+  forgetStart(of);
   return stopRunning(running);
 }
 
-/** Interrupts the process, as Ctrl-C does, and gives back why it couldn't, or null. */
-async function interrupt(pid) {
+/** The same for several that run for `of`, such as the watches of a space's repos, all at once. Why one couldn't be interrupted is only among the presses. */
+export async function stopEachNoted(of, all) {
+  forgetStart(of);
+  await stopEach(all);
+}
+
+/** Has `of` no longer count as told to start. */
+function forgetStart(of) {
+  const { starts: { [of]: _started, ...starts }, stops } = presses();
+  tellPresses({ starts, stops });
+}
+
+/** Interrupts the processes, as Ctrl-C does, and gives back why it couldn't, by the pid of each that it couldn't. One stop.ts has them all, since several can share a process group, which is to hear one interrupt. */
+async function interrupt(pids) {
+  const all = (why) => new Map(pids.map((pid) => [pid, why]));
   try {
-    const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/stop.ts`, String(pid)]);
-    return code === 0 ? null : stderr.trim() || `Couldn't stop it: node ended with ${code}`;
+    const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/stop.ts`, ...pids.map(String)]);
+    if (code === 0) return new Map();
+    const said = stderr.trim();
+    const named = said.split("\n").flatMap((line) => pids.filter((pid) => line.startsWith(`${pid}: `)).map((pid) => [pid, line.slice(`${pid}: `.length)]));
+    return named.length > 0 ? new Map(named) : all(said || `Couldn't stop it: node ended with ${code}`); // It names none for a single one, or when it fails as a whole.
   } catch (error) {
-    return `Couldn't stop it: ${error.message}`;
+    return all(`Couldn't stop it: ${error.message}`);
   }
 }
 
 /** Interrupts a watch or a routine, as its pid and since when it runs, and gives back why it couldn't, or null. The press is noted in seen.js, with that reason. */
 export async function stopRunning(running) {
+  return (await stopEach([running])).get(running.pid) ?? null;
+}
+
+/** Interrupts each of `all`, in the form that stopRunning takes, and notes each press so. It gives back why it couldn't, by pid. */
+async function stopEach(all) {
   const pressed = { at: Date.now() };
-  const note = (press) => tellPresses({ ...presses(), stops: { ...presses().stops, [keyOf(running)]: press } });
-  note(pressed);
-  const why = await interrupt(running.pid);
-  if (why !== null) note({ ...pressed, why });
-  return why;
+  const note = (these, pressOf) => tellPresses({ ...presses(), stops: { ...presses().stops, ...Object.fromEntries(these.map((running) => [keyOf(running), pressOf(running)])) } });
+  note(all, () => pressed);
+  const whys = await interrupt([...new Set(all.map(({ pid }) => pid))]); // Two links to checkouts of one repo have the same watch.
+  if (whys.size > 0) note(all.filter(({ pid }) => whys.has(pid)), ({ pid }) => ({ ...pressed, why: whys.get(pid) }));
+  return whys;
 }
 
 /** The colour of a service's icon, and the word for how it stands. */

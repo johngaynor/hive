@@ -81,7 +81,7 @@ function spaceLine(watches, across, presses, now) {
     const late = told.filter((one) => !refused.includes(one) && !waiting.includes(one)).map(({ name }) => name);
     const says = [...refused.map(({ name, stop }) => `${name}: ${stop.why}`), ...(late.length > 0 ? [lateText(late)] : [])];
     const stopping = waiting.length > 0;
-    return { ...line, ...(stopping ? { color: "ansi2", words: "stopping…" } : {}), button: "Stop", can: !stopping, below: says.length > 0 ? says.join("\n") : null, fault: refused.length > 0 };
+    return { ...line, ...(stopping ? { color: "ansi3", words: "stopping…" } : {}), button: "Stop", can: !stopping, below: says.length > 0 ? says.join("\n") : null, fault: refused.length > 0 };
   }
   if (on.length === watches.length) return { ...line, button: "Stop", can: true };
   if (!across?.watch) return line;

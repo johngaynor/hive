@@ -205,12 +205,12 @@ const SPACE_LINES: [what: string, at: object, presses: object, words: string, co
   ["were told to start a while ago", inSpace(ONE), { starts: { [SPACE]: ago(10) } }, "no watch for web", "blocked", "Start", true],
   ["all run, just after they were told to start", inSpace(BOTH), { starts: { [SPACE]: ago(9) } }, "watch on", "ansi2", "Stop", true],
   ["are off, just after that of one repo was told to start", inSpace(NEITHER), { starts: { "/code/api": ago(1) } }, "watch off", "dim", "Start", true],
-  ["were told to stop", inSpace(BOTH), told([19], [19]), "stopping…", "ansi2", "Stop", false],
-  ["were told to stop, and one has ended", inSpace(ONE), told([19], [19]), "stopping…", "ansi2", "Stop", false],
+  ["were told to stop", inSpace(BOTH), told([19], [19]), "stopping…", "ansi3", "Stop", false],
+  ["were told to stop, and one has ended", inSpace(ONE), told([19], [19]), "stopping…", "ansi3", "Stop", false],
   ["were told to stop, and have ended", inSpace(NEITHER), told([1], [1]), "watch off", "dim", "Start", true],
   ["were told to stop a while ago, and one has ended", inSpace(ONE), told([20], [20]), "no watch for web", "blocked", "Stop", true, LATE],
   ["were told to stop a while ago", inSpace(BOTH), told([20], [20]), "watch on", "ansi2", "Stop", true, "The watches of api and web haven't stopped yet. Stop again ends them at once, without waiting for their sessions."],
-  ["were told to stop, and one couldn't be", inSpace(BOTH), told([1], [1, REFUSED]), "stopping…", "ansi2", "Stop", false, `web: ${REFUSED}`, true],
+  ["were told to stop, and one couldn't be", inSpace(BOTH), told([1], [1, REFUSED]), "stopping…", "ansi3", "Stop", false, `web: ${REFUSED}`, true],
   ["couldn't be stopped", inSpace(BOTH), told([1, REFUSED], [1, REFUSED]), "watch on", "ansi2", "Stop", true, `api: ${REFUSED}\nweb: ${REFUSED}`, true],
   ["were told to stop a while ago, and one couldn't be", inSpace(BOTH), told([20], [20, REFUSED]), "watch on", "ansi2", "Stop", true, `web: ${REFUSED}\n${LATE}`, true],
   ["can't all be read, just after they were told to stop", inSpace({ api: true, web: "EISDIR" }), told([1]), "unknown for web", "ansi1", null, false, "Couldn't read the watch of web: EISDIR", true],
@@ -411,32 +411,49 @@ test("Start in the Watch row runs hive watch in the folder of a space with sever
   assert.deepEqual(words(), ["Watch", "watch on", "Stop"]);
 });
 
+/** What Herdr is asked for to interrupt these processes. */
+const stopOf = (...pids: number[]) => ["node", ["/home/herdr/mods/hive/stop.ts", ...pids.map(String)]];
+
 test("Stop in the Watch row interrupts the watch of each repo of a space with several once, however often it is clicked, says why one couldn't be, and can be pressed again for the one that is left", async (t) => {
   const { draw, words, press } = await tab(t, { ...inSpace(BOTH), dispatcher: { running: { pid: 9, since: SINCE } } });
-  const stop = (pid: number) => ["node", ["/home/herdr/mods/hive/stop.ts", String(pid)]];
   const before = draw();
   const { spawned, timers, later } = press(before);
   press(before); // A second Ctrl-C would end the watches without waiting for their sessions.
-  assert.deepEqual(world.asked, [stop(11), stop(12)]);
+  assert.deepEqual(world.asked, [stopOf(11, 12)], "all at once, since they can share a process group");
   assert.deepEqual([words(), timers[0].ms], [["Watch", "stopping…", "Stop"], 20_000]);
 
-  world.reads.pop()({ code: 1, stdout: "", stderr: REFUSED });
-  await new Promise(setImmediate);
-  assert.equal(later.notified, 1, "it is drawn again before the other has answered");
+  world.reads.pop()({ code: 1, stdout: "", stderr: `12: ${REFUSED}\n` });
+  await Promise.all(spawned);
+  assert.equal(later.notified, 1);
   assert.deepEqual(words(), ["Watch", "stopping…", "Stop", `web: ${REFUSED}`]);
   assert.equal(read(draw().ids.get("watches-status")).texts.at(-1)!.color, "ansi1");
   assert.equal("click" in draw().ids.get("watches-button"), false);
-  world.reads.pop()({ code: 0, stdout: "", stderr: "" });
-  await Promise.all(spawned);
 
   world.kept["hive-seen"] = inSpace({ api: false, web: true });
   assert.deepEqual(words(), ["Watch", "no watch for api", "Stop", `web: ${REFUSED}`]);
   t.mock.timers.setTime(NOW + timers[0].ms);
   world.asked = [];
   press();
-  assert.deepEqual(world.asked, [stop(12)]);
+  assert.deepEqual(world.asked, [stopOf(12)]);
   assert.deepEqual(words(), ["Watch", "stopping…", "Stop"]);
 });
+
+/** Each row is how a Stop for the watches of api and web fails for both, their pids, how stop.ts ends, and what the row then says of each. */
+const BOTH_REFUSED: [what: string, pids: [number, number], ended: object, why: string][] = [
+  ["they are one, as when web is a worktree of api", [11, 11], { code: 1, stdout: "", stderr: `${REFUSED}\n` }, REFUSED],
+  ["the script itself fails", [11, 12], { code: 3, stdout: "", stderr: "" }, "Couldn't stop it: node ended with 3"],
+];
+for (const [what, pids, ended, why] of BOTH_REFUSED) {
+  test(`Stop in the Watch row asks once for each process of a space's watches, and says why for each repo, when ${what}`, async (t) => {
+    const at = inSpace(BOTH);
+    const { words, press } = await tab(t, { ...at, watches: at.watches.map((watch, i) => ({ ...watch, process: { pid: pids[i], since: SINCE } })) });
+    const { spawned } = press();
+    assert.deepEqual(world.asked, [stopOf(...new Set(pids))]);
+    world.reads.pop()(ended);
+    await Promise.all(spawned);
+    assert.deepEqual(words(), ["Watch", "watch on", "Stop", `api: ${why}\nweb: ${why}`]);
+  });
+}
 
 test("the Services tab is drawn again every 10 seconds only while it shows, and gives way to the terminals when you go to another of Herdr's tabs", async (t) => {
   const { draw, timer } = await tab(t, { ...runs(ago(20)), dispatcher: DISPATCHES });
