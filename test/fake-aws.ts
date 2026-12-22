@@ -30,3 +30,62 @@ export function fakeAws(t: TestContext, answer: AwsAnswer): () => AwsCall[] {
     return { args, profile, region };
   });
 }
+
+/** What an AWS that launches machines has and does. */
+export interface Launching {
+  /** The names of the machines that are rented before the test. */
+  rented?: string[];
+  /** What aws says on stderr for each template that launches nothing, by its name, or `never` for one that it gives no answer for. */
+  refuses?: Record<string, string>;
+  /** How many times AWS lists the machines after a launch without the one that was launched. */
+  lag?: number;
+}
+
+/** A try to launch a machine: the arguments of aws, and the dispatcher's tiers and prices as they were then. */
+export interface Launch {
+  args: string;
+  tiers: string;
+  prices: string;
+}
+
+/** Puts an aws first on the PATH that launches a machine from each template but those in `refuses`, and lists the machines that it launched. Gives back each try to launch one so far. */
+export function launchingAws(t: TestContext, { rented = [], refuses = {}, lag = 0 }: Launching): () => Launch[] {
+  const script = `[ -z "\${AWS_PAGER-unset}" ] || { echo "aws may page" >&2; exit 1; }
+kept() { cat "$HOME/.hive/dispatcher/$1" 2> /dev/null | tr '\\n' ','; }
+lists() { wc -l < "$0-lists" | tr -d ' '; }
+case "$1 $2" in
+  "ec2 describe-instances")
+    echo >> "$0-lists"
+    now=$(lists)
+    printf '{"Reservations":[{"Instances":['
+    comma=
+    while read -r at name; do
+      [ $((now - at)) -gt ${lag} ] || continue
+      printf '%s{"InstanceId":"i-%s","InstanceType":"c8g.2xlarge","LaunchTime":"2026-12-22T14:02:00+00:00","Tags":[{"Key":"Name","Value":"%s"}]}' "$comma" "$name" "$name"
+      comma=,
+    done < "$0-machines"
+    printf ']}]}'
+    ;;
+  "ec2 run-instances")
+    printf '%s\\t%s\\t%s\\n' "$*" "$(kept tiers)" "$(kept prices)" >> "$0-launches"
+    refusal="$0-\${4#LaunchTemplateName=}"
+    if [ -e "$refusal" ]; then
+      [ "$(cat "$refusal")" != never ] || exec sleep 60
+      cat "$refusal" >&2
+      exit 254
+    fi
+    name=\${6#*Key=Name,Value=}
+    echo "$(lists) \${name%%\\}*}" >> "$0-machines"
+    echo '{"Instances":[{}]}'
+    ;;
+  *) exit 2 ;;
+esac`;
+  const aws = path.join(commands(t, { aws: script }), "aws");
+  writeFileSync(`${aws}-lists`, "");
+  writeFileSync(`${aws}-machines`, rented.map((name) => `-${lag + 1} ${name}\n`).join(""));
+  for (const [template, says] of Object.entries(refuses)) writeFileSync(`${aws}-${template}`, says);
+  return () => (existsSync(`${aws}-launches`) ? readFileSync(`${aws}-launches`, "utf8").split("\n").slice(0, -1) : []).map((line) => {
+    const [args = "", tiers = "", prices = ""] = line.split("\t");
+    return { args, tiers: tiers.replaceAll(",", "\n"), prices: prices.replaceAll(",", "\n") };
+  });
+}
