@@ -77,7 +77,8 @@ try {
   else if (command === "watching" && args.length === 0) say(watching());
   else if (command === "design" && args.length === 0) say(design());
   else if (command === "design" && args[0] === "saved" && args.length === 2) say(designSaved(args[1]!));
-  else if (command === "design" && args[0] === "card" && args.length === 2) say(designCard(args[1]!));
+  else if (command === "design" && args[0] === "card" && args[1] === "--repo") args.length === 4 ? say(await designCard(args[3]!, args[2]!)) : fail(USAGE, 2); // Before the next one, which would take --repo for an issue.
+  else if (command === "design" && args[0] === "card" && args.length === 2) say(await designCard(args[1]!));
   else if (command === "services" && args.length === 0) say(services());
   else if (command === CARRY_ON && args.length === 0) await carryOn();
   else fail(USAGE, 2);

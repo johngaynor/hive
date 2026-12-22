@@ -50,7 +50,7 @@ export function cardCheckout(): string {
   return checkout(); // One repo that is linked twice is refused there.
 }
 
-/** What checkout gives, but also in the folder of a space with several repos, where `name` says which one the card or the routine is for, by its link in the space's repos/, or else the label of the card's issue that `readIssue` gives. Anywhere else, `name` has to be that of the repo that hive is run in, and no issue is read. */
+/** What checkout gives, but also in the folder of a space with several repos, where `name` says which one is meant, by its link in the space's repos/, or else the label of the card's issue that `readIssue` gives. Anywhere else, `name` has to be that of the repo that hive is run in, and no issue is read. */
 export async function pickedRepo(what: PickedFor, name?: string, readIssue?: () => Promise<LabelledIssue | null>): Promise<string> {
   return found(await pickRepo(process.cwd(), what, name, readIssue));
 }
