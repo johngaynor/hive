@@ -45,6 +45,8 @@ export interface SpaceChange {
   renamed?: { from: string; to: string };
   /** With hive space rename --label, the label in Linear before and after, or null when no team of the space's repos had one to rename. */
   label?: { from: string; to: string } | null;
+  /** With hive space repo --add, the label in Linear of each repo, by name, such as Repo/web, when the space then has several and their issues need it. */
+  repoLabels?: string[];
 }
 
 /** The factory that a new space names when it is given none. */
@@ -116,8 +118,12 @@ function repoNameTaken(space: string, called: string, other: string): string {
 
 /** The note on the labels of the space `space`, which has several `repos`: an issue needs that of its repo to start from Todo or by a merge. It gives the label of each repo, by name. */
 function repoLabelsNeeded(space: string, repos: { name: string; folder: string }[]): string {
-  const byName = [...repos].sort((one, other) => (one.name < other.name ? -1 : 1));
-  return `The space ${space} now has several repos, so each of its issues needs the label of its repo to start: ${byName.map((one) => `Repo/${one.name} for ${one.folder}`).join(", ")}`;
+  return `The space ${space} now has several repos, so each of its issues needs the label of its repo to start: ${labelled(repos).map((one) => `${one.label} for ${one.folder}`).join(", ")}`;
+}
+
+/** The label in Linear of each of a space's several `repos`, with its main folder, by name. */
+function labelled(repos: { name: string; folder: string }[]): { label: string; folder: string }[] {
+  return [...repos].sort((one, other) => (one.name < other.name ? -1 : 1)).map(({ name, folder }) => ({ label: `Repo/${name}`, folder }));
 }
 
 /**
@@ -521,6 +527,7 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
 
   const untouched: string[] = [];
   let made: { link: string; to: string } | null = null;
+  let repoLabels: string[] | null = null;
   if (given !== null) {
     if (given === "") throw refuse("it names no folder.");
     const main = mainFolder(path.resolve(given), refuse, "hive space repo");
@@ -541,7 +548,10 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
         throw refuse(repoNameTaken(name, called, other));
       }
       const now = [...had, { name: called, folder: main }];
-      if (now.length > 1) untouched.push(repoLabelsNeeded(name, now));
+      if (now.length > 1) {
+        untouched.push(repoLabelsNeeded(name, now));
+        repoLabels = labelled(now).map(({ label }) => label);
+      }
     }
   }
 
@@ -562,7 +572,7 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
   const mayHaveRepo = hasRepo || unfollowed.some(({ one }) => !going.includes(one));
   if (!mayHaveRepo) untouched.push(`No card starts in the space ${name} until it has a repo again. To add one: hive space repo "${name}" "<repo's main folder>"`);
 
-  const change: SpaceChange = { space: name, folder, written: !dryRun, hiveYaml: { removed: [], added: [] }, links: { made: made === null ? [] : [made], removed }, untouched };
+  const change: SpaceChange = { space: name, folder, written: !dryRun, hiveYaml: { removed: [], added: [] }, links: { made: made === null ? [] : [made], removed }, untouched, ...(repoLabels === null ? {} : { repoLabels }) };
   if (dryRun) return change;
   for (const one of going) unlinkSync(path.join(repos, one)); // Only the link, never what it leads to.
   if (made !== null) {
