@@ -196,11 +196,13 @@ export interface Launching {
   breaks?: "tiers" | "prices" | "prices.new";
 }
 
-/** A try to launch a machine: the arguments of aws, and the dispatcher's tiers and prices as they were then. */
+/** A try to launch a machine: the arguments of aws, and the dispatcher's tiers, its prices and the machines that are switched off and held as they were then. */
 export interface Launch {
   args: string;
   tiers: string;
   prices: string;
+  off: string;
+  held: string;
 }
 
 /** Puts an aws first on the PATH that launches a machine from each template but those in `refuses`, and lists the machines that it launched. Gives back each try to launch one so far. */
@@ -228,7 +230,7 @@ case "$1 $2" in
     printf ']}]}'
     ;;
   "ec2 run-instances")
-    printf '%s\\t%s\\t%s\\n' "$*" "$(kept tiers)" "$(kept prices)" >> "$0-launches"
+    printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$*" "$(kept tiers)" "$(kept prices)" "$(kept off)" "$(kept held)" >> "$0-launches"
     ${breaks === undefined ? ":" : `rm -rf "$HOME/.hive/dispatcher/${breaks}" && mkdir "$HOME/.hive/dispatcher/${breaks}"`}
     refusal="$0-\${4#LaunchTemplateName=}"
     [ ! -e "$refusal" ] || fails "$refusal"
@@ -245,7 +247,8 @@ esac`;
   writeFileSync(`${aws}-machines`, rented.map((name) => `-${lag + 1} ${name}\n`).join(""));
   for (const [template, says] of Object.entries(refuses)) writeFileSync(`${aws}-${template}`, says);
   return () => (existsSync(`${aws}-launches`) ? readFileSync(`${aws}-launches`, "utf8").split("\n").slice(0, -1) : []).map((line) => {
-    const [args = "", tiers = "", prices = ""] = line.split("\t");
-    return { args, tiers: tiers.replaceAll(",", "\n"), prices: prices.replaceAll(",", "\n") };
+    const [args = "", ...files] = line.split("\t");
+    const [tiers = "", prices = "", off = "", held = ""] = files.map((text) => text.replaceAll(",", "\n"));
+    return { args, tiers, prices, off, held };
   });
 }

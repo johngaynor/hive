@@ -402,6 +402,24 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
+    "a machine that is rented under a name that was left switched off takes the waiting run, and no second one is rented for it",
+    "low",
+    async (scene) => {
+      const { cloud, here, look, works, handsIn } = scene;
+      await busyMini(scene);
+      writeFileSync(dispatcherFile("off"), "this Mac\nubuntu@rent-1\n");
+      await handsIn("a");
+      for (let i = 0; i < 3; i++) await look();
+      assert.deepEqual(cloud.launched(), ["rent-1"]);
+      assert.match(here.said(), /^rent-1 was switched off for test runs, and is switched on for the new machine\.\n[^]*^Rented rent-1, /m);
+      assert.equal(readFileSync(dispatcherFile("off"), "utf8"), "this Mac\n");
+      const machine = await works("ubuntu@rent-1");
+      await until("rent-1 has the run", () => machine.has() !== null);
+      await look();
+      assert.deepEqual(cloud.launched(), ["rent-1"]);
+    },
+  ],
+  [
     "a machine that isn't connected yet takes one waiting run, and another one is rented only for a second run",
     "low",
     async (scene) => {

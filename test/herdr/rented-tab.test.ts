@@ -3,14 +3,18 @@
 // draws of that, to the character, and when it reads.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { promisify } from "node:util";
 import { rentedNow } from "../../herdr/mods/hive/rented.ts";
-import { OWN } from "../../src/runner/reach.ts";
+import { OWN, dispatcherFile } from "../../src/runner/reach.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
+import { fakeAws } from "../fake-aws.ts";
+import type { AwsAnswer } from "../fake-aws.ts";
 import { setEnv } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
@@ -33,6 +37,7 @@ const DISPATCHERS: [what: string, status: number, state: object, gives: object |
     ],
     cost: COST,
   }],
+  ["has rented machines with numbers in their names, one of them with a user in front", 200, { workers: [worker(OWN), worker("rent-11", { rented: RENTED }), worker("you@rent-2", { rented: RENTED })], waiting: [], rentedCost: COST }, { machines: [row("you@rent-2"), row("rent-11")], cost: COST }],
   ["has no rented machine", 200, { workers: [worker(OWN), worker("mini-1")], waiting: [], rentedCost: COST }, { machines: [], cost: COST }],
   ["is of an older hive, which doesn't say what they cost", 200, { workers: [worker(OWN)], waiting: [] }, { machines: [], cost: null }],
   ["is of an older hive, which says what one costs, and not what all do", 200, { workers: [worker(OWN), worker("rented-1", { rented: RENTED })], waiting: [] }, { machines: [row("rented-1")], cost: null }],
@@ -53,6 +58,45 @@ test("rented.ts gives no cost while no dispatcher runs", async (t) => {
   setEnv(t, "HOME", home);
   assert.deepEqual(await rentedNow(), { machines: [], cost: null });
 });
+
+const LOW = ": the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.";
+const LOW_UNTIL = `The level is low until 22 Dec 16:02, and then off${LOW}\n1 machine is rented.`;
+const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back as soon as it has no run.\nNo machine is rented.\nNo dispatcher is running, so this counts once one runs.";
+const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.";
+const NO_AWS = "hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.";
+const ANSWERED_500 = "The dispatcher didn't say how its machines stand. It answered with 500.";
+/** What a dispatcher with a rented machine answers, when that is how it rents. */
+const renting = (rented: number | null, why: string | null) => ({ workers: [worker(OWN), worker("mini-1", { rented: RENTED })], waiting: [], rentedCost: COST, renting: { rented, why } });
+const ONE_UP = { machines: [row("mini-1")], cost: COST };
+
+/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or null when none runs, what aws answers, what rented.ts prints, with ~ for the test's home folder, and how often it calls aws. */
+const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | null, aws: AwsAnswer, prints: object, calls: number][] = [
+  ["off when none was set and no dispatcher runs", null, null, "never", { level: { level: "off", text: OFF }, machines: [], cost: null }, 0],
+  ["until when a level for a while holds, and which one is next", "low 2099-12-22T10:32:00.000Z\noff\n", renting(1, null), "never", { level: { level: "low", text: LOW_UNTIL }, ...ONE_UP }, 0],
+  ["why the dispatcher can't reach AWS", "low\n", renting(null, NO_AWS), "never", { level: { level: "low", text: `The level is low${LOW}\nHow many machines are rented can't be told.\n${NO_AWS}` }, ...ONE_UP }, 0],
+  ["why it can't reach AWS itself when no dispatcher runs", "low\n", null, { says: "Unable to locate credentials" }, { level: { level: "low", text: `The level is low${LOW}\nHow many machines are rented can't be told.\n${NO_AWS}\nNo dispatcher is running, so this counts once one runs.` }, machines: [], cost: null }, 1],
+  ["the level beside why the dispatcher can't say how its machines stand", "low\n", 500, { prints: { Reservations: [] } }, { level: { level: "low", text: `The level is low${LOW}\nNo machine is rented.\n${ANSWERED_500}` }, problem: ANSWERED_500 }, 1],
+  ["a sign for each control character in what aws says", "low\n", null, { says: "\u001b[31mNo\u0007 sign-in\u001b[0m" }, { level: { level: "low", text: `The level is low${LOW}\nHow many machines are rented can't be told.\n${NO_AWS.replace("Unable to locate credentials", "␛[31mNo␇ sign-in␛[0m")}\nNo dispatcher is running, so this counts once one runs.` }, machines: [], cost: null }, 1],
+  ["a sign for each control character in what the dispatcher says, of AWS and of a machine", "low\n", { ...renting(null, "\u001b[31mNo sign-in"), workers: [worker(OWN), worker("mini-1", { state: "unreachable", why: "\u001b[31mno just", rented: RENTED })] }, "never", { level: { level: "low", text: `The level is low${LOW}\nHow many machines are rented can't be told.\n␛[31mNo sign-in` }, machines: [row("mini-1", { state: "unreachable", text: "unreachable", more: "can't run the tests: ␛[31mno just" })], cost: COST }, 0],
+  ["why the level can't be read, beside the machines", "fast\n", renting(1, null), "never", { level: { level: null, text: NO_LEVEL }, ...ONE_UP }, 0],
+];
+for (const [what, file, dispatcher, aws, prints, calls] of PRINTS) {
+  test(`rented.ts prints ${what}`, async (t) => {
+    if (dispatcher === null) {
+      const home = mkdtempSync(path.join(tmpdir(), "hive-home-"));
+      t.after(() => rmSync(home, { recursive: true }));
+      setEnv(t, "HOME", home);
+      mkdirSync(path.dirname(dispatcherFile("rent-level")), { recursive: true });
+    } else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify(dispatcher === 500 ? {} : dispatcher)));
+    if (file !== null) writeFileSync(dispatcherFile("rent-level"), file);
+    setEnv(t, "TZ", "Asia/Kolkata");
+    const called = fakeAws(t, aws);
+    // Not execFileSync, since the dispatcher answers from this process.
+    const { stdout } = await promisify(execFile)(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/rented.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
+    assert.deepEqual(JSON.parse(stdout.replaceAll(process.env.HOME!, "~")), prints);
+    assert.equal(called().length, calls);
+  });
+}
 
 const stack = (active: string) => ({ id: "right-body", active, children: [] });
 const says = (data: object) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
@@ -82,8 +126,9 @@ async function tab(t: TestContext) {
 
 /** What rented.ts gives of a machine that is up since 17:25 and idle for 9 minutes at NOW, with what `rented` and `more` change. */
 const up = (name: string, rented: object = {}, more: object = {}) => row(name, { since: NOW - 9 * MINUTE, ...more, rented: { ...RENTED, since: NOW - 130 * MINUTE, ...rented } });
-/** What the card of that machine says. */
-const card = (name: string, price = "$0.357 an hour") => [name, "idle · 9m", price, "since 17:25, 2 h 10 min", "at least $0.77"];
+const HEADS = ["Machine", "Doing", "An hour", "Up since", "Cost"];
+/** What the table's row of that machine says. */
+const cells = (name: string, price = "$0.357") => [name, "idle · 9m", price, "since 17:25, 2 h 10 min", "at least $0.77"];
 
 const GOOD = says({ machines: [up("mini-1"), up("mini-2")], cost: COST });
 const CANT = "The dispatcher doesn't say what rented machines cost. Start it, or start it again.";
@@ -97,10 +142,10 @@ const NOT_JSON = (() => {
   }
 })();
 
-/** Each row is how rented.ts ended, all that the tab says then, and the tooltip of its first line, if any. */
+/** Each row is how rented.ts ended, all that the tab says then, and the tooltip of the line with the totals, or of what is there in place of it, if any. */
 const DRAWN: [what: string, said: object, texts: string[], tip?: string][] = [
-  ["two machines at 0.357 are up", GOOD, ["2 up · $0.71 an hour · today at least $4.20 · 7 days at least $11.05", ...card("mini-1"), ...card("mini-2")]],
-  ["one is up", says({ machines: [up("mini-1", { price: 2 })], cost: { today: 0, week: 1234.5 } }), ["1 up · $2.00 an hour · today at least $0.00 · 7 days at least $1234.50", ...card("mini-1", "$2 an hour")]],
+  ["two machines at 0.357 are up", GOOD, ["2 up · $0.71 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1"), ...cells("mini-2")]],
+  ["one is up", says({ machines: [up("mini-1", { price: 2 })], cost: { today: 0, week: 1234.5 } }), ["1 up · $2.00 an hour · today at least $0.00 · 7 days at least $1234.50", ...HEADS, ...cells("mini-1", "$2")]],
   ["none is up", says({ machines: [], cost: COST }), ["0 up · $0.00 an hour · today at least $4.20 · 7 days at least $11.05", "No rented machine is up."]],
   ["the dispatcher doesn't say", says({ machines: [], cost: null }), [CANT]],
   ["the dispatcher says what one costs, and not what all do", says({ machines: [up("mini-1")], cost: null }), [CANT]],
@@ -108,6 +153,10 @@ const DRAWN: [what: string, said: object, texts: string[], tip?: string][] = [
   ["rented.ts ends without a word, as when it is killed", { code: 137, stdout: "", stderr: "" }, [CANT], "node ended with 137"],
   ["rented.ts prints no JSON", { code: 0, stdout: "not json", stderr: "" }, [CANT], NOT_JSON],
   ["node can't be started", Promise.reject(new Error("No such program: node")), [CANT], "No such program: node"],
+  ["a level is set for a while", says({ level: { level: "low", text: LOW_UNTIL }, machines: [up("mini-1")], cost: COST }), [LOW_UNTIL, "1 up · $0.36 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1")]],
+  ["no dispatcher runs, and the level is off", says({ level: { level: "off", text: OFF }, machines: [], cost: null }), [OFF, CANT]],
+  ["the level is known, and the dispatcher can't say how its machines stand", says({ level: { level: "low", text: LOW_UNTIL }, problem: REASON }), [LOW_UNTIL, CANT], REASON],
+  ["the level can't be read", says({ level: { level: null, text: NO_LEVEL }, machines: [up("mini-1")], cost: COST }), [NO_LEVEL, "1 up · $0.36 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1")]],
 ];
 for (const [what, said, texts, tip] of DRAWN) {
   if (said instanceof Promise) said.catch(() => {}); // It is only awaited once its test runs.
@@ -123,7 +172,7 @@ for (const [what, said, texts, tip] of DRAWN) {
     const line = ids.get("rented-line");
     assert.equal("tip" in line ? line.tip : undefined, tip); // Any name that isn't there reads as a method of the kit's.
     assert.deepEqual([...ids].filter(([, element]) => "click" in element).map(([id]) => id), []);
-    assert.deepEqual(world.asked, Array.from({ length: 2 }, () => ["node", ["/home/herdr/mods/hive/rented.ts"]]));
+    assert.deepEqual(world.asked, Array.from({ length: 2 }, () => ["node", ["/home/herdr/mods/hive/rented.ts"], { timeout: 40_000 }]));
   });
 }
 
@@ -137,6 +186,8 @@ async function idsOver(t: TestContext, machines: object[], width?: number) {
 }
 
 const textsOf = (element: object) => drawn(element).texts.map(({ text }) => text);
+/** An element's tooltip, or undefined for none, since any name that isn't there reads as a method of the kit's. */
+const tipOf = (element: any) => ("tip" in element ? element.tip : undefined);
 
 /** Each light is as the Machines tab has it: a square in the accent colour, a hollow one, and a red diamond. */
 const LIGHTS = {
@@ -145,44 +196,63 @@ const LIGHTS = {
   alert: (light: any) => assert.equal(light.kids[0].painted, "ansi1"),
 };
 
-/** Each row is a machine's name and how it stands, and the name, the line of what it does, its tooltip and the light that its card has. */
+/** Each row is a machine's name and how it stands, and the name, the line of what it does, its tooltip and the light that its row of the table has. */
 const STATES: [what: string, name: string, stands: object, short: string, about: string, tip: string, light: keyof typeof LIGHTS][] = [
-  ["runs a card's tests", "you@mini-1", { state: "busy", text: "a-card · build", more: "a-card · build, in /code/a-card", since: NOW - 4 * MINUTE }, "mini-1", "a-card · build · 4m", "a-card · build, in /code/a-card", "filled"],
+  ["runs a card's tests", "you@mini-1", { state: "busy", text: "a-card · build", more: "a-card · build, in /code/a-card", since: NOW - 4 * MINUTE }, "mini-1", "a-card · build · 4m", "a-card · build · 4m. a-card · build, in /code/a-card", "filled"],
   ["is idle", "mini-1", {}, "mini-1", "idle · 9m", "idle · 9m", "hollow"],
-  ["is switched off", "mini-1", { state: "off", text: "off", more: "switched off for test runs", isOff: true }, "mini-1", "off · 9m", "switched off for test runs", "hollow"],
-  ["can't take runs", "mini-1", { state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed" }, "mini-1", "unreachable · 9m", "can't run the tests: just isn't installed", "alert"],
+  ["is idle, with a long name,", "ip-172-31-20-158.eu-central-1", {}, "ip-172-31-20-158.eu-central-1", "idle · 9m", "idle · 9m", "hollow"],
+  ["is switched off", "mini-1", { state: "off", text: "off", more: "switched off for test runs", isOff: true }, "mini-1", "off · 9m", "off · 9m. switched off for test runs", "hollow"],
+  ["can't take runs", "mini-1", { state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed" }, "mini-1", "unreachable · 9m", "unreachable · 9m. can't run the tests: just isn't installed", "alert"],
 ];
 for (const [what, name, stands, short, about, tip, light] of STATES) {
-  test(`the Rented tab's card of a machine that ${what} has its name, its light and ${about}`, async (t) => {
+  test(`the Rented tab's row of a machine that ${what} has its name, its light and ${about}`, async (t) => {
     const ids = await idsOver(t, [up(name, {}, stands)]);
     const id = `rented-${name}`;
     assert.deepEqual([textsOf(ids.get(`${id}-name`)), textsOf(ids.get(`${id}-about`)), ids.get(`${id}-about`).tip], [[short], [about], tip]);
+    assert.equal(tipOf(ids.get(`${id}-name`)), name, "the whole name, also when it is cut off");
     assert.equal("color" in ids.get(`${id}-about`), light === "alert", "only what can't take runs is in red");
     LIGHTS[light](ids.get(id).kids[0].kids[0]);
   });
 }
 
-/** Each row is a price, since when the machine is up and what it has cost, and what the card says of them. */
-const FIGURES: [price: number, since: number, cost: number, says: [price: string, since: string, cost: string]][] = [
-  [0.357, NOW - 130 * MINUTE, 0.7735, ["$0.357 an hour", "since 17:25, 2 h 10 min", "at least $0.77"]],
-  [2, NOW - 59_999, 0, ["$2 an hour", "since 19:34, 0 min", "at least $0.00"]],
-  [0.0125, NOW - 10 * MINUTE, 0.0021, ["$0.0125 an hour", "since 19:25, 10 min", "at least $0.00"]],
-  [2, NOW - 60 * MINUTE, 1.996, ["$2 an hour", "since 18:35, 1 h 0 min", "at least $2.00"]],
-  [0.5, new Date(2026, 11, 19, 17, 30).getTime(), 25.04, ["$0.5 an hour", "since 17:30, 50 h 5 min", "at least $25.04"]],
-  [2, NOW + MINUTE, 0, ["$2 an hour", "since 19:36, 0 min", "at least $0.00"]],
+/** Each row is a price, since when the machine is up and what it has cost, what the row says of them, and whether that is too long for its columns, so that each has it whole in a tooltip. */
+const FIGURES: [price: number, since: number, cost: number, says: [price: string, since: string, cost: string], isCut?: boolean][] = [
+  [0.357, NOW - 130 * MINUTE, 0.7735, ["$0.357", "since 17:25, 2 h 10 min", "at least $0.77"]],
+  [2, NOW - 59_999, 0, ["$2", "since 19:34, 0 min", "at least $0.00"]],
+  [0.0125, NOW - 10 * MINUTE, 0.0021, ["$0.0125", "since 19:25, 10 min", "at least $0.00"]],
+  [2, NOW - 60 * MINUTE, 1.996, ["$2", "since 18:35, 1 h 0 min", "at least $2.00"]],
+  [0.5, new Date(2026, 11, 19, 17, 30).getTime(), 25.04, ["$0.5", "since 17:30, 50 h 5 min", "at least $25.04"]],
+  [2, NOW + MINUTE, 0, ["$2", "since 19:36, 0 min", "at least $0.00"]],
+  [12.3456, new Date(2026, 11, 14, 9, 0).getTime(), 1234.5, ["$12.3456", "since 09:00, 178 h 35 min", "at least $1234.50"]],
+  [123.4567, new Date(2024, 11, 21, 19, 35).getTime(), 12345.67, ["$123.4567", "since 19:35, 17520 h 0 min", "at least $12345.67"], true],
 ];
-for (const [price, since, cost, says] of FIGURES) {
-  test(`the Rented tab's card of a machine says ${says.join(" · ")}`, async (t) => {
+for (const [price, since, cost, says, isCut = false] of FIGURES) {
+  test(`the Rented tab's row of a machine says ${says.join(" · ")}`, async (t) => {
     const ids = await idsOver(t, [up("mini-1", { price, since, cost })]);
-    assert.deepEqual(["price", "since", "cost"].map((which) => textsOf(ids.get(`rented-mini-1-${which}`))), says.map((text) => [text]));
+    const figures = ["price", "since", "cost"].map((which) => ids.get(`rented-mini-1-${which}`));
+    assert.deepEqual(figures.map(textsOf), says.map((text) => [text]));
+    assert.deepEqual(figures.map(({ font, color }) => [font, color]), says.map(() => ["JetBrains Mono", "foreground"]));
+    assert.deepEqual(figures.map(tipOf), says.map((text) => (isCut ? text : undefined)));
   });
 }
 
-for (const [width, rows] of [[640, [["mini-1", "mini-2"], ["mini-3"]]], [639, [["mini-1"], ["mini-2"], ["mini-3"]]]] as const) {
-  test(`the Rented tab's cards are ${rows[0].length} across in the order of rented.ts when it is ${width} wide`, async (t) => {
-    const ids = await idsOver(t, ["mini-1", "mini-2", "mini-3"].map((name) => up(name)), width);
-    const [, ...drawnRows] = ids.get("rented").kids;
-    assert.deepEqual(drawnRows.map((row: any) => row.kids.flatMap((kid: any) => ("elementId" in kid ? [kid.elementId] : []))), rows.map((names) => names.map((name) => `rented-${name}`)));
+/** Each row is a width of the tab and the longest name of a machine, which of the table's columns show then, how wide each is, with null for Doing, which takes what is left, and the least that the table is wide, below which it scrolls. */
+const WIDTHS: [width: number, longest: string, columns: number[], wide: (number | null)[], least: number][] = [
+  [600, "rent-11", [0, 1, 2, 3, 4], [84, null, 60, 184, 128], 564],
+  [599, "rent-11", [0, 1, 4], [84, null, 128], 296],
+  [600, "ip-172-31-20-158", [0, 1, 2, 3, 4], [142, null, 60, 184, 128], 622],
+  [599, "ip-172-31-20-158.eu-central-1", [0, 1, 4], [200, null, 128], 412],
+];
+for (const [width, longest, columns, wide, least] of WIDTHS) {
+  test(`the Rented tab's table has ${columns.length} columns, with room for ${longest}, and its rows in the order of rented.ts, when it is ${width} wide`, async (t) => {
+    const names = ["rent-2", longest, "rent-1"];
+    const ids = await idsOver(t, names.map((name) => up(name)), width);
+    const shown = (texts: string[]) => columns.map((i) => texts[i]);
+    const table = ids.get("rented-table");
+    assert.deepEqual(textsOf(table), [HEADS, ...names.map((name) => cells(name))].flatMap(shown));
+    const [lines] = table.kids;
+    assert.deepEqual(lines.kids.map((line: any) => line.kids.map((cell: any) => ("wide" in cell ? cell.wide : null))), [wide, wide, wide, wide]);
+    assert.deepEqual([table.scrollsX, lines.leastWide], [true, least]);
   });
 }
 
