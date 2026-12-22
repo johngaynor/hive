@@ -29,7 +29,7 @@ import { runToReport } from "../routine/report-card.ts";
 import { routines } from "../routine/routine.ts";
 import { readRepo } from "../repo/commands.ts";
 import { readFactory, readRoutine } from "../factory/factory.ts";
-import { factoryOf, linkedRepos, repoInSpace, reposToWatch, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
+import { factoryOf, linkedRepos, repoInSpace, reposToWatch, severalOrClosed, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
 import type { SpaceOfRepos } from "../space/space.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import { leftOpen } from "../watch/close.ts";
@@ -163,12 +163,12 @@ function listRoutines(): string {
   return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
 }
 
-/** What hive log says: a summary of the log of the steps that cards ran in the repo of the checkout this is in, or, in the folder of a space with several repos, of each of them, under its name. */
+/** What hive log says: a summary of the log of the steps that cards ran in the repo of the checkout this is in, or, in the folder of a space with several repos, of each of them, under its name. There, a repo that can't be opened has the reason in place of its summary, and hive exits with 1. */
 export function log(): string {
-  const several = severalHere();
-  const repos = several === null ? [] : linkedRepos(several.space);
-  if (repos.length < 2) return logSummary(checkout()); // One repo that is linked twice is refused there.
-  return repos.map(({ name, folder }) => `${name}:\n${logSummary(folder)}`).join("\n\n");
+  const several = checkoutOf(process.cwd()) === null ? severalOrClosed(process.cwd()) : null; // Not severalHere, which leaves out a repo that can't be opened.
+  if (several === null) return logSummary(checkout()); // One repo that is linked twice is refused there.
+  if (several.repos.some(({ closed }) => closed !== null)) process.exitCode = 1;
+  return several.repos.map(({ name, main, closed }) => `${name}:\n${closed === null ? logSummary(main) : `hive can't open this repo: ${closed}`}`).join("\n\n");
 }
 
 /** Says how the watch stands of the repo of the checkout this is in, or, in the folder of a space with several repos, of each of them, as a paragraph each. There, a repo for which that fails has the reason as its paragraph, and hive exits with 1. */

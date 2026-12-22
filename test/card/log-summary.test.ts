@@ -1,13 +1,14 @@
 // Starts hive: log
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { chmodSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { NOTHING_LOGGED, summary } from "../../src/card/log-summary.ts";
 import type { Entry } from "../../src/card/log.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { clonedRepo, inSpace, linkSecondRepo } from "../fake-claude.ts";
+import { clonedRepo, commands, inSpace, linkSecondRepo } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 
 const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
@@ -16,6 +17,9 @@ const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
 function line(entry: Partial<Entry> & Pick<Entry, "step" | "event">): string {
   return JSON.stringify({ time: "2026-12-20T09:00:00.000Z", ...entry });
 }
+
+/** A log with one step. */
+const LOGGED = `${line({ card: "a-card", run: "1", step: "plan", event: "done", seconds: 60, cost: 2 })}\n`;
 
 /** The done lines of `card` as it goes through `steps`, the last of which is only where it goes. They have no seconds, so the steps get no line. */
 function moves(card: string, steps: string[]): string[] {
@@ -325,21 +329,55 @@ test("hive log, in a card's worktree, says that nothing is logged until there is
   assert.deepEqual([status, stdout.split("\n")], [0, ["plan: 1 runs, 2 minutes, $0.50", "review: 1 runs, 1 minutes, $1.00", "", "Sent back from review to build: 1 time, on 1 card", "Findings: 1, on 1 card", "  1 Minor: unclear name", "  Found first by defects: 1 Minor, on 1 card", "Asked the human: 1 time, on 1 card", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0", ""]]);
 });
 
-/** Each row is how many repos a space has, and what hive log prints in its folder, given what it prints in the main folder of each repo, in the order of their names, and the name of the first one linked. */
-const SPACES: [repos: string, count: number, prints: (said: string[], own: string) => string][] = [
-  ["one repo, what it prints in that repo's main folder", 1, ([own]) => own!],
-  ["two repos, what it prints in the main folder of each, by name, under its name, also when one has nothing logged", 2, ([api, own], name) => `api:\n${api}\n${name}:\n${own}`],
+test("hive log prints, in the folder of a space with one repo, what it prints in that repo's main folder", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), LOGGED);
+  const { status, stdout, stderr } = hive(inSpace(t, checkout), "log");
+  assert.deepEqual([status, stdout, stderr], [0, hive(checkout, "log").stdout, ""]);
+  assert.match(stdout, /^plan: 1 runs, 1 minutes, \$2\.00\n/);
+});
+
+/** Each row is what else holds of a space with two repos, what makes it so, given the space's folder and the main folders of its repos, by name, which may give back a function that undoes it, why hive can't open the first repo, api, or null when it can, and the exit code. */
+const SPACES: [what: string, set: (t: TestContext, space: string, api: string, own: string) => (() => void) | void, closed: ((api: string) => string) | null, code: number][] = [
+  ["one has nothing logged", () => {}, null, 0],
+  ["one is linked again after both", (_, space, __, own) => symlinkSync(own, path.join(space, "repos/web")), null, 0],
+  ["a third link leads to a folder that is gone", (_, space, __, own) => symlinkSync(path.join(own, "gone"), path.join(space, "repos/web")), null, 0],
+  ["a third link leads to a folder that is no checkout", (_, space, __, own) => symlinkSync(path.dirname(own), path.join(space, "repos/web")), null, 0],
+  [
+    "the main folder of one can't be opened",
+    (_, __, api) => {
+      chmodSync(api, 0o000);
+      return () => chmodSync(api, 0o755);
+    },
+    (api) => `EACCES: permission denied, lstat '${api}/.git'`,
+    1,
+  ],
+  [
+    "git refuses one, as for its owner",
+    (t, _, api) => {
+      const { PATH } = process.env;
+      commands(t, { git: `case "$(pwd -P) $*" in "${api} "*--show-toplevel*) echo 'fatal: detected dubious ownership' >&2; exit 128 ;; esac\nPATH="${PATH}" exec git "$@"` });
+    },
+    () => "fatal: detected dubious ownership",
+    1,
+  ],
 ];
-for (const [what, count, prints] of SPACES) {
-  test(`hive log prints, in the folder of a space with ${what}`, (t) => {
+for (const [what, set, closed, code] of SPACES) {
+  test(`hive log prints, in the folder of a space with two repos, what it prints in the main folder of each, or why it can't be opened, under its name and by name, when ${what}`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), `${line({ card: "a-card", run: "1", step: "plan", event: "done", seconds: 60, cost: 2 })}\n`);
-    const space = inSpace(t, checkout); // Its link is called hive-…, so api comes before it, though it is linked after it.
-    const repos = count === 1 ? [checkout] : linkSecondRepo(t, space, checkout);
-    const said = repos.map((repo) => hive(repo, "log").stdout);
-    assert.match(said.at(-1)!, /^plan: 1 runs, 1 minutes, \$2\.00\n/);
-    if (count === 2) assert.equal(said[0], `${NOTHING_LOGGED}\n`);
-    const { status, stdout, stderr } = hive(space, "log");
-    assert.deepEqual([status, stdout, stderr], [0, prints(said, path.basename(path.dirname(checkout))), ""]);
+    writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), LOGGED);
+    const space = inSpace(t, checkout); // Its link is called hive-…, so api comes before it, though it is linked after it, and web comes last.
+    const [api] = linkSecondRepo(t, space, checkout) as [string, string];
+    const own = hive(checkout, "log").stdout;
+    assert.match(own, /^plan: 1 runs, 1 minutes, \$2\.00\n/);
+    assert.equal(hive(api, "log").stdout, `${NOTHING_LOGGED}\n`);
+    const undo = set(t, space, api, checkout);
+    try {
+      const { status, stdout, stderr } = hive(space, "log");
+      const first = closed === null ? NOTHING_LOGGED : `hive can't open this repo: ${closed(api)}`;
+      assert.deepEqual([status, stdout, stderr], [code, `api:\n${first}\n\n${path.basename(path.dirname(checkout))}:\n${own}`, ""]);
+    } finally {
+      undo?.(); // So that the repo can be cleared away.
+    }
   });
 }

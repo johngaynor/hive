@@ -1,4 +1,4 @@
-// Starts hive: run, factories, watching
+// Starts hive: run, factories, watching, log
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -190,7 +190,7 @@ for (const [runs, dot] of [[false, false], [true, false], [true, true]] as const
   });
 }
 
-/** Each row is a space that hive can't act on from its folder, how it comes to that, what hive then says, given the space's folder and its repo's main folder, the arguments of hive run, when it says so only with a factory, and whether hive watching and hive watch are for each repo there, as test/watch/watching-space.test.ts and test/watch/watch-space.test.ts show. Where hive run says so only with a factory, hive do says something else too, as test/routine/routine-agent.test.ts shows. */
+/** Each row is a space that hive can't act on from its folder, how it comes to that, what hive then says, given the space's folder and its repo's main folder, the arguments of hive run, when it says so only with a factory, and whether hive watching, hive watch and hive log are for each repo there, as test/watch/watching-space.test.ts, test/watch/watch-space.test.ts and test/card/log-summary.test.ts show. Where hive run says so only with a factory, hive do says something else too, as test/routine/routine-agent.test.ts shows. */
 const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[], run?: string[], watches?: "each"][] = [
   [
     "two repos",
@@ -235,7 +235,7 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
 ];
 
 for (const [what, make, says, run, watches] of NO_ONE_REPO) {
-  const others = [...(run === undefined ? [["do", "flaky-tests"]] : []), ...(watches === "each" ? [] : [["watching"], ["watch"]])];
+  const others = [...(run === undefined ? [["do", "flaky-tests"]] : []), ...(watches === "each" ? [] : [["watching"], ["watch"], ["log"]])];
   test(`from the folder of a space with ${what}, hive run${run === undefined ? ", also with --repo" : " with a factory"}${others.map(([command]) => `, and ${command}`).join("")}, say what to do and make nothing`, (t) => {
     const claude = fakeClaude(t, [asks]);
     const { checkout } = clonedRepo(t);
