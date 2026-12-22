@@ -5,7 +5,7 @@
 // dispatcher and what it did, its notifier, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
 // first one in a checkout, or the one repo of the first that is a space's folder.
-// When that space has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, and which of them have a watch. With none, it still prints the last three. Of the
+// When that space has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, which of them have a watch, and the routines that run and ended on each, with why for each repo whose routines it can't read. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -16,7 +16,7 @@ import path from "node:path";
 import { headOf } from "../../../src/card/card.ts";
 import { sourceOf } from "../../../src/card/source.ts";
 import { COMMANDS_FILE, parseHiveFile } from "../../../src/repo/commands.ts";
-import { readEnded } from "../../../src/routine/ended.ts";
+import { checkRecord, orderedAt, readEnded } from "../../../src/routine/ended.ts";
 import type { EndedRoutine } from "../../../src/routine/ended.ts";
 import { END, readFactory, readRoutine } from "../../../src/factory/factory.ts";
 import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/card/log.ts";
@@ -194,18 +194,26 @@ export interface RunningRoutine {
   ended: number;
   /** How many wait for their turn, or null when the dispatcher can't say which go on. */
   waiting: number | null;
+  /** The name of its repo in its space, when the routines are those of a space with several repos. */
+  repo?: string;
 }
 
 export interface Routines {
   running: RunningRoutine[];
-  /** Those that ended, with a report or without one, the newest first. */
-  ended: EndedRoutine[];
+  /** Those that ended, with a report or without one, the newest first, each with its repo's name as a running one has it. */
+  ended: (EndedRoutine & { repo?: string })[];
   /** Each routine that hive do lists, in its order, with what it does, and whether its step gives a card. None with no checkout. */
   can: { name: string; description: string; card: boolean }[];
   /** The command that starts one in the repo's main folder, once its name is added at the end, or null with no checkout. It is of the hive that the panel is linked from. */
   start: string[] | null;
   /** Where a routine's card is made an issue, such as `github` or the key of a team, as the repo's hive.yaml says on origin's default branch as last fetched. Null when it names no place, or that can't be read or used, and with no checkout. */
   issues: string | null;
+}
+
+/** What is printed of the routines. */
+export interface RoutinesHere extends Routines {
+  /** The repos of the space in whose folder you are whose routines are missing, each with why: those that git can't open, and those whose routines can't be read. */
+  unread: UnreadRepo[];
 }
 
 export interface Dispatcher {
@@ -335,22 +343,60 @@ const ASKS = 2000;
 
 /** The routines that run on the repo that `checkout` is of, those that ended, those that can be started there, the command that starts one, and where a routine's card goes. With no checkout, there are none. The dispatcher is asked only when one runs. */
 export async function routinesOf(checkout: string | null): Promise<Routines> {
-  const { repo, worktrees } = checkout === null ? { repo: null, worktrees: [] } : worktreesOf(checkout);
-  const ended = repo === null ? [] : readEnded(repo);
-  const can = repo === null ? [] : routinesToStart();
-  const start = repo === null ? null : [...HIVE, "do"];
-  const issues = repo === null ? null : issuesOf(repo);
-  const found = worktrees.flatMap(({ folder }) => {
+  if (checkout === null) return { running: [], ended: [], can: [], start: null, issues: null };
+  const { repo, going, ended } = routinesIn(checkout);
+  return { running: await runningOf(going), ended, can: routinesToStart(), start: [...HIVE, "do"], issues: issuesOf(repo) };
+}
+
+/**
+ * The routines of what cardsOf `read`: those of its one repo, as routinesOf gives them, or those that run and ended on each repo of a space with several, each with its repo's name. The running ones are by repo, and the ended ones are the newest 100 of each, the newest first across them.
+ * One whose routines can't be read leaves the others as they are, and is in `unread` with why. A space with several repos has none that can be started yet.
+ */
+export async function routinesHere({ repo, repos, unread }: Pick<ReturnType<typeof cardsOf>, "repo" | "repos" | "unread">): Promise<RoutinesHere> {
+  if (repos === null) return { ...(await routinesOf(repo)), unread };
+  // The others in it are repos whose cards can't be read, though their routines may be.
+  const missing = unread.filter(({ name }) => !repos.some((repo) => repo.name === name));
+  const found = repos.flatMap(({ name, folder }) => {
+    try {
+      checkRecord(folder); // Or the tab would say that none has ended there.
+      const { going, ended } = routinesIn(folder);
+      return [{ going: going.map((routine) => ({ ...routine, repo: name })), ended: ended.map((routine) => ({ ...routine, repo: name })) }];
+    } catch (error) {
+      missing.push({ name, why: saidBy(error) }); // Any error, as in cardsAcross.
+      return [];
+    }
+  });
+  const ended = found.flatMap(({ ended }) => ended).sort((a, b) => orderedAt(b) - orderedAt(a));
+  return { running: await runningOf(found.flatMap(({ going }) => going)), ended, can: [], start: null, issues: null, unread: missing };
+}
+
+/** A routine that runs, as its checkout says it, and the name of its repo when it is one of several. */
+interface Going {
+  folder: string;
+  name: string;
+  pid: number;
+  since: Date;
+  repo?: string;
+}
+
+/** The main folder of the repo that `checkout` is of, the routines that run on it and those that ended. */
+function routinesIn(checkout: string): { repo: string; going: Going[]; ended: EndedRoutine[] } {
+  const { repo, worktrees } = worktreesOf(checkout);
+  const going = worktrees.flatMap(({ folder }) => {
     const routine = unlessGone(() => routineRunning(folder));
     return routine === null ? [] : [{ folder, ...routine }];
   });
-  if (found.length === 0) return { running: [], ended, can, start, issues };
+  return { repo, going, ended: readEnded(repo) };
+}
+
+/** The routines of `going`, with how many of the runs of each have ended and wait. The dispatcher is asked once for all of them, and only when there is one. */
+async function runningOf(going: Going[]): Promise<RunningRoutine[]> {
+  if (going.length === 0) return [];
   const testing = await standsHere(ASKS).then((stands) => stands?.running ?? [], () => null);
-  const running = found.flatMap(({ folder, name, pid, since }) => unlessGone(() => {
+  return going.flatMap(({ folder, since, ...routine }) => unlessGone(() => {
     const ended = readRuns(folder).ended.length;
-    return { name, pid, since: since.getTime(), ended, waiting: testing && waitingIn(folder, testing) };
+    return { ...routine, since: since.getTime(), ended, waiting: testing && waitingIn(folder, testing) };
   }) ?? []);
-  return { running, ended, can, start, issues };
 }
 
 /** Each routine that hive do lists, in its order, with what it does and whether it gives a card. One that can't be read is left out, as hive do would say why when it is started. */
@@ -592,5 +638,5 @@ function showNewest(panel: string): void {
 if (import.meta.main) {
   showNewest(path.dirname(process.argv[1]!)); // By the path it was run with, which goes through the link.
   const read = cardsOf(process.argv.slice(2));
-  console.log(JSON.stringify({ ...read, routines: await routinesOf(read.repo), dispatcher: readDispatcher(), notifier: readNotifier(), version: hiveVersion() }));
+  console.log(JSON.stringify({ ...read, routines: await routinesHere(read), dispatcher: readDispatcher(), notifier: readNotifier(), version: hiveVersion() }));
 }

@@ -130,6 +130,51 @@ test("the Dashboard has no Routines, also while routines run and have ended", as
   assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string" && /^(routine|ended)-/.test(id)), []);
 });
 
+/** What the panel read in the folder of a space with two repos, with these routines. */
+const across = (routines: object) => ({ repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo.", cards: [{}], routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [], ...routines } });
+
+test("in the folder of a space with two repos, a click on a routine that ended shows its own report, also when one of the other repo has the same id, and each has its repo's name in a Tag", async () => {
+  const files = ["api", "web"].map((repo) => `/code/${repo}/.git/hive-reports/${ROUTINE.id}/report.md`);
+  const ended = ["api", "web"].map((repo, i) => ({ ...ROUTINE, repo, file: files[i], card: { what: "made", issue } }));
+  const { draw, says, click } = await drawn(across({ ended: [...ended, { ...CUT, repo: "web" }] }));
+  const { ids } = draw();
+  for (const [repo, id] of [["api", ROUTINE.id], ["web", ROUTINE.id], ["web", CUT.id]]) {
+    assert.ok(ids.has(`ended-${repo} ${id}`), `${id} of ${repo} has a row of its own`);
+    const tag = ids.get(`ended-repo-${repo} ${id}`);
+    assert.deepEqual([read(tag).texts[0]!.text, tag.tip, tag.high, tag.fill], [repo, repo, 18, "surface"]);
+  }
+  for (const repo of ["api", "web"]) assert.ok(ids.has(`ended-issue-${repo} ${ROUTINE.id}`), "so has each Open issue");
+
+  click(`ended-web ${ROUTINE.id}`);
+  assert.deepEqual(world.asked, [["cat", [files[1]]]]);
+  world.reads.shift()({ code: 0, stdout: "The report of web", stderr: "" });
+  await setImmediate();
+  assert.deepEqual(says().filter((text) => text.startsWith("The report")), ["The report of web"], "and not in the other's row too");
+  click(`ended-api ${ROUTINE.id}`);
+  world.reads.shift()({ code: 0, stdout: "The report of api", stderr: "" });
+  await setImmediate();
+  assert.deepEqual(says().filter((text) => text.startsWith("The report")), ["The report of api", "The report of web"]);
+  click(`ended-web ${ROUTINE.id}`);
+  assert.deepEqual(says().filter((text) => text.startsWith("The report")), ["The report of api"]);
+});
+
+const UNREAD_LINE = "Couldn't read the routines of web: fatal: It is broken.";
+/** Each row is what the panel read when the routines of web can't be, and the names of the routines that the tab then has a row for. */
+const WITH_UNREAD: [what: string, at: object, names: string[]][] = [
+  ["one of the other repo runs and one has ended", across({ running: [{ name: "guard", pid: 7, since: NOW, ended: 4, waiting: 2, repo: "api" }], ended: [{ ...ROUTINE, repo: "api" }] }), ["guard", "flaky-tests"]],
+  ["the other repo has none", across({}), []],
+  ["git opens only the other repo, which has one", { repo: "/code/api", repos: null, cards: [], routines: { running: [], ended: [ROUTINE] } }, ["flaky-tests"]],
+];
+for (const [what, at, names] of WITH_UNREAD) {
+  test(`the Routines tab names in red the repo of a space whose routines can't be read, and says why, when ${what}`, async () => {
+    const routines = { ...(at as { routines: object }).routines, unread: [{ name: "web", why: "fatal: It is broken." }] };
+    const { texts } = (await drawn({ ...at, routines })).draw();
+    assert.deepEqual(texts[0], { text: UNREAD_LINE, color: "ansi1" }, "over the rows");
+    assert.deepEqual(texts.filter(({ text }) => ["guard", "flaky-tests"].includes(text)).map(({ text }) => text), names);
+    assert.ok(!texts.some(({ text }) => text.startsWith("No routine")), "it can't say that there are none");
+  });
+}
+
 const NONE = "No routine runs or has ended on this repo.";
 /** Each row is what the panel read, and what the Routines tab says with no row to show. */
 const EMPTY: [what: string, at: object, says: string][] = [
@@ -137,7 +182,8 @@ const EMPTY: [what: string, at: object, says: string][] = [
   ["none runs or ended", { repo: "/code/api", cards: [], routines: { running: [], ended: [] } }, NONE],
   ["the cards couldn't be read", { repo: "/code/api", cards: [], problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
   ["the folder is in no repo", { repo: null, cards: [], routines: null }, "Open a terminal in a repo to see its cards."],
-  ["the space has several repos, whose cards are read", { repo: null, repos: [{ name: "api", folder: "/code/api" }, { name: "web", folder: "/code/web" }], cards: [{}], routines: { running: [], ended: [], can: [], start: null, issues: null }, noRepo: "The space /s has more than one repo." }, "The space /s has more than one repo."],
+  ["none runs or ended on any of the space's several repos", across({}), "No routine runs or has ended on any repo of this space."],
+  ["the cards couldn't be read, after a look that found a repo it couldn't read", { repo: null, cards: [], routines: across({ unread: [{ name: "web", why: "It is broken." }] }).routines, problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
   ["nothing is read yet", {}, "Looking for cards."],
 ];
 for (const [what, at, says] of EMPTY) {

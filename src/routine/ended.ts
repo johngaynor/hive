@@ -7,6 +7,7 @@
 
 import path from "node:path";
 import { appendLine, readLines } from "../card/log.ts";
+import { read } from "../files.ts";
 import { sharedFile } from "../git/git.ts";
 import { isGoing, thisProcess } from "../lock.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -123,8 +124,17 @@ export function readEnded(checkout: string): EndedRoutine[] {
   const { begun, ended } = gone.length === 0 ? found : readRecord(record);
   const killed = gone.filter(([id]) => !ended.has(id)).map(([id, { name, time }]): CutShort => ({ id, name, how: "killed", began: time, time: null, runs: null, why: null }));
   const cut = [...ended.values()].map((routine) => (routine.how === undefined ? routine : { ...routine, began: begun.get(routine.id)?.time ?? null }));
-  const at = (routine: EndedRoutine) => Date.parse(routine.time ?? (routine as CutShort).began!);
-  return [...cut, ...killed].sort((a, b) => at(a) - at(b)).slice(-MOST_ENDED).reverse();
+  return [...cut, ...killed].sort((a, b) => orderedAt(a) - orderedAt(b)).slice(-MOST_ENDED).reverse();
+}
+
+/** Throws when the repo that `checkout` is of has a record that can't be read, which readEnded takes for one with nothing in it. */
+export function checkRecord(checkout: string): void {
+  read(sharedFile(checkout, RECORD));
+}
+
+/** The time that a routine has its place among those that ended by, in milliseconds since 1970: when it ended, or when it began if no one noted its end. */
+export function orderedAt(routine: EndedRoutine): number {
+  return Date.parse(routine.time ?? (routine as CutShort).began!);
 }
 
 /** The routines that the record has a beginning of, and those that it has an end of, each by its id and in the order of the lines. */

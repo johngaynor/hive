@@ -8,8 +8,8 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { cardsOf, routinesOf } from "../../herdr/mods/hive/cards.ts";
-import type { Dispatcher, Notifier, Routines, UnreadRepo } from "../../herdr/mods/hive/cards.ts";
+import { cardsOf, routinesHere, routinesOf } from "../../herdr/mods/hive/cards.ts";
+import type { Dispatcher, Notifier, RoutinesHere, UnreadRepo } from "../../herdr/mods/hive/cards.ts";
 import { aboutSpace } from "../../herdr/mods/hive/chats.js";
 import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
 import { spaceWatch } from "../../herdr/mods/hive/watching.js";
@@ -656,7 +656,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, repos: null, across: null, unread: [], watches: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, repos: null, across: null, unread: [], watches: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
 test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
@@ -668,9 +668,9 @@ test("from the folder of a space with one repo, the panel has all that it has fr
   assert.equal(cardsOf([checkout]).space, null);
   const { repos, cards } = cardsOf([space]);
   assert.deepEqual([repos, cards.map(({ repo }) => repo)], [null, [null]], "it names no repo, as there is only one");
-  const routines = printed<{ routines: Routines }>(space).routines;
+  const routines = printed<{ routines: RoutinesHere }>(space).routines;
   assert.equal(routines.running.length, 1);
-  assert.deepEqual(routines, printed<{ routines: Routines }>(checkout).routines);
+  assert.deepEqual(routines, printed<{ routines: RoutinesHere }>(checkout).routines);
 
   const other = clonedRepo(t).checkout;
   assert.deepEqual([cardsOf([other, space]).repo, cardsOf([space, other]).repo], [other, checkout]);
@@ -1204,7 +1204,7 @@ test("the panel has each of two routines that run at once, until its hive is kil
     { name: "flaky-tests", pid: other.pid, ended: 1, waiting: 0 },
   ]);
   for (const { since } of running) assert.ok(Math.abs(since - began) < 10_000, String(since));
-  assert.deepEqual(printed<{ routines: Routines }>(one).routines, { running, ended: [], can: CAN, start: DO, issues: null }, "it is printed so, from any checkout of the repo");
+  assert.deepEqual(printed<{ routines: RoutinesHere }>(one).routines, { running, ended: [], can: CAN, start: DO, issues: null, unread: [] }, "it is printed so, from any checkout of the repo");
 
   other.kill("SIGKILL");
   await once(other, "exit");
@@ -1242,6 +1242,88 @@ test("the panel leaves out a routine whose checkout goes while it is read, and s
   });
   assert.deepEqual((await routinesOf(checkout)).running.map(({ pid }) => pid), [other.pid]);
 });
+
+/** Writes the record of the routines of the repo whose main folder is `checkout`. */
+const record = (checkout: string, lines: string) => writeFileSync(path.join(checkout, ".git/hive-routines.jsonl"), lines);
+
+test("from the folder of a space with two repos, the panel has the routines that run and ended on both, each with its repo's name, those that ended the newest first across the two, and none to start", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+  const name = path.basename(path.dirname(checkout));
+  t.after(lockRoutine(routineAt(api, "flaky-tests-1")));
+  const at = (hour: number) => ({ time: `2026-01-05T${hour}:00:00.000Z` });
+  record(api, ends("same", at(10)) + ends("b", at(12)));
+  // One whose hive was killed has no time for its end, and goes by when it began.
+  record(own, `${JSON.stringify({ ...at(11), id: "cut", name: "flaky-tests", by: `${process.pid} Thu Jan  1 00:00:00 2026` })}\n${ends("same", at(13))}`);
+  const { running, ended, ...rest } = printed<{ routines: RoutinesHere }>(space).routines;
+  assert.deepEqual(running.map(({ since: _, ...rest }) => rest), [{ name: "flaky-tests", pid: process.pid, ended: 0, waiting: 0, repo: "api" }]);
+  assert.deepEqual(ended.map((routine) => [routine.id, routine.repo, routine.how ?? routine.file]), [
+    ["same", name, path.join(own, ".git/hive-reports/same/report.md")],
+    ["b", "api", path.join(api, ".git/hive-reports/b/report.md")],
+    ["cut", name, "killed"],
+    ["same", "api", path.join(api, ".git/hive-reports/same/report.md")],
+  ]);
+  assert.deepEqual(rest, { can: [], start: null, issues: null, unread: [] });
+});
+
+test("the panel asks the dispatcher once which runs go on, for the routines of all of a space's repos", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const folders = linkSecondRepo(t, space, checkout).map((repo) => routineAt(repo, "flaky-tests-1")) as [string, string];
+  const read = cardsOf([space]); // The dispatcher below has a home folder of its own, which has no spaces.
+  let asked = 0;
+  await fakeDispatcher(t, (to) => {
+    asked++;
+    to.writeHead(200).end(JSON.stringify({ workers: [worker("mini", folders[0])], waiting: [] }));
+  });
+  for (const folder of folders) {
+    t.after(lockRoutine(folder));
+    for (let i = 0; i < 2; i++) holding(t, folder, (pid) => `hive-tests-${pid}.lock`);
+  }
+  const { running } = await routinesHere(read);
+  assert.deepEqual(running.map(({ repo, waiting }) => [repo, waiting]), [["api", 1], [path.basename(path.dirname(checkout)), 2]]);
+  assert.equal(asked, 1);
+});
+
+/** Each row is what is so of a space with the repo api beside its own, given api's main folder, the repos whose routines the panel then can't read, each with how its why starts, and the repo that it gives for each routine that ended, given the name of the space's own. */
+const UNREAD_ROUTINES: [what: string, make: (t: TestContext, api: string, space: string) => void, unread: [name: string, why: RegExp][], has: (own: string) => [id: string, repo?: string][]][] = [
+  [
+    "whose record of routines can't be read",
+    (_, api) => {
+      rmSync(path.join(api, ".git/hive-routines.jsonl"));
+      mkdirSync(path.join(api, ".git/hive-routines.jsonl")); // No file, so it can't be read.
+    },
+    [["api", /^EISDIR: /]],
+    (own) => [["of-own", own]],
+  ],
+  ["whose cards can't be read, though its routines can", (_, api) => mkdirSync(path.join(api, ".git/hive-watch.lock")), [], (own) => [["of-own", own], ["of-api", "api"]]],
+  [
+    "that can be read, beside a third that git can't open",
+    (t, _, space) => {
+      const admin = clonedRepo(t, { space: false }).checkout;
+      symlinkSync(admin, path.join(space, "repos/admin"));
+      rmSync(path.join(admin, ".git/HEAD"));
+    },
+    [["admin", /^fatal: not a git repository/]],
+    (own) => [["of-own", own], ["of-api", "api"]],
+  ],
+  ["that git can't open, which leaves one", (_, api) => rmSync(path.join(api, ".git/HEAD")), [["api", /^fatal: not a git repository/]], () => [["of-own"]]],
+];
+for (const [what, make, unread, has] of UNREAD_ROUTINES) {
+  test(`from the folder of a space with a repo ${what}, the panel has the routines that it can read, and names each repo whose it can't, with why`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const space = ownSpaceFolder(checkout);
+    const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+    record(api, ends("of-api", { time: "2026-01-05T10:00:00.000Z" }));
+    record(own, ends("of-own"));
+    make(t, api, space);
+    const { routines } = printed<{ routines: RoutinesHere }>(space);
+    assert.deepEqual(routines.ended.map(({ id, repo }) => (repo === undefined ? [id] : [id, repo])), has(path.basename(path.dirname(checkout))));
+    assert.deepEqual(routines.unread.map(({ name }) => name), unread.map(([name]) => name));
+    for (const [i, [, why]] of unread.entries()) assert.match(routines.unread[i]!.why, why);
+  });
+}
 
 test("the panel's script for the issues gives the issues, or the team, as the panel draws them", async (t) => {
   const issue = { id: "id-1", identifier: "LAB-1", title: "Export", url: "https://linear.app/acme/issue/LAB-1", createdAt: "2026-01-01T10:00:00.000Z", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null };

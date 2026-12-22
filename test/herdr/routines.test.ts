@@ -41,33 +41,45 @@ for (const [what, at, rows, stops = {}] of ROWS) {
   });
 }
 
-test("Stop on a routine's row interrupts only that routine, once however often it is clicked, and says why in red when it couldn't", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: NOW });
-  fakeHerdr();
-  newWorld({ kept: { "hive-seen": { repo: "/code/api", cards: [], routines: { running: [running(), running({ pid: 8 })] } } } });
-  const { RoutinesView } = await import("../../herdr/mods/hive/routineview.js");
-  const tab = new RoutinesView();
-  const draw = () => read((tab as any).draw(THEME));
-  const [other, clicked] = [`routine-stop-${KEY}`, `routine-stop-8 ${SINCE}`];
-  /** Whether the Stop of each of the two can be pressed. */
-  const can = () => [other, clicked].map((id) => "click" in draw().ids.get(id));
-  assert.deepEqual(can(), [true, true]);
+/** What the panel reads in the folder of a space with several repos. */
+const SEVERAL = { repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo.", cards: [], space: "s1" };
 
-  const before = draw();
-  const cxs = [context(), context()];
-  for (const cx of cxs) {
-    before.ids.get(clicked).click({}, cx); // The second can come before the button is drawn as dimmed.
-    cx.open = false;
-  }
-  assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/stop.ts", "8"]]]);
-  assert.deepEqual(can(), [true, false]);
-  assert.deepEqual(cxs.map(({ timers }) => timers.map(({ ms }: { ms: number }) => ms)), [[STOPS_MS], []], "it is drawn again once Stop can be pressed again");
+/** Each row is where two routines run, what the panel read there, and the repo that each has in its row's Tag, or null for none. */
+const STOP_ON: [where: string, seen: object, repos: (string | null)[]][] = [
+  ["one repo", { repo: "/code/api", cards: [], routines: { running: [running(), running({ pid: 8 })] } }, [null, null]],
+  ["two repos of a space", { ...SEVERAL, routines: { running: [running({ repo: "api" }), running({ pid: 8, repo: "web" })], ended: [], can: [], start: null, issues: null, unread: [] } }, ["api", "web"]],
+];
+for (const [where, seen, repos] of STOP_ON) {
+  test(`with two routines that run on ${where}, Stop on the row of one interrupts only that one, once however often it is clicked, and says why in red when it couldn't`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: NOW });
+    fakeHerdr();
+    newWorld({ kept: { "hive-seen": seen } });
+    const { RoutinesView } = await import("../../herdr/mods/hive/routineview.js");
+    const tab = new RoutinesView();
+    const draw = () => read((tab as any).draw(THEME));
+    const [other, clicked] = [`routine-stop-${KEY}`, `routine-stop-8 ${SINCE}`];
+    const tags = [KEY, `8 ${SINCE}`].map((key) => draw().ids.get(`routine-repo-${key}`));
+    assert.deepEqual(tags.map((tag) => (tag === undefined ? null : [read(tag).texts[0]!.text, tag.tip, tag.high, tag.fill])), repos.map((repo) => repo && [repo, repo, 18, "surface"]), "a Tag, which says the whole name when hovered");
+    /** Whether the Stop of each of the two can be pressed. */
+    const can = () => [other, clicked].map((id) => "click" in draw().ids.get(id));
+    assert.deepEqual(can(), [true, true]);
 
-  world.reads.shift()({ code: 1, stdout: "", stderr: "Couldn't stop it: no" });
-  await Promise.all(cxs.flatMap(({ spawned }) => spawned));
-  assert.deepEqual(can(), [true, true]);
-  assert.deepEqual(draw().texts.filter(({ text }) => text.startsWith("Couldn't")), [{ text: "Couldn't stop it: no", color: "ansi1" }]);
-});
+    const before = draw();
+    const cxs = [context(), context()];
+    for (const cx of cxs) {
+      before.ids.get(clicked).click({}, cx); // The second can come before the button is drawn as dimmed.
+      cx.open = false;
+    }
+    assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/stop.ts", "8"]]]);
+    assert.deepEqual(can(), [true, false]);
+    assert.deepEqual(cxs.map(({ timers }) => timers.map(({ ms }: { ms: number }) => ms)), [[STOPS_MS], []], "it is drawn again once Stop can be pressed again");
+
+    world.reads.shift()({ code: 1, stdout: "", stderr: "Couldn't stop it: no" });
+    await Promise.all(cxs.flatMap(({ spawned }) => spawned));
+    assert.deepEqual(can(), [true, true]);
+    assert.deepEqual(draw().texts.filter(({ text }) => text.startsWith("Couldn't")), [{ text: "Couldn't stop it: no", color: "ansi1" }]);
+  });
+}
 
 const NO_ORIGIN = "A routine works on the default branch of the repo's origin, and this repo has no remote called origin.";
 const TIMED_OUT = "Couldn't see whether it started: timed out. Look for its row among the routines that run before you start it again.";
