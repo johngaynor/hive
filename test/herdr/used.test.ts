@@ -73,19 +73,28 @@ const stack = (active: string) => ({ id: "right-body", active, children: [] });
 
 const asksFor = (view: string) => ["layout.select", { stack: "right-body", child: view }];
 
-test("the row has the tabs Dashboard, All spaces, Routines, Services, Machines, Rented and Factories with their counts, All spaces with none, Routines with none while routines run and have ended, then the icons of the tests, the terminals, the pixel hive and the settings, and each part of the layout has one that asks for it", async () => {
+test("the row has the tabs Dashboard with its count, All spaces, Services and Rented, then the icons of the routines, with no count while routines run and have ended, the machines with their count, the factories, the tests, the terminals, the pixel hive and the settings, and each part of the layout has one that asks for it", async () => {
   fakeHerdr();
   const routines = { running: [{ name: "flaky-tests", pid: 7, since: 1, ended: 4, waiting: 2 }], ended: [{ id: "flaky-tests-1", name: "flaky-tests", how: "stopped", runs: 4 }] };
   newWorld({ layout: stack("dashboard"), kept: { "hive-seen": { cards: [{ asks: { key: "q1" } }, { asks: { key: "q2" } }], routines }, "hive-all-machines": { count: 3, level: "critical" } } });
   const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const { texts, ids } = draw();
-  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "All spaces", "Routines", "Services", "Machines", "3", "Rented", "Factories", "Vibe", "Work", "V2"]);
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-all-spaces", "view-routines", "view-services-tab", "view-machines", "view-rented", "view-factories", "view-layout-vibe", "view-layout-work", "view-layout-v2", "view-runs", "view-work", "view-pixel", "view-settings"]);
-  assert.deepEqual(["view-runs", "view-work", "view-pixel", "view-settings"].map((id) => ids.get(id).tip), ["Tests", "Terminals", "Hive", "Settings"]);
-  const [report] = ids.get("view-runs").kids;
-  assert.equal(report.file, "mods/hive/report.svg");
-  assert.ok(existsSync(path.join(import.meta.dirname, "../../herdr", report.file)));
+  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "All spaces", "Services", "Rented", "Vibe", "Work", "V2", "3"]);
+  const icons = ["view-routines", "view-machines", "view-factories", "view-runs", "view-work", "view-pixel", "view-settings"];
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-all-spaces", "view-services-tab", "view-rented", "view-layout-vibe", "view-layout-work", "view-layout-v2", ...icons]);
+  assert.deepEqual(icons.map((id) => ids.get(id).tip), ["Routines", "Machines", "Factories", "Tests", "Terminals", "Hive", "Settings"]);
+  for (const [id, file] of [["view-routines", "cycle"], ["view-machines", "machine"], ["view-factories", "factory"], ["view-runs", "report"]]) {
+    const [picture] = ids.get(id!).kids;
+    assert.equal(picture.file, `mods/hive/${file}.svg`);
+    assert.ok(existsSync(path.join(import.meta.dirname, "../../herdr", picture.file)));
+  }
+
+  // The number is in the icon's own box, so a click on it is one on the icon.
+  for (const [count, level, number] of [[3, "critical", [{ text: "3", color: "ansi1" }]], [1, "warning", [{ text: "1", color: "blocked" }]], [0, "pending", []]] as const) {
+    world.kept["hive-all-machines"] = { count, level };
+    assert.deepEqual(drawn(draw().ids.get("view-machines")).texts, number, level);
+  }
 
   const { find }: any = await import("../../herdr/mods/hive/chat.js");
   const layout = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../herdr/layouts/hive.json"), "utf8"));
@@ -104,14 +113,14 @@ test("the row has the tabs Dashboard, All spaces, Routines, Services, Machines, 
   const lit = (view: string) => {
     world.layout = stack(view);
     const { ids } = draw();
-    return ["view-runs", "view-work", "view-pixel", "view-settings"].filter((id) => {
+    return icons.filter((id) => {
       const icon = ids.get(id);
       const isLit = "fill" in icon;
       assert.deepEqual([icon.color, isLit && icon.fill], isLit ? ["foreground", "selected"] : ["muted", false]);
       return isLit;
     });
   };
-  assert.deepEqual(parts.map(lit), [["view-work"], [], [], [], [], ["view-pixel"], ["view-runs"], [], [], []]);
+  assert.deepEqual(parts.map(lit), [["view-work"], [], [], ["view-routines"], [], ["view-pixel"], ["view-runs"], ["view-machines"], [], ["view-factories"]]);
 });
 
 test("Herdr's first draws, before it knows its spaces and tabs, leave the Dashboard, and going to another tab then shows the terminals", async () => {

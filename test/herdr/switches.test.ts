@@ -66,9 +66,9 @@ async function services(seen: object, more: object = {}) {
     /** What each tab that Herdr was asked for is given. */
     opened: () => asked("tab.new"),
     /** The processes that were interrupted. */
-    interrupted: () => world.asked.map(([, [file, pid]]: any[]) => {
+    interrupted: () => world.asked.flatMap(([, [file, ...pids]]: any[]) => {
       assert.equal(file, "/home/herdr/mods/hive/stop.ts");
-      return Number(pid);
+      return pids.map(Number);
     }),
   };
 }
@@ -179,11 +179,16 @@ test("a Start and a Stop in the sidebar's Services row show in the Dispatcher ro
 const THERE = { ...UNREAD, away: true };
 const BROKEN = { problem: "Error: broken" };
 const UNREAD_WATCH = { repo: "/code/api", watch: null, ...BROKEN, away: false };
-/** What the panel read in the folder of a space with the repos api and web, by whether a watch runs for each, or null when that can't be read. */
+/** The watches of a space's repos api and web. */
+const [API, WEB] = [{ pid: 11, since: SINCE }, { pid: 12, since: SINCE }];
+/** What the panel read in the folder of a space with those two, by whether a watch runs for each, or null when that can't be read. */
 const several = (api: boolean, web: boolean | null) => ({
-  repo: null, watch: null, noRepo: "The space /s has more than one repo.",
-  watches: [{ name: "api", running: api, why: null }, { name: "web", running: web, why: web === null ? "EISDIR" : null }],
+  repo: null, watch: null, noRepo: "The space /s has more than one repo.", across: { folder: "/s", watch: WATCH },
+  watches: [{ name: "api", running: api, process: api ? API : null, why: null }, { name: "web", running: web, process: web ? WEB : null, why: web === null ? "EISDIR" : null }],
 });
+/** The same, with the dispatcher and the notifier that run, if any. */
+const severalWith = (api: boolean, web: boolean | null, running: object | null, notifying: object | null) => ({ ...several(api, web), dispatcher: dispatcher(running), notifier: notifier(notifying) });
+const SPACE_TAB = { ...WATCH_TAB, folder: "/s" };
 /** Each row is what the panel read, the spaces there are, the button's word, its tip, which it has only when it can be pressed, and the tabs that a click opens or the processes that it interrupts. */
 const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "Stop", tip?: string, does?: unknown[]][] = [
   ["both are off", both(null, null), [HERE], "Start", "Run hive watch and hive dispatcher, each in a tab of its own", [WATCH_TAB, tabIn("s1")]],
@@ -192,8 +197,14 @@ const BUTTONS: [what: string, seen: object, spaces: object[], word: "Start" | "S
   ["both run", both(WATCHING, RUNNING), [HERE], "Stop", "Interrupt hive watch and hive dispatcher, as Ctrl-C does", [8, 7]],
   ["the dispatcher runs and there is no repo", { repo: null, watch: null, dispatcher: dispatcher(RUNNING) }, [HERE], "Stop", "Interrupt hive dispatcher, as Ctrl-C does", [7]],
   ["the dispatcher is off and there is no repo", { repo: null, watch: null, dispatcher: dispatcher(null) }, [{ ...HERE, active: false, id: "s0" }, HERE], "Start", "Run hive dispatcher in a tab of its own", [tabIn("s1")]],
-  ["the dispatcher is off and one of the space's several repos has no watch", { ...several(true, false), dispatcher: dispatcher(null) }, [HERE], "Start", "Run hive dispatcher in a tab of its own", [tabIn("s1")]],
-  ["the dispatcher runs and each of the space's several repos has a watch", { ...several(true, true), dispatcher: dispatcher(RUNNING) }, [HERE], "Stop", "Interrupt hive dispatcher, as Ctrl-C does", [7]],
+  ["the dispatcher is off and one of the space's several repos has no watch", { ...several(true, false), dispatcher: dispatcher(null) }, [HERE], "Start", "Run hive watch and hive dispatcher, each in a tab of its own", [SPACE_TAB, tabIn("s1")]],
+  ["the dispatcher runs and none of the space's several repos has a watch", { ...several(false, false), dispatcher: dispatcher(RUNNING) }, [HERE], "Start", "Run hive watch in a tab of its own", [SPACE_TAB]],
+  ["the dispatcher runs and each of the space's several repos has a watch", { ...several(true, true), dispatcher: dispatcher(RUNNING) }, [HERE], "Stop", "Interrupt hive watch and hive dispatcher, as Ctrl-C does", [11, 12, 7]],
+  ["the dispatcher runs and the watch of one of the space's several repos can't be read", { ...several(true, null), dispatcher: dispatcher(RUNNING) }, [HERE], "Stop", "Interrupt hive dispatcher, as Ctrl-C does", [7]],
+  ["the dispatcher is off and each of the space's several repos has a watch", { ...several(true, true), dispatcher: dispatcher(null) }, [HERE], "Start", "Run hive dispatcher in a tab of its own", [tabIn("s1")]],
+  // Until the panel's next look after an update.
+  ["the dispatcher runs and an older panel read the watches of the space's several repos, which run", { ...several(true, true), watches: several(true, true).watches.map(({ process: _, ...rest }) => rest), dispatcher: dispatcher(RUNNING) }, [HERE], "Stop", "Interrupt hive dispatcher, as Ctrl-C does", [7]],
+  ["the dispatcher is off and an older panel read the watches of the space's several repos, which are off", { ...several(false, false), across: { folder: "/s" }, dispatcher: dispatcher(null) }, [HERE], "Start", "Run hive dispatcher in a tab of its own", [tabIn("s1")]],
   ["the dispatcher is off and no space is open", { repo: null, watch: null, dispatcher: dispatcher(null) }, [], "Start", "Run hive dispatcher in a tab of its own", [tabIn(undefined)]],
   ["the dispatcher runs and every space is on another computer", { ...THERE, dispatcher: dispatcher(RUNNING) }, [AWAY], "Stop", "Interrupt hive dispatcher, as Ctrl-C does", [7]],
   ["the dispatcher is off and every space is on another computer", { ...THERE, dispatcher: dispatcher(null) }, [AWAY], "Start"],
@@ -285,6 +296,84 @@ test("when the sidebar's Stop ends the watch and can't interrupt the dispatcher,
   assert.deepEqual(opened(), [WATCH_TAB]);
 });
 
+test("a double click on the sidebar's Start opens one tab for all the watches of a space with several repos, in its folder, and the button is dimmed until each repo has one, or for 10 seconds", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const { draw, see, shows, click, opened } = await services(severalWith(false, false, RUNNING, null));
+  const before = draw();
+  const { timers } = click(before);
+  click(before); // It can come before the button is drawn as dimmed.
+  assert.deepEqual(opened(), [SPACE_TAB, notifierIn("s1")]);
+  assert.deepEqual(shows(), ["Start", false]);
+  see(severalWith(true, false, RUNNING, NOTIFYING));
+  assert.deepEqual(shows(), ["Start", false], "web has none yet");
+  see(severalWith(true, true, RUNNING, NOTIFYING));
+  assert.deepEqual(shows(), ["Stop", true]);
+
+  see(severalWith(true, false, RUNNING, NOTIFYING));
+  t.mock.timers.setTime(NOW + timers[0].ms);
+  for (const { tick } of timers) tick(context());
+  assert.deepEqual([timers[0].ms, shows()], [10_000, ["Start", true]]);
+});
+
+/** What Herdr is asked for to interrupt these processes with one script. */
+const stopOf = (...pids: number[]) => ["node", ["/home/herdr/mods/hive/stop.ts", ...pids.map(String)]];
+
+test("a double click on the sidebar's Stop interrupts the watch of each repo of a space with several once, all at once, and the button is dimmed until every service has ended", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const { draw, see, shows, click } = await services(severalWith(true, true, RUNNING, NOTIFYING));
+  const before = draw();
+  const { spawned } = click(before);
+  click(before); // A second Ctrl-C would end them without waiting for their work.
+  assert.deepEqual(world.asked, [stopOf(11, 12), stopOf(7), stopOf(9)]);
+  for (const end of world.reads.splice(0)) end(INTERRUPTED);
+  await Promise.all(spawned);
+  assert.deepEqual(shows(), ["Stop", false]);
+  t.mock.timers.setTime(NOW + 60_000); // The Services tab lets a Stop be pressed again after 20 seconds.
+  assert.deepEqual(shows(), ["Stop", false]);
+  for (const [api, web, running, notifying] of [[false, true, RUNNING, NOTIFYING], [false, true, null, null], [false, false, RUNNING, null]] as const) {
+    see(severalWith(api, web, running, notifying));
+    assert.equal(shows()[1], false);
+  }
+  see(severalWith(false, false, null, null));
+  assert.deepEqual(shows(), ["Start", true]);
+});
+
+test("when the sidebar's Stop can't interrupt the watch of one repo of a space and the dispatcher, it can be pressed again for those two once the other watch has ended, and leaves the watch alone once the dispatcher has ended too", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const { see, shows, tip, click } = await services(severalWith(true, true, RUNNING, null));
+  const { spawned } = click();
+  const [watches, dispatcher] = world.reads.splice(0);
+  watches({ code: 1, stdout: "", stderr: "12: Couldn't stop it: no\n" });
+  dispatcher(REFUSED);
+  await Promise.all(spawned);
+  t.mock.timers.setTime(NOW + 20_000); // Until then, the Services tab's row says stopping… for it.
+  assert.deepEqual(shows(), ["Stop", false], "the watch of api is on its way out");
+  see(severalWith(false, true, null, NOTIFYING));
+  assert.deepEqual([...shows(), tip()], ["Start", true, "Run hive dispatcher in a tab of its own"], "hive would refuse a hive watch while web has one");
+  see(severalWith(false, true, RUNNING, null));
+  assert.deepEqual(shows(), ["Stop", true]);
+  world.asked = [];
+  click();
+  assert.deepEqual(world.asked, [stopOf(12), stopOf(7)]);
+  assert.deepEqual(shows(), ["Stop", false]);
+});
+
+/** Each row is the button that is pressed in the Watch row, whether the watches of both repos run before that, and what the press does. */
+const TAB_PRESSES: [word: "Start" | "Stop", on: boolean, does: unknown[]][] = [
+  ["Start", false, [SPACE_TAB]],
+  ["Stop", true, [stopOf(11, 12)]],
+];
+for (const [word, on, does] of TAB_PRESSES) {
+  test(`a ${word} in the Watch row of the Services tab dims the sidebar's button too in the folder of a space with several repos`, async () => {
+    const { shows, opened } = await services(severalWith(on, on, RUNNING, NOTIFYING));
+    const tab = new (await import("../../herdr/mods/hive/services-tab.js")).ServicesView(context());
+    assert.deepEqual(shows(), [word, true]);
+    read((tab as any).draw(THEME)).ids.get("watches-button").click({}, context());
+    assert.deepEqual([...opened(), ...world.asked], does);
+    assert.deepEqual(shows(), [word, false]);
+  });
+}
+
 for (const [title, service, part] of ROWS) {
   for (const [where, more] of [["in a tab", IN_TAB], ["outside Herdr", ELSEWHERE]] as const) {
     test(`Stop in the ${title} row of the Services tab interrupts a ${service} that runs ${where}, and nothing else, once, however often it is clicked, and says why when it couldn't`, async (t) => {
@@ -319,6 +408,7 @@ const LOOKS: [file: "dispatcher" | "watch" | "notifier", how: string, seen: obje
   ["watch", "runs for each of the space's repos", several(true, true), "ansi2", "Watch: watch on"],
   ["watch", "runs for none of the space's repos", several(false, false), "dim", "Watch: watch off"],
   ["watch", "runs for only one of the space's repos", several(true, false), "blocked", "Watch: no watch for web"],
+  ["watch", "was just started for the space's repos", several(false, false), "dim", "Watch: watch off", {}, true],
   ["watch", "can't be read for one of the space's repos", several(true, null), "ansi1", "Watch: unknown for web. Couldn't read the watch of web: EISDIR"],
   ["watch", "is in a space on another computer", THERE, "dim", "Watch: Unknown. this space is on another computer"],
   ["dispatcher", "runs", { dispatcher: dispatcher(RUNNING) }, "ansi2", "Dispatcher: Running. Since 14:02"],
