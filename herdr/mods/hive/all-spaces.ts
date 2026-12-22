@@ -7,7 +7,9 @@
 // with its repo's name, which of the repos have a watch, and why for each repo
 // whose cards can't be read. One space that can't be read leaves the others as
 // they are. When the spaces can't be read at all, it prints why in their place.
-// It changes nothing and asks no network, so the tab can run it all the time.
+// It changes no card and asks GitHub nothing of one, so the tab can run it all the
+// time. Only listSpaces may use the network: it expands each space's own
+// factories, and fetches what they import that isn't fetched yet.
 // all-spaces.js draws it.
 
 import path from "node:path";

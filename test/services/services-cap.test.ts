@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -11,13 +11,15 @@ import type { StepServices } from "../../src/factory/factory.ts";
 import { memoryHere, serviceSlots } from "../../src/services/services.ts";
 import { runStep } from "../../src/card/step.ts";
 import { readServicesWait } from "../../src/services/wait.ts";
-import { lockRun, saveRun } from "../../src/card/run-file.ts";
+import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { END } from "../../src/factory/factory.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
-import { FACTORY, SERVICES_YAML, answered, clonedRepo, didOf, fakeClaude, fakeDocker, fakeGh, newRun, until } from "../fake-claude.ts";
+import { expanded } from "../../src/factory/expand.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { FACTORY, SERVICES_YAML, answered, clonedRepo, copyOfFactory, didOf, fakeClaude, fakeDocker, fakeGh, newRun, until } from "../fake-claude.ts";
 import { handoff } from "../fake-watch.ts";
 
 const factory = readFactory(FACTORY);
@@ -170,6 +172,32 @@ test("with every slot taken, kept stacks among them, a card that needs services 
   assert.equal(existsSync(path.join(older, ".hive-services.env")), false, "the file goes with its stack");
   assert.equal(claude.calls().length, 1);
   assert.deepEqual(didOf(checkout), [`older-card: Brought down its services, hive-older-card, so that ${path.basename(checkout)} could have its slot`]);
+});
+
+test("a card that waits for a slot leaves a kept stack up while its card's factory isn't expanded, with nothing fetched, and gets its slot once the factory is", async (t) => {
+  const docker = fakeDocker(t);
+  setSlots(t, "1");
+  fakeClaude(t, [answered("s1", { status: "done", handoff: "Planned." })]);
+  const { repo, sha, kept: fetched } = sharedDefault(t, () => {}, { ownHome: false });
+  const { checkout, run } = cardWithServices(t);
+  const kept = endedCard(checkout, "Kept card");
+  const extending = strict(copyOfFactory(t), sha);
+  saveRun({ ...readRun(kept)!, factory: extending });
+  docker.stacks([kept]);
+  renameSync(repo, `${repo}.away`);
+  const ran = run();
+  const downs = () => docker.calls().filter((call) => call.endsWith(" down -v"));
+  try {
+    await until("it notes that it waits", () => readServicesWait(checkout)?.doing === "waiting for services, next in line");
+    assert.deepEqual([downs(), fetched()], [[], []]);
+    renameSync(`${repo}.away`, repo);
+    expanded(extending); // As a pass of the watch does.
+    await until("the kept stack is down", () => downs().length > 0);
+  } finally {
+    docker.stacks([]); // So that a card that waits after all ends.
+    await ran;
+  }
+  assert.deepEqual(downs(), ["compose -p hive-kept-card down -v"]);
 });
 
 /** Each row is how a card's stack is up already, and takes the one slot that there is. */
