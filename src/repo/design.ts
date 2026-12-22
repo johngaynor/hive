@@ -28,7 +28,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, re
 import path from "node:path";
 import { partOf, sourceOf } from "../card/source.ts";
 import type { Run } from "../card/run-types.ts";
-import { HiveError } from "../error.ts";
+import { HiveError, saidBy } from "../error.ts";
 import { save } from "../files.ts";
 import { ignoreFolder, sharedFile } from "../git/git.ts";
 
@@ -162,6 +162,27 @@ export function whenSaved(at: string): string {
   return `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
+/** What `look` gives, or a HiveError that says that `at` in `root` can't be read, when it throws, since a link could be there. */
+function lookIn<T>(root: string, at: string, look: () => T): T {
+  try {
+    return look();
+  } catch (error) {
+    throw new HiveError(`${at} in ${root} can't be read, so hive can't tell whether there is a link in it: ${saidBy(error)}. Let your user open it, or remove it.`);
+  }
+}
+
+/** Throws a HiveError when `file`, by its path from `root`, is a link, or a folder on the way to it is, or when that can't be told. */
+function refuseLink(root: string, file: string): void {
+  let at = "";
+  for (const part of file.split(path.sep)) {
+    const above = at === "" ? "." : at;
+    at = path.join(at, part);
+    const found = lookIn(root, above, () => lstatSync(path.join(root, at), { throwIfNoEntry: false }));
+    if (found?.isSymbolicLink()) throw new HiveError(`${at} in ${root} is a link, and hive follows no link there. Remove it.`);
+    if (!found?.isDirectory()) return;
+  }
+}
+
 /**
  * Throws a HiveError when `.hive-design` in the worktree at `folder` is a link,
  * or when a part of one of `files`, by their paths from there, is. What runs in
@@ -170,13 +191,15 @@ export function whenSaved(at: string): string {
  * anything there is read or written.
  */
 function refuseLinks(folder: string, files: string[]): void {
-  for (const file of files) {
-    let at = "";
-    for (const part of [DESIGN_FOLDER, ...file.split(path.sep)]) {
-      at = path.join(at, part);
-      if (lstatSync(path.join(folder, at), { throwIfNoEntry: false })?.isSymbolicLink()) throw new HiveError(`${at} in ${folder} is a link, and hive follows no link there. Remove it.`);
-    }
-  }
+  for (const file of files) refuseLink(folder, path.join(DESIGN_FOLDER, file));
+}
+
+/** The folder to copy the files of `named` from. The user may have made a space's a link of their own, which cpSync would copy as a link. A repo's is in the git folder, where agents can write, so a link there throws a HiveError. */
+function sourceFolder({ from, folder }: NamedDesign): string {
+  if (from === "space") return realpathSync(folder);
+  const shared = path.dirname(path.dirname(folder)); // The folder is hive-design/<kind> there, as repoNamed has it.
+  refuseLink(shared, path.relative(shared, folder));
+  return folder;
 }
 
 /** Copies each design that is named and that is saved from the link that is named now into the worktree at `folder`, with when it was saved, unless it has a copy already, and has git leave them alone. A copy stays as it is while the card runs, so its agents work from the design as it was when the card started. */
@@ -189,7 +212,7 @@ export function copyDesigns(folder: string, designs: NamedDesigns): void {
     const named = designs[kind]!;
     const [saved, copy] = [savedDesign(kind, named), path.join(folder, DESIGN_FOLDER, kind)];
     if (saved === null || existsSync(copy)) continue;
-    cpSync(realpathSync(named.folder), copy, { recursive: true }); // The user may have made that folder a link of their own, which cpSync would copy as a link.
+    cpSync(sourceFolder(named), copy, { recursive: true });
     addRecord(path.join(folder, DESIGN_FOLDER, RECORD), kind, saved);
   }
 }
@@ -375,10 +398,22 @@ export function dropOwnDesign(checkout: string, issue: string): void {
   }
 }
 
-/** The card's own files in `.hive-design/` of the worktree at `folder`, each by its path from there, in order. A link in it is left out. */
+/** The card's own files in `.hive-design/` of the worktree at `folder`, each by its path from there, in order. It throws a HiveError at a link, or at a folder that can't be read. It goes down the folders itself, since a recursive readdirSync goes into a linked folder too. */
 function ownFiles(folder: string): string[] {
   refuseLinks(folder, [""]);
-  return filesIn(path.join(folder, DESIGN_FOLDER));
+  if (!existsSync(path.join(folder, DESIGN_FOLDER))) return [];
+  const files: string[] = [];
+  const goThrough = (at: string) => {
+    for (const entry of lookIn(folder, at, () => readdirSync(path.join(folder, at), { withFileTypes: true }))) {
+      if (at === DESIGN_FOLDER && NOT_OWN.has(entry.name)) continue;
+      const inside = path.join(at, entry.name);
+      refuseLink(folder, inside);
+      if (entry.isDirectory()) goThrough(inside);
+      else if (entry.isFile()) files.push(path.relative(DESIGN_FOLDER, inside));
+    }
+  };
+  goThrough(DESIGN_FOLDER);
+  return files.sort();
 }
 
 /**

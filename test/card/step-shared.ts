@@ -89,6 +89,15 @@ export function refuses(link: string): (error: unknown) => boolean {
   };
 }
 
+/** Whether an error is the one that says that `folder` can't be opened, and to put that right. */
+export function unreadable(folder: string): (error: unknown) => boolean {
+  return (error) => {
+    assert.ok(error instanceof HiveError, String(error));
+    assert.ok(error.message.includes(`${folder} in `) && /can't be read.*EACCES.*Let your user open it, or remove it\./.test(error.message), error.message);
+    return true;
+  };
+}
+
 /** The branch of the card in `cardSession`. */
 export const CARD = "card/a-card";
 

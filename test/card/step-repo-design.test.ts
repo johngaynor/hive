@@ -1,12 +1,12 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
 import { answered, clonedRepo, fakeClaude, inSpace, linkSecondRepo, newRun } from "../fake-claude.ts";
-import { ARTBOARD, CARD, contentOf, describeTarget, factory, linkTo, refuses } from "./step-shared.ts";
+import { ARTBOARD, CARD, contentOf, describeTarget, factory, linkTo, refuses, unreadable } from "./step-shared.ts";
 import type { Target } from "./step-shared.ts";
 
 const PROTOTYPES = "https://claude.ai/design/p/abc/artifact/prototypes";
@@ -161,6 +161,47 @@ for (const [link, to] of LINKS) {
     assert.deepEqual(contentOf(target), to, "what it leads to is as it was");
   });
 }
+
+/** Each row is which part of the way to a repo's saved prototypes doc, in the git folder that its agents can write, is a link, and what of the design is in the folder that it leads to. */
+const SAVED_LINKS: [link: string, holds: string][] = [
+  ["hive-design/prototypes", "prototypes"],
+  ["hive-design", "."],
+];
+
+for (const [link, holds] of SAVED_LINKS) {
+  test(`with ${link} in git's folder as a link, a step fails, names the link, and copies nothing of what it leads to`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", ONLY_PROTOTYPES);
+    const folder = path.join(path.dirname(checkout), "card");
+    git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+    const elsewhere = path.join(path.dirname(checkout), "elsewhere");
+    saveDesign(elsewhere, "prototypes", PROTOTYPES, "Mine");
+    if (holds !== ".") {
+      mkdirSync(path.join(checkout, ".git/hive-design"));
+      writeFileSync(path.join(checkout, ".git/hive-design/saved.json"), readFileSync(path.join(elsewhere, "saved.json")));
+    }
+    symlinkSync(path.join(elsewhere, holds), path.join(checkout, ".git", link));
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await assert.rejects(runStep(factory, factory.steps.build!, newRun("Add a tab", folder)), refuses(link));
+    assert.equal(claude.calls().length, 0, "no agent starts");
+    assert.equal(existsSync(path.join(folder, ".hive-design")), false, "nothing is copied in");
+  });
+}
+
+test("with a .hive-design that can't be opened, a step in a repo that names a design fails and says so", async (t) => {
+  const { checkout, commitToOrigin } = clonedRepo(t);
+  commitToOrigin("hive.yaml", ONLY_PROTOTYPES);
+  const design = path.join(checkout, ".hive-design");
+  mkdirSync(design);
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  chmodSync(design, 0o000);
+  try {
+    await assert.rejects(runStep(factory, factory.steps.build!, newRun("Add a tab", checkout)), unreadable(".hive-design"));
+  } finally {
+    chmodSync(design, 0o700); // So that the test's folder can be removed.
+  }
+  assert.equal(claude.calls().length, 0, "no agent starts");
+});
 
 test("a design that the user saved through a link of theirs to a folder elsewhere is copied in as files, and the next step takes the copy", async (t) => {
   const { checkout } = clonedRepo(t, { space: false });

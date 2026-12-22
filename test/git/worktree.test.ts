@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { keepDesign, keptDesignFolder, ownDesignFolder } from "../../src/repo/design.ts";
@@ -98,20 +98,36 @@ for (const [what, own, kept] of KEEPS) {
   });
 }
 
-test("a card that is broken down with .hive-design as a link to a folder keeps nothing of that folder, and hive names the link", (t) => {
-  const { checkout } = clonedRepo(t);
-  const { folder } = makeWorktree(checkout, CARD);
-  const elsewhere = path.join(path.dirname(checkout), "elsewhere");
-  mkdirSync(elsewhere);
-  writeFileSync(path.join(elsewhere, "id"), "Mine");
-  symlinkSync(elsewhere, path.join(folder, ".hive-design"));
-  assert.throws(
-    () => keepDesign({ card: PARENT, folder }, {}),
-    (error) => error instanceof HiveError && error.message.includes(".hive-design in ") && /is a link.*Remove it/.test(error.message),
-  );
-  const kept = keptDesignFolder(checkout, "LAB-12");
-  for (const made of [kept, `${kept}.new`]) assert.equal(existsSync(made), false, `there is no ${made}`);
-});
+/** Each row is what of the worktree of a card that is broken down stops hive from keeping its design, how it comes to be so, with a folder elsewhere that has the file id, and what hive says of it. */
+const NOT_KEPT: [at: string, what: string, make: (at: string, elsewhere: string) => void, says: RegExp][] = [
+  [".hive-design", "a link to a folder", (at, elsewhere) => symlinkSync(elsewhere, at), /is a link, .*Remove it\./],
+  [".hive-design/project", "a link to a folder", (at, elsewhere) => symlinkSync(elsewhere, at), /is a link, .*Remove it\./],
+  [".hive-design/project/A.dc.html", "a link to a file", (at, elsewhere) => symlinkSync(path.join(elsewhere, "id"), at), /is a link, .*Remove it\./],
+  [".hive-design/project", "a folder that can't be opened", (at) => mkdirSync(at, { mode: 0o000 }), /can't be read.*EACCES.*Let your user open it, or remove it\./],
+];
+
+for (const [at, what, make, says] of NOT_KEPT) {
+  test(`a card that is broken down with ${at} as ${what} keeps nothing, and hive names it`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, CARD);
+    const elsewhere = path.join(path.dirname(checkout), "elsewhere");
+    mkdirSync(elsewhere);
+    writeFileSync(path.join(elsewhere, "id"), "Mine");
+    mkdirSync(path.dirname(path.join(folder, at)), { recursive: true });
+    if (at !== ".hive-design") writeFileSync(path.join(folder, ".hive-design/B.html"), "<html>B</html>"); // So that there is a file to keep.
+    make(path.join(folder, at), elsewhere);
+    try {
+      assert.throws(
+        () => keepDesign({ card: PARENT, folder }, {}),
+        (error) => error instanceof HiveError && error.message.includes(`${at} in ${folder} `) && says.test(error.message),
+      );
+    } finally {
+      if (what.startsWith("a folder")) chmodSync(path.join(folder, at), 0o700); // So that the test's folder can be removed.
+    }
+    const kept = keptDesignFolder(checkout, "LAB-12");
+    for (const made of [kept, `${kept}.new`]) assert.equal(existsSync(made), false, `there is no ${made}`);
+  });
+}
 
 /** Each row is the card of a worktree that is made, and whether it gets a copy of what was kept of LAB-12. */
 const KEPT_COPIES: [what: string, card: string, copied: boolean][] = [

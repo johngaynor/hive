@@ -393,15 +393,16 @@ test("while a step runs the tests, the watch says so, and the log has when they 
   );
 });
 
-/** Each row is where hive test runs, with a `.hive-services.env` in the checkout: at the step after which hand-offs, or by hand with no run, and whether the dispatcher is asked, and whether the file is a link to one elsewhere. */
-const SERVICES_RUNS: [what: string, handoffs: Run["handoffs"] | null, through: boolean, isLink?: true][] = [
+/** Each row is where hive test runs, with a `.hive-services.env` in the checkout: at the step after which hand-offs, or by hand with no run, and whether the dispatcher is asked, and what the file is a link to, when it is one. */
+const SERVICES_RUNS: [what: string, handoffs: Run["handoffs"] | null, through: boolean, linkTo?: "a file" | "nothing"][] = [
   ["at a step whose services are up, the tests run in the checkout, with their addresses, and not through the dispatcher", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false],
-  ["at a step whose services are up, the tests get nothing from the file when it is a link", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, true],
+  ["at a step whose services are up, the tests get nothing from the file when it is a link to a file, and hive says so", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, "a file"],
+  ["at a step whose services are up, the tests get nothing from the file when it is a link to nothing, and hive says so", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, "nothing"],
   ["at a step that has no services, the tests go through the dispatcher, whatever file is in the checkout", [], true],
   ["by hand, the tests go through the dispatcher, whatever file is in the checkout", null, true],
 ];
 
-for (const [what, handoffs, through, isLink] of SERVICES_RUNS) {
+for (const [what, handoffs, through, linkTo] of SERVICES_RUNS) {
   test(`while a dispatcher runs, ${what}`, async (t) => {
     let asked = false;
     await fakeDispatcher(t, (to) => {
@@ -412,9 +413,9 @@ for (const [what, handoffs, through, isLink] of SERVICES_RUNS) {
     const { checkout } = clonedRepo(t);
     const card = makeWorktree(checkout, "A card");
     const file = path.join(card.folder, ".hive-services.env");
-    const written = isLink ? path.join(path.dirname(checkout), "elsewhere.env") : file;
-    writeFileSync(written, "DB_HOST=localhost\nDB_PORT=55001\nPATH=/nowhere\n");
-    if (isLink) symlinkSync(written, file);
+    const written = linkTo === undefined ? file : path.join(path.dirname(checkout), "elsewhere.env");
+    if (linkTo !== "nothing") writeFileSync(written, "DB_HOST=localhost\nDB_PORT=55001\nPATH=/nowhere\n");
+    if (linkTo !== undefined) symlinkSync(written, file);
     if (handoffs !== null) {
       saveRun({ ...newRun("A card", card.folder), handoffs });
       t.after(lockRun(card.folder)!);
@@ -427,7 +428,8 @@ for (const [what, handoffs, through, isLink] of SERVICES_RUNS) {
       assert.equal(ran.status, 1);
       assert.match(ran.stderr, /^The dispatcher didn't take the tests\./);
     } else {
-      assert.deepEqual(ran, { status: 0, stdout: isLink ? ":\n" : "localhost:55001\n", stderr: "The card's services are up, so the tests run here.\n" }, "only the variables of the services are taken from the file");
+      const said = linkTo === undefined ? "" : ".hive-services.env is a link, though, and hive follows no link there, so the tests get no service's address from it.\n";
+      assert.deepEqual(ran, { status: 0, stdout: linkTo === undefined ? "localhost:55001\n" : ":\n", stderr: `The card's services are up, so the tests run here.\n${said}` }, "only the variables of the services are taken from the file");
     }
   });
 }

@@ -111,7 +111,8 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   const factory = inStep ? factoryFor(run) : undefined;
   const step = inStep ? position(factory!, run).next : undefined;
   // The stack is on this Mac, so the tests have to be too. Both are asked, so that a file that the agent writes at a step with none doesn't count.
-  const services = step !== undefined && factory!.steps[step]?.services !== "none" && existsSync(path.join(checkout, SERVICES_FILE)) ? servicesEnv(checkout) : null;
+  const file = step !== undefined && factory!.steps[step]?.services !== "none" ? lstatSync(path.join(checkout, SERVICES_FILE), { throwIfNoEntry: false }) : undefined;
+  const services = file === undefined ? null : servicesEnv(checkout);
   if (services !== null || dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, before it notes or logs a run.
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
@@ -124,6 +125,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     const sayNone = () => console.error("No dispatcher is running, so the tests run here.");
     if (services !== null) console.error("The card's services are up, so the tests run here.");
     else if (dispatcher === null) sayNone();
+    if (file?.isSymbolicLink()) console.error(`${SERVICES_FILE} is a link, though, and hive follows no link there, so the tests get no service's address from it.`);
     const test = async () => {
       const queue = `${inStep ? "card" : "checkout"} ${checkout}`;
       const most = dispatcher !== null && areas.length === 0 ? shardsOf(checkout) : null;
