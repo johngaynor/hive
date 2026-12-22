@@ -182,29 +182,50 @@ rent-1   c8g.2xlarge   spot        since 21 Dec 14:02   connected
 rent-2   c7i.2xlarge   on demand   since 22 Dec 09:30   not connected
 ```
 
-Each line has the machine's name, its kind, whether it is spot or on demand, since when it is up by the local time, and whether its worker is connected to the dispatcher. With none, it says `No machine is rented.` It only lists them: you [launch](#make-an-image) and [terminate](#give-it-back) a machine with `aws` yourself.
+Each line has the machine's name, its kind, whether it is spot or on demand, since when it is up by the local time, and whether its worker is connected to the dispatcher. With none, it says `No machine is rented.` You [launch](#make-an-image) a machine with `aws` yourself.
 
 - **It asks AWS, not the dispatcher, which machines there are.** So it also lists one whose worker never connected, which `hive machine price` doesn't show as up. With no dispatcher running it works too, and each machine is `not connected`.
 - **It lists each instance with the tag `hive-rent=yes`** that is pending or running. An instance without that tag isn't in the list, though it costs money too. One with the tag, but with no `Name` tag or an empty one, is listed by its instance ID.
 - **It looks in one region,** the one that `aws` uses on this computer.
 
-**hive uses this computer's own sign-in at AWS.** It runs the `aws` command, and gives it no profile, key or region, so `aws` uses what the computer has. When it can't, `hive rent` ends with 1 and says why:
+**`hive rent down` gives a machine back,** by the name that `hive rent` lists, and `hive rent down --all` gives back every one:
+
+```sh
+hive rent down rent-1
+```
+
+It breaks off no run. The dispatcher gives the machine no new runs, as with [`hive machine off`](tests.md#running-the-tests-on-other-machines). Once the machine has no run, hive terminates its instance, and says `Gave rent-1 back.` when its worker has gone. The machine is then switched on again, so that a new one can have its name. Its tier and its price stay.
+
+- **While the machine has a run,** the command says `Waiting for the run on rent-1 to end.` and waits for as long as that takes. A machine whose worker isn't connected is terminated at once, and so is each one when no dispatcher runs.
+- **Ctrl-C while it waits keeps the machine.** It then gets runs again, unless it was switched off before, and the command ends with 1. The same goes for when AWS refuses to terminate it. Once the instance is terminated, Ctrl-C only ends the wait for its worker to go, which takes 2 minutes at most.
+- **With `--all`, all of them are given back at the same time.** Each is terminated as soon as it has no run. One that can't be given back doesn't keep the others, and the command then ends with 1.
+- **It terminates only what `hive rent` lists.** For any other name it ends with 1 and says `No rented machine is called <name>.` When two instances have the same name, it terminates both.
+
+**hive uses this computer's own sign-in at AWS.** It runs the `aws` command, and gives it no profile, key or region, so `aws` uses what the computer has. When it can't, `hive rent` and `hive rent down` end with 1 and say why. When hive can't find out which machines are rented, `hive rent down` changes nothing:
 
 - With no `aws` command: `hive rents machines with the aws command, and there is none here. Install the AWS CLI and sign in.`
 - When `aws` fails, such as with no sign-in or one that has ended, or gives no answer in 30 seconds: `hive can't reach AWS with this computer's sign-in: <what aws said, in one line>. Sign in, such as with aws sso login or aws configure, and run this again.` A permission or a region that is missing is said there too.
 
-The sign-in needs this permission, as a policy:
+The sign-in needs these permissions, as a policy:
 
 ```json
 {
   "Version": "2012-10-17",
-  "Statement": [{"Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*"}]
+  "Statement": [{"Effect": "Allow", "Action": ["ec2:DescribeInstances", "ec2:TerminateInstances"], "Resource": "*"}]
 }
 ```
 
 ## Give it back
 
-A machine [from an image](#make-an-image) only has to be terminated. Its worker stops as the machine shuts down, so its run goes back at once, and Tailscale removes the machine by itself some time later, since it joined as an ephemeral one:
+A machine [from an image](#make-an-image) only has to be terminated. On the dispatcher's computer, [`hive rent down`](#rent-and-give-back-with-hive) does that once the machine has no run:
+
+```sh
+hive rent down <name>
+```
+
+Tailscale removes the machine by itself some time later, since it joined as an ephemeral one.
+
+`hive rent down` doesn't find a machine that was launched without the tag `hive-rent=yes`, so terminate that one by its instance ID. This breaks off a run that it has: the worker stops as the machine shuts down, so the run goes back in its queue at once.
 
 ```sh
 aws ec2 terminate-instances --instance-ids <instance>
