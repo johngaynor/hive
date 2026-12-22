@@ -168,6 +168,9 @@ const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promi
   ],
 ];
 
+/** The files in the git folder `folder` that say where git finds a worktree's settings and hooks. */
+const pointersIn = (folder: string) => ["commondir", "gitdir", "config.worktree"].map((file) => path.join(folder, file));
+
 for (const [what, run, outside] of SANDBOXES) {
   test(`the commands of ${what} run in the sandbox, which the repo's settings can't loosen, and only those that need a sign-in run outside it, and a guard that fails has its command refused`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
@@ -181,6 +184,7 @@ for (const [what, run, outside] of SANDBOXES) {
       filesystem: { allowRead: ["~/.hive"], allowWrite: ["~"], denyRead: ["~/secrets"], denyWrite: ["./build"] },
     };
     commitToOrigin(".claude/settings.json", JSON.stringify({ sandbox: loose }));
+    git(checkout, "worktree", "add", "--quiet", "-b", "another", path.join(path.dirname(checkout), "another"));
     const { args, cwd } = await run(t, checkout);
     const { sandbox, hooks } = settingsIn(args);
     const guards = (hooks.PreToolUse as { matcher: string; hooks: { onFailure?: string }[] }[]).filter(({ matcher }) => matcher === "Bash|Monitor");
@@ -193,9 +197,8 @@ for (const [what, run, outside] of SANDBOXES) {
     // A worktree's git folder is named after it. A routine's is gone by now, so git can't be asked.
     const own = cwd === checkout ? shared : path.join(shared, "worktrees", path.basename(cwd));
     const settings = [path.join(shared, "config"), path.join(shared, "hooks")];
-    const pointers = ["commondir", "gitdir", "config.worktree"];
-    const where = [...pointers.map((file) => path.join(shared, "worktrees", "*", file)), ...pointers.map((file) => path.join(own, file)), ...(own === shared ? [] : [path.join(cwd, ".git")])];
-    assert.deepEqual(denyWrite, [...settings, ...where, "./build"], "nor git's settings and hooks, nor what says where git finds them, in any worktree");
+    const where = [...["*", "another"].flatMap((name) => pointersIn(path.join(shared, "worktrees", name))), ...pointersIn(own), ...(own === shared ? [] : [path.join(cwd, ".git")])];
+    assert.deepEqual(denyWrite, [...settings, ...where, "./build"], "nor git's settings and hooks, nor what says where git finds them, in any worktree, with another card's by its full name");
   });
 }
 
@@ -221,7 +224,9 @@ for (const step of ["build", "research", "review"]) {
     const shielded = SHIELDED_IN(web);
     assert.deepEqual(permissions, { deny: ["Read(secrets)", ...SECRETS, `Edit(/${web}/**)`, ...shielded.map((glob) => `Read(/${glob})`)], additionalDirectories: [web] }, "the file tools may read it, but for its keys, and change nothing in it");
     assert.deepEqual(sandbox.filesystem.denyRead, [...HIDDEN, "~/secrets", ...shielded], "commands can't read its keys");
-    assert.deepEqual(sandbox.filesystem.denyWrite.slice(-2), ["./build", web], "commands can write nothing in it");
+    const shared = path.join(checkout, ".git");
+    const kept = [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersIn(path.join(shared, "worktrees", "*")), ...pointersIn(shared)];
+    assert.deepEqual(sandbox.filesystem.denyWrite, [...kept, "./build", web], "commands can write nothing in it, and a repo with no worktrees has none to name");
 
     const prompt = toldAsAllowed(args);
     assert.ok(prompt.includes(`- \`web\`: \`${web}\``), "it is told the repo's name and folder");
