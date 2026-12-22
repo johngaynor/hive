@@ -7,7 +7,7 @@
 // never on every network.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { constants, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { BlockList, isIP, isIPv6 } from "node:net";
 import { homedir, networkInterfaces, totalmem } from "node:os";
 import path from "node:path";
@@ -374,7 +374,10 @@ export function servicesFor(folder: string, services: Services, names: string[])
     addresses.push({ name, recipe: service.recipe, host: LOOPBACK, port, ...(outside === undefined ? {} : { url: `http://${isIPv6(tailnet!) ? `[${tailnet}]` : tailnet}:${outside}` }) });
   }
   ignoreFile(folder, SERVICES_FILE); // With it showing as a change, a merged card's worktree couldn't be removed.
-  writeFileSync(path.join(folder, SERVICES_FILE), addresses.map(({ name, host, port }) => `${envName(name)}_HOST=${host}\n${envName(name)}_PORT=${port}\n`).join(""));
+  const file = path.join(folder, SERVICES_FILE);
+  // What runs in the worktree could make it a link to a file of the user's. So whatever is there goes, and wx follows no link.
+  rmSync(file, { force: true });
+  writeFileSync(file, addresses.map(({ name, host, port }) => `${envName(name)}_HOST=${host}\n${envName(name)}_PORT=${port}\n`).join(""), { flag: "wx" });
   noteApp(folder, appsOf(addresses));
   upIn.set(folder, { names, addresses });
   return addresses;
@@ -689,14 +692,14 @@ const SERVICE_VARIABLE = /^([A-Z0-9_]+_(?:HOST|PORT))=(.*)$/;
 
 /**
  * The host and port of each service that SERVICES_FILE in `folder` has, as
- * variables, or none when it isn't there. Only those of the form that
+ * variables, or none when it isn't there or is a link. Only those of the form that
  * servicesFor writes are taken, since the agent can write the file too, and
  * shouldn't set PATH and such for the tests through it.
  */
 export function servicesEnv(folder: string): Record<string, string> {
   let text: string;
   try {
-    text = readFileSync(path.join(folder, SERVICES_FILE), "utf8");
+    text = readFileSync(path.join(folder, SERVICES_FILE), { encoding: "utf8", flag: constants.O_RDONLY | constants.O_NOFOLLOW });
   } catch {
     return {};
   }

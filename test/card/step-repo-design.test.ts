@@ -1,12 +1,13 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
 import { answered, clonedRepo, fakeClaude, inSpace, linkSecondRepo, newRun } from "../fake-claude.ts";
-import { ARTBOARD, CARD, factory } from "./step-shared.ts";
+import { ARTBOARD, CARD, contentOf, describeTarget, factory, linkTo, refuses } from "./step-shared.ts";
+import type { Target } from "./step-shared.ts";
 
 const PROTOTYPES = "https://claude.ai/design/p/abc/artifact/prototypes";
 
@@ -135,6 +136,49 @@ for (const step of ["plan", "build", "review", "pr"]) {
     });
   }
 }
+
+/** Each row is where in the worktree of a card, in a repo that names a saved prototypes doc, somebody made a link, and the files in the folder that it leads to, the text of the file that it leads to, or null where nothing is there. */
+const LINKS: [link: string, to: Target][] = [
+  [".hive-design", {}],
+  [".hive-design", { "prototypes/project/A.dc.html": "<html>Mine</html>" }],
+  [".hive-design", null],
+  [".hive-design/prototypes", {}],
+  [".hive-design/saved.json", "{}"],
+  [".hive-design/saved.json.new", "Mine"],
+];
+
+for (const [link, to] of LINKS) {
+  test(`with ${link} as a link to ${describeTarget(to)}, a step fails, names the link, and copies no design through it`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", ONLY_PROTOTYPES);
+    const folder = path.join(path.dirname(checkout), "card");
+    git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+    saveDesign(path.join(checkout, ".git/hive-design"), "prototypes", PROTOTYPES, "<html>A</html>");
+    const target = linkTo(folder, link, to);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await assert.rejects(runStep(factory, factory.steps.build!, newRun("Add a tab", folder)), refuses(link));
+    assert.equal(claude.calls().length, 0, "no agent starts");
+    assert.deepEqual(contentOf(target), to, "what it leads to is as it was");
+  });
+}
+
+test("a design that the user saved through a link of theirs to a folder elsewhere is copied in as files, and the next step takes the copy", async (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout, { file: `factory: default\n${ONLY_PROTOTYPES}` });
+  const folder = path.join(path.dirname(checkout), "card");
+  git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+  const elsewhere = path.join(path.dirname(checkout), "designs");
+  saveDesign(elsewhere, "prototypes", PROTOTYPES, "<html>A</html>");
+  mkdirSync(path.join(space, "design"));
+  symlinkSync(path.join(elsewhere, "prototypes"), path.join(space, "design/prototypes"));
+  writeFileSync(path.join(space, "design/saved.json"), readFileSync(path.join(elsewhere, "saved.json")));
+  const done = answered("s1", { status: "done", handoff: "Done." });
+  const claude = fakeClaude(t, [done, done]);
+  for (const step of ["plan", "build"]) await runStep(factory, factory.steps[step]!, newRun("Add a tab", folder));
+  assert.equal(claude.calls().length, 2);
+  assert.ok(lstatSync(path.join(folder, ".hive-design/prototypes")).isDirectory(), "the copy is a folder, not a link");
+  assert.equal(readFileSync(path.join(folder, ".hive-design/prototypes/project/A.dc.html"), "utf8"), "<html>A</html>");
+});
 
 /** Each row is whether the prototypes doc is saved, a card that links an artboard of it, and may link a design of its own as well, and whether the doc is named by the hive.yaml of the repo's space, and saved in its folder, in place of the repo's own. */
 const PROTOTYPE_ARTBOARDS: [what: string, saved: boolean, card: string, bySpace?: true][] = [

@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { keepDesign, keptDesignFolder, ownDesignFolder } from "../../src/repo/design.ts";
@@ -97,6 +97,21 @@ for (const [what, own, kept] of KEEPS) {
     assert.equal(readFileSync(path.join(folderOf, "files/project/A.dc.html"), "utf8"), "<html>A</html>", "what was kept before stays as it is");
   });
 }
+
+test("a card that is broken down with .hive-design as a link to a folder keeps nothing of that folder, and hive names the link", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, CARD);
+  const elsewhere = path.join(path.dirname(checkout), "elsewhere");
+  mkdirSync(elsewhere);
+  writeFileSync(path.join(elsewhere, "id"), "Mine");
+  symlinkSync(elsewhere, path.join(folder, ".hive-design"));
+  assert.throws(
+    () => keepDesign({ card: PARENT, folder }, {}),
+    (error) => error instanceof HiveError && error.message.includes(".hive-design in ") && /is a link.*Remove it/.test(error.message),
+  );
+  const kept = keptDesignFolder(checkout, "LAB-12");
+  for (const made of [kept, `${kept}.new`]) assert.equal(existsSync(made), false, `there is no ${made}`);
+});
 
 /** Each row is the card of a worktree that is made, and whether it gets a copy of what was kept of LAB-12. */
 const KEPT_COPIES: [what: string, card: string, copied: boolean][] = [

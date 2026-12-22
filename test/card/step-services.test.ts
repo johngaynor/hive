@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -13,7 +13,8 @@ import type { StepServices } from "../../src/factory/factory.ts";
 import { cardsShown, runStep } from "../../src/card/step.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { SERVICES_YAML, answered, clonedRepo, commands, event, fakeClaude, fakeDocker, newRun, until } from "../fake-claude.ts";
-import { factory, settingsIn, timer } from "./step-shared.ts";
+import { contentOf, describeTarget, factory, linkTo, settingsIn, timer } from "./step-shared.ts";
+import type { Target } from "./step-shared.ts";
 
 /**
  * Each row is the x-services of a step, in a repo with SERVICES_YAML, what
@@ -85,6 +86,35 @@ for (const [wanted, address, names, hosts, file, said, url] of SERVICES_UP) {
     }
     assert.equal(existsSync(fileOf(checkout, "hive-services-app.txt")), url !== null, "the panel's note of the app");
     assert.deepEqual(settingsIn(claude.calls()[0]!.args).sandbox.network, { allowLocalBinding: true }, "nothing of the repo's own, such as the Docker socket");
+  });
+}
+
+/** Each row is what a link at .hive-services.env leads to, and whether it was made before the step or by what runs as the services come up, such as a container's setup. */
+const FILE_LINKS: [to: Target, when: "before the step" | "as the services come up"][] = [
+  ["Mine", "before the step"],
+  [{ "id": "Mine" }, "before the step"],
+  [null, "before the step"],
+  ["Mine", "as the services come up"],
+  [{ "id": "Mine" }, "as the services come up"],
+  [null, "as the services come up"],
+];
+
+for (const [to, when] of FILE_LINKS) {
+  test(`a link at .hive-services.env to ${describeTarget(to)}, made ${when}, gives way to hive's own file, and what it led to is as it was`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", SERVICES_YAML);
+    fakeDocker(t);
+    const file = path.join(checkout, ".hive-services.env");
+    const target = linkTo(checkout, ".hive-services.env", to);
+    if (when === "as the services come up") {
+      rmSync(file);
+      commands(t, { docker: `case "$*" in *" up "*) ln -s "${target}" "${file}" ;; esac\nPATH="${process.env.PATH}" exec docker "$@"` });
+    }
+    fakeClaude(t, [answered("s1", { status: "done", handoff: "Planned." })]);
+    await runStep(factory, { ...factory.steps.plan!, services: "data" }, newRun("A card", checkout));
+    assert.ok(lstatSync(file).isFile(), "it is a file, not a link");
+    assert.equal(readFileSync(file, "utf8"), "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\n");
+    assert.deepEqual(contentOf(target), to);
   });
 }
 

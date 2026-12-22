@@ -5,8 +5,9 @@ import path from "node:path";
 import { test } from "node:test";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
-import { answered, fakeClaude, newRun } from "../fake-claude.ts";
-import { ARTBOARD, factory } from "./step-shared.ts";
+import { answered, clonedRepo, fakeClaude, newRun } from "../fake-claude.ts";
+import { ARTBOARD, contentOf, describeTarget, factory, linkTo, refuses } from "./step-shared.ts";
+import type { Target } from "./step-shared.ts";
 
 /** Each row is a card that links a design on claude.ai, the links that its agents are told of, and the issue that the card came from, whose folder a chat saves the files into with hive design card, or null for a card that is only text. */
 const DESIGNS: [what: string, card: string, links: string[], issue: string | null][] = [
@@ -79,7 +80,38 @@ test("the agent of a sub-issue is told of the design that was kept of its parent
   assert.doesNotMatch(prompt, /may still be saving/, "no chat saves them");
 });
 
-test("a step's worktree gets the files saved for its card's issue since it was made, and those changed since, and keeps hive's own copies and records", async (t) => {
+const OWN = `LAB-1 Add a tab\n\nLink: https://linear.app/a/issue/LAB-1/x\n\nThe design is at ${ARTBOARD}.`;
+const PART = "LAB-13 Download a CSV\n\nLink: https://linear.app/acme/issue/LAB-13/download\n\nThis card is one part of LAB-12 Orders, https://linear.app/acme/issue/LAB-12/orders. Do only what the card asks.";
+const KEPT = JSON.stringify({ parent: { name: "LAB-12", link: "https://linear.app/acme/issue/LAB-12/orders" }, links: [], at: "2026-12-19T16:46:00.000Z" });
+
+/** Each row is a card, with project/A.dc.html saved for LAB-1 and kept of LAB-12, where in its worktree somebody made a link, and what it leads to. */
+const LINKS: [what: string, card: string, link: string, to: Target][] = [
+  ["that has files saved for its issue", OWN, ".hive-design", {}],
+  ["that has files saved for its issue", OWN, ".hive-design/project", {}],
+  ["that has files saved for its issue", OWN, ".hive-design/project/A.dc.html", "Mine"],
+  ["that is a part of one with files kept", PART, ".hive-design/project", {}],
+  ["that is a part of one with files kept", PART, ".hive-design/kept.json", null],
+  ["that is a part of one with files kept", PART, ".hive-design/kept.json", KEPT],
+  ["with no design", "Add a --json flag", ".hive-design", { "kept.json": KEPT, "id": "Mine" }],
+];
+
+for (const [what, card, link, to] of LINKS) {
+  test(`with ${link} as a link to ${describeTarget(to)}, a step of a card ${what} fails, names the link, and copies and reads nothing through it`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    for (const saved of ["own/LAB-1/project", "cards/LAB-12/files/project"]) {
+      mkdirSync(path.join(checkout, ".git/hive-design", saved), { recursive: true });
+      writeFileSync(path.join(checkout, ".git/hive-design", saved, "A.dc.html"), "<html>A</html>");
+    }
+    writeFileSync(path.join(checkout, ".git/hive-design/cards/LAB-12/kept.json"), KEPT);
+    const target = linkTo(checkout, link, to);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await assert.rejects(runStep(factory, factory.steps.build!, newRun(card, checkout)), refuses(link));
+    assert.equal(claude.calls().length, 0, "no agent starts");
+    assert.deepEqual(contentOf(target), to, "what it leads to is as it was");
+  });
+}
+
+test("a step's worktree gets the files saved for its card's issue since it was made,and those changed since, and keeps hive's own copies and records", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
   const card = `LAB-1 Add a tab\n\nLink: https://linear.app/a/issue/LAB-1/x\n\nThe design is at ${ARTBOARD}.`;
   const write = (folder: string, files: Record<string, string>) => {

@@ -1,10 +1,10 @@
 // Starts hive: run, resume, answer
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileOf } from "../../src/git/git.ts";
-import { API_KEY, answered, clonedRepo, event, fakeClaude, fakeKeychain, leaveSpace, setBilling } from "../fake-claude.ts";
+import { API_KEY, answered, clonedRepo, event, fakeClaude, fakeKeychain, inSpace, leaveSpace, setBilling } from "../fake-claude.ts";
 import { FACTORY, asks, hive, picksUp } from "../fake-cli.ts";
 import type { Stopped } from "../fake-cli.ts";
 import "../leftovers.ts";
@@ -29,6 +29,30 @@ test("a card whose repo was taken out of its space goes on with resume and with 
     assert.match(stdout, /^Running plan, [^]*Text or a number\?/);
   }
   assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder, folder, folder]);
+});
+
+test("with .hive-design in a stopped card's worktree replaced by a link, hive resume fails, names the link, and copies no design to where it leads", (t) => {
+  const claude = fakeClaude(t, [answered("main", { status: "failed", handoff: "It can't be planned." })]);
+  const { checkout } = clonedRepo(t, { space: false });
+  const link = "https://claude.ai/design/p/abc/artifact/prototypes";
+  const space = inSpace(t, checkout, { file: `factory: default\ndesign:\n  prototypes: ${link}\n` });
+  mkdirSync(path.join(space, "design/prototypes/project"), { recursive: true });
+  writeFileSync(path.join(space, "design/prototypes/project/A.dc.html"), "<html>A</html>");
+  writeFileSync(path.join(space, "design/saved.json"), JSON.stringify({ prototypes: { link, at: "2026-12-19T16:46:18.000Z" } }));
+  const folder = `${checkout}-worktrees/a-card`;
+  assert.equal(hive(checkout, "run", FACTORY, "A card").status, 1);
+  const design = path.join(folder, ".hive-design");
+  assert.ok(existsSync(path.join(design, "prototypes/project/A.dc.html")), "the worktree had its copy");
+
+  const elsewhere = path.join(path.dirname(checkout), "elsewhere");
+  mkdirSync(elsewhere);
+  rmSync(design, { recursive: true });
+  symlinkSync(elsewhere, design);
+  const { status, stderr } = hive(folder, "resume");
+  assert.equal(status, 1);
+  assert.ok(stderr.includes(`.hive-design in ${folder} is a link, and hive follows no link there. Remove it.`), stderr);
+  assert.deepEqual(readdirSync(elsewhere), []);
+  assert.equal(claude.calls().length, 1, "no agent starts");
 });
 
 test("a card that stopped since the keychain had no Anthropic key goes on with resume once it has one, and hive prints, saves and logs it nowhere", (t) => {

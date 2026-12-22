@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -392,14 +392,15 @@ test("while a step runs the tests, the watch says so, and the log has when they 
   );
 });
 
-/** Each row is where hive test runs, with a `.hive-services.env` in the checkout: at the step after which hand-offs, or by hand with no run, and whether the dispatcher is asked. */
-const SERVICES_RUNS: [what: string, handoffs: Run["handoffs"] | null, through: boolean][] = [
+/** Each row is where hive test runs, with a `.hive-services.env` in the checkout: at the step after which hand-offs, or by hand with no run, and whether the dispatcher is asked, and whether the file is a link to one elsewhere. */
+const SERVICES_RUNS: [what: string, handoffs: Run["handoffs"] | null, through: boolean, isLink?: true][] = [
   ["at a step whose services are up, the tests run in the checkout, with their addresses, and not through the dispatcher", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false],
+  ["at a step whose services are up, the tests get nothing from the file when it is a link", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, true],
   ["at a step that has no services, the tests go through the dispatcher, whatever file is in the checkout", [], true],
   ["by hand, the tests go through the dispatcher, whatever file is in the checkout", null, true],
 ];
 
-for (const [what, handoffs, through] of SERVICES_RUNS) {
+for (const [what, handoffs, through, isLink] of SERVICES_RUNS) {
   test(`while a dispatcher runs, ${what}`, async (t) => {
     let asked = false;
     await fakeDispatcher(t, (to) => {
@@ -409,7 +410,10 @@ for (const [what, handoffs, through] of SERVICES_RUNS) {
     commands(t, { just: 'echo "$DB_HOST:$DB_PORT"' });
     const { checkout } = clonedRepo(t);
     const card = makeWorktree(checkout, "A card");
-    writeFileSync(path.join(card.folder, ".hive-services.env"), "DB_HOST=localhost\nDB_PORT=55001\nPATH=/nowhere\n");
+    const file = path.join(card.folder, ".hive-services.env");
+    const written = isLink ? path.join(path.dirname(checkout), "elsewhere.env") : file;
+    writeFileSync(written, "DB_HOST=localhost\nDB_PORT=55001\nPATH=/nowhere\n");
+    if (isLink) symlinkSync(written, file);
     if (handoffs !== null) {
       saveRun({ ...newRun("A card", card.folder), handoffs });
       t.after(lockRun(card.folder)!);
@@ -422,7 +426,7 @@ for (const [what, handoffs, through] of SERVICES_RUNS) {
       assert.equal(ran.status, 1);
       assert.match(ran.stderr, /^The dispatcher didn't take the tests\./);
     } else {
-      assert.deepEqual(ran, { status: 0, stdout: "localhost:55001\n", stderr: "The card's services are up, so the tests run here.\n" }, "only the variables of the services are taken from the file");
+      assert.deepEqual(ran, { status: 0, stdout: isLink ? ":\n" : "localhost:55001\n", stderr: "The card's services are up, so the tests run here.\n" }, "only the variables of the services are taken from the file");
     }
   });
 }

@@ -14,6 +14,7 @@ So a design that a card links is read by [a chat in Herdr](your-cards-in-herdr.m
 - **Only reading.** hive gives an agent nothing to publish, change or delete a design with, and it is told not to.
 - **When a file isn't there,** the step asks you, with its name, the link and `hive design card <issue>`, and the card is kept. Have a chat save it into that folder, and answer: the next step gets it.
 - **`.hive-design/` is git's to ignore in the worktree,** through git's own `info/exclude`, so that it shows as no change and the worktree can still be removed once the card has merged. hive adds the line itself, and the agents commit nothing of it.
+- **hive follows no link there.** When `.hive-design` in the worktree is a link, or a folder or file in it that hive is to read or write is one, the step fails before its agent starts, names the link and says to remove it. So nothing that runs in the worktree can have hive copy your own files to where agents read them, or write over one. A card that is broken down then keeps nothing for its sub-issues. Remove the link and run `hive resume`. The folder that a design is saved into, outside the worktree, may be a link of your own: hive copies the files that it leads to.
 
 This needs the chat's Claude Code signed in to a claude.ai account that can open the design, with the `claude-artifacts` server, which an interactive chat has and a step's session has not. With no one signed in, the chat can't read the design, and the step asks.
 
