@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -1898,7 +1899,17 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const outsideFile = path.join(path.dirname(folder), "outside.txt");
   writeFileSync(outsideFile, "A secret\n");
   symlinkSync(outsideFile, path.join(folder, "outside-link")); // A link in the folder to a file outside it.
-  const said = await Promise.all(GUARDED.map(async ([command]) => [command, await guardSays(args, folder, { command })]));
+  // A few at a time, since each has its 30 seconds from when it starts: started all at once, the last ones would spend them waiting for the others.
+  const said: [string, string][] = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: 4 * availableParallelism() }, async () => {
+      while (next < GUARDED.length) {
+        const at = next++;
+        said[at] = [GUARDED[at]![0], await guardSays(args, folder, { command: GUARDED[at]![0] })];
+      }
+    }),
+  );
   const wrong = said.flatMap(([command, says], at) => (says === GUARDED[at]![1] ? [] : [`${command!.slice(0, 100)} is ${says}`]));
   assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says");
   assert.match(await guardWhy(args, folder, { command: "env ksh -c 'ls > x'" }), /how ksh reads .* Run the command in bash/, "a refusal names the shell, and says what to use instead");
