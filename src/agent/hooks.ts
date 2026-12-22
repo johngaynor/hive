@@ -1,8 +1,10 @@
-// Keeps git in an agent's session from running a hook that the agent could have
-// written in a folder of hooks. git takes them from the folder that
-// core.hooksPath names, which husky and similar tools set to one in the repo,
-// and a push or a fetch of the agent's runs outside the sandbox. A hook that
-// git's config defines by itself, as `hook.<name>.command`, isn't looked at here.
+// Keeps git in an agent's session from taking its hooks from a folder in the
+// session's own folder or in the repo's git folder, where the agent can write.
+// git takes them from the folder that core.hooksPath names, which husky and
+// similar tools set to one in the repo, and a push or a fetch of the agent's
+// runs outside the sandbox. The other places that an agent can write, such as
+// Claude Code's temporary folders, aren't looked at here, and neither is a hook
+// that git's config defines by itself, as `hook.<name>.command`.
 
 import { execFileSync } from "node:child_process";
 import { readlinkSync, realpathSync } from "node:fs";
@@ -18,33 +20,41 @@ const entry = (n: number) => ({ key: `GIT_CONFIG_KEY_${n}`, value: `GIT_CONFIG_V
  * The folder that git in a session in `folder`, with the environment `env`, is
  * to take its hooks from, or null when it can go by the settings that it has.
  * `shared` is the git folder that the repo's worktrees share, whose `hooks` git
- * uses when core.hooksPath isn't set. When git would take them from where the
- * agent can write, it gets that `hooks`, which the sandbox keeps from the agent,
- * or /dev/null when that is a link to such a place itself.
+ * uses when core.hooksPath isn't set. When git would take them from a place in
+ * `folder` or `shared` that the agent can write, it gets that `hooks`, which the
+ * sandbox keeps from the agent, or /dev/null when that is a link to such a place
+ * itself.
  */
 export function hooksFor(folder: string, shared: string, env: NodeJS.ProcessEnv): string | null {
   const hooks = path.join(shared, "hooks");
-  const set = hooksPath(folder, env);
-  if (set === "") return null; // It names no folder, so git runs no hooks from one, and someone may have wanted that.
-  if (!canWrite(set ?? hooks, folder, shared)) return null;
+  const set = hooksPath(folder, env, ["--type=path"]);
+  const written = hooksPath(folder, env);
+  if (written === "") return null; // It names no folder, so git runs no hooks from one, and someone may have wanted that.
+  const from = [set || hooks]; // git has no path for an optional folder that isn't there, and uses the shared `hooks` until it is.
+  if (written?.startsWith(OPTIONAL)) from.push(hooksPath(folder, withHooksEntry(env, written.slice(OPTIONAL.length)), ["--type=path"]) ?? "");
+  if (!from.some((place) => canWrite(place, folder, shared))) return null;
   return canWrite(hooks, folder, shared) ? "/dev/null" : hooks;
 }
 
-/** The core.hooksPath that git in `folder` goes by with the environment `env`, which can hold settings too, or undefined when it isn't set. It starts git itself, so that no setting that hive gives its own git counts. */
-function hooksPath(folder: string, env: NodeJS.ProcessEnv): string | undefined {
+/** What a newer git takes before a path in its settings, to go by the path only when something is there. An older one takes it as a part of the path. */
+const OPTIONAL = ":(optional)";
+
+/** The core.hooksPath that git in `folder` goes by with the environment `env`, which can hold settings too, or undefined when git gives none. It is as it is written, or with `--type=path` in `how` as the path that git makes of it. It starts git itself, so that no setting that hive gives its own git counts. */
+function hooksPath(folder: string, env: NodeJS.ProcessEnv, how: string[] = []): string | undefined {
   try {
-    const printed = execFileSync("git", ["config", "--null", "--type=path", "--get", "core.hooksPath"], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env });
+    const printed = execFileSync("git", ["config", "--null", ...how, "--get", "core.hooksPath"], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env });
     return printed.replace(/\0$/, "");
   } catch (error) {
-    if ((error as { status?: number | null }).status === 1) return undefined; // It isn't set. Any other status is a failure.
+    if ((error as { status?: number | null }).status === 1) return undefined; // It isn't set, or git has no path for it. Any other status is a failure.
     throw error;
   }
 }
 
 /**
- * Whether the agent can write what is at `written`, which counts from `folder`,
- * or change where it leads. It can write in `folder` and in `shared`, but for
- * the `hooks` there. So this follows the path one part and one link at a time,
+ * Whether what is at `written`, which counts from `folder`, is in `folder` or in
+ * `shared`, where the agent can write all but the `hooks` of `shared`, or whether
+ * the agent can change there where it leads. No other place that the agent can
+ * write is looked for. So this follows the path one part and one link at a time,
  * since a link in the worktree that leads out of it can be made to lead elsewhere.
  */
 function canWrite(written: string, folder: string, shared: string): boolean {
