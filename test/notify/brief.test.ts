@@ -3,8 +3,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Card } from "../../herdr/mods/hive/cards.ts";
 import type { Account } from "../../herdr/mods/hive/limits.ts";
-import { accountsOf, briefOf, cardsOfRepos, isBrief, usageLine } from "../../src/notify/brief.ts";
+import { accountsOf, briefOf, cardsOfRepos, isBrief, testsOf, usageLine } from "../../src/notify/brief.ts";
 import { HiveError } from "../../src/error.ts";
+import { noteInUse } from "../../src/runner/in-use.ts";
+import { OWN } from "../../src/runner/reach.ts";
+import type { Stand, Stands } from "../../src/runner/stands.ts";
+import { fakeDispatcher } from "../fake-dispatcher.ts";
 
 type Brief = Parameters<typeof briefOf>[0][number];
 
@@ -26,6 +30,8 @@ const account = (name: string | null, weekly: { used: number; resetsAt: number; 
 const ONE = [account("me@acme.test", { used: 56, resetsAt: NOW + 3_600_000, resets: "Mon 6am" })];
 /** The section of Usage that ONE gives. */
 const USAGE = ["", "Usage:", "me@acme.test: Weekly 56% · Mon 6am"];
+/** The block of Tests while no dispatcher runs, for which the brief is given null. */
+const TESTS = ["", "Tests: no dispatcher runs."];
 
 test("isBrief takes both names of the command, with the bot's name after it or spaces around it, and nothing else", () => {
   for (const text of ["/brief", "/executive_brief", "/brief@hive_bot", " /executive_brief@hive_bot \n"]) assert.equal(isBrief(text), true, text);
@@ -46,15 +52,16 @@ const STATUSES: [status: Card["status"], counts: [number, number, number], what:
 test("the brief of one card counts it by its status, and has a line for it only when it needs the human", () => {
   for (const [status, [working, waiting, stuck], what] of STATUSES) {
     const lines = what === null ? ["Nothing needs you."] : [`lab-1-a-card: Title of lab-1-a-card, ${what}`];
-    assert.equal(briefOf([card(status)], ONE, NOW), [agents(working, waiting, stuck), ...USAGE, "", "Needs you:", ...lines].join("\n"), status);
+    assert.equal(briefOf([card(status)], ONE, null, NOW), [agents(working, waiting, stuck), ...USAGE, ...TESTS, "", "Needs you:", ...lines].join("\n"), status);
   }
 });
 
 test("Needs you lists the cards by status as the Dashboard does, then the newest first, by the issue's name where the card has one", () => {
   const cards = [card("See PR", "e", 5), card("Asking", "d", 1), card("Working", "w", 9), card("Asking", "c", 3), card("Stuck", "a", 1, "LAB-7"), card("Approve?", "b", 2), card("No PR", "n", 2)];
-  assert.deepEqual(briefOf(cards, ONE, NOW).split("\n"), [
+  assert.deepEqual(briefOf(cards, ONE, null, NOW).split("\n"), [
     agents(1, 4, 2),
     ...USAGE,
+    ...TESTS,
     "",
     "Needs you:",
     "LAB-7: Title of a, is stuck",
@@ -68,13 +75,13 @@ test("Needs you lists the cards by status as the Dashboard does, then the newest
 
 test("Needs you shows 10 lines at most, and then how many more there are", () => {
   const cards = Array.from({ length: 12 }, (_, i) => card("Asking", `card-${i}`, i));
-  const lines = briefOf(cards, ONE, NOW).split("\n");
+  const lines = briefOf(cards, ONE, null, NOW).split("\n");
   assert.equal(lines[0], agents(0, 12, 0));
-  assert.deepEqual(lines.slice(3 + USAGE.length), [...Array.from({ length: 10 }, (_, i) => `card-${11 - i}: Title of card-${11 - i}, asks a question`), "and 2 more"]);
+  assert.deepEqual(lines.slice(3 + USAGE.length + TESTS.length), [...Array.from({ length: 10 }, (_, i) => `card-${11 - i}: Title of card-${11 - i}, asks a question`), "and 2 more"]);
 });
 
 test("with no cards, the brief counts none and says that nothing needs you", () => {
-  assert.equal(briefOf([], ONE, NOW), [agents(0, 0, 0), ...USAGE, "", "Needs you:", "Nothing needs you."].join("\n"));
+  assert.equal(briefOf([], ONE, null, NOW), [agents(0, 0, 0), ...USAGE, ...TESTS, "", "Needs you:", "Nothing needs you."].join("\n"));
 });
 
 /** Each row is an account, and its line in Usage. */
@@ -91,23 +98,92 @@ test("an account's line in Usage has its weekly figure as the Usage widget has i
   for (const [one, line] of LINES) assert.equal(usageLine(one, NOW), line, JSON.stringify(one));
 });
 
-test("Usage has a line for each account, in their order, between Agents and Needs you", () => {
+test("Usage has a line for each account, in their order, between Agents and Tests", () => {
   const two = [...ONE, account("b@acme.test", { used: 7, resetsAt: NOW + 1, resets: "Fri 1pm" })];
-  assert.deepEqual(briefOf([], two, NOW).split("\n"), [agents(0, 0, 0), "", "Usage:", "me@acme.test: Weekly 56% · Mon 6am", "b@acme.test: Weekly 7% · Fri 1pm", "", "Needs you:", "Nothing needs you."]);
+  assert.deepEqual(briefOf([], two, null, NOW).split("\n"), [agents(0, 0, 0), "", "Usage:", "me@acme.test: Weekly 56% · Mon 6am", "b@acme.test: Weekly 7% · Fri 1pm", ...TESTS, "", "Needs you:", "Nothing needs you."]);
 });
 
 test("when the accounts can't be read, Usage says why in one line, and the rest of the brief is as it was", async () => {
   const usage = await accountsOf(() => Promise.reject(new Error("limits.ts broke\n")));
-  assert.deepEqual(briefOf([card("Asking")], usage, NOW).split("\n"), [
+  assert.deepEqual(briefOf([card("Asking")], usage, null, NOW).split("\n"), [
     agents(0, 1, 0),
     "",
     "Usage:",
     "The accounts' usage can't be read: limits.ts broke",
+    ...TESTS,
     "",
     "Needs you:",
     "lab-1-a-card: Title of lab-1-a-card, asks a question",
   ]);
   assert.deepEqual(await accountsOf(() => Promise.resolve(ONE)), ONE);
+});
+
+/** How a machine called `name` stands at `state`, as the dispatcher says it. */
+const stand = (name: string, state: Stand["state"], more: Partial<Stand> = {}): Stand => ({ name, state, why: null, since: 5, checkout: state === "busy" ? `/code/${name}` : null, isOwn: name === OWN, ...more });
+
+/** Each row is how the machines stand, and the line of Tests then. */
+const STANDS: [what: string, stands: Stands, line: string][] = [
+  [
+    "one machine is off, one busy, one idle and one rented, and AWS has more rented than are connected",
+    {
+      machines: [stand(OWN, "busy"), stand("mini-1", "off", { isOff: true }), stand("mini-2", "idle"), stand("rent-1", "idle", { rented: { price: 1, since: 5, cost: 2 } })],
+      running: [`/code/${OWN}`],
+      waiting: 2,
+      rentedCost: { today: 2, week: 2 },
+      renting: { rented: 3, why: null },
+    },
+    "Tests: 1 of 3 busy, 2 in queue, 1 rented up",
+  ],
+  [
+    "one machine is idle, one unreachable, one switched off with a run that goes on, and one rented and switched off, but connected",
+    {
+      machines: [stand(OWN, "idle"), stand("mini-1", "unreachable", { why: "it has gone" }), stand("mini-2", "busy", { isOff: true }), stand("rent-1", "off", { isOff: true, rented: { price: 1, since: 5, cost: 2 } })],
+      running: ["/code/mini-2"],
+      waiting: 0,
+      rentedCost: { today: 2, week: 2 },
+      renting: { rented: 1, why: null },
+    },
+    "Tests: 1 of 3 busy, 0 in queue, 1 rented up",
+  ],
+  ["the one machine is busy, and the dispatcher is of an older hive", { machines: [stand(OWN, "busy")], running: [`/code/${OWN}`], waiting: 0, rentedCost: undefined }, "Tests: 1 of 1 busy, 0 in queue, 0 rented up"],
+];
+for (const [what, stands, line] of STANDS) {
+  test(`Tests counts the machines, the queue and the rented machines that are up when ${what}`, () => {
+    assert.deepEqual(briefOf([], ONE, stands, NOW).split("\n"), [agents(0, 0, 0), ...USAGE, "", line, "", "Needs you:", "Nothing needs you."]);
+  });
+}
+
+/** Each row is how the dispatcher has this computer, beside another machine that is idle, and how many are busy while a run that it doesn't know of goes on here, and once that has ended. */
+const UNKNOWN_RUN: [state: Stand["state"], during: string, after: string][] = [
+  ["idle", "1 of 2 busy", "0 of 2 busy"],
+  ["off", "0 of 1 busy", "0 of 1 busy"],
+  ["unreachable", "0 of 2 busy", "0 of 2 busy"],
+];
+for (const [state, during, after] of UNKNOWN_RUN) {
+  test(`Tests has ${during} while this computer, which the dispatcher has as ${state}, has a run that it doesn't know of, as the Tests section does`, async (t) => {
+    const workers = [{ name: OWN, state, why: null, since: 5, checkout: null }, { name: "mini", state: "idle", why: null, since: 5, checkout: null }];
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers, waiting: [] })));
+    const line = async () => briefOf([], ONE, await testsOf(), NOW).split("\n").find((one) => one.startsWith("Tests: "));
+    const free = noteInUse("/code/routine")!;
+    assert.equal(await line(), `Tests: ${during}, 0 in queue, 0 rented up`);
+    free();
+    assert.equal(await line(), `Tests: ${after}, 0 in queue, 0 rented up`);
+  });
+}
+
+test("when the dispatcher can't say how its machines stand, Tests says why, whatever the error, and the rest of the brief is as it was", async () => {
+  for (const error of [new HiveError("The dispatcher gave no answer in 5 seconds."), new Error("stands.ts broke\n")]) {
+    const tests = await testsOf(() => Promise.reject(error));
+    assert.deepEqual(briefOf([card("Asking")], ONE, tests, NOW).split("\n"), [
+      agents(0, 1, 0),
+      ...USAGE,
+      "",
+      `Tests: ${error.message.trim()}`,
+      "",
+      "Needs you:",
+      "lab-1-a-card: Title of lab-1-a-card, asks a question",
+    ]);
+  }
 });
 
 test("cardsOfRepos leaves out a repo whose cards can't be read, says why, and gives the others' cards", async () => {
