@@ -185,6 +185,8 @@ interface Word {
   quoted: boolean;
   /** Whether the shell would change it: a variable, a substitution, `$'…'`, a glob, a brace or a tilde. */
   expands: boolean;
+  /** Whether it has a variable or a substitution outside quotes, which bash could split into more words. */
+  splits: boolean;
   /** The commands that its substitutions run. */
   inner: string[];
 }
@@ -231,7 +233,7 @@ export function lex(command: string): Token[] {
   let word: Word | null = null;
   let i = 0;
   const current = (): Word => {
-    word ??= { kind: "word", text: "", raw: "", quoted: false, expands: false, inner: [] };
+    word ??= { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, inner: [] };
     return word;
   };
   const end = () => {
@@ -364,9 +366,13 @@ export function lex(command: string): Token[] {
       w.quoted = true;
       i += 2;
     } else if (char === "$") {
-      dollar(current());
+      const w = current();
+      if (/[\w@*#?$!({-]/.test(command[i + 1] ?? "")) w.splits = true;
+      dollar(w);
     } else if (char === "`") {
-      backtick(current());
+      const w = current();
+      w.splits = true;
+      backtick(w);
     } else {
       const w = current();
       if ("*?[{~".includes(char)) w.expands = true;
@@ -479,7 +485,8 @@ const TOO_MANY = "This command names too many commands within others for hive to
  * folder. `ends` is whether `--` ends the options for sure. It isn't set for
  * `blame`, which also takes options of `git log`, such as `--since`, that would
  * take the `--` as their value. For the same reason, `-L` of `blame` isn't in
- * `next`: the word after it is read too.
+ * `next`, and the word after its `--contents` is read as an option too: such an
+ * option before it could have taken the `-L` or the `--contents` as its value.
  */
 const READS: Record<string, { long: [name: string, value: boolean][]; short: string; next: string; attached: string; longValues: string[]; paths?: { long: string[]; short: string }; ends?: boolean }> = {
   add: { long: [["pathspec-from-file", true]], short: "", next: "", attached: "", longValues: [] },
@@ -516,6 +523,7 @@ const NO_FILE = "git reads no message from a file here: give it with `-m 'a mess
 const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
 const IN_WORKTREE = "git diff compares only what is in the card's folder: name paths inside it, as in `git diff HEAD~1 -- src`";
 const FILE_IN_WORKTREE = "git reads only a file in the card's folder here: name one inside it, as in `git grep -f patterns.txt`, with no `cd` before it in the command, or give it on stdin, as in `git grep -f - <<'EOF'`";
+const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name, and put quotes around one in a value, as in `git commit -m \"$MESSAGE\"` or `git grep -e 'a*'`, since the shell could make another option of it";
 const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
 
 /** The real path of a file, following each link along it, as far as the path is there, and the rest of it as it is written. Null for a path through a link that leads nowhere, which could lead anywhere once its target is made. */
@@ -565,16 +573,21 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
   const args = rest.slice(at + 1);
   /** Whether the value of an option in `paths` is a file that git may not read. Without a value, git itself refuses the option. */
   const barred = (value: Word | undefined) => value !== undefined && value.text !== "-" && (moved || outside(value, place, cwd));
+  /** Whether the shell could change this part of a word, which is an option's name. */
+  const changes = (word: Word, part: string) => word.expands && /[*?[$`]/.test(part);
   for (let i = 0; i < args.length; i++) {
-    const { text, expands } = args[i]!;
+    const { text, expands, splits } = args[i]!;
     if (text === "--" && reads.ends) break;
+    if (reads.paths !== undefined && splits) return `${SPELLED_OUT}.`;
     // A word that the shell could make into an option, as a glob that a file named `-F…` matches.
     if (expands && /^[*?[{$`<>]/.test(text)) return "Start each path with a folder or a name, as in `./*.ts` or `src/*.ts`, and give no variable or substitution where git could take it as an option.";
     if (text.startsWith("--") && text.length > 2) {
       const eq = text.indexOf("=");
       const name = eq < 0 ? text.slice(2) : text.slice(2, eq);
+      if (changes(args[i]!, name)) return `${SPELLED_OUT}.`;
       if (reads.paths?.long.some((long) => long.startsWith(name))) {
-        if (barred(eq < 0 ? args[++i] : { ...args[i]!, text: text.slice(eq + 1) })) return `${FILE_IN_WORKTREE}.`;
+        // The next word isn't skipped, since it is an option when this one is the value of the option before it.
+        if (barred(eq < 0 ? args[i + 1] : { ...args[i]!, text: text.slice(eq + 1) })) return `${FILE_IN_WORKTREE}.`;
         continue;
       }
       const option = reads.long.find(([long]) => long.startsWith(name));
@@ -589,6 +602,8 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
     if (/^-[^-]/.test(text)) {
       for (let j = 1; j < text.length; j++) {
         const letter = text[j]!;
+        // Right after the `-` it could become any option, and later in the word only a short one.
+        if (changes(args[i]!, letter) && (j === 1 || reads.short !== "" || reads.paths?.short)) return `${SPELLED_OUT}.`;
         if (reads.paths?.short.includes(letter)) {
           if (barred(j === text.length - 1 ? args[++i] : { ...args[i]!, text: text.slice(j + 1) })) return `${FILE_IN_WORKTREE}.`;
           break;
@@ -599,7 +614,9 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
           return why(letter === "t" ? "template" : "file");
         }
         if (reads.next.includes(letter)) {
-          if (j === text.length - 1) i++; // Its value is the next word, which is no option or path.
+          if (j < text.length - 1) break;
+          const value = args[++i]; // The next word, which is no option or path, unless the shell makes more words of it.
+          if (reads.paths !== undefined && value?.expands && (value.splits || /^-*[*?[]/.test(value.text))) return `${SPELLED_OUT}.`;
           break;
         }
         if (reads.attached.includes(letter)) break;

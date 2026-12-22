@@ -521,7 +521,42 @@ const GUARDED: [command: string, says: string][] = [
   ["git grep -f outside-link", "refused"],
   ["git grep -e -- -f../outside.txt", "refused"],
   ["git grep -f -- -f../outside.txt", "refused"],
-  ["cd src && git grep -f ../patterns.txt", "refused"],
+  ["cd .. && git grep -f outside.txt", "refused"],
+  ["git grep -e -f../foo", "nothing"],
+  ["git blame --contents package.json README.md", "nothing"],
+  ["git blame --contents - README.md <<'EOF'\nfoo\nEOF", "nothing"],
+  // An option of git log that blame takes, whose value is the next word, whatever that is.
+  ["git blame --since -L --contents=../outside.txt README.md", "refused"],
+  ["git blame --since --contents --contents=../outside.txt README.md", "refused"],
+  ["git blame --since --contents --contents ../outside.txt README.md", "refused"],
+  // A value that the shell changes, which could be any path.
+  ['git grep -f "$HOME/x"', "refused"],
+  ["git grep -f *.txt", "refused"],
+  ['git blame --contents="$HOME/x" README.md', "refused"],
+  // An option that the shell completes, and a value that it doesn't make an option of.
+  ['X=f../outside.txt; git grep -n"$X"', "refused"],
+  ["X=f../outside.txt; git grep -n$X", "refused"],
+  ["git grep -*", "refused"],
+  ['X=tents=../outside.txt; git blame --con"$X" README.md', "refused"],
+  ["git blame --content$'s'=../outside.txt README.md", "refused"],
+  ['X=F../outside.txt; git commit -a"$X"', "refused"],
+  ['X=le=../outside.txt; git commit --fi"$X"', "refused"],
+  ['X=le=../outside.txt; git merge --fi"$X"', "refused"],
+  ['X=-file=../outside.txt; git restore --pathspec-from"$X"', "refused"],
+  ['X=-no-index; git diff -"$X" a b', "refused"],
+  ['git grep -n -e "$X"', "nothing"],
+  ['git grep -ne"$X"', "nothing"],
+  ['git blame --since="$X" README.md', "nothing"],
+  ['git diff -U"$X"', "nothing"],
+  [`git commit -am"$(cat <<'EOF'\nA message\nEOF\n)"`, "nothing"],
+  [`git commit --message="$(cat <<'EOF'\nA message\nEOF\n)"`, "nothing"],
+  // A word that bash splits in more words, or a glob that becomes the names of files, with an option among them.
+  ["X='foo -f../outside.txt'; git grep -e$X", "refused"],
+  ["X='foo -f../outside.txt'; git grep -e $X", "refused"],
+  ["git grep foo`cat words`", "refused"],
+  ["X='1 --contents=../outside.txt'; git blame --since=$X README.md", "refused"],
+  ["git grep -e *", "refused"],
+  ["git grep foo -- $X", "nothing"],
   ["git commit -F - < ../outside.txt", "refused"],
   ["git commit *", "refused"],
   ["git -C .. status", "refused"],
@@ -576,6 +611,8 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
+  for (const command of ["git blame --contents ../outside.txt README.md", "git grep -f ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
+  assert.match(await guardWhy(args, folder, { command: 'git grep -n"$X"' }), /Write each option of git out/, "an option that the shell completes is refused with how to write it");
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);
