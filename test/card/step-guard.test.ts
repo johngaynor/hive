@@ -586,14 +586,39 @@ const GUARDED: [command: string, says: string][] = [
   ["true >&-#'\n'; g'i't commit --allow-empty -F ../outside.txt", "refused"],
   ["g'i't commit --allow-empty -F ../outside.txt 2>&-#'", "refused"],
   ["sh -c \"true >&-#'\n'; g'i't push origin main\"", "refused"],
+  ["sh -c \"true >&-#'\n'; g'i't commit --allow-empty -F ../outside.txt\"", "refused"],
+  // Where no shell can read it, as its heredoc has no end, though bash runs it.
+  ["git push origin main <<EOF", "refused"],
+  ["sh -c 'git push origin main <<EOF'", "refused"],
   // As zsh takes a descriptor before `&>`, and bash an element of an array for one.
   ...WRITES.filter((write) => write.startsWith("&")).map((write): [string, string] => [`git 2${write} /dev/null push origin main`, "refused"]),
   ["git {fd}&>/dev/null push origin main", "refused"],
   ["git 2&>/dev/null commit -F ../outside.txt", "refused"],
   ["git --namespace {a[0]}>/dev/null x push origin main", "refused"],
   ["git --super-prefix {a[0]}>/dev/null x commit --allow-empty -F ../outside.txt", "refused"],
-  // As tcsh reads them, which has no descriptors, and makes `{git}` into `git`.
+  ["{a[0]}>&-git push origin main", "refused"],
+  ["{a[$(git push origin main)]}>/dev/null echo x", "refused"],
+  // As zsh reads them, which takes no element of an array for a descriptor. It alone can read the first.
+  ["x=<->#'\n'; echo {a[0]}$(git push origin main)[0]}>/dev/null #'", "refused"],
+  ["git commit --allow-empty --trailer {a[0]}>>&! /dev/null -F ../outside.txt", "refused"],
+  // As zsh takes `{fd}` before `&>`, and bash takes nothing there.
+  ["git --namespace {fd}&>/dev/null x push origin main", "refused"],
+  ["git commit --allow-empty --trailer 2&>/dev/null -F ../outside.txt", "refused"],
+  // A redirection given to a shell whose way of reading it the guard doesn't know.
   ["tcsh -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
+  ["tcsh -c 'git --namespace 2>/dev/null push origin main'", "refused"],
+  ["tcsh -c 'cat <<-X\n-X\ngit push origin main\nX'", "refused"],
+  ["tcsh -c 'cat <<-X\n-X\ngit commit --allow-empty -F ../outside.txt\nX'", "refused"],
+  ["env csh -c 'cat <<-X\n-X\ngit push origin main\nX'", "refused"],
+  ["sh -c \"tcsh -c 'cat <<-X\n-X\ngit push origin main\nX'\"", "refused"],
+  ["echo $(tcsh -c 'cat <<-X\n-X\ngit push origin main\nX')", "refused"],
+  ["ksh -c '>;/dev/null git push origin main'", "refused"],
+  ["ksh -c 'git >;/dev/null push origin main'", "refused"],
+  ["ksh -c '>;/dev/null git commit --allow-empty -F ../outside.txt'", "refused"],
+  ["/bin/ksh <<< '>;/dev/null git push origin main'", "refused"],
+  ["fish -c '>? /dev/null git push origin main'", "refused"],
+  ["tcsh -c 'ls > x'", "refused"],
+  // tcsh makes `{git}` into `git`.
   ["tcsh -c '{git} push origin main'", "refused"],
   // Braces that the shell leaves as they are, and that another program puts a name in place of.
   ["echo git | xargs -I{} {} push origin main", "refused"],
@@ -608,7 +633,9 @@ const GUARDED: [command: string, says: string][] = [
   ["nice -n <1-9> git commit --allow-empty -F ../outside.txt", "refused"],
   ["nice -n <-> git commit --allow-empty -F ../outside.txt", "refused"],
   ["timeout <1-9> git diff outside-link README.md", "refused"],
+  ["x=<->#'\n'; git diff link<1-9> README.md #'", "refused"],
   // As dash reads `&>`, which ends the command before it.
+  ["true &>/dev/null git push origin main", "refused"],
   ["sh -c 'true &>/dev/null git commit --allow-empty -F ../outside.txt'", "refused"],
   ["sh -c 'true &>>log.txt git commit --allow-empty -F ../outside.txt'", "refused"],
   ["sh -c 'true &>/dev/null git push origin main'", "refused"],
@@ -643,6 +670,10 @@ const GUARDED: [command: string, says: string][] = [
   ["time git commit -m 'use > ! here'", "nothing"],
   ["git diff -S '<Button' -- src", "nothing"],
   ["cd src && git diff 2>/dev/null", "nothing"],
+  ["echo $(cd src && git diff --stat 2>/dev/null)", "nothing"],
+  ["bash -c 'cd src && git diff 2>/dev/null'", "nothing"],
+  ["{fds[0]}>/dev/null git status", "nothing"],
+  ["tcsh -c 'echo hello' 2>/dev/null", "nothing"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
