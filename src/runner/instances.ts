@@ -124,6 +124,9 @@ async function giveOneBack(name: string, ids: string[], how: GivingBack): Promis
 /** Whether what went wrong is for the person who runs hive: a HiveError, or a file or a command that the system refused. Anything else is a bug. */
 const isSaid = (error: unknown): error is Error => error instanceof HiveError || (error as NodeJS.ErrnoException).syscall !== undefined;
 
+/** What it says, with a full stop, which the system's own errors have none of. */
+const asSentence = ({ message }: Error) => message.replace(/\.?$/, ".");
+
 /** Switches the machine off when it has a worker that is there or has a run, and gives back the dispatcher's name for it, or null when it has none or no dispatcher runs. It waits for a dispatcher that is starting again, since a run goes on meanwhile. */
 async function switchedOff(name: string, { stop, every = EVERY, patience = PATIENCE }: GivingBack): Promise<string | null> {
   const end = Date.now() + patience;
@@ -138,7 +141,7 @@ async function switchedOff(name: string, { stop, every = EVERY, patience = PATIE
       }
       if (stands !== null || !isAround()) return null;
     } catch (error) {
-      if (!(error instanceof HiveError) || dispatcherHere() !== null || !isAround()) throw error; // Without one that can be asked, it may only have ended just now, to start again.
+      if (!(error instanceof HiveError) || dispatcherHere() !== null) throw error; // Otherwise the dispatcher has ended since it was asked, and the next look says whether it is starting again.
     }
     if (Date.now() >= end) throw notBack(patience);
     await pause(every, stop);
@@ -161,7 +164,7 @@ async function freed(name: string, worker: string): Promise<string> {
     return isOffNow(name) || held.length > 0 ? await onAgain(worker, false) : unread;
   } catch (error) {
     if (!isSaid(error)) throw error;
-    return error.message;
+    return `${asSentence(error)} It may still get no test runs, and hive machine on ${asArgument(worker)} switches it on then.`;
   }
 }
 
@@ -201,9 +204,9 @@ async function onAgain(name: string, isKept: boolean): Promise<string> {
     if (isKept && held.length > 0) keepHeld(held);
   } catch (error) {
     if (!isSaid(error)) throw error;
-    return `It still gets no test runs, and can't be switched on: ${error.message.replace(/\.?$/, ".")} hive machine on ${asArgument(name)} does that later.`;
+    return `It still gets no test runs, and can't be switched on: ${asSentence(error)} hive machine on ${asArgument(name)} does that later.`;
   }
-  const stands = !isKept ? "" : held.length > 0 ? "It is held, as it was." : "It gets test runs again.";
+  const stands = !isKept ? "" : held.length > 0 ? "It is held, as it was." : unread === "" ? "It gets test runs again." : "It is switched on again.";
   return `${stands} ${unread}`.trim();
 }
 

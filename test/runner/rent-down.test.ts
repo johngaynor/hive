@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
@@ -239,7 +239,7 @@ for (const [what, workers, why, ids] of UNSWITCHED) {
 /** Each row is the file that is a folder instead, so that it can't be read or written, what is given back, the workers, whether AWS refuses, what is printed, what is said on stderr for the path of that file, the IDs that aws was to terminate, and those that are off after it. */
 const UNREADABLE: [what: string, file: string, which: string, workers: () => object[], refuses: boolean, stdout: string[], stderr: (file: string) => string, ids: string[], off: string[] | null][] = [
   ["held can't be read, and no worker is connected", "held", "--all", () => [], false, ["Gave rent-1 back.", "Gave rent-2 back."], (file) => ["rent-1", "rent-2"].map((name) => `${name} was given back. ${unheld(file)}\n`).join(""), ["i-01", "i-02"], []],
-  ["held can't be read, and AWS refuses", "held", "rent-1", () => [free()], true, [], (file) => `${REFUSED}rent-1 wasn't given back. It gets test runs again. ${unheld(file)}\n`, ["i-01"], []],
+  ["held can't be read, and AWS refuses", "held", "rent-1", () => [free()], true, [], (file) => `${REFUSED}rent-1 wasn't given back. It is switched on again. ${unheld(file)}\n`, ["i-01"], []],
   ["off can't be read", "off", "rent-1", () => [worker("ubuntu@rent-1", "idle", true, false)], false, [], (file) => `Which machines are switched off can't be told, since ${file} can't be read: EISDIR: illegal operation on a directory, read\nrent-1 wasn't given back.\n`, [], null],
   ["off can't be written", "off.new", "rent-1", () => [worker("ubuntu@rent-1", "idle")], false, [], (file) => `EISDIR: illegal operation on a directory, open '${file}'\nrent-1 wasn't given back.\n`, [], []],
 ];
@@ -378,18 +378,31 @@ function away(holds: boolean, isRecent: boolean): () => void {
   return () => files.reverse().forEach((file) => renameSync(`${file}.away`, file));
 }
 
-for (const holds of [true, false]) {
-  test(`a machine isn't terminated while a dispatcher starts again that ${holds ? "holds its lock" : "has just let go of its lock"}, and its run goes on to its end`, async (t) => {
+/** Each row is whether the dispatcher holds its lock while it is away, and whether it goes only once it has said how the machine stands, before hive switches the machine off. */
+const RESTARTS: [what: string, holds: boolean, hasAnswered: boolean][] = [
+  ["holds its lock", true, false],
+  ["has just let go of its lock", false, false],
+  ["holds its lock, and went once it had said that the machine has a run", true, true],
+  ["has just let go of its lock, and went once it had said that the machine has a run", false, true],
+];
+
+for (const [what, holds, hasAnswered] of RESTARTS) {
+  test(`a machine isn't terminated while a dispatcher starts again that ${what}, and its run goes on to its end`, async (t) => {
     let calls = (): AwsCall[] => [];
     let isOver = false;
-    await answering(t, () => (terminated(calls()).length > 0 ? [] : isOver ? FREE() : HAS()));
+    let back: (() => void) | undefined;
+    await answering(t, () => {
+      const now = terminated(calls()).length > 0 ? [] : isOver ? FREE() : HAS();
+      back ??= away(holds, !holds); // Its answer still arrives.
+      return now;
+    });
     calls = fakeAws(t, { prints: SOME });
-    const back = away(holds, !holds);
+    if (!hasAnswered) back = away(holds, !holds);
     const said: string[] = [];
     const giving = giveBackHere({}, said);
     await setTimeout(1000);
-    assert.deepEqual([said, terminated(calls())], [[], []]);
-    back();
+    assert.deepEqual([said, terminated(calls()), offNow()], [[], [], []]);
+    back!();
     await until("it waits for the run", () => said.length > 0);
     assert.deepEqual([said, terminated(calls()), offNow()], [[WAITING], [], ["ubuntu@rent-1"]]);
     isOver = true;
@@ -397,6 +410,55 @@ for (const holds of [true, false]) {
     assert.deepEqual([said, terminated(calls()), offNow()], [[WAITING, GAVE], ["i-01"], []]);
   });
 }
+
+test("a machine is terminated when the dispatcher ends for good once it has said how the machine stands", async (t) => {
+  let isAway = false;
+  await answering(t, () => {
+    const now = HAS();
+    if (!isAway) away(false, false);
+    isAway = true;
+    return now;
+  });
+  const calls = fakeAws(t, { prints: SOME });
+  assert.deepEqual(await giveBackHere(), [GAVE]);
+  assert.deepEqual([isAway, terminated(calls()), offNow()], [true, ["i-01"], []]);
+});
+
+/** Each row is how long ago the dispatcher that ran last did something, and between which times the machine is given back, all in seconds. */
+const STOPPED_AGO: [ago: number, least: number, most: number][] = [
+  [7, 2.5, 20],
+  [11, 0, 5],
+];
+
+for (const [ago, least, most] of STOPPED_AGO) {
+  test(`with a dispatcher that stopped ${ago} seconds ago and doesn't start again, a machine is terminated ${least === 0 ? "at once" : "once 10 seconds are over"}`, async (t) => {
+    ownHome(t, "exit 0");
+    const calls = fakeAws(t, { prints: SOME });
+    const began = Date.now();
+    mkdirSync(path.dirname(dispatcherFile("did.jsonl")), { recursive: true });
+    writeFileSync(dispatcherFile("did.jsonl"), "");
+    utimesSync(dispatcherFile("did.jsonl"), began / 1000 - ago, began / 1000 - ago);
+    assert.deepEqual(await giveBackHere(), [GAVE]);
+    const took = (Date.now() - began) / 1000;
+    assert.ok(took >= least && took < most, `it took ${took} seconds`);
+    assert.deepEqual(terminated(calls()), ["i-01"]);
+  });
+}
+
+test("Ctrl-C while hive waits for a dispatcher that starts again keeps the machine at once", async (t) => {
+  await answering(t, HAS);
+  const calls = fakeAws(t, { prints: SOME });
+  away(true, false);
+  const stop = new AbortController();
+  const giving = failsWith(giveBackHere({ patience: 20_000, stop: stop.signal }), "hive was stopped.\nrent-1 wasn't given back.");
+  await until("aws has said which machines there are", () => calls().length > 0);
+  await setTimeout(1000);
+  const stopped = Date.now();
+  stop.abort();
+  await giving;
+  assert.ok(Date.now() - stopped < 5000, `it took ${Date.now() - stopped} ms`);
+  assert.deepEqual([terminated(calls()), offNow()], [[], []]);
+});
 
 const NOT_BACK = "The dispatcher is starting or stopping, and gave no answer in 0.5 seconds.";
 
@@ -486,5 +548,41 @@ for (const [what, answers, isHeld, looks, failure] of AFTER) {
     assert.ok(offs.length >= looks, `it was asked ${offs.length} times`);
     assert.ok(offs.every((names) => names.includes("ubuntu@rent-1")), "it is off for as long as hive waits");
     assert.deepEqual([offNow(), namesNow("held")], [failure === null ? [] : ["ubuntu@rent-1"], isHeld ? ["ubuntu@rent-10"] : []]);
+  });
+}
+
+const CANT_SWITCH = (why: string) => `It still gets no test runs, and can't be switched on: EISDIR: illegal operation on a directory, ${why}. hive machine on ubuntu@rent-1 does that later.`;
+
+/** Each row is the file that is a folder from the moment that aws is to terminate the instance, so that it can't be read or written, whether the machine was held, whether AWS refuses, and what is said then of the machine, for the path of that file. */
+const BREAKS: [what: string, file: string, isHeld: boolean, refuses: boolean, how: (file: string) => string][] = [
+  ["given back, and off can't be read", "off", false, false, (file) => `Which machines are switched off can't be told, since ${file} can't be read: EISDIR: illegal operation on a directory, read. It may still get no test runs, and hive machine on ubuntu@rent-1 switches it on then.`],
+  ["given back, and off can't be written", "off.new", false, false, (file) => CANT_SWITCH(`open '${file}'`)],
+  ["given back, and held can't be read", "held", false, false, (file) => unheld(file)],
+  ["given back, and held can't be written", "held.new", true, false, (file) => CANT_SWITCH(`open '${file}'`)],
+  ["kept, and off can't be read", "off", false, true, () => CANT_SWITCH("read")],
+  ["kept, and off can't be written", "off.new", false, true, (file) => CANT_SWITCH(`open '${file}'`)],
+];
+
+for (const [what, file, isHeld, refuses, how] of BREAKS) {
+  test(`hive says how a machine with a worker stands that is ${what} by then`, async (t) => {
+    let calls = (): AwsCall[] => [];
+    let folder = "";
+    await answering(t, () => {
+      if (terminated(calls()).length === 0) return [free()];
+      if (folder === "") {
+        folder = path.join(path.dirname(dispatcherFile("off")), file);
+        rmSync(folder, { force: true });
+        mkdirSync(folder);
+      }
+      return [];
+    });
+    if (isHeld) writeNames("held", "ubuntu@rent-1");
+    calls = fakeAws(t, { prints: SOME }, refuses ? REFUSES : undefined);
+    const said: string[] = [];
+    const failure = await giveBackHere({}, said).then(() => null, (error: Error) => error);
+    assert.ok(failure instanceof HiveError, String(failure));
+    assert.equal(failure.message, refuses ? `${REFUSED}rent-1 wasn't given back. ${how(folder)}` : `rent-1 was given back. ${how(folder)}`);
+    assert.deepEqual([said, terminated(calls())], [refuses ? [] : [GAVE], ["i-01"]]);
+    if (file === "held") assert.deepEqual(offNow(), []);
   });
 }
