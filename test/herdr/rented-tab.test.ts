@@ -3,14 +3,18 @@
 // draws of that, to the character, and when it reads.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { promisify } from "node:util";
 import { rentedNow } from "../../herdr/mods/hive/rented.ts";
-import { OWN } from "../../src/runner/reach.ts";
+import { OWN, dispatcherFile } from "../../src/runner/reach.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
+import { fakeAws } from "../fake-aws.ts";
+import type { AwsAnswer } from "../fake-aws.ts";
 import { setEnv } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
@@ -54,6 +58,45 @@ test("rented.ts gives no cost while no dispatcher runs", async (t) => {
   setEnv(t, "HOME", home);
   assert.deepEqual(await rentedNow(), { machines: [], cost: null });
 });
+
+const LOW = ": the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.";
+const LOW_UNTIL = `The level is low until 22 Dec 16:02, and then off${LOW}\n1 machine is rented.`;
+const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back as soon as it has no run.\nNo machine is rented.\nNo dispatcher is running, so this counts once one runs.";
+const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.";
+const NO_AWS = "hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.";
+const ANSWERED_500 = "The dispatcher didn't say how its machines stand. It answered with 500.";
+/** What a dispatcher with a rented machine answers, when that is how it rents. */
+const renting = (rented: number | null, why: string | null) => ({ workers: [worker(OWN), worker("mini-1", { rented: RENTED })], waiting: [], rentedCost: COST, renting: { rented, why } });
+const ONE_UP = { machines: [row("mini-1")], cost: COST };
+
+/** Each row is the file with the level, or null for none, what the dispatcher answers, or 500 for an error, or null when none runs, what aws answers, what rented.ts prints, with ~ for the test's home folder, and how often it calls aws. */
+const PRINTS: [what: string, file: string | null, dispatcher: object | 500 | null, aws: AwsAnswer, prints: object, calls: number][] = [
+  ["off when none was set and no dispatcher runs", null, null, "never", { level: { level: "off", text: OFF }, machines: [], cost: null }, 0],
+  ["until when a level for a while holds, and which one is next", "low 2099-12-22T10:32:00.000Z\noff\n", renting(1, null), "never", { level: { level: "low", text: LOW_UNTIL }, ...ONE_UP }, 0],
+  ["why the dispatcher can't reach AWS", "low\n", renting(null, NO_AWS), "never", { level: { level: "low", text: `The level is low${LOW}\nHow many machines are rented can't be told.\n${NO_AWS}` }, ...ONE_UP }, 0],
+  ["why it can't reach AWS itself when no dispatcher runs", "low\n", null, { says: "Unable to locate credentials" }, { level: { level: "low", text: `The level is low${LOW}\nHow many machines are rented can't be told.\n${NO_AWS}\nNo dispatcher is running, so this counts once one runs.` }, machines: [], cost: null }, 1],
+  ["the level beside why the dispatcher can't say how its machines stand", "low\n", 500, { prints: { Reservations: [] } }, { level: { level: "low", text: `The level is low${LOW}\nNo machine is rented.\n${ANSWERED_500}` }, problem: ANSWERED_500 }, 1],
+  ["a sign for each control character in what aws says", "low\n", null, { says: "\u001b[31mNo\u0007 sign-in\u001b[0m" }, { level: { level: "low", text: `The level is low${LOW}\nHow many machines are rented can't be told.\n${NO_AWS.replace("Unable to locate credentials", "␛[31mNo␇ sign-in␛[0m")}\nNo dispatcher is running, so this counts once one runs.` }, machines: [], cost: null }, 1],
+  ["a sign for each control character in what the dispatcher says, of AWS and of a machine", "low\n", { ...renting(null, "\u001b[31mNo sign-in"), workers: [worker(OWN), worker("mini-1", { state: "unreachable", why: "\u001b[31mno just", rented: RENTED })] }, "never", { level: { level: "low", text: `The level is low${LOW}\nHow many machines are rented can't be told.\n␛[31mNo sign-in` }, machines: [row("mini-1", { state: "unreachable", text: "unreachable", more: "can't run the tests: ␛[31mno just" })], cost: COST }, 0],
+  ["why the level can't be read, beside the machines", "fast\n", renting(1, null), "never", { level: { level: null, text: NO_LEVEL }, ...ONE_UP }, 0],
+];
+for (const [what, file, dispatcher, aws, prints, calls] of PRINTS) {
+  test(`rented.ts prints ${what}`, async (t) => {
+    if (dispatcher === null) {
+      const home = mkdtempSync(path.join(tmpdir(), "hive-home-"));
+      t.after(() => rmSync(home, { recursive: true }));
+      setEnv(t, "HOME", home);
+      mkdirSync(path.dirname(dispatcherFile("rent-level")), { recursive: true });
+    } else await fakeDispatcher(t, (to) => to.writeHead(dispatcher === 500 ? 500 : 200).end(JSON.stringify(dispatcher === 500 ? {} : dispatcher)));
+    if (file !== null) writeFileSync(dispatcherFile("rent-level"), file);
+    setEnv(t, "TZ", "Asia/Kolkata");
+    const called = fakeAws(t, aws);
+    // Not execFileSync, since the dispatcher answers from this process.
+    const { stdout } = await promisify(execFile)(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/rented.ts")], { timeout: 60_000, killSignal: "SIGKILL" });
+    assert.deepEqual(JSON.parse(stdout.replaceAll(process.env.HOME!, "~")), prints);
+    assert.equal(called().length, calls);
+  });
+}
 
 const stack = (active: string) => ({ id: "right-body", active, children: [] });
 const says = (data: object) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
@@ -99,7 +142,7 @@ const NOT_JSON = (() => {
   }
 })();
 
-/** Each row is how rented.ts ended, all that the tab says then, and the tooltip of its first line, if any. */
+/** Each row is how rented.ts ended, all that the tab says then, and the tooltip of the line with the totals, or of what is there in place of it, if any. */
 const DRAWN: [what: string, said: object, texts: string[], tip?: string][] = [
   ["two machines at 0.357 are up", GOOD, ["2 up · $0.71 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1"), ...cells("mini-2")]],
   ["one is up", says({ machines: [up("mini-1", { price: 2 })], cost: { today: 0, week: 1234.5 } }), ["1 up · $2.00 an hour · today at least $0.00 · 7 days at least $1234.50", ...HEADS, ...cells("mini-1", "$2")]],
@@ -110,6 +153,10 @@ const DRAWN: [what: string, said: object, texts: string[], tip?: string][] = [
   ["rented.ts ends without a word, as when it is killed", { code: 137, stdout: "", stderr: "" }, [CANT], "node ended with 137"],
   ["rented.ts prints no JSON", { code: 0, stdout: "not json", stderr: "" }, [CANT], NOT_JSON],
   ["node can't be started", Promise.reject(new Error("No such program: node")), [CANT], "No such program: node"],
+  ["a level is set for a while", says({ level: { level: "low", text: LOW_UNTIL }, machines: [up("mini-1")], cost: COST }), [LOW_UNTIL, "1 up · $0.36 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1")]],
+  ["no dispatcher runs, and the level is off", says({ level: { level: "off", text: OFF }, machines: [], cost: null }), [OFF, CANT]],
+  ["the level is known, and the dispatcher can't say how its machines stand", says({ level: { level: "low", text: LOW_UNTIL }, problem: REASON }), [LOW_UNTIL, CANT], REASON],
+  ["the level can't be read", says({ level: { level: null, text: NO_LEVEL }, machines: [up("mini-1")], cost: COST }), [NO_LEVEL, "1 up · $0.36 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1")]],
 ];
 for (const [what, said, texts, tip] of DRAWN) {
   if (said instanceof Promise) said.catch(() => {}); // It is only awaited once its test runs.
@@ -125,7 +172,7 @@ for (const [what, said, texts, tip] of DRAWN) {
     const line = ids.get("rented-line");
     assert.equal("tip" in line ? line.tip : undefined, tip); // Any name that isn't there reads as a method of the kit's.
     assert.deepEqual([...ids].filter(([, element]) => "click" in element).map(([id]) => id), []);
-    assert.deepEqual(world.asked, Array.from({ length: 2 }, () => ["node", ["/home/herdr/mods/hive/rented.ts"]]));
+    assert.deepEqual(world.asked, Array.from({ length: 2 }, () => ["node", ["/home/herdr/mods/hive/rented.ts"], { timeout: 40_000 }]));
   });
 }
 
