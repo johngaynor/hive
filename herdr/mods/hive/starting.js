@@ -1,12 +1,18 @@
 // How Start on an issue runs hive run, and what a press of it means for the
-// issue's row. It imports nothing of Herdr's, so that the tests can run it.
+// issue's row, and how Start on a routine runs hive do. It imports nothing of
+// Herdr's, so that the tests can run it.
 
 /** How long a row still says that it is starting once hive run has ended well, in ms. The panel sees the card within about five seconds. */
 export const SHOWS_MS = 20_000;
 
-/** The key of a press of Start, which is of one issue from one `folder`, a repo's or that of a space with several, since you can go to another space meanwhile. */
+/** The key of a press of Start, which is of one issue, or one routine's row, from one `folder`, a repo's or that of a space with several, since you can go to another space meanwhile. */
 export function pressKey(folder, identifier) {
   return `${folder} ${identifier}`;
+}
+
+/** The folder that hive run starts an issue from, and hive do a routine: the main folder of the repo that was read as `at`, or that of the space when it has several repos. There, hive run goes by the issue's `Repo/` label, and hive do by `--repo`. */
+export function startsIn(at) {
+  return at.repo ?? at.across?.folder;
 }
 
 /**
@@ -26,7 +32,7 @@ export function startOf(press, now) {
 const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 
 /**
- * The program and its arguments that run `command`, a hive run, in `folder`.
+ * The program and its arguments that run `command`, a hive run or a hive do, in `folder`.
  * It exits as hive does, and prints on stderr only what hive does.
  *
  * By way of your shell, since an app opened from the Dock has none of what the
@@ -35,8 +41,8 @@ const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
  * syntax, such as fish. Those files may go to another folder, so the sh goes
  * back to this one.
  *
- * HIVE_CHAT has hive end once the card is under way, which then runs on by
- * itself, also when Herdr is closed.
+ * HIVE_CHAT has hive end once the card or the routine is under way, which then
+ * runs on by itself, also when Herdr is closed.
  *
  * What hive says goes through a file. What the shell's files print goes
  * nowhere, and a program that they leave running has no pipe to hold open,

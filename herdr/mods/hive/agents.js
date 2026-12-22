@@ -31,7 +31,7 @@ import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
 import { ACROSS_SAMPLES, Issues, MONO, READ, SAMPLES, SAMPLE_STARTS, activeSpace, body as issuesBody, chainsBody, dependenciesBody, numberWidth } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
-import { SHOWS_MS, pressKey, startOf, startWith } from "./starting.js";
+import { SHOWS_MS, pressKey, startOf, startWith, startsIn } from "./starting.js";
 import { small, tag } from "./switch.js";
 import { age, goTo, tabFor } from "./tabs.js";
 import { NO_REPO } from "./watching.js";
@@ -260,11 +260,6 @@ export function unreadNote({ repo, problem, noRepo }) {
   if (repo === undefined) return "Looking for cards.";
   if (repo === null) return noRepo ?? "Open a terminal in a repo to see its cards.";
   return null;
-}
-
-/** The folder that hive run starts an issue from: the main folder of the repo that was read as `at`, or that of the space when it has several repos, where hive goes by the issue's `Repo/` label. */
-function startsIn(at) {
-  return at.repo ?? at.across?.folder;
 }
 
 /** Why no issue can be started in the repo, or the space with several, that was read as `at`, or null. Just after you go to another space, that is still the one before, which the issues that show aren't for. */

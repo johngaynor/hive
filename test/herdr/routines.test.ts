@@ -42,7 +42,7 @@ for (const [what, at, rows, stops = {}] of ROWS) {
 }
 
 /** What the panel reads in the folder of a space with several repos. */
-const SEVERAL = { repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo.", cards: [], space: "s1" };
+const SEVERAL = { repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo.", across: { folder: "/s", teams: [], repos: [], unread: [] }, cards: [], space: "s1" };
 
 /** Each row is where two routines run, what the panel read there, and the repo that each has in its row's Tag, or null for none. */
 const STOP_ON: [where: string, seen: object, repos: (string | null)[]][] = [
@@ -117,6 +117,8 @@ const CAN = [
 ];
 const START = ["node", "/hive/src/cli.ts", "do"];
 const SEEN = { repo: "/code/api", cards: [], space: "s1", routines: { running: [], ended: [], can: CAN, start: START } };
+/** The same in the folder of a space with two repos, of which only web's hive.yaml names a place for a routine's card. */
+const SEEN_ACROSS = { ...SEVERAL, routines: { running: [], ended: [], can: [["api", null], ["web", "LAB"]].flatMap(([repo, issues]) => CAN.map((routine) => ({ ...routine, repo, issues }))), start: START, issues: null, unread: [] } };
 
 /** The Routines tab of a fresh view over what the panel read as `seen`, and what a person does to it. */
 async function routinesTab(seen: object = SEEN) {
@@ -132,8 +134,11 @@ async function routinesTab(seen: object = SEEN) {
       const button = draw().ids.get(`routine-start-${name}`);
       return button === undefined ? null : "click" in button;
     },
-    /** What the routine's row says below what it does, and in which colour. */
-    says: (name = "flaky-tests") => read(draw().ids.get(`routine-can-${name}`)).texts.slice(2, -1),
+    /** What the routine's row says below what it does and the card it can make, and in which colour. */
+    says: (name = "flaky-tests") => {
+      const { texts } = read(draw().ids.get(`routine-can-${name}`));
+      return texts.slice(texts.findIndex(({ text }) => CAN.some(({ description }) => description === text)) + 1, -1).filter(({ text }) => !text.startsWith("Can make a card"));
+    },
   };
 }
 
@@ -156,28 +161,51 @@ for (const [issues, rows] of START_ROWS) {
   });
 }
 
-test("Start on a routine runs hive do for it once in the repo's folder, however often it is clicked, and can be pressed again once that has ended, or says why in red when it failed", async () => {
-  const { draw, can, says } = await routinesTab();
-  const before = draw();
-  const cxs = [context(), context()];
-  for (const cx of cxs) {
-    before.ids.get("routine-start-flaky-tests").click({}, cx); // The second can come before the button is drawn as dimmed.
-    cx.open = false;
+test("in the folder of a space with two repos, the Routines tab has a row with Start for each routine of each, by repo and then by name, with its repo's name in a Tag, and where its card goes by its own repo's hive.yaml", async () => {
+  const { draw } = await routinesTab(SEEN_ACROSS);
+  const { ids, texts } = draw();
+  assert.deepEqual(texts.slice(0, -1).map(({ text }) => text), [
+    "api", "flaky-tests", "Runs the tests many times.", "Start",
+    "api", "security", "Looks for vulnerabilities.", "Start",
+    "web", "flaky-tests", "Runs the tests many times.", "Can make a card in LAB and start it, or add to its open issue.", "Start",
+    "web", "security", "Looks for vulnerabilities.", "Start",
+  ]);
+  for (const repo of ["api", "web"]) {
+    const tag = ids.get(`routine-can-repo-${repo} flaky-tests`);
+    assert.deepEqual([read(tag).texts[0]!.text, tag.tip, tag.high, tag.fill], [repo, repo, 18, "surface"]);
   }
-  assert.deepEqual(world.asked, [[...startWith([...START, "flaky-tests"], "/code/api"), { cwd: "/code/api", timeout: 120_000 }]]);
-  assert.deepEqual([can(), says()], [false, [{ text: "starting…", color: "muted" }]]);
-  assert.deepEqual([can("security"), says("security")], [true, []], "another routine can be started meanwhile");
-
-  world.reads.shift()({ code: 0, stdout: "", stderr: "" });
-  await Promise.all(cxs.flatMap(({ spawned }) => spawned));
-  assert.deepEqual([can(), says()], [true, []], "two can run at once");
-
-  draw().ids.get("routine-start-flaky-tests").click({}, context());
-  assert.equal(world.asked.length, 2);
-  world.reads.shift()({ code: 1, stdout: "", stderr: `${NO_ORIGIN}\n` });
-  await settled();
-  assert.deepEqual([can(), says()], [true, [{ text: NO_ORIGIN, color: "ansi1" }]]);
 });
+
+/** Each row is where a routine is started, what the panel read there, the row whose Start is clicked, what that adds to hive do, the folder it runs in, and the rows that can still be started meanwhile. */
+const START_ON: [where: string, seen: object, clicked: string, args: string[], folder: string, others: string[]][] = [
+  ["a repo", SEEN, "flaky-tests", ["flaky-tests"], "/code/api", ["security"]],
+  ["the second of two repos of a space", SEEN_ACROSS, "web flaky-tests", ["--repo", "web", "flaky-tests"], "/s", ["api flaky-tests", "web security", "api security"]],
+];
+for (const [where, seen, clicked, args, folder, others] of START_ON) {
+  test(`Start on a routine of ${where} runs hive do ${args.join(" ")} once in ${folder}, however often it is clicked, and can be pressed again once that has ended, or says why in red when it failed`, async () => {
+    const { draw, can, says } = await routinesTab(seen);
+    const before = draw();
+    const cxs = [context(), context()];
+    for (const cx of cxs) {
+      before.ids.get(`routine-start-${clicked}`).click({}, cx); // The second can come before the button is drawn as dimmed.
+      cx.open = false;
+    }
+    assert.deepEqual(world.asked, [[...startWith([...START, ...args], folder), { cwd: folder, timeout: 120_000 }]]);
+    assert.deepEqual([can(clicked), says(clicked)], [false, [{ text: "starting…", color: "muted" }]]);
+    for (const other of others) assert.deepEqual([can(other), says(other)], [true, []], `${other} can be started meanwhile`);
+
+    world.reads.shift()({ code: 0, stdout: "", stderr: "" });
+    await Promise.all(cxs.flatMap(({ spawned }) => spawned));
+    assert.deepEqual([can(clicked), says(clicked)], [true, []], "two can run at once");
+
+    draw().ids.get(`routine-start-${clicked}`).click({}, context());
+    assert.equal(world.asked.length, 2);
+    world.reads.shift()({ code: 1, stdout: "", stderr: `${NO_ORIGIN}\n` });
+    await settled();
+    assert.deepEqual([can(clicked), says(clicked)], [true, [{ text: NO_ORIGIN, color: "ansi1" }]]);
+    for (const other of others) assert.deepEqual(says(other), [], `${other} says nothing of it`);
+  });
+}
 
 /** Each row is how hive do ends when it can't be seen through or says nothing, and what the row then says. */
 const UNSEEN: [what: string, ends: () => object, says: string][] = [
@@ -194,17 +222,18 @@ for (const [what, ends, why] of UNSEEN) {
   });
 }
 
-/** Each row is what the panel read, whether each routine's Start can be pressed, or null when it has none, and what the tab says. */
-const CANT: [what: string, seen: object, can: (boolean | null)[], note: string][] = [
+/** Each row is what the panel read, whether each routine's Start can be pressed, or null when it has none, what the tab says, and the rows of the two routines, when they aren't by name alone. */
+const CANT: [what: string, seen: object, can: (boolean | null)[], note: string, rows?: string[]][] = [
+  ["the two repos of the space before", { ...SEEN_ACROSS, space: "s2" }, [false, false], "No routine runs or has ended on any repo of this space.", ["api flaky-tests", "web flaky-tests"]],
   ["no repo", { repo: null, cards: [], space: "s1", routines: { running: [], ended: [], can: [], start: null } }, [null, null], "Open a terminal in a repo to see its cards."],
   ["cards that can't be read", { ...SEEN, problem: "node ended with 1" }, [null, null], "Couldn't read the cards: node ended with 1"],
   ["the repo of the space before", { ...SEEN, space: "s2" }, [false, false], "No routine runs or has ended on this repo."],
   ["an older cards.ts", { ...SEEN, routines: { running: [], ended: [] } }, [null, null], "No routine runs or has ended on this repo."],
 ];
-for (const [what, seen, stands, note] of CANT) {
+for (const [what, seen, stands, note, rows = ["flaky-tests", "security"]] of CANT) {
   test(`with ${what}, no routine can be started from the Routines tab, which says why`, async () => {
     const { draw, can } = await routinesTab(seen);
-    assert.deepEqual([can("flaky-tests"), can("security")], stands);
+    assert.deepEqual(rows.map((row) => can(row)), stands);
     assert.ok(draw().texts.some(({ text }) => text === note), JSON.stringify(draw().texts));
   });
 }
