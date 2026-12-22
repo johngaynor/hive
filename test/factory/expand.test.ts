@@ -109,6 +109,35 @@ test("a factory expands to the same folder again with neither the repo nor its f
   assert.throws(() => expanded(folder), /imports\/base\.yaml: git couldn't fetch /, "with its folder gone too, it is made anew or not at all");
 });
 
+/** Gives back what `work` does, with `before` and `after` called around each read of a file by hive, given its path. */
+function whileReading<T>(t: TestContext, { before, after }: { before?: (file: unknown) => void; after?: (file: unknown) => void }, work: () => T): T {
+  const read = fs.readFileSync;
+  const mocked = t.mock.method(fs, "readFileSync", (...args: Parameters<typeof read>) => {
+    before?.(args[0]);
+    const was = read(...args);
+    after?.(args[0]);
+    return was;
+  });
+  syncBuiltinESMExports(); // Or what imports it by its name keeps the real one.
+  try {
+    return work();
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+test("an import file that is deleted just before hive reads it is a problem of the factory, and isn't passed over", (t) => {
+  const { folder } = strictOf(t);
+  const file = path.join(folder, "imports/base.yaml");
+  const before = (read: unknown) => read === file && rmSync(file, { force: true });
+  assert.throws(() => whileReading(t, { before }, () => expanded(folder)), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, ["imports/base.yaml: it can't be read: it was just deleted"]);
+    return true;
+  });
+});
+
 /** Each row is a file of a factory that is saved anew just after hive has read it, given the SHA of a commit whose plan is "Plan it.", and what the factory has once that counts. */
 const SAVED: [file: string, text: (sha: string) => string, has: (folder: string) => unknown, gives: unknown][] = [
   ["factory.yaml", () => extending().replace("Strict", "Stricter"), (folder) => readFactory(folder).name, "Stricter"],
@@ -120,24 +149,13 @@ for (const [file, text, has, gives] of SAVED) {
     const { folder, commit } = strictOf(t);
     writeWorker(folder, "auditor", "description: Audits.", "Audit it.");
     const sha = commit((work) => writeFileSync(path.join(work, IN, "stages/plan.md"), "Plan it."));
-    const read = fs.readFileSync;
     let saved = false;
-    const mocked = t.mock.method(fs, "readFileSync", (...args: Parameters<typeof read>) => {
-      const was = read(...args);
-      if (!saved && args[0] === path.join(folder, file)) {
-        saved = true;
-        writeFileSync(args[0], text(sha));
-      }
-      return was;
-    });
-    syncBuiltinESMExports(); // Or what imports it by its name keeps the real one.
-    let before: string;
-    try {
-      before = expanded(folder);
-    } finally {
-      mocked.mock.restore();
-      syncBuiltinESMExports();
-    }
+    const after = (read: unknown) => {
+      if (saved || read !== path.join(folder, file)) return;
+      saved = true;
+      writeFileSync(path.join(folder, file), text(sha));
+    };
+    const before = whileReading(t, { after }, () => expanded(folder));
     assert.ok(saved);
     assert.notDeepEqual(has(before), gives);
     assert.deepEqual(has(expanded(folder)), gives);
@@ -264,7 +282,7 @@ const workersIsFile = (folder: string) => {
 const NOT_A_FOLDER = "workers: it can't be read: ENOTDIR: not a directory, scandir";
 const UNREAD = "workers/reviewer/worker.md: it can't be read:";
 /** The folder that the import of `sha` is fetched into. */
-const importedAt = (sha: string) => path.join(homedir(), ".hive/sources/github.com/acme/parts", sha, IN);
+const importedAt = (sha: string) => path.join(homedir(), ".hive/sources/exact/github.com/acme/parts", sha, IN);
 const inPlace = (prompt: string) => [`factory.yaml plan: its prompt ${prompt} is where the expanded factory keeps a file of its own`];
 const planIs = (prompt: string) => swapped("prompt: { file: stages/plan.md }", `prompt: { file: ${prompt} }`);
 
@@ -293,6 +311,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["selects a worker that is a link to nothing", { shared: (factory) => symlinkSync("nowhere", path.join(factory, "workers/auditor")), local: imports("default", "foreman, reviewer, auditor"), problems: () => isLink("workers/auditor") }],
   ["imports a factory with a folder in the place of a prompt", { shared: asFolder("stages/plan.md"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: factory.yaml plan: its prompt stages/plan.md ${IS_FOLDER}`] }],
   ["imports a factory with a folder in the place of a worker.md", { shared: asFolder("workers/reviewer/worker.md"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: workers/reviewer/worker.md: it ${IS_FOLDER}`] }],
+  ["imports a factory with a folder in the place of its factory.yaml", { shared: asFolder("factory.yaml"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: factory.yaml: it ${IS_FOLDER}`] }],
   ["imports a factory with a file in the place of workers", { shared: workersIsFile, problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: ${NOT_A_FOLDER} '${importedAt(sha)}/workers'`] }],
   ["imports a factory with a link to nothing in its workers", { shared: (factory) => symlinkSync("nowhere", path.join(factory, "workers/other")), problems: () => isLink("workers/other") }],
   // Its own files, none of which is passed over for the shared one.
@@ -317,6 +336,14 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: () => [`${BASE}: it selects the workers reviewer and Reviewer, which are one on a Mac`, `${BASE}: it selects the worker Reviewer, and ${IN} has no workers/Reviewer/worker.md`],
     },
   ],
+  // Neither name of each pair is there, which is told as well. A Mac takes the first three pairs for one name each, and the last, with a dotless i, for two.
+  ...([["masse", "ma\u{DF}e", true], ["masse", "ma\u{1E9E}e", true], ["r\u{E9}viseur", "re\u{301}viseur", true], ["sinif", "s\u{131}n\u{131}f", false]] as const).map(([one, other, same]): [string, Wrong] => [
+    `selects ${one} and ${other}, ${same ? "one name" : "two names"} on a Mac, neither of which is there,`,
+    {
+      local: imports("default", `foreman, reviewer, ${one}, ${other}`),
+      problems: () => [...(same ? [`${BASE}: it selects the workers ${one} and ${other}, which are one on a Mac`] : []), ...[one, other].map((name) => `${BASE}: it selects the worker ${name}, and ${IN} has no workers/${name}/worker.md`)],
+    },
+  ]),
   // The last has U+017F, a long s, which a Mac takes for an s.
   ...["Reviewer", "REVIEWER", "reviewer\u{17F}"].map((name): [string, Wrong] => [
     `has a worker ${name} beside a selected one of that name but for its letters' case`,

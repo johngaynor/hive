@@ -47,6 +47,8 @@ interface Shared {
   root: string;
   blueprint: Record<string, unknown>;
   workers: Map<string, Worker>;
+  /** Its factory.yaml and each worker.md, as they were read for the rest here. */
+  files: Files;
 }
 
 /** What an `extends` names: a part that an import selects, or why it names none. It is null when its import file has a problem, which says it all. */
@@ -61,12 +63,7 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
 export function expanded(folder: string): string {
   // Each file is read once, and the record goes by what that gave. With a second read for the record, a file that is saved in between would have what the old one expanded to on record as the new one's.
   const files: Files = new Map();
-  const reader: Reader = (file) => {
-    const name = path.relative(folder, file);
-    const bytes = files.get(name) ?? readFile(file);
-    if (bytes !== null && !("why" in bytes)) files.set(name, bytes);
-    return bytes;
-  };
+  const reader = keeping(folder, files);
   const { data, problems: ofSpec } = readSpec(folder, reader);
   const { workers: found, problems: ofWorkers } = readWorkers(folder, reader);
   const workers = found ?? [];
@@ -122,6 +119,16 @@ export function expanded(folder: string): string {
   }
 }
 
+/** Reads as readFile does, and keeps the bytes of each file in `files`, by its path from `folder`, so that none is read again. */
+function keeping(folder: string, files: Files): Reader {
+  return (file) => {
+    const name = path.relative(folder, file);
+    const bytes = files.get(name) ?? readFile(file);
+    if (bytes !== null && !("why" in bytes)) files.set(name, bytes);
+    return bytes;
+  };
+}
+
 /** The paths of the files in `folder`, an expanded factory's, in order. */
 export function filesIn(folder: string): string[] {
   return readdirSync(folder, { recursive: true, withFileTypes: true })
@@ -152,9 +159,17 @@ function without(problems: string[], where: string, extended: Extended): string[
   return problems.filter((problem) => !problem.startsWith(`${where}:`) && !problem.startsWith(`${where}.`));
 }
 
-/** `name`, of a file or folder, as all the names that a Mac's file system takes for the same one come out: those in other capitals, with a letter that has the same capital, such as the long s, or with an accent written another way. hive goes by it everywhere, so that a factory is the same on any computer. */
+/**
+ * `name`, of a file or folder, in a form that is the same for names that differ
+ * only in their capitals or in how an accent is written, which a Mac's file
+ * system takes for one. JavaScript has no Unicode case folding, which that goes
+ * by, so this comes close to it: the long s is an s, and ß in either case is ss,
+ * but the dotless i is no i, though the two have the same capital. hive goes by
+ * it everywhere, so that a factory is the same on any computer.
+ */
 function folded(name: string): string {
-  return name.normalize("NFD").toUpperCase().toLowerCase().normalize("NFD");
+  const parts = name.normalize("NFD").split("\u{131}"); // The dotless i.
+  return parts.map((part) => part.toLowerCase().toUpperCase().toLowerCase()).join("\u{131}").normalize("NFD"); // Lowercase first, since the capital ß is its own capital, and ß has SS.
 }
 
 /** What is wrong with a worker that comes from two places: from two imports, or from an import and the factory itself, whose worker of that name doesn't extend it. */
@@ -197,30 +212,32 @@ function readShared(one: Import): Shared | { problems: string[] } {
   const root = path.join(fetched.folder, at);
   const areLinks = (links: Set<string>) => wrong(...[...links].map((link) => `${link} in ${where} is a link, and hive takes only files`));
   try {
-    const ofSpec = look(root, SPEC);
-    if (ofSpec.link !== undefined) return areLinks(new Set([ofSpec.link]));
-    if (!ofSpec.isFile) return wrong(`${repo} has no ${SPEC} in ${where}`);
-    const spec = mapping(readSpec(root).data) ?? {};
+    const specLink = linkTo(root, SPEC);
+    if (specLink !== null) return areLinks(new Set([specLink]));
+    if (!isThere(path.join(root, SPEC))) return wrong(`${repo} has no ${SPEC} in ${where}`);
+    const files: Files = new Map();
+    const reader = keeping(root, files);
+    const spec = mapping(readSpec(root, reader).data) ?? {}; // What is wrong with it, readFactory says below.
     const blueprint = mapping(spec.blueprint) ?? {};
 
     const links = new Set<string>();
-    const workersLink = look(root, "workers").link;
-    if (workersLink !== undefined) links.add(workersLink);
+    const workersLink = linkTo(root, "workers");
+    if (workersLink !== null) links.add(workersLink);
     else {
       const there = isFolder(path.join(root, "workers")) ? readdirSync(path.join(root, "workers")) : [];
       // A link to something with no worker.md in it is nothing that is read, unless it is in the place of a worker that the import selects.
       for (const name of new Set([...there.filter((name) => isThere(path.join(root, "workers", name, "worker.md"))), ...one.workers])) {
-        const { link } = look(root, `workers/${name}/worker.md`);
-        if (link !== undefined) links.add(link);
+        const link = linkTo(root, `workers/${name}/worker.md`);
+        if (link !== null) links.add(link);
       }
     }
     for (const { file: prompt } of promptsOf(root, blueprint)) {
-      const { link } = look(root, prompt);
-      if (link !== undefined) links.add(link);
+      const link = linkTo(root, prompt);
+      if (link !== null) links.add(link);
     }
     if (links.size > 0) return areLinks(links);
 
-    const { workers: found } = readWorkers(root);
+    const { workers: found } = readWorkers(root, reader);
     const workers = found ?? [];
     if (lstatSync(path.join(root, "imports"), { throwIfNoEntry: false }) !== undefined || [spec, blueprint, ...stagesOf(blueprint), ...workers.map(({ settings }) => mapping(settings) ?? {})].some((part) => Object.hasOwn(part, "extends"))) {
       return wrong(`the factory in ${where} imports something itself, which hive can't follow yet`);
@@ -233,24 +250,23 @@ function readShared(one: Import): Shared | { problems: string[] } {
       ...one.workers.filter((name) => found !== null && !workers.some((worker) => worker.name === name)).map((name) => `it selects the worker ${name}, and ${where} has no workers/${name}/worker.md`),
     ];
     if (why.length > 0) return wrong(...why);
-    return { root, blueprint, workers: new Map(workers.map((worker) => [worker.name, worker])) };
+    return { root, blueprint, workers: new Map(workers.map((worker) => [worker.name, worker])), files };
   } catch (error) {
     if (!isOfFiles(error)) throw error;
     return wrong(`the factory in ${where} of ${repo} can't be read: ${error.message}`); // Such as one whose folder was closed since it was fetched.
   }
 }
 
-/** Whether `file`, by its path from `root`, is a file there, and the first link on the way to it, or itself, if there is one, by its path from `root`. */
-function look(root: string, file: string): { isFile: boolean; link?: string } {
+/** The first link on the way from `root` to `file`, or `file` itself when that is one, by its path from `root`, as `file` is, or null when there is none. */
+function linkTo(root: string, file: string): string | null {
   const parts = file.split("/");
   for (let to = 1; to <= parts.length; to++) {
     const at = parts.slice(0, to).join("/");
     const found = lstatSync(path.join(root, at), { throwIfNoEntry: false });
-    if (found?.isSymbolicLink()) return { isFile: false, link: at };
-    if (to === parts.length) return { isFile: found?.isFile() === true };
-    if (!found?.isDirectory()) return { isFile: false };
+    if (found?.isSymbolicLink()) return at;
+    if (!found?.isDirectory()) return null;
   }
-  return { isFile: false };
+  return null;
 }
 
 /** What readFactory finds wrong with the factory in `folder`, after `first`, or nothing. */
@@ -313,12 +329,8 @@ function result(own: Own, taken: Part | null, extending: Map<string, Part>, shar
   }
 
   const local = new Set(own.workers.map(({ name }) => name));
-  for (const [{ file, workers }, { root }] of shared) {
-    for (const name of workers.filter((one) => !local.has(one))) {
-      const bytes = readFile(path.join(root, "workers", name, "worker.md"));
-      if (bytes === null || "why" in bytes) throw new FactoryError(own.folder, [`${file}: workers/${name}/worker.md: it can't be read: ${bytes?.why ?? "it was just deleted"}`]);
-      files.set(`workers/${name}/worker.md`, bytes);
-    }
+  for (const [{ workers }, { files: theirs }] of shared) {
+    for (const file of workers.filter((name) => !local.has(name)).map((name) => `workers/${name}/worker.md`)) files.set(file, theirs.get(file)!);
   }
   for (const worker of own.workers) {
     const extended = extending.get(worker.name);

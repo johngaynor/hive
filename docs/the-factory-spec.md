@@ -45,7 +45,7 @@ Every other key of the spec that hive doesn't read, such as `mcpServers` or `net
 
 ## Files that can't be read
 
-A file of a factory, or a routine, that is there and can't be read is a problem of it, listed with its others, and is never taken for one that is missing. That is so for a file that is closed or in a closed folder, a folder in the place of a file, a file in the place of `workers`, and a link that leads nowhere. After each comes why:
+When hive reads a factory, or a routine, a file of it that is there and can't be read is a problem of it, listed with its others, and isn't taken for one that is missing. That is so for a file that is closed or in a closed folder, a folder in the place of a file, a file in the place of `workers`, and a link that leads nowhere. After each comes why:
 
 | What can't be read | Problem |
 | -- | -- |
@@ -53,6 +53,8 @@ A file of a factory, or a routine, that is there and can't be read is a problem 
 | The folder `workers` | `workers: it can't be read: ` |
 | A `worker.md` | `workers/<name>/worker.md: it can't be read: ` |
 | The prompt file of a step | `factory.yaml <step>: its prompt <file> can't be read: ` |
+
+**Which factories and routines there are is settled before that.** Of those that hive ships, in `factories/` and `routines/` of its own checkout, hive knows only the ones whose `factory.yaml` it can find. So one in a closed folder, or whose `factory.yaml` is a link that leads nowhere, is left out with no problem told. A space's own are the folders in its `factories/`, so a link there that leads nowhere is none.
 
 ## Imports
 
@@ -92,10 +94,10 @@ workers: { include: [foreman, reviewer] }
 `hive imports <folder>` fetches what the factory or routine in that folder imports, and prints where each import is, in the order of their aliases:
 
 ```
-base: johngaynor/hive-factories at 131a6e04ef01c287967a0470a55a9cf48b05b907, its folder factories/default, in /Users/you/.hive/sources/github.com/johngaynor/hive-factories/131a6e04ef01c287967a0470a55a9cf48b05b907
+base: johngaynor/hive-factories at 131a6e04ef01c287967a0470a55a9cf48b05b907, its folder factories/default, in /Users/you/.hive/sources/exact/github.com/johngaynor/hive-factories/131a6e04ef01c287967a0470a55a9cf48b05b907
 ```
 
-- **Each commit has a folder of its own,** `~/.hive/sources/github.com/<owner>/<repo>/<sha>/`, with the files of that commit and no `.git`. git fetches it from `https://github.com/<owner>/<repo>.git`, without its submodules, into a folder beside that one, which gets its name only once all the files are there. Each file has the bytes that the commit has, whatever your git settings and the repo's `.gitattributes` say of filters, line ends, `$Id$` and encodings. So a file in Git LFS comes as its pointer.
+- **Each commit has a folder of its own,** `~/.hive/sources/exact/github.com/<owner>/<repo>/<sha>/`, with the files of that commit and no `.git`. git fetches it from `https://github.com/<owner>/<repo>.git`, without its submodules, into a folder beside that one, which gets its name only once all the files are there. Each file has the bytes that the commit has, whatever your git settings and the repo's `.gitattributes` say of filters, line ends, `$Id$` and encodings. So a file in Git LFS comes as its pointer. An older hive kept its commits in `~/.hive/sources/github.com/`, where those settings could change the files. hive no longer uses that folder, so you can delete it.
 - **What is fetched once isn't fetched again.** hive uses the folder that is there, with no git and no network.
 - **No agent can write there,** or read it, since it is in `~/.hive`, as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says. So no card's agent can change what was fetched.
 - **An import with a `path`** has it in its line, as above, and one without has only the commit's folder. When the commit has no such folder, that is a problem: `<file>: <owner>/<repo> at <sha> has no folder <path>`. A link in the repo doesn't count as a folder, since it can lead out of the commit.

@@ -36,6 +36,9 @@ const FOLDER = "imports";
 /** The one host that hive fetches from. */
 const HOST = "github.com";
 
+/** The folder in ~/.hive/sources for commits whose files have the commit's own bytes. An older hive put them right in sources, where git's settings and filters may have changed them, so what is there isn't used. */
+const EXACT = "exact";
+
 /** The aliases that OFS keeps for itself. */
 const KEPT = ["warp", "team"];
 
@@ -135,7 +138,7 @@ function sourceOf(source: OfsSource): { host: string; owner: string; repo: strin
 /** Gives the folder with the files of the import's commit, which it fetches when it isn't there yet, or the problem that keeps it from that. */
 export function fetchImport({ file, host, owner, repo, commit, path: wanted }: Import): { folder: string } | { problem: string } {
   try {
-    const all = hiveFolder("sources", host, owner, repo);
+    const all = hiveFolder("sources", EXACT, host, owner, repo);
     const folder = path.join(all, commit);
     if (!isFolder(folder)) {
       const why = fetchInto(all, commit, `https://${host}/${owner}/${repo}.git`);

@@ -49,7 +49,7 @@ export function sharedRepo(t: TestContext, { ownHome = true }: { ownHome?: boole
     return git(work, "rev-parse", "HEAD");
   };
   const sources = path.join(homedir(), ".hive/sources");
-  const fetched = path.join(sources, "github.com/acme/parts");
+  const fetched = path.join(sources, "exact/github.com/acme/parts");
   /** What is in the folder that holds the repo's commits, a fetch's own folder too. */
   const kept = () => (existsSync(fetched) ? readdirSync(fetched).sort() : []);
   return { repo, commit, sources, fetched, kept };

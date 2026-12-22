@@ -161,6 +161,17 @@ test("a fetch keeps the files of its commit, which no branch ends at, and the ne
   assert.deepEqual(fetchImport(importOf(old)), { folder });
 });
 
+test("what an older hive fetched, which git's settings may have changed, isn't used, and is let be", (t) => {
+  const { old, sources } = fakeGithub(t);
+  const older = path.join(sources, "github.com/acme/parts", old);
+  mkdirSync(older, { recursive: true });
+  writeFileSync(path.join(older, "README.md"), "Old.\r\n");
+  const fetched = fetchImport(importOf(old));
+  assert.ok("folder" in fetched);
+  assert.equal(readFileSync(path.join(fetched.folder, "README.md"), "utf8"), "Old.");
+  assert.equal(readFileSync(path.join(older, "README.md"), "utf8"), "Old.\r\n");
+});
+
 test("a fetch that git fails is a problem, and leaves no folder", (t) => {
   const { kept } = fakeGithub(t);
   const result = fetchImport(importOf(SHA));
@@ -236,7 +247,7 @@ const CHANGED: [what: string, attributes: string, config: Record<string, string>
   ["a filter of the user's, such as git-lfs, which can ask another host", "filter=lfs", { "filter.lfs.smudge": "echo Filtered", "filter.lfs.required": "true" }, "As it is.\n"],
   ["core.autocrlf", "", { "core.autocrlf": "true" }, "As it is.\n"],
   ["eol", "text eol=crlf", {}, "As it is.\n"],
-  ["the old crlf", "crlf=input", { "core.autocrlf": "true" }, "As it is.\n"],
+  ["the old crlf", "crlf", { "core.eol": "crlf" }, "As it is.\n"],
   ["ident", "ident", {}, "$Id$\n"],
   ["working-tree-encoding", "text working-tree-encoding=UTF-16LE", {}, "As it is.\n", Buffer.from("As it is.\n", "utf16le")],
 ];
@@ -253,7 +264,7 @@ for (const [what, attributes, config, text, work] of CHANGED) {
   });
 }
 
-for (const [what, where] of [["~/.hive/sources", () => ""], ["the repo's folder", () => "github.com/acme/parts"], ["the commit's folder", (commit: string) => `github.com/acme/parts/${commit}`]] as const) {
+for (const [what, where] of [["~/.hive/sources", () => ""], ["the repo's folder", () => "exact/github.com/acme/parts"], ["the commit's folder", (commit: string) => `exact/github.com/acme/parts/${commit}`]] as const) {
   test(`a file in the place of ${what} is a problem of its own, not one of git's`, (t) => {
     const { old } = fakeGithub(t);
     const inTheWay = path.join(process.env.HOME!, ".hive/sources", where(old));

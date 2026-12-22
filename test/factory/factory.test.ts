@@ -655,6 +655,7 @@ const UNREADABLE: [what: string, make: (folder: string) => string | void, ...sta
   ["a worker whose folder is a link to nothing", asLink("workers/reviewer"), `workers/reviewer/worker.md: it can't be read: ${NO_ENTRY}`],
   ["a worker.md that is a link to nothing", asLink("workers/reviewer/worker.md"), `workers/reviewer/worker.md: it can't be read: ${NO_ENTRY}`],
   ["a prompt in a folder that is closed", (folder) => { swap(folder, "factory.yaml", "{ file: stages/pr.md }", "{ file: more/pr.md }"); return closing("more")(folder); }, "factory.yaml pr: its prompt more/pr.md can't be read: EACCES"],
+  ["a prompt two folders below a link to nothing", (folder) => { swap(folder, "factory.yaml", "{ file: stages/pr.md }", "{ file: more/deep/down/pr.md }"); symlinkSync("nowhere", path.join(folder, "more")); }, `factory.yaml pr: its prompt more/deep/down/pr.md can't be read: ${NO_ENTRY}`],
   ["a prompt that is a link to nothing", asLink("stages/pr.md"), `factory.yaml pr: its prompt stages/pr.md can't be read: ${NO_ENTRY}`],
   ["a factory.yaml that is a folder", asFolder("factory.yaml"), `factory.yaml: it can't be read: ${IS_FOLDER}`],
   ["a factory.yaml that is closed", (folder) => chmodSync(path.join(folder, "factory.yaml"), 0o000), "factory.yaml: it can't be read: EACCES"],
