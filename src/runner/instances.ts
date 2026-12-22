@@ -346,11 +346,11 @@ export async function rentMachines(count: string, says: (line: string) => void, 
  * Rents for the dispatcher, as rentMachines does: as many machines as `count`
  * says for those that are rented by then. While another hive rents, it rents
  * none. None gets a name of `taken`, which are those that AWS may not list yet,
- * or one that it `avoids`, since a run that waits may not go to a worker there.
+ * or one that it `avoids`, such as one where a run that waits may not go.
  * `onLaunch` is told of each machine that is or may be launched, and `stop` ends
  * it with those that were launched by then. It throws as rentMachines does. With
  * `holds`, it launches on spot only, some at the same time, and one that can't be
- * launched keeps no other from being: `holds` is told of it, and nothing is thrown.
+ * launched keeps no other from being: `holds` is told of it, and it isn't thrown.
  */
 export async function rentUpTo(count: (rented: Instance[]) => number, how: Pick<Renting, "says" | "taken" | "avoids" | "onLaunch" | "stop" | "holds">): Promise<void> {
   const free = takeRenting();
@@ -376,7 +376,7 @@ interface Renting {
 interface Holding {
   /** Whether the level still holds. It is asked before each launch. */
   goesOn: () => boolean;
-  /** Told of each machine that couldn't be launched, or for which that can't be told, and why. */
+  /** Told of each machine that wasn't launched, also one held back since `stop` or `goesOn` ended it, or for which that can't be told, and why. */
   onRefused: (name: string, error: unknown) => void;
   /** Told that a launch template isn't there, each time that this is found. */
   onMissing: (line: string) => void;
@@ -393,7 +393,7 @@ async function rentLocked(free: () => void, count: (rented: Instance[]) => numbe
     const missing = new Map<string, string>();
     const names = await freeNames(count, how);
     const { holds, stop } = how;
-    /** Rents one after the other, until no name is left. */
+    /** Rents one after the other, until no name is left, `stop` ends it or the level no longer holds. Without `holds`, it throws at the first that can't be launched. */
     const rentsOn = async () => {
       while (names.length > 0 && !stop?.aborted && holds?.goesOn() !== false) {
         const name = names.shift()!;

@@ -1,5 +1,6 @@
 // Rents machines at AWS while runs wait, and gives each back once it is idle, by
-// the level that the user set. The dispatcher has it look every second, and says
+// the level that the user set. At max, it rents them whether runs wait or not, and
+// gives none back for being idle. The dispatcher has it look every second, and says
 // which runs wait and how the workers stand. It goes by the machines that AWS
 // lists, so that a dispatcher that starts again knows those of the one before.
 //
@@ -183,14 +184,14 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   const known = () => (isListed ? rented : [...new Set([...rented, ...mayBeRented()])]);
   /** When the rented machines were last in use, as isInUse says. It is noted each second, as `seen` is. */
   let used = 0;
-  /** When each machine was launched that AWS doesn't list yet, by its name. */
+  /** When each machine was launched that no look has seen AWS list yet, by its name. */
   const launched = new Map<string, number>();
   /** When a worker was last connected on each machine, by its name as bare() has it. It is noted each second, also while AWS can't say which machines there are. */
   const seen = new Map<string, number>();
   const leaving = new Map<string, Promise<void>>();
   /** What failed last, by what was tried, with when it may be tried again. */
   const failed = new Map<string, { why: string; until: number }>();
-  /** The names whose machine AWS refused or took back while the level holds its machines, with when each may be rented again, why it was refused, and the reason in that, which is the same for each name. */
+  /** The names whose machine couldn't be launched, or is no longer there, while the level holds its machines, with when each may be rented again. `refused` is null for one that is no longer there, and otherwise has why it couldn't be launched, and that as `reason` without what differs from one launch to the next, such as the name. */
   const again = new Map<string, { until: number; refused: { why: string; reason: string } | null }>();
   /** What was said of launch templates that aren't there while the level holds its machines. */
   const skipped = new Set<string>();
@@ -225,7 +226,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       return holdsNow();
     },
     onRefused: (name: string, error: unknown) => {
-      if (signal.aborted || !holding.goesOn()) return; // Nothing was refused then.
+      if (signal.aborted || !holding.goesOn()) return; // The launch was held back, or it failed when the name isn't to be tried again any more.
       const why = error instanceof Error ? error.message : String(error);
       const reason = why.replace(new RegExp(`\\b${name}\\b`, "g"), "").replace(/(Encoded authorization failure message: )\S+/g, "$1"); // AWS encodes it anew for each launch.
       const isSaid = [...again.values()].some(({ refused }) => refused?.reason === reason);
@@ -304,7 +305,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     const level = levelAt(levels, Date.now()); // It may have ended while AWS answered.
     const { holds } = LEVELS[level];
     for (const name of rented) again.delete(name);
-    if (holds) for (const name of before) if (!rented.includes(name) && !leaving.has(name) && !again.has(name)) again.set(name, { until: Date.now() + HOLD_AGAIN, refused: null }); // AWS took it back, or someone gave it back by hand.
+    if (holds) for (const name of before) if (!rented.includes(name) && !leaving.has(name) && !again.has(name)) again.set(name, { until: Date.now() + HOLD_AGAIN, refused: null }); // Such as one that AWS took back, or that someone gave back by hand.
     const { rent, idle, silent } = decide(level, now, machines, Date.now(), used);
     for (const name of idle) startGivingBack(name, false);
     for (const name of silent) startGivingBack(name, true);

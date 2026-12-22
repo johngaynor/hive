@@ -1,8 +1,8 @@
 // Starts hive: rent level, test
 // The level at which the dispatcher rents machines at AWS by itself: what hive
-// rent level says of it, how many machines the dispatcher rents while runs wait,
-// and when it gives them back. The dispatcher runs in this process, by a clock
-// that the test moves, and the workers and hive tests are requests to it.
+// rent level says of it, how many machines the dispatcher rents, and when it
+// gives them back. The dispatcher runs in this process, by a clock that the test
+// moves, and the workers and hive tests are requests to it.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -226,7 +226,7 @@ const NO_ROOM = refusal("InsufficientInstanceCapacity", "There is no Spot capaci
 const NOT_THERE_AT_AWS = refusal("InvalidLaunchTemplateName.NotFoundException", "The specified launch template does not exist");
 const NOT_ALLOWED = refusal("UnauthorizedOperation", "You are not authorized");
 
-/** Each row is what AWS says to each template at max, and how many machines there are then, what each name was tried with, and how often the dispatcher says that a template isn't there. */
+/** Each row is what AWS says at max to a launch from the arm64 template and from the x86_64 one, which works for null, how many machines are launched then, and how often the dispatcher says that the arm64 template isn't there. */
 const TEMPLATES_AT_MAX: [what: string, arm: string, x86: string | null, rents: number, skips: number][] = [
   ["has no room in the arm64 template, all 32 come from the x86_64 one", NO_ROOM, null, 32, 0],
   ["has no arm64 template, all 32 come from the x86_64 one, and that is said once", NOT_THERE_AT_AWS, null, 32, 1],
