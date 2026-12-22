@@ -101,6 +101,9 @@ function mac(t: TestContext, kind: Kind = "worker", token?: string, sets = "HIVE
   };
 }
 
+/** What systemctl is given for the timer that ends a rented machine, after `systemctl --user`. */
+const TIMES = "enable --now hive.rent-end.timer";
+
 /** What systemctl is given for the worker's unit, after `systemctl --user`. */
 const [ASKS, RELOAD, ENABLE, DISABLE, STOPS_IT] = ["show --property=ActiveState hive.worker.service", "daemon-reload", "enable --now hive.worker.service", "disable --now hive.worker.service", "stop hive.worker.service"];
 
@@ -119,6 +122,7 @@ echo "$*" >> calls
 case "$*" in
   "--user ${ASKS}") if [ -e state ]; then echo "ActiveState=$(cat state)"; elif [ -e loaded ]; then echo ActiveState=active; else echo ActiveState=inactive; fi ;;
   "--user ${RELOAD}") [ ! -e unread ] || { echo "Failed to reload daemon: Connection timed out" >&2; exit 1; } ;;
+  "--user ${TIMES}") [ ! -e untimed ] || { echo "Failed to enable unit: The timer is masked." >&2; exit 1; } ;;
   "--user ${ENABLE}")
     [ -e broken ] || exit 0
     [ ! -e shuts ] || chmod 555 ../.config/systemd/user
@@ -149,7 +153,7 @@ interface Linux extends Computer {
   kind: "worker";
   hive: Mac["hive"];
   /** Makes a file that the stand-in for systemctl goes by, or for `refused` that for loginctl. */
-  note: (name: "nobus" | "unread" | "broken" | "shuts" | "stuck" | "loaded" | "state" | "refused", text?: string) => void;
+  note: (name: "nobus" | "unread" | "untimed" | "broken" | "shuts" | "stuck" | "loaded" | "state" | "refused", text?: string) => void;
   /** What systemctl was called with so far, after `--user`. */
   calls: () => string[];
   /** What loginctl was called with so far. */
@@ -795,6 +799,28 @@ test("on Linux, hive install worker has systemd start the worker now, at boot an
   assert.deepEqual([third.status, third.stdout, third.stderr], [1, "", "systemd couldn't start the worker, so it isn't installed: Failed to enable unit: Unit is masked.\nThe one that was installed before was stopped, and doesn't start by itself any more.\n"]);
   assert.deepEqual([leftOn(box), readFileSync(box.log, "utf8")], [["worker.log"], "from before\n"]);
 });
+
+/** Each row is whether systemd can start the timer that ends a rented machine, and what hive install worker says and calls then. */
+const RENTED: [canTime: boolean, status: number, stdout: (box: Linux) => string, stderr: string, calls: string[], left: string[]][] = [
+  [true, 0, (box) => startedOnLinux(box, "ubuntu@rent-7"), "", [RELOAD, TIMES, ASKS, RELOAD, ENABLE], ["hive.worker.service", "worker.log"]],
+  [false, 1, () => "", "Nothing is installed, since this rented machine can't be set up to end itself: Failed to enable unit: The timer is masked.\n", [RELOAD, TIMES], []],
+];
+
+for (const [canTime, status, stdout, stderr, calls, left] of RENTED) {
+  test(`on a rented machine from an image, hive install worker ${canTime ? "first has a timer end the machine" : "installs none when no timer can end the machine, and says why"}`, async (t) => {
+    const box = linux(t);
+    if (!canTime) box.note("untimed");
+    const units = path.dirname(box.unit);
+    mkdirSync(units, { recursive: true });
+    writeFileSync(path.join(units, "hive.rent-boot.service"), ""); // As rent/image.sh leaves it.
+    const installed = box.hive("install", "worker", "100.64.0.1", "ubuntu@rent-7");
+    assert.deepEqual([installed.status, installed.stdout, installed.stderr], [status, stdout(box), stderr]);
+    assert.deepEqual(box.calls(), calls);
+    assert.deepEqual(leftOn(box), ["hive.rent-boot.service", "hive.rent-end.service", "hive.rent-end.timer", ...left]);
+    const checkout = path.join(import.meta.dirname, "..");
+    assert.ok(readFileSync(path.join(units, "hive.rent-end.service"), "utf8").includes(`\nExecStart=":${checkout}/rent/end.sh"\n`));
+  });
+}
 
 /** Each row is why the worker can't be made to start at boot, what makes it so, and what loginctl is called with. */
 const ONLY_SIGNED_IN: [why: string, set: (box: Linux) => void, lingers: string[]][] = [
