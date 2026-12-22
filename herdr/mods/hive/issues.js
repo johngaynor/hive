@@ -46,8 +46,7 @@
 // Chains then has the name of its issue's repo, by its label Repo/<name>, as a Tag.
 // While the team of one of the repos can't be told, nothing is read, since an issue
 // that one of its issues blocks would pass for one that can start. The tabs then say
-// which repo and why, and keep what was last read in that folder, until the issues
-// of another space are read.
+// which repo and why, and what was last read there can still show below that.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
@@ -180,8 +179,8 @@ export class Issues {
 
   /**
    * What the tabs show now: the issues that are the space's own, by its label, `label`, as `list`, and all that were
-   * read, as `all`. With `label` null, `list` has all of them. Nothing of other teams shows, and what was read of these
-   * stays up while they are read again. `repos` has the space's repos, by which each row names its own, in the folder of
+   * read, as `all`. With `label` null, `list` has all of them. Only what is the space's, as `mine` tells, shows, and it
+   * stays up while it is read again. `repos` has the space's repos, by which each row names its own, in the folder of
    * a space with several, and is null elsewhere. `unread` has those of them whose team can't be told, each with why.
    */
   state(label) {
@@ -219,7 +218,7 @@ export class Issues {
       }
       this.busy = false;
       if (!this.mine()) {
-        // You have gone to another space meanwhile, or its teams have changed. Nothing is of these teams any more, so that coming back reads them again. The draw after this reads the others'.
+        // You have gone to another space meanwhile, or its teams have changed. Nothing is of these teams any more, so that coming back can read them again.
         [this.of, this.folder, this.list, this.problem] = [null, null, null, null];
         return cx.notify();
       }

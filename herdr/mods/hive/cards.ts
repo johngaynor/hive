@@ -139,7 +139,7 @@ export interface Across {
   teams: string[];
   /** Each repo that git opens, with the names of all of its links, any of which a `Repo/` label can have. */
   repos: LinkedRepo[];
-  /** The repos of the space whose team can't be told, each with why: those that git can't open, those whose hive.yaml there can't be read or used, and those where origin's default branch isn't known. Their teams are missing from `teams`. */
+  /** The repos of the space whose team can't be told, each with why: those that git can't open, and those that placeAcross throws for. A team that only they name is missing from `teams`. */
   unread: UnreadRepo[];
 }
 
@@ -261,11 +261,9 @@ function acrossOf(folder: string, closed: UnreadRepo[]): Across {
 }
 
 /**
- * The same as placeOf, for a repo of a space with several. One with no origin names no place, since no run starts in it.
- * One whose origin had no commit when it was cloned, and that hasn't been fetched in since, is taken to name none, as far
- * as was last fetched. Its origin may have a commit by now, and name a team that is then missing with no word of it until
- * a fetch. It throws when the repo's place can't be told, also when origin's default branch isn't known here, and then
- * says what to do.
+ * The same as placeOf, for a repo of a space with several, which can have no ORIGIN_HEAD. With no origin, it then names no
+ * place, since no run starts in it. A clone of an origin that had no commit yet is taken to name none, as long as git
+ * knows no branch of origin there, though its origin may have a commit by now. For any other it throws, and says what to do.
  */
 function placeAcross(repo: string): string | null {
   // Only whether the ref is there: when git can't read its commit, placeOf throws what git says of that.
