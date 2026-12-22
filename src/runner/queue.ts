@@ -19,6 +19,8 @@ export type End = "passed" | "failed" | "timed out" | "cancelled";
 /** A run that has not ended, as an earlier dispatcher left it. */
 export interface Left {
   id: number;
+  /** The queue that it is in, as `add` was given it. */
+  agent: string;
   checkout: string | null;
   /** The areas of the tests that it is of, or none when it is of them all. */
   areas: string[];
@@ -130,7 +132,7 @@ export function openQueue(file: string): Queue {
   const find = table.prepare(NEXT);
   const start = table.prepare(START);
   const waiting = table.prepare(WAITING);
-  const left = table.prepare("SELECT id, checkout, areas, shard, status, worker_id, worker_process, take_id, tools, back_from FROM runs WHERE status IN ('waiting', 'running') ORDER BY id");
+  const left = table.prepare("SELECT id, agent_id, checkout, areas, shard, status, worker_id, worker_process, take_id, tools, back_from FROM runs WHERE status IN ('waiting', 'running') ORDER BY id");
   const since = table.prepare("SELECT id FROM runs WHERE status = 'running' AND started_at <= ?");
   const renew = table.prepare("UPDATE runs SET lease_expires_at = ? WHERE id = ?");
   const lapsed = table.prepare("SELECT id FROM runs WHERE status = 'running' AND lease_expires_at < ?");
@@ -146,9 +148,10 @@ export function openQueue(file: string): Queue {
     },
     order: () => inTurn(waiting.all() as unknown as Waiting[]),
     left: () =>
-      (left.all() as { id: number; checkout: string | null; areas: string | null; shard: string | null; status: string; worker_id: string | null; worker_process: string | null; take_id: string | null; tools: string | null; back_from: string | null }[]).map(
-        ({ id, checkout, areas, shard, status, worker_id: worker, worker_process: process, take_id: take, tools, back_from: backFrom }) => ({
+      (left.all() as { id: number; agent_id: string; checkout: string | null; areas: string | null; shard: string | null; status: string; worker_id: string | null; worker_process: string | null; take_id: string | null; tools: string | null; back_from: string | null }[]).map(
+        ({ id, agent_id: agent, checkout, areas, shard, status, worker_id: worker, worker_process: process, take_id: take, tools, back_from: backFrom }) => ({
           id,
+          agent,
           checkout,
           areas: areasIn(areas),
           shard: shard ?? "",
