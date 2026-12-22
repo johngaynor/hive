@@ -74,7 +74,7 @@
 0.2 test/herdr/routines.test.ts
 0.2 test/herdr/samples-size.test.ts
 12.9 test/herdr/settings.test.ts
-2.5 test/herdr/space-tab.test.ts
+5.3 test/herdr/space-tab.test.ts
 3.4 test/herdr/spend.test.ts
 1.2 test/herdr/stop.test.ts
 0.2 test/herdr/switches.test.ts

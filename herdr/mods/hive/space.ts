@@ -7,15 +7,15 @@
 // It is given the name of the space of the repo you are in, or "" when the panel
 // can't tell that, and the folder of the Herdr space, or "". The folder counts
 // when no space has that name: a space's own folder is that space, also with no
-// repo, and one in a checkout is in the space that links to its repo. space.js
-// draws it.
+// repo or with links that hive can't use, and one in a checkout is in the space
+// that links to its repo. space.js draws it.
 
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "../../../src/error.ts";
 import { checkoutOf } from "../../../src/git/git.ts";
 import { worktreesOf } from "../../../src/git/worktree.ts";
-import { allReposOfSpace, listSpaces, spaceOf, spacesWith } from "../../../src/space/space.ts";
+import { listSpaces, spaceAt, spaceOf, spacesWith } from "../../../src/space/space.ts";
 import type { FactoryListing, SpaceListing } from "../../../src/space/space.ts";
 
 /** A space as the tab shows it. */
@@ -45,8 +45,8 @@ function spaceHere(name: string, folder: string): ShownSpace | null {
 
 /** The folder of the space that `folder` is of, or null when it is in none. */
 function folderOfSpace(folder: string): string | null {
-  const own = allReposOfSpace(folder);
-  if (own !== null) return own.space;
+  const own = spaceAt(folder); // Its repos/ isn't read, so a link there that hive can't use doesn't keep the tab from showing the space.
+  if (own !== null) return own;
   const checkout = checkoutOf(folder);
   if (checkout === null) return null;
   const { repo } = worktreesOf(checkout);

@@ -3,12 +3,13 @@
 // hive space that you are in, and how the tab, space.js, draws that.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import type { TestContext } from "node:test";
 import path from "node:path";
 import { test } from "node:test";
 import type { ShownSpace } from "../../herdr/mods/hive/space.ts";
-import { clonedRepo, inSpace, linkSecondRepo } from "../fake-claude.ts";
+import { clonedRepo, inSpace, linkLost, linkSecondRepo, whyRefused } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
 /** What space.ts prints for the name of a space, or "", and the folder of the Herdr space. */
@@ -17,6 +18,19 @@ const printed = (name: string, folder: string) => JSON.parse(execFileSync(proces
 const HIVES = (used: string | null) => ["default", "docs"].map((name) => ({ name, whose: "hive", used: name === used }));
 /** What space.ts prints of the space acme in `folder`, which has one repo and no CLAUDE.md, and uses hive's default. */
 const plain = (folder: string) => ({ space: { name: "acme", folder, label: "Space/acme", claudeMd: false, uses: "hive's factory default", factories: HIVES("default") } });
+
+/** Has `link` lead to itself, which the file system refuses to follow. */
+const loop = (link: string) => symlinkSync(link, link);
+/** What space.ts prints when the file system refused to `call` on the loop in `link`. */
+const unread = (call: string, link: string) => ({ problem: `hive can't read your spaces, so it can't tell which factory this repo's cards go through: ELOOP: too many symbolic links encountered, ${call} '${link}'` });
+/** The space acme with no link in its repos/, and the folder of a repo that is in no space. */
+function unlinked(t: TestContext): { space: string; checkout: string } {
+  const { checkout } = clonedRepo(t, { space: false });
+  const space = inSpace(t, checkout);
+  rmSync(path.join(space, "repos"), { recursive: true });
+  mkdirSync(path.join(space, "repos"));
+  return { space, checkout };
+}
 
 /** Each row is where you are, what makes it so, which gives the name and the folder that space.ts is given, and what it then prints. */
 const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: string, says: object]][] = [
@@ -38,6 +52,43 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     const space = inSpace(t, clonedRepo(t, { space: false }).checkout);
     rmSync(path.join(space, "repos"), { recursive: true });
     return ["", space, plain(space)];
+  }],
+  ["the space whose own folder it is, also when its one link leads to a worktree whose .git is gone", (t) => {
+    const { space } = unlinked(t);
+    linkLost(t, path.join(space, "repos/lost"));
+    return ["", space, plain(space)];
+  }],
+  ["the space whose own folder it is, also when a link in its repos/ leads to itself", (t) => {
+    const { space } = unlinked(t);
+    loop(path.join(space, "repos/loop"));
+    return ["", space, plain(space)];
+  }],
+  ["the space whose own folder it is, also when its repos/ can't be read", (t) => {
+    const { space } = unlinked(t);
+    rmSync(path.join(space, "repos"), { recursive: true });
+    loop(path.join(space, "repos"));
+    return ["", space, plain(space)];
+  }],
+  ["why it can't tell, when the spaces can't be read", (t) => {
+    const spaces = path.join(homedir(), ".hive/spaces"); // In the tests' own home folder, where each test removes the spaces that it made.
+    rmSync(spaces, { recursive: true, force: true });
+    mkdirSync(path.dirname(spaces), { recursive: true });
+    loop(spaces);
+    t.after(() => rmSync(spaces));
+    return ["acme", "/", unread("scandir", spaces)];
+  }],
+  ["why it can't tell, for a checkout, when a link of a space can't be followed", (t) => {
+    const { space, checkout } = unlinked(t);
+    const link = path.join(space, "repos/loop");
+    loop(link);
+    return ["", checkout, unread("realpath", link)];
+  }],
+  ["why it can't tell, for a folder in a worktree whose .git is gone", (t) => {
+    const link = path.join(path.dirname(clonedRepo(t, { space: false }).checkout), "lost");
+    linkLost(t, link);
+    const folder = path.join(realpathSync(link), "src");
+    mkdirSync(folder);
+    return ["", folder, { problem: whyRefused(folder) }];
   }],
   ["the space that links the repo of the checkout, for a name that no space has", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
@@ -229,7 +280,23 @@ test("a click on a factory in the Space tab does nothing, and its row doesn't lo
   assert.deepEqual(texts(), ACME_SAYS);
 });
 
-const FIRST_NEW = "I want to make a new hive space.";
+test("a factory's row in the Space tab has the type and the colours that the design system has for a row that doesn't open", async () => {
+  const { see, answer } = await tab();
+  see();
+  await answer(says(ACME));
+  const { ids } = see();
+  const look = (id: string) => {
+    const { textSize, color, kids } = ids.get(id);
+    return { textSize, color, bold: "bold" in ids.get(id), text: kids[0] };
+  };
+  assert.deepEqual(look("space-factory-0-name"), { textSize: 13, color: "muted", bold: false, text: "small" });
+  assert.deepEqual(look("space-factory-1-name"), { textSize: 13, color: "muted", bold: false, text: "default" }, "also the one in use");
+  assert.deepEqual(look("space-factory-0-unusable"), { textSize: 12, color: "ansi1", bold: true, text: "can't be used" });
+  assert.deepEqual(look("space-factory-1-word"), { textSize: 12, color: "accent", bold: true, text: "in use" });
+  assert.deepEqual(look("space-factory-0-problem-0"), { textSize: 11, color: "ansi1", bold: false, text: "- factory.yaml: isn't YAML" });
+});
+
+const FIRST_NEW ="I want to make a new hive space.";
 /** Each row is a button, its id, what was read, the folder that its chat starts in, and the chat's first message, if any. */
 const BUTTONS: [button: string, id: string, said: object, folder: string, first: string][] = [
   ["Change…", "space-change", ACME, "/spaces/acme", ""],

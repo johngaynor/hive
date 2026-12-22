@@ -261,8 +261,8 @@ export function allReposOfSpace(folder: string): { space: string; repos: string[
   return { space, repos };
 }
 
-/** The folder of the space whose folder is `folder`, as it is in ~/.hive/spaces, or null when `folder` is no space's folder. */
-function spaceAt(folder: string): string | null {
+/** The folder of the space whose folder is `folder`, as it is in ~/.hive/spaces, or null when `folder` is no space's folder. Nothing in it is read. */
+export function spaceAt(folder: string): string | null {
   const all = ifThere(() => realpathSync.native(path.join(homedir(), ".hive/spaces")));
   if (all === null || ifThere(() => realpathSync.native(path.dirname(path.resolve(folder)))) !== all) return null;
   return path.join(all, path.basename(path.resolve(folder)));

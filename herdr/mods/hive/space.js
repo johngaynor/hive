@@ -33,13 +33,13 @@ import { asked, show, shown } from "./views.js";
 /** The part of the layout that it is. */
 const PART = "space";
 const READ_MS = 5000;
-const MONO = "JetBrains Mono";
 const HAS_CLAUDE_MD = "Has a CLAUDE.md, which each step of its cards is given";
 const NO_CLAUDE_MD = "Has no CLAUDE.md";
 const NO_SPACE = "This folder is in no hive space.";
 const ELSEWHERE = "it is on another computer";
 // A factory's row, as the design system's CardRow has one that doesn't open: `row-height` high at least, with
-// `radius-control` corners and `space-2_5` between its parts.
+// `radius-control` corners and `space-2_5` between its parts. Its name is `ui` in `fg-2`, its words `ui-sm-semibold`,
+// and the lines under it `ui-xs`.
 const ROW_HEIGHT = 36;
 const RADIUS_CONTROL = 6;
 const ROW_GAP = 10;
@@ -185,9 +185,9 @@ function row(t, id, { name, whose, used, problems }) {
   return v_flex().id(id).w_full().min_h(ROW_HEIGHT).px(8).py(4).gap(2).justify_center().rounded(RADIUS_CONTROL)
     .child(h_flex().w_full().flex_wrap().gap(ROW_GAP).items_center()
       .child(div().id(`${id}-mark`).flex_none().w(10).text_color(t.accent).when(used, (el) => el.child("●")))
-      .child(div().flex_none().font_family(MONO).text_color(used ? t.foreground : t.muted).when(used, (el) => el.font_semibold()).child(name))
+      .child(div().id(`${id}-name`).min_w(0).truncate().text_size(13).text_color(t.muted).child(name))
       .child(tag(t, `${id}-whose`, whose === "hive" ? "hive's" : "the space's"))
-      .when(used, (el) => el.child(div().flex_none().text_color(t.accent).child("in use")))
-      .when(problems !== undefined, (el) => el.child(div().flex_none().text_color(t.ansi1).child("can't be used"))))
-    .children((problems ?? []).map((problem) => div().pl(20).text_color(t.ansi1).child(`- ${problem}`)));
+      .when(used, (el) => el.child(div().id(`${id}-word`).flex_none().text_size(12).font_semibold().text_color(t.accent).child("in use")))
+      .when(problems !== undefined, (el) => el.child(div().id(`${id}-unusable`).flex_none().text_size(12).font_semibold().text_color(t.ansi1).child("can't be used"))))
+    .children((problems ?? []).map((problem, i) => div().id(`${id}-problem-${i}`).pl(20).text_size(11).text_color(t.ansi1).child(`- ${problem}`)));
 }
