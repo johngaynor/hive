@@ -209,16 +209,15 @@ export function fetchImport({ file, host, owner, repo, commit, path: wanted }: I
 /** Puts the files of `commit` in the folder of that name in `all`, whole or not at all. Gives the last line that git said when it failed, or that GitHub gave no answer, or else null. */
 function fetchInto(all: string, commit: string, url: string): string | null {
   const partial = mkdtempSync(path.join(all, `${commit}.`));
-  const noHooks = ["-c", "core.hooksPath=/dev/null"]; // The user's own git settings may name some.
   try {
     try {
       git(partial, "init", "--quiet", "--template=");
-      const fetched = patiently((timeout) => gitUnasked(partial, timeout, ...noHooks, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", url, commit));
+      const fetched = patiently((timeout) => gitUnasked(partial, timeout, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", url, commit));
       if ("why" in fetched) return lastLine(fetched.why);
       // The repo's .gitattributes can name a filter that the user has, such as git-lfs, which then asks whatever host the repo names. They and the user's settings can also have the checkout change line ends, $Id$ and the encoding. This file counts before those. git takes no "-" for the last, only that it is unset.
       mkdirSync(path.join(partial, ".git/info"), { recursive: true });
       writeFileSync(path.join(partial, ".git/info/attributes"), "* -filter -text -ident !working-tree-encoding\n");
-      git(partial, ...noHooks, "checkout", "--quiet", "--detach", "--no-recurse-submodules", "FETCH_HEAD");
+      git(partial, "checkout", "--quiet", "--detach", "--no-recurse-submodules", "FETCH_HEAD");
     } catch (error) {
       return lastLine(saidBy(error));
     }
