@@ -26,7 +26,7 @@ hive reads no older version beside it. A factory of 0.1 needs only that first li
 
 ## What hive refuses of 0.2.0
 
-The spec 0.2.0 has hooks, a `networkPolicy`, and shared settings, blueprints and workers that a factory takes in with `extends`. Of these, hive carries out only a factory's blueprint and workers that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, so hive doesn't pass over the rest: each is a problem of the factory, listed with all its other problems, and the factory, or routine, can't be used.
+The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a factory's blueprint and workers that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, listed with all its other problems, and the factory, or routine, can't be used.
 
 hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes of its own, which hive doesn't have, so an agent that was meant to run in one would run on your own computer. `runner: null` names none, and passes.
 
@@ -37,6 +37,8 @@ The spec also lets a factory say where its repos are hosted. hive works with Git
 | `factory.yaml` | `hooks`, also an empty list | `factory.yaml: it has hooks, which hive can't run yet` |
 | `factory.yaml`, in `workerDefaults` | `hooks`, also an empty list | `factory.yaml workerDefaults: it has hooks, which hive can't run yet` |
 | `workers/<name>/worker.md` | `hooks`, also an empty list | `workers/<name>: it has hooks, which hive can't run yet` |
+| `factory.yaml`, in `workerDefaults` | `harness.auth`, but not `null` | `factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet` |
+| `workers/<name>/worker.md` | `harness.auth`, but not `null` | `workers/<name>: its harness has auth, which hive can't carry out yet` |
 | `factory.yaml` | `networkPolicy`, also an empty `{}`, but not `null` | `factory.yaml: it has a networkPolicy, which hive can't carry out yet` |
 | `workers/<name>/worker.md` | `networkPolicy`, also an empty `{}`, but not `null` | `workers/<name>: it has a networkPolicy, which hive can't carry out yet` |
 | `factory.yaml`, in `workerDefaults` | `runner`, unless it is `null` | `factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer` |
@@ -61,6 +63,8 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 - **A step's `x-` keys,** such as [`x-may`](step-keys.md#what-a-steps-agent-may-do), for what the agent of that step may do.
 - **hive's guard,** `src/agent/guard.ts`, which checks the commands of every agent. A new rule there is a change to hive.
 - **The repo's own `.claude/settings.json`,** from the default branch on GitHub. Its hooks run outside the sandbox too, so one that runs a script in the worktree can run what the agent made of it, as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says.
+
+**A factory can't say who pays for a run.** Which account or API key hive's agents are billed to is yours to set, as [the README](../README.md#hive) says, and a factory's author may not pick it for you. So hive refuses `harness.auth` with `source: environment` and with `source: secret` alike. `auth: null` sets nothing, so it passes.
 
 **A `networkPolicy` is refused since it would say what isn't so.** In the spec, a factory with no policy may reach the network, while in hive [a command in the sandbox](what-an-agent-can-do.md) reaches no host, but for `localhost` at a step whose services are up. So `deniedHosts` alone would ask hive to open the network to those commands. And `{}`, which in the spec denies all egress but the platform's, would be false in hive, since not all that an agent does is in that sandbox. The tests that `hive test` runs can reach any host, the `git` and `gh` commands that need your sign-in reach GitHub, and the web tools of a step with [`x-web: true`](step-keys.md#letting-a-step-use-the-web) reach the web. Taking the key out changes none of this. `networkPolicy: null` sets nothing, so it passes.
 

@@ -100,18 +100,23 @@ for (const [what, damage] of DAMAGED) {
   });
 }
 
-/** Each row is something in an import that an older hive let pass and that doesn't go into the expanded factory, so that hive made the same one of an import without it. It has what the last such hive named its records by, how the import gets it, and the problem it gives now. */
-const OUTDATED: [what: string, records: string, change: (factory: string) => void, problem: string][] = [
-  ["names a runner in workerDefaults", "1", (factory) => swap(factory, "factory.yaml", 'model: "" }', 'model: "" }\n  runner: big'), "factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer"],
-  ["has a wrong declaration in a worker that isn't selected", "3", (factory) => writeWorker(factory, "other", "description: Theirs.", "<slot/>"), "workers/other/worker.md: its tag <slot/> has no name"],
+/** Gives the harness of an import's workerDefaults another end. */
+const harnessEnd = (end: string) => (factory: string) => swap(factory, "factory.yaml", 'model: "" }', end);
+
+/** Each row is something in an import that an older hive let through and that doesn't go into the expanded factory, so that hive made the same one of an import without it: what the records of that hive went by, how the import gets it, and the problem. */
+const LET_THROUGH: [what: string, records: string, change: (factory: string) => void, problem: string][] = [
+  ["names a runner in workerDefaults", "1", harnessEnd('model: "" }\n  runner: big'), "factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer"],
+  ["has harness.auth in workerDefaults", "3", harnessEnd('model: "", auth: { source: environment } }'), "factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet"],
+  ["has a wrong declaration in a worker that isn't selected", "4", (factory) => writeWorker(factory, "other", "description: Theirs.", "<slot/>"), "workers/other/worker.md: its tag <slot/> has no name"],
 ];
-for (const [what, records, change, problem] of OUTDATED) {
+
+for (const [what, records, change, problem] of LET_THROUGH) {
   test(`a factory that an older hive expanded, whose import ${what}, is refused all the same`, (t) => {
     const { folder, commit } = strictOf(t);
-    const plain = expanded(folder);
+    const plain = expanded(folder); // What the row adds doesn't go into it, so an older hive made the same one of an import with it.
     const sha = commit((work) => change(path.join(work, "factories/default")));
     strict(folder, sha);
-    // The record is named as that hive named it, by `records` and the factory's own files.
+    // The record is named as that hive named it, by what its records went by and the factory's own files.
     const files = createHash("sha256");
     for (const name of ["factory.yaml", "imports/base.yaml"]) {
       const bytes = readFileSync(path.join(folder, name));
