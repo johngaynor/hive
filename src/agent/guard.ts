@@ -232,14 +232,23 @@ const SHELLS: Shell[] = [
   { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^(\d+|\{[A-Za-z_]\w*(\[.*\])?\})$/s, describesBoth: false, endsAtDash: true, ranges: false },
   // The Mac's own bash, 3.2
   { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^\d+$/, describesBoth: false, endsAtDash: true, ranges: false },
-  // zsh, which takes a `|` or a `!` after each that writes, and `{fd}`, but no element of an array
-  { redirs: [...["&>>", "&>", ">>&", ">>", ">&", ">"].flatMap((write) => [`${write}|`, `${write}!`]), "&>>", "&>", ">>&", ...REDIRS], descriptor: /^(\d|\{[A-Za-z_]\w*\})$/, describesBoth: true, endsAtDash: false, ranges: true },
+  // zsh, which takes a `|` or a `!` after each that writes, and `{fd}`, with letters of any alphabet, but no element of an array
+  { redirs: [...["&>>", "&>", ">>&", ">>", ">&", ">"].flatMap((write) => [`${write}|`, `${write}!`]), "&>>", "&>", ">>&", ...REDIRS], descriptor: /^(\d|\{[\p{L}_][\p{L}\p{N}_]*\})$/u, describesBoth: true, endsAtDash: false, ranges: true },
   // dash
   { redirs: REDIRS, descriptor: /^\d$/, describesBoth: false, endsAtDash: false, ranges: false },
 ];
 
 /** The shells that read a redirection in ways that the guard doesn't know, such as ksh's `>;` and fish's `>?`, so that a command given to one of them may have none. */
-const OTHER_SHELLS = new Set(["ksh", "fish", "csh", "tcsh"]);
+const OTHER_SHELLS = ["ksh", "fish", "csh", "tcsh"];
+
+/** A `{name}` or `{name[0]}`, which the agent's own shell leaves as it is, where it takes none for a descriptor. */
+const LITERAL_BRACES = /^\{[A-Za-z_]\w*(\[\w*\])?\}$/;
+
+/** Whether the program is one of OTHER_SHELLS, or could be: by a glob, or in capitals, which a Mac takes for the same file. A `{name}` isn't counted: in a command within another, where a name could be put in place of it, `kindOf` refuses it. */
+const isOtherShell = (program: Word) => (program.expands ? !LITERAL_BRACES.test(program.raw) && couldBe(program.raw, OTHER_SHELLS) : OTHER_SHELLS.includes(path.basename(program.text).toLowerCase()));
+
+/** Whether the command that `judge()` is given sets `SHELL`, or `PARALLEL_SHELL`, anywhere in it, quoted or not. script, sudo and parallel take the shell that they run a command in from there, so it could be one of OTHER_SHELLS. */
+let setsShell = false;
 
 /** Those of the shells that could each read the command in a way of its own: one stands for them all when it has no redirection. */
 const shellsFor = (command: string) => (/[<>]/.test(command) ? SHELLS : SHELLS.slice(0, 1));
@@ -528,8 +537,8 @@ function kindOf(part: Token[], own = false): Kind | null {
   const first = words.findIndex((word, at) => at >= start && !isAssignment(word));
   if (first < 0) return null;
   const program = words[first]!;
-  // The agent's own shell leaves a `{fd}` as it is, where it takes none for a descriptor. In a command within, csh would make `{git}` into `git`, and xargs or find put a name in place of it.
-  if (own && /^\{[A-Za-z_]\w*(\[\w*\])?\}$/.test(program.raw)) return null;
+  // In a command within, csh would make `{git}` into `git`, and xargs or find put a name in place of it.
+  if (own && LITERAL_BRACES.test(program.raw)) return null;
   if (program.expands) return couldBe(program.raw, GUARDED) ? "hidden" : null;
   const name = path.basename(program.text);
   const rest = words.slice(first + 1);
@@ -718,7 +727,7 @@ function* runBy(words: Word[]): Generator<string> {
   for (let at = 0; at < texts.length; at++) {
     const text = texts[at]!;
     const name = path.basename(text);
-    if (GUARDED.includes(name) || !/^[\w@%+=:,./-]+$/.test(text) || isAssignment(words[at]!) || /^[A-Za-z_]\w*\+?=/.test(text) || WORDS_FROM_ELSEWHERE.has(name) || MOVES.has(name) || OTHER_SHELLS.has(name)) {
+    if (GUARDED.includes(name) || !/^[\w@%+=:,./-]+$/.test(text) || isAssignment(words[at]!) || /^[A-Za-z_]\w*\+?=/.test(text) || WORDS_FROM_ELSEWHERE.has(name) || MOVES.has(name) || isOtherShell(words[at]!)) {
       const unquoted = texts.slice(at).join(" ");
       yield unquoted;
       const written = words.slice(at).map((word) => word.raw).join(" ");
@@ -748,13 +757,16 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): st
     if (first < 0) continue;
     const name = path.basename(words[first]!.text);
     const rest = words.slice(first + 1);
-    if (RUNS_ANOTHER.has(name)) rest.push(...hereStrings(part));
+    const otherShell = isOtherShell(words[first]!);
+    if (RUNS_ANOTHER.has(name) || otherShell) rest.push(...hereStrings(part));
+    if ((otherShell || (setsShell && RUNS_ANOTHER.has(name))) && rest.some((word) => /[<>]/.test(word.text))) {
+      return otherShell ? `hive can't tell how ${name} reads a \`<\` or a \`>\`. Run the command in bash, or give it to ${name} with neither in it.` : `hive can't tell how the shell that \`SHELL\` names reads a \`<\` or a \`>\`. Set no \`SHELL\` or \`PARALLEL_SHELL\` in the command.`;
+    }
     if (name === "git") {
       if (first > 0) return `${PLAIN_GIT}.`;
       const why = gitReadsIn(rest, redirsOf(part), place, cwd, moved);
       if (why !== null) return why;
     } else if (RUNS_ANOTHER.has(name)) {
-      if (OTHER_SHELLS.has(name) && rest.some((word) => /[<>]/.test(word.text))) return `hive can't tell how ${name} reads a \`<\` or a \`>\`. Run the command in bash, or give it to ${name} with neither in it.`;
       if (WORDS_FROM_ELSEWHERE.has(name) && rest.some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${name}, which gives it words that hive can't see.`;
       for (const text of runBy(rest)) {
         const why = gitReadsOf(text, place, cwd, moved);
@@ -915,6 +927,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
   const { command } = input;
   if (typeof command !== "string") return null;
+  setsShell = /SHELL\+?=/.test(command.replace(/\\\n|['"\\]/g, ""));
   judged.clear();
   readsSaid.clear();
   budget = budgetFor(command.length);

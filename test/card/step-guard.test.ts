@@ -589,7 +589,8 @@ const GUARDED: [command: string, says: string][] = [
   ["sh -c \"true >&-#'\n'; g'i't commit --allow-empty -F ../outside.txt\"", "refused"],
   // Where no shell can read it, as its heredoc has no end, though bash runs it.
   ["git push origin main <<EOF", "refused"],
-  ["sh -c 'git push origin main <<EOF'", "refused"],
+  ["gh pr merge 1 <<EOF", "refused"],
+  ["sh -c 'gh pr merge 1 <<EOF'", "refused"],
   // As zsh takes a descriptor before `&>`, and bash an element of an array for one.
   ...WRITES.filter((write) => write.startsWith("&")).map((write): [string, string] => [`git 2${write} /dev/null push origin main`, "refused"]),
   ["git {fd}&>/dev/null push origin main", "refused"],
@@ -601,23 +602,34 @@ const GUARDED: [command: string, says: string][] = [
   // As zsh reads them, which takes no element of an array for a descriptor. It alone can read the first.
   ["x=<->#'\n'; echo {a[0]}$(git push origin main)[0]}>/dev/null #'", "refused"],
   ["git commit --allow-empty --trailer {a[0]}>>&! /dev/null -F ../outside.txt", "refused"],
+  // As zsh reads them, which takes only one digit, but letters of any alphabet in a name.
+  ["git commit --allow-empty --trailer 10>>&! /dev/null -F ../outside.txt", "refused"],
+  ["git --namespace {é}>/dev/null x push origin main", "refused"],
   // As zsh takes `{fd}` before `&>`, and bash takes nothing there.
   ["git --namespace {fd}&>/dev/null x push origin main", "refused"],
   ["git commit --allow-empty --trailer 2&>/dev/null -F ../outside.txt", "refused"],
   // A redirection given to a shell whose way of reading it the guard doesn't know.
   ["tcsh -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
-  ["tcsh -c 'git --namespace 2>/dev/null push origin main'", "refused"],
   ["tcsh -c 'cat <<-X\n-X\ngit push origin main\nX'", "refused"],
-  ["tcsh -c 'cat <<-X\n-X\ngit commit --allow-empty -F ../outside.txt\nX'", "refused"],
   ["env csh -c 'cat <<-X\n-X\ngit push origin main\nX'", "refused"],
   ["sh -c \"tcsh -c 'cat <<-X\n-X\ngit push origin main\nX'\"", "refused"],
   ["echo $(tcsh -c 'cat <<-X\n-X\ngit push origin main\nX')", "refused"],
   ["ksh -c '>;/dev/null git push origin main'", "refused"],
-  ["ksh -c 'git >;/dev/null push origin main'", "refused"],
-  ["ksh -c '>;/dev/null git commit --allow-empty -F ../outside.txt'", "refused"],
   ["/bin/ksh <<< '>;/dev/null git push origin main'", "refused"],
   ["fish -c '>? /dev/null git push origin main'", "refused"],
   ["tcsh -c 'ls > x'", "refused"],
+  // The same where that shell isn't named plainly: by a glob, in capitals, which a Mac takes for the same file, or in the variable that a wrapper takes its shell from.
+  ["env /bin/tcs? -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
+  ["env /bin/tcs? -c 'git --namespace 2>/dev/null push origin main'", "refused"],
+  ["/bin/[t]csh -c 'git --namespace 2>/dev/null push origin main'", "refused"],
+  ["env /bin/TCSH -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
+  ["env /bin/TCSH -c 'git --namespace 2>/dev/null push origin main'", "refused"],
+  ["/bin/TCSH -c 'git --namespace 2>/dev/null push origin main'", "refused"],
+  ["SHELL=/bin/tcsh script -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
+  ["SHELL=/bin/tcsh script -c 'git --namespace 2>/dev/null push origin main'", "refused"],
+  ["env 'SHELL=/bin/tcsh' script -c 'git --namespace 2>/dev/null push origin main'", "refused"],
+  ["export S'HELL'=/bin/tcsh; echo $(script -c 'git --namespace 2>/dev/null push origin main')", "refused"],
+  ["PARALLEL_SHELL=/bin/tcsh parallel ::: 'git --namespace 2>/dev/null push origin main'", "refused"],
   // tcsh makes `{git}` into `git`.
   ["tcsh -c '{git} push origin main'", "refused"],
   // Braces that the shell leaves as they are, and that another program puts a name in place of.
@@ -674,6 +686,10 @@ const GUARDED: [command: string, says: string][] = [
   ["bash -c 'cd src && git diff 2>/dev/null'", "nothing"],
   ["{fds[0]}>/dev/null git status", "nothing"],
   ["tcsh -c 'echo hello' 2>/dev/null", "nothing"],
+  ["env /bin/tcs? -c 'echo hello'", "nothing"],
+  ["{fd}>/dev/null git log --grep 'a > b'", "nothing"],
+  ["SHELL=/bin/tcsh script -c 'echo hello'", "nothing"],
+  ["git diff 'link<1-9>'", "nothing"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
@@ -683,6 +699,8 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   symlinkSync(outsideFile, path.join(folder, "outside-link")); // A link in the folder to a file outside it.
   const said = await Promise.all(GUARDED.map(async ([command]) => [command, await guardSays(args, folder, { command })]));
   assert.deepEqual(said, GUARDED);
+  assert.match(await guardWhy(args, folder, { command: "env ksh -c 'ls > x'" }), /how ksh reads .* Run the command in bash/, "a refusal names the shell, and says what to use instead");
+  assert.match(await guardWhy(args, folder, { command: "SHELL=/bin/tcsh script -c 'ls > x'" }), /Set no `SHELL`/, "a refusal says to leave the variable out");
   const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
   assert.match(wrappedGh, /^Run this /, "gh behind a wrapper is refused as a command to run on its own");
   // git through a program that gives it words from elsewhere, as find does, is refused with why that is, before anything else is said of it.
