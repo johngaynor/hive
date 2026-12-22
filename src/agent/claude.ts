@@ -2,6 +2,7 @@
 // keyboard, says what its agent does on the way, and gives back its answer.
 
 import { execFile } from "node:child_process";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -29,6 +30,8 @@ export interface SessionSpec {
   resume?: string | undefined;
   /** Empty leaves the choice to Claude Code. */
   model: string;
+  /** How hard it thinks, as `claude --effort` takes it. Empty leaves the choice to Claude Code. */
+  effort: string;
   /** Who the agent is, added to Claude Code's own system prompt. */
   prompt: string;
   /** What to do. */
@@ -349,6 +352,8 @@ function sessionEnv({ key, folder }: Payer): NodeJS.ProcessEnv {
     // No one is at the keyboard, so at a usage limit, a rate limit or an overload the session waits until it resets and goes on, whatever the shell says. A limit then costs time, not the step.
     CLAUDE_CODE_RETRY_WATCHDOG: "1",
   };
+  // Claude Code would put it before `--effort`, and the shell that hive runs in doesn't say how hard an agent thinks.
+  delete env.CLAUDE_CODE_EFFORT_LEVEL;
   if (key !== null) env[ANTHROPIC_KEY] = key;
   if (folder !== null) {
     env.CLAUDE_CONFIG_DIR = folder;
@@ -481,13 +486,42 @@ const POINTERS = ["commondir", "gitdir", "config.worktree"];
 
 /**
  * The files that say where git finds a worktree's settings and hooks: those of
- * every worktree of the repo, the other cards' too, and with their own names
- * for this one's, as the sandbox takes a wildcard only on macOS. And the
- * worktree's `.git`, which names its git folder.
+ * every worktree of the repo, the other cards' too. And the worktree's `.git`,
+ * which names its git folder. Each worktree that is there as the session starts
+ * is named in full, since on Linux the sandbox takes only a trailing `/**` as a
+ * wildcard in `denyWrite`, though in `denyRead` it takes one anywhere after the
+ * first folder name of a path. The `*` covers the worktrees that are made later,
+ * on a Mac only.
  */
 function pointersTo(folder: string, own: string, shared: string): string[] {
-  const all = POINTERS.map((file) => path.join(shared, "worktrees", "*", file));
-  return [...all, ...POINTERS.map((file) => path.join(own, file)), ...(own === shared ? [] : [path.join(folder, ".git")])];
+  const all = path.join(shared, "worktrees");
+  const others = worktreesIn(all).filter((other) => other !== own);
+  const pointers = [path.join(all, "*"), ...others, own].flatMap((of) => POINTERS.map((file) => path.join(of, file)));
+  return [...pointers, ...(own === shared ? [] : [path.join(folder, ".git")])];
+}
+
+/**
+ * The git folders of the worktrees in `all`, by name. One that is a link to a
+ * folder is given with where it leads too, in case the sandbox doesn't follow
+ * it. What is no folder is passed over, as is one that is gone, such as when its
+ * card ends meanwhile. None when `all` isn't there, as in a repo with no worktrees.
+ */
+function worktreesIn(all: string): string[] {
+  const ifThere = <T>(read: () => T): T | undefined => {
+    try {
+      return read();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw new SessionError(`the session can't start, since hive can't read which worktrees are in ${all}: ${saidBy(error)}`);
+    }
+  };
+  const names = ifThere(() => readdirSync(all)) ?? [];
+  return names.sort().flatMap((name) => {
+    const folder = path.join(all, name);
+    const real = ifThere(() => realpathSync(folder));
+    if (real === undefined || ifThere(() => statSync(real).isDirectory()) !== true) return [];
+    return real === folder ? [folder] : [folder, real];
+  });
 }
 
 /**
@@ -551,13 +585,14 @@ const EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"];
 const SUBAGENT_TOOLS = ["Agent", "Workflow"];
 
 function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
-  const { resume, model, prompt, answer, may, web, subagents, commands, settings: repo } = spec;
+  const { resume, model, effort, prompt, answer, may, web, subagents, commands, settings: repo } = spec;
   const settings = sessionSettings(repo, spec, folders);
   const always = { change: rulesFor(ALLOWED), edit: rulesFor(ALLOWED_NO_PUSH), test: [TESTS], read: [] };
   const allowed = [...[...always[may], ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
   const mayEdit = may === "change" || may === "edit";
   // No agent may schedule a wakeup: its session would stay open after it hands off, and a later turn would come after its answer.
-  const disallowed = [...(mayEdit ? [] : EDIT_TOOLS), "ScheduleWakeup", ...(subagents ? [] : SUBAGENT_TOOLS)];
+  // The web tools are refused by name too, since Claude Code lets WebFetch read some documentation sites that nobody allowed.
+  const disallowed = [...(mayEdit ? [] : EDIT_TOOLS), "ScheduleWakeup", ...(subagents ? [] : SUBAGENT_TOOLS), ...(web ? [] : WEB_TOOLS)];
   return [
     "--print",
     ...(resume === undefined ? [] : [`--resume=${resume}`]),
@@ -566,6 +601,7 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
     `--json-schema=${JSON.stringify(answer)}`,
     `--append-system-prompt=${prompt}`,
     ...(model === "" ? [] : [`--model=${model}`]),
+    ...(effort === "" ? [] : [`--effort=${effort}`]),
     // Only the factory and the repo steer an agent, never the settings, skills or connectors of whoever runs it.
     // Nor does Claude Code read the repo's settings itself, since it would take them from the worktree, where a card's agent can add a hook.
     "--setting-sources=",

@@ -272,7 +272,7 @@ function isTest(file: string): boolean {
 /** The files changed since HEAD left origin's default branch, committed or not, and the files that git doesn't follow yet but doesn't ignore. */
 function changesIn(checkout: string): Change[] {
   const base = git(checkout, "merge-base", "HEAD", latestOf(checkout).commit);
-  const status = git(checkout, "diff", "--name-status", "--no-renames", "--no-relative", "--ignore-submodules=none", "-z", base).split("\0").filter((part) => part !== "");
+  const status = git(checkout, "diff", "--name-status", "--no-renames", "--no-relative", "--ignore-submodules=dirty", "-z", base).split("\0").filter((part) => part !== "");
   const changes: Change[] = [];
   for (let at = 0; at + 1 < status.length; at += 2) changes.push({ file: status[at + 1]!, deleted: status[at] === "D" });
   const untracked = git(checkout, "ls-files", "--others", "--exclude-standard", "--full-name", "-z").split("\0").filter((file) => file !== "");

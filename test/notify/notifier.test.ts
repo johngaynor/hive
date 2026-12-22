@@ -2,12 +2,12 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { PAIRED, TEST_MESSAGE } from "../../src/notify/run.ts";
 import { CLI, LIMIT, otherComputer, test, until } from "../dispatching.ts";
-import { fakeKeychain } from "../fake-claude.ts";
+import { allIn, fakeKeychain } from "../fake-claude.ts";
 import { TOKEN, fakeTelegram } from "../fake-telegram.ts";
 import type { Fails, FakeTelegram, Sender } from "../fake-telegram.ts";
 
@@ -155,12 +155,6 @@ for (const [what, chat, status, says, sent] of TESTS) {
     assert.ok(says(done), JSON.stringify(done));
     assert.deepEqual(mac.telegram.asked().map(({ method, body }) => [method, body.chat_id, body.text]), sent.map(([chat, text]) => ["sendMessage", chat, text]));
   });
-}
-
-/** All that is in the files in `folder`, and in those of its folders. */
-function allIn(folder: string): string {
-  if (!existsSync(folder)) return "";
-  return readdirSync(folder, { recursive: true, encoding: "utf8" }).map((name) => path.join(folder, name)).filter((file) => statSync(file).isFile()).map((file) => readFileSync(file, "utf8")).join("\n");
 }
 
 const LEAKS: [fails: Fails, args: string[]][] = [

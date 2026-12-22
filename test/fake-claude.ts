@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -24,6 +24,11 @@ const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
 process.env.HOME = home;
 process.on("exit", () => rmSync(home, { recursive: true }));
 
+// Most of the time that hive takes to start goes to node loading its modules, so each hive that a test starts reads them from what the ones before it compiled. It isn't in the home folder, since tests look at what that holds.
+const compiled = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-compiled-")));
+process.env.NODE_COMPILE_CACHE = compiled;
+process.on("exit", () => rmSync(compiled, { recursive: true, force: true }));
+
 // Whoever runs the tests may have a key in the keychain. This one holds none, unless a test puts fakeKeychain before it.
 const bin = path.join(home, "bin");
 mkdirSync(bin);
@@ -39,6 +44,12 @@ export async function until(what: string, isSo: () => boolean | Promise<boolean>
     if (tries === seconds * 20) assert.fail(`waited too long until ${what}`);
     await setTimeout(50);
   }
+}
+
+/** All that is in the files in `folder`, and in those of its folders. */
+export function allIn(folder: string): string {
+  if (!existsSync(folder)) return "";
+  return readdirSync(folder, { recursive: true, encoding: "utf8" }).map((name) => path.join(folder, name)).filter((file) => statSync(file).isFile()).map((file) => readFileSync(file, "utf8")).join("\n");
 }
 
 /** What tells a chat from a terminal in its environment. */
@@ -81,6 +92,8 @@ interface Call {
   tokens: string[];
   /** The CLAUDE_CODE_RETRY_WATCHDOG in its environment, or null when that had none. */
   watchdog: string | null;
+  /** The CLAUDE_CODE_EFFORT_LEVEL in its environment, or null when that had none. */
+  effortLevel: string | null;
   /** When it was called, in milliseconds. */
   at: number;
 }
@@ -408,7 +421,7 @@ function fakeCommand(t:TestContext, name: string, outputs: (string | Error)[], c
 const fs = require("node:fs");
 const [log, outputs, complaint] = ${JSON.stringify([log, outputs.map((output) => (output instanceof Error ? { error: output.message } : output)), complaint])};
 const before = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0;
-const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), watchdog: process.env.CLAUDE_CODE_RETRY_WATCHDOG ?? null, at: Date.now() };
+const call = { args: process.argv.slice(2), message: ${message}, cwd: process.cwd(), hadKey: "LINEAR_API_KEY" in process.env, billedTo: process.env.ANTHROPIC_API_KEY ?? null, configDir: process.env.CLAUDE_CONFIG_DIR ?? null, tokens: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name in process.env), watchdog: process.env.CLAUDE_CODE_RETRY_WATCHDOG ?? null, effortLevel: process.env.CLAUDE_CODE_EFFORT_LEVEL ?? null, at: Date.now() };
 fs.appendFileSync(log, JSON.stringify(call) + "\\n");
 const output = outputs[Math.min(before, outputs.length - 1)];
 process.stdout.write(output.error === undefined ? output : "");
@@ -432,6 +445,12 @@ export function commands(t: TestContext, scripts: Record<string, string>): strin
   }
   setEnv(t, "PATH", `${folder}${path.delimiter}${process.env.PATH}`);
   return folder;
+}
+
+/** Puts a git first on the PATH that, once it has made a worktree, makes the file `began` and then goes on until it is stopped, so that whoever makes one is held there. */
+export function holdWorktrees(t: TestContext, began: string): void {
+  const real = `PATH="${process.env.PATH}"`;
+  commands(t, { git: `case "$*" in *"worktree add"*) ${real} git "$@"; touch "${began}"; exec sleep 1000 ;; esac\n${real} exec git "$@"` });
 }
 
 /** A hive.yaml with a database, a cache, and an app that needs the database. */

@@ -20,7 +20,7 @@ import { HIVE } from "../git/code.ts";
 import { countUse } from "./compute.ts";
 import type { Use } from "./compute.ts";
 import { HiveError, saidBy } from "../error.ts";
-import { readFactory } from "../factory/factory.ts";
+import { factoryFor } from "../card/run-factory.ts";
 import { failedPart, forAgent } from "./failed.ts";
 import { noteInUse } from "./in-use.ts";
 import { hidden } from "../agent/hidden.ts";
@@ -35,11 +35,11 @@ import type { Dispatcher, Line } from "./reach.ts";
 import { position } from "../card/position.ts";
 import { RUNS_FOLDER, howEnded, keepRun, outputOf, whenFree } from "./runs.ts";
 import { openOwn } from "../files.ts";
-import { fileOf, git } from "../git/git.ts";
+import { fileOf, git, gitRaw } from "../git/git.ts";
 import { routineIn } from "../routine/routine-note.ts";
 import type { RoutineNote } from "../routine/routine-note.ts";
 import { isLocked, readRun } from "../card/run-file.ts";
-import { SERVICES_FILE, servicesEnv } from "../services/services.ts";
+import { servicesEnv } from "../services/services.ts";
 import { readTestShards } from "../repo/commands.ts";
 import { standsHere } from "./stands.ts";
 import type { Stands } from "./stands.ts";
@@ -108,10 +108,10 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   if (routine !== null) return testForRoutine(checkout, routine);
   const run = readRun(checkout);
   const inStep = run !== null && isLocked(checkout);
-  const factory = inStep ? readFactory(run.factory) : undefined;
+  const factory = inStep ? factoryFor(run) : undefined;
   const step = inStep ? position(factory!, run).next : undefined;
   // The stack is on this Mac, so the tests have to be too. Both are asked, so that a file that the agent writes at a step with none doesn't count.
-  const services = step !== undefined && factory!.steps[step]?.services !== "none" && existsSync(path.join(checkout, SERVICES_FILE)) ? servicesEnv(checkout) : null;
+  const services = step !== undefined && factory!.steps[step]?.services !== "none" ? servicesEnv(checkout) : null;
   if (services !== null || dispatcherHere() === null) sandboxed(checkout).done(); // For why it can't run them, before it notes or logs a run.
   const free = lockTests(checkout);
   if (free === null) throw new HiveError("The tests are running in this checkout already. Wait until they end.");
@@ -124,6 +124,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     const sayNone = () => console.error("No dispatcher is running, so the tests run here.");
     if (services !== null) console.error("The card's services are up, so the tests run here.");
     else if (dispatcher === null) sayNone();
+    if (services?.why !== undefined) console.error(services.why);
     const test = async () => {
       const queue = `${inStep ? "card" : "checkout"} ${checkout}`;
       const most = dispatcher !== null && areas.length === 0 ? shardsOf(checkout) : null;
@@ -137,7 +138,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
       const through = dispatcher === null ? null : await testThrough(dispatcher, checkout, queue, { areas, first });
       if (dispatcher !== null && through === null) sayNone(); // It has just ended.
       const keep = services === null ? undefined : () => keepResults(checkout, step!);
-      return counted(checkout, through ?? (await testNoted(checkout, { areas, env: services ?? {}, keep })), { card, areas: some });
+      return counted(checkout, through ?? (await testNoted(checkout, { areas, env: services?.env ?? {}, keep })), { card, areas: some });
     };
     tested = await (step !== undefined ? logTests(checkout, run!, step, test, some) : test());
   } finally {
@@ -153,7 +154,7 @@ function shardsOf(checkout: string): number | null {
   try {
     return readTestShards(checkout);
   } catch (error) {
-    console.error(`The tests run as one, since hive can't tell whether to run them in shards: ${saidBy(error)}`);
+    console.error(plain(`The tests run as one, since hive can't tell whether to run them in shards: ${saidBy(error)}`));
     return null;
   }
 }
@@ -172,7 +173,7 @@ async function shardsNow(most: number): Promise<number | null> {
   try {
     stands = await standsHere();
   } catch (error) {
-    console.error(`The tests run as one, since the dispatcher can't say which machines are free: ${saidBy(error)}`);
+    console.error(plain(`The tests run as one, since the dispatcher can't say which machines are free: ${saidBy(error)}`));
     return null;
   }
   if (stands === null) return null;
@@ -1005,7 +1006,7 @@ export function onMachine(machine: string, script: string): string[] {
 /** The checkout as it stands, with what isn't committed and without what git ignores, as a gzipped tar. */
 function pack(folder: string): Buffer {
   const options = { cwd: folder, maxBuffer: Infinity };
-  const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { ...options, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); // Or git's own errors would go to the terminal as they are.
+  const listed = gitRaw(folder, { maxBuffer: Infinity }, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
   // Git lists a deleted file until that is committed, and one in conflict several times.
   const files = [...new Set(listed.split("\0"))].filter((file) => file !== "" && lstatSync(path.join(folder, file), { throwIfNoEntry: false }));
   // Without these two, a Mac adds files and headers of its own, which Linux doesn't know.

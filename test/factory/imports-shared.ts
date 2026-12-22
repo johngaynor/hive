@@ -55,22 +55,23 @@ export function sharedRepo(t: TestContext, { ownHome = true }: { ownHome?: boole
   return { repo, commit, sources, fetched, kept };
 }
 
-/** The repo of sharedRepo with a copy of the test factory in factories/default, which `change` changes. `sha` is its commit. */
+/** The repo of sharedRepo with a copy of the test factory in factories/default, which `change` changes. `sha` is its commit, and `commitFactory` makes another, once `change` has changed that copy, and gives it back. */
 export function sharedDefault(t: TestContext, change: (factory: string) => void = () => {}, options: { ownHome?: boolean } = {}) {
   const shared = sharedRepo(t, options);
-  const sha = shared.commit((work) => {
-    cpSync(FACTORY, path.join(work, "factories/default"), { recursive: true });
-    change(path.join(work, "factories/default"));
+  const commitFactory = (change: (factory: string) => void) => shared.commit((work) => change(path.join(work, "factories/default")));
+  const sha = commitFactory((factory) => {
+    cpSync(FACTORY, factory, { recursive: true });
+    change(factory);
   });
-  return { ...shared, sha };
+  return { ...shared, sha, commitFactory };
 }
 
 /** The factory.yaml of a factory whose blueprint extends `from`. */
 export const extending = (from = "base/default") => `schemaVersion: "0.2.0"\nname: Strict\nrepositories: []\nworkerDefaults: { harness: { type: claude-code, model: "" } }\nblueprint: { extends: ${from} }\n`;
 
-/** An import file that takes the factory in that repo, as sharedDefault has it at `sha`. */
-export const importing = (sha: string, blueprints = "default", workers = "foreman, reviewer") =>
-  `source: acme/parts@${sha}\npath: factories/default\nblueprints: { include: [${blueprints}] }\nworkers: { include: [${workers}] }\n`;
+/** An import file that takes the factory in `folder` of that repo at `sha`, which is the one of sharedDefault unless another is given. */
+export const importing = (sha: string, blueprints = "default", workers = "foreman, reviewer", folder = "factories/default") =>
+  `source: acme/parts@${sha}\npath: ${folder}\nblueprints: { include: [${blueprints}] }\nworkers: { include: [${workers}] }\n`;
 
 /** Makes a factory in `folder` that takes its blueprint and its workers from the factory in that repo at `sha`, in place of what is there, and gives back `folder`. */
 export function strict(folder: string, sha: string): string {

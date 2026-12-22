@@ -1,13 +1,13 @@
 // Starts hive: show, run, answer, resume, stop, design, services
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
-import { git } from "../src/git/git.ts";
+import { fileOf, git } from "../src/git/git.ts";
 import { fromOfCase } from "../src/card/card.ts";
 import { readRun } from "../src/card/run-file.ts";
 import { readFactory } from "../src/factory/factory.ts";
@@ -34,6 +34,15 @@ test("show prints where a card starts, by its label, the gate that asks only a c
   assert.equal(stdout.match(/\n  may /g)?.length, 2, "only the steps with x-may: edit or read say so");
   assert.ok(stdout.includes("\npr (foreman, the main agent)\n  brings up services: all\n  keeps its services up while its pull request is open\n  then end: "), stdout);
   assert.equal(stdout.match(/keeps its services up/g)?.length, 1, "only the step with the key says so");
+});
+
+test("show prints the effort of each step whose worker has one, and nothing about it under the others", (t) => {
+  const folder = copyOfFactoryWithNoModels(t);
+  swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: claude-code, model: opus, reasoningLevel: high }");
+  const { status, stdout, stderr } = hive(folder, "show", folder);
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on opus\n  works at high effort\n  may only read\n"), stdout);
+  assert.equal(stdout.match(/effort/g)?.length, 1, "only the reviewer's step says so");
 });
 
 test("show --mermaid prints every way in and every edge of the factory as a flowchart, and another flag is refused", () => {
@@ -216,6 +225,51 @@ test("a card through a factory that imports stays with what that expanded to, sa
   rmSync(first.factory, { recursive: true });
   const gone = hive(first.folder, "answer", "yes");
   assert.deepEqual([gone.status, gone.stderr], [1, `${first.factory} can't be used:\n- factory.yaml: there isn't one in ${first.factory}\n`]);
+});
+
+/** A card through a plain factory that has failed at build, whose factory has come to extend an import since. */
+function extendedSince(t: TestContext) {
+  const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "The plan." }), answered("main", { status: "failed", handoff: "It can't be built." }), asks]);
+  const { repo, sha } = sharedDefault(t, (shared) => writeFileSync(path.join(shared, "made-for"), t.name), { ownHome: false }); // So that no two tests, which share a home, have the same commit.
+  const { checkout } = clonedRepo(t);
+  const factory = copyOfFactory(t);
+  assert.equal(hive(checkout, "run", factory, "A card").status, 1);
+  const folder = `${checkout}-worktrees/a-card`;
+  const before = readRun(folder)!;
+  assert.deepEqual([before.factory, before.from, before.handoffs.map(({ step }) => step)], [factory, undefined, ["plan", "build"]]);
+  strict(factory, sha);
+  const resume = () => hive(folder, "resume");
+  /** Checks that the command, which gave this, ran build again, in what the factory expanded to. */
+  const wentOn = ({ status, stdout, stderr }: ReturnType<typeof hive>) => {
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, /^Running build, with foreman\./);
+    const run = readRun(folder)!;
+    assert.match(run.factory, /\/\.hive\/expanded\/[0-9a-f]{64}$/);
+    assert.equal(run.from, factory);
+    assert.deepEqual(run.handoffs.map(({ step, text }) => [step, text]), [...before.handoffs.map(({ step, text }) => [step, text]), ["build", "Text or a number?"]]);
+  };
+  return { claude, repo, sha, factory, folder, resume, wentOn };
+}
+
+test("a card whose factory has come to extend an import goes on at its next step with answer, in what that expands to", (t) => {
+  const { folder, wentOn } = extendedSince(t);
+  wentOn(hive(folder, "answer", "Try the other way."));
+  assert.deepEqual(readRun(folder)!.told, [{ text: "Try the other way.", after: 2 }]);
+});
+
+test("resume says why a card's factory can't be expanded and leaves the run as it was, and goes on once it can be", (t) => {
+  const { claude, repo, sha, factory, folder, resume, wentOn } = extendedSince(t);
+  const saved = () => readFileSync(fileOf(folder), "utf8");
+  const before = saved();
+  renameSync(repo, `${repo}.away`);
+  const { status, stdout, stderr } = resume();
+  assert.deepEqual([status, stdout], [1, ""]);
+  assert.ok(stderr.startsWith(`${factory} can't be used:\n- imports/base.yaml: git couldn't fetch ${sha} of acme/parts: `), stderr);
+  assert.equal(saved(), before);
+  assert.equal(claude.calls().length, 2, "no session starts");
+
+  renameSync(`${repo}.away`, repo);
+  wentOn(resume());
 });
 
 test("a Linear issue with the label starts at research, and goes on from there with the issue not read again", (t) => {
@@ -610,7 +664,12 @@ for (const [what, yaml, address, listed, ports, note] of SERVICES) {
     const { services } = parse(stdout); // All of it is the Compose file, with the list as comments.
     assert.deepEqual(Object.fromEntries(Object.entries(services).map(([name, service]) => [name, (service as { ports: unknown }).ports])), ports);
     assert.equal(stderr, "", "this Mac has the address, so nothing is said of it");
-    assert.deepEqual(services.web.volumes, [{ type: "bind", source: checkout, target: "/app" }]);
+    // On a disk that ignores capitals, as a Mac's does, every spelling is there, and on CI's Linux only .git.
+    const spelled = [".git", ".giT", ".gIt", ".gIT", ".Git", ".GiT", ".GIt", ".GIT"].filter((name) => existsSync(path.join(checkout, name)));
+    assert.deepEqual(services.web.volumes, [
+      { type: "bind", source: checkout, target: "/app" },
+      ...spelled.map((name) => ({ type: "bind", source: path.join(checkout, name), target: `/app/${name}`, read_only: true })),
+    ]);
   });
 }
 

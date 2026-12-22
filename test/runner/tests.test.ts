@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -18,7 +18,8 @@ import { noteRoutine } from "../../src/routine/routine-note.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, KEY_NAMES, RUNS_HERE, SAYS_KEYS, cardAt, hiveTest, logOf, uses } from "../dispatching.ts";
-import { FACTORY, answered, clonedRepo, commands, fakeGh, modeOf, newRun, setEnv, until } from "../fake-claude.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { FACTORY, answered, clonedRepo, commands, copyOfFactory, fakeGh, modeOf, newRun, setEnv, until } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { remember } from "../leftovers.ts";
 
@@ -392,14 +393,26 @@ test("while a step runs the tests, the watch says so, and the log has when they 
   );
 });
 
-/** Each row is where hive test runs, with a `.hive-services.env` in the checkout: at the step after which hand-offs, or by hand with no run, and whether the dispatcher is asked. */
-const SERVICES_RUNS: [what: string, handoffs: Run["handoffs"] | null, through: boolean][] = [
+/** Each row is where hive test runs, with a `.hive-services.env` in the checkout: at the step after which hand-offs, or by hand with no run, and whether the dispatcher is asked, and what is there when it isn't a file that hive can read. */
+const SERVICES_RUNS: [what: string, handoffs: Run["handoffs"] | null, through: boolean, made?: "a link to a file" | "a link to nothing" | "a folder" | "unreadable"][] = [
   ["at a step whose services are up, the tests run in the checkout, with their addresses, and not through the dispatcher", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false],
+  ["at a step whose services are up, the tests get nothing from the file when it is a link to a file, and hive says so", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, "a link to a file"],
+  ["at a step whose services are up, the tests get nothing from the file when it is a link to nothing, and hive says so", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, "a link to nothing"],
+  ["at a step whose services are up, the tests get nothing from the file when it is a folder, and hive says so", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, "a folder"],
+  ["at a step whose services are up, the tests get nothing from the file when it can't be read, and hive says so", [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }], false, "unreadable"],
   ["at a step that has no services, the tests go through the dispatcher, whatever file is in the checkout", [], true],
   ["by hand, the tests go through the dispatcher, whatever file is in the checkout", null, true],
 ];
 
-for (const [what, handoffs, through] of SERVICES_RUNS) {
+/** What hive test says when it takes no address from the file, by what is there. */
+const NO_ADDRESS = {
+  "a link to a file": ".hive-services.env is a link, though, and hive follows no link there, so the tests get no service's address from it.\n",
+  "a link to nothing": ".hive-services.env is a link, though, and hive follows no link there, so the tests get no service's address from it.\n",
+  "a folder": ".hive-services.env isn't a file, though, so the tests get no service's address from it.\n",
+  unreadable: ".hive-services.env can't be read, though (EACCES), so the tests get no service's address from it.\n",
+};
+
+for (const [what, handoffs, through, made] of SERVICES_RUNS) {
   test(`while a dispatcher runs, ${what}`, async (t) => {
     let asked = false;
     await fakeDispatcher(t, (to) => {
@@ -409,7 +422,13 @@ for (const [what, handoffs, through] of SERVICES_RUNS) {
     commands(t, { just: 'echo "$DB_HOST:$DB_PORT"' });
     const { checkout } = clonedRepo(t);
     const card = makeWorktree(checkout, "A card");
-    writeFileSync(path.join(card.folder, ".hive-services.env"), "DB_HOST=localhost\nDB_PORT=55001\nPATH=/nowhere\n");
+    const file = path.join(card.folder, ".hive-services.env");
+    const isLink = made === "a link to a file" || made === "a link to nothing";
+    const written = isLink ? path.join(path.dirname(checkout), "elsewhere.env") : file;
+    if (made === "a folder") mkdirSync(file);
+    else if (made !== "a link to nothing") writeFileSync(written, "DB_HOST=localhost\nDB_PORT=55001\nPATH=/nowhere\n");
+    if (isLink) symlinkSync(written, file);
+    if (made === "unreadable") chmodSync(file, 0o000);
     if (handoffs !== null) {
       saveRun({ ...newRun("A card", card.folder), handoffs });
       t.after(lockRun(card.folder)!);
@@ -422,7 +441,8 @@ for (const [what, handoffs, through] of SERVICES_RUNS) {
       assert.equal(ran.status, 1);
       assert.match(ran.stderr, /^The dispatcher didn't take the tests\./);
     } else {
-      assert.deepEqual(ran, { status: 0, stdout: "localhost:55001\n", stderr: "The card's services are up, so the tests run here.\n" }, "only the variables of the services are taken from the file");
+      const said = made === undefined ? "" : NO_ADDRESS[made];
+      assert.deepEqual(ran, { status: 0, stdout: made === undefined ? "localhost:55001\n" : ":\n", stderr: `The card's services are up, so the tests run here.\n${said}` }, "only the variables of the services are taken from the file");
     }
   });
 }
@@ -469,6 +489,43 @@ for (const [what, just, handoffs, runs, status] of KEPT_RUNS) {
     }
     const seen = git(card.folder, "status", "--porcelain", "--untracked-files=all").split("\n").filter((line) => line !== "" && line !== "?? .hive-services.env");
     assert.deepEqual(seen, leaves ? ["?? test-results/a-test/test-failed-1.png", "?? test-results/a-test/trace.zip"] : [], "git sees nothing that was kept, but what the tests left in the checkout");
+  });
+}
+
+/** Each row is what the factory of a card at build has come to extend since the card started, the commit that it names, and what hive test then prints there. The tests run only when it exits with 0. */
+const EXTENDED: [what: string, commitOf: (shared: ReturnType<typeof sharedDefault>) => string, status: number, stdout: string, stderr: (factory: string) => string][] = [
+  ["with that step in it, runs the tests as the step's", ({ sha }) => sha, 0, "localhost:55001\n", () => "The card's services are up, so the tests run here.\n"],
+  ["that can't be fetched, runs nothing and says why", () => "0".repeat(40), 1, "", (factory) => `${factory} can't be used:\n- imports/base.yaml: git couldn't fetch ${"0".repeat(40)} of acme/parts: `],
+  [
+    "without that step, runs nothing and says so",
+    ({ commitFactory }) =>
+      commitFactory((shared) => {
+        const spec = path.join(shared, "factory.yaml");
+        writeFileSync(spec, readFileSync(spec, "utf8").replace(/\bbuild\b(?!\.md)/g, "make"));
+      }),
+    1,
+    "",
+    () => "Strict has no step build any more, so this run can't go on. Start it again.\n",
+  ],
+];
+
+for (const [what, commitOf, status, stdout, stderr] of EXTENDED) {
+  test(`hive test at a step of a card whose factory has come to extend an import ${what}, and leaves the run as it was`, (t) => {
+    const shared = sharedDefault(t);
+    commands(t, { just: 'echo "$DB_HOST:$DB_PORT"' });
+    const { checkout } = clonedRepo(t);
+    const { folder } = makeWorktree(checkout, "A card");
+    writeFileSync(path.join(folder, ".hive-services.env"), "DB_HOST=localhost\nDB_PORT=55001\n");
+    const extended = strict(copyOfFactory(t), commitOf(shared));
+    saveRun({ ...newRun("A card", folder), factory: extended, handoffs: AT_BUILD });
+    t.after(lockRun(folder)!);
+    const run = () => readFileSync(fileOf(folder, "hive-run.json"), "utf8");
+    const before = run();
+    const ran = hiveTest(folder);
+    assert.deepEqual([ran.status, ran.stdout], [status, stdout], ran.stderr);
+    assert.ok(ran.stderr.startsWith(stderr(extended)), ran.stderr);
+    assert.deepEqual(logOf(checkout).map(({ step, event }) => [step, event]), status === 0 ? [["build/tests", "started"], ["build/tests", "passed"]] : []);
+    assert.equal(run(), before);
   });
 }
 
