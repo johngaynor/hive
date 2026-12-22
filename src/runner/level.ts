@@ -130,7 +130,7 @@ function described(levels: Levels, at: number): string {
   const { level, ends } = holdsAt(levels, at);
   const { most, spares, idle, holds } = LEVELS[level];
   const start = `The level is ${level}${ends === null ? "" : ` until ${momentOf(ends)}, and then ${levelAt(levels, ends)}`}`;
-  if (level === "off") return `${start}: the dispatcher rents no machines, and gives each one that is rented back as soon as it has no run.`;
+  if (level === "off") return `${start}: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.`;
   if (holds) return `${start}: the dispatcher rents ${most} machines at once, on spot only, and gives none back for being idle.`;
   const [beside, stays] = spares === 0 ? ["", ""] : [` and ${spares} spare`, " The spare stays while a run waits or a rented machine has one."];
   return `${start}: the dispatcher rents a machine for each run that waits${beside}, ${most} at most, and gives each back after ${idle / MINUTE} minutes with no run.${stays}`;
@@ -163,7 +163,7 @@ async function rentingNow(level: Level): Promise<RentingState> {
 /** What to say of a machine that was just rented by hand, or nothing when the dispatcher keeps it for a while. */
 export function rentedByHand(): string | null {
   try {
-    return levelNow() === "off" ? "The level is off, so the dispatcher gives each machine back as soon as it has no run. To have it keep them for longer, set another with hive rent level." : null;
+    return levelNow() === "off" ? "The level is off, so the dispatcher gives each machine back once it has no run and no run waits for it. To have it keep them for longer, set another with hive rent level." : null;
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     return `When the dispatcher gives it back can't be told. ${error.message}`;

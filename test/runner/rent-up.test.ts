@@ -31,11 +31,11 @@ const launch = (template: string, name: string) => `ec2 run-instances --launch-t
 
 const rented = (name: string, what = "c8g.2xlarge on spot at $0.16") => `Rented ${name}, a ${what} an hour. It takes runs in a minute or two.\n`;
 
-/** What hive says after the last machine when no level is set, at which the dispatcher keeps none. */
-const AT_OFF = "The level is off, so the dispatcher gives each machine back as soon as it has no run. To have it keep them for longer, set another with hive rent level.\n";
+/** What hive says after the last machine when no level is set, at which the dispatcher keeps none that no run waits for. */
+const AT_OFF = "The level is off, so the dispatcher gives each machine back once it has no run and no run waits for it. To have it keep them for longer, set another with hive rent level.\n";
 
 /** One of the dispatcher's files in the test's home folder, or null when there is none. */
-function kept(name: "tiers" | "prices"): string | null {
+function kept(name: "tiers" | "prices" | "off" | "held"): string | null {
   const file = path.join(process.env.HOME!, ".hive/dispatcher", name);
   return existsSync(file) ? readFileSync(file, "utf8") : null;
 }
@@ -63,6 +63,16 @@ test("hive rent up 2 gives each machine the lowest name that no instance and no 
     { args: launch(ARM, "rent-3"), tiers: "4 ubuntu@rent-3\n", prices: "0.16 ubuntu@rent-3\n" },
     { args: launch(ARM, "rent-4"), tiers: "4 ubuntu@rent-3\n4 ubuntu@rent-4\n", prices: "0.16 ubuntu@rent-3\n0.16 ubuntu@rent-4\n" },
   ]);
+});
+
+test("a machine that hive rent up rents is neither switched off nor held, whatever was left for its name, and the others stay so", async (t) => {
+  const home = ownHome(t, "exit 0");
+  const folder = path.join(home, ".hive/dispatcher");
+  mkdirSync(folder, { recursive: true });
+  for (const file of ["off", "held"]) writeFileSync(path.join(folder, file), "ubuntu@rent-1\nmini\n");
+  launchingAws(t, {});
+  assert.deepEqual(await rentUp(), { status: 0, stdout: rented("rent-1") + AT_OFF, stderr: "" });
+  assert.deepEqual([kept("off"), kept("held")], ["mini\n", "mini\n"]);
 });
 
 test("two hives that rent at once choose two names, also when AWS lists a machine only some time after its launch", async (t) => {
@@ -254,6 +264,8 @@ const UNREAD: [file: string, stderr: string][] = [
   ["own-token", `The dispatcher can't be reached, since one of its files in ~/.hive/dispatcher can't be read: ${IS_FOLDER}`],
   ["tiers", `The tiers of the machines can't be read from ~/.hive/dispatcher/tiers: ${IS_FOLDER}`],
   ["prices", `The prices of the rented machines can't be read from ~/.hive/dispatcher/prices: ${IS_FOLDER}`],
+  ["off", `Which machines are switched off can't be told, since ~/.hive/dispatcher/off can't be read: ${IS_FOLDER}`],
+  ["held", `Which machines are held can't be told, since ~/.hive/dispatcher/held can't be read: ${IS_FOLDER}`],
 ];
 
 for (const [file, stderr] of UNREAD) {

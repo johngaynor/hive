@@ -230,7 +230,8 @@ It launches from the first of these launch templates that AWS has room for. [Mak
 - **hive rents 32 machines at most.** With more in all, it rents none and ends with 1.
 - **When something else goes wrong before the launch,** such as a dispatcher that runs but can't answer or a file in `~/.hive/dispatcher` that can't be read, it ends with 1 and takes away a price that it gave the machine. It says what went wrong, after what AWS said to any template before, and says so when the price may still be there.
 - **When `aws` gives no answer to a launch in 2 minutes, or one that hive can't read,** the machine may be there or not. hive then ends with 1 and leaves the price, so look with `hive rent` before you rent again.
-- **At the level `off`, the dispatcher gives the machine back as soon as it has no run,** as [below](#let-hive-rent-by-itself), and the command says so after the last machine. To keep machines for longer, set another level first.
+- **The machine starts switched on and not [held](tests.md#running-the-tests-on-other-machines),** whatever was left for its name by an earlier machine. So renting `rent-5` also switches that name on when you had switched it off yourself.
+- **At the level `off`, the dispatcher gives the machine back once it has no run and no run waits that it could take,** as [below](#let-hive-rent-by-itself), and the command says so after the last machine. So with runs waiting, the machine takes one after another first. To keep machines for longer, set another level.
 - **One hive rents at a time,** and another waits for it. AWS may list a new machine only some time after its launch, so the command goes on until it does, for about a minute at most.
 
 **`hive rent down` gives a machine back,** by the name that `hive rent` lists, and `hive rent down --all` gives back every one:
@@ -277,6 +278,8 @@ The sign-in needs these permissions, as a policy. The last lets it give the mach
 | `moderate` | each waiting run | 8 | 10 minutes |
 | `low` | each waiting run | 5 | 3 minutes |
 | `off` | nothing | 0 | none: it is given back at once |
+
+At every level, a machine stays while a run waits that it could take, as the rules further down say.
 
 **To judge a level,** see what its idle machines cost, which [`hive rent usage`](#see-how-much-of-their-time-had-a-run) says for each level that machines were rented at in the last 30 days.
 
@@ -329,7 +332,9 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 **These rules hold for machines that you rented by hand too,** but only for those with the tag `hive-rent=yes`:
 
-- **A machine is given back once it has been connected with no run for the level's time.** At `max`, that is never. At `off`, that is as soon as it has no run. One that is still starting is waited for. The spare of `aggressive` stays for longer, as said above.
+- **A machine is given back once it has been connected with no run for the level's time.** At `max`, that is never. At `off`, that is as soon as it has no run. One that is still starting is waited for, and one that has connected or ended a run has a minute to ask for the next. The spare of `aggressive` stays for longer, as said above.
+- **No machine is given back while a run waits that it could take,** at any level. A machine could take a run when it is connected, switched on, not held and can run tests, and the run isn't one that couldn't be started there or that went back from there. The time with no run then starts anew. So at `low`, the machine is given back no less than 3 minutes after the last such run was taken, also when another machine took it.
+- **A machine that says it can't run tests has a minute to put that right while a run waits,** also at `off`, since its worker looks again every few seconds. After that, or with no run waiting, it is given back by the level's time. One that is switched off or held doesn't get that minute.
 - **A machine with no worker connected for 10 minutes is terminated,** counted from its launch, from when the dispatcher started, from when its computer last woke up or from when the machine's worker was last there, whichever is latest. The dispatcher then says `No worker on rent-1 was connected for 10 minutes, so its machine was terminated.`
 
 **A machine that was given back is listed no more,** so neither Herdr nor the watch shows it as unreachable. At each look, at every level and also at `off`, the dispatcher drops each machine called `rent-1` to `rent-32` whose worker has gone and of which AWS lists no instance with the tag `hive-rent=yes` that is pending or running. It says so once, as `rent-3 was given back, so it is listed no more.`

@@ -855,7 +855,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const own = asking.filter((worker) => !getsNone(worker) && priceOf(worker) === null);
     const standsAs = (name: string, why: string | null): WorkerFact["stands"] => {
       if (busy.has(name)) return "busy";
-      if (getsNone(name) || why !== null) return "unable";
+      if (getsNone(name)) return "unable";
+      if (why !== null) return "failing";
       return asking.includes(name) ? "free" : "starting";
     };
     return {

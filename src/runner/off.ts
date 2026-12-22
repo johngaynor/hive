@@ -7,9 +7,10 @@
 //
 // Beside it, ~/.hive/dispatcher/held names the machines that the dispatcher
 // itself holds, since runs failed there before any test, in the same form. The
-// dispatcher adds a name, and hive machine on takes it out. A hold is of one
-// worker, by workerKey(), since two users on one computer are two workers, of
-// which one may run tests well. The command finds it with bare() all the same.
+// dispatcher adds a name, and hive machine on takes it out. Renting a machine
+// takes its name out of both files. A hold is of one worker, by workerKey(),
+// since two users on one computer are two workers, of which one may run tests
+// well. The command finds it with bare() all the same.
 
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
@@ -57,6 +58,28 @@ export function isOffIn(names: string[], worker: string): boolean {
   return names.some((name) => name !== OWN && bare(name) === bare(worker));
 }
 
+/** The names but for those of the machine that the worker is on. */
+const without = (names: string[], worker: string) => names.filter((name) => !isOffIn([name], worker));
+
+/** Has the machine that is about to be rented for that worker start switched on and not held, whatever an earlier one left for its name, such as when hive was killed as it gave that one back. It asks no dispatcher, which reads both files again by itself. It throws a HiveError when one can't be read or saved. */
+export function startAfresh(worker: string): void {
+  for (const [file, text, what] of [["off", offText, "switched off"], ["held", heldText, "held"]] as const) {
+    const wrong = (how: string, error: unknown) => new HiveError(`Which machines are ${what} can't be ${how}: ${(error as Error).message}`);
+    let names: string[];
+    try {
+      names = namesIn(text());
+    } catch (error) {
+      throw wrong(`told, since ${dispatcherFile(file)} can't be read`, error);
+    }
+    if (!isOffIn(names, worker)) continue;
+    try {
+      saveNames(file, without(names, worker));
+    } catch (error) {
+      throw wrong(`saved to ${dispatcherFile(file)}`, error);
+    }
+  }
+}
+
 /** How a machine is named in a command that the human is told to run. A worker chooses its own name, so one with anything that a shell could take for more is quoted, for any shell. */
 export function asArgument(name: string): string {
   if (name === OWN) return `"${name}"`;
@@ -77,10 +100,9 @@ export async function switchMachine(given: string, off: boolean): Promise<string
   const name = nameOf(given, [...names, ...held], stands === null ? null : stands.machines.slice(1).map(({ name }) => name), unread);
   const shown = shownName(name);
   const was = isOffIn(names, name);
-  const without = (all: string[]) => all.filter((one) => !isOffIn([one], name));
-  if (was !== off) saveNames("off", off ? [...names, name] : without(names));
+  if (was !== off) saveNames("off", off ? [...names, name] : without(names, name));
   const freed = off ? [] : held.filter((one) => isOffIn([one], name));
-  if (freed.length > 0) saveNames("held", without(held));
+  if (freed.length > 0) saveNames("held", without(held, name));
   const said = freed.length > 0 ? freed.map((one) => `${shownName(one)} gets test runs again. It was held, since 2 runs had failed on it before any test started.`).join("\n") : was === off ? `${shown} was switched ${off ? "off" : "on"} for test runs already.` : off ? `${shown} is switched off for test runs. The dispatcher gives it no new runs, and a run that it has goes on to its end.` : `${shown} is switched on for test runs.`;
   return `${said}${off ? "" : unread}${stands === null ? "\nNo dispatcher is running, so this counts once one runs." : ""}`;
 }

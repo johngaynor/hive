@@ -10,7 +10,7 @@ import { HiveError } from "../error.ts";
 import { hiveFolder } from "../files.ts";
 import { isHeld, lock } from "../lock.ts";
 import { AwsError, LIMIT, UnreadableAnswer, aws } from "./aws.ts";
-import { asArgument, heldText, isOffIn, keepHeld, namesIn, offText, switchMachine } from "./off.ts";
+import { asArgument, heldText, isOffIn, keepHeld, namesIn, offText, startAfresh, switchMachine } from "./off.ts";
 import { connectedFirst, isThere, momentOf, othersIn, pricesIn, pricesText, removePrice, setPrice, table } from "./prices.ts";
 import { DISPATCHING, OWN, dispatcherFile, dispatcherHere, isOwnName } from "./reach.ts";
 import { whenFree } from "./runs.ts";
@@ -467,7 +467,7 @@ async function freeNames(counted: (rented: Instance[]) => number, { taken = () =
   return NAMES.filter((name) => !rented.has(name) && !others.includes(name) && !avoids(name)).slice(0, count);
 }
 
-/** Launches the machine `name` from the first template that AWS has room for, of those on spot with `holds`, with its tier and price set before. `missing` has what AWS said of each template that isn't there, which isn't tried again, and gets those found here. `onLaunch` is told once the machine is or may be launched. It throws a HiveError when it isn't launched, as notRented gives it, or when that can't be told, and then the price stays. */
+/** Launches the machine `name` from the first template that AWS has room for, of those on spot with `holds`, with its tier and price set before, and switched on and not held. `missing` has what AWS said of each template that isn't there, which isn't tried again, and gets those found here. `onLaunch` is told once the machine is or may be launched. It throws a HiveError when it isn't launched, as notRented gives it, or when that can't be told, and then the price stays. */
 async function rentAs(name: string, missing: Map<string, string>, { says, waits, onLaunch, stop, holds }: Renting): Promise<void> {
   const worker = workerOn(name);
   const refused: string[] = [];
@@ -479,6 +479,7 @@ async function rentAs(name: string, missing: Map<string, string>, { says, waits,
       continue;
     }
     try {
+      startAfresh(worker);
       await setTier(worker, TIER);
       await setPrice(worker, template.price);
       hasPrice = true;
