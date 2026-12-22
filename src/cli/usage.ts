@@ -5,8 +5,9 @@ export const USAGE = `Usage:
   hive show <factory>         Check a factory and print its steps
   hive show <factory> --mermaid
                               Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
-  hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, its own factories and hive's,
-                              and what is wrong with any that can't be used. With --json, for a program, with each usable factory's graph
+  hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, each repo that has another,
+                              its own factories and hive's, and what is wrong with any that can't be used.
+                              With --json, for a program, with each usable factory's graph
   hive imports <factory>      Fetch all that a factory imports, at any depth, and print where each import is
   hive expand <factory>       Print the factory that a card gets from one that imports
   hive space new <name> --repo <main folder>... [--factory <factory>] [--dry-run] [--json]

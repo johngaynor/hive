@@ -511,6 +511,147 @@ for (const [what, make, says] of BROKEN) {
   });
 }
 
+/** What `hive factories --json` says that a space, or one of its repos, uses, when that is one of hive's factories, or the space acme's own small. */
+const HIVES_DEFAULT = { written: "default", name: "default", whose: "hive", folder: DEFAULT, called: "hive's factory default" };
+const HIVES_DOCS = { written: "docs", name: "docs", whose: "hive", folder: DOCS, called: "hive's factory docs" };
+const OWN_SMALL = { written: "space:small", name: "small", whose: "space", folder: `${SPACES}/acme/factories/small`, called: "the space acme's factory small" };
+
+test("hive factories says which of a space's repos has a factory of its own, and which name there is no repo of the space, with --json and without", (t) => {
+  const { space } = twoRepos(t, "factory: default\nrepo-factories: { api: space:small, wbe: space:small }\n", ["small"]);
+  const text = listed(t);
+  assert.equal(text.status, 0, text.stderr);
+  const says = [
+    `acme, in ${space}`,
+    "  Uses hive's factory default",
+    "  Its repo api uses the space acme's factory small",
+    "  Its hive.yaml names a factory for the repo wbe, which the space doesn't have",
+    "  Has no CLAUDE.md",
+    "  Its own factories:",
+    "    small",
+    "  hive's factories:",
+    "    default",
+    "    docs",
+  ];
+  assert.equal(text.stdout, `${says.join("\n")}\n`);
+  const json = listed(t, "--json");
+  assert.equal(json.status, 0, json.stderr);
+  assert.deepEqual(JSON.parse(json.stdout), {
+    spaces: [
+      {
+        name: "acme",
+        folder: space,
+        claudeMd: false,
+        uses: HIVES_DEFAULT,
+        repos: [
+          { name: "api", uses: OWN_SMALL },
+          { name: "wbe", problem: "Its hive.yaml names a factory for the repo wbe, which the space doesn't have" },
+        ],
+        factories: [usable(path.join(space, "factories/small"), "space", false), ...shipped(DEFAULT)],
+      },
+    ],
+  });
+});
+
+/** `text` as `hive factories` puts it below the line that it belongs to. */
+const below = (text: string) => text.replace(/^/gm, "    ");
+
+/** What a row of WRONG_BY_REPO is given: the name of the first repo's link, and why no card starts in the repo api, as factoryOf throws it, or "" when one does. */
+type Wrong = { name: string; why: string };
+
+/** Each row is what the hive.yaml of the space acme says, what else is in its repos/, the `repos` that hive factories --json then gives, and what it says for a person of the space's factory and its repos, and of the space's cards after that, if anything. The space has the repo api, and its own factory small can't be used. */
+const WRONG_BY_REPO: [what: string, file: (name: string) => string, link: (t: TestContext, repos: string, own: string) => void, repos: (given: Wrong) => object[], says: (given: Wrong) => string, starts?: string][] = [
+  [
+    "a repo's factory is one that nobody has",
+    () => "factory: default\nrepo-factories: { api: nosuch }\n",
+    () => {},
+    ({ why }) => [{ name: "api", problem: why }],
+    ({ why }) => `  Uses hive's factory default\n  No card of its repo api starts:\n${below(why)}\n`,
+  ],
+  [
+    "a repo's factory is the space's own and can't be used",
+    () => "factory: default\nrepo-factories: { api: space:small }\n",
+    () => {},
+    ({ why }) => [{ name: "api", uses: OWN_SMALL, problem: why }],
+    ({ why }) => `  Uses hive's factory default\n  Its repo api uses the space acme's factory small\n  No card of its repo api starts:\n${below(why)}\n`,
+  ],
+  [
+    "its factory is one that nobody has, and a repo has a good one",
+    () => "factory: nosuch\nrepo-factories: { api: docs }\n",
+    () => {},
+    () => [{ name: "api", uses: HIVES_DOCS }],
+    () => "  Its repo api uses hive's factory docs\n",
+    "  No card of its other repos starts:\n",
+  ],
+  [
+    "its factory and a repo's are ones that nobody has",
+    () => "factory: nosuch\nrepo-factories: { api: nosuch }\n",
+    () => {},
+    ({ why }) => [{ name: "api", problem: why }],
+    ({ why }) => `  No card of its repo api starts:\n${below(why)}\n`,
+    "  No card of it starts:\n",
+  ],
+  [
+    "a link whose folder is gone is named",
+    () => "factory: default\nrepo-factories: { web: docs }\n",
+    (_, repos, own) => symlinkSync(path.join(own, "gone"), path.join(repos, "web")),
+    () => [{ name: "web", problem: "Its hive.yaml names a factory for the repo web, which the space doesn't have" }],
+    () => "  Uses hive's factory default\n  Its hive.yaml names a factory for the repo web, which the space doesn't have\n",
+  ],
+  [
+    "a link to a worktree whose .git was replaced is named, which is a repo that it has",
+    () => "factory: default\nrepo-factories: { web: docs }\n",
+    (t, repos) => symlinkSync(replacedWorktree(t), path.join(repos, "web")),
+    () => [{ name: "web", uses: HIVES_DOCS }],
+    () => "  Uses hive's factory default\n  Its repo web uses hive's factory docs\n",
+  ],
+  [
+    "a link that leads to itself is named", // It is the first by name, so hive meets it as it looks for the space of api, and says the same there.
+    () => "factory: default\nrepo-factories: { '0': docs }\n",
+    (_, repos) => symlinkSync(path.join(repos, "0"), path.join(repos, "0")),
+    ({ why }) => [{ name: "0", problem: why }],
+    ({ why }) => `  Uses hive's factory default\n  No card of its repo 0 starts:\n${below(why)}\n`,
+  ],
+  [
+    "a repo is named by both of its links, and the first by name counts",
+    (name) => `factory: default\nrepo-factories: { zz: default, ${name}: docs }\n`,
+    (_, repos, own) => symlinkSync(own, path.join(repos, "zz")),
+    ({ name }) => [{ name: "zz", uses: HIVES_DOCS }, { name, uses: HIVES_DOCS }],
+    ({ name }) => `  Uses hive's factory default\n  Its repo zz uses hive's factory docs\n  Its repo ${name} uses hive's factory docs\n`,
+  ],
+];
+
+for (const [what, file, link, repos, says, starts] of WRONG_BY_REPO) {
+  test(`hive factories says what is so of a space's repos when ${what}, lists the others, and exits with 0`, (t) => {
+    const { space, own, name, api } = twoRepos(t, "", ["small"]);
+    writeFileSync(path.join(space, "hive.yaml"), file(name));
+    writeFileSync(path.join(space, "factories/small/factory.yaml"), "name: [small");
+    link(t, path.join(space, "repos"), own);
+    const good = inSpace(t, own, { name: "good" });
+    const given = { name, why: "" };
+    try {
+      factoryOf(api);
+    } catch (error) {
+      assert.ok(error instanceof HiveError, String(error));
+      given.why = error.message;
+    }
+
+    const json = listed(t, "--json");
+    assert.equal(json.status, 0, json.stderr);
+    const [acme, healthy] = JSON.parse(json.stdout).spaces;
+    assert.deepEqual(acme.repos, repos(given));
+    assert.deepEqual(acme.uses, starts === undefined ? HIVES_DEFAULT : undefined);
+    assert.equal(acme.problem === undefined, starts === undefined);
+    assert.deepEqual(acme.factories.slice(1), shipped(starts === undefined ? DEFAULT : null));
+    assert.deepEqual(healthy, { name: "good", folder: good, claudeMd: false, uses: HIVES_DEFAULT, factories: shipped(DEFAULT) });
+
+    const text = listed(t);
+    assert.equal(text.status, 0, text.stderr);
+    const start = `acme, in ${space}\n${says(given)}  Has no CLAUDE.md\n${starts ?? "  Its own factories:\n"}`;
+    assert.equal(text.stdout.slice(0, start.length), start);
+    assert.ok(text.stdout.includes(`\n\ngood, in ${good}\n  Uses hive's factory default\n  Has no CLAUDE.md\n`), text.stdout);
+  });
+}
+
 test("hive factories --json gives a factory that imports its graph, and one whose commit can't be fetched its problems, with the other spaces still listed", (t) => {
   const { sha } = sharedDefault(t, () => {}, { ownHome: false });
   const { checkout } = clonedRepo(t, { space: false });

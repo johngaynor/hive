@@ -507,13 +507,8 @@ export function whyNotHere(whose: IssueRepo, { space, label }: RepoInSpace): str
 export function factoryOf(checkout: string): string {
   const space = spaceOf(checkout);
   const { factory, byRepo } = writtenFactories(space);
-  const link = namedLink(space, byRepo, checkout);
+  const link = namedLink(space, byRepo, realpathSync.native(worktreesOf(checkout).repo));
   return usableFolder(link === undefined ? factoryNamed(space, factory) : factoryNamed(space, byRepo[link], link));
-}
-
-/** The folder of the factory that `factory` of the space in `space` names, for its repos that `repo-factories` doesn't name. It throws as factoryOf does for one of those, but for what spaceOf throws. */
-export function factoryOfSpace(space: string): string {
-  return usableFolder(factoryIn(space));
 }
 
 /** The folder of a factory that a space names. It throws when the factory can't be used, and says so when it is the space's own. */
@@ -537,16 +532,27 @@ export function whoseFactory(folder: string): string {
   return `the factory in ${full}`;
 }
 
-/** A space in ~/.hive/spaces, as `hive factories` lists it. */
-export interface SpaceListing {
+/** The factory that a space's hive.yaml names, for the space or for one of its repos, as `hive factories` lists it. */
+interface NamedFactory {
+  /** The factory, when what is named resolves to one that the space or hive has. */
+  uses?: { written: string; name: string; whose: "space" | "hive"; folder: string; called: string };
+  /** Why no card that would go through it starts, as factoryOf says it, when one doesn't. */
+  problem?: string;
+}
+
+/** A name under `repo-factories` of a space's hive.yaml. One that is no repo of the space has only a problem, which is noSuchRepo. */
+export interface RepoListing extends NamedFactory {
+  name: string;
+}
+
+/** A space in ~/.hive/spaces, as `hive factories` lists it. Its `uses` and `problem` are about `factory` of its hive.yaml alone, and so not about a repo that has a factory of its own. */
+export interface SpaceListing extends NamedFactory {
   name: string;
   folder: string;
   /** Whether it has a CLAUDE.md that each step of its cards is given, as spaceClaudeMd says: false when it is missing, isn't a file, can't be read or is blank. */
   claudeMd: boolean;
-  /** The factory that its hive.yaml names, when that resolves to one that the space or hive has. */
-  uses?: { written: string; name: string; whose: "space" | "hive"; folder: string; called: string };
-  /** Why no card of the space starts, as factoryOf says it, when one doesn't. */
-  problem?: string;
+  /** Each name under `repo-factories` of its hive.yaml, when there is any and the file can be read. */
+  repos?: RepoListing[];
   /** The space's own factories, then hive's. */
   factories: FactoryListing[];
 }
@@ -573,24 +579,12 @@ export function listSpaces(): SpaceListing[] {
   const names = (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".") && ifThere(() => statSync(path.join(all, name)).isDirectory()) === true).sort();
   return names.map((name) => {
     const space = path.join(all, name);
-    let uses: SpaceListing["uses"];
-    try {
-      const { written, name: bare, folder, own } = factoryIn(space);
-      uses = { written, name: bare, whose: own ? "space" : "hive", folder, called: whoseFactory(folder) };
-    } catch (error) {
-      if (!(error instanceof HiveError)) throw error;
-    }
-    let problem: string | undefined;
-    try {
-      factoryOfSpace(space);
-    } catch (error) {
-      if (!(error instanceof HiveError)) throw error;
-      problem = error.message;
-    }
+    const named = namedFactory(() => factoryIn(space));
+    const repos = repoListings(space);
     const shipped = factories();
     const listing = (name: string, whose: "space" | "hive"): FactoryListing => {
       const folder = whose === "space" ? path.join(space, "factories", name) : path.join(FACTORIES, name);
-      const entry: FactoryListing = { name, whose, folder, called: whoseFactory(folder), used: uses?.folder === folder };
+      const entry: FactoryListing = { name, whose, folder, called: whoseFactory(folder), used: named.uses?.folder === folder };
       if (whose === "space" && shipped.includes(name)) entry.hides = true;
       try {
         entry.graph = graphOf(readFactory(expanded(folder)));
@@ -604,11 +598,50 @@ export function listSpaces(): SpaceListing[] {
       name,
       folder: space,
       claudeMd: spaceClaudeMd(space) !== null,
-      ...(uses === undefined ? {} : { uses }),
-      ...(problem === undefined ? {} : { problem }),
+      ...named,
+      ...(repos.length === 0 ? {} : { repos }),
       factories: [...ownFactories(space).map((one) => listing(one, "space")), ...shipped.map((one) => listing(one, "hive"))],
     };
   });
+}
+
+/** What `find` gives as `hive factories` lists it, with why no card goes through it when it throws a HiveError or what it gives can't be used. */
+function namedFactory(find: () => ResolvedFactory): NamedFactory {
+  const named: NamedFactory = {};
+  try {
+    const found = find();
+    const { written, name, folder, own } = found;
+    named.uses = { written, name, whose: own ? "space" : "hive", folder, called: whoseFactory(folder) };
+    usableFolder(found);
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    named.problem = error.message;
+  }
+  return named;
+}
+
+/** That `name`, under `repo-factories` of a space's hive.yaml, is no repo of the space. */
+export const noSuchRepo = (name: string) => `Its hive.yaml names a factory for the repo ${name}, which the space doesn't have`;
+
+/** Each name under `repo-factories` of the hive.yaml of the space in `space`, with the factory that the cards of that repo go through. That of a repo that is named by several of its links is the same for each, as factoryOf has it. None when the file can't be used, which the space's own problem says. Only the links that are named are followed, so that no other one keeps the space from being listed. */
+function repoListings(space: string): RepoListing[] {
+  let byRepo: WrittenFactories["byRepo"];
+  try {
+    ({ byRepo } = writtenFactories(space));
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    return [];
+  }
+  return Object.keys(byRepo).map((name) => ({
+    name,
+    ...namedFactory(() => {
+      const main = linkNames(space).includes(name) ? ifThere(() => realpathSync.native(path.join(space, "repos", name))) : null;
+      const { opens, why } = main === null ? { opens: false, why: null } : openedAt(main);
+      if (main === null || (!opens && why === null)) throw new HiveError(noSuchRepo(name));
+      const link = namedLink(space, byRepo, main) ?? name;
+      return factoryNamed(space, byRepo[link], link);
+    }),
+  }));
 }
 
 /** The names of the factories that hive ships. */
@@ -724,12 +757,10 @@ function factoryNamed(space: string, written: unknown, repo?: string): ResolvedF
 /** The factory that `factory` in the hive.yaml of the space in `space` names. */
 const factoryIn = (space: string) => factoryNamed(space, writtenFactories(space).factory);
 
-/** The first by name of the links in the space's repos/ that `byRepo` names and that lead to the repo that `checkout` is of, or undefined when none does. Only the names of links are looked at, so that no path is one. */
-function namedLink(space: string, byRepo: WrittenFactories["byRepo"], checkout: string): string | undefined {
+/** The first by name of the links in the space's repos/ that `byRepo` names and that lead to the repo whose main folder is `main`, with no link in its path, or undefined when none does. Only the names of links are looked at, so that no path is one. */
+function namedLink(space: string, byRepo: WrittenFactories["byRepo"], main: string): string | undefined {
   const named = linkNames(space).filter((link) => Object.hasOwn(byRepo, link));
-  if (named.length === 0) return undefined;
-  const own = realpathSync.native(worktreesOf(checkout).repo);
-  return named.find((link) => ifThere(() => realpathSync.native(path.join(space, "repos", link))) === own);
+  return named.find((link) => ifThere(() => realpathSync.native(path.join(space, "repos", link))) === main);
 }
 
 /** A factory that a space's hive.yaml names, as resolveFactory finds it. */
