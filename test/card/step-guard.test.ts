@@ -648,6 +648,73 @@ const GUARDED: [command: string, says: string][] = [
   ["git commit $\"-F\" ../outside.txt", "refused"],
   ["$\"git\" fetch origin", "refused"],
   ["git log --grep=\"a$'\" --output=x \"'\"", "refused"],
+  // Behind another program or a word of the shell, a word keeps its quotes: they hide no option, and still keep a value whole.
+  ["nice git log --grep=\"'\" --output=x --grep=\"'\"", "refused"],
+  ["timeout 10 git show --format=\"'\" --output=x --format=\"'\"", "refused"],
+  ["env git log --grep=\"'\" --output=x --grep=\"'\"", "refused"],
+  ["nice git commit -m \"don't\" -F ../outside.txt -m \"don't\"", "refused"],
+  ["env -S 'git log' --output=x", "refused"],
+  ["timeout 5 env -S 'git log' --output=x", "refused"],
+  ["eval 'git log' '--output=x'", "refused"],
+  ["command eval 'git log' '--output=x'", "refused"],
+  ["exec -a git $program log --output=x", "refused"],
+  ["{ git log --output=x; }", "refused"],
+  ["if true; then git log --output=x; fi", "refused"],
+  ["if [[ -n a ]] { git log --output=x }", "refused"],
+  ["if [[ -n a ]] git log --output=x", "refused"],
+  ["noglob git log --output=x", "refused"],
+  ["time hive test", "refused"],
+  ["for f in a.ts b.ts; do git show \"HEAD:$f\"; done", "nothing"],
+  ["{ git log --since=\"$day\"; }", "nothing"],
+  ["if git log --since=\"$day\"; then git status; fi", "nothing"],
+  ["time git log -n\"$count\"", "nothing"],
+  ["timeout 5 git log -n\"$count\"", "nothing"],
+  ["timeout 5 git log --grep='costs $HOME'", "nothing"],
+  // A line that goes on after a $, which the shell joins before it reads the $.
+  ["git log HEAD$\\\nIFS--output=x", "refused"],
+  ["git log HEAD$\\\n{IFS}--output=x", "refused"],
+  ["git log HEAD$\\\n(printf ' --output=x')", "refused"],
+  ["git log \"HEAD$\\\n@\"", "refused"],
+  ["git log \"HEAD$mo\\\nre\\\n[@]\"", "refused"],
+  ["git log $\\\nmore", "refused"],
+  ["git commit $\\\nmore", "refused"],
+  // zsh's parentheses in a word or before one, which make a pattern of it.
+  ["git log README.md(P:--output=x:)", "refused"],
+  ["git show R*(e:'reply=(--output=x)':)", "refused"],
+  ["git diff (-)-output=*", "refused"],
+  ["nice git log (-)-output=*", "refused"],
+  ["/usr/bin/gi(t) log --output=x", "refused"],
+  ["nice /usr/bin/gi(t) log --output=x", "refused"],
+  ["(git log --oneline)", "nothing"],
+  ["f() { git log --oneline; }", "nothing"],
+  // Quotes inside a `${…}` or a substitution, which the shell reads by rules of their own.
+  ["git log --grep=\"${a:-'}\" --output=x --grep=\"'}\"", "refused"],
+  ["git commit -m \"${a:-'}\" -F ../outside.txt -m \"'}\"", "refused"],
+  ["git restore \"${a:-'}\" --pathspec-from-file=../outside.txt \"'}\"", "refused"],
+  ["git log --grep=\"$(cat <<'EOF'\n'\nEOF\n)\" --output=x --grep=\"$(cat <<'EOF'\n'\nEOF\n)\"", "refused"],
+  ["git log --grep=\"$(case a in a) echo \")\" ;; esac)\" --output=x", "refused"],
+  ["echo `echo \\`git log --output=x\\``", "refused"],
+  ["cat <<EOF\n$(git log --output=x)\nEOF", "refused"],
+  ["echo \"${a:-$(git log --output=x)}\"", "refused"],
+  [`${"echo ${a:-$(".repeat(300)}git log --output=x${")}".repeat(300)}`, "refused"],
+  ["cat <<'EOF'\n$(git log --output=x)\nEOF", "nothing"],
+  ["git commit -m \"$(cat <<'EOF'\nIt's done (for now\nEOF\n)\" && git log --oneline", "nothing"],
+  ["git log -n\"$((count + (2 * 3)))\"", "nothing"],
+  // A tilde, which becomes what HOME holds.
+  ["HOME=--output=x; git log ~", "refused"],
+  ["git show ~", "refused"],
+  ["HOME=-F../outside.txt; git commit ~", "refused"],
+  ["git log HEAD~1 HEAD^ HEAD@{1}", "nothing"],
+  // One value in double quotes, and several.
+  ["git log -n\"${#commits}\"", "nothing"],
+  ["git log --author=\"${who:-me@example.com}\"", "nothing"],
+  ["git log \"HEAD${who:-$@}\"", "refused"],
+  ["git log \"HEAD$more[@]\"", "refused"],
+  ["git log \"HEAD$=more\"", "refused"],
+  ["git commit $=more", "refused"],
+  ["git log --out\"`echo put`\"=x", "refused"],
+  ["git --attr-source HEAD fetch origin", "refused"],
+  [`git --shallow-file x push origin ${CARD}`, "refused"],
   ["git log --oneline", "nothing"],
   ["git log --output-indicator-new=x", "nothing"],
   ["git diff --output-indicator-new=x", "nothing"],
@@ -661,7 +728,8 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   writeFileSync(outsideFile, "A secret\n");
   symlinkSync(outsideFile, path.join(folder, "outside-link")); // A link in the folder to a file outside it.
   const said = await Promise.all(GUARDED.map(async ([command]) => [command, await guardSays(args, folder, { command })]));
-  assert.deepEqual(said, GUARDED);
+  const wrong = said.flatMap(([command, says], at) => (says === GUARDED[at]![1] ? [] : [`${command!.slice(0, 100)} is ${says}`]));
+  assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says");
   const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
   assert.match(wrappedGh, /^Run this /, "gh behind a wrapper is refused as a command to run on its own");
   // git through a program that gives it words from elsewhere, as find does, is refused with why that is, before anything else is said of it.
@@ -676,6 +744,8 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
   for (const command of ["git show $sha", "git log --out{put,}=x", "git log --since=$day"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word out .* a commit by its name or hash, .* in double quotes/, `and so does that of ${command}`);
+  for (const command of ["git diff HEAD~$n -- src", "git diff \"HEAD~$n\" -- src", "git diff main...$branch", "git diff -- src/$dir", "git diff $sha"]) assert.match(await guardWhy(args, folder, { command }), /^Write each commit and path of `git diff` out, .* not in double quotes either/, `${command} is refused with no advice that would be refused too`);
+  assert.match(await guardWhy(args, folder, { command: "git log README.md(P:--output=x:)" }), /with no `\(` outside quotes/, "a pattern of zsh's is refused with why");
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);
