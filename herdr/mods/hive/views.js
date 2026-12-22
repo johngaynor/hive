@@ -1,16 +1,16 @@
 // The row of tabs over the right side, which switches between the Dashboard, the
 // All spaces tab, which all-spaces.js draws, the
-// Routines tab, the Services tab, the Machines tab and the
-// Factories tab, which factories.js draws. The Machines tab
+// Routines tab, the Services tab, the Machines tab, the Rented tab, which
+// rented.js draws, and the Factories tab, which factories.js draws. The Machines tab
 // counts what needs doing on all the machines, as machines.js works it out. The Routines tab
-// has no count, since no routine needs anything from you, and nor has All spaces, which only shows. The row looks like the row of
+// has no count, since no routine needs anything from you, and nor have All spaces and Rented, which only show. The row looks like the row of
 // chats, which chat.js draws. Near its end are the buttons Vibe, Work and V2,
 // which switch the layout, as layout.js does it, the one that is on lit. They are in the row of every layout, so that you can always get back.
 // At its end are four icons: the report shows the Tests view,
 // which runs.js draws, the next one shows your terminals, the bee shows the pixel hive,
 // and the gear opens the settings, which settings.js draws.
 //
-// The layout has it above the stack with the nine, so it is there in all of
+// The layout has it above the stack with the ten, so it is there in all of
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 //
@@ -29,7 +29,7 @@ import { openSettings } from "./settings.js";
 
 const STACK = "right-body";
 /** The part of the stack of each view with a tab, and what the tab says. The Services tab is `services-tab`, since `services` is the sidebar's section. The Tests view is `runs`, since `tests` is the sidebar's section too, the terminals are `work` and the pixel hive is `pixel`, which have an icon each. */
-const VIEWS = { dashboard: "Dashboard", "all-spaces": "All spaces", routines: "Routines", "services-tab": "Services", machines: "Machines", factories: "Factories" };
+const VIEWS = { dashboard: "Dashboard", "all-spaces": "All spaces", routines: "Routines", "services-tab": "Services", machines: "Machines", rented: "Rented", factories: "Factories" };
 
 /** The part of the stack that shows. */
 export const shown = () => find(layout(), STACK)?.active;
