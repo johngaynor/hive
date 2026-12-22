@@ -233,7 +233,7 @@ function spacesList(all: string): string {
   return names.length === 0 ? "There are no spaces." : `The spaces are: ${names.join(", ")}`;
 }
 
-/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, once each, in order, also when it has none or more than one. What leads to no git checkout is left out, such as a stray .DS_Store, a bare repo or a link that leads nowhere or to itself, but not a repo whose link starts with a dot, as .dotfiles. It refuses, as `refuse` makes it, when it may not read the `repos` or what a link leads to, and when git can't open the .git of a repo that is there. */
+/** The main folder of each repo that the space whose folder is `space` links to in its `repos`, once each, in order, also when it has none or more than one. What leads to no git checkout is left out, such as a stray .DS_Store, a bare repo or a link that leads nowhere or to itself, but not a repo whose link starts with a dot, as .dotfiles. It refuses, as `refuse` makes it, when it may not read the `repos` or what a link leads to, and when git can't open the git folder of a repo that is there. */
 function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
   const repos = path.join(space, "repos");
   const unread = (file: string, what: string, error: unknown) => refuse(`${file} can't be read, so hive can't tell ${what}: ${error instanceof Error ? error.message : String(error)}`);
@@ -268,10 +268,11 @@ function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
   return [...new Set(mains)].sort();
 }
 
-/** The .git nearest to `folder`, in it or in a folder above it, whether or not git can open it, or null when there is none. */
+/** The git folder nearest to `folder`, whether or not git can open it, or null when there is none: a .git in it or in a folder above it, or one of those folders itself, which git knows by what it holds, as with a bare repo or a repo whose files are in another folder. */
 function gitAbove(folder: string): string | null {
   const own = path.join(folder, ".git");
   if (taken(own)) return own;
+  if (["HEAD", "objects", "refs"].every((name) => taken(path.join(folder, name)))) return folder;
   const above = path.dirname(folder);
   return above === folder ? null : gitAbove(above);
 }

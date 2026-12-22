@@ -912,6 +912,7 @@ const RENAME_REFUSED: [what: string, ask: (t: TestContext, old: string, now: str
     },
     GIT_CANT,
   ],
+  ["git can't read the config of a git folder that isn't called .git", (t, old, now) => (writeFileSync(path.join(gitFolderOf(lockedRepo(t, old)), "config"), "[\n"), [old, now]), GIT_CANT],
   ["a link leads to a worktree whose repo is gone", (t, old, now) => (rmSync(lockedRepo(t, old, (repo) => makeWorktree(repo, "A card").folder), { recursive: true }), [old, now]), GIT_CANT],
   [
     "git refuses a repo of the space, as one that another user owns",
@@ -937,6 +938,14 @@ function folderIn(repo: string): string {
   const folder = path.join(repo, "docs");
   mkdirSync(folder);
   return folder;
+}
+
+/** Puts the git folder of `repo` in the repo's place, and its files in files beside it, as some tools for dotfiles do, and gives `repo`. */
+function gitFolderOf(repo: string): string {
+  const files = path.join(path.dirname(repo), "files");
+  renameSync(repo, files);
+  renameSync(path.join(files, ".git"), repo);
+  return repo;
 }
 
 for (const [what, ask, says] of RENAME_REFUSED) {
@@ -1446,6 +1455,14 @@ const TWO_COUNTED: [what: string, second: string, answers: (old: string) => (obj
       mkdirSync(files);
       git(repos[1]!, "config", "core.worktree", files);
     },
+  ],
+  [
+    "name the same team, and one is a git folder that isn't called .git, with its files in another folder",
+    "issues: LAB\n",
+    (old) => [ONE_LEFT(old)],
+    ["LAB"],
+    [SAYS_BOTH],
+    (_, __, repos) => git(gitFolderOf(repos[1]!), "config", "core.worktree", path.join(path.dirname(repos[1]!), "files")),
   ],
   [
     "name the same team, beside a second link to one and a link to a worktree of it",
