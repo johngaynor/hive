@@ -11,7 +11,7 @@ import { filesChanged, latestOf } from "../../src/git/origin.ts";
 import { cutOffStart, dropWorktree, makeThrowaway, makeWorktree, pullDefaultBranch, removeThrowaway, removeWorktree } from "../../src/git/worktree.ts";
 import type { Worktree } from "../../src/git/worktree.ts";
 import { changedAreas } from "../../src/runner/changed.ts";
-import { clonedRepo, fakeClaude, newRun } from "../fake-claude.ts";
+import { clonedRepo, commands, fakeClaude, newRun } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 
 /** Runs git as anyone does, and not as hive does, so that it obeys what the tests plant. The last setting lets it clone a submodule from a folder. */
@@ -238,6 +238,24 @@ for (const [how, run] of RUNS) {
   });
 }
 
+/** Each row is how the git that lists the hooks of the config ends without an answer. The 1 that it exits with when there are none isn't one. */
+const UNLISTED: [how: string, ends: string][] = [
+  ["fails", "exit 3"],
+  ["is ended by a signal", "kill -TERM $$"],
+];
+
+for (const [name, run] of RUNS) {
+  for (const [how, ends] of UNLISTED) {
+    test(`${name} runs nothing when the git that lists the config's hooks ${how}`, async (t) => {
+      const { checkout } = clonedRepo(t);
+      const marker = path.join(path.dirname(checkout), "marker");
+      commands(t, { git: `case "$*" in *--get-regexp*) echo "Can't list" >&2; ${ends} ;; esac\necho "$*" >> "${marker}"` });
+      await assert.rejects(async () => run(checkout, "update-ref", "refs/heads/other", "HEAD"), /Can't list/);
+      assert.equal(ran(marker), "");
+    });
+  }
+}
+
 /** The worktree of a card in a repo whose default branch has a submodule in sub, which .gitmodules has git ignore, and that is checked out in the worktree. */
 function withSubmodule(t: TestContext): { checkout: string; worktree: Worktree; sub: string } {
   const { checkout } = areasRepo(t);
@@ -285,14 +303,43 @@ const REMOVES: [what: string, remove: (worktree: Worktree) => string | null][] =
   ["a merged card's worktree", (worktree) => removeWorktree(worktree, plain(worktree.folder, "rev-parse", "HEAD"))],
 ];
 
+/** Takes the submodule in `sub` out of its worktree again. Git keeps its repo in the worktree's own git folder. */
+const takeOut = (sub: string) => plain(path.dirname(sub), "submodule", "--quiet", "deinit", "--force", "sub");
+
+/** Leaves the submodule in `sub` as it is in a worktree where it was never checked out. */
+function neverOut(sub: string): void {
+  takeOut(sub);
+  rmSync(plain(path.dirname(sub), "rev-parse", "--path-format=absolute", "--git-path", "modules"), { recursive: true });
+}
+
+/** Each row is a worktree with no changes that hive's status shows, which git refuses to remove all the same, and why hive says that it is kept. */
+const KEPT: [how: string, change: (sub: string) => void, why: string][] = [
+  ["whose submodule has edits that aren't committed", (sub) => writeFileSync(path.join(sub, "a.txt"), "Mine\n"), "it has a submodule that is checked out, which may have work in it"],
+  ["whose submodule was taken out again", takeOut, "its git folder has the repo of a submodule that was checked out, which may have commits that are only there"],
+  ["that is locked", (sub) => (neverOut(sub), plain(path.dirname(sub), "worktree", "lock", path.dirname(sub))), "it is locked, as by git worktree lock"],
+];
+
 for (const [what, remove] of REMOVES) {
-  test(`${what} whose submodule has edits that aren't committed is kept, with them`, (t) => {
-    const { checkout, worktree, sub } = withSubmodule(t);
-    plain(worktree.folder, "push", "--quiet", "origin", worktree.branch);
-    writeFileSync(path.join(sub, "a.txt"), "Mine\n");
-    assert.equal(remove(worktree), "it has a submodule that is checked out, which may have work in it");
-    assert.equal(readFileSync(path.join(sub, "a.txt"), "utf8"), "Mine\n");
-    assert.notEqual(plain(checkout, "ls-remote", "origin", `refs/heads/${worktree.branch}`), "", "its branch on origin is left alone");
+  for (const [how, change, why] of KEPT) {
+    test(`${what} ${how} is kept as it is, with its branch on origin`, (t) => {
+      const { checkout, worktree, sub } = withSubmodule(t);
+      plain(worktree.folder, "push", "--quiet", "origin", worktree.branch);
+      change(sub);
+      const text = () => (existsSync(path.join(sub, "a.txt")) ? readFileSync(path.join(sub, "a.txt"), "utf8") : null);
+      const before = text();
+      assert.throws(() => plain(checkout, "worktree", "remove", worktree.folder), "git refuses by itself");
+      assert.equal(remove(worktree), why);
+      assert.ok(existsSync(path.join(worktree.folder, ".git")));
+      assert.equal(text(), before);
+      assert.notEqual(plain(checkout, "ls-remote", "origin", `refs/heads/${worktree.branch}`), "");
+    });
+  }
+
+  test(`${what} whose submodule was never checked out goes`, (t) => {
+    const { worktree, sub } = withSubmodule(t);
+    neverOut(sub);
+    assert.equal(remove(worktree), null);
+    assert.ok(!existsSync(worktree.folder));
   });
 }
 
@@ -300,8 +347,9 @@ for (const [what, remove] of REMOVES) {
 const LOSES: [how: string, change: (sub: string) => void, loses: RegExp][] = [
   ["has edits that aren't committed", (sub) => writeFileSync(path.join(sub, "a.txt"), "Mine\n"), /start the card again, but that loses its work in submodules, if there is any$/],
   ["is at another commit", (sub) => plain(sub, "commit", "--quiet", "--allow-empty", "--message=Two"), /start the card again, but that loses its changes that aren't committed and work in submodules, if there is any$/],
-  ["can't be opened", (sub) => chmodSync(sub, 0), /but that loses its .*work/],
-  ["isn't checked out", (sub) => plain(path.dirname(sub), "submodule", "--quiet", "deinit", "--force", "sub"), /start the card again$/],
+  ["can't be opened", (sub) => chmodSync(sub, 0), /but that loses its .*work in submodules, if there is any$/],
+  ["was taken out again", takeOut, /start the card again, but that loses its work in submodules, if there is any$/],
+  ["was never checked out", neverOut, /start the card again$/],
 ];
 
 for (const [how, change, loses] of LOSES) {

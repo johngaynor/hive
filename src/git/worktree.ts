@@ -12,7 +12,7 @@ import type { NamedDesigns } from "../repo/design.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
-import { git, gitAside, gitRaw, works } from "./git.ts";
+import { fileOf, git, gitAside, gitRaw, works } from "./git.ts";
 import { isStarting, readRun } from "../card/run-file.ts";
 
 export interface Worktree {
@@ -151,21 +151,32 @@ function workIn(folder: string, branch: string): string {
   try {
     const changes = git(folder, "--no-optional-locks", "status", "--porcelain", "--ignore-submodules=dirty") !== "";
     const commits = git(folder, "rev-list", "--max-count=1", "HEAD", `refs/heads/${branch}`, "--not", "--remotes=origin") !== "";
-    const inside = hasSubmodule(folder);
+    const inside = submoduleIn(folder) !== null;
     return [...(changes ? ["changes that aren't committed"] : []), ...(commits ? ["commits that aren't on origin"] : []), ...(inside ? ["work in submodules, if there is any"] : [])].join(" and ");
   } catch {
     return "work, if it has any"; // Git was stopped so early that it can't tell.
   }
 }
 
-/** Whether a submodule is checked out in the worktree, or a repo that is staged as one. hive's status starts no git inside it, as git.ts says, so hive can't tell whether there are edits or commits that are only there. One that can't be opened counts too. */
-function hasSubmodule(folder: string): boolean {
+/**
+ * Where the worktree may have work in a submodule, or in a repo that is staged
+ * as one, or null when it can't. hive's status starts no git inside it, as
+ * git.ts says, so hive can't tell whether there are edits or commits that are
+ * only there. One that can't be opened counts too. One that was never checked
+ * out has nothing to lose, and git removes the worktree with it.
+ */
+function submoduleIn(folder: string): string | null {
   const staged = gitRaw(folder, { maxBuffer: Infinity }, "ls-files", "--stage", "-z").split("\0");
-  return staged.some((entry) => entry.startsWith("160000 ") && !hasGone(path.join(folder, entry.slice(entry.indexOf("\t") + 1))));
+  const isOut = staged.some((entry) => entry.startsWith("160000 ") && !hasGone(path.join(folder, entry.slice(entry.indexOf("\t") + 1))));
+  if (isOut) return "it has a submodule that is checked out, which may have work in it";
+  // Git leaves it there after git submodule deinit and git rm.
+  return existsSync(fileOf(folder, "modules")) ? "its git folder has the repo of a submodule that was checked out, which may have commits that are only there" : null;
 }
 
-/** Why a worktree with a submodule that is checked out is kept. Git refuses to remove it too, unless it is forced. */
-const SUBMODULE = "it has a submodule that is checked out, which may have work in it";
+/** Why a worktree with no changes and no commits of its own is kept all the same, or null when it isn't. Git refuses to remove it then too, unless it is forced. */
+function heldBy(folder: string): string | null {
+  return existsSync(fileOf(folder, "locked")) ? "it is locked, as by git worktree lock" : submoduleIn(folder);
+}
 
 /** The main folder of the repo that `checkout` is of, and each worktree made from it that is still there. One that can't be opened, so that it can't be told, is left out, and `closed` is told of it and why. */
 export function worktreesOf(checkout: string, closed: (worktree: Worktree | OffBranch, error: unknown) => void = () => {}): { repo: string; worktrees: (Worktree | OffBranch)[] } {
@@ -214,7 +225,8 @@ export function removeWorktree({ folder, branch }: Worktree, commit: string): st
   // The pull request may have gone on from here on GitHub, so its newest commit may have to be fetched.
   const merged = () => works(folder, "merge-base", "--is-ancestor", "HEAD", commit);
   if (!merged() && !(works(folder, "fetch", "--quiet", "--no-recurse-submodules", "origin", commit) && merged())) return "it has commits that aren't in the pull request";
-  if (hasSubmodule(folder)) return SUBMODULE; // Before the branch on origin goes.
+  const held = heldBy(folder); // Asked before the branch on origin goes, since git would refuse only after that.
+  if (held !== null) return held;
   const ours = branch.startsWith(CARD_BRANCH);
   try {
     // The branch on origin goes first, since a card whose worktree is gone isn't looked at again. GitHub may have deleted it already.
@@ -251,7 +263,8 @@ export function dropWorktree(folder: string): string | null {
   for (const commit of tip === "" ? ["HEAD"] : ["HEAD", tip]) {
     if (!works(folder, "merge-base", "--is-ancestor", commit, main.commit)) return `it has commits that aren't on ${main.branch}`;
   }
-  if (hasSubmodule(folder)) return SUBMODULE;
+  const held = heldBy(folder);
+  if (held !== null) return held;
   try {
     git(repo, "worktree", "remove", folder);
     if (tip !== "") git(repo, "branch", "--quiet", "-D", branch);

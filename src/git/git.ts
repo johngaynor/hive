@@ -87,7 +87,15 @@ const LIST_HOOKS = [...ALWAYS, "config", "--null", "--name-only", "--get-regexp"
 /** The variable that has git read `false` for a hook. */
 const OFF = "HIVE_HOOK_ENABLED";
 
-/** What git is given before its command to turn off the hooks that LIST_HOOKS `printed`, each by its name. Such a name can have a = in it, which -c would take for the end of the setting. */
+/**
+ * What git is given before its command to turn off the hooks that LIST_HOOKS
+ * `printed`, each by its name. Such a name can have a = in it, which -c would
+ * take for the end of the setting. Two kinds of hook stay on. One is set only
+ * for a worktree that the git starts another git in, as `git worktree add` and
+ * `git worktree remove` do: under an includeIf for its branch or git folder, or
+ * in its config.worktree. The list is of the folder that hive runs git in, and
+ * doesn't have it. The other has a name that isn't UTF-8, which Node can't give on.
+ */
 function withoutHooks(printed: string): string[] {
   const names = new Set(printed.split("\0").filter((key) => key !== "").map((key) => key.slice("hook.".length, key.lastIndexOf("."))));
   return [...names].map((name) => `--config-env=hook.${name}.enabled=${OFF}`);
@@ -96,7 +104,7 @@ function withoutHooks(printed: string): string[] {
 /**
  * Runs git in `folder` and gives back what it printed. When git fails, the
  * error's `stderr` says why. Every git of hive's goes through this file, since
- * no hook is turned off elsewhere. A status or a diff that looks at a worktree,
+ * hooks are turned off nowhere else. A status or a diff that looks at a worktree,
  * or at what a pull request changes, is to have --ignore-submodules=dirty, which
  * still sees a submodule at another commit, whatever the repo's settings say,
  * but starts no git inside it, and so sees no edits there.
@@ -138,7 +146,7 @@ export function gitRaw(folder: string, { input, env, ...limits }: Raw, ...args: 
   return execFileSync("git", [...ALWAYS, ...hooksOff(folder, args), ...args], { ...limits, cwd: folder, encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...env, [OFF]: "false" } });
 }
 
-/** What turns off the hooks that git's config sets in `folder`, for a git with `args`. When git can't list them, that is an error, as it would be for the git itself. */
+/** What turns off the hooks that git's config sets in `folder`, as withoutHooks says, for a git with `args`. When git can't list them, that is an error, as it would be for the git itself. */
 function hooksOff(folder: string, args: string[]): string[] {
   if (HOOKLESS.has(args[0]!)) return [];
   try {
