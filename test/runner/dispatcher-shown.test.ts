@@ -4,7 +4,6 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test as anyTest } from "node:test";
@@ -14,52 +13,13 @@ import { hiveFolder, save } from "../../src/files.ts";
 import { OWN } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { AGAIN, LIMIT, NAMED, TAKES, didFor, didIn, dispatchHere, dispatcherIn, finish, hasBegun, keepBusy, letEnd, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, statuses, tokenOf, until } from "../dispatching.ts";
-import type { Computer, Dispatching } from "../dispatching.ts";
-import { SAYS_VERSION, setEnv } from "../fake-claude.ts";
+import type { Computer } from "../dispatching.ts";
+import { setEnv } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
-import { ofRoutine } from "./dispatcher-shared.ts";
+import { BACK, FAILS, WHY, heldLine, joins, namesOf, ofRoutine, put, ranOn, stop, take } from "./dispatcher-shared.ts";
 
 /** A test that fails when it isn't done in time. Each one here starts many processes. */
 const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: 2 * LIMIT }, work);
-
-/**
- * A just whose tests end with 7 before any has started, and note the name of
- * their checkout in the file "runs" of the home folder. Files there change that:
- * with "holds" they first wait for "go", with "passes" they pass, and with
- * "reports" they report a test that failed.
- */
-const FAILS = `${SAYS_VERSION}cat name >> "$HOME/runs"; echo >> "$HOME/runs"
-[ ! -e "$HOME/holds" ] || until [ -e "$HOME/go" ]; do sleep 0.05; done
-[ ! -e "$HOME/passes" ] || exit 0
-[ ! -e "$HOME/reports" ] || echo "failed one" >> "$HIVE_TESTS_REPORT"
-echo "this just is too old"
-exit 7`;
-
-const put = (home: string, name: string) => writeFileSync(path.join(home, name), "");
-const take = (home: string, name: string) => rmSync(path.join(home, name));
-
-/** The names of the checkouts whose tests began there with FAILS, in order. */
-const ranOn = (home: string) => (existsSync(path.join(home, "runs")) ? readFileSync(path.join(home, "runs"), "utf8").split("\n").filter(Boolean) : []);
-
-const WHY = "The tests failed on mini before any test started, and mini hasn't shown yet that it can run tests";
-const BACK = `${WHY}, so the run goes back in the queue.\n`;
-
-/** Has a worker called mini, on another computer whose just is FAILS, join the dispatcher. */
-async function joins(t: TestContext, { home, said }: Pick<Dispatching, "home" | "said">): Promise<Computer> {
-  const mini = otherComputer(t, tokenOf(home));
-  mini.put("just", FAILS);
-  startWorker(mini, portOf(home), "mini");
-  await until("mini takes runs", () => said().includes(TAKES));
-  return mini;
-}
-
-/** Stops the dispatcher as Ctrl-C does, and waits until it has ended. */
-async function stop({ process: dispatcher }: Dispatching): Promise<void> {
-  remember();
-  const ended = once(dispatcher, "exit");
-  process.kill(-dispatcher.pid!, "SIGINT");
-  await ended;
-}
 
 /** Switches the dispatcher's own computer off, which the dispatcher reads within a second. */
 const switchOff = (home: string) => save(path.join(home, ".hive/dispatcher/off"), `${OWN}\n`);
@@ -110,7 +70,7 @@ test("a machine has shown that it can run tests once a run there passed or repor
   assert.deepEqual(ranOn(mini.home), ["b", "d", "e"]);
 });
 
-test("when 13 runs of 11 queues wait and a machine that fails each at once joins beside one that works, each goes back from it once, and none ends as failed", async (t) => {
+test("when 13 runs of 11 queues wait and a machine that fails each at once joins beside one that works, 2 go back from it, it gets no more, and none ends as failed", async (t) => {
   const dispatcher = await startDispatcher(t, NAMED);
   const { home } = dispatcher;
   const a = await keepBusy(t, home);
@@ -123,11 +83,14 @@ test("when 13 runs of 11 queues wait and a machine that fails each at once joins
   assert.equal(new Set(rowsIn(home).slice(1).map(([queue]) => queue)).size, 11);
 
   const mini = await joins(t, dispatcher);
-  await until("each has gone back", () => didIn(home).filter((line) => line.endsWith(`: Back in the queue: ${WHY}`)).length === 13, 60);
+  await until("mini is held", () => dispatcher.said().includes(heldLine("mini")));
   await setTimeout(1500); // mini normally asks for another within that, once it has looked at its tools.
-  assert.deepEqual(ranOn(mini.home).sort(), [...cards.map(({ name }) => name), "r", "r", "r"].sort(), "none goes there twice");
-  for (const { said } of cards) await until("it says so", () => said().endsWith(BACK));
-  assert.equal(didFor(home, "a-card").filter((line) => line === `a-card: Back in the queue: ${WHY}`).length, 10);
+  assert.deepEqual(ranOn(mini.home), ["c0", "c1"]);
+  for (const { said } of cards.slice(0, 2)) await until("it says so", () => said().endsWith(BACK));
+  assert.equal(didIn(home).filter((line) => line.endsWith(`: Back in the queue: ${WHY}`)).length, 2);
+  assert.equal(didFor(home, "a-card").filter((line) => line === `a-card: Back in the queue: ${WHY}`).length, 2);
+  assert.equal(dispatcher.said().split(heldLine("mini")).length, 2, "it says so once");
+  assert.deepEqual(namesOf(home, "held"), ["mini"]);
 
   for (const name of ["a", "r", ...cards.map(({ name }) => name)]) letEnd(home, name);
   for (const { ended, said } of [a, ...cards, ...routine]) assert.equal(await ended, 0, said());

@@ -85,10 +85,10 @@ test("a table from before a run outlasted its dispatcher can be opened, and then
   assert.equal(queue.next("mini", [], "a process", "a take"), added);
   const shard = queue.add("C", "/c", [], "2/4");
   assert.deepEqual(queue.left(), [
-    { id: 1, checkout: null, areas: [], shard: "", backFrom: null, by: { worker: "this Mac", process: "", take: "", tools: "" } },
-    { id: 2, checkout: null, areas: [], shard: "", backFrom: null, by: null },
-    { id: added, checkout: "/b", areas: ["tests", "step"], shard: "", backFrom: null, by: { worker: "mini", process: "a process", take: "a take", tools: "" } },
-    { id: shard, checkout: "/c", areas: [], shard: "2/4", backFrom: null, by: null },
+    { id: 1, agent: "A", checkout: null, areas: [], shard: "", backFrom: null, by: { worker: "this Mac", process: "", take: "", tools: "" } },
+    { id: 2, agent: "D", checkout: null, areas: [], shard: "", backFrom: null, by: null },
+    { id: added, agent: "B", checkout: "/b", areas: ["tests", "step"], shard: "", backFrom: null, by: { worker: "mini", process: "a process", take: "a take", tools: "" } },
+    { id: shard, agent: "C", checkout: "/c", areas: [], shard: "2/4", backFrom: null, by: null },
   ]);
   assert.equal(queue.next("mini"), 2, "it goes out before C, whose queue came later");
 });

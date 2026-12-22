@@ -79,8 +79,8 @@ export const NOT_RUN = 255;
 /** What is so while the dispatcher's lock is held. */
 export const DISPATCHING = "a dispatcher is running on this computer";
 
-/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs, `tiers` gives the tier of each machine that isn't in tier 1, `shown` names those that have shown that they can run tests, each with what it ran them with, and `prices` gives what each rented machine costs for an hour. */
-export function dispatcherFile(name: "lock" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off" | "tiers" | "shown" | "prices"): string {
+/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs, `held` those that get none since runs failed there before any test, `tiers` gives the tier of each machine that isn't in tier 1, `shown` names those that have shown that they can run tests, each with what it ran them with, and `prices` gives what each rented machine costs for an hour. */
+export function dispatcherFile(name: "lock" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off" | "held" | "tiers" | "shown" | "prices"): string {
   return path.join(homedir(), ".hive", "dispatcher", name);
 }
 

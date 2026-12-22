@@ -173,6 +173,7 @@ Every `hive test` then hands its run to it, whether an agent or you started it. 
 There is one dispatcher for the computer, and it keeps its files in `~/.hive/dispatcher`. It listens on port 4483, on `127.0.0.1` alone, so that only this computer reaches it, unless you [name one more address](#listening-on-one-address) in `~/.hive/address` for other machines. Set `HIVE_DISPATCHER_PORT` in its terminal for another port, or in your login shell's profile for one that [starts by itself](#a-dispatcher-that-starts-by-itself).
 The file `did.jsonl` there has what it did, for [the Services tab in Herdr](your-cards-in-herdr.md#your-cards-in-herdr).
 The file `off` there names the machines that are [switched off](#running-the-tests-on-other-machines) for test runs, which `hive machine off` and `hive machine on` write. The dispatcher reads it every second.
+The file `held` there names the machines that [get no more runs](#running-the-tests-on-other-machines) since runs failed on them before any test. The dispatcher adds a name, `hive machine on` takes it out, and the dispatcher reads the file every second.
 The file `tiers` there gives the [tier](#running-the-tests-on-other-machines) of each machine that isn't in tier 1, which `hive machine tier` writes. The dispatcher reads it every second too.
 The file `shown` there names the machines that have [shown that they can run tests](#running-the-tests-on-other-machines), each with what it ran them with. The dispatcher writes it, and reads it when it starts.
 The file `prices` there gives [what each rented machine costs](#what-rented-machines-cost) for an hour, which `hive machine price` writes.
@@ -252,6 +253,17 @@ Add the port when it isn't 4483, as in `100.101.102.103:5000`. Each machine runs
   - When the dispatcher can't read the file, it says so in its terminal, and each machine has to show it again. When it can't write the file, it says so too, and what a machine has shown since counts until the dispatcher stops.
   - The run doesn't go to that machine again as long as another one could take it: one that is connected, can take runs, isn't switched off, and hasn't failed to start this run. A busy one counts, and the run waits for it. So does the dispatcher's own computer for 30 seconds after its worker has died, since that starts again by itself, unless that computer is switched off or has failed to start this run. So does any machine for 30 seconds after the dispatcher has started again. Once there is no such machine any more, the run goes to the first one again.
   - A run goes back for this once at most, also when the dispatcher starts again in between. When it fails again, on whichever machine, it ends as failed, with its own output and exit code. So does a run that no other machine could take, and one on a machine that has shown that it can run tests.
+- **Once 2 runs of 2 different queues have gone back from a machine like that,** and no run there has passed or reported a test in between, the dispatcher holds the machine: it gives it no more runs. It says in its terminal `mini-1: gets no more runs: 2 runs failed on it before any test started, and none has shown that it can run tests. Once it is put right, run hive machine on mini-1.`
+
+  ```sh
+  hive machine on mini-1
+  ```
+
+  - That takes the hold away, and says `mini-1 gets test runs again. It was held, since 2 runs had failed on it before any test started.` The machine gets runs again within about 2 seconds, still as one that has shown nothing, and the count begins anew. The command also switches the machine on if it was [switched off](#running-the-tests-on-other-machines). It takes the name of a held machine whose worker isn't connected too, and with no dispatcher running it counts once one runs.
+  - Until then, the machine stands as one that can't take runs. The watch lists it under what needs you as `mini-1: can't run the tests: 2 runs failed on it before any test started`, and [Herdr](your-cards-in-herdr.md#your-cards-in-herdr) shows it as unreachable with that reason, also when its worker has gone. When no other machine that is there can take runs, `hive test` fails and says so for each.
+  - A run that ended as failed since no other machine could take it doesn't count, and a held machine isn't one that could take a run. So the last machine that can take runs is never held.
+  - Several runs of one queue, such as a routine's, count as one.
+  - The hold is kept in `~/.hive/dispatcher/held`, one name on each line, so it holds when the dispatcher or the worker starts again. The count isn't kept: a dispatcher that starts again counts from none. When the dispatcher can't write the file, it says so in its terminal, and the hold counts until the dispatcher stops.
 - **Ctrl-C stops a worker and its tests,** and its run goes back at once. One that [starts by itself](#a-worker-that-starts-by-itself) is stopped with `hive uninstall worker`.
 - **To take a machine out of the test runs without stopping its worker,** switch it off, by the name that Tests in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr) shows, on the dispatcher's computer:
 
