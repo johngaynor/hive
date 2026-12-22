@@ -1533,17 +1533,17 @@ end(0, command === "find-generic-password" && more.includes("-w") ? items[at][2]
   };
 }
 
-/** Stands in for Linear in the scripts that the test runs, where it answers with `status` and `body`, or can't be reached when the status is 0. LINEAR_API_KEY is set. Gives back the keys that it got. */
-function linearSays(t: TestContext, status: number, body: object): () => string[] {
+/** Stands in for Linear in the scripts that the test runs, where it answers with `status` and `body`, or can't be reached when the status is 0. LINEAR_API_KEY is set. Gives back the key that it got each time, and whether the folder that hands a key over was there then. */
+function linearSays(t: TestContext, status: number, body: object): () => { key: string; handedOver: boolean }[] {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(folder, { recursive: true }));
   const [module, log] = [path.join(folder, "linear.mjs"), path.join(folder, "keys")];
   writeFileSync(log, "");
   writeFileSync(
     module,
-    `import { appendFileSync } from "node:fs";
+    `import { appendFileSync, existsSync } from "node:fs";
 globalThis.fetch = async (_, { headers }) => {
-  appendFileSync(${JSON.stringify(log)}, headers.Authorization + "\\n");
+  appendFileSync(${JSON.stringify(log)}, JSON.stringify({ key: headers.Authorization, handedOver: existsSync(${JSON.stringify(HANDOVER)}) }) + "\\n");
   if (${status} === 0) throw new TypeError("fetch failed " + headers.Authorization);
   return new Response(${JSON.stringify(JSON.stringify(body))}, { status: ${status} });
 };
@@ -1551,7 +1551,7 @@ globalThis.fetch = async (_, { headers }) => {
   );
   setEnv(t, "NODE_OPTIONS", `--import=${pathToFileURL(module)}`);
   setEnv(t, "LINEAR_API_KEY", KEY);
-  return () => readFileSync(log, "utf8").split("\n").filter(Boolean);
+  return () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
 }
 
 const OWNER = { data: { viewer: { id: "u1" } } };
@@ -1617,7 +1617,7 @@ for (const [what, key, accounts] of BEFORE) {
     const bot = telegramSays(t, null);
     assert.deepEqual(saveKey(key, `${pasted}\n`, keychain.asked), { code: 0, stdout: "", stderr: "" });
     assert.deepEqual(keychain.items(), [...others, [item, ME, pasted]]);
-    assert.deepEqual(got(), key === "linear" ? [pasted] : [], "only Linear's key is checked with Linear");
+    assert.deepEqual(got(), key === "linear" ? [{ key: pasted, handedOver: false }] : [], "only Linear's key is checked with Linear, once the folder that handed it over is gone");
     assert.deepEqual(bot(), key === "telegram" ? [{ token: pasted, method: "getMe", body: {} }] : []);
     setBilling(t, "api");
     assert.equal((await whoPays()).key, key === "default" ? pasted : "the-default-key", "what the next step is billed to, which is never the Admin key");

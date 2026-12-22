@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileOf } from "../../src/git/git.ts";
-import { API_KEY, answered, clonedRepo, event, fakeClaude, fakeKeychain, leaveSpace, setBilling } from "../fake-claude.ts";
+import { API_KEY, KEY, allIn, answered, clonedRepo, event, fakeClaude, fakeKeychain, leaveSpace, linearIssue, setBilling, standInForLinear } from "../fake-claude.ts";
 import { FACTORY, asks, hive, picksUp } from "../fake-cli.ts";
 import type { Stopped } from "../fake-cli.ts";
 import "../leftovers.ts";
@@ -53,4 +53,20 @@ test("a card that stopped since the keychain had no Anthropic key goes on with r
   assert.ok(run.includes("Is <the key> yours?"), run);
   assert.ok(log.includes("Refused <the key>."), log);
   assert.ok(!(printed + run + log).includes(API_KEY));
+});
+
+test("a card from a Linear issue, whose key is in LINEAR_API_KEY, leaves the key in no file that hive saves", (t) => {
+  const claude = fakeClaude(t, [asks]);
+  const { checkout } = clonedRepo(t);
+  const asked = standInForLinear(t, checkout, linearIssue({ number: 12, title: "Export orders", state: "unstarted" }));
+  const { status, stderr } = hive(checkout, "run", FACTORY, "LAB-12");
+  assert.equal(status, 0, stderr);
+  assert.equal(claude.calls().length, 1);
+  assert.ok(asked().some((body) => body.includes("issueUpdate")), "hive used the key, to read the issue and to move it");
+
+  // The worktree's own git folder, with the card's run file, is in the checkout's.
+  const [inHive, inGit] = [path.join(process.env.HOME!, ".hive"), path.join(checkout, ".git")].map(allIn) as [string, string];
+  assert.notEqual(inHive, "");
+  for (const file of [fileOf(`${checkout}-worktrees/lab-12-export-orders`), path.join(checkout, ".git/hive-log.jsonl")]) assert.ok(inGit.includes(readFileSync(file, "utf8")), `${file} was looked through`);
+  for (const [where, text] of [["~/.hive", inHive], ["git's folder", inGit]] as const) assert.ok(!text.includes(KEY), `the key is in a file in ${where}`);
 });
