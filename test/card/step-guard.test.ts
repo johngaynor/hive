@@ -583,8 +583,16 @@ const GUARDED: [command: string, says: string][] = [
   ...["env -S'\"git\"'", "env -S 'nice\\_git'", "eval 'true\ngit'", "eval 'g\\\nit'", "eval \"g'i't\"", "eval 'g\\it'", "eval '\"GIT\"'"].map((start): [string, string] => [`${start} commit --{file=../outside.txt,trailer='x:{'}`, "refused"]),
   ["eval echo src/{a,b}.ts", "nothing"],
   ["sh -c 'echo \"$@\"' sh src/{a,b}.ts", "nothing"],
-  ["env git log --stat -- src/git/{git,code}.ts", "nothing"],
-  ["env git log -Sgit -- src/{a,b}.ts", "nothing"],
+  // env's own options aren't told apart, so each brace expansion behind it counts, also where it runs a git that reads no file.
+  ...["-Csrc/git -S", "-P/opt/git -S", "--chdir=src/git -S", "-u git -S", "-{i,S}", "-v{,S}", "--{debug,split-string}"].map((options): [string, string] => [`env ${options} '"git"' commit --{file=../outside.txt,trailer='x:{'}`, "refused"]),
+  ["env -{v,S'git commit -F ../outside.txt'}", "refused"],
+  ["env {-v,-S'git commit -F ../outside.txt'}", "refused"],
+  ["env -S 'git\\_commit' --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["env git log --stat -- src/git/{git,code}.ts", "refused"],
+  ["env git log -Sgit -- src/{a,b}.ts", "refused"],
+  ["env -i git log --stat -- src/{a,b}.ts", "refused"],
+  ["env NAME=git sh -c 'echo \"$@\"' sh src/{a,b}.ts", "refused"],
+  ["time /bin/BASH -c 'git commit --'{file=../outside.txt,date='a b'}", "refused"], // A Mac's disk usually ignores case.
   ["time git log -S'git' -- src/{a,b}.ts", "nothing"],
   ["timeout 5 echo src/{a,b}.ts watch git", "nothing"],
   // Braces in quotes that are refused too, and those that aren't, as the doc says.

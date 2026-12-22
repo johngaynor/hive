@@ -570,19 +570,8 @@ function bracesFrom(words: Word[], from: number, last: number): boolean {
   return words.slice(from, at + 1).some((word) => word.braces);
 }
 
-/** Programs that take a command as text, which can name git in ways that only another reading shows, as in `eval '"git"' …` or `sh -c 'true;git …'`. With `-S`, env does too. */
-const TAKES_TEXT = new Set(["eval", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "script", "osascript", "watch", "parallel"]);
-
-/** Whether the env at `at` has an option that could be `-S`. Those after git are git's own, but for a git right after an option, which could be its value. */
-function splitsText(words: Word[], at: number): boolean {
-  for (let i = at + 1; i < words.length; i++) {
-    const { text } = words[i]!;
-    const name = path.basename(text);
-    if (/^(-\w*S|--s)/.test(text)) return true;
-    if (name === "env" || (name === "git" && !words[i - 1]!.text.startsWith("-"))) return false; // Another env is asked for itself.
-  }
-  return false;
-}
+/** Programs that take a command as text, which can name git in ways that only another reading shows, as in `eval '"git"' …` or `sh -c 'true;git …'`. env does so only with `-S`, but its options aren't told apart, since one can be a value of another or be made by a brace expansion. */
+const TAKES_TEXT = new Set(["eval", "env", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "script", "osascript", "watch", "parallel"]);
 
 /**
  * Whether a git behind a program in RUNS_ANOTHER, which the words start with,
@@ -597,10 +586,7 @@ function bracesBehind(words: Word[]): boolean {
   const last = words.findLastIndex((word) => word.braces);
   if (last < 0) return false;
   if (words.some((word, at) => path.basename(word.text) === "git" && bracesFrom(words, at + 1, last))) return true;
-  const program = words.findIndex((word, at) => {
-    const name = path.basename(word.text);
-    return TAKES_TEXT.has(name) || (name === "env" && splitsText(words, at));
-  });
+  const program = words.findIndex((word) => TAKES_TEXT.has(path.basename(word.text).toLowerCase())); // A Mac's disk usually ignores case.
   return program >= 0 && last >= program && words.some((word) => /git/i.test(word.text.replace(/\\\n|['"\\]/g, "")));
 }
 
