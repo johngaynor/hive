@@ -36,7 +36,8 @@
 # all of them when none do. With $shard set before this script, such as to 2/4,
 # they get TEST_SHARD=2/4, and run only that shard of the files. Without it, they
 # get no TEST_SHARD, even when the worker has one. With check as $2, it only says
-# whether this machine can take a run, by how it exits.
+# whether this machine can take a run, by how it exits. With tools as $2, it only
+# prints what the tests run with here, such as the versions of node and just.
 # No $2 is a run of all the tests. A hive that was updated while it goes on, such
 # as a worker, gives none, as it reads this file anew for each run.
 #
@@ -277,6 +278,21 @@ choose_sandbox() {
   [ -n "${sandbox_profile-}" ] && [ -n "${hive_checkout-}" ] && [ -n "${hidden_places-}" ] && [ "$(type -t sandbox_kind)" = function ] || fail "its tests can't be sandboxed, since its worker started before an update of hive. Start it again"
   sandbox_kind || fail "the sandbox for its tests can't start: $said"
 }
+
+# Says what the tests run with here, in the last line that this prints, since the
+# shell's profile may print too: the first line of what each of these says of its
+# version, or that it isn't there. They run in the login shell that the tests run
+# in, without hive's keys either. The text for sh is all in one line and has no \
+# or ', so that every login shell passes it on as it is.
+say_tools() {
+  local each='one() { said=$("$@" 2> /dev/null) || said="no $1"; echo "$said" | head -n 1; }; echo "$(one uname -sr), $(one node --version), $(one just --version), $(one git --version)"'
+  "${SHELL:-bash}" -lc "exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK sh -c '$each'" 3<&-
+}
+
+if [ "$what" = tools ]; then
+  say_tools
+  exit
+fi
 
 "${SHELL:-bash}" -lc "command -v just" > /dev/null 2>&1 || fail "just isn't installed, or isn't on the PATH of a login shell"
 said=$(git --version 2>&1) || fail "git doesn't work: $said" # As after an update of macOS, which can take away its tools.

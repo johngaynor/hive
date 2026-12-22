@@ -174,7 +174,8 @@ There is one dispatcher for the computer, and it keeps its files in `~/.hive/dis
 The file `did.jsonl` there has what it did, for [the Services tab in Herdr](your-cards-in-herdr.md#your-cards-in-herdr).
 The file `off` there names the machines that are [switched off](#running-the-tests-on-other-machines) for test runs, which `hive machine off` and `hive machine on` write. The dispatcher reads it every second.
 The file `tiers` there gives the [tier](#running-the-tests-on-other-machines) of each machine that isn't in tier 1, which `hive machine tier` writes. The dispatcher reads it every second too.
-The file `prices` there gives [what each rented machine costs](#what-rented-machines-cost) for an hour, which `hive machine price` writes. The dispatcher reads it every second too.
+The file `shown` there names the machines that have [shown that they can run tests](#running-the-tests-on-other-machines), each with what it ran them with. The dispatcher writes it, and reads it when it starts.
+The file `prices` there gives [what each rented machine costs](#what-rented-machines-cost) for an hour, which `hive machine price` writes. The dispatcher reads it every second, as it does `off` and `tiers`.
 The file `up` there has [since when each other machine is up](#what-rented-machines-cost), which the dispatcher writes.
 It also makes two tokens there on its first start, which only you can read, and refuses every request without the one that it takes. hive reads them from there by itself, and never prints them:
 
@@ -244,6 +245,14 @@ Add the port when it isn't 4483, as in `100.101.102.103:5000`. Each machine runs
 - **`hive test` says where its tests run,** such as `Running the tests on mini-1.` For the dispatcher's computer that is its name too, or `here` when it has none. The log has the machine as `on` in the line for how they ended, and [`hive compute`](#what-the-tests-use) counts them under it. The line of a run on your own computer has no `on` while that has no name, and lines from before it got one stay as they are.
 - **When a machine is lost, its run goes back in its queue,** before the others there, and starts from the beginning on the next machine to be free. `hive test` says so. That is at once when its connection breaks, and otherwise when nothing was heard from it for 30 seconds. A machine that was only cut off goes on with its tests, since to it that looks the same as [a dispatcher that starts again](#when-the-dispatcher-stops). Once it is back, it stops those of a run that it has lost, and how they ended doesn't count. It also stops them by itself after 1 hour.
 - **When a machine can't start a run,** such as when its disk is full, the run goes back too, and to another machine. When no machine that is there can run it, `hive test` says why and fails.
+- **When a run fails before any test on a machine that hasn't shown yet that it can run tests,** such as one whose `just` is too old for the repo's `justfile`, the run goes back in its queue, before the others there, and to another machine. `hive test` says `The tests failed on mini-1 before any test started, and mini-1 hasn't shown yet that it can run tests, so the run goes back in the queue.`, and the Dispatcher tab says so of the run too.
+  - The dispatcher takes a run to have failed before any test when none was [reported](#how-far-the-tests-are) as ended. In a repo whose tests report nothing, that is every run that fails by itself, however long it took, so on such a machine it goes back once and starts from the beginning. A run that is ended after 1 hour doesn't go back.
+  - A machine that says what it runs the tests with has shown it once a run there has passed, or has [reported a test](#how-far-the-tests-are) that ended, whether that passed or failed. The dispatcher then keeps the machine's name in `~/.hive/dispatcher/shown`, with a tab and what the machine runs the tests with after it, such as `Darwin 25.2.0, v24.3.0, just 1.43.0, git version 2.50.1`. That is what `uname -sr`, `node --version`, `just --version` and `git --version` print in the login shell that the tests run in, with `no node` and the like for one that doesn't work. The dispatcher's own computer is in the file as `this Mac`. It holds when the dispatcher or the worker starts again.
+  - A machine where one of those has changed has to show it anew. Its worker looks when it starts, and after each run.
+  - When the worker can't look, or that takes more than 10 seconds, the machine still takes runs, but counts as one that has shown nothing until its worker has looked again and could. That goes for one that is in the file too. Until then, a run that passes there doesn't put it in the file, and one that fails before any test there can go back.
+  - When the dispatcher can't read the file, it says so in its terminal, and each machine has to show it again. When it can't write the file, it says so too, and what a machine has shown since counts until the dispatcher stops.
+  - The run doesn't go to that machine again as long as another one could take it: one that is connected, can take runs, isn't switched off, and hasn't failed to start this run. A busy one counts, and the run waits for it. So does the dispatcher's own computer for 30 seconds after its worker has died, since that starts again by itself, unless that computer is switched off or has failed to start this run. So does any machine for 30 seconds after the dispatcher has started again. Once there is no such machine any more, the run goes to the first one again.
+  - A run goes back for this once at most, also when the dispatcher starts again in between. When it fails again, on whichever machine, it ends as failed, with its own output and exit code. So does a run that no other machine could take, and one on a machine that has shown that it can run tests.
 - **Ctrl-C stops a worker and its tests,** and its run goes back at once. One that [starts by itself](#a-worker-that-starts-by-itself) is stopped with `hive uninstall worker`.
 - **To take a machine out of the test runs without stopping its worker,** switch it off, by the name that Tests in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr) shows, on the dispatcher's computer:
 
@@ -289,7 +298,7 @@ The tests run there as they do [on the dispatcher's computer](#taking-turns-with
 
 ### A worker that starts by itself
 
-One command has the worker start at once, at each login, and again about 10 seconds after it ends, such as when it crashed or was killed. On a Mac launchd starts it, and on Linux systemd does:
+One command has the worker start at once, at each login, and again about 10 seconds after it ends, such as when it crashed or was killed. On a Mac launchd starts it, and on Linux systemd does, there also at boot with nobody signed in:
 
 ```sh
 hive install worker 100.101.102.103 mini-1
@@ -311,7 +320,9 @@ Both work over SSH too. When nobody is signed in on a Mac's screen, the worker s
 
 On Linux, the worker is a unit of your own systemd, in `~/.config/systemd/user/hive.worker.service`, and needs no root:
 
-- **It runs only while you are signed in,** also over SSH. Once you sign out everywhere, systemd stops it. For it to start at boot and run with nobody signed in, run `sudo loginctl enable-linger <user>` once, with the name of your account there. The install tells you that command, and doesn't run it.
+- **It starts at boot and runs with nobody signed in, thanks to lingering.** Without lingering, your systemd starts when you sign in, also over SSH, and stops with the worker once you have signed out everywhere. The install turns lingering on for your account with `loginctl enable-linger`.
+- **When the install can't turn lingering on,** the worker still starts, but runs only while you are signed in, and the install says so. Run `sudo loginctl enable-linger <user>` once then, with the name of your account there.
+- **`hive uninstall worker` leaves lingering on,** since other services of yours may need it. To turn it off, run `loginctl disable-linger <user>`, with `sudo` when that is refused.
 - **Stopping it is as Ctrl-C.** `hive uninstall worker`, a shutdown and `systemctl --user stop hive.worker.service` each give it a SIGINT, so its run goes back at once. What hasn't ended after 30 seconds is killed.
 - **`systemctl --user status hive.worker.service`** says whether it runs.
 - **When the install can't have it start,** it says why, with what `systemctl` said when that failed, and removes the unit that it wrote, and the log when there was none before. It names each of these files that it can't remove. What becomes of a worker that you installed before depends on how far the install came:

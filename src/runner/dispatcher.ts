@@ -6,7 +6,9 @@
 // A run is wanted for as long as its hive test is connected. One that was killed
 // doesn't come back, and its run is cancelled after a while. A worker only
 // borrows a run. When it isn't heard from for as long as the lease, or its
-// connection breaks, the run goes back in its queue.
+// connection breaks, the run goes back in its queue. A run that fails before any
+// test goes back too, once at most, when its machine hasn't shown yet that it can
+// run tests and another one could take the run.
 //
 // The dispatcher can stop at any moment, also by being killed, and the next one
 // goes on with its runs, from the queue and from what is kept of each. Each hive
@@ -46,6 +48,7 @@ import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { readRun } from "../card/run-file.ts";
 import { asArgument, isOffIn, namesIn, offText } from "./off.ts";
+import { hasShown, noteShown, readShown, toolsIn } from "./shown.ts";
 import { inTierOrder, tierIn, tierLines, tiersText } from "./tiers.ts";
 import { pricesIn, pricesText } from "./prices.ts";
 import { costOf, openTimes } from "./rented.ts";
@@ -123,6 +126,8 @@ interface Run {
   news: EventEmitter;
   /** The workers that couldn't start it, which don't get it again, each with why. */
   notBy: Map<string, string>;
+  /** The worker that it went back from since it failed there before any test, or null when it never did. It doesn't get the run again while another could take it. */
+  backFrom: string | null;
   /** How many runs go out before it, as its hive test was last told, or null while it runs or none was told. */
   place: number | null;
 }
@@ -156,6 +161,8 @@ interface Standing {
   why: string | null;
   /** Since when it stands so with no run, in milliseconds since 1970. */
   since: number;
+  /** What it runs the tests with, as it said when it last asked for work, or "" when it didn't. A run that it has began with that. */
+  tools: string;
 }
 
 /** The port that the variable `name` has, where 0 is any that is free, or `usual` when it isn't set. */
@@ -404,8 +411,12 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     Object.assign(standing, { heard: Date.now(), isHeard: true, isGone: false });
     if (!wasThere) lookPrices();
   };
+  /** When this dispatcher started, in milliseconds since 1970. */
+  const began = Date.now();
 
   const says = (text: string) => on.says?.(text);
+  /** The machines that have shown that they can run tests. */
+  const shown = readShown(says);
   const recordRun = (run: Run, text: string) => record((run.name ??= nameOf(run.checkout)), text);
   const recordBack = (run: Run, why: string) => recordRun(run, `Back in the queue: ${why}`);
   const recordUnable = (worker: string, why: string) => record(shownName(worker), `Can't run the tests: ${why}`);
@@ -418,7 +429,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     takes.delete(number);
   };
 
-  const newRun = (checkout: string, areas: string[], shard: string, kept: Kept): Run => ({ checkout, areas, shard, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), place: null });
+  const newRun = (checkout: string, areas: string[], shard: string, kept: Kept, backFrom: string | null = null): Run => ({ checkout, areas, shard, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), backFrom, place: null });
 
   /** Ends the run. Its hive test is told the last line, when there is one, and is gone otherwise. */
   const end = (id: number, how: End, last?: Line) => {
@@ -479,14 +490,27 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     follow(id, run, to, from).catch(() => to.destroy()); // Such as when someone removed the log.
   };
 
+  /** Whether a machine that could take the run may only not be back yet: any soon after a start, and the dispatcher's own worker for a lease after it has gone, since it starts again when it has died. One that dies at each start, or hangs, isn't waited for longer. */
+  const mayComeBack = ({ notBy }: Run) => {
+    if (Date.now() < patientUntil) return true;
+    const own = workers.get(OWN);
+    const goneSince = own === undefined ? began : own.isGone ? own.since : null;
+    return goneSince !== null && Date.now() - goneSince < lease && !isOff(OWN) && !notBy.has(OWN);
+  };
+  /** Whether a machine other than `worker` is there that could take the run, also one that is busy now. One that has gone has a `why` too. */
+  const couldGoElsewhere = ({ notBy }: Run, worker: string) => [...workers].some(([name, { why }]) => name !== worker && why === null && !isOff(name) && !notBy.has(name));
+  /** Whether the worker isn't to get the run now. */
+  const isRuledOut = (run: Run, worker: string) => run.notBy.has(worker) || (run.backFrom === worker && (mayComeBack(run) || couldGoElsewhere(run, worker)));
+
   /** Gives out runs for as long as one waits that a free worker can have, to those of the lowest tier first, and within a tier to the one that asked first. One whose hive test isn't connected keeps its place. A worker that is switched off gets none. */
   const giveOut = () => {
     if (missing.size > 0) return;
     for (const { worker, to, done } of inTierOrder(free, tierOf)) {
       if (isOff(worker)) continue;
       const number = randomUUID();
-      const not = [...runs].flatMap(([id, { to, notBy }]) => (to === null || notBy.has(worker) ? [id] : []));
-      const id = queue.next(worker, not, workers.get(worker)!.id, number);
+      const not = [...runs].flatMap(([id, run]) => (run.to === null || isRuledOut(run, worker) ? [id] : []));
+      const { id: process, tools } = workers.get(worker)!;
+      const id = queue.next(worker, not, process, number, tools);
       if (id === null) continue;
       queue.renew(id, Date.now() + lease);
       const run = runs.get(id)!;
@@ -601,11 +625,11 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   };
 
   /** Notes how the worker stands that sent this. */
-  const note = (name: string, id: string, why: string | null) => {
+  const note = (name: string, id: string, why: string | null, tools: string) => {
     const before = workers.get(name);
     const now = Date.now();
     const isSame = before !== undefined && !before.isGone && before.why === why;
-    workers.set(name, { id, heard: now, isHeard: true, isGone: false, why, since: isSame ? before.since : now });
+    workers.set(name, { id, heard: now, isHeard: true, isGone: false, why, since: isSame ? before.since : now, tools });
     lookPrices();
     if (isSame) return;
     refusals.delete(name);
@@ -642,14 +666,14 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   // What an earlier dispatcher left.
   const isOther = queue.protocol() !== PROTOCOL;
-  for (const { id, checkout, areas, shard, by } of queue.left()) {
+  for (const { id, checkout, areas, shard, backFrom, by } of queue.left()) {
     const kept = keptOf(id);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
       if (checkout !== null) record(nameOf(checkout), howEnded("cancelled"));
       continue;
     }
-    const run = newRun(checkout, areas, shard, kept);
+    const run = newRun(checkout, areas, shard, kept, backFrom);
     runs.set(id, run);
     const last = kept.ended();
     if (last !== null) { // It was killed before it could note that in the queue.
@@ -667,7 +691,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       tell(id, { back: why });
     } else {
       takes.set(by.take, { run: id, worker: by.worker, since: Date.now(), output: null, isBack: false, isOver: false, stop: () => {} });
-      workers.set(by.worker, { id: by.process, heard: Date.now(), isHeard: false, isGone: false, why: null, since: Date.now() }); // So that no other one gets its name meanwhile.
+      workers.set(by.worker, { id: by.process, heard: Date.now(), isHeard: false, isGone: false, why: null, since: Date.now(), tools: by.tools }); // So that no other one gets its name meanwhile.
       queue.renew(id, Date.now() + lease);
     }
   }
@@ -766,7 +790,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const why = matches ? unable : unable === null ? NO_MATCH : `${NO_MATCH} It says: ${unable}`; // Such as why it couldn't update itself.
       dismiss(name); // It asks anew, so its connection for an earlier request has broken.
       takeBack(name, `The connection to the worker on ${shownName(name)} broke`);
-      note(name, id, why);
+      note(name, id, why, toolsIn(query.get("tools") ?? ""));
       if (!matches) refuse(to, 409, NO_MATCH, { [OTHER_HIVE]: "yes" });
       else if (why !== null || !query.has("ready")) refuse(to, 204);
       else {
@@ -804,9 +828,23 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
         for await (const { line } of linesFrom(request)) {
           if (!isOwn()) return; // The worker has been told, or knows.
           if (next++ < run.kept.printed()) continue; // It came before the connection broke.
-          if ("code" in line) end(id, line.code === 0 ? "passed" : "failed", line);
-          else if ("failed" in line) end(id, "failed", line);
-          else if ("unstarted" in line) {
+          if ("code" in line || "failed" in line) {
+            const hasPassed = "code" in line && line.code === 0;
+            const { tools } = workers.get(worker)!;
+            const hasReported = run.kept.tests().ended > 0;
+            if (hasPassed || hasReported) noteShown(shown, worker, tools, says);
+            if (hasPassed || hasReported || hasShown(shown, worker, tools) || run.backFrom !== null || !couldGoElsewhere(run, worker)) end(id, hasPassed ? "passed" : "failed", line);
+            else {
+              const name = shownName(worker);
+              const why = `The tests failed on ${name} before any test started, and ${name} hasn't shown yet that it can run tests`;
+              run.backFrom = worker;
+              drop(number);
+              queue.putBack(id, worker);
+              recordBack(run, why);
+              tell(id, { back: `${why}, so the run goes back in the queue.` });
+              settle();
+            }
+          } else if ("unstarted" in line) {
             run.notBy.set(worker, line.unstarted);
             drop(number);
             says(`${shownName(worker)}: couldn't start a run: ${line.unstarted}`);
@@ -817,6 +855,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
             settle();
           } else {
             tell(id, line);
+            if (run.kept.tests().ended > 0) noteShown(shown, worker, workers.get(worker)!.tools, says); // Now, since the run may be cancelled before its end.
             while (isOwn() && run.kept.size() - run.sent > MOST_WAITING) await once(run.news, "change"); // Whoever reads it is slower than the tests.
           }
         }

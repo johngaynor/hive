@@ -31,6 +31,7 @@ writeFileSync(path.join(bin, "security"), "#!/bin/sh\necho 'security: The specif
 // Nor is any test to change what starts by itself on the computer that runs it, which a home folder of its own wouldn't prevent.
 writeFileSync(path.join(bin, "launchctl"), "#!/bin/sh\necho 'This launchctl is a stand-in that does nothing.' >&2\nexit 1\n", { mode: 0o755 });
 writeFileSync(path.join(bin, "systemctl"), "#!/bin/sh\necho 'This systemctl is a stand-in that does nothing.' >&2\nexit 1\n", { mode: 0o755 });
+writeFileSync(path.join(bin, "loginctl"), "#!/bin/sh\necho 'This loginctl is a stand-in that does nothing.' >&2\nexit 1\n", { mode: 0o755 });
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
 export async function until(what: string, isSo: () => boolean | Promise<boolean>, seconds = 10): Promise<void> {
@@ -211,8 +212,8 @@ export function fakeLinear(t: TestContext, body: unknown, status = 200, key: str
   return requests;
 }
 
-/** Stands in for Linear in each hive that the test starts, where fakeLinear can't. It answers each request with the next of `answers` as its data, whichever hive it comes from. Gives back what they asked. */
-export function linearInTurn(t: TestContext, answers: object[]): () => { query: string; variables: object }[] {
+/** Stands in for Linear in each hive that the test starts, where fakeLinear can't. It answers each request with the next of `answers` as its data, or with no data for null, whichever hive it comes from. Gives back what they asked. */
+export function linearInTurn(t: TestContext, answers: (object | null)[]): () => { query: string; variables: object }[] {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(folder, { recursive: true }));
   const log = path.join(folder, "asked.jsonl");
@@ -498,8 +499,11 @@ export function fakeDocker(t: TestContext, fails?: { when: string; says: string 
   };
 }
 
-/** What a stand-in for just does first, for hive to see that its just test takes areas. */
-export const TAKES_AREAS = `[ "$1" != --dump ] || { echo '{"recipes":{"test":{"parameters":[{"kind":"star","name":"areas"}]}}}'; exit; }\n`;
+/** What a stand-in for just does first, so that a worker that asks for its version doesn't start its tests. */
+export const SAYS_VERSION = `[ "$1" != --version ] || { echo "just 1.0"; exit; }\n`;
+
+/** What a stand-in for just does first, for hive to see that its just test takes areas, and to know its version. */
+export const TAKES_AREAS = `${SAYS_VERSION}[ "$1" != --dump ] || { echo '{"recipes":{"test":{"parameters":[{"kind":"star","name":"areas"}]}}}'; exit; }\n`;
 
 /** Has ps fail from here on, as when the computer can start no more processes. */
 export function breakPs(t: TestContext): void {
