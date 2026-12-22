@@ -52,7 +52,9 @@ const REPLACED: [what: string, replace: (made: Made) => void, says: (made: Made)
     },
     ({ folder, own }) => `its .git leads to "${path.join(folder, ` ${own}`)}", and should lead to ${own}.`,
   ],
-  [".git is a git folder", ({ folder, otherRepo }) => (rmSync(path.join(folder, ".git")), renameSync(otherRepo, path.join(folder, ".git"))), ({ own }) => `its .git is a git folder itself, and should lead to ${own}.`],
+  [".git is a git folder", ({ folder, otherRepo }) => (rmSync(path.join(folder, ".git")), renameSync(otherRepo, path.join(folder, ".git"))), ({ own }) => `its .git is a folder itself, and should lead to ${own}.`],
+  [".git is a link to the git folder of another repo", ({ folder, otherRepo }) => (rmSync(path.join(folder, ".git")), symlinkSync(otherRepo, path.join(folder, ".git"))), ({ own, otherRepo }) => `its .git is a link that leads to "${otherRepo}", and should lead to ${own}.`],
+  [".git names itself", ({ folder }) => writeFileSync(path.join(folder, ".git"), `gitdir: ${folder}/.git\n`), ({ folder, own }) => `its .git leads to "${folder}/.git", and should lead to ${own}.`],
   [".git is gone", ({ folder }) => rmSync(path.join(folder, ".git")), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
   [".git is a link that leads nowhere", ({ folder }) => (rmSync(path.join(folder, ".git")), symlinkSync("gone", path.join(folder, ".git"))), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
   [".git can't be opened", ({ folder }) => chmodSync(path.join(folder, ".git"), 0o000), ({ folder, own }) => `its .git can't be read as a path (EACCES: permission denied, open '${folder}/.git'), and should lead to ${own}.`],
@@ -67,6 +69,7 @@ const REPLACED: [what: string, replace: (made: Made) => void, says: (made: Made)
   // Git stops at the NUL, and as text the rest takes all before it off again.
   [".git has a NUL after the git folder of another repo", ({ folder, own, otherRepo }) => writeFileSync(path.join(folder, ".git"), `gitdir: ${otherRepo}\0${"/..".repeat(otherRepo.split("/").length - 1)}${own}\n`), ({ own }) => `its .git can't be read as a path (it has a NUL in it), and should lead to ${own}.`],
   ["commondir names the git folder of another repo", ({ own, otherRepo }) => writeFileSync(path.join(own, "commondir"), `${otherRepo}\n`), ({ shared, otherRepo }) => `the commondir of its git folder leads to "${otherRepo}", and should lead to ${shared}.`],
+  ["commondir names itself", ({ own }) => writeFileSync(path.join(own, "commondir"), `${own}/commondir\n`), ({ own, shared }) => `the commondir of its git folder leads to "${own}/commondir", and should lead to ${shared}.`],
   ["commondir is gone", ({ own }) => rmSync(path.join(own, "commondir")), ({ own, shared }) => `the commondir of its git folder leads to "${own}", and should lead to ${shared}.`],
   ["commondir can't be opened", ({ own }) => chmodSync(path.join(own, "commondir"), 0o000), ({ own, shared }) => `the commondir of its git folder can't be read as a path (EACCES: permission denied, open '${own}/commondir'), and should lead to ${shared}.`],
   ["commondir names nothing", ({ own }) => writeFileSync(path.join(own, "commondir"), "\n"), ({ shared }) => `the commondir of its git folder leads to no git folder, and should lead to ${shared}.`],
@@ -190,13 +193,23 @@ test("a worktree whose .git names its own git folder by a relative path works, a
   assert.throws(() => git(folder, "status"), (error) => !(error instanceof HiveError) && /not a git repository/.test((error as { stderr: string }).stderr));
 });
 
-for (const file of [".git", "commondir"]) {
-  test(`a worktree whose ${file} is a link to a file with the right line works, as git follows it`, (t) => {
-    const { folder, own, shared } = cardWorktree(t);
-    const at = path.join(file === ".git" ? folder : own, file);
-    const moved = path.join(path.dirname(folder), "moved");
-    renameSync(at, moved);
-    symlinkSync(moved, at);
+/** Puts a link in place of the file at `at`, to that file elsewhere. */
+function linkInPlace(at: string, elsewhere: string): void {
+  renameSync(at, elsewhere);
+  symlinkSync(elsewhere, at);
+}
+
+/** Each row is a link in place of .git or commondir that leads where the file did, and what makes it. */
+const LINKED: [what: string, link: (made: Made) => void][] = [
+  [".git is a link to a file with the right line", ({ folder }) => linkInPlace(path.join(folder, ".git"), path.join(path.dirname(folder), "moved"))],
+  [".git is a link to its own git folder", ({ folder, own }) => (rmSync(path.join(folder, ".git")), symlinkSync(own, path.join(folder, ".git")))],
+  ["commondir is a link to a file with the right line", ({ folder, own }) => linkInPlace(path.join(own, "commondir"), path.join(path.dirname(folder), "moved"))],
+];
+for (const [what, link] of LINKED) {
+  test(`a worktree whose ${what} works, as git follows it`, (t) => {
+    const made = cardWorktree(t);
+    const { folder, own, shared } = made;
+    link(made);
     assert.deepEqual([gitDirIn(folder), git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")], [own, shared]);
   });
 }

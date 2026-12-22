@@ -105,8 +105,15 @@ function refusal({ folder, gitDir, commonDir }: GitPlace, { file, to, unread }: 
     file === ".git"
       ? { whose: "its .git", at: path.join(folder, ".git"), should: gitDir, line: `gitdir: ${gitDir}` }
       : { whose: "the commondir of its git folder", at: path.join(gitDir, "commondir"), should: commonDir, line: commonDir };
-  const leads = unread !== undefined ? `can't be read as a path (${unread})` : to === null ? "leads to no git folder" : to === at ? "is a git folder itself" : `leads to ${shown(to)}`;
+  const leads = unread !== undefined ? `can't be read as a path (${unread})` : to === null ? "leads to no git folder" : leadsTo(at, to);
   return `hive runs no git in the worktree ${folder}, since ${whose} ${leads}, and should lead to ${should}. Something has changed it since hive made the worktree, and git would obey the settings there. To put it right, make ${at} a file with only this line: "${line}". If you changed it yourself, as with git worktree repair after you moved the repo, remove hive's note of where it led instead: "${noteOf(folder)}".`;
+}
+
+/** How the .git or commondir at `at` leads to `to`. That is `at` itself when it is a folder or a link to one, and also when it is a file that names itself. */
+function leadsTo(at: string, to: string): string {
+  if (to === at && lstatSync(at).isDirectory()) return "is a folder itself";
+  if (to === at && lstatSync(at).isSymbolicLink()) return `is a link that leads to ${shown(realOf(at) ?? at)}`;
+  return `leads to ${shown(to)}`;
 }
 
 /** How much of a path from a .git or commondir is shown. */
