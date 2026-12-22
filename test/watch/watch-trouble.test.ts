@@ -1,17 +1,18 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { END } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
-import { lockRun, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
+import { lockRun, readRun, recordOf, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { breakPs, ghPull, newRun, setEnv, until } from "../fake-claude.ts";
-import { BRANCH, CONFLICT, SLICE, handoff, idle, opened, runFile, waitingClaude, watched } from "../fake-watch.ts";
+import { BRANCH, CONFLICT, SLICE, handoff, idle, opened, runFile, waitingClaude, watched, writeRun } from "../fake-watch.ts";
 
 test("a card whose worktree goes as the watch looks at it is no longer listed", async (t) => {
   const { folder, calls, watch } = watched(t, []);
@@ -32,11 +33,23 @@ test("the watch says when a card's sub-issues are being made", async (t) => {
   assert.deepEqual((await pass(watch)).map(({ text, needsYou }) => [text, needsYou]), [["its sub-issues are being made", false]]);
 });
 
+/** Puts a folder in the place of hive's record of the run of the card in `folder`. */
+function unreadRecord(folder: string): void {
+  const records = path.join(homedir(), ".hive/saved-runs");
+  const [before, run] = [readdirSync(records), readRun(folder)!];
+  recordOf(folder).drop();
+  const [own] = before.filter((name) => !readdirSync(records).includes(name));
+  mkdirSync(path.join(records, own!));
+  assert.throws(() => saveRun(run), /EISDIR/);
+}
+
 /** Each row is something that goes wrong with one card, and how the card stands then, or null when it is no card any more. */
 const WRONG: [what: string, spoil: (folder: string, t: TestContext) => void, text: RegExp | null][] = [
   ["hive can't tell is running, since ps fails,", (folder, t) => (t.after(lockRun(folder)!), breakPs(t)), /^Couldn't tell whether this card is running, since ps failed: ps: no more processes$/],
-  ["has a damaged run", (folder) => writeFileSync(runFile(folder), '{ "factory"'), /^The run in .*hive-run\.json can't be read/],
-  ["has a run that hive trips over", (folder) => writeFileSync(runFile(folder), "{}"), /^hive itself went wrong: ./],
+  ["has a damaged run", (folder) => writeRun(folder, '{ "factory"'), /^The run in .*hive-run\.json can't be read/],
+  ["has a run that hive trips over", (folder) => writeRun(folder, "{}"), /^hive itself went wrong: ./],
+  ["has a run that something else changed", (folder) => writeFileSync(runFile(folder), JSON.stringify({ ...readRun(folder)!, card: "Another card" })), /^The run in .*hive-run\.json was changed by something other than hive, .* delete .* and go on with the card\. Otherwise, start it again once its worktree and branch are gone\.$/],
+  ["has a run whose record can't be read", (folder) => unreadRecord(folder), /^hive can't tell whether the run in .*hive-run\.json is as it saved it, .* EISDIR/],
   ["lost its worktree, but for a folder that something made again", (folder) => (rmSync(folder, { recursive: true }), mkdirSync(`${folder}/node_modules`, { recursive: true })), null],
 ];
 
@@ -89,7 +102,7 @@ test("a card whose own hive is killed, so that it can't say why, needs you, and 
 
 test("a card whose repo was moved goes on from where it is now",async (t) => {
   const { folder, gh, calls, watch } = watched(t, [opened]);
-  writeFileSync(runFile(folder), JSON.stringify({ ...readRun(folder)!, folder: `${folder}-before` }));
+  writeRun(folder, JSON.stringify({ ...readRun(folder)!, folder: `${folder}-before` }));
   gh.set({ [BRANCH]: ghPull(CONFLICT) });
   await pass(watch);
   await idle(watch);

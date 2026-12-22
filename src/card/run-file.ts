@@ -1,34 +1,100 @@
 // Keeps a run between commands, so that it can be picked up again, and to one
 // hive at a time. Each card's worktree has one, in a file inside git's own
-// folder, where no commit and no agent comes across it. It goes when the
-// worktree is removed. Its hold, its agent and the watch's notes of it are
-// files beside it.
+// folder, where no commit comes across it. It goes when the worktree is
+// removed. Its hold, its agent and the watch's notes of it are files beside it.
+// An agent's commands may write in git's folder, so hive keeps a record in
+// ~/.hive, which nothing in a sandbox can write, of what it last saved of each
+// run, and takes no run that differs from its record.
 
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "../error.ts";
-import { read, save, writeOwn } from "../files.ts";
+import { hiveFolder, read, save, writeOwn } from "../files.ts";
 import { fileOf, sharedFile } from "../git/git.ts";
 import { asked, heldBy, holder, isHeld, lock } from "../lock.ts";
 import type { Run } from "./run-types.ts";
 
+/** That the run of a card can't be told to be as hive saved it, since something else changed it, or its record can't be read. */
+export class ChangedRun extends HiveError {}
+
+/**
+ * Saves the run, and records that hive did. It may be read, or this hive be
+ * killed, at any moment, so the record has the text before and the new one until
+ * the new one is in place. The one before is by the record, never by the file,
+ * which may be forged. With no record, the run goes first, since nobody can
+ * vouch for what was there before.
+ */
 export function saveRun(run: Run): void {
-  save(fileOf(run.folder), `${JSON.stringify(run, null, 2)}\n`);
+  const file = fileOf(run.folder);
+  const text = `${JSON.stringify(run, null, 2)}\n`;
+  const record = recordFile(file);
+  const before = recorded(record);
+  hiveFolder(RECORDS);
+  if (before !== null) save(record, [...before, hashOf(text)].join("\n"));
+  save(file, text);
+  save(record, hashOf(text));
 }
 
-/** The run kept in `checkout`, or null when none was started there. */
+/** The record of what hive last saved of the run in `checkout`. Only getting it runs git, so it can be dropped after the worktree has gone. */
+export function recordOf(checkout: string): { isThere: () => boolean; drop: () => void } {
+  const record = recordFile(fileOf(checkout));
+  const drop = () => {
+    try {
+      rmSync(record, { force: true });
+    } catch {} // One that is left does no harm, since a new run there writes over it.
+  };
+  return { isThere: () => existsSync(record), drop };
+}
+
+/** The record of the run in `file`. It is named by the real path of git's folder for the worktree, which stays when the worktree is moved. */
+function recordFile(file: string): string {
+  return path.join(homedir(), ".hive", RECORDS, hashOf(realpathSync.native(path.dirname(file))));
+}
+
+/** The hashes of the texts that hive may have saved last, by `record`, or null when there is no record. */
+function recorded(record: string): string[] | null {
+  return read(record)?.split("\n") ?? null;
+}
+
+function hashOf(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/** The run kept in `checkout`, or null when none was started there. Throws a ChangedRun when something other than hive changed it. One with no record is taken as it is. */
 export function readRun(checkout: string): Run | null {
   return readRunIn(fileOf(checkout), checkout);
 }
+
+/** How often the run and its record are read before they are said to differ. Each time that they do since hive was saving the run, that save has ended meanwhile. */
+const MOST_READS = 5;
 
 function readRunIn(file: string, checkout: string): Run | null {
   if (!existsSync(file)) return null;
   try {
     // The folder is where the run is found, since the one it was saved with may have been moved.
-    return { ...(JSON.parse(readFileSync(file, "utf8")) as Run), folder: checkout };
+    return { ...(JSON.parse(readSaved(file)) as Run), folder: checkout };
   } catch (error) {
+    if (error instanceof ChangedRun) throw error;
     throw new HiveError(`The run in ${file} can't be read, so this card can't go on. Start it again once its worktree and branch are gone. ${(error as Error).message}`);
   }
+}
+
+/** The text of the run in `file`, once it is seen to be one that hive saved, or to have no record. */
+function readSaved(file: string): string {
+  const record = recordFile(file);
+  for (let reads = 0; reads < MOST_READS; reads++) {
+    const text = readFileSync(file, "utf8");
+    let hashes: string[] | null;
+    try {
+      hashes = recorded(record);
+    } catch (error) {
+      throw new ChangedRun(`hive can't tell whether the run in ${file} is as it saved it, so this card can't go on, since its record can't be read. ${(error as Error).message}.`);
+    }
+    if (hashes === null || hashes.includes(hashOf(text))) return text;
+  }
+  throw new ChangedRun(`The run in ${file} was changed by something other than hive, so this card can't go on. If the file is right as it is, such as when you changed it yourself, delete ${record} and go on with the card. Otherwise, start it again once its worktree and branch are gone.`);
 }
 
 /** Keeps the run in `checkout` to this process until the function it gives back is called. Gives null when a hive has it already, or one that was killed left its agent there. */
@@ -212,6 +278,9 @@ export function savedAt(checkout: string): Date {
 /** What is so while each lock is held. A card whose agent is at work is running too. */
 const RUNNING = "this card is running";
 const STARTING = "this card is being started";
+
+/** The folder of ~/.hive that holds the records of the runs. */
+const RECORDS = "saved-runs";
 
 const RUN_LOCK = "hive-run.lock";
 const AGENT_LOCK = "hive-agent.lock";

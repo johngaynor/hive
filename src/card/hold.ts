@@ -13,7 +13,7 @@ import { position } from "./position.ts";
 import { stopRun } from "./stop.ts";
 import { cancellationOf, holdOf, isLocked, readRun } from "./run-file.ts";
 import { offBranch, worktreesOf, wrongWith } from "../git/worktree.ts";
-import type { Worktree } from "../git/worktree.ts";
+import type { OffBranch, Worktree } from "../git/worktree.ts";
 
 /** How a card stands once it is stopped. */
 export interface Stopped {
@@ -82,16 +82,21 @@ function isAtEnd(checkout: string): boolean {
 /** Finds the pull request of the card in `checkout`, and keeps it unmerged. Gives back why GitHub may still merge it, or null. */
 async function findAndKeep(checkout: string): Promise<string | null> {
   const card = worktreesOf(checkout).worktrees.find(({ folder }) => folder === checkout)!;
-  if (card.branch === null) return offBranch(checkout);
+  return keepFound(card, () => readRun(checkout)!.started);
+}
+
+/** Finds the pull request of `card`, opened since what `since` gives, and keeps it unmerged. Gives back why GitHub may still merge it, or null. It never fails. */
+export async function keepFound(card: Worktree | OffBranch, since: () => string | undefined = () => undefined): Promise<string | null> {
+  if (card.branch === null) return offBranch(card.folder);
   try {
-    const pull = await readPull(card, readRun(checkout)!.started);
+    const pull = await readPull(card, since());
     return pull && (await keepUnmerged(card, pull));
   } catch (error) {
     return wrongWith(error);
   }
 }
 
-/** Turns auto-merge off on the open pull request of a card that was stopped, when it is on. Gives back why it can't, or null. */
+/** Turns auto-merge off on the open pull request of a card that was stopped, or whose run something else changed, when it is on. Gives back why it can't, or null. */
 export async function keepUnmerged(card: Worktree, pull: Pull): Promise<string | null> {
   if (pull.state !== "OPEN" || !pull.autoMerge) return null;
   try {

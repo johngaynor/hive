@@ -26,7 +26,7 @@ import { keepRun } from "../../src/runner/runs.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { lock } from "../../src/lock.ts";
-import { agentNote, lockRun, saveRun } from "../../src/card/run-file.ts";
+import { agentNote, lockRun, recordOf as savedRecordOf, saveRun } from "../../src/card/run-file.ts";
 import { lockTests, noteTests, reportTests } from "../../src/runner/tests-report.ts";
 import { lockRoutine, noteRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, saveSeen, watchOf } from "../../src/watch/file.ts";
@@ -633,6 +633,7 @@ test("the panel reads the same each time of a card whose run can't be read, sinc
   const { checkout } = clonedRepo(t);
   const { folder } = cardAt(checkout, "A card", []);
   writeFileSync(path.join(checkout, ".git/worktrees/a-card/hive-run.json"), "{");
+  savedRecordOf(folder).drop(); // With it, hive would only say that the run was changed.
   const [card] = cardsOf([folder]).cards;
   assert.deepEqual([card!.title, card!.status], ["a-card", "Stuck"]);
   await setTimeout(5);

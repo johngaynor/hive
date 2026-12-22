@@ -9,10 +9,10 @@ import { noteCardEvent } from "../card/events.ts";
 import { END, readFactory } from "../factory/factory.ts";
 import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
-import { keepUnmerged } from "../card/hold.ts";
+import { keepFound, keepUnmerged } from "../card/hold.ts";
 import { noteDid } from "../card/log.ts";
 import { MOST_TIMES, fixedAt, position, sentFor, waitsFor } from "../card/position.ts";
-import { holdOf, isLocked, readRun, savedAt } from "../card/run-file.ts";
+import { ChangedRun, holdOf, isLocked, readRun, savedAt } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
 import { standsHere } from "../runner/stands.ts";
 import type { Status, Watch } from "./types.ts";
@@ -67,7 +67,8 @@ function tellPanel(watch: Watch, needs: Need[]): void {
 /**
  * Gives null for a worktree that holds no card, or whose card is cleared away.
  * Whatever goes wrong is told as how this card stands, so that the watch goes
- * on for the others. What it saw is saved for the Herdr panel.
+ * on for the others. A card whose run something other than hive changed has
+ * auto-merge turned off too. What it saw is saved for the Herdr panel.
  */
 async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, statuses: () => Promise<Statuses>, required: AsksRequired, stop?: AbortSignal): Promise<Status | null> {
   const { inHand, needsYou } = standsOf(card);
@@ -114,7 +115,10 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, 
     return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", await seeTo(watch, card, run, pull, asks, statuses, required, stop), pull?.url ?? null);
   } catch (error) {
     if (!isWorktree(card.folder)) return null; // A hive that broke the card down has removed it meanwhile, or a human has.
-    return needsYou(wrongWith(error));
+    if (!(error instanceof ChangedRun)) return needsYou(wrongWith(error));
+    // GitHub would go by the auto-merge that is on already, whatever is pushed from here on.
+    const mayMerge = await keepFound(card);
+    return needsYou(`${error.message}${mayMerge === null ? "" : ` GitHub may still merge its pull request, since ${mayMerge}.`}`);
   }
 }
 
