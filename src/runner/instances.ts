@@ -462,7 +462,7 @@ async function freeNames(counted: (rented: Instance[]) => number, { taken = () =
   return NAMES.filter((name) => !rented.has(name) && !others.includes(name) && !avoids(name)).slice(0, count);
 }
 
-/** Launches the machine `name` from the first template that AWS has room for, of those on spot with `holds`, with its tier and price set before. Its name is switched on and its hold ends before that too, since they were of another computer, and both stay so when no machine is launched. `missing` has what AWS said of each template that isn't there, which isn't tried again, and gets those found here. `onLaunch` is told once the machine is or may be launched. It throws a HiveError when it isn't launched, as notRented gives it, or when that can't be told, and then the price stays. */
+/** Launches the machine `name` from the first template that AWS has room for, of those on spot with `holds`, with its tier and price set before. Before that, freeForNew takes its name out of the files of the machines that are switched off and held, and it isn't put back when no template launches the machine. `missing` has what AWS said of each template that isn't there, which isn't tried again, and gets those found here. `onLaunch` is told once the machine is or may be launched. It throws a HiveError when it isn't launched, as notRented gives it, or when that can't be told, and then the price stays. */
 async function rentAs(name: string, missing: Map<string, string>, { says, waits, onLaunch, stop, holds }: Renting): Promise<void> {
   const worker = workerOn(name);
   const refused: string[] = [];

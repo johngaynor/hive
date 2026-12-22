@@ -215,7 +215,7 @@ Each line has the machine's name, its kind, whether it is spot or on demand, sin
 
 `hive rent up` rents a machine, and `hive rent up 3` rents three. It prints a line for each as soon as it is launched, such as `Rented rent-3, a c8g.2xlarge on spot at $0.16 an hour. It takes runs in a minute or two.` Each machine gets the lowest name of `rent-1` to `rent-32` that no rented machine and no connected worker has. Before the launch, hive puts it in [tier](#put-it-in-a-higher-tier) 4 and gives it [its price](tests.md#what-rented-machines-cost).
 
-**A new machine doesn't keep what was left on its name,** since it is another computer than the last one that had it. Before the launch, hive switches the name on for test runs and ends [its hold](tests.md#running-the-tests-on-other-machines), as `hive machine on` does. It says so before the line for the machine, with both lines when both were so, and with none when neither was:
+**A new machine isn't switched off or held just because the last one of its name was,** since it is another computer. Before the launch, hive takes the name out of the files of the machines that are [switched off and held](tests.md#running-the-tests-on-other-machines), as `hive machine on` does. It says so before the line for the machine, with both lines when both were so, and with none when neither was:
 
 - `rent-3 was switched off for test runs, and is switched on for the new machine.`
 - `rent-3 was held, since runs had failed on it before any test started, and is free for the new machine.`

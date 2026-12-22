@@ -276,27 +276,33 @@ test("hive rent up still says what AWS said when the price can't be taken away, 
 
 const IS_FOLDER = "EISDIR: illegal operation on a directory, read\n";
 
-/** Each row is a file of the dispatcher that is a folder from the start, so that it can't be read, and what the command says, with the test's home folder as ~. */
-const UNREAD: [file: string, stderr: string][] = [
+const CANT_SAVE = (file: string) => `~/.hive/dispatcher/${file} can't be saved: EISDIR: illegal operation on a directory, open '~/.hive/dispatcher/${file}.new'\n`;
+
+/** Each row is a file of the dispatcher that is a folder from the start, so that it can't be read, or can't be saved when its name ends in .new, and what the command says, with the test's home folder as ~. Last comes the file that names the new machine from before, where the row needs one. */
+const UNUSABLE: [file: string, stderr: string, marked?: "off" | "held"][] = [
   ["renting", `hive can't take the lock ~/.hive/dispatcher/renting, which has one hive rent at a time: ${IS_FOLDER}`],
   ["own-token", `The dispatcher can't be reached, since one of its files in ~/.hive/dispatcher can't be read: ${IS_FOLDER}`],
   ["tiers", `The tiers of the machines can't be read from ~/.hive/dispatcher/tiers: ${IS_FOLDER}`],
   ["prices", `The prices of the rented machines can't be read from ~/.hive/dispatcher/prices: ${IS_FOLDER}`],
   ["off", `Which machines are switched off can't be told, since ~/.hive/dispatcher/off can't be read: ${IS_FOLDER}`],
-  ["held", `Whether rent-1 is held can't be told, since ~/.hive/dispatcher/held can't be read: ${IS_FOLDER}`],
+  ["held", `Whether rent-1 is held can't be told, since ~/.hive/dispatcher/held can't be read: ${IS_FOLDER}`, "off"],
+  ["off.new", `rent-1 is still switched off, since ${CANT_SAVE("off")}`, "off"],
+  ["held.new", `rent-1 is still held, since ${CANT_SAVE("held")}`, "held"],
 ];
 
-for (const [file, stderr] of UNREAD) {
-  test(`hive rent up says why and launches nothing when ~/.hive/dispatcher/${file} can't be read, with exit 1, and leaves a price that it didn't set`, async (t) => {
+for (const [file, stderr, marked] of UNUSABLE) {
+  test(`hive rent up says why and launches nothing when ~/.hive/dispatcher/${file.replace(".new", "")} can't be ${file.endsWith(".new") ? "saved" : "read"}, with exit 1, and leaves a price that it didn't set`, async (t) => {
     await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] })));
     const folder = path.join(process.env.HOME!, ".hive/dispatcher");
     if (file !== "prices") writeFileSync(path.join(folder, "prices"), "0.5 ubuntu@rent-1\n");
+    if (marked !== undefined) writeFileSync(path.join(folder, marked), "ubuntu@rent-1\n");
     mkdirSync(path.join(folder, file));
     const launches = launchingAws(t, {});
     const ended = await rentUp();
     assert.deepEqual({ ...ended, stderr: ended.stderr.replaceAll(process.env.HOME!, "~") }, { status: 1, stdout: "", stderr });
     assert.deepEqual(launches(), []);
     if (file !== "prices") assert.equal(kept("prices"), "0.5 ubuntu@rent-1\n");
+    if (marked !== undefined) assert.equal(kept(marked), "ubuntu@rent-1\n");
   });
 }
 

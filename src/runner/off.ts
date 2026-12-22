@@ -48,7 +48,7 @@ export function heldNames(which = "it"): string[] {
   }
 }
 
-/** Switches the name of a machine that is about to be rented on, and ends each hold of it, and tells `says` of each of the two that was so. It throws a HiveError when a file can't be read, having changed nothing, or can't be saved. It waits for nothing in between, since several machines are rented at the same time. */
+/** Takes the name of a machine that is about to be rented out of the files of those that are switched off and held, and tells `says` of each file that had it. It throws a HiveError when a file can't be read, having changed nothing, or can't be saved. It waits for nothing in between, since several machines are rented at the same time. */
 export function freeForNew(name: string, says: (line: string) => void): void {
   const [off, held] = [offNames(), heldNames(name)];
   const takeOut = (file: "off" | "held", names: string[], line: string) => {
