@@ -3,9 +3,10 @@
 // husky and similar tools set to one in the repo, and a push or a fetch of the
 // agent's runs outside the sandbox.
 
+import { execFileSync } from "node:child_process";
 import { readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { git } from "../git/git.ts";
+import { quoted } from "../plain.ts";
 
 /** The variable that says which of git's settings in the environment is hive's, by its number, for withoutHooksEntry. */
 const ENTRY = "HIVE_HOOKS_ENTRY";
@@ -14,30 +15,28 @@ const ENTRY = "HIVE_HOOKS_ENTRY";
 const entry = (n: number) => ({ key: `GIT_CONFIG_KEY_${n}`, value: `GIT_CONFIG_VALUE_${n}` });
 
 /**
- * The folder that git in a session in `folder` is to take its hooks from, or
- * null when it can go by the repo's own setting. `shared` is the git folder that
- * the repo's worktrees share. When core.hooksPath leads to where the agent can
- * write, that is the `hooks` folder there, which the sandbox keeps from the
- * agent, or /dev/null when that leads to such a place too.
+ * The folder that git in a session in `folder`, with the environment `env`, is
+ * to take its hooks from, or null when it can go by the settings that it has.
+ * `shared` is the git folder that the repo's worktrees share, whose `hooks` git
+ * uses when core.hooksPath isn't set. When git would take them from where the
+ * agent can write, it gets that `hooks`, which the sandbox keeps from the agent,
+ * or /dev/null when that is a link to such a place itself.
  */
-export function hooksFor(folder: string, shared: string): string | null {
-  const set = hooksPath(folder);
-  if (set === undefined || !canWrite(set, folder, shared)) return null;
+export function hooksFor(folder: string, shared: string, env: NodeJS.ProcessEnv): string | null {
   const hooks = path.join(shared, "hooks");
+  if (!canWrite(hooksPath(folder, env) ?? hooks, folder, shared)) return null;
   return canWrite(hooks, folder, shared) ? "/dev/null" : hooks;
 }
 
-/** The core.hooksPath of git's config files, or undefined when none sets it. One that only a command has, as by `-c`, isn't the agent's. */
-function hooksPath(folder: string): string | undefined {
-  let printed: string;
+/** The core.hooksPath that git in `folder` goes by with the environment `env`, which can hold settings too, or undefined when it isn't set. It starts git itself, so that no setting that hive gives its own git counts. */
+function hooksPath(folder: string, env: NodeJS.ProcessEnv): string | undefined {
   try {
-    printed = git(folder, "config", "--null", "--show-scope", "--type=path", "--get-all", "core.hooksPath");
+    const printed = execFileSync("git", ["config", "--null", "--type=path", "--get", "core.hooksPath"], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env });
+    return printed.replace(/\0$/, "");
   } catch (error) {
     if ((error as { status?: number | null }).status === 1) return undefined; // It isn't set. Any other status is a failure.
     throw error;
   }
-  const fields = printed.split("\0"); // A scope and a value in turn, and "" at the end.
-  return fields.filter((_, index) => index % 2 === 1 && fields[index - 1] !== "command").at(-1);
 }
 
 /**
@@ -86,17 +85,23 @@ function asOnDisk(file: string): string {
   }
 }
 
-/** The environment with core.hooksPath set to `hooks` for every git, after the settings that it has already. Those go before the config files, and the last of them counts. */
+/** The setting as GIT_CONFIG_PARAMETERS has one, after another. That is where git puts what `git -c` gives, for the git that it starts itself. */
+const parameter = (hooks: string) => ` ${quoted(`core.hooksPath=${hooks}`)}`;
+
+/** The environment with core.hooksPath set to `hooks` for every git, after the settings that it has already. Those go before the config files, and the last of them counts. The ones in GIT_CONFIG_PARAMETERS come after the numbered ones, so where it has any, the setting goes there too. */
 export function withHooksEntry(env: NodeJS.ProcessEnv, hooks: string): NodeJS.ProcessEnv {
   const n = Number(env.GIT_CONFIG_COUNT ?? 0);
   const { key, value } = entry(n);
-  return { ...env, GIT_CONFIG_COUNT: String(n + 1), [key]: "core.hooksPath", [value]: hooks, [ENTRY]: String(n) };
+  const parameters = env.GIT_CONFIG_PARAMETERS ? { GIT_CONFIG_PARAMETERS: env.GIT_CONFIG_PARAMETERS + parameter(hooks) } : {};
+  return { ...env, ...parameters, GIT_CONFIG_COUNT: String(n + 1), [key]: "core.hooksPath", [value]: hooks, [ENTRY]: String(n) };
 }
 
 /** The environment without what withHooksEntry added, and with all of the other settings. */
 export function withoutHooksEntry(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const { [ENTRY]: own, ...rest } = env;
   if (own === undefined) return rest;
+  const added = parameter(rest[entry(Number(own)).value] ?? "");
+  if (rest.GIT_CONFIG_PARAMETERS !== undefined) rest.GIT_CONFIG_PARAMETERS = rest.GIT_CONFIG_PARAMETERS.replace(added, "");
   const last = Number(rest.GIT_CONFIG_COUNT) - 1;
   for (let n = Number(own); n < last; n++) {
     rest[entry(n).key] = rest[entry(n + 1).key];

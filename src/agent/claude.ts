@@ -141,7 +141,7 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   /** What Claude Code prints, without the key, since hive shows, saves and logs much of it. */
   const keyless = (text: string) => (key === null ? text : text.replaceAll(key, "<the key>"));
   const folders = gitFolders(spec.folder);
-  const running = promisify(execFile)("claude", sessionArgs(spec, folders), { cwd: spec.folder, env: sessionEnv(payer, safeHooks(spec.folder, folders)), maxBuffer: Infinity });
+  const running = promisify(execFile)("claude", sessionArgs(spec, folders), { cwd: spec.folder, env: sessionEnv(payer, gitEnv(spec.folder, folders)), maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
     (output) => ({ ...output, code: 0 }),
@@ -290,12 +290,11 @@ function short(text: string): string {
   return line.length <= 100 ? line : `${line.slice(0, 99)}…`;
 }
 
-/** This environment, with this hive as its `hive`, and less the keys that hive reads cards with, which no agent needs. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there. Claude Code's retry watchdog is always on. Git takes its hooks from `hooks`, or by the repo's own setting when that is null. Claude Code hands this on to each command, also outside the sandbox. */
-function sessionEnv({ key, folder }: Payer, hooks: string | null): NodeJS.ProcessEnv {
+/** `own`, which gitEnv gives, with this hive as its `hive`. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there. Claude Code's retry watchdog is always on. Claude Code hands this on to each command, also outside the sandbox. */
+function sessionEnv({ key, folder }: Payer, own: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const bin = path.join(import.meta.dirname, "../../bin");
-  const own = withoutHooksEntry(keylessEnv()); // This hive may run in an agent's session itself.
   const env: NodeJS.ProcessEnv = {
-    ...(hooks === null ? own : withHooksEntry(own, hooks)),
+    ...own,
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
     BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. The hook of unlimited gives it to the tests.
     HIVE_FOR_AGENT: "yes", // So that hive test keeps a run that failed short enough for Claude Code to show it whole.
@@ -341,10 +340,12 @@ function gitFolders(folder: string): GitFolders {
   }
 }
 
-/** The folder that git in the session is to take its hooks from, as hooksFor says. Without an answer the session can't start, since an agent's push might run a script of its own. */
-function safeHooks(folder: string, { shared }: GitFolders): string | null {
+/** This environment, less the keys that hive reads cards with, which no agent needs, and with git taking its hooks from where hooksFor says. Without an answer the session can't start, since an agent's push might run a script of its own. */
+function gitEnv(folder: string, { shared }: GitFolders): NodeJS.ProcessEnv {
+  const env = withoutHooksEntry(keylessEnv()); // This hive may run in an agent's session itself.
   try {
-    return hooksFor(folder, shared);
+    const hooks = hooksFor(folder, shared, env);
+    return hooks === null ? env : withHooksEntry(env, hooks);
   } catch (error) {
     throw new SessionError(`the session can't start, since hive can't tell where git takes the hooks of ${folder} from: ${saidBy(error)}`);
   }
