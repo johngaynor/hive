@@ -1,4 +1,4 @@
-// Starts hive: show, run, answer, resume, design, services
+// Starts hive: show, run, answer, resume, stop, design, services
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -421,6 +421,15 @@ for (const [what, where, args, reads, says] of REPO_REFUSED) {
   });
 }
 
+/** Each row is a command that works only in a card's own worktree. */
+for (const args of [["answer", "x"], ["resume"], ["stop"]]) {
+  test(`hive ${args.join(" ")}, from the folder of a space with two repos, says to go to the card's own worktree`, (t) => {
+    const { from } = acme(t, "the folder of a space with two repos");
+    const { status, stdout, stderr } = hive(from, ...args);
+    assert.deepEqual([status, stdout, stderr], [1, "", "This is the folder of the space acme, and a card's run is in the card's own worktree. Go there first.\n"]);
+  });
+}
+
 /** Each row is the card that hive run is given in the folder of a space with two repos, the name in the Repo label of LAB-12, or null for none, by the name of the repo's first link, and how the read of LAB-12 goes: it is open or closed, or hive has no key for Linear or can't reach it. Then comes the repo that the card starts in, or what hive says when it starts nowhere, by that list of the space's repos. */
 const BY_LABEL: [what: string, card: string, label: (own: string) => string | null, read: "open" | "closed" | "no key" | "unreachable", ends: "own" | "api" | ((list: string) => string)][] = [
   ["the Repo label of one repo", "LAB-12", () => "api", "open", "api"],
@@ -534,10 +543,10 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
-test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do with and without --repo, hive design, hive design saved, hive design card and hive services", () => {
+test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do and hive log with and without --repo, hive design, hive design saved, hive design card with and without --repo and hive services", () => {
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
-  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive services +\S/]) assert.match(stderr, form);
+  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +[^\s-]/, /\n  hive log --repo <name>\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive design card --repo <name> <issue>\s+\S/, /\n  hive services +\S/]) assert.match(stderr, form);
 });
 
 for (const command of [["web"], ["install", "web"], ["uninstall", "web"]]) {
@@ -789,7 +798,44 @@ for (const [what, issue, saved, name, fromSpace] of CARD_DESIGNS) {
   });
 }
 
-for (const args of [["card"], ["card", "LAB-1", "LAB-2"]]) {
+/** Each row is where hive design card --repo is run, and the name that it is given, by the name of the repo's first link. */
+const CARD_DESIGN_WITH_REPO: [where: RunFrom, name: (own: string) => string][] = [
+  ["the folder of a space with two repos", () => "web"],
+  ["a checkout in a space with two repos", (own) => own],
+  ["the folder of a space with one repo", (own) => own],
+];
+
+for (const [where, name] of CARD_DESIGN_WITH_REPO) {
+  test(`hive design card --repo, from ${where}, makes and prints the folder that hive design card does in the main folder of the repo of that name`, (t) => {
+    const { checkout, other, own, from } = acme(t, where);
+    const { status, stdout, stderr } = hive(from, "design", "card", "--repo", name(own), "LAB-12");
+    assert.equal(status, 0, stderr);
+    assert.ok(existsSync(path.join(checkout, ".git/hive-design/own/LAB-12")), "the folder is made");
+    if (other !== null) assert.equal(existsSync(path.join(other, ".git/hive-design/own")), false, "nothing is made in the other repo");
+    assert.equal(stdout, hive(checkout, "design", "card", "LAB-12").stdout);
+  });
+}
+
+/** Each row is where hive design card is refused, its arguments, and what hive says, by the name of the repo's first link and the main folders of the repo and of api. */
+const CARD_DESIGN_REFUSED: [what: string, where: RunFrom, args: string[], says: (own: string, checkout: string, api: string) => string][] = [
+  ["no --repo", "the folder of a space with two repos", ["LAB-12"], (own, checkout, api) => `The space acme has several repos, so hive can't tell which one LAB-12's card is for:\n  repos/api → ${api}\n  repos/${own} → ${checkout}\nName the repo: hive design card --repo <name> LAB-12`],
+  ["no --repo and a name with characters that a folder's name doesn't take", "the folder of a space with two repos", ["LA/B 1!"], (own, checkout, api) => `The space acme has several repos, so hive can't tell which one LAB1's card is for:\n  repos/api → ${api}\n  repos/${own} → ${checkout}\nName the repo: hive design card --repo <name> LAB1`],
+  ["no --repo and a name with nothing that a folder's name takes", "the folder of a space with two repos", ["!"], () => "hive design card takes the name of an issue, such as LAB-123, with letters, digits or -, not !."],
+  ["a name that no repo has", "the folder of a space with two repos", ["--repo", "shop", "LAB-12"], (own, checkout, api) => `The space acme has no repo named shop:\n  repos/api → ${api}\n  repos/${own} → ${checkout}`],
+  ["another repo's name", "a checkout in a space with two repos", ["--repo", "api", "LAB-12"], (own, _, api) => `This is the repo ${own}, and not api. Run this from ${api}, or from the space's folder.`],
+  ["a name that no repo has", "the folder of a space with one repo", ["--repo", "web", "LAB-12"], (own, checkout) => `This is the repo ${own}, and not web. The space acme has no repo named web:\n  repos/${own} → ${checkout}`],
+];
+
+for (const [what, where, args, says] of CARD_DESIGN_REFUSED) {
+  test(`hive design card with ${what}, from ${where}, is refused, and no folder is made`, (t) => {
+    const { checkout, other, own, from } = acme(t, where);
+    const { status, stdout, stderr } = hive(from, "design", "card", ...args);
+    assert.deepEqual([status, stdout, stderr], [1, "", `${says(own, checkout, other ?? "")}\n`]);
+    for (const repo of [checkout, ...(other === null ? [] : [other])]) assert.equal(existsSync(path.join(repo, ".git/hive-design/own")), false, `no folder is made in ${repo}`);
+  });
+}
+
+for (const args of [["card"], ["card", "LAB-1", "LAB-2"], ["card", "--repo"], ["card", "--repo", "web"], ["card", "--repo", "web", "LAB-1", "more"]]) {
   test(`hive design ${args.join(" ")} prints the usage, with exit 2`, (t) => {
     const { checkout } = clonedRepo(t);
     const { status, stdout, stderr } = hive(checkout, "design", ...args);

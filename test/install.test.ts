@@ -137,37 +137,49 @@ case "$*" in
   *) exit 64 ;;
 esac`;
 
+/** What loginctl is given to have the user's systemd run from boot on, with nobody signed in. */
+const LINGERS = `--no-ask-password enable-linger ${userInfo().username}`;
+
+/** A loginctl that notes its calls, and fails while the file `refused` is there. */
+const LOGINCTL = `cd "$HOME/systemd" || exit
+echo "$*" >> lingers
+[ ! -e refused ] || { echo "Could not enable linger: Interactive authentication required." >&2; exit 1; }`;
+
 interface Linux extends Computer {
   kind: "worker";
   hive: Mac["hive"];
-  /** Makes a file that the stand-in for systemctl goes by. */
-  note: (name: "nobus" | "unread" | "broken" | "shuts" | "stuck" | "loaded" | "state", text?: string) => void;
+  /** Makes a file that the stand-in for systemctl goes by, or for `refused` that for loginctl. */
+  note: (name: "nobus" | "unread" | "broken" | "shuts" | "stuck" | "loaded" | "state" | "refused", text?: string) => void;
   /** What systemctl was called with so far, after `--user`. */
   calls: () => string[];
+  /** What loginctl was called with so far. */
+  lingers: () => string[];
   unit: string;
   log: string;
   login: string;
 }
 
-/** A Linux computer with a systemctl, and a login shell as that of mac. */
+/** A Linux computer with a systemctl and a loginctl, and a login shell as that of mac. */
 function linux(t: TestContext, token?: string): Linux {
   const computer = otherComputer(t, token);
   const { home, env, put } = computer;
   const folder = path.join(home, "systemd");
   mkdirSync(folder);
   put("systemctl", SYSTEMCTL);
+  put("loginctl", LOGINCTL);
   put("login", `PATH='${path.dirname(process.execPath)}:${env.PATH}' exec sh -c "$2"`);
   const login = path.join(home, "bin/login");
   env.SHELL = login;
   env.HIVE_SYSTEM = "linux";
-  const calls = path.join(folder, "calls");
+  const noted = (file: string) => (existsSync(path.join(folder, file)) ? readFileSync(path.join(folder, file), "utf8").trim().split("\n") : []);
   return {
     ...computer,
     kind: "worker",
     login,
     hive: (...args) => spawnSync(process.execPath, [CLI, ...args], { cwd: home, env, encoding: "utf8", timeout: LIMIT }),
     note: (name, text = "") => writeFileSync(path.join(folder, name), text),
-    calls: () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n").map((call) => call.replace(/^--user /, "")) : []),
+    calls: () => noted("calls").map((call) => call.replace(/^--user /, "")),
+    lingers: () => noted("lingers"),
     unit: path.join(home, ".config/systemd/user/hive.worker.service"),
     log: path.join(home, ".hive/worker.log"),
   };
@@ -298,7 +310,7 @@ const withRepo = ({ home }: Computer) => void git(home, "init", "--quiet", "repo
 const noNode = ({ put }: Computer) => put("login", 'PATH=/nowhere; eval "$2"');
 
 /** Has only git and the computer's own stand-ins on the PATH, without the one for `command`. */
-function without(command: "launchctl" | "systemctl", { home, env, put }: Computer): void {
+function without(command: "launchctl" | "systemctl" | "loginctl",{ home, env, put }: Computer): void {
   rmSync(path.join(home, "bin", command), { force: true });
   put("git", `PATH='${process.env.PATH}' exec git "$@"`);
   env.PATH = path.join(home, "bin");
@@ -751,29 +763,31 @@ StandardError=append:${log}
 WantedBy=default.target
 `;
 
-/** All that hive install worker says on Linux once the worker `name` has started. */
-const startedOnLinux = ({ log }: Linux, name: string) => `The worker ${name} has started, and starts again each time that it ends, but only while you are signed in. For it to start at boot, run: sudo loginctl enable-linger ${userInfo().username}
-What it says goes to ${log}. To stop it and have it start no more:
+/** How all that hive install worker says on Linux ends. */
+const endOnLinux = ({ log }: Linux) => `What it says goes to ${log}. To stop it and have it start no more:
   node ${CLI} uninstall worker
 `;
+
+/** All that hive install worker says on Linux once the worker `name` has started, and starts at boot too. */
+const startedOnLinux = (box: Linux, name: string) => `The worker ${name} has started, and starts again at each boot and each time that it ends. ${endOnLinux(box)}`;
 
 /** The files of the worker that are there: those in the folder of its unit, and its log. */
 const leftOn = ({ unit, log }: Linux) => [...(existsSync(path.dirname(unit)) ? readdirSync(path.dirname(unit)) : []), ...(existsSync(log) ? ["worker.log"] : [])];
 
-test("on Linux, hive install worker has systemd start the worker now and each time that it ends, one with another address and name takes its place, and one that systemd refuses leaves only the log from before", async (t) => {
+test("on Linux, hive install worker has systemd start the worker now, at boot and each time that it ends, one with another address and name takes its place, and one that systemd refuses leaves only the log from before", async (t) => {
   const box = linux(t);
   mkdirSync(path.dirname(box.log));
   writeFileSync(box.log, "from before\n", { mode: 0o644 });
   const first = box.hive("install", "worker", "100.64.0.1", "box");
   assert.deepEqual([first.status, first.stdout, first.stderr], [0, startedOnLinux(box, "box"), ""]);
   assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'100.64.0.1' 'box'"));
-  assert.deepEqual(box.calls(), [ASKS, RELOAD, ENABLE]);
+  assert.deepEqual([box.calls(), box.lingers()], [[ASKS, RELOAD, ENABLE], [LINGERS]]);
   assert.deepEqual([statSync(box.log).mode & 0o777, readFileSync(box.log, "utf8")], [0o600, "from before\n"]);
 
   const second = box.hive("install", "worker", "mac.local:5000"); // It goes by its hostname.
   assert.deepEqual([second.status, second.stdout, second.stderr], [0, startedOnLinux(box, hostname()), ""]);
   assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'mac.local:5000'"));
-  assert.deepEqual(box.calls().slice(3), [ASKS, DISABLE, RELOAD, ENABLE]);
+  assert.deepEqual([box.calls().slice(3), box.lingers()], [[ASKS, DISABLE, RELOAD, ENABLE], [LINGERS, LINGERS]]);
   assert.deepEqual(leftOn(box), ["hive.worker.service", "worker.log"]);
 
   box.note("broken");
@@ -781,6 +795,23 @@ test("on Linux, hive install worker has systemd start the worker now and each ti
   assert.deepEqual([third.status, third.stdout, third.stderr], [1, "", "systemd couldn't start the worker, so it isn't installed: Failed to enable unit: Unit is masked.\nThe one that was installed before was stopped, and doesn't start by itself any more.\n"]);
   assert.deepEqual([leftOn(box), readFileSync(box.log, "utf8")], [["worker.log"], "from before\n"]);
 });
+
+/** Each row is why the worker can't be made to start at boot, what makes it so, and what loginctl is called with. */
+const ONLY_SIGNED_IN: [why: string, set: (box: Linux) => void, lingers: string[]][] = [
+  ["loginctl fails", ({ note }) => note("refused"), [LINGERS]],
+  ["there is no loginctl", (box) => without("loginctl", box), []],
+];
+
+for (const [why, set, lingers] of ONLY_SIGNED_IN) {
+  test(`on Linux, hive install worker still installs the worker when ${why}, and says what to run for it to start at boot`, async (t) => {
+    const box = linux(t);
+    set(box);
+    const { status, stdout, stderr } = box.hive("install", "worker", "mac.local", "box");
+    assert.deepEqual([status, stdout, stderr], [0, `The worker box has started, and starts again each time that it ends, but only while you are signed in. For it to start at boot, run: sudo loginctl enable-linger ${userInfo().username}\n${endOnLinux(box)}`, ""]);
+    assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'mac.local' 'box'"));
+    assert.deepEqual([leftOn(box), box.calls(), box.lingers()], [["hive.worker.service", "worker.log"], [ASKS, RELOAD, ENABLE], lingers]);
+  });
+}
 
 /** The states in which systemd runs a worker or is about to, such as activating for the 10 seconds before it starts one again that crashed. */
 for (const state of ["active", "activating", "deactivating", "reloading"]) {
@@ -926,7 +957,7 @@ for (const [why, set, args, says, calls] of REFUSED_ON_LINUX) {
     if (typeof undo === "function") undo();
     assert.deepEqual([status, stdout], [1, ""]);
     assert.ok(stderr.includes(says) && !stderr.includes("    at "), stderr);
-    assert.deepEqual([leftOn(box), box.calls()], [[], calls]);
+    assert.deepEqual([leftOn(box), box.calls(), box.lingers()], [[], calls, []]);
   });
 }
 
@@ -970,7 +1001,7 @@ test("on Linux, hive uninstall worker stops the worker that systemd started from
   assert.deepEqual(await ended, [130, null], "the signal reached hive itself, and not a shell around it");
   assert.ok(!isGoing(startedBy(box.home, "b")));
   assert.ok(!existsSync(box.unit));
-  assert.deepEqual(box.calls(), [ASKS, RELOAD, ENABLE, ASKS, DISABLE, RELOAD]);
+  assert.deepEqual([box.calls(), box.lingers()], [[ASKS, RELOAD, ENABLE, ASKS, DISABLE, RELOAD], [LINGERS]], "the uninstall leaves lingering on");
   await until("b goes back", () => b.said().endsWith(`${runsOn(name)}The worker on ${name} was stopped, so the run goes back in the queue.\n`));
   for (const run of [a, b]) {
     letEnd(home, run.name);

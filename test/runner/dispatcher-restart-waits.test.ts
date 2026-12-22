@@ -10,12 +10,13 @@ import { AGAIN, HERE, LOST, NAMED, RESTARTED, SAYS_SHARD, WAITS, cardAt, dispatc
 import { remember } from "../leftovers.ts";
 import { finish, keepAllBusy, test, until } from "./dispatcher-restart-shared.ts";
 
-/** Tests that note each time that they begin, with what just was given, and then print a number after another, and note that too, until a file lets them end. They fail. */
+/** Tests that note each time that they begin, with what just was given, and then print a number after another, and note that too, until a file lets them end. They fail, with one test reported, or a run would go back from a machine that hasn't shown yet that it can run tests. */
 const COUNTS = `n=$(cat name)
 echo "$*" >> "$HOME/$n"
 i=0
 until [ -e "$HOME/go-$n" ]; do i=$((i + 1)); echo "$n $i"; echo "$i" > "$HOME/at.new"; mv "$HOME/at.new" "$HOME/at-$n"; sleep 0.1; done
 echo "$n is done"
+echo passed >> "$HIVE_TESTS_REPORT"
 exit 3`;
 
 /** Each row is how the dispatcher ends. Ctrl-C reaches all that runs in its terminal. */

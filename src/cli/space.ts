@@ -25,7 +25,7 @@ export function spaceNew(rest: string[]): void {
   );
 }
 
-/** hive space repo, with what follows `repo`: puts the repo whose main folder it is given in the space in place of the links that it has, or with --add beside them, or with --remove takes them out, and says what it wrote, as spaceNew does. */
+/** hive space repo, with what follows `repo`: puts the repo whose main folder it is given in the space in place of the links that it has, or with --add beside them, or with --remove takes them out, or only the one that a name after the space names, and says what it wrote, as spaceNew does. */
 export function spaceRepo(rest: string[]): void {
   let parsed;
   try {
@@ -35,8 +35,11 @@ export function spaceRepo(rest: string[]): void {
   }
   const { positionals, values } = parsed;
   const [add, remove] = [values.add === true, values.remove === true];
-  if ((add && remove) || positionals.length !== (remove ? 1 : 2)) return fail(USAGE, 2);
-  sayChange(values.json === true, () => changeRepo({ space: positionals[0]!, repo: remove ? null : positionals[1]!, add, dryRun: values["dry-run"] === true }), ({ space, folder, written }) => {
+  if ((add && remove) || (positionals.length !== 2 && !(remove && positionals.length === 1))) return fail(USAGE, 2);
+  const [name, second] = [positionals[0]!, positionals[1]]; // With --remove, second is undefined when no name is given, and never when an empty one is.
+  const dryRun = values["dry-run"] === true;
+  sayChange(values.json === true, () => changeRepo(remove ? { space: name, repo: null, only: second, dryRun } : { space: name, repo: second!, add, dryRun }), ({ space, folder, written }) => {
+    if (remove && second !== undefined) return written ? `Took the repo ${second} out of the space ${space} in ${folder}:` : `The repo ${second} of the space ${space} would be taken out in ${folder}, but --dry-run writes nothing:`;
     if (add) return written ? `Added a repo to the space ${space} in ${folder}:` : `A repo would be added to the space ${space} in ${folder}, but --dry-run writes nothing:`;
     if (remove) return written ? `Took the repo out of the space ${space} in ${folder}:` : `The repo of the space ${space} would be taken out in ${folder}, but --dry-run writes nothing:`;
     return written ? `Changed the repo of the space ${space} in ${folder}:` : `The repo of the space ${space} would be changed in ${folder}, but --dry-run writes nothing:`;
@@ -103,8 +106,9 @@ export async function spaceRename(rest: string[]): Promise<void> {
   if (positionals.length !== 2) return fail(USAGE, 2);
   // It asks Linear, so it is awaited here, and sayChange then says what it gave or why it refused, as for the others.
   let done: SpaceChange | HiveError;
+  let teams: string[] = [];
   try {
-    done = await renameSpace({ space: positionals[0]!, to: positionals[1]!, dryRun: values["dry-run"] === true, label: values.label === true });
+    ({ change: done, teams } = await renameSpace({ space: positionals[0]!, to: positionals[1]!, dryRun: values["dry-run"] === true, label: values.label === true }));
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
     done = error;
@@ -119,7 +123,7 @@ export async function spaceRename(rest: string[]): Promise<void> {
       const [from, to] = [renamed!.from, renamed!.to];
       const header = written ? `Renamed the space ${space} to ${path.basename(to)}: ${from} → ${to}` : `The space ${space} would be renamed to ${path.basename(to)}: ${from} → ${to}, but --dry-run writes nothing`;
       if (label === undefined) return header;
-      if (label === null) return `${header}\nLinear has no label Space/${space} in the repo's team, so there was none to rename.`;
+      if (label === null) return `${header}\nLinear has no label Space/${space} in the ${teams.length > 1 ? "repos' teams" : "repo's team"}, so there was none to rename.`;
       return `${header}\n${written ? `Renamed the label ${label.from} to ${label.to} in Linear.` : `The label ${label.from} would be renamed to ${label.to} in Linear, but --dry-run changes nothing there.`}`;
     },
   );

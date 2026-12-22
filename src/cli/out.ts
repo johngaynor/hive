@@ -5,7 +5,7 @@ import path from "node:path";
 import { HiveError } from "../error.ts";
 import { checkoutOf } from "../git/git.ts";
 import { plain } from "../plain.ts";
-import { pickRepo, repoOfSpace, spaceOfRepos } from "../space/space.ts";
+import { linkedRepos, pickRepo, repoOfSpace, spaceOfRepos } from "../space/space.ts";
 import type { LabelledIssue, PickedFor, SpaceOfRepos } from "../space/space.ts";
 
 /** How to call this hive, for commands the person can copy. */
@@ -43,7 +43,14 @@ export function checkout(): string {
   return found(checkoutOf(process.cwd()) ?? repoOfSpace(process.cwd()));
 }
 
-/** What checkout gives, but also in the folder of a space with several repos, where `name` says which one the card or the routine is for, by its link in the space's repos/, or else the label of the card's issue that `readIssue` gives. Anywhere else, `name` has to be that of the repo that hive is run in, and no issue is read. */
+/** What checkout gives, for a command that works only in a card's own worktree. So in the folder of a space with several repos, it says to go there, and not to the main folder of one of them. */
+export function cardCheckout(): string {
+  const several = severalHere();
+  if (several !== null && linkedRepos(several.space).length > 1) throw new HiveError(`This is the folder of the space ${path.basename(several.space)}, and a card's run is in the card's own worktree. Go there first.`);
+  return checkout(); // One repo that is linked twice is refused there.
+}
+
+/** What checkout gives, but also in the folder of a space with several repos, where `name` says which one is meant, by its link in the space's repos/, or else the label of the card's issue that `readIssue` gives. Anywhere else, `name` has to be that of the repo that hive is run in, and no issue is read. */
 export async function pickedRepo(what: PickedFor, name?: string, readIssue?: () => Promise<LabelledIssue | null>): Promise<string> {
   return found(await pickRepo(process.cwd(), what, name, readIssue));
 }
