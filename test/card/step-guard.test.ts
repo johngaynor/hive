@@ -493,6 +493,50 @@ const GUARDED: [command: string, says: string][] = [
   ["git log --author=O", "nothing"],
   ["git log --output-indicator-new=x", "nothing"],
   ["git show HEAD~1:README.md", "nothing"],
+  ["git log -1 --output=dangling-link", "refused"],
+  ["git log -1 --output=$HOME/x", "refused"],
+  ["git log -1 --output=$(echo ../x)", "refused"],
+  ["git diff -U -O../outside.txt", "refused"],
+  ["git show -U -O../outside.txt", "refused"],
+  ["git log -O order.txt", "nothing"],
+  ["git show --output log.txt HEAD~1", "nothing"],
+  ["git diff -O order.txt HEAD~1", "nothing"],
+  ["git log -S /api", "nothing"],
+  ["git log -n$N", "nothing"],
+  ["git log --author=$NAME", "nothing"],
+  ["git log --output-indicator-new=/", "nothing"],
+  // A value that starts with O, in each short option that takes one: read as -O, it would name a file outside.
+  ...["log -S", "log -G", "log -I", "log -L", "show -S", "show -G", "show -I", "show -L", "diff -S", "diff -G", "diff -I"].map((option): [string, string] => [`git ${option}O/etc`, "nothing"]),
+  // What looks like an option can be the value of the one before it, so the word after it is still read.
+  ["git diff --src-prefix -S ../outside.txt README.md", "refused"],
+  ["git diff --src-prefix -O --output=/tmp/claude/x HEAD~1", "refused"],
+  ["git log --author -S -O../outside.txt", "refused"],
+  ["git log --grep -S --output=../x", "refused"],
+  ["git show --src-prefix -S --output=../x", "refused"],
+  // The shell takes a redirection out, so the option's value is the word after it.
+  ["git log -1 --output 2>&1 ../x", "refused"],
+  ["git log -p -O 2>&1 ../outside.txt", "refused"],
+  ["git show --output {fd}>log.txt ../x", "refused"],
+  ["env git log -1 --output 2>&1 ../x", "refused"],
+  // An option that the shell writes, in whole or in part.
+  ["git log -1 --output$X=../x", "refused"],
+  ["git log -1 --outpu*", "refused"],
+  ["git log -p$'\\x4f../outside.txt'", "refused"],
+  ["git log -p$\"O../outside.txt\"", "refused"],
+  ["git log $\"-O../outside.txt\"", "refused"],
+  ["git show -$X", "refused"],
+  ["git commit --fil$X=../outside.txt", "refused"],
+  // A program that runs git in another folder, or that moves the shell there.
+  ["env -C .. git log -1 --output=x", "refused"],
+  ["env -iC .. git log -1 --output=x", "refused"],
+  ["env --chdir=.. git show -Ox", "refused"],
+  ["env -$X.. git log -1 --output=x", "refused"],
+  ["env -S '-C ..' git log -1 --output=x", "refused"],
+  ["nice env -C .. git log -1 --output=x", "refused"],
+  ["env -C .. git diff outside.txt card/README.md", "refused"],
+  ["sudo -D .. git log -1 --output=x", "refused"],
+  ["eval 'cd ..'; git log -1 --output=x", "refused"],
+  ["env git log -1 --output=log.txt", "nothing"],
   ["git commit -F - < ../outside.txt", "refused"],
   ["git commit *", "refused"],
   ["git -C .. status", "refused"],
@@ -532,6 +576,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const outsideFile = path.join(path.dirname(folder), "outside.txt");
   writeFileSync(outsideFile, "A secret\n");
   symlinkSync(outsideFile, path.join(folder, "outside-link")); // A link in the folder to a file outside it.
+  symlinkSync(path.join(path.dirname(folder), "not-there.txt"), path.join(folder, "dangling-link")); // One to a file outside it that isn't there, which git would make.
   const said = await Promise.all(GUARDED.map(async ([command]) => [command, await guardSays(args, folder, { command })]));
   assert.deepEqual(said, GUARDED);
   const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
@@ -545,6 +590,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const after of NOT_AREAS) assert.equal(await guardWhy(args, folder, { command: `hive test ${after}` }), `Run the tests as ${TEST_FORM}.`, `hive test ${after} is refused with how to run the tests`);
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
+  for (const command of ["git log -O../outside.txt", "git log --output ../x"]) assert.match(await guardWhy(args, folder, { command }), /`--output=log\.txt`/, `${command} is refused with the form that is taken`);
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);
