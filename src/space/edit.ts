@@ -49,31 +49,43 @@ export interface SpaceChange {
 /** The factory that a new space names when it is given none. */
 export const NEW_FACTORY = "hive:default";
 
-/** Makes the space `name` in ~/.hive/spaces, with a hive.yaml that names `factory` and a link in its repos to the repo whose main folder is `repo`. It refuses a name that is taken or that is no folder's name, a folder that is no repo's main folder, a repo that another space has, and a factory that hive has none of or that can't be used. */
-export function newSpace({ name, repo, factory = NEW_FACTORY, dryRun = false }: { name: string; repo: string; factory?: string; dryRun?: boolean }): SpaceChange {
+/** Makes the space `name` in ~/.hive/spaces, with a hive.yaml that names `factory` and a link in its repos to each repo whose main folder is in `repos`, named after its folder. It refuses a name that is taken or that is no folder's name, a folder that is no repo's main folder, a repo that is named twice, one that another space has, two whose folders have one name, and a factory that hive has none of or that can't be used. With several repos, it notes the label that an issue of each needs to start. */
+export function newSpace({ name, repos, factory = NEW_FACTORY, dryRun = false }: { name: string; repos: string[]; factory?: string; dryRun?: boolean }): SpaceChange {
   const all = path.join(homedir(), ".hive/spaces");
   const folder = path.join(all, name);
   const refuse = (why: string) => new HiveError(`The space ${name === "" ? "with no name" : name} can't be made, since ${why}`);
   checkName(name, all, refuse);
 
-  if (repo === "") throw refuse("--repo names no folder.");
-  const main = mainFolder(path.resolve(repo), refuse, "--repo");
-  const others = spacesWith(main, all);
-  if (others.length > 0) throw refuse(`the repo ${main} is in the space ${others.map((one) => path.basename(one)).join(" and ")} already, and no card starts in a repo that is in more than one:\n${others.map((one) => `  ${one}`).join("\n")}`);
+  const linked: { name: string; folder: string }[] = []; // Each repo by the name of its link, and its main folder.
+  for (const repo of repos) {
+    if (repo === "") throw refuse("--repo names no folder.");
+    const main = mainFolder(path.resolve(repo), refuse, "--repo");
+    if (linked.some((one) => one.folder === main)) throw refuse(`the repo ${main} is named twice`);
+    const others = spacesWith(main, all);
+    if (others.length > 0) throw refuse(`the repo ${main} is in the space ${others.map((one) => path.basename(one)).join(" and ")} already, and no card starts in a repo that is in more than one:\n${others.map((one) => `  ${one}`).join("\n")}`);
+    const called = path.basename(path.resolve(repo));
+    const same = linked.find((one) => one.name === called);
+    if (same !== undefined) throw refuse(repoNameTaken(name, called, same.folder));
+    linked.push({ name: called, folder: main });
+  }
 
   checkFactory(folder, factory, refuse, { given: "--factory", list: listed() });
 
   const yaml = parseDocument("");
   yaml.set("factory", factory);
   const text = String(yaml);
-  const link = path.join("repos", path.basename(path.resolve(repo)));
+  const several = linked.length > 1;
+  const made = linked.map((one) => ({ link: path.join("repos", one.name), to: one.folder }));
   const change: SpaceChange = {
     space: name,
     folder,
     written: !dryRun,
     hiveYaml: lineDiff("", text),
-    links: { made: [{ link, to: main }], removed: [] },
-    untouched: [`The label Space/${name} isn't made in Linear here. A hive watch of the repo makes it, in the team that the repo's hive.yaml names in issues, and an issue in Todo needs it to start.`],
+    links: { made, removed: [] },
+    untouched: [
+      `The label Space/${name} isn't made in Linear here. A hive watch of ${several ? "each" : "the"} repo makes it, in the team that the repo's hive.yaml names in issues, and an issue in Todo needs it to start.`,
+      ...(several ? [repoLabelsNeeded(name, linked)] : []),
+    ],
   };
   if (dryRun) return change;
 
@@ -83,13 +95,28 @@ export function newSpace({ name, repo, factory = NEW_FACTORY, dryRun = false }: 
   try {
     mkdirSync(path.join(making, "repos"), { recursive: true });
     writeFileSync(path.join(making, "hive.yaml"), text);
-    symlinkSync(main, path.join(making, link));
+    for (const one of linked) {
+      const link = path.join(making, "repos", one.name);
+      if (taken(link)) throw refuse(repoNameTaken(name, one.name, readlinkSync(link))); // The disk takes two names that differ only in capitals for one.
+      symlinkSync(one.folder, link);
+    }
     if (taken(folder)) throw refuse(`${folder} is there already. Give it another name.`); // Made while this one was.
     renameSync(making, folder);
   } finally {
     rmSync(making, { recursive: true, force: true });
   }
   return change;
+}
+
+/** Why the space `space` can't have a repo whose folder is called `called`: its link to `other` has that name. */
+function repoNameTaken(space: string, called: string, other: string): string {
+  return `the space ${space} has a repo named ${called} already, which is ${other}. A repo is named after its folder, so rename one of the two folders.`;
+}
+
+/** That an issue of the space `space`, which has several `repos`, needs the label of its repo to start, with the label of each, by name. */
+function repoLabelsNeeded(space: string, repos: { name: string; folder: string }[]): string {
+  const byName = [...repos].sort((one, other) => (one.name < other.name ? -1 : 1));
+  return `The space ${space} now has several repos, so each of its issues needs the label of its repo to start: ${byName.map((one) => `Repo/${one.name} for ${one.folder}`).join(", ")}`;
 }
 
 /**
@@ -510,10 +537,10 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
       if (taken(link)) {
         const leads = real(link);
         const other = had.some((one) => one.folder === leads) ? leads : readlinkSync(link);
-        throw refuse(`the space ${name} has a repo named ${called} already, which is ${other}. A repo is named after its folder, so rename one of the two folders.`);
+        throw refuse(repoNameTaken(name, called, other));
       }
-      const now = [...had, { name: called, folder: main }].sort((one, other) => (one.name < other.name ? -1 : 1));
-      if (now.length > 1) untouched.push(`The space ${name} now has several repos, so each of its issues needs the label of its repo to start: ${now.map((one) => `Repo/${one.name} for ${one.folder}`).join(", ")}`);
+      const now = [...had, { name: called, folder: main }];
+      if (now.length > 1) untouched.push(repoLabelsNeeded(name, now));
     }
   }
 

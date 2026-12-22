@@ -8,9 +8,11 @@ export const USAGE = `Usage:
   hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, its own factories and hive's,
                               and what is wrong with any that can't be used. With --json, for a program, with each usable factory's graph
   hive imports <factory>      Fetch what a factory imports and print where it is
-  hive space new <name> --repo <main folder> [--factory <factory>] [--dry-run] [--json]
+  hive space new <name> --repo <main folder>... [--factory <factory>] [--dry-run] [--json]
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
-                              the factory, hive:default when none is given. Each check is made first, and a refusal writes nothing.
+                              the factory, hive:default when none is given. Give --repo once for each repo: each gets a link named after
+                              its folder, and with several, hive prints the label Repo/<name> that an issue of each needs to start.
+                              Each check is made first, and a refusal writes nothing.
                               With --dry-run, say what would be written and write nothing. With --json, for a program
   hive space factory <space> <factory> [--dry-run] [--json]
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.

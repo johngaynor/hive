@@ -14,13 +14,13 @@ import { USAGE } from "./usage.ts";
 export function spaceNew(rest: string[]): void {
   let parsed;
   try {
-    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { repo: { type: "string" }, factory: { type: "string" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { repo: { type: "string", multiple: true }, factory: { type: "string" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
   } catch {
     return fail(USAGE, 2);
   }
   const { positionals, values } = parsed;
   if (positionals.length !== 1 || values.repo === undefined) return fail(USAGE, 2);
-  sayChange(values.json === true, () => newSpace({ name: positionals[0]!, repo: values.repo!, factory: values.factory, dryRun: values["dry-run"] === true }), ({ space, folder, written }) =>
+  sayChange(values.json === true, () => newSpace({ name: positionals[0]!, repos: values.repo!, factory: values.factory, dryRun: values["dry-run"] === true }), ({ space, folder, written }) =>
     written ? `Made the space ${space} in ${folder}:` : `The space ${space} would be made in ${folder}, but --dry-run writes nothing:`,
   );
 }
