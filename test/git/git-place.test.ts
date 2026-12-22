@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { saveRun } from "../../src/card/run-file.ts";
 import { HiveError } from "../../src/error.ts";
-import { checkoutOf, git, gitAside, gitIndexed, gitRaw, gitUnasked, works } from "../../src/git/git.ts";
+import { checkoutOf, git, gitAside, gitIndexed, gitRaw, gitUnasked, settingOf, works } from "../../src/git/git.ts";
 import { readPull } from "../../src/git/pulls.ts";
 import { dropWorktree, makeThrowaway, makeWorktree, removeThrowaway, removeWorktree } from "../../src/git/worktree.ts";
 import { github } from "../../src/trackers/github.ts";
@@ -108,6 +108,7 @@ const WAYS: [name: string, run: (folder: string) => unknown][] = [
   ["gitIndexed", (folder) => gitIndexed(folder, path.join(path.dirname(folder), "index"), "write-tree")],
   ["gitUnasked", (folder) => gitUnasked(folder, 10_000, "status")],
   ["gitAside", (folder) => gitAside(folder, {}, "status")],
+  ["settingOf", (folder) => settingOf(folder, process.env, "core.hooksPath")],
   ["works", (folder) => works(folder, "rev-parse", "HEAD")],
   ["checkoutOf", (folder) => checkoutOf(folder)],
   ["gh, which runs git itself", (folder) => readPull({ folder, branch: "card/a-card" })],

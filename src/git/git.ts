@@ -70,7 +70,8 @@ const REPO_VARIABLES = [
 for (const name of REPO_VARIABLES) delete process.env[name];
 
 /**
- * What every git that hive runs is given before its command. Git can have refs
+ * What every git that hive runs is given before its command, but for the one of
+ * settingOf, which only reads what the settings are without it. Git can have refs
  * that put another commit in the place of one, and an agent can make those, so
  * here they don't count. This git also runs outside every sandbox, and what an
  * agent, a test or a container wrote in the worktree could have it run a
@@ -153,6 +154,17 @@ export function gitRaw(folder: string, { input, env, ...limits }: Raw, ...args: 
   checkPlace(folder); // First, since hooksOff starts a git too.
   if (args[0] === "worktree" || (args[0] === "branch" && args.includes("-D"))) checkListing(folder); // These go through all of the repo's worktrees.
   return execFileSync("git", [...ALWAYS, ...hooksOff(folder, args), ...args], { ...limits, cwd: folder, encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...env, [OFF]: "false" } });
+}
+
+/** The value of `setting` for a git in `folder` with the environment `env`, or undefined when that git gives none. `how` has options of `git config`. This git gets nothing of ALWAYS, whose settings would be the answer. It only reads git's settings, and so runs no hook and no core.fsmonitor. */
+export function settingOf(folder: string, env: NodeJS.ProcessEnv, setting: string, ...how: string[]): string | undefined {
+  checkPlace(folder);
+  try {
+    return execFileSync("git", ["config", "--null", ...how, "--get", setting], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env }).replace(/\0$/, "");
+  } catch (error) {
+    if ((error as { status?: number | null }).status === 1) return undefined; // It isn't set, or git has no path for it. Any other status is a failure.
+    throw error;
+  }
 }
 
 /** What turns off the hooks that git's config sets in `folder`, as withoutHooks says, for a git with `args`. When git can't list them, that is an error, as it would be for the git itself. */

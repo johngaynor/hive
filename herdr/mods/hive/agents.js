@@ -4,15 +4,19 @@
 // in its folder. A click on one that waits for your answer shows what it asks,
 // in the Dashboard, and one on a stuck card why it is stuck. openCard does
 // that, for a click on a card in the Factories chart too. In the folder of a space
-// with several repos, it has the cards of all of them, each with its repo's name. The Dependencies tab beside it has the
-// open issues of the space's Linear team as cards in columns by how many steps they wait, and the Issues tab after that
-// lists them by status. issues.js reads and draws both.
+// with several repos, it has the cards of all of them, each with its repo's name.
 //
-// The panel, with its three tabs, is in a column of its own at the far right of
-// the window, which Work and V2 hide, as layout.js says.
+// It is the top one of the two sections in the column at the far right of the
+// window, which Work and V2 hide, as layout.js says. The one under it shows
+// Dependencies or Issues, the open issues of the space's Linear team, as
+// issues-section.js says. Each has a search box of its own, and this one's finds
+// cards. The two share the form of their heads, `head` and `pill` here.
 //
 // A card that is running has Stop, which runs `hive stop` in its folder. What
 // that says when it fails is under the card's line.
+//
+// The line of a working card starts with a small beating bee for each subagent
+// that its agent has open, up to 3.
 //
 // A card whose app, a command service, is up on this Mac's tailnet address has
 // Open app, which opens its URL there in the browser, as cards.ts reads it.
@@ -22,9 +26,10 @@ import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { checking, exec, window } from "herdr";
 import { shownAs, stopOf } from "./answers.js";
+import { beeIn } from "./bee.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
-import { ACROSS_SAMPLES, Issues, MONO, READ, SAMPLES, activeSpace, body as issuesBody, dependenciesBody, numberWidth } from "./issues.js";
+import { MONO, numberWidth } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { small, tag } from "./switch.js";
 import { age, goTo, tabFor } from "./tabs.js";
@@ -32,14 +37,13 @@ import { NO_REPO } from "./watching.js";
 
 /** How often a card's time is drawn again, which counts in minutes. */
 const AGE_MS = 30_000;
-/** How often the open issues are read again, whichever tab shows, since the Issues tab always has their count. */
-const ISSUES_MS = 60_000;
 /** How long `hive stop` gets. It gives up by itself after about 20 seconds, and says why, so this is well over that. */
 const STOP_MS = 60_000;
 /** Below this width there is no room for the steps. The line under a card's title names the one it is on. */
 const NO_STEPS = 400;
-/** What draws each tab that lists the open issues. */
-const ISSUE_TABS = { deps: dependenciesBody, issues: issuesBody };
+/** The most bees that a working card's line starts with, one for each open subagent, and how big each is. */
+const MOST_BEES = 3;
+const BEE = 16;
 
 /** The colour of each status. */
 export const COLORS = { Stuck: "ansi1", "No PR": "blocked", "Approve?": "blocked", Asking: "blocked", "See PR": "blocked", Working: "working", "On PR": "muted", Finished: "done" };
@@ -65,9 +69,9 @@ const stops = (key) => ({ key, command: ["node", "cli.ts", "stop"] });
 const CARDS = [
   { id: "LAB-131", title: "Sort the orders by date", name: "sort-the-orders", status: "Stuck", text: "build failed: There is no orders table.", at: 1, cost: 0.4, resume: { key: "r1", command: ["node", "cli.ts", "resume"] } },
   { id: "LAB-123", title: "Export orders as CSV", name: "export-orders", status: "Asking", text: "plan asks: Should the file have a header line?", at: 0, cost: null, model: "fable" },
-  { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of about 185, 1 failed", at: 1, cost: 12.345, model: "sonnet", stop: stops("s1") },
+  { id: null, title: "Add a --json flag", name: "add-a-json-flag", status: "Working", text: "build, running the tests: 143 of about 185, 1 failed · 2 subagents", at: 1, cost: 12.345, model: "sonnet", subagents: 2, stop: stops("s1") },
   { id: "LAB-132", title: "Count the orders", name: "count-the-orders", status: "Working", text: "plan", at: 0, cost: null, stop: stops("s2") },
-  { id: "LAB-133", title: "Merge two orders", name: "merge-two-orders", status: "Working", text: "review", at: 2, cost: 4.2, stop: stops("s3"), app: { name: "web", url: "http://100.64.0.1:56009" } },
+  { id: "LAB-133", title: "Merge two orders", name: "merge-two-orders", status: "Working", text: "review, 3 subagents: Read for defects, Read for security, Read for tests", at: 2, cost: 4.2, subagents: 3, stop: stops("s3"), app: { name: "web", url: "http://100.64.0.1:56009" } },
   { id: "LAB-125", title: "Page through the orders", name: "page-through", status: "No PR", text: "ended after review, with no pull request", at: 4, cost: 3.1 },
   { id: "LAB-126", title: "Show an order's total", name: "show-a-total", status: "See PR", text: "ready to merge, https://github.com/acme/api/pull/31", at: 4, cost: 6.2, link: "https://github.com/acme/api/pull/31" },
   { id: "LAB-128", title: "Filter by customer", name: "filter-by-customer", status: "On PR", text: "waits for the checks on https://github.com/acme/api/pull/33", at: 4, cost: 8 },
@@ -75,7 +79,9 @@ const CARDS = [
   { id: null, title: "gone", name: "gone", status: "Stuck", text: "Its factory can't be read.", steps: [], at: 0, cost: null },
   { id: "LAB-130", title: "Group the orders", name: "group-the-orders", status: "Stuck", text: "its worktree is on no branch, and needs to go back to card/group-the-orders", at: 4, cost: 2.2 },
   { id: null, title: "cut-off", name: "cut-off", status: "Stuck", text: "its start was cut off, and it has no run. Clear it away to start the card again", steps: [], at: 0, cost: null },
-].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, app: null, ...card }));
+  { id: null, title: "Round the prices", name: "round-the-prices", status: "Working", text: "review, 1 of 3 subagents left: Read for tests", at: 2, cost: 2.5, subagents: 1, stop: stops("s4") },
+  { id: null, title: "Compare the couriers", name: "compare-the-couriers", status: "Working", text: "plan, 5 subagents: Read the rates, Read the limits, Read the zones, Read the returns, Read the reviews", at: 0, cost: 1.8, subagents: 5, stop: stops("s5") },
+].map((card) => ({ steps: STEPS, folder: `/code/api-worktrees/${card.name}`, since: 0, pid: null, model: "", link: null, resume: null, stop: null, app: null, subagents: 0, ...card }));
 /** One of them is being stopped, and one couldn't be. */
 const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
 /** The repos of a space with two, as cards.ts gives them. */
@@ -87,50 +93,20 @@ export class AgentsSection {
   constructor(cx) {
     this.search = InputState.new({ placeholder: "Search" });
     this.search.on("change", (_event, cx) => cx.notify());
-    /** Which list shows: the cards ("agents"), or the open issues of the space's Linear team, by how many steps they wait ("deps") or by status ("issues"). */
-    this.tab = "agents";
-    this.issues = new Issues();
     /** The presses of Stop, as stopOf in answers.js has them. */
     this.presses = new Map();
-    /** The id of the issue whose card the pointer is on in Dependencies, which lights it, its lines, the cards they join and those of its sub-issues, or null. */
-    this.lit = null;
     if (checking()) return;
     tellSent({}); // Herdr has just started, so no answer is on its way.
     cx.timer.every(AGE_MS, (cx) => {
       if (window()?.visible !== false) cx.notify();
     });
-    cx.timer.every(ISSUES_MS, (cx) => this.issues.open(cx));
   }
 
-  draw(t, _narrow, width, _height, cx) {
-    const at = seen();
-    const search = this.search.value();
-    this.issues.follow(cx);
-    const view = {
-      tab: this.tab,
-      width,
-      // Just after you go to another space, what was read is still of the one before, whose label isn't this one's.
-      issues: this.issues.state(at.space === activeSpace()?.id ? at.label ?? null : null),
-      pick: (tab, cx) => {
-        this.tab = tab;
-        if (tab in ISSUE_TABS) this.issues.open(cx);
-        cx.notify();
-      },
-      presses: this.presses,
-      stop: (card, cx) => this.stop(card, cx),
-      lit: {
-        id: this.lit,
-        enter: (id) => (this.lit = id),
-        // The pointer can come onto another card before it is said to have left this one, which then stays lit.
-        leave: (id) => {
-          if (this.lit === id) this.lit = null;
-        },
-      },
-    };
-    return section(t, this.search, at, search, width >= NO_STEPS, (cx) => {
+  draw(t, _narrow, width) {
+    return section(t, this.search, seen(), this.search.value(), width >= NO_STEPS, (cx) => {
       this.search.set_value("");
       cx.notify();
-    }, view);
+    }, { presses: this.presses, stop: (card, cx) => this.stop(card, cx) });
   }
 
   /** Runs hive stop for the card, unless that was pressed already, since a click can come before the button is drawn as dimmed. */
@@ -156,41 +132,29 @@ export class AgentsSection {
   /** All the cards are drawn only once: the check stops a drawing that takes too long. */
   samples(t) {
     const none = () => {};
-    const agents = { tab: "agents", width: 600, issues: READ, pick: none, presses: PRESSES, stop: none };
     return [
-      [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, "", agents],
-      [{ repo: "/code/api", cards: CARDS }, "csv", agents],
-      [{ repo: "/code/api", cards: CARDS }, "no such card", agents],
-      [{ repo: "/code/api", cards: [] }, "", { ...agents, issues: { ...READ, list: null } }],
-      [{ repo: null, cards: [] }, "", agents],
-      [{ repo: null, repos: REPOS, cards: CARDS.slice(0, 3).map((card, i) => ({ ...card, repo: REPOS[i % 2].name })), noRepo: NO_REPO }, "", agents],
-      [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO }, "", agents],
-      [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO, unread: UNREAD }, "", agents],
-      [{ repo: null, cards: [], noRepo: NO_REPO }, "", agents],
-      ...SAMPLES.map(([tab, issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, width: 600, issues, pick: none }]),
-    ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
-  }
-
-  /** The issues in the folder of a space with several repos, apart from the others, which leave little room in one check. */
-  acrossSamples(t) {
-    const none = () => {};
-    return ACROSS_SAMPLES.map(([tab, issues, search], i) => div().id(`across-sample-${i}`).h(240).flex_none()
-      .child(section(t, this.search, { repo: null, repos: REPOS, cards: CARDS.slice(0, 3), noRepo: NO_REPO }, search, true, none, { tab, width: 600, issues, pick: none })));
+      [{ repo: "/code/api", cards: CARDS, problem: "node ended with 1" }, ""],
+      [{ repo: "/code/api", cards: CARDS }, "csv"],
+      [{ repo: "/code/api", cards: CARDS }, "no such card"],
+      [{ repo: "/code/api", cards: [] }, ""],
+      [{ repo: null, cards: [] }, ""],
+      [{ repo: null, repos: REPOS, cards: CARDS.slice(0, 3).map((card, i) => ({ ...card, repo: REPOS[i % 2].name })), noRepo: NO_REPO }, ""],
+      [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO }, ""],
+      [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO, unread: UNREAD }, ""],
+      [{ repo: null, cards: [], noRepo: NO_REPO }, ""],
+    ].map(([at, search], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, { presses: PRESSES, stop: none })));
   }
 }
 
 function section(t, box, at, search, steps, clear, view) {
   const answered = new Map(Object.entries(sent()));
   const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
-  const count = view.issues.list?.length ?? 0;
-  const top = head(t, box, cards.length, count, search, clear, view);
-  if (view.tab in ISSUE_TABS) return v_flex().size_full().bg(t.background).child(top).child(ISSUE_TABS[view.tab](t, view.issues, search, cards, view.width, view.lit));
   const shown = found(cards, search);
   const note = noteOf(at) ?? (shown.length === 0 && cards.length > 0 ? "No card matches the search." : null);
   // Of all the cards, and not only those the search finds, so that the column holds still as you type.
   const idWidth = numberWidth(cards.map(({ id }) => id));
   return v_flex().size_full().bg(t.background)
-    .child(top)
+    .child(head(t, "agents", [pill(t, "Agents", true, cards.length)], box, search, clear))
     .when(note !== null, (el) => el.child(div().flex_none().px(16).py(8).text_size(12).text_color(at.problem ? t.ansi1 : t.muted).child(note)))
     .children(unreadRepos(at).map((line) => div().flex_none().px(16).py(8).text_size(12).text_color(t.ansi1).child(line)))
     .child(v_flex().id("agents").flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar()
@@ -220,30 +184,28 @@ export function unreadNote({ repo, problem, noRepo }) {
   return null;
 }
 
-/** A tab of the head. The one that shows is the filled pill, with its count at its end. */
-function pill(t, name, shows, count, click) {
-  return h_flex().id(`tab-${name}`).flex_none().px(10).py(3).gap(6).items_center().rounded(6).cursor_pointer()
+/** A pill of a head, for this section and that of issues-section.js. The one whose list shows is filled, with its count at its end. With no `click`, a click on it does nothing. */
+export function pill(t, name, shows, count, click) {
+  return h_flex().id(`tab-${name}`).flex_none().px(10).py(3).gap(6).items_center().rounded(6)
     .when(shows, (el) => el.bg(t.foreground).text_color(t.background))
     .when(!shows, (el) => el.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
-    .on_click((_event, cx) => click(cx))
+    .when(click !== undefined, (el) => el.cursor_pointer().on_click((_event, cx) => click(cx)))
     .child(div().font_semibold().child(name))
     .when(count > 0, (el) => el.child(div().opacity(0.7).child(String(count))));
 }
 
-/** The three tabs, Agents, Dependencies and Issues, and the search box, which is for the list that shows. What is typed in it stays when another one is picked. Dependencies has no count, since it is of the issues that Issues counts. */
-function head(t, box, count, issues, search, clear, { tab, pick }) {
+/** The head of a section, this one's or that of issues-section.js: its `pills`, and its search box, `box`, with `search` in it, which Escape and × `clear`. The ids of the box and its × start with `id`. */
+export function head(t, id, pills, box, search, clear) {
   return h_flex().h(40).flex_none().pl(12).pr(12).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
-    .child(pill(t, "Agents", tab === "agents", count, (cx) => pick("agents", cx)))
-    .child(pill(t, "Dependencies", tab === "deps", 0, (cx) => pick("deps", cx)))
-    .child(pill(t, "Issues", tab === "issues", issues, (cx) => pick("issues", cx)))
-    .child(h_flex().id("agents-search").flex_1().min_w(0).h(26).pr(3).gap(2).items_center().rounded(6).border_1().border_color(t.border)
+    .children(pills)
+    .child(h_flex().id(`${id}-search`).flex_1().min_w(0).h(26).pr(3).gap(2).items_center().rounded(6).border_1().border_color(t.border)
       .on_key_down((event, cx) => {
         if (event.key !== "escape" || search === "") return;
         cx.stop_propagation();
         clear(cx);
       })
       .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground))
-      .when(search !== "", (el) => el.child(div().id("agents-clear").flex_none().px(5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
+      .when(search !== "", (el) => el.child(div().id(`${id}-clear`).flex_none().px(5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .tooltip("Clear the search").on_click((_event, cx) => clear(cx)).child("×"))));
 }
 
@@ -254,6 +216,7 @@ function row(t, card, idWidth, withSteps, { presses, stop }) {
   const tab = tabFor(card);
   const color = t[COLORS[status]];
   const { can, why } = stopOf(card, presses);
+  const bees = status === "Working" ? Math.min(card.subagents ?? 0, MOST_BEES) : 0; // Just after an update of the panel, a card can still have no number.
   return h_flex().id(`card-${folder}`).flex_none().w_full().min_h(36).px(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
     .when(tab?.shows === true, (el) => el.bg(t.selected)).when(tab?.shows !== true, (el) => el.hover((s) => s.bg(t.hover)))
     .on_click(() => openCard(card))
@@ -262,7 +225,9 @@ function row(t, card, idWidth, withSteps, { presses, stop }) {
       .child(h_flex().w_full().gap(6).items_center()
         .when(Boolean(repo), (el) => el.child(tag(t, `repo-${folder}`, repo)))
         .child(div().id(`title-${folder}`).flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).tooltip(title).child(title)))
-      .child(div().id(`text-${folder}`).max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(t.muted).tooltip(text).child(text))
+      .child(h_flex().w_full().gap(6).items_start()
+        .when(bees > 0, (el) => el.child(h_flex().flex_none().gap(2).children(Array.from({ length: bees }, () => beeIn("bee-beat.gif", BEE).relative().flex_none()))))
+        .child(div().id(`text-${folder}`).flex_1().min_w(0).max_h(30).overflow_hidden().text_size(11).line_height(1.35).text_color(t.muted).tooltip(text).child(text)))
       .when(why !== null, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.ansi1).child(why))))
     .when(withSteps && steps.length > 0, (el) => el.child(h_flex().id(`steps-${folder}`).flex_none().gap(3).items_center().tooltip(stepsTip(steps, at))
       .children(stepBars(t, steps, at, color))))

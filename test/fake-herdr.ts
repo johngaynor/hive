@@ -22,7 +22,7 @@ function counted(method: (...args: any[]) => any): (...args: any[]) => any {
   };
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, whether it is bold, background, border colour as `edge`, width, height, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft`, least width as `leastWide`, whether it neither grows nor shrinks as `fixed` and scrolls sideways as `scrollsX`, id, opacity, tooltip, what a click does and what the pointer coming onto it or leaving it does, as `hover`. */
+/** An element that takes every method of the kit's, and keeps its text, colour, whether it is bold, background, border colour as `edge`, width, height, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft`, least width as `leastWide`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips` and scrolls sideways as `scrollsX`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, and what the pointer coming onto it or leaving it does, as `hover`. */
 function element(): any {
   world.elements = (world.elements ?? 0) + 1;
   world.calls = (world.calls ?? 0) + 1;
@@ -49,10 +49,12 @@ function element(): any {
     if (name === "top") return (top: number) => ((target.atTop = top), proxy);
     if (name === "min_w") return (width: number) => ((target.leastWide = width), proxy);
     if (name === "flex_none") return () => ((target.fixed = true), proxy);
+    if (name === "overflow_hidden") return () => ((target.clips = true), proxy);
     if (name === "overflow_x_scroll") return () => ((target.scrollsX = true), proxy);
     if (name === "pl") return (left: number) => ((target.padLeft = left), proxy);
     if (name === "tooltip") return (text: string) => ((target.tip = text), proxy);
     if (name === "on_click") return (click: (event: object, cx: object) => void) => ((target.click = click), proxy);
+    if (name === "on_key_down") return (keyDown: (event: { key: string }, cx: object) => void) => ((target.keyDown = keyDown), proxy);
     if (name === "on_hover") return (hover: (hovered: boolean, cx: object) => void) => ((target.hover = hover), proxy);
     if (name === "border_color") return (color: string) => ((target.edge = color), proxy);
     return () => proxy;
@@ -60,11 +62,11 @@ function element(): any {
   return proxy;
 }
 
-/** An element that also keeps which file it draws. */
-function svg(file: string): any {
-  const icon = element();
-  icon.file = file;
-  return icon;
+/** An element that also keeps which file it draws, as an icon or a picture. */
+function drawing(file: string): any {
+  const drawn = element();
+  drawn.file = file;
+  return drawn;
 }
 
 /** Every piece of text of the tree, with the colour of the element it is in, every element by its id, and the backgrounds in the order they are drawn. */
@@ -81,8 +83,8 @@ export function read(tree: any, color?: string, found: { texts: { text: string; 
 const kit = () => ({
   View: class {},
   div: element,
-  svg,
-  image: element,
+  svg: drawing,
+  image: drawing,
   h_flex: element,
   v_flex: element,
   PathBuilder: { fill: element, stroke: element },

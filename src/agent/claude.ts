@@ -12,6 +12,7 @@ import type { Settings } from "../repo/commands.ts";
 import { HiveError, saidBy } from "../error.ts";
 import { GH_COMMANDS } from "./guard.ts";
 import { hidden, movedIn } from "./hidden.ts";
+import { hooksFor, withHooksEntry, withoutHooksEntry } from "./hooks.ts";
 import { ANTHROPIC_KEY, keylessEnv } from "./keys.ts";
 import { hearInterrupt, whenKilled } from "../card/stop.ts";
 import { git } from "../git/git.ts";
@@ -143,7 +144,8 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   const { key, folder: account } = payer;
   /** What Claude Code prints, without the key, since hive shows, saves and logs much of it. */
   const keyless = (text: string) => (key === null ? text : text.replaceAll(key, "<the key>"));
-  const running = promisify(execFile)("claude", sessionArgs(spec, gitFolders(spec.folder)), { cwd: spec.folder, env: sessionEnv(payer), maxBuffer: Infinity });
+  const folders = gitFolders(spec.folder);
+  const running = promisify(execFile)("claude", sessionArgs(spec, folders), { cwd: spec.folder, env: sessionEnv(payer, gitEnv(spec.folder, folders)), maxBuffer: Infinity });
   // Claude Code prints its result when it fails too, so a failure is read the same way.
   const ended = running.then(
     (output) => ({ ...output, code: 0 }),
@@ -341,11 +343,11 @@ function short(text: string): string {
   return line.length <= 100 ? line : `${line.slice(0, 99)}…`;
 }
 
-/** This environment, with this hive as its `hive`, and less the keys that hive reads cards with, which no agent needs. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there. Claude Code's retry watchdog is always on. */
-function sessionEnv({ key, folder }: Payer): NodeJS.ProcessEnv {
+/** `own`, which gitEnv gives, with this hive as its `hive`. Of Anthropic's it has only `key`, or none when that is null, so that a key which the shell happens to set doesn't pay. With a `folder`, Claude Code goes by the sign-in there. Claude Code's retry watchdog is always on. Claude Code hands this on to each command, also outside the sandbox. */
+function sessionEnv({ key, folder }: Payer, own: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const bin = path.join(import.meta.dirname, "../../bin");
   const env: NodeJS.ProcessEnv = {
-    ...keylessEnv(),
+    ...own,
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
     BASH_MAX_TIMEOUT_MS: String(2 ** 31 - 1), // The longest it can wait, which is over three weeks. The hook of unlimited gives it to the tests.
     HIVE_FOR_AGENT: "yes", // So that hive test keeps a run that failed short enough for Claude Code to show it whole.
@@ -388,6 +390,17 @@ function gitFolders(folder: string): GitFolders {
     return { own, shared };
   } catch (error) {
     throw new SessionError(`the session can't start, since git can't say where the git folder of ${folder} is: ${saidBy(error)}`);
+  }
+}
+
+/** This environment, less the keys that hive reads cards with, which no agent needs, and with git taking its hooks from where hooksFor says. Without an answer the session can't start, since an agent's push might run a script of its own. */
+function gitEnv(folder: string, { shared }: GitFolders): NodeJS.ProcessEnv {
+  const env = withoutHooksEntry(keylessEnv()); // This hive may run in an agent's session itself.
+  try {
+    const hooks = hooksFor(folder, shared, env);
+    return hooks === null ? env : withHooksEntry(env, hooks);
+  } catch (error) {
+    throw new SessionError(`the session can't start, since hive can't tell where git takes the hooks of ${folder} from: ${saidBy(error)}`);
   }
 }
 
@@ -449,13 +462,14 @@ const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): e
 
 /**
  * Claude Code's sandbox, which each of the agent's commands runs in: it can
- * write only to the folder and git's, can't read where keys are, and can reach
- * no host, but for localhost while the card's services are up. Never the Docker
- * socket, or any other, which would let it start what it likes outside the
- * sandbox. Only the commands that need a sign-in run outside it, and only in
- * the forms that the guard takes. The repo's own settings can only add paths
- * that may not be read or written. The other repos of the card's space can't be
- * written, and what SHIELDED has in them can't be read.
+ * write only to the folder and git's, but for what `denyWrite` has of those,
+ * can't read where keys are, and can reach no host, but for localhost while the
+ * card's services are up. Never the Docker socket, or any other, which would let
+ * it start what it likes outside the sandbox. Only the commands that need a
+ * sign-in run outside it, and only in the forms that the guard takes. The repo's
+ * own settings can only add paths that may not be read or written. The other
+ * repos of the card's space can't be written, and what SHIELDED has in them
+ * can't be read.
  */
 function sandboxOf(repo: unknown, { folder, may, push, services, others = [] }: SessionSpec, { own, shared }: GitFolders): Settings {
   const { denyRead, denyWrite } = Object((Object(repo) as Settings).filesystem) as Settings;
@@ -464,9 +478,10 @@ function sandboxOf(repo: unknown, { folder, may, push, services, others = [] }: 
   const git = may === "change" ? ["git fetch origin", ...(push === undefined ? [] : ["", " -u", " --set-upstream"].map((flag) => `git push${flag} origin ${push}`))] : [];
   const mayRun = may === "change" ? ALLOWED : ALLOWED_NO_PUSH;
   const gh = may === "change" || may === "edit" ? GH_COMMANDS.filter((command) => mayRun.withAny.includes(`gh ${command}`)).map((command) => `gh ${command} *`) : [];
+  const worktrees = worktreesIn(path.join(shared, "worktrees"));
   return {
     enabled: true,
-    failIfUnavailable: true, // Claude Code would otherwise run each command with the user's full rights.
+    failIfUnavailable: true,// Claude Code would otherwise run each command with the user's full rights.
     autoAllowBashIfSandboxed: false, // It would allow any command in the sandbox, as well as those that hive does.
     allowUnsandboxedCommands: false, // Or the agent could ask to run a command outside it.
     excludedCommands: [...tests, ...git, ...gh],
@@ -475,8 +490,9 @@ function sandboxOf(repo: unknown, { folder, may, push, services, others = [] }: 
       denyRead: [...hidden(), ...pathsIn(denyRead), ...others.flatMap(shieldedIn)],
       allowWrite: [shared], // For commits. Claude Code allows the folder itself.
       // What would have git run a program, outside the sandbox when it fetches or pushes, or when hive runs it: its settings and hooks, and what says where git finds them.
+      // What is of submodules, of other worktrees and of hive too, such as a card's run.
       // The other repos too, which Claude Code would let commands write as folders that the session may work in.
-      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersTo(folder, own, shared), ...pathsIn(denyWrite), ...others],
+      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersTo(folder, own, shared, worktrees), ...notOfTheCard(own, shared, worktrees),...pathsIn(denyWrite), ...others],
     },
   };
 }
@@ -491,12 +507,11 @@ const POINTERS = ["commondir", "gitdir", "config.worktree"];
  * is named in full, since on Linux the sandbox takes only a trailing `/**` as a
  * wildcard in `denyWrite`, though in `denyRead` it takes one anywhere after the
  * first folder name of a path. The `*` covers the worktrees that are made later,
- * on a Mac only.
+ * on a Mac only. `worktrees` are the git folders of the worktrees that are there.
  */
-function pointersTo(folder: string, own: string, shared: string): string[] {
-  const all = path.join(shared, "worktrees");
-  const others = worktreesIn(all).filter((other) => other !== own);
-  const pointers = [path.join(all, "*"), ...others, own].flatMap((of) => POINTERS.map((file) => path.join(of, file)));
+function pointersTo(folder: string, own: string, shared: string, worktrees: string[]): string[] {
+  const others = worktrees.filter((other) => other !== own);
+  const pointers = [path.join(shared, "worktrees", "*"), ...others, own].flatMap((of) => POINTERS.map((file) => path.join(of, file)));
   return [...pointers, ...(own === shared ? [] : [path.join(folder, ".git")])];
 }
 
@@ -507,21 +522,52 @@ function pointersTo(folder: string, own: string, shared: string): string[] {
  * card ends meanwhile. None when `all` isn't there, as in a repo with no worktrees.
  */
 function worktreesIn(all: string): string[] {
-  const ifThere = <T>(read: () => T): T | undefined => {
-    try {
-      return read();
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw new SessionError(`the session can't start, since hive can't read which worktrees are in ${all}: ${saidBy(error)}`);
-    }
-  };
-  const names = ifThere(() => readdirSync(all)) ?? [];
+  const which = `which worktrees are in ${all}`;
+  const names = ifThere(which, () => readdirSync(all)) ?? [];
   return names.sort().flatMap((name) => {
     const folder = path.join(all, name);
-    const real = ifThere(() => realpathSync(folder));
-    if (real === undefined || ifThere(() => statSync(real).isDirectory()) !== true) return [];
+    const real = ifThere(which, () => realpathSync(folder));
+    if (real === undefined || ifThere(which, () => statSync(real).isDirectory()) !== true) return [];
     return real === folder ? [folder] : [folder, real];
   });
+}
+
+/** What `read` finds in git's folders, or undefined when it isn't there. The session can't start when hive can't read it, since hive couldn't say what to keep from the agent's commands. `what` says what that is. */
+function ifThere<T>(what: string, read: () => T): T | undefined {
+  try {
+    return read();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new SessionError(`the session can't start, since hive can't read ${what}: ${saidBy(error)}`);
+  }
+}
+
+/**
+ * What git's folders hold that no commit of the card needs to write: the git
+ * folders of submodules, whose settings can run a program as the repo's can,
+ * those of the other worktrees, and hive's own files, which all start with
+ * `hive-`, such as a card's run or its hold. git keeps those of the submodules
+ * in `modules` of the git folder of the worktree that they were set up in, which
+ * is the shared one for the main checkout. The wildcards count only on macOS, so
+ * what is there as the session starts is given by name too. No wildcard is given
+ * for the whole git folder of another worktree, since it would be of this one's
+ * too, which commits need: in one that is made later, only its pointers, its
+ * `modules` and hive's files are kept, and only on macOS. For the same reason,
+ * the folder of all worktrees is never given. Nor is a file of hive's that isn't
+ * there: a sandbox on Linux may make an empty one in its place, and an empty
+ * `hive-stopped` is a hold.
+ */
+function notOfTheCard(own: string, shared: string, worktrees: string[]): string[] {
+  const wildcards = ["worktrees/*/modules", "worktrees/*/modules/**", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"];
+  const always = [...["modules", ...wildcards].map((name) => path.join(shared, name)), ...(own === shared ? [] : [path.join(own, "modules")])];
+  // By their real paths, since a link would make this one's look like another. Nor one that this one's is in, as by a link to the shared folder.
+  const real = (folder: string) => ifThere(`where ${folder} leads`, () => realpathSync(folder)) ?? folder;
+  const others = worktrees.filter((other) => !`${real(own)}${path.sep}`.startsWith(`${real(other)}${path.sep}`));
+  const hives = [...new Set([own, shared])].flatMap((folder) => {
+    const names = ifThere(`which files are in ${folder}`, () => readdirSync(folder)) ?? [];
+    return names.filter((name) => name.startsWith("hive-")).map((name) => path.join(folder, name));
+  });
+  return [...always, ...others, ...hives];
 }
 
 /**

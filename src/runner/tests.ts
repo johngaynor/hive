@@ -24,6 +24,7 @@ import { factoryFor } from "../card/run-factory.ts";
 import { failedPart, forAgent } from "./failed.ts";
 import { noteInUse } from "./in-use.ts";
 import { hidden } from "../agent/hidden.ts";
+import { withoutHooksEntry } from "../agent/hooks.ts";
 import { keylessEnv } from "../agent/keys.ts";
 import { endedIn, logTests } from "../card/log.ts";
 import type { Tested } from "../card/log.ts";
@@ -804,7 +805,7 @@ function localTime(date: Date): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}-${two(date.getMinutes())}-${two(date.getSeconds())}`;
 }
 
-/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. Nor do they get a TEST_SHARD, since this is a run of all of them. They get none of hive's keys, since they could print them. On a Mac, they run in hive's sandbox, as sandboxed says. `env` has more variables for them, which can't take the place of hive's own. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. */
+/** Every repo runs its tests with just test, so hive needn't know how. They can report how far they are, and which failed, in the file that HIVE_TESTS_REPORT names. They aren't told whether an agent runs them, or hive's own would run as if each were an agent's. Nor do they get a TEST_SHARD, since this is a run of all of them. They get none of hive's keys, since they could print them, nor the hooks folder that hive sets for an agent's git, since they may make repos with hooks of their own. On a Mac, they run in hive's sandbox, as sandboxed says. `env` has more variables for them, which can't take the place of hive's own. With `load`, overdue.sh notes the load of the run in a file of git's folder that the tests can't write, as all of hive's there start alike, and `load` is told what it says once the run has ended by itself. It notes there when each test file ran too, and `filesRan` is told that. */
 async function testInto(folder: string, out: number | "inherit", areas: string[], env: Record<string, string>, load?: (lines: string) => void, filesRan?: (lines: string) => void): Promise<Tested> {
   const { shell, script, done } = sandboxed(folder);
   const loadFile = load === undefined ? undefined : fileOf(folder, `hive-routine-load-${process.pid}.txt`);
@@ -813,7 +814,7 @@ async function testInto(folder: string, out: number | "inherit", areas: string[]
     const report = testsReport(folder);
     if (loadFile !== undefined) rmSync(loadFile, { force: true }); // A hive that was killed may have left it.
     const watch = await watchRun(report, out, loadFile);
-    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...keylessEnv(), ...env, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, HIVE_TESTS_REPORT: report } });
+    const tests = spawn(shell, ["-c", script, "hive", ...areas], { cwd: folder, stdio: ["inherit", out, out, "pipe"], env: { ...withoutHooksEntry(keylessEnv()), ...env, HIVE_FOR_AGENT: undefined, TEST_SHARD: undefined, HIVE_TESTS_REPORT: report } });
     watch.begin(tests);
     let times = "";
     tests.stdio[3]!.on("data", (chunk: Buffer) => (times += chunk));
@@ -953,7 +954,7 @@ function gitRules(folder: string, { top, own, shared }: GitFolders): string {
   if (own !== shared) {
     const dotGit = path.join(top, ".git");
     if (lstatSync(dotGit, { throwIfNoEntry: false })?.isFile()) rules.push(`deny ${dotGit}`);
-    rules.push(`allow ${own}`, ...POINTERS.map((file) => `deny ${path.join(own, file)}`), `deny-start ${path.join(own, "hive-")}`);
+    rules.push(`allow ${own}`, ...["modules", ...POINTERS].map((name) => `deny ${path.join(own, name)}`), `deny-start ${path.join(own, "hive-")}`);
   }
   rules.push(`deny-start ${path.join(shared, "hive-")}`, `allow-file ${testsReport(folder)}`);
   return rules.join("\n");

@@ -12,10 +12,10 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout has this mod nineteen times, and Herdr shows it once more as the settings dialog,
+// The layout has this mod twenty times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space, how hive's agents
-// are billed, whether the keys for both are set, and the layout: for the word, the Agents section, which agents.js draws, with the
-// Dependencies and Issues tabs that issues.js draws, the two parts of the Chat section, which chat.js draws, the Tests section,
+// are billed, whether the keys for both are set, and the layout: for the word, the Agents section, which agents.js draws, the section of
+// Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Services section, which services.js draws, the
 // Usage section, which limits.js draws, the Work block, which work.js draws in
 // place of those three sections while the layout is
@@ -30,9 +30,9 @@
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
 //
-// In Vibe, Chat is alone in the middle column, beside the sidebar, and the Agents
-// panel, with its three tabs, is in a column of its own at the far right. Work and
-// V2 hide both columns.
+// In Vibe, Chat is alone in the middle column, beside the sidebar. A column at the
+// far right has Agents over the section that shows Dependencies or Issues, picked by
+// its two pills, each with a search box of its own. Work and V2 hide both columns.
 //
 // The layout hive-v2 has Work's body, with the terminals only, beside Vibe's
 // sidebar, as layout.js says.
@@ -42,9 +42,11 @@ import { appHome, checking, exec, focused, panes, props, settings, spaces, theme
 import { AgentsSection } from "./agents.js";
 import { AllSpacesView } from "./all-spaces.js";
 import { BarSection, applyBar } from "./bar.js";
+import { beeIn } from "./bee.js";
 import { ChatHead, NoChat } from "./chat.js";
 import { Dashboard } from "./dashboard.js";
 import { FactoriesView } from "./factories.js";
+import { IssuesSection } from "./issues-section.js";
 import { LimitsSection } from "./limits.js";
 import { MachinesView } from "./machines.js";
 import { PixelHive, togglePixel } from "./pixel.js";
@@ -71,6 +73,7 @@ const NARROW = 160;
 /** The parts of the layout that other files draw. */
 const SECTIONS = {
   agents: (cx) => new AgentsSection(cx),
+  issues: (cx) => new IssuesSection(cx),
   tests: (cx) => new TestsSection(cx),
   services: () => new ServicesSection(),
   limits: (cx) => new LimitsSection(cx),
@@ -138,7 +141,8 @@ export default class Hive extends View {
     this.busy = false;
     if (checking()) {
       this.version = "10.23.456789";
-      this.agents = new AgentsSection(cx); // It has a search box, which can't be made while drawing. Nor can the settings' box.
+      this.agents = new AgentsSection(cx); // It has a search box, which can't be made while drawing. Nor can that of the issues, or the settings' box.
+      this.issues = new IssuesSection(cx);
       this.settings = new Settings(cx);
       return;
     }
@@ -229,13 +233,7 @@ function row(pixels, width) {
     .children(rectangles.map((r) => div().absolute().left(r.left).top(r.top).w(r.width).h(r.height).bg(r.color)));
 }
 
-/**
- * A bee on the line, as `lineOf` gives it. A GIF has a clear pixel of the bee on
- * each side, which is cut off, as in the pixel hive, since Herdr blends the edge
- * of an image with what it keeps beside it, which can show as a thin line.
- */
+/** A bee on the line, as `lineOf` gives it. */
 function beeOn(bee) {
-  const edge = bee.picture.endsWith(".gif") ? bee.size / 16 : 0;
-  return div().absolute().left(bee.left).top(bee.top).w(bee.size).h(bee.size).overflow_hidden()
-    .child(image(`mods/hive/${bee.picture}`).absolute().left(-edge).top(-edge).w(bee.size + 2 * edge).h(bee.size + 2 * edge));
+  return beeIn(bee.picture, bee.size).absolute().left(bee.left).top(bee.top);
 }
