@@ -14,7 +14,7 @@ import { answer, carryOn, doRoutine, log, outliving, resume, run, start, stop, w
 import { design, designCard, designSaved } from "./cli/design.ts";
 import { factoriesText, fetchImports, show } from "./cli/factories.ts";
 import { checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
-import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherPurge, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, unpaired, worker } from "./cli/install.ts";
+import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherPurge, machinePrice, machinePrices, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, unpaired, worker } from "./cli/install.ts";
 import { services } from "./cli/services.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
 import { compute, runTests, testChanged } from "./cli/tests.ts";
@@ -61,12 +61,15 @@ try {
   else if (command === "uninstall" && (args[0] === "worker" || args[0] === "dispatcher" || args[0] === "notifier") && args.length === 1) await removeKind(args[0]);
   else if (command === "machine" && (args[0] === "off" || args[0] === "on") && args.length === 2) await machineSwitch(args[1]!, args[0] === "off");
   else if (command === "machine" && args[0] === "tier" && args.length === 3) await machineTier(args[1]!, args[2]!);
+  else if (command === "machine" && args[0] === "price" && args.length === 1) await machinePrices();
+  else if (command === "machine" && args[0] === "price" && args.length === 3) await machinePrice(args[1]!, args[2]!);
   else if (command === "notifier" && args.length === 0) await runNotifier();
   else if (command === "notifier" && args.length === 1 && args[0] === "pair") say(paired(await pair()));
   else if (command === "notifier" && args.length === 1 && args[0] === "unpair") say(unpaired(await unpair()));
   else if (command === "notifier" && args.length === 1 && args[0] === "test") say(`The test message was sent to the chat ${await sendTest()}.`);
   else if (command === "install" && args[0] === "watch" && args.length > 1) addWatches(args.slice(1));
   else if (command === "uninstall" && args[0] === "watch") removeWatches(args.slice(1));
+  else if (command === "do" && args[0] === "--repo") await (args.length === 3 ? doRoutine(args[2]!, args[1]!) : fail(USAGE, 2)); // Before the next one, which would take --repo for a routine.
   else if (command === "do" && args.length <= 1) await doRoutine(args[0]);
   else if (command === "compute" && args.length === 0) say(compute());
   else if (command === "log" && args.length === 0) say(log());

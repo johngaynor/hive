@@ -43,7 +43,7 @@ export function tierLines(text: string): TierLine[] {
 }
 
 /** Whether the line is that of the worker, by the dispatcher's name for it. */
-function isOf(name: string, worker: string): boolean {
+export function isOf(name: string, worker: string): boolean {
   return worker === OWN ? name === OWN : name !== OWN && bare(name) === bare(worker);
 }
 
@@ -66,7 +66,7 @@ export function tiered(before: string, others: string[] | null, given: string, t
   const to = tierFrom(tier);
   if (to === null) throw new HiveError(`A tier is a whole number from 1 up, such as 2, and ${tier} is none.`);
   const lines = tierLines(before);
-  const name = nameOf(given, lines, others, own);
+  const name = nameOf(given, lines, others, own, "tier");
   const shown = name === OWN ? (own ?? OWN) : name;
   const was = tierIn(lines, name);
   const kept = before.split("\n").filter((line) => {
@@ -81,12 +81,12 @@ export function tiered(before: string, others: string[] | null, given: string, t
   return { text, said: `${said}\nNo machine called ${shown} is connected, so its tier counts once one by that name connects.` };
 }
 
-/** The name under which the machine is kept: OWN for this computer, the dispatcher's own name or the file's for another, and otherwise the name given, which any worker can have. */
-function nameOf(given: string, lines: TierLine[], others: string[] | null, own: string | null): string {
+/** The name under which the machine is kept: OWN for this computer, the dispatcher's own name or the file's for another, and otherwise the name given, which any worker can have. `what` is what the machine is to have, for the HiveError when no worker can have the name. */
+export function nameOf(given: string, lines: { name: string }[], others: string[] | null, own: string | null, what: "tier" | "price"): string {
   if (given === OWN || isOwnName(given, own)) return OWN;
   const found = [...(others ?? []), ...lines.map(({ name }) => name).filter((name) => name !== OWN)].find((name) => bare(name) === bare(given));
   if (found !== undefined) return found;
-  if (!isName(given)) throw new HiveError(`No worker can be called ${given}, so it can't have a tier.`);
+  if (!isName(given)) throw new HiveError(`No worker can be called ${given}, so it can't have a ${what}.`);
   return given;
 }
 

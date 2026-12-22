@@ -10,20 +10,20 @@
 // every worktree, so no card's agent has it in its checkout, and it is read
 // again each time. A space's folder is also the place to run hive from: when the
 // space has one repo, hive there acts on that repo, and when it has several, hive
-// watching there answers for each. A CLAUDE.md in the space's folder says how its
+// watch and hive watching there are for each. A CLAUDE.md in the space's folder says how its
 // repos relate. Every step of its repos' cards is given its text, with the
 // space's name and folder and each repo's, read as each step starts.
 
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
-import { HiveError } from "../error.ts";
+import { HiveError, saidBy } from "../error.ts";
 import { parseDesigns } from "../repo/design.ts";
 import type { Designs } from "../repo/design.ts";
 import { FactoryError, graphOf, readFactory } from "../factory/factory.ts";
 import type { FactoryGraph } from "../factory/factory.ts";
-import { checkoutOf } from "../git/git.ts";
+import { checkoutOf, git } from "../git/git.ts";
 import { worktreesOf } from "../git/worktree.ts";
 
 const FACTORIES = path.join(import.meta.dirname, "../../factories");
@@ -58,18 +58,23 @@ export function repoOfSpace(folder: string): string | null {
   throw new HiveError(`The space ${space} has no repo, so hive can't tell which one this is for.${leads}\nTo add one, name the repo's main folder:\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`);
 }
 
+/** What a repo is picked for, with the command that names the repo. */
+const NAMING = { card: 'hive run --repo <name> "<card>"', routine: "hive do --repo <name> <routine>" };
+export type PickedFor = keyof typeof NAMING;
+
 /**
- * The checkout or main folder of the repo to start a card in from `folder`, or
- * null when `folder` is in no checkout and is no space's folder. In a checkout,
- * and in the folder of a space with one repo, it is that repo, and in the folder
- * of a space with several, the one that `name` is a link to, or with no `name`,
- * the one that the card's issue is for by its `Repo/` label. `readIssue` gives
- * that issue, or null when the card is none whose labels hive reads, and is
- * called only there. It throws a HiveError that says what to do when `name` is
- * another repo's or none's, when neither `name` nor a label says which of
- * several repos is meant, and as repoOfSpace does for any other space.
+ * The checkout or main folder of the repo to start a card in, or do a routine
+ * on, from `folder`, or null when `folder` is in no checkout and is no space's
+ * folder. In a checkout, and in the folder of a space with one repo, it is that
+ * repo, and in the folder of a space with several, the one that `name` is a link
+ * to, or with no `name`, the one that the card's issue is for by its `Repo/`
+ * label. `readIssue` gives that issue, or null when the card is none whose labels
+ * hive reads, and is called only there. A routine has none. It throws a HiveError
+ * that says what to do when `name` is another repo's or none's, when neither
+ * `name` nor a label says which of several repos is meant, and as repoOfSpace
+ * does for any other space.
  */
-export async function pickRepo(folder: string, name: string | undefined, readIssue: () => Promise<LabelledIssue | null>): Promise<string | null> {
+export async function pickRepo(folder: string, what: PickedFor, name?: string, readIssue: () => Promise<LabelledIssue | null> = async () => null): Promise<string | null> {
   const checkout = checkoutOf(folder);
   if (checkout !== null) {
     if (name !== undefined) {
@@ -85,7 +90,7 @@ export async function pickRepo(folder: string, name: string | undefined, readIss
   if (repos.length > 1) {
     if (name === undefined) {
       const issue = await readIssue();
-      if (issue === null) throw new HiveError(`The space ${called} has several repos, so hive can't tell which one this card is for:\n${listOf(repos)}\nName the repo: hive run --repo <name> "<card>"`);
+      if (issue === null) throw new HiveError(`The space ${called} has several repos, so hive can't tell which one this ${what} is for:\n${listOf(repos)}\nName the repo: ${NAMING[what]}`);
       return repoByLabel(issue, called, repos).folder;
     }
     const named = repos.find(({ links }) => links.includes(name));
@@ -141,6 +146,42 @@ export function spaceOfRepos(folder: string): SpaceOfRepos | null {
   if (space === null) return null;
   const repos = checkoutsOf(linksOf(space)).map(({ link, main }) => ({ name: link, main: main! }));
   return repos.length > 1 ? { space, repos } : null;
+}
+
+/** The space whose folder is `folder`, with each of its repos once, by the first of its links, for a watch of them all, or null when spaceOfRepos would give null or all the links lead to one repo. A repo that can't be opened is no missing one here: it throws a HiveError that names each such repo and says why, unless it is all that the space has. */
+export function reposToWatch(folder: string): SpaceOfRepos | null {
+  const space = spaceAt(folder);
+  if (space === null) return null;
+  const seen = new Set<string>();
+  const repos: SpaceOfRepos["repos"] = [];
+  const closed: string[] = [];
+  // Not linksOf, which leaves out a repo that can't be opened when its link's name starts with a dot.
+  for (const link of linkNames(space)) {
+    const main = ifThere(() => realpathSync.native(path.join(space, "repos", link)));
+    if (main === null || seen.has(main)) continue;
+    seen.add(main);
+    try {
+      git(main, "rev-parse", "--show-toplevel");
+      repos.push({ name: link, main });
+    } catch (error) {
+      const why = whyClosed(main, error);
+      if (why !== null) closed.push(`  ${link}: ${why}`);
+    }
+  }
+  if (repos.length + closed.length < 2) return null;
+  if (closed.length > 0) throw new HiveError(`hive can't open these repos of the space ${path.basename(space)}, so it starts a watch for none:\n${closed.join("\n")}`);
+  return { space, repos };
+}
+
+/** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo there. */
+function whyClosed(main: string, error: unknown): string | null {
+  try {
+    lstatSync(path.join(main, ".git"));
+  } catch (unread) {
+    const { code, message } = unread as NodeJS.ErrnoException;
+    return code === "ENOENT" || code === "ENOTDIR" ? null : message; // ENOTDIR is of a stray file, such as .DS_Store.
+  }
+  return saidBy(error);
 }
 
 /** Whether the space in `space` has more than one repo, a repo that is linked twice counting once. A link that leads to no git checkout doesn't count, and neither does one that can't be followed, such as one that leads to itself, so that a card under way never fails on it. */
