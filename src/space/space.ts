@@ -519,13 +519,14 @@ export function listed(space?: string): string {
   return `The space's own factories, in ${path.join(space, "factories")}: ${own.length > 0 ? own.join(", ") : "none"}\n${shipped}`;
 }
 
-/** The folder of each space in `all` that has a link to the repo whose main folder is `repo`. */
-export function spacesWith(repo: string, all: string): string[] {
+/** The folder of each space in `all` that has a link to the repo whose main folder is `repo`. The space whose folder is `but`, when it is given, is left out, and nothing in it is read. */
+export function spacesWith(repo: string, all: string, but?: string): string[] {
   const main = realpathSync.native(repo); // The native one gives a folder's name in its own capitals, however a link has them.
   return (ifThere(() => readdirSync(all)) ?? [])
     .sort()
     .map((name) => path.join(all, name))
     .filter((space) => {
+      if (space === but) return false;
       const repos = path.join(space, "repos");
       const links = ifThere(() => readdirSync(repos)) ?? []; // It may be a stray file, such as .DS_Store.
       return links.some((link) => ifThere(() => realpathSync.native(path.join(repos, link))) === main);
