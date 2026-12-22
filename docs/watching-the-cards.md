@@ -68,7 +68,7 @@ In the folder of a [space](spaces.md#spaces) with several repos, such as `~/.hiv
 
 - **One Ctrl-C stops them all,** with each step that they started, and the command ends once they have, with exit 130. A second Ctrl-C ends them at once, and doesn't wait for the steps. Closing the terminal ends the watches too.
 - **One that ends with an error doesn't end the others.** The command says `web: its watch has ended:` and then why. It exits with 1 once the others have been stopped. To watch that repo again meanwhile, run `hive watch` in its main folder.
-- **One can be stopped alone,** as with Stop in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), in a Herdr space whose folder is that repo's. The command says `web: its watch has stopped.` and goes on with the others. It ends once none is left.
+- **One can be stopped alone,** as with Stop in the Watch row of the **Services** tab in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr), in a Herdr space whose folder is that repo's. The command says `web: its watch has stopped.` and goes on with the others. It ends once none is left.
 - **The watch of hive's own repo starts itself again there as it does alone,** after a change to hive's code. The others go on with the code that they began with.
 - **A repo that is added to the space later isn't watched** until you start the command again.
 
