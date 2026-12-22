@@ -402,6 +402,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: factory.yaml plan: it goes to nowhere, which isn't a step`, `${BASE}: factory.yaml plan: its x-web must be true or false`],
     },
   ],
+  ["imports a factory with a wrong declaration in a prompt", { shared: write("stages/plan.md", "<slot/>"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: stages/plan.md: its tag <slot/> has no name`] }],
   ["imports a factory that has imports", { shared: (factory) => void withImports(factory, { "notes.md": "" }), problems: () => ITSELF }],
   ["imports a factory whose blueprint extends", { shared: write("factory.yaml", extending("more/default")), problems: () => ITSELF }],
   ["imports a factory that extends settings", { shared: swapped("name: Default\n", "name: Default\nextends: more/settings\n"), problems: () => ITSELF }],
