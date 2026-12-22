@@ -185,7 +185,7 @@ interface Word {
   quoted: boolean;
   /** Whether the shell would change it: a variable, a substitution, `$'…'`, a glob, a brace or a tilde. */
   expands: boolean;
-  /** Whether it has a variable or a substitution outside quotes, which bash could split into more words. */
+  /** Whether the shell could make several words of it: by a variable or a substitution outside quotes, or by a list such as `"$@"` or `"${X[@]}"`, or zsh's `"${=X}"`, inside them too. */
   splits: boolean;
   /** The commands that its substitutions run. */
   inner: string[];
@@ -226,7 +226,10 @@ function closing(text: string, start: number, open: string, close: string): numb
   throw new Unreadable();
 }
 
-/** The command in words, operators and redirections, as bash reads it. */
+/** A `$…` that the shell can make several words of inside double quotes too: `$@`, `$X[@]` of zsh, `$=X`, `$^X` and `$~X` of zsh, and a `${…}` with an `@`, with one of zsh's flags or with `!`, which names another variable, maybe a list. */
+const LISTS = /^\$(?:@|\w+\[\s*[@(]|[=^~]+[\w@*{]|\{[=^~(!])/;
+
+/** The command in words, operators and redirections, as bash reads it, and where zsh reads one in a way that lets git take more options, as zsh does. */
 export function lex(command: string): Token[] {
   const tokens: Token[] = [];
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
@@ -248,22 +251,29 @@ export function lex(command: string): Token[] {
     if (inner !== undefined) w.inner.push(inner);
     i = to;
   };
-  /** Reads a `$…` at `i` into the word. */
-  const dollar = (w: Word) => {
+  /** Reads a `$…` at `i` into the word, inside double quotes or outside any. */
+  const dollar = (w: Word, inQuotes: boolean) => {
     const next = command[i + 1];
+    const lists = LISTS.test(command.slice(i));
+    if (lists || (!inQuotes && next !== undefined && /[\w@*#?$!({-]/.test(next))) w.splits = true;
     if (next === "(") {
       const at = closing(command, i + 2, "(", ")");
       const inside = command.slice(i + 2, at);
       return expansion(w, at + 1, inside.startsWith("(") && inside.endsWith(")") ? inside.slice(1, -1) : inside);
     }
-    if (next === "{") return expansion(w, closing(command, i + 2, "{", "}") + 1);
-    if (next === "'") {
+    if (next === "{") {
+      const at = closing(command, i + 2, "{", "}");
+      if (/@|\$[=^~]|\$\{[=^~(!]/.test(command.slice(i, at))) w.splits = true;
+      return expansion(w, at + 1);
+    }
+    if (next === "'" && !inQuotes) {
       let at = i + 2;
       while (at < command.length && command[at] !== "'") at += command[at] === "\\" ? 2 : 1;
       if (at >= command.length) throw new Unreadable();
       return expansion(w, at + 1);
     }
-    if (next !== undefined && /[\w@*#?$!-]/.test(next)) w.expands = true;
+    // Bash drops the `$` of `$"…"`, so the word isn't what its text says.
+    if (lists || (next !== undefined && /[\w@*#?$!-]/.test(next)) || (next === '"' && !inQuotes)) w.expands = true;
     w.text += "$";
     w.raw += "$";
     i++;
@@ -350,7 +360,7 @@ export function lex(command: string): Token[] {
           w.text += next === "\n" ? "" : '$`"\\'.includes(next) ? next : `\\${next}`;
           w.raw += command.slice(i, i + 2);
           i += 2;
-        } else if (inside === "$") dollar(w);
+        } else if (inside === "$") dollar(w, true);
         else if (inside === "`") backtick(w);
         else {
           w.text += inside;
@@ -367,9 +377,7 @@ export function lex(command: string): Token[] {
       w.quoted = true;
       i += 2;
     } else if (char === "$") {
-      const w = current();
-      if (/[\w@*#?$!({-]/.test(command[i + 1] ?? "")) w.splits = true;
-      dollar(w);
+      dollar(current(), false);
     } else if (char === "`") {
       const w = current();
       w.splits = true;
@@ -403,6 +411,21 @@ const wordsOf = (tokens: Token[]) => tokens.filter((token): token is Word => tok
 /** Programs that run a command that their words name, and words of the shell that come before a command. */
 const RUNS_ANOTHER = new Set(["env", "command", "exec", "builtin", "eval", "source", ".", "xargs", "sudo", "doas", "nohup", "nice", "time", "timeout", "gtimeout", "stdbuf", "caffeinate", "script", "watch", "parallel", "find", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "osascript", "if", "then", "else", "elif", "do", "while", "until", "!", "{", "coproc", "select", "function"]);
 
+/**
+ * Those of RUNS_ANOTHER that are words of the shell, by which the command after
+ * them starts, as after a `(`. That command is read from its words as they are
+ * written. RUNS_ANOTHER would take each argument for a command too, and read the
+ * words again without their quotes, and so refuse `{ echo "$HOME"; }`.
+ */
+const SHELL_WORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
+
+/** The words of a command without the words of the shell before it. One in quotes is no word of the shell, but a program's name. */
+function withoutShellWords(words: Word[]): Word[] {
+  let start = 0;
+  while (start < words.length && SHELL_WORDS.has(words[start]!.raw)) start++;
+  return words.slice(start);
+}
+
 /** The programs that the guard has a word on. */
 const GUARDED = ["git", "gh", "hive", "security"];
 
@@ -432,11 +455,9 @@ function couldBe(raw: string, names: string[]): boolean {
 }
 
 /** What the command in the words is, or null when it is none that the guard has a word on. */
-function kindOf(words: Word[]): Kind | null {
-  // A `{` of its own opens a group, whose first command is the words after it, as after a `(`. It isn't left to `RUNS_ANOTHER`, which would take each argument for a command too, and so refuse `{ echo "$HOME"; }`.
-  let start = 0;
-  while (words[start]?.raw === "{") start++;
-  const first = words.findIndex((word, at) => at >= start && !isAssignment(word));
+function kindOf(written: Word[]): Kind | null {
+  const words = withoutShellWords(written);
+  const first = words.findIndex((word) => !isAssignment(word));
   if (first < 0) return null;
   const program = words[first]!;
   if (program.expands) return couldBe(program.raw, GUARDED) ? "hidden" : null;
@@ -524,7 +545,7 @@ const NO_FILE = "git reads no message from a file here: give it with `-m 'a mess
 const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
 const IN_WORKTREE = "git diff compares only what is in the card's folder: name paths inside it, as in `git diff HEAD~1 -- src`";
 const FILE_IN_WORKTREE = "git reads only a file in the card's folder here: name one inside it, as in `git grep -f patterns.txt`, with no `cd` before it in the command, or give it on stdin, as in `git grep -f - <<'EOF'`";
-const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name, and put quotes around one in a value, as in `git commit -m \"$MESSAGE\"` or `git grep -e 'a*'`, since the shell could make another option of it";
+const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name, since the shell could make another option of it. Put a value with one in quotes and right after its option, as in `git commit -m\"$MESSAGE\"`, `git grep -e\"$WORD\"` or `git blame -L\"$FROM,$TO\"`, and start a path with `./`, as in `./\"$FILE\"`. A list, such as `\"$@\"` or `\"${LIST[@]}\"`, isn't taken in quotes either, since the shell makes several words of it";
 const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
 
 /** The real path of a file, following each link along it, as far as the path is there, and the rest of it as it is written. Null for a path through a link that leads nowhere, which could lead anywhere once its target is made. */
@@ -581,6 +602,7 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
     if (text === "--" && reads.ends) break;
     if (reads.paths !== undefined && splits) return `${SPELLED_OUT}.`;
     // A word that the shell could make into an option, as a glob that a file named `-F…` matches.
+    if (reads.paths !== undefined && expands && /^[$`]/.test(text)) return `${SPELLED_OUT}.`;
     if (expands && /^[*?[{$`<>]/.test(text)) return "Start each path with a folder or a name, as in `./*.ts` or `src/*.ts`, and give no variable or substitution where git could take it as an option.";
     if (text.startsWith("--") && text.length > 2) {
       const eq = text.indexOf("=");
@@ -617,7 +639,7 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
         if (reads.next.includes(letter)) {
           if (j < text.length - 1) break;
           const value = args[++i]; // The next word, which is no option or path, unless the shell makes more words of it.
-          if (reads.paths !== undefined && value?.expands && (value.splits || /^-*[*?[]/.test(value.text))) return `${SPELLED_OUT}.`;
+          if (reads.paths !== undefined && value?.expands && (value.splits || /^(-.*)?[*?[]/s.test(value.text))) return `${SPELLED_OUT}.`;
           break;
         }
         if (reads.attached.includes(letter)) break;
@@ -669,7 +691,7 @@ const MOVES = new Set(["cd", "pushd", "popd"]);
  */
 function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): string | null {
   for (const part of commandsIn(tokens)) {
-    const words = wordsOf(part);
+    const words = withoutShellWords(wordsOf(part));
     for (const word of words) {
       for (const inner of word.inner) {
         const why = gitReadsOf(inner, place, cwd, moved);
@@ -878,7 +900,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   const words = wordsOf(part);
   const redirs = part.filter((token): token is Redir => token.kind === "redir");
   const program = words[0]!;
-  if (words.some((word) => word.expands || isAssignment(word)) || program.quoted || program.text.includes("/")) return alone;
+  if (words.some((word) => word.expands || isAssignment(word)) || program.quoted || program.text.includes("/") || SHELL_WORDS.has(program.raw)) return alone;
   const texts = words.map((word) => word.text);
   if (found === "gh") {
     const heredoc = redirs.length === 1 && redirs[0]!.text === "<<" ? (redirs[0]!.heredoc ?? null) : null;

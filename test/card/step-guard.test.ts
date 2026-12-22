@@ -563,6 +563,54 @@ const GUARDED: [command: string, says: string][] = [
   ["X='1 --contents=../outside.txt'; git blame --since=$X README.md", "refused"],
   ["git grep -e *", "refused"],
   ["git grep foo -- $X", "nothing"],
+  ["git grep foo$(cat words)", "refused"],
+  ["git grep -e${X}", "refused"],
+  ["git grep -e -*", "refused"],
+  ["git grep -e -f*", "refused"],
+  ["git grep -e -f../*", "refused"],
+  ["git grep -?", "refused"],
+  ["git grep -[f]x", "refused"],
+  ["git grep -e foo*", "nothing"],
+  ["git grep foo$", "nothing"],
+  ['git grep "foo$"', "nothing"],
+  ["git grep -e $'a\\tb'", "nothing"],
+  ['git grep -e "${X}"', "nothing"],
+  ['git grep -e "${X[*]}"', "nothing"],
+  ["git add src/$X", "nothing"],
+  ["git commit -m $MESSAGE", "nothing"],
+  // What the shell makes several words of inside quotes too: a list, and in zsh `=`.
+  ['X=(foo -f../outside.txt); git grep -e "${X[@]}"', "refused"],
+  ['set -- foo -f../outside.txt; git grep -e"$@"', "refused"],
+  ['set -- foo -f../outside.txt; git grep foo"$@"', "refused"],
+  ['X=(1 --contents=../outside.txt); git blame --since="${X[@]}" README.md', "refused"],
+  ['git grep -e "$X[@]"', "refused"],
+  ['git grep -e "${!X}"', "refused"],
+  ['git grep -e "${=X}"', "refused"],
+  ['git grep -e "$=X"', "refused"],
+  ["git grep -n$=X", "refused"],
+  // `$"…"`, whose `$` bash drops, and a `$'` inside double quotes, which starts no quote.
+  ['git grep $"-f../outside.txt"', "refused"],
+  ['git blame --con$"tents=../outside.txt" README.md', "refused"],
+  ['git commit --fi$"le=../outside.txt"', "refused"],
+  [`git grep "a$'" -f../outside.txt "'"`, "refused"],
+  // After a word of the shell, a command is read with its quotes.
+  ['for f in a b; do git grep -n "import.*$f" src; done', "nothing"],
+  ['if git grep -q -e "$X"; then git status; fi', "nothing"],
+  ["if ! git grep -q -e '[0-9]'; then git status; fi", "nothing"],
+  ['{ git grep -n "import.*$f" src; }', "nothing"],
+  ["for f in a b; do git grep -f ../outside.txt; done", "refused"],
+  ["while ! git grep -f../outside.txt; do git status; done", "refused"],
+  ["if cd ..; then git grep -f outside.txt; fi", "refused"],
+  ["if true; then GIT_DIR=../x git log; fi", "refused"],
+  ["if true; then git push origin main; fi", "refused"],
+  ["if true; then env git push origin main; fi", "refused"],
+  ["! git fetch origin", "refused"],
+  ["! hive test", "refused"],
+  ["! gh pr view 1", "refused"],
+  // The quoted forms that a refusal advises.
+  ['git blame -L"$A,$B" README.md', "nothing"],
+  ['git blame ./"$X"', "nothing"],
+  ['git grep -e"$X"', "nothing"],
   ["git commit -F - < ../outside.txt", "refused"],
   ["git commit *", "refused"],
   ["git -C .. status", "refused"],
@@ -618,7 +666,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   for (const command of ["git blame --contents ../outside.txt README.md", "git grep -f ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
-  assert.match(await guardWhy(args, folder, { command: 'git grep -n"$X"' }), /Write each option of git out/, "an option that the shell completes is refused with how to write it");
+  for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"']) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);
