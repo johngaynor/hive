@@ -117,7 +117,7 @@ function shown(to: string): string {
   const whole = [...to];
   const cut = whole.length > LONGEST ? `${whole.slice(0, LONGEST).join("")}…` : to;
   const signs = cut.replace(/[\t\n\r]/g, (mark) => String.fromCharCode(0x2400 + mark.charCodeAt(0))).replace(/[\u2028\u2029]/g, "�"); // plain leaves these.
-  return `"${plain(signs).replaceAll('"', '\\"')}"`;
+  return `"${plain(signs).replace(/["\\]/g, "\\$&")}"`; // Without a \ before each \ too, one before a quote would seem to end the path there.
 }
 
 /**

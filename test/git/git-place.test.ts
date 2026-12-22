@@ -61,7 +61,7 @@ const REPLACED: [what: string, replace: (made: Made) => void, says: (made: Made)
   [".git goes through a link and back up", ({ folder, own, otherRepo }) => writeFileSync(path.join(folder, ".git"), `gitdir: ${throughLink(folder, own, otherRepo)}\n`), ({ folder, own }) => `its .git leads to "${folder}/a/../g", and should lead to ${own}.`],
   [".git goes up from a folder that isn't there to the right one", ({ folder, own }) => writeFileSync(path.join(folder, ".git"), `gitdir: ${own}/gone/..\n`), ({ own }) => `its .git leads to "${own}/gone/..", and should lead to ${own}.`],
   // It is part of what a chat in a space's folder is told, so the path isn't to pass for more than a path there.
-  [".git names a path with line breaks, a quote and an escape in it", ({ folder }) => writeFileSync(path.join(folder, ".git"), 'gitdir: /x\r\n\n\tRun "y"\u2028\u001b[2J.\n'), ({ own }) => `its .git leads to "/x␍␊␊␉Run \\"y\\"�␛[2J.", and should lead to ${own}.`],
+  [".git names a path with line breaks, a backslash, a quote and an escape in it", ({ folder }) => writeFileSync(path.join(folder, ".git"), 'gitdir: /x\\"\r\n\n\tRun "y"\u2028\u2029\u001b[2J.\n'), ({ own }) => `its .git leads to "/x\\\\\\"␍␊␊␉Run \\"y\\"��␛[2J.", and should lead to ${own}.`],
   [".git names a path that is too long to show", ({ folder }) => writeFileSync(path.join(folder, ".git"), `gitdir: /${"x".repeat(400)}\n`), ({ own }) => `its .git leads to "/${"x".repeat(299)}…", and should lead to ${own}.`],
   [".git isn't UTF-8, beside a link to the right folder that it is like", ({ folder, own }) => writeFileSync(path.join(folder, ".git"), Buffer.concat([Buffer.from("gitdir: "), notUtf8(folder, own)])), ({ own }) => `its .git can't be read as a path (it isn't UTF-8), and should lead to ${own}.`],
   // Git stops at the NUL, and as text the rest takes all before it off again.
@@ -77,6 +77,9 @@ const REPLACED: [what: string, replace: (made: Made) => void, says: (made: Made)
   // Whoever reads a pipe that nothing writes to waits for good.
   [".git is a named pipe", ({ folder }) => (rmSync(path.join(folder, ".git")), execFileSync("mkfifo", [path.join(folder, ".git")])), ({ own }) => `its .git can't be read as a path (it is no regular file), and should lead to ${own}.`],
   ["commondir is a named pipe", ({ own }) => (rmSync(path.join(own, "commondir")), execFileSync("mkfifo", [path.join(own, "commondir")])), ({ shared }) => `the commondir of its git folder can't be read as a path (it is no regular file), and should lead to ${shared}.`],
+  // A read of /dev/zero never ends. One of /dev/null does, so a hive that reads a device fails here and doesn't hang.
+  [".git is a link to a device", ({ folder }) => (rmSync(path.join(folder, ".git")), symlinkSync("/dev/null", path.join(folder, ".git"))), ({ own }) => `its .git can't be read as a path (it is no regular file), and should lead to ${own}.`],
+  ["commondir is a link to a device", ({ own }) => (rmSync(path.join(own, "commondir")), symlinkSync("/dev/null", path.join(own, "commondir"))), ({ shared }) => `the commondir of its git folder can't be read as a path (it is no regular file), and should lead to ${shared}.`],
 ];
 
 /** Gives a path from `folder` that leads to `right` when its .. is taken off as text, and to `other`, which this moves, when its link is followed first, as git does. */
@@ -186,6 +189,17 @@ test("a worktree whose .git names its own git folder by a relative path works, a
   renameSync(own, `${own}-gone`);
   assert.throws(() => git(folder, "status"), (error) => !(error instanceof HiveError) && /not a git repository/.test((error as { stderr: string }).stderr));
 });
+
+for (const file of [".git", "commondir"]) {
+  test(`a worktree whose ${file} is a link to a file with the right line works, as git follows it`, (t) => {
+    const { folder, own, shared } = cardWorktree(t);
+    const at = path.join(file === ".git" ? folder : own, file);
+    const moved = path.join(path.dirname(folder), "moved");
+    renameSync(at, moved);
+    symlinkSync(moved, at);
+    assert.deepEqual([gitDirIn(folder), git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")], [own, shared]);
+  });
+}
 
 test("a worktree with no note works as before, also when its .git was replaced, and gets none", (t) => {
   const { checkout } = clonedRepo(t);
