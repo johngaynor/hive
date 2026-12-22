@@ -29,6 +29,9 @@ export interface Astray {
   unread?: string;
 }
 
+/** That hive runs no git in a worktree, since it leads to other git folders than hive noted, or its note can't be read. */
+export class NoGitThere extends HiveError {}
+
 /** The folder of ~/.hive that has the notes. */
 const PLACES = "git-places";
 
@@ -46,7 +49,7 @@ export function forgetPlace(folder: string): void {
 }
 
 /**
- * Throws a HiveError when `folder` is in a worktree that hive noted, and that no
+ * Throws a NoGitThere when `folder` is in a worktree that hive noted, and that no
  * longer leads to its git folders. It goes by the nearest folder upwards with a
  * note, whatever .git is on the way there, since git passes by one that it can't
  * use. A worktree with no note is let be, and gets none. So is a folder that
@@ -64,7 +67,7 @@ export function checkPlace(folder: string): void {
     const place = notedIn(at);
     if (place !== null) {
       const astray = leadsAstray(place);
-      if (astray !== null) throw new HiveError(refusal(place, astray));
+      if (astray !== null) throw new NoGitThere(refusal(place, astray));
       return;
     }
     if (path.dirname(at) === at) return;
@@ -129,7 +132,7 @@ function shown(to: string): string {
 
 /**
  * The note of the worktree in `folder`, a real path, or null when it has none.
- * Throws a HiveError when the note can't be read. When it can't be told whether
+ * Throws a NoGitThere when the note can't be read. When it can't be told whether
  * there is one, as when ~/.hive is closed, only a folder whose .git is a file may
  * have one: a repo's main folder, which has none, works on then.
  */
@@ -141,7 +144,7 @@ function notedIn(folder: string): GitPlace | null {
   } catch (error) {
     const isSeen = tried(() => (lstatSync(file), file)) !== null;
     if (!isSeen && !lstatSync(path.join(folder, ".git"), { throwIfNoEntry: false })?.isFile()) return null;
-    throw new HiveError(`hive runs no git in ${folder}, since its note of where the git folder is, ${file}, can't be read: ${saidBy(error)}`);
+    throw new NoGitThere(`hive runs no git in ${folder}, since its note of where the git folder is, ${file}, can't be read: ${saidBy(error)}.`);
   }
 }
 

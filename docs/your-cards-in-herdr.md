@@ -83,7 +83,7 @@ Click a **Stuck** card in Agents to go to it in the Dashboard, where it then com
 - **A box and Send,** for what the step is to do differently. Send runs `hive answer` with it in a new tab in the background, as it does for a question, and only one of Send and Resume can be on its way at a time. If it can't be sent, or hive hasn't taken it after about 20 seconds, the Dashboard says why, and keeps what you typed. A card that has been broken down, and waits only for its worktree to be cleared away, has Resume and no box.
 - **Open a terminal,** which goes to a shell in the card's folder: that of the card's own tab when it waits at its prompt there, or else a new one.
 
-A card whose run or factory can't be read has only Open a terminal, since there is nothing to resume or answer. While a card runs whose run [something other than hive changed or removed](what-an-agent-can-do.md#what-an-agent-can-do), it is **Working**, with Stop, and the line under its title says what is wrong. One whose start was cut off also has the commands that clear it away, for you to copy.
+A card whose run or factory can't be read has only Open a terminal, since there is nothing to resume or answer. While a card runs whose run [something other than hive changed or removed](what-an-agent-can-do.md#what-an-agent-can-do), it is **Working**, with Stop, and the line under its title says what is wrong. But a card in whose worktree [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do) is **Stuck**, with no Stop, also while it runs, until you have put that right. One whose start was cut off also has the commands that clear it away, for you to copy.
 
 After the cards, the same list has what `hive watch` says needs you that isn't a card:
 

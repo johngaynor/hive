@@ -118,10 +118,10 @@ function hasBranch(checkout: string, branch: string): boolean {
   return works(checkout, "show-ref", "--verify", `refs/heads/${branch}`);
 }
 
-/** What to say of a card whose worktree, in `folder`, is on no branch. */
-export function offBranch(folder: string): string {
+/** What to say of a card whose worktree, in `folder`, is on no branch. git is asked in `checkout`, which is another one of the repo when hive runs no git in the worktree. */
+export function offBranch(folder: string, checkout = folder): string {
   const own = CARD_BRANCH + path.basename(folder);
-  return `its worktree is on no branch, and needs to go back to ${hasBranch(folder, own) ? own : "its own"}`;
+  return `its worktree is on no branch, and needs to go back to ${hasBranch(checkout, own) ? own : "its own"}`;
 }
 
 /** What to say of a card whose start was cut off, and the commands that clear it away. */
