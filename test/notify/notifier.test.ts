@@ -132,9 +132,9 @@ for (const [what, steps, chat, user, sent, lines] of PAIRINGS) {
     assert.equal(mac.saved("chat"), chat === null ? null : String(chat));
     assert.equal(mac.saved("user"), user === null ? null : String(user));
     assert.deepEqual(mac.telegram.asked().filter(({ method }) => method === "sendMessage").map(({ body }) => [body.chat_id, body.text]), sent);
+    assert.equal(await notifier.stop(), 130); // Before its lines are read, since the last one can arrive here after the offset is saved. Once it has stopped, all of them have.
     assert.deepEqual(notifier.said().split("\n").filter((line) => /^(Paired|Ignored)/.test(line)), lines);
     for (const text of texts) assert.ok(!notifier.said().includes(text), `${text} is not in what the notifier said`);
-    assert.equal(await notifier.stop(), 130);
   });
 }
 
