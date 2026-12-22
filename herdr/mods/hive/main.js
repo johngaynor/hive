@@ -20,13 +20,13 @@
 // Usage section, which limits.js draws, the Work block, which work.js draws in
 // place of those three sections while the layout is
 // Work, and which layout.js has the word's view apply as Herdr starts, the Dashboard, which dashboard.js draws, the All spaces
-// tab, which all-spaces.js draws, the Routines tab, which
+// view, which all-spaces.js draws, the Routines tab, which
 // routineview.js draws, the Services tab, which
 // services-tab.js draws, the pixel hive, which
 // pixel.js draws, the Tests view, which runs.js draws, the Machines tab, which
 // machines.js draws, the Rented tab, which rented.js draws, the Factories tab, which
 // factories.js draws, and the row of tabs and icons that switches between those nine and your terminals, which views.js draws.
-// The Dashboard, All spaces, Services and Rented have a word there, and the others an icon.
+// The Dashboard, Services and Rented have a word there, the All spaces view has nothing there, and the others an icon.
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
 //

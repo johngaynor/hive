@@ -1,6 +1,7 @@
 // The row of tabs over the right side, which switches between the Dashboard, the
-// All spaces tab, which all-spaces.js draws, the Services tab and the Rented tab, which
-// rented.js draws. Those four are words. All spaces and Rented have no count, since they only show. The row looks like the row of
+// Services tab and the Rented tab, which
+// rented.js draws. Those three are words. Rented has no count, since it only shows. The All spaces view, which
+// all-spaces.js draws, is a part of the stack too, but has no tab or icon here. The row looks like the row of
 // chats, which chat.js draws. Near its end are the buttons Vibe, Work and V2,
 // which switch the layout, as layout.js does it, the one that is on lit. They are in the row of every layout, so that you can always get back.
 // At its end are seven icons, in this order: the two arrows show the Routines tab, the computer
@@ -33,8 +34,8 @@ import { seen, sent, verdict } from "./seen.js";
 import { openSettings } from "./settings.js";
 
 const STACK = "right-body";
-/** The part of the stack of each view whose tab is a word, and that word. The Services tab is `services-tab`, since `services` is the sidebar's section. The others have an icon each: `routines`, `machines`, `factories`, the Tests view, which is `runs`, since `tests` is the sidebar's section too, the terminals, which are `work`, and the pixel hive, which is `pixel`. */
-const VIEWS = { dashboard: "Dashboard", "all-spaces": "All spaces", "services-tab": "Services", rented: "Rented" };
+/** The part of the stack of each view whose tab is a word, and that word. The Services tab is `services-tab`, since `services` is the sidebar's section. The All spaces view, `all-spaces`, has neither a word nor an icon. The others have an icon each: `routines`, `machines`, `factories`, the Tests view, which is `runs`, since `tests` is the sidebar's section too, the terminals, which are `work`, and the pixel hive, which is `pixel`. */
+const VIEWS = { dashboard: "Dashboard", "services-tab": "Services", rented: "Rented" };
 
 /** The part of the stack that shows. */
 export const shown = () => find(layout(), STACK)?.active;
