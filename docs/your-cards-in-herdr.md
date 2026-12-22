@@ -411,12 +411,13 @@ Below the totals is a table with a row for each rented machine that is connected
 
 In a tab narrower than 600, the columns An hour and Up since are left out.
 
-Below the table is a chart, `Runs and machines, last 24 hours`, so that you can see when rented machines came and went, and whether they stayed long. It has only the machines so far, and not the runs:
+Below the table is a chart, `Runs and machines, last 24 hours`, so that you can see whether rented machines came when more runs waited, and whether they stood idle after that:
 
 - **It has 96 bars,** one for each quarter hour of the clock, with the one that goes on now at the right. In a tab too narrow for them, it scrolls sideways.
 - **Each bar has your own machines at the bottom,** in grey, and the rented ones on them, in the accent colour, as the legend under the chart says. Each part is the most that were connected at once in that quarter hour. Your own are those without a price, with this computer, and one that is switched off for test runs isn't counted. A rented one that is switched off is, since it still costs.
-- **The scale at the left** is in whole machines, with 0 at the bottom, and goes as high as the highest bar needs.
-- **A quarter hour with no bar** is mostly one in which no dispatcher ran. [The dispatcher keeps the figures](tests.md#taking-turns-with-the-tests) once a minute while it runs, and none are filled in later.
+- **The line over the bars is the runs of the tests,** in the colour of the text. It goes through the most that there were at once in each quarter hour, running and waiting together. A run in shards counts once for each shard that a machine has, and once while no machine has any.
+- **The scale at the left** is for both the machines and the runs, in whole numbers with 0 at the bottom, and goes as high as the highest bar or the highest point of the line needs.
+- **A quarter hour with no bar and no point of the line** is mostly one in which no dispatcher ran. The line breaks there, and a quarter hour alone between two such gaps has a small square in place of a line. [The dispatcher keeps the figures](tests.md#taking-turns-with-the-tests) once a minute while it runs, and none are filled in later.
 - **It also shows while no dispatcher runs, or it can't say.** With nothing kept of those 24 hours, the tab says `Nothing is kept of the last 24 hours yet.` in place of the chart, and when the file can't be read, `Couldn't read the last 24 hours:` and why, in red.
 
 The tab reads this as you open it, and every 15 seconds while it shows, but not while Herdr's window can't be seen. Until a read ends, the tab still shows what the last one found, also when you open it again or the window was hidden, so those figures can be old. Going to another of Herdr's tabs shows your terminals again.

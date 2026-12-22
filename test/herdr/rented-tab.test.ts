@@ -125,7 +125,7 @@ for (const [what, dispatcher] of WITH_CHART) {
     await answering(t, dispatcher);
     fakeAws(t, "never");
     const before = Date.now();
-    const lines = [[300, 1, 0], [20, 4, 6], [1, 2, 1]].map(([ago, own, rented]) => ({ time: new Date(before - ago! * 60_000).toISOString(), own: own!, rented: rented!, running: 0, waiting: 0 }));
+    const lines = [[300, 1, 0, 1, 0], [20, 4, 6, 7, 2], [1, 2, 1, 3, 0]].map(([ago, own, rented, running, waiting]) => ({ time: new Date(before - ago! * 60_000).toISOString(), own: own!, rented: rented!, running: running!, waiting: waiting! }));
     writeFileSync(dispatcherFile("load.jsonl"), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n{"time":"20`);
     const { chart } = await printed();
     const charts = [before, Date.now()].map((now) => machinesChart(lines, now)); // Another quarter hour may have begun meanwhile.
@@ -195,7 +195,7 @@ const NOW = new Date(2026, 11, 21, 19, 35).getTime();
 async function tab(t: TestContext) {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   fakeHerdr();
-  (globalThis as any).window = { paint_path: (_path: object, color: string) => ({ size_full: () => ({ kids: [], painted: color }) }) }; // Herdr's own, for the light of one that is unreachable.
+  (globalThis as any).window = { paint_path: (path: object, color: string) => ({ size_full: () => ({ kids: [], painted: color, path }) }) }; // Herdr's own, for the light of one that is unreachable and the chart's line.
   newWorld({ layout: stack("work"), tabs: [{ id: "t1", active: true }] });
   const { RentedView }: any = await import("../../herdr/mods/hive/rented.js"); // TypeScript takes it for rented.ts, which is beside it.
   const start = context();
@@ -233,10 +233,14 @@ const NOT_JSON = (() => {
   }
 })();
 
-/** A chart as rented.ts prints it: of 4 own machines and 6 rented ones now, one own one before that, no machine at all before that, and no line before. */
-const CHART = { bars: [...Array.from({ length: 93 }, () => null), { own: 0, rented: 0 }, { own: 8, rented: 0 }, { own: 32, rented: 48 }], scale: [0, 3, 6, 9, 12] };
+/** A chart as rented.ts prints it: of 4 own machines, 6 rented ones and 9 runs now, one own one and 12 runs before that, no machine and no run before that, and no line before, but for one quarter hour with 3 runs. */
+const CHART = {
+  bars: [...Array.from({ length: 90 }, () => null), { own: 0, rented: 0 }, null, null, { own: 0, rented: 0 }, { own: 8, rented: 0 }, { own: 32, rented: 48 }],
+  line: [[[94.25, 75]], [[97.5, 100], [98.5, 0], [99.5, 25]]],
+  scale: [0, 3, 6, 9, 12],
+};
 const CHART_HEAD = "Runs and machines, last 24 hours";
-const CHART_SAYS = ["0", "3", "6", "9", "12", "own machines", "rented machines"];
+const CHART_SAYS = ["0", "3", "6", "9", "12", "own machines", "rented machines", "runs, running and waiting"];
 
 const FOREVER = "until I change it";
 /** What the dropdowns and the button say when that level holds and nothing was picked. */
@@ -611,8 +615,24 @@ test("the Rented tab's chart is under the table, with its own machines at the bo
   const plot = ids.get("rented-chart-plot");
   assert.deepEqual([plot.scrollsX, plot.kids[0].leastWide], [true, 24 + 8 + 96 * 4], "each bar has 3 pixels and a gap of 1, also in a narrow tab");
   const legend = ids.get("rented-chart-legend");
-  assert.deepEqual(legend.kids.map((key: any) => [key.kids[0].fill, ...textsOf(key)]), [["muted", "own machines"], ["accent", "rented machines"]]);
-  assert.deepEqual([legend.apart, ...legend.kids.map((key: any) => [key.apart, key.kids[0].side])], [10, [6, 6], [6, 6]], "as the design's space-2_5, space-1_5 and light have them");
+  assert.deepEqual(legend.kids.map((key: any) => [key.kids[0].fill, ...textsOf(key)]), [["muted", "own machines"], ["accent", "rented machines"], ["foreground", "runs, running and waiting"]]);
+  assert.deepEqual([legend.apart, ...legend.kids.map((key: any) => [key.apart, key.kids[0].side])], [10, [6, 6], [6, 6], [6, 6]], "as the design's space-2_5, space-1_5 and light have them");
+});
+
+test("the Rented tab's chart has a line for the runs over its bars, through the points of each stretch, and a square for a point alone", async (t) => {
+  const it = await tab(t);
+  world.layout = stack("rented");
+  it.see();
+  await it.answer(says({ machines: [], cost: COST, chart: CHART }));
+  const { ids } = it.see();
+  const line = ids.get("rented-chart-line");
+  const over = ids.get("rented-chart-plot").kids[0].kids[1].kids;
+  assert.deepEqual(over.map((kid: any) => kid.elementId), ["rented-chart-well", "rented-chart-line"], "what is later is drawn over what is before it");
+  assert.ok(!("clips" in line), "a line at the top or at 0 has its whole width");
+  const [alone, stretch, ...more] = line.kids;
+  assert.deepEqual([alone.fill, alone.side, alone.atLeft, alone.atTop], ["foreground", 4, "94.25%", "75%"]);
+  assert.deepEqual([stretch.kids[0].painted, stretch.kids[0].path.through], ["foreground", [["97.5%", "100%"], ["98.5%", "0%"], ["99.5%", "25%"]]]);
+  assert.equal(more.length, 0);
 });
 
 test("the Rented tab reads as it is opened and then every 15 seconds, but not while another shows or the window is hidden", async (t) => {
