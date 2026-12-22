@@ -22,16 +22,19 @@ import { holdRun } from "../card/start.ts";
 import { hearInterrupt } from "../card/stop.ts";
 import { HiveError } from "../error.ts";
 import { startAgain } from "../git/code.ts";
+import { checkoutOf } from "../git/git.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { plain } from "../plain.ts";
 import { runToReport } from "../routine/report-card.ts";
 import { routines } from "../routine/routine.ts";
 import { readRepo } from "../repo/commands.ts";
 import { readFactory, readRoutine } from "../factory/factory.ts";
-import { factoryOf, linkedRepos, repoInSpace, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
+import { factoryOf, linkedRepos, repoInSpace, reposToWatch, spaceLabel, spaceOf, whoseFactory } from "../space/space.ts";
+import type { SpaceOfRepos } from "../space/space.ts";
 import { TRACKERS } from "../trackers/index.ts";
 import { leftOpen } from "../watch/close.ts";
 import { lockWatch, watchOf } from "../watch/file.ts";
+import { watchSpace } from "../watch/space-watch.ts";
 import type { Status } from "../watch/types.ts";
 import { keepWatch, newWatch } from "../watch/watch.ts";
 import { HIVE, checkout, commands, complain, fail, goToPicked, pickedRepo, say, setTellWatch, severalHere, tellWatch } from "./out.ts";
@@ -203,10 +206,20 @@ function watchingOf(checkout: string): string {
   return `A hive watch runs for ${repo}, and starts each issue in Todo of the Linear team ${issues} that has the ${labels} and that nothing blocks, through ${whoseFactory(factory)}.`;
 }
 
+/** Watches the repo of the checkout this is in, or in the folder of a space with several repos, each of them. */
 export async function watch(): Promise<void> {
   // The watch passes Ctrl-C on to the hives that it started, whose sessions take a few seconds to end. A second Ctrl-C doesn't wait for them. It is heard from here on, since a watch before this one may have left some running.
   const stop = new AbortController();
   process.once("SIGINT", () => stop.abort());
+  let several: SpaceOfRepos | null;
+  try {
+    several = checkoutOf(process.cwd()) === null ? reposToWatch(process.cwd()) : null; // Not severalHere, which leaves out a repo that can't be opened.
+  } catch (error) {
+    await hearInterrupt(); // A Ctrl-C reaches the git that looks at each repo too, and may be all that went wrong.
+    if (stop.signal.aborted) process.exit(130);
+    throw error;
+  }
+  if (several !== null) process.exit(await watchSpace(several, { say, complain })); // It hears each Ctrl-C itself, also one that came just now, since nothing is waited for in between.
   /** What `ask` gives. A Ctrl-C reaches its git and its ps too, so when one has come, that may be all that went wrong, and it is asked again. */
   const evenIfStopped = async <T>(ask: () => T): Promise<T> => {
     try {

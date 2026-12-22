@@ -2,12 +2,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { Handoff } from "../../src/card/run-types.ts";
-import { git } from "../../src/git/git.ts";
-import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
+import { read } from "../../src/files.ts";
+import { fileOf, git } from "../../src/git/git.ts";
+import { holder } from "../../src/lock.ts";
+import { lockRun, outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { ghPull, leaveSpace, linearWith, until } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, DONE, NEXT, REVIEWED, asks, chain, didFor, fixed, folderOf, handoff, idle, sliced, slicing, waitingClaude, watched } from "../fake-watch.ts";
@@ -40,6 +42,40 @@ for (const [handoffs, step] of CARRIED_ON) {
     assert.equal(status!.needsYou, false);
     assert.deepEqual(calls().map(({ cwd }) => cwd), [folder]);
   });
+}
+
+/** Starts a hive watch as a process of its own. What it prints goes to the file `said`, beside the checkout. */
+function watchApart(checkout: string) {
+  const said = path.join(path.dirname(checkout), "watch-said.txt");
+  const to = openSync(said, "w");
+  const first = spawn(process.execPath, [path.join(import.meta.dirname, "../../src/cli.ts"), "watch"], { cwd: checkout, stdio: ["ignore", to, to], detached: true });
+  closeSync(to);
+  return { first, said };
+}
+
+/** Waits until the session of the card in `folder` has `started`. When that takes too long, it fails with what the watch and the card's own hive said, and with the process that has the card, as its lock names it and as ps has it by now, since a card is only handed over when those two are the same. */
+async function untilAtWork(started: () => boolean, folder: string, said: string, seconds?: number): Promise<void> {
+  try {
+    await until("its session is at work", started, seconds);
+  } catch (error) {
+    const tell = (what: string, ask: () => string | null) => {
+      try {
+        return `${what}:\n${ask()?.trim() ?? "(there is no such file)"}`;
+      } catch (wrong) {
+        return `${what}:\n(it can't be told: ${(wrong as Error).message})`; // Why the wait failed is still said.
+      }
+    };
+    const lock = () => read(fileOf(folder, "hive-run.lock"));
+    assert.fail(
+      [
+        (error as Error).message,
+        tell("The watch said", () => read(said)),
+        tell("The card's own hive said", () => read(outputOf(folder))),
+        tell("Its lock names", lock),
+        tell("ps now has that process as", () => holder(parseInt(lock() ?? ""))),
+      ].join("\n"),
+    );
+  }
 }
 
 interface TakenOver {
@@ -91,8 +127,8 @@ for (const { what, noSpace = false, handoffs, claude, pull, stands, told, noted,
     const issue = "https://linear.app/acme/issue/LAB-13";
     saveRun({ ...readRun(folder)!, card: `LAB-13 A card\n\nLink: ${issue}`, issue, byWatch: true });
     const { started, finish } = waitingClaude(t);
-    const first = spawn(process.execPath, [path.join(import.meta.dirname, "../../src/cli.ts"), "watch"], { cwd: checkout, stdio: "ignore", detached: true });
-    await until("its session is at work", started);
+    const { first, said } = watchApart(checkout);
+    await untilAtWork(started, folder, said);
     remember();
     first.kill("SIGKILL");
     await once(first, "exit");
@@ -117,6 +153,29 @@ for (const { what, noSpace = false, handoffs, claude, pull, stands, told, noted,
     assert.deepEqual(linear.changes(), typeof changes === "function" ? changes(checkout) : changes);
   });
 }
+
+test("when a card's session isn't at work in time, the wait for it says what the watch and the card's own hive said, and who has the card", async (t) => {
+  const { checkout, folder } = watched(t, REVIEW_DONE, [""], 1);
+  saveRun({ ...readRun(folder)!, byWatch: true });
+  const { first, said } = watchApart(checkout);
+  const stopped = "a-card: pr stopped: the session ended with no answer";
+  await until("the watch says that the session ended", () => readFileSync(said, "utf8").includes(stopped), 30);
+  const free = lockRun(folder)!;
+  await assert.rejects(untilAtWork(() => false, folder, said, 0.1), ({ message }: Error) => {
+    const [waited, watchSaid, hiveSaid, lock, now] = message.split(/^(?:The watch said|The card's own hive said|Its lock names|ps now has that process as):$/m);
+    assert.equal(waited, "waited too long until its session is at work\n");
+    assert.match(watchSaid!, /^\nWatching every card of /);
+    assert.ok(watchSaid!.includes(stopped));
+    assert.match(hiveSaid!, /the session ended with no answer/);
+    assert.match(lock!, new RegExp(`^\\n${process.pid} .*\\d{4}\\n$`));
+    assert.equal(now, lock!.trimEnd());
+    return true;
+  });
+  free();
+  remember();
+  first.kill("SIGKILL");
+  await once(first, "exit");
+});
 
 test("a card that a merge started says why its session ended, until another hive has run it",async (t) => {
   const { checkout, watch, calls, go } = chain(t, [NEXT], { claude: [""], code: 1 });
