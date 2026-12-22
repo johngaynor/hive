@@ -100,17 +100,21 @@ for (const [what, damage] of DAMAGED) {
   });
 }
 
-/** Each row is something in an import's workerDefaults that an older hive let through: what the records of that hive went by, what takes the place of the end of its harness, and the problem. */
-const LET_THROUGH: [what: string, records: string, end: string, problem: string][] = [
-  ["names a runner", "1", 'model: "" }\n  runner: big', "it names a runner, and hive runs every agent on this computer"],
-  ["has harness.auth", "3",'model: "", auth: { source: environment } }', "its harness has auth, which hive can't carry out yet"],
+/** Gives the harness of an import's workerDefaults another end. */
+const harnessEnd = (end: string) => (factory: string) => swap(factory, "factory.yaml", 'model: "" }', end);
+
+/** Each row is something in an import that an older hive let through and that doesn't go into the expanded factory, so that hive made the same one of an import without it: what the records of that hive went by, how the import gets it, and the problem. */
+const LET_THROUGH: [what: string, records: string, change: (factory: string) => void, problem: string][] = [
+  ["names a runner in workerDefaults", "1", harnessEnd('model: "" }\n  runner: big'), "factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer"],
+  ["has harness.auth in workerDefaults", "3", harnessEnd('model: "", auth: { source: environment } }'), "factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet"],
+  ["has a wrong declaration in a worker that isn't selected", "4", (factory) => writeWorker(factory, "other", "description: Theirs.", "<slot/>"), "workers/other/worker.md: its tag <slot/> has no name"],
 ];
 
-for (const [what, records, end, problem] of LET_THROUGH) {
-  test(`a factory that an older hive expanded, whose import ${what} in workerDefaults, is refused all the same`, (t) => {
+for (const [what, records, change, problem] of LET_THROUGH) {
+  test(`a factory that an older hive expanded, whose import ${what}, is refused all the same`, (t) => {
     const { folder, commit } = strictOf(t);
-    const plain = expanded(folder); // The import's workerDefaults don't go into it, so an older hive made the same one of such an import.
-    const sha = commit((work) => swap(path.join(work, "factories/default"), "factory.yaml", 'model: "" }', end));
+    const plain = expanded(folder); // What the row adds doesn't go into it, so an older hive made the same one of an import with it.
+    const sha = commit((work) => change(path.join(work, "factories/default")));
     strict(folder, sha);
     // The record is named as that hive named it, by what its records went by and the factory's own files.
     const files = createHash("sha256");
@@ -122,7 +126,7 @@ for (const [what, records, end, problem] of LET_THROUGH) {
     writeFileSync(path.join(path.dirname(plain), `${record}.json`), JSON.stringify(path.basename(plain)));
     assert.throws(() => expanded(folder), (error) => {
       assert.ok(error instanceof FactoryError, String(error));
-      assert.deepEqual(error.problems, [`imports/base.yaml: the factory in factories/default of acme/parts at ${sha} can't be used:`, `imports/base.yaml: factory.yaml workerDefaults: ${problem}`]);
+      assert.deepEqual(error.problems, [`imports/base.yaml: the factory in factories/default of acme/parts at ${sha} can't be used:`, `imports/base.yaml: ${problem}`]);
       return true;
     });
   });
@@ -448,6 +452,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: factory.yaml plan: it goes to nowhere, which isn't a step`, `${BASE}: factory.yaml plan: its x-web must be true or false`],
     },
   ],
+  ["imports a factory with a wrong declaration in a prompt", { shared: write("stages/plan.md", "<slot/>"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: stages/plan.md: its tag <slot/> has no name`] }],
   [
     "has hooks and imports a factory with an import file with a problem",
     {
