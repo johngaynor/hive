@@ -35,7 +35,7 @@ trap 'rm -rf -- "$work"' EXIT
 # Runs a command, and when it fails, whatever the reason, runs it again every 10
 # seconds until it works or 5 minutes have gone by. A new machine may still be
 # updating itself, and apt fails at once when another apt has the lock on its
-# package lists: the option below has it wait for dpkg's locks alone.
+# package lists: the option in apt_get has it wait for dpkg's locks alone.
 patiently() {
   sudo true # So that a user who can't use sudo hears so at once.
   local deadline=$((SECONDS + 300))
@@ -51,7 +51,12 @@ patiently() {
 
 # Runs apt-get, which then never asks anything.
 apt_get() {
-  patiently sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 --yes "$@"
+  sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 --yes "$@"
+}
+
+# Installs packages from new package lists. Both are one try, since an update can end with 0 and yet have fetched nothing.
+update_and_install() {
+  apt_get update && apt_get install "$@"
 }
 
 # Says "installed" and the version of a package, when it is installed.
@@ -64,8 +69,7 @@ for package in git curl ca-certificates; do
   [[ $(state_of "$package") == "installed "* ]] || missing+=("$package")
 done
 if [ ${#missing[@]} -gt 0 ]; then
-  apt_get update
-  apt_get install "${missing[@]}"
+  patiently update_and_install "${missing[@]}"
 fi
 
 # Each download is whole before any of it is run, so that one that breaks off runs nothing.
@@ -73,15 +77,27 @@ download() {
   curl --fail --silent --show-error --location --retry 3 --output "$2" "$1"
 }
 
+# Runs NodeSource's script, which adds its packages to apt's and runs apt itself.
+# Its exit code alone doesn't tell whether that worked, so this fails unless apt
+# then offers the right Node, and not Ubuntu's own.
+add_nodesource() {
+  sudo env DEBIAN_FRONTEND=noninteractive bash "$work/nodesource.sh" || return 1
+  local offers
+  offers=$(LC_ALL=C apt-cache policy nodejs) || return 1
+  [[ $offers == *"Candidate: $node_major."* ]] && return
+  echo "NodeSource's script has run, but apt doesn't offer Node $node_major." >&2
+  return 1
+}
+
 if [[ $(state_of nodejs) != "installed $node_major."* ]]; then
   download "https://deb.nodesource.com/setup_$node_major.x" "$work/nodesource.sh"
-  patiently sudo env DEBIAN_FRONTEND=noninteractive bash "$work/nodesource.sh" # Adds NodeSource's packages to apt's, and runs apt itself.
-  apt_get install nodejs
+  patiently add_nodesource
+  patiently apt_get install nodejs
 fi
 
 # Ubuntu's own just is too old to read hive's justfile.
 if [[ $(state_of just) == "installed "* ]]; then
-  apt_get remove just
+  patiently apt_get remove just
 fi
 if [ "$(/usr/local/bin/just --version 2> /dev/null || true)" != "just $just_version" ]; then
   archive=just-$just_version-$arch-unknown-linux-musl.tar.gz
