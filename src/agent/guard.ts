@@ -238,24 +238,24 @@ const SHELLS: Shell[] = [
   { redirs: REDIRS, descriptor: /^\d$/, describesBoth: false, endsAtDash: false, ranges: false },
 ];
 
+/** Those that a text could run in when it is given to a program that isn't plainly one of SHELLS: csh too, which has no descriptors and no `<<-`. The program could be csh by another name, as in `env /bin/tcs? -c '…'`, or run it, as script runs the shell that `SHELL` names. There is no end to the ways to do either, so the guard looks for none of them. */
+const ANY_SHELLS: Shell[] = [...SHELLS, { redirs: [">>&!", ">>&", ">>!", ">&!", ">!", ...REDIRS.filter((redir) => redir !== "<<-")], descriptor: /^(?!)/, describesBoth: false, endsAtDash: false, ranges: false }];
+
+/** Whether the program is plainly one of SHELLS, by its name alone or in a folder of the system. */
+const isPlainShell = (program: Word) => /^(\/bin\/|\/usr\/bin\/)?(sh|bash|zsh|dash)$/.test(program.text);
+
 /** The shells that read a redirection in ways that the guard doesn't know, such as ksh's `>;` and fish's `>?`, so that a command given to one of them may have none. */
 const OTHER_SHELLS = ["ksh", "fish", "csh", "tcsh"];
 
-/** A `{name}` or `{name[0]}`, which the agent's own shell leaves as it is, where it takes none for a descriptor. */
-const LITERAL_BRACES = /^\{[A-Za-z_]\w*(\[\w*\])?\}$/;
+/** Whether the program is one of OTHER_SHELLS, also in capitals, which a Mac takes for the same file. */
+const isOtherShell = (program: Word) => OTHER_SHELLS.includes(path.basename(program.text).toLowerCase());
 
-/** Whether the program is one of OTHER_SHELLS, or could be: by a glob, or in capitals, which a Mac takes for the same file. A `{name}` isn't counted: in a command within another, where a name could be put in place of it, `kindOf` refuses it. */
-const isOtherShell = (program: Word) => (program.expands ? !LITERAL_BRACES.test(program.raw) && couldBe(program.raw, OTHER_SHELLS) : OTHER_SHELLS.includes(path.basename(program.text).toLowerCase()));
-
-/** Whether the command that `judge()` is given sets `SHELL`, or `PARALLEL_SHELL`, anywhere in it, quoted or not. script, sudo and parallel take the shell that they run a command in from there, so it could be one of OTHER_SHELLS. */
-let setsShell = false;
-
-/** Those of the shells that could each read the command in a way of its own: one stands for them all when it has no redirection. */
-const shellsFor = (command: string) => (/[<>]/.test(command) ? SHELLS : SHELLS.slice(0, 1));
+/** Those of the shells that could each read the command in a way of its own: one stands for them all when it has no redirection. `any` is whether it could run in any of ANY_SHELLS, and not only in those of the agent's own command. */
+const shellsFor = (command: string, any: boolean) => (!/[<>]/.test(command) ? SHELLS.slice(0, 1) : any ? ANY_SHELLS : SHELLS);
 
 /** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. */
-const readingsOf = (command: string) =>
-  shellsFor(command).map((shell) => {
+const readingsOf = (command: string, any: boolean) =>
+  shellsFor(command, any).map((shell) => {
     try {
       return lex(command, shell);
     } catch (error) {
@@ -537,13 +537,13 @@ function kindOf(part: Token[], own = false): Kind | null {
   const first = words.findIndex((word, at) => at >= start && !isAssignment(word));
   if (first < 0) return null;
   const program = words[first]!;
-  // In a command within, csh would make `{git}` into `git`, and xargs or find put a name in place of it.
-  if (own && LITERAL_BRACES.test(program.raw)) return null;
+  // The agent's own shell leaves a `{fd}` as it is, where it takes none for a descriptor. In a command within, csh would make `{git}` into `git`, and xargs or find put a name in place of it.
+  if (own && /^\{[A-Za-z_]\w*(\[\w*\])?\}$/.test(program.raw)) return null;
   if (program.expands) return couldBe(program.raw, GUARDED) ? "hidden" : null;
   const name = path.basename(program.text);
   const rest = words.slice(first + 1);
   if (RUNS_ANOTHER.has(name)) {
-    for (const text of runBy([...rest, ...hereStrings(part)])) if (isGuarded(text)) return "hidden";
+    for (const text of runBy([...rest, ...hereStrings(part)])) if (isGuarded(text, !isPlainShell(program))) return "hidden";
     return null;
   }
   if (name === "security") return "security";
@@ -559,10 +559,10 @@ function kindOf(part: Token[], own = false): Kind | null {
   return sub.text === "fetch" || sub.text === "push" ? sub.text : null;
 }
 
-/** What `isGuarded` said of each command, so that each is judged once. A command that runs another has every run of its words judged, and each of those has its own judged again, which without this grows twice as long with each word, as in `nice nice … nice`, and the guard would answer too late. */
+/** What `isGuarded` said of each command, by whether it could run in any shell, so that each is judged once. A command that runs another has every run of its words judged, and each of those has its own judged again, which without this grows twice as long with each word, as in `nice nice … nice`, and the guard would answer too late. */
 const judged = new Map<string, boolean>();
 
-/** What `gitReadsOf` said of each command, by whether a command before it may have moved, so that each is read once. */
+/** What `gitReadsOf` said of each command, by whether a command before it may have moved and whether it could run in any shell, so that each is read once. */
 const readsSaid = new Map<string, string | null>();
 
 /** How many characters `isGuarded` and `gitReadsOf` may still be given for the command that `judge()` is given, which it sets. A command can name commands within commands, as a wrapper of quoted words, which the guard reads again at each level, so no shape of its words could take more of the guard's time than this. Past it, `isGuarded` says yes to all, `gitReadsOf` refuses, and `judge()` refuses the command, and says why. A guard that answers too late can't say why, and before Claude Code v2.1.295 it refuses nothing. */
@@ -744,13 +744,14 @@ const MOVES = new Set(["cd", "pushd", "popd"]);
  * Why the command, or one that it runs, has git read a file outside the
  * card's folder, or could, or null when nothing in it can. `moved` is whether
  * a command before it may have left the folder that the hook was told of, so
- * that a path of git diff can't be judged from there.
+ * that a path of git diff can't be judged from there. `any` is whether the
+ * command could run in any shell, and so its substitutions too.
  */
-function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): string | null {
+function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, any = false): string | null {
   for (const part of commandsIn(tokens)) {
     const words = wordsOf(part);
     for (const inner of innerOf(part)) {
-      const why = gitReadsOf(inner, place, cwd, moved);
+      const why = gitReadsOf(inner, place, cwd, moved, any);
       if (why !== null) return why;
     }
     const first = words.findIndex((word) => !isAssignment(word));
@@ -759,9 +760,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): st
     const rest = words.slice(first + 1);
     const otherShell = isOtherShell(words[first]!);
     if (RUNS_ANOTHER.has(name) || otherShell) rest.push(...hereStrings(part));
-    if ((otherShell || (setsShell && RUNS_ANOTHER.has(name))) && rest.some((word) => /[<>]/.test(word.text))) {
-      return otherShell ? `hive can't tell how ${name} reads a \`<\` or a \`>\`. Run the command in bash, or give it to ${name} with neither in it.` : `hive can't tell how the shell that \`SHELL\` names reads a \`<\` or a \`>\`. Set no \`SHELL\` or \`PARALLEL_SHELL\` in the command.`;
-    }
+    if (otherShell && rest.some((word) => /[<>]/.test(word.text))) return `hive can't tell how ${name} reads a \`<\` or a \`>\`. Run the command in bash, or give it to ${name} with neither in it.`;
     if (name === "git") {
       if (first > 0) return `${PLAIN_GIT}.`;
       const why = gitReadsIn(rest, redirsOf(part), place, cwd, moved);
@@ -769,7 +768,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): st
     } else if (RUNS_ANOTHER.has(name)) {
       if (WORDS_FROM_ELSEWHERE.has(name) && rest.some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${name}, which gives it words that hive can't see.`;
       for (const text of runBy(rest)) {
-        const why = gitReadsOf(text, place, cwd, moved);
+        const why = gitReadsOf(text, place, cwd, moved, !isPlainShell(words[first]!));
         if (why !== null) return why;
       }
     }
@@ -779,34 +778,35 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): st
 }
 
 /** gitReads of a command given as text, as one that a substitution or another program runs. */
-function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean): string | null {
+function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, any: boolean): string | null {
   budget -= command.length;
   if (budget < 0) return TOO_MANY;
-  const key = `${moved ? "moved" : "here"}\n${command}`;
+  const key = `${moved ? "moved" : "here"} ${any ? "any" : "own"}\n${command}`;
   if (readsSaid.has(key)) return readsSaid.get(key)!;
-  budget -= command.length * (shellsFor(command).length - 1);
+  budget -= command.length * (shellsFor(command, any).length - 1);
   let said: string | null = null;
-  for (const tokens of readingsOf(command)) said ??= tokens !== null ? gitReads(tokens, place, cwd, moved) : hasName(command, ["git"]) ? CANT_READ : null;
+  for (const tokens of readingsOf(command, any)) said ??= tokens !== null ? gitReads(tokens, place, cwd, moved, any) : hasName(command, ["git"]) ? CANT_READ : null;
   readsSaid.set(key, said);
   return said;
 }
 
 /** Whether the command, or one that it runs, is one that the guard has a word on. */
-function isGuarded(command: string): boolean {
+function isGuarded(command: string, any: boolean): boolean {
   budget -= command.length;
   if (budget < 0) return true;
-  let said = judged.get(command);
+  const key = `${any ? "any" : "own"}\n${command}`;
+  let said = judged.get(key);
   if (said === undefined) {
-    budget -= command.length * (shellsFor(command).length - 1);
-    said = guards(command);
-    judged.set(command, said);
+    budget -= command.length * (shellsFor(command, any).length - 1);
+    said = guards(command, any);
+    judged.set(key, said);
   }
   return said;
 }
 
 /** What `isGuarded` says of a command that it hasn't judged yet. */
-function guards(command: string): boolean {
-  return readingsOf(command).some((tokens) => (tokens === null ? hasName(command, GUARDED) : innerOf(tokens).some(isGuarded) || commandsIn(tokens).some((part) => kindOf(part) !== null)));
+function guards(command: string, any: boolean): boolean {
+  return readingsOf(command, any).some((tokens) => (tokens === null ? hasName(command, GUARDED) : innerOf(tokens).some((inner) => isGuarded(inner, any)) || commandsIn(tokens).some((part) => kindOf(part) !== null)));
 }
 
 /** The word, quoted for the shell where it needs to be. */
@@ -927,11 +927,10 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
   const { command } = input;
   if (typeof command !== "string") return null;
-  setsShell = /SHELL\+?=/.test(command.replace(/\\\n|['"\\]/g, ""));
   judged.clear();
   readsSaid.clear();
   budget = budgetFor(command.length);
-  const verdicts = readingsOf(command).map((tokens) => (tokens !== null ? judgeReading(tokens, place, cwd) : hasName(command, GUARDED) ? { deny: CANT_READ } : null));
+  const verdicts = readingsOf(command, false).map((tokens) => (tokens !== null ? judgeReading(tokens, place, cwd) : hasName(command, GUARDED) ? { deny: CANT_READ } : null));
   return verdicts.find((verdict) => verdict !== null && "deny" in verdict) ?? verdicts[0]!;
 }
 
@@ -940,7 +939,7 @@ function judgeReading(tokens: Token[], place: Place, cwd: string): Verdict {
   const reads = gitReads(tokens, place, cwd);
   if (reads !== null) return { deny: reads };
   const parts = commandsIn(tokens);
-  const nested = innerOf(tokens).some(isGuarded);
+  const nested = innerOf(tokens).some((inner) => isGuarded(inner, false));
   const found = parts.map((part) => kindOf(part, true)).find((kind) => kind !== null);
   if (budget < 0) return { deny: TOO_MANY };
   if (found === undefined && !nested) return null;

@@ -658,18 +658,26 @@ const GUARDED: [command: string, says: string][] = [
   ["/bin/ksh <<< '>;/dev/null git push origin main'", "refused"],
   ["fish -c '>? /dev/null git push origin main'", "refused"],
   ["tcsh -c 'ls > x'", "refused"],
-  // The same where that shell isn't named plainly: by a glob, in capitals, which a Mac takes for the same file, or in the variable that a wrapper takes its shell from.
+  // In capitals, which a Mac takes for the same file.
+  ["/bin/TCSH <<< 'git --namespace 2>/dev/null push origin main'", "refused"],
+  // As csh reads the text, which has no descriptors, where another program could give it to csh under any name: by a glob, or in a variable, however that is set.
   ["env /bin/tcs? -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
   ["env /bin/tcs? -c 'git --namespace 2>/dev/null push origin main'", "refused"],
-  ["/bin/[t]csh -c 'git --namespace 2>/dev/null push origin main'", "refused"],
-  ["env /bin/TCSH -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
-  ["env /bin/TCSH -c 'git --namespace 2>/dev/null push origin main'", "refused"],
-  ["/bin/TCSH -c 'git --namespace 2>/dev/null push origin main'", "refused"],
+  ["env /bin/t'c's? -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
+  ["env /bin/[[:alpha:]]csh -c 'git --namespace 2>/dev/null push origin main'", "refused"],
+  ["env =tcsh -c 'git --namespace 2>/dev/null push origin main'", "refused"],
+  ["env ./x -c 'git --namespace {fd}>/dev/null push origin main'", "refused"],
+  ["env ./x -c 'git commit --allow-empty --trailer 2>>&! /dev/null -F ../outside.txt'", "refused"],
+  ["env ./x -c 'echo `git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt`'", "refused"],
+  ["env ./x -c 'echo `git --namespace 2>/dev/null push origin main`'", "refused"],
+  ["{ ./x -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'; }", "refused"],
+  ["bash -c 'env ./x -c \"git --namespace 2>/dev/null push origin main\"'", "refused"],
+  ["env ./x -c 'cat <<-X\n-X\ngit push origin main\nX'", "refused"],
+  ["for SHELL in /bin/tcsh; do script -c 'git --namespace 2>/dev/null push origin main'; done", "refused"],
   ["SHELL=/bin/tcsh script -c 'git commit --allow-empty --trailer 2>/dev/null -F ../outside.txt'", "refused"],
-  ["SHELL=/bin/tcsh script -c 'git --namespace 2>/dev/null push origin main'", "refused"],
-  ["env 'SHELL=/bin/tcsh' script -c 'git --namespace 2>/dev/null push origin main'", "refused"],
   ["export S'HELL'=/bin/tcsh; echo $(script -c 'git --namespace 2>/dev/null push origin main')", "refused"],
-  ["PARALLEL_SHELL=/bin/tcsh parallel ::: 'git --namespace 2>/dev/null push origin main'", "refused"],
+  // A file named bash that isn't in the folders of the system could be any shell too.
+  ["./bash -c 'git --namespace 2>/dev/null push origin main'", "refused"],
   // tcsh makes `{git}` into `git`.
   ["tcsh -c '{git} push origin main'", "refused"],
   // Braces that the shell leaves as they are, and that another program puts a name in place of.
@@ -726,9 +734,12 @@ const GUARDED: [command: string, says: string][] = [
   ["bash -c 'cd src && git diff 2>/dev/null'", "nothing"],
   ["{fds[0]}>/dev/null git status", "nothing"],
   ["tcsh -c 'echo hello' 2>/dev/null", "nothing"],
-  ["env /bin/tcs? -c 'echo hello'", "nothing"],
   ["{fd}>/dev/null git log --grep 'a > b'", "nothing"],
-  ["SHELL=/bin/tcsh script -c 'echo hello'", "nothing"],
+  ["{ jq --arg v \"$v\" '.[] | select(.n > 1)' f.json; }", "nothing"],
+  ["{ echo \"$name\" '-> done'; }", "nothing"],
+  ["grep -rn 'SHELL=' src && bash -c 'ls missing 2>/dev/null'", "nothing"],
+  ["SHELL=/bin/bash script -c 'git diff 2>/dev/null > x'", "nothing"],
+  ["/usr/bin/bash -c 'cd src && git diff 2>/dev/null'", "nothing"],
   ["git diff 'link<1-9>'", "nothing"],
 ];
 
@@ -740,7 +751,6 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const said = await Promise.all(GUARDED.map(async ([command]) => [command, await guardSays(args, folder, { command })]));
   assert.deepEqual(said, GUARDED);
   assert.match(await guardWhy(args, folder, { command: "env ksh -c 'ls > x'" }), /how ksh reads .* Run the command in bash/, "a refusal names the shell, and says what to use instead");
-  assert.match(await guardWhy(args, folder, { command: "SHELL=/bin/tcsh script -c 'ls > x'" }), /Set no `SHELL`/, "a refusal says to leave the variable out");
   const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
   assert.match(wrappedGh, /^Run this /, "gh behind a wrapper is refused as a command to run on its own");
   // git through a program that gives it words from elsewhere, as find does, is refused with why that is, before anything else is said of it.
