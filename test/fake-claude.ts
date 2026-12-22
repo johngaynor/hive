@@ -24,6 +24,11 @@ const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
 process.env.HOME = home;
 process.on("exit", () => rmSync(home, { recursive: true }));
 
+// Most of the time that hive takes to start goes to node loading its modules, so each hive that a test starts reads them from what the ones before it compiled. It isn't in the home folder, since tests look at what that holds.
+const compiled = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-compiled-")));
+process.env.NODE_COMPILE_CACHE = compiled;
+process.on("exit", () => rmSync(compiled, { recursive: true, force: true }));
+
 // Whoever runs the tests may have a key in the keychain. This one holds none, unless a test puts fakeKeychain before it.
 const bin = path.join(home, "bin");
 mkdirSync(bin);
