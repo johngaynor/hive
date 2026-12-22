@@ -1,9 +1,12 @@
 // How much of their time the rented machines had a run, and what the time with
-// none cost, as hive rent usage prints it. It goes only by the lines that the
-// dispatcher adds to ~/.hive/rented.jsonl, so it needs neither that nor AWS.
+// none cost, as hive rent usage prints it. The figures go only by the lines that
+// the dispatcher adds to ~/.hive/rented.jsonl. Below them it says which time they
+// leave out, for which it also reads the machines that were up when the
+// dispatcher last saved ~/.hive/dispatcher/up. It asks neither the dispatcher
+// nor AWS.
 
 import { table } from "./compute.ts";
-import { endedStretches, partSince, startOf } from "./rented.ts";
+import { endedStretches, partSince, savedTimes, startOf } from "./rented.ts";
 import type { Stretch } from "./rented.ts";
 
 /** The columns, each with how many days it goes back, today included. */
@@ -51,12 +54,31 @@ export function usageAt(stretches: Stretch[], now: number): Sums[] | null {
   });
 }
 
-/** What hive rent usage prints. It throws a HiveError when the lines can't be read. */
+/** How many stretches of the longest period by `now` are from before hive kept the runs, and what they cost within it, in dollars. */
+export function beforeAt(stretches: Stretch[], now: number): { count: number; cost: number } {
+  const start = startOf(LONGEST, now);
+  const old = stretches.filter((stretch) => stretch.busy === undefined && partSince(start, stretch) > 0);
+  return { count: old.length, cost: old.reduce((sum, stretch) => sum + partSince(start, stretch) * stretch.cost, 0) };
+}
+
+const dollars = (amount: number) => `$${amount.toFixed(2)}`;
+
+/** What hive rent usage prints: the figures, and which time they leave out. It throws a HiveError when the lines can't be read, or when there are figures and the file of the machines that were up can't be. */
 export function usageText(now = Date.now()): string {
-  const periods = usageAt(endedStretches(), now);
-  if (periods === null) return "No rented machine's time has been counted yet. From now on, each one's is once it has left.";
+  const stretches = endedStretches();
+  const periods = usageAt(stretches, now);
+  const { count, cost } = beforeAt(stretches, now);
+  const notes: string[] = [];
+  if (count === 1) notes.push(`1 stretch from before hive kept this isn't counted. It cost ${dollars(cost)}.`);
+  if (count > 1) notes.push(`${count} stretches from before hive kept this aren't counted. They cost ${dollars(cost)}.`);
+  if (periods !== null && savedTimes().some(({ price }) => price !== null)) notes.push("Machines that are still up count once they have left.");
+  const figures = periods === null ? "No rented machine's time has been counted yet. From now on, each one's is once it has left." : figuresText(periods);
+  return [figures, ...(notes.length === 0 ? [] : ["", ...notes])].join("\n");
+}
+
+/** The table of what the rented machines did in each period, with its title. */
+function figuresText(periods: Sums[]): string {
   const row = (name: string, cell: (sums: Sums) => string) => [name, ...periods.map(cell)];
-  const dollars = (amount: number) => `$${amount.toFixed(2)}`;
   const rows = [
     ["", ...PERIODS.map(([name]) => name)],
     row("Up (hours)", ({ up }) => up.toFixed(2)),
