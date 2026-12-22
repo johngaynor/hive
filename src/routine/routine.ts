@@ -220,6 +220,7 @@ async function ask(routine: Routine, folder: string, commit: string, given: Give
     const { answer } = await runSession({
       folder,
       model: step.model,
+      effort: agent.effort,
       prompt: routinePrompt(agent, folder),
       message: messageOf(step, commit, given),
       answer: answerShape(step),

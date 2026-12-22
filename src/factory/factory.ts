@@ -38,6 +38,8 @@ export interface Agent {
   prompt: string;
   /** The model it runs on. Empty leaves the choice to Claude Code. */
   model: string;
+  /** How hard it thinks, one of EFFORTS, at each step that it does. Empty leaves the choice to Claude Code. */
+  effort: string;
   /** Its role in the factory, as OFS's `workerRole` gives it, such as `foreman` or `review`. It is `custom` where the worker gives none, as OFS says. */
   role: string;
 }
@@ -137,13 +139,25 @@ export function readFactory(folder: string): Factory {
   const { name, repositories, workerDefaults = {}, blueprint } = spec.data as OfsFactory;
   if (blueprint === undefined) throw new FactoryError(folder, [`${SPEC}: it has no blueprint, so there are no steps to run`]);
 
+  /** The effort in `harness`, or `inherited` where it doesn't have the key. OFS has null and an empty text clear what is inherited. */
+  const effortOf = (harness: OfsModel["harness"], where: string, inherited: string): string => {
+    if (harness === undefined || !Object.hasOwn(harness, "reasoningLevel")) return inherited;
+    const effort = harness.reasoningLevel ?? "";
+    if (effort !== "" && !EFFORTS.includes(effort)) {
+      problems.push(`${where}: its reasoningLevel is ${JSON.stringify(effort)}, and hive can only give ${EFFORTS.slice(0, -1).join(", ")} or ${EFFORTS.at(-1)}`);
+    }
+    return effort;
+  };
+  const defaultEffort = effortOf(workerDefaults.harness, `${SPEC} workerDefaults`, "");
+
   const agents: Record<string, Agent> = {};
   for (const { name: worker, settings: passed, prompt } of workers) {
     const settings = passed as OfsWorker;
     const harness = settings.harness?.type ?? workerDefaults.harness?.type ?? HARNESS;
     if (harness !== HARNESS) problems.push(`workers/${worker}: it runs on ${harness}, and hive can only run ${HARNESS}`);
     const model = settings.harness?.model ?? settings.model ?? workerDefaults.harness?.model ?? workerDefaults.model ?? "";
-    agents[worker] = { name: worker, description: settings.description ?? "", prompt: filled(prompt, `workers/${worker}/worker.md`, problems), model, role: settings.workerRole ?? "custom" };
+    const effort = effortOf(settings.harness, `workers/${worker}`, defaultEffort);
+    agents[worker] = { name: worker, description: settings.description ?? "", prompt: filled(prompt, `workers/${worker}/worker.md`, problems), model, effort, role: settings.workerRole ?? "custom" };
   }
   const checkAgent = (worker: string, where: string) => {
     if (!Object.hasOwn(agents, worker)) problems.push(`${where}: there is no agent ${worker} in workers/`);
@@ -389,6 +403,8 @@ const EXTENDS = "it extends a shared blueprint, which hive can't read yet";
 const EXTENDS_BLUEPRINT = `${SPEC} blueprint: ${EXTENDS}`;
 /** The one harness, OFS's word for the program an agent runs in, that the engine can start. */
 const HARNESS = "claude-code";
+/** What a `reasoningLevel` can be, in the order that a refusal names them: the levels that `claude --effort` takes, but for `ultracode`, which is more than a level. */
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 /** The factory.yaml in `folder`, read once, with `reader`, and what its schema and hive's version of it refuse. */
 export function readSpec(folder: string, reader: Reader = readFile): { data: unknown; problems: string[] } {
@@ -475,10 +491,10 @@ interface OfsWorker extends OfsModel {
   workerRole?: string | null;
 }
 
-/** Which model to run on: by its name alone, or with the harness to run it in. */
+/** Which model to run on: by its name alone, or with the harness to run it in, which can also say how hard it thinks. */
 interface OfsModel {
   model?: string | null;
-  harness?: { type?: string; model?: string };
+  harness?: { type?: string; model?: string; reasoningLevel?: string | null };
 }
 
 interface OfsStage {
