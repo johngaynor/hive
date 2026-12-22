@@ -12,8 +12,8 @@ export const USAGE = `Usage:
   hive space new <name> --repo <main folder>... [--factory <factory>] [--dry-run] [--json]
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
                               the factory, hive:default when none is given. Give --repo once for each repo: each gets a link named after
-                              its folder, and with several, hive prints the label Repo/<name> that an issue of each needs to start.
-                              Each check is made first, and a refusal writes nothing.
+                              its folder. With several, an issue needs the label of its repo, Repo/<name>, to start from Todo or by a merge,
+                              and hive prints each label. Each check is made first, and a refusal writes nothing.
                               With --dry-run, say what would be written and write nothing of the space, though hive may still fetch
                               and expand a factory that imports, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
   hive space factory <space> <factory> [--dry-run] [--json]

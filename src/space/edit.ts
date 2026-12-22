@@ -50,7 +50,7 @@ export interface SpaceChange {
 /** The factory that a new space names when it is given none. */
 export const NEW_FACTORY = "hive:default";
 
-/** Makes the space `name` in ~/.hive/spaces, with a hive.yaml that names `factory` and a link in its repos to each repo whose main folder is in `repos`, named after its folder. It refuses a name that is taken or that is no folder's name, a folder that is no repo's main folder, a repo that is named twice, one that another space has, two whose folders have one name, and a factory that hive has none of or that can't be used. With several repos, it notes the label that an issue of each needs to start. */
+/** Makes the space `name` in ~/.hive/spaces, with a hive.yaml that names `factory` and a link in its repos to each repo whose main folder is in `repos`, named after its folder. It refuses a name that is taken or that is no folder's name, a folder that is no repo's main folder, a repo that is named twice, one that another space has, two whose folders have one name, and a factory that hive has none of or that can't be used. With several repos, it notes the label that an issue of each needs to start from Todo or by a merge. */
 export function newSpace({ name, repos, factory = NEW_FACTORY, dryRun = false }: { name: string; repos: string[]; factory?: string; dryRun?: boolean }): SpaceChange {
   const all = path.join(homedir(), ".hive/spaces");
   const folder = path.join(all, name);
@@ -98,7 +98,7 @@ export function newSpace({ name, repos, factory = NEW_FACTORY, dryRun = false }:
     writeFileSync(path.join(making, "hive.yaml"), text);
     for (const one of linked) {
       const link = path.join(making, "repos", one.name);
-      if (taken(link)) throw refuse(repoNameTaken(name, one.name, readlinkSync(link))); // The disk takes two names that differ only in capitals for one.
+      if (taken(link)) throw refuse(repoNameTaken(name, one.name, readlinkSync(link))); // The disk takes two different names for one, such as Api and api on most Macs.
       symlinkSync(one.folder, link);
     }
     if (taken(folder)) throw refuse(`${folder} is there already. Give it another name.`); // Made while this one was.
@@ -114,7 +114,7 @@ function repoNameTaken(space: string, called: string, other: string): string {
   return `the space ${space} has a repo named ${called} already, which is ${other}. A repo is named after its folder, so rename one of the two folders.`;
 }
 
-/** That an issue of the space `space`, which has several `repos`, needs the label of its repo to start, with the label of each, by name. */
+/** The note on the labels of the space `space`, which has several `repos`: an issue needs that of its repo to start from Todo or by a merge. It gives the label of each repo, by name. */
 function repoLabelsNeeded(space: string, repos: { name: string; folder: string }[]): string {
   const byName = [...repos].sort((one, other) => (one.name < other.name ? -1 : 1));
   return `The space ${space} now has several repos, so each of its issues needs the label of its repo to start: ${byName.map((one) => `Repo/${one.name} for ${one.folder}`).join(", ")}`;
