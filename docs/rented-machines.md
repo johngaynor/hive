@@ -272,9 +272,17 @@ The sign-in needs these permissions, as a policy. The last lets it give the mach
 
 | Level | A machine is rented for | Most machines | No run before it is given back |
 |---|---|---|---|
+| `aggressive` | each waiting run, plus 1 spare | 10 | 10 minutes |
 | `moderate` | each waiting run | 8 | 10 minutes |
 | `low` | each waiting run | 5 | 3 minutes |
 | `off` | nothing | 0 | none: it is given back at once |
+
+**The spare of `aggressive` is one rented machine with no run, beyond those for the waiting runs,** so that the next run starts at once:
+
+- **It is there while a run waits or a rented machine has one,** and isn't given back for being idle meanwhile. When it takes a run, the dispatcher rents another one.
+- **It is given back 10 minutes after the last of those runs ended,** if no other run has come by then.
+- **The cap counts it.** With 10 machines that all have a run, there is no spare.
+- **It doesn't count as a free machine when a run is split into [shards](tests.md#taking-turns-with-the-tests).**
 
 **It is `off` until you set another level,** and the dispatcher then rents nothing. The level is kept in `~/.hive/dispatcher/rent-level`, so it holds when the dispatcher starts again. When that file can't be read or has no level in it, the dispatcher says so and stays at the level that it had, which is `off` when it has just started.
 
@@ -305,7 +313,7 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 **These rules hold for machines that you rented by hand too,** but only for those with the tag `hive-rent=yes`:
 
-- **A machine is given back once it has been connected with no run for the level's time.** At `off`, that is as soon as it has no run. One that is still starting is waited for.
+- **A machine is given back once it has been connected with no run for the level's time.** At `off`, that is as soon as it has no run. One that is still starting is waited for. The spare of `aggressive` stays for longer, as said above.
 - **A machine with no worker connected for 10 minutes is terminated,** counted from its launch, from when the dispatcher started, from when its computer last woke up or from when the machine's worker was last there, whichever is latest. The dispatcher then says `No worker on rent-1 was connected for 10 minutes, so its machine was terminated.`
 
 **When AWS can't be reached,** such as with no `aws` command, with no sign-in or with one that has ended, the dispatcher rents nothing and gives nothing back. It says why once, in [the words that `hive rent` has for it](#rent-and-give-back-with-hive), and asks AWS again every 5 minutes. Runs go to the machines that are there, as ever.

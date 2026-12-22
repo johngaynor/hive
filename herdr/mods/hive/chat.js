@@ -1,17 +1,19 @@
-// The Chat section: Claude Code chats of the space you are in, below its
-// terminals. Each is plain Claude Code in the space's folder, in auto mode,
-// with a short prompt from hive, chat.md, added to its own.
+// The Chat section: Claude Code chats of the space you are in, alone in the
+// middle column, between the sidebar and the side that its terminals are on. The
+// Agents panel is in a column at the far right, and Work and V2 hide both columns.
+// Each chat is plain Claude Code in the space's folder, in auto mode, with a
+// short prompt from hive, chat.md, added to its own.
 //
 // The layout has this twice. The head is the row of chats, with + for another.
 // Below it, a stack shows one of two things: Herdr's agent block with the
 // picked chat, or, with no chat to show, the page here that starts one.
 //
 // A chat is a terminal with a label of ours and none of Herdr's, so that it is
-// in no tab. Herdr would show the tab of one that is, above, in place of what
+// in no tab. Herdr would show the tab of one that is, beside it, in place of what
 // you have there. So the label is also all that says which chats there are.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, exec, focused, hc, home, layout, run, setShared, shared, spaces, terminals } from "herdr";
+import { appHome, exec, focused, hc, home, layout, run, setShared, settings, shared, spaces, terminals, window } from "herdr";
 import { LABEL, aboutSpace, besideOf, chatsOf, claudeWith, nameOf } from "./chats.js";
 
 const PICKED = "hive-chats"; // The address of the chat that each folder shows.
@@ -106,7 +108,7 @@ class Starter {
 
 export class ChatHead {
   starter = new Starter();
-  /** The chat that the block showed when last looked, if any, and the pane that was picked above it. */
+  /** The chat that the block showed when last looked, if any, and the pane that was picked beside it. */
   shown = undefined;
   pane = undefined;
   /** Whether the keyboard is to go back to that pane, and whether the block is away for that. */
@@ -208,8 +210,15 @@ export function samples(t) {
   ].map((sample, i) => div().id(`chat-sample-${i}`).h(120).flex_none().child(sample));
 }
 
+/** Where the head can start. With the sidebar hidden, the window's own buttons are over its left end. */
+function besideLights() {
+  const { platform, fullscreen } = window() ?? {};
+  const covered = platform === "macos" && !fullscreen && find(layout(), "sidebar")?.hidden;
+  return covered ? 76 / settings().zoom : 12;
+}
+
 function head(t, { folder, chats, chat }, problem, on) {
-  return h_flex().size_full().px(12).gap(14).items_center().bg(t.background).border_b(1).border_color(t.border).text_size(12)
+  return h_flex().size_full().pl(besideLights()).pr(12).gap(14).items_center().bg(t.background).border_b(1).border_color(t.border).text_size(12)
     .child(div().flex_none().px(10).py(3).rounded(6).bg(t.foreground).font_semibold().text_color(t.background).child("Chat"))
     .child(h_flex().id("chats").min_w(0).h_full().gap(16).items_center().overflow_x_scroll().children(chats.map((each) => tab(t, each, each === chat, on))))
     .when(folder !== null && chats.length > 0, (el) => el.child(div().id("chat-add").flex_none().px(4).text_size(16).text_color(t.dim).cursor_pointer()

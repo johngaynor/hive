@@ -22,18 +22,50 @@ test("just herdr links both layouts into Herdr's folder, and hive-v2 is a layout
   assert.equal(layoutOf("hive-v2").id, "root");
 });
 
-test("hive-v2 is the layout hive with a hidden, empty row hive-v2 at the end of the sidebar, the middle hidden and the terminals showing, and nothing else different", () => {
+test("in hive, the body has Chat alone in the middle, then the right side, and at the far right a column of its own with the Agents panel", () => {
+  const { children } = byId(layoutOf("hive"), "body");
+  assert.deepEqual(children.map(({ id, size, min, resizable }: any) => [id, size, min, resizable]), [
+    ["middle", { weight: 4 }, 300, false],
+    ["right", { weight: 7 }, 300, false],
+    ["side", { weight: 4 }, 300, false],
+  ]);
+  const [middle, , side] = children;
+  const gap = (id: string) => ({ id, type: "row", size: { px: 8 }, children: [] });
+  const [top, body, bottom] = middle.children;
+  assert.deepEqual([middle.children.length, top, bottom], [3, gap("middle-top"), gap("middle-bottom")]);
+  assert.deepEqual(body.children.map(({ id }: any) => id), ["chat"]);
+
+  const agents = {
+    id: "agents",
+    type: "column",
+    min: 120,
+    background: "background",
+    corners: { radii: [11, 11, 11, 11], outside: "chrome" },
+    children: [{ id: "agents-list", type: "block", content: { mod: "hive", props: { part: "agents" } } }],
+    size: { weight: 1 },
+  };
+  assert.equal(side.type, "column");
+  assert.deepEqual(side.children, [
+    gap("side-top"),
+    { id: "side-body", type: "row", resizable: false, children: [{ id: "side-sections", type: "column", children: [agents] }, gap("side-right-margin")] },
+    gap("side-bottom"),
+  ]);
+});
+
+test("hive-v2 is the layout hive with a hidden, empty row hive-v2 at the end of the sidebar, the middle and the side hidden and the terminals showing, and nothing else different", () => {
   const v2 = layoutOf("hive-v2");
   const sidebar = byId(v2, "sidebar");
   const mark = sidebar.children.at(-1);
   assert.deepEqual(mark, { id: "hive-v2", type: "row", size: { px: 0 }, hidden: true, children: [] });
   assert.equal(nodes(v2).filter(({ id }) => id === "hive-v2").length, 1);
   sidebar.children.pop();
-  const middle = byId(v2, "middle");
   const body = byId(v2, "right-body");
-  assert.equal(middle.hidden, true);
   assert.equal(body.active, "work");
-  delete middle.hidden;
+  for (const id of ["middle", "side"]) {
+    const column = byId(v2, id);
+    assert.equal(column?.hidden, true, id);
+    delete column.hidden;
+  }
   body.active = "dashboard";
   assert.deepEqual(v2, layoutOf("hive"));
 });
@@ -78,10 +110,11 @@ for (const kept of [{}, { "hive-layout": "work" }]) {
   });
 }
 
-/** What Herdr is asked to do in hive-v2: show Vibe's sidebar, hide the middle and the Work block, and show the terminals. */
+/** What Herdr is asked to do in hive-v2: show Vibe's sidebar, hide the middle, the side and the Work block, and show the terminals. */
 const V2_RUNS = [
   ...["hive-tests", "hive-services", "hive-limits"].map((id) => ["layout.show", { id }]),
   ["layout.hide", { id: "middle" }],
+  ["layout.hide", { id: "side" }],
   ["layout.hide", { id: "hive-work" }],
   ["layout.select", { stack: "right-body", child: "work" }],
 ];
@@ -97,7 +130,7 @@ function startV2(kept: string, more: object = {}) {
 
 /** Each row is the choice kept while hive-v2 is on. */
 for (const kept of ["vibe", "work"]) {
-  test(`in hive-v2, with ${kept} kept, applying the layout shows Vibe's sidebar and the terminals, hides the middle, and keeps ${kept}`, async () => {
+  test(`in hive-v2, with ${kept} kept, applying the layout shows Vibe's sidebar and the terminals, hides the middle and the side, and keeps ${kept}`, async () => {
     startV2(kept);
     const { applyLayout, isWork }: any = await import("../../herdr/mods/hive/layout.js");
     assert.equal(isWork(), false, "the sidebar isn't Work's");
@@ -206,7 +239,7 @@ for (const kept of ["vibe", "work"]) {
 }
 
 /** Each row is the choice clicked in hive-v2's row, with the other one kept, and what Herdr is then asked to hide, show and select, as setLayout does. */
-const VIBE_BLOCKS = ["hive-tests", "hive-services", "hive-limits", "middle"];
+const VIBE_BLOCKS = ["hive-tests", "hive-services", "hive-limits", "middle", "side"];
 for (const [choice, kept, runs] of [
   ["work", "vibe", [...VIBE_BLOCKS.map((id) => ["layout.hide", { id }]), ["layout.show", { id: "hive-work" }], ["layout.select", { stack: "right-body", child: "work" }]]],
   ["vibe", "work", [...VIBE_BLOCKS.map((id) => ["layout.show", { id }]), ["layout.hide", { id: "hive-work" }]]],
