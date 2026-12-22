@@ -233,8 +233,10 @@ const NOT_JSON = (() => {
   }
 })();
 
+/** What the last three bars of the chart say under the pointer. */
+const TIPS = ["13:45 to 14:00 · 0 own machines · 0 rented · 0 runs, 0 of them waiting", "14:00 to 14:15 · 1 own machine · 0 rented · 1 run, 0 of them waiting", "14:15 to 14:30 · 4 own machines · 6 rented · 9 runs, 3 of them waiting"];
 /** A chart as rented.ts prints it: of 4 own machines and 6 rented ones now, one own one before that, no machine at all before that, and no line before. */
-const CHART = { bars: [...Array.from({ length: 93 }, () => null), { own: 0, rented: 0 }, { own: 8, rented: 0 }, { own: 32, rented: 48 }], scale: [0, 3, 6, 9, 12] };
+const CHART = { bars: [...Array.from({ length: 93 }, () => null), { own: 0, rented: 0, tip: TIPS[0] }, { own: 8, rented: 0, tip: TIPS[1] }, { own: 32, rented: 48, tip: TIPS[2] }], scale: [0, 3, 6, 9, 12] };
 const CHART_HEAD = "Runs and machines, last 24 hours";
 const CHART_SAYS = ["0", "3", "6", "9", "12", "own machines", "rented machines"];
 
@@ -588,7 +590,7 @@ for (const [width, longest, columns, wide, least] of WIDTHS) {
   });
 }
 
-test("the Rented tab's chart is under the table, with its own machines at the bottom of each bar, the rented ones on them, no bar where there is no line, 0 at the bottom of the scale, and a key for each colour", async (t) => {
+test("the Rented tab's chart is under the table, with its own machines at the bottom of each bar, the rented ones on them, no bar where there is no line, the figures of each other one under the pointer, 0 at the bottom of the scale, and a key for each colour", async (t) => {
   const it = await tab(t);
   world.layout = stack("rented");
   it.see();
@@ -602,7 +604,9 @@ test("the Rented tab's chart is under the table, with its own machines at the bo
   const parts = bars.map((bar: any) => bar.kids.map((part: any) => [part.fill, part.high]));
   assert.deepEqual(parts.slice(-3), [[], [["muted", "8%"]], [["muted", "32%"], ["accent", "48%"]]], "from the bottom up");
   assert.ok(parts.slice(0, -3).every((its: unknown[]) => its.length === 0));
-  assert.ok(bars.every((bar: any) => tipOf(bar) === undefined));
+  const pointed = bars.map((bar: any) => [tipOf(bar), "hovered" in bar ? bar.hovered({ bg: (color: string) => color }) : undefined, "high" in bar ? bar.high : undefined]);
+  assert.deepEqual(pointed.slice(-3), TIPS.map((tip) => [tip, "hover", "100%"]), "the whole height takes the pointer, also with no machine");
+  assert.ok(pointed.slice(0, -3).every(([tip, color]: unknown[]) => tip === undefined && color === undefined), "nothing where there is no line");
 
   const figures = ids.get("rented-chart-scale").kids.map((figure: any) => [textsOf(figure)[0], figure.atTop]);
   assert.deepEqual(figures, [["0", "100%"], ["3", "75%"], ["6", "50%"], ["9", "25%"], ["12", "0%"]]);
