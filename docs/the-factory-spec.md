@@ -149,6 +149,22 @@ A wrong declaration is a problem of the factory, listed with those of its steps 
 | There is text in a slot outside its `<default>`, or in a choice outside its `<when>`, which no agent would read | `stages/pr.md: its slot commit_message has text outside its <default>: `, and then the first line of it |
 | A line that starts with a tag has other text or another tag on it, or the tag isn't whole, such as one over two lines, a value with no quotes or a word with no value, as in `<slot required name="more"/>` | `stages/pr.md: a tag must be whole and alone on its line, which this isn't: `, and then the line |
 
+### The parameters of the default factory
+
+[`factories/default`](../factories/default/factory.yaml) declares these. A step's are filled [with `params`](#what-a-factory-can-extend), and a worker's by [a worker that extends it](#filling-a-shared-workers-parameters). [The docs factory has its own](the-docs-factory.md#its-parameters).
+
+| Parameter | In | By default | What it changes |
+| -- | -- | -- | -- |
+| `additional_instructions` | Every step: `research`, `fast`, `plan`, `build`, `review`, `qa` and `pr` | Nothing | Adds instructions at the end of the step's prompt, and in `plan` just before its example |
+| `additional_instructions` | Both workers, `foreman` and `reviewer` | Nothing | Adds instructions at the end of the worker's text, which it reads at each of its steps |
+| `commit_message` | `build` and `fast`, each by itself | Where the repo has no rules, a Conventional Commits message of the card's type | What that step says of a commit message, after the repo's own rules |
+| `pr_title` | `pr` | Where the repo has no rules, a title like the build step's commits | What the step says of the pull request's title, after the repo's own rules |
+| `issue_link`, a choice | `pr` | `link_only`: no word such as `Closes` goes before the card's link | What goes before the card's link in the pull request's description. With `closes`, that is `Closes` |
+| `more_done_when_rules` | `plan` | Nothing | Adds rules to those for the Done when list. Write each as a list item, which starts with `- ` |
+| `review_leave_out` | `review` | Style, preferences and what can't be tied to a failure, but for a repeated test case | The sentence on what to leave out when findings are written, and no other. The prompt still says that a repeated test case is a finding, and that a reader reports only what it can tie to a failure, or a test case that is missing, too weak or repeated |
+
+**A text takes the place of the whole default sentence,** its "Where the repo has none" too. So a `commit_message` or a `pr_title` that is to hold only where the repo has no rules has to say so itself, as in `Where the repo has none, start the message with the ticket's number.`
+
 ## Imports
 
 A factory, or a routine, can name shared parts in a git repo, in an import file: `imports/<alias>.yaml` or `imports/<alias>.yml` in its folder. The name of the file without its ending is the import's alias.
