@@ -56,7 +56,7 @@ research:
   x-web: true
 ```
 
-Its agent is told so, and nobody is asked. With `false`, or without the key, a search is refused. hive refuses a factory where it is anything else, and `hive show` says which steps have it.
+Its agent is told so, and nobody is asked. With `false`, or without the key, hive refuses the agent Claude Code's tools `WebSearch` and `WebFetch`, which search the web and read pages. hive refuses a factory where it is anything else, and `hive show` says which steps have it.
 
 - **It holds for that step alone,** and what it read stays in its session. The main agent's next step starts a fresh one, and gets only the hand-off. When the same step runs again, such as after your answer, it goes on in its own session.
 - **A page can hold anything, and a search tells others what you look for.** So give it to a step that neither builds nor pushes, [hold it to that with `x-may: edit` or `read`](#what-a-steps-agent-may-do), and have the step's prompt say to take a page as data, and to put nothing private in a search or a link.
