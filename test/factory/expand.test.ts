@@ -10,6 +10,7 @@ import { parse, stringify } from "yaml";
 import { expanded } from "../../src/factory/expand.ts";
 import { FactoryError, readFactory } from "../../src/factory/factory.ts";
 import type { Factory } from "../../src/factory/factory.ts";
+import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import { copyOfFactory, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
 import { extending, importing, sharedDefault, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
@@ -395,6 +396,13 @@ const NOT_A_FOLDER = "workers: it can't be read: ENOTDIR: not a directory, scand
 const UNREAD = "workers/reviewer/worker.md: it can't be read:";
 /** The folder that the import of `sha` is fetched into. */
 const importedAt = (sha: string) => path.join(homedir(), ".hive/sources/exact/github.com/acme/parts", sha, IN);
+/** Fetches what the factory imports, and then closes `file` of the shared factory there. */
+const closedOnceFetched = (file: string) => (folder: string, sha: string) => {
+  fetchImport(readImports(folder).imports[0]!);
+  const shut = path.join(importedAt(sha), file);
+  chmodSync(shut, 0o000);
+  return shut;
+};
 const inPlace = (prompt: string) => [`factory.yaml plan: its prompt ${prompt} is where the expanded factory keeps a file of its own`];
 const planIs = (prompt: string) => swapped("prompt: { file: stages/plan.md }", `prompt: { file: ${prompt} }`);
 
@@ -420,6 +428,35 @@ const WRONG: [what: string, wrong: Wrong][] = [
     },
   ],
   ...["imports/more.yaml", "imports"].map((file): [string, Wrong] => [`imports a factory whose ${file} is a link`, { shared: (factory) => { withImports(factory, { "more.yaml": importing("main") }); linked(factory, file); }, problems: () => isLink(file) }]),
+  ["imports a factory with a file in the place of imports", { shared: write("imports", ""), problems: (sha) => inner(sha, `imports: it can't be read: ENOTDIR: not a directory, scandir '${importedAt(sha)}/imports'`) }],
+  ["imports a factory with a folder in the place of an import file", { shared: (factory) => { withImports(factory, { "more.yaml": "" }); asFolder("imports/more.yaml")(factory); }, problems: (sha) => inner(sha, `imports/more.yaml: it ${IS_FOLDER}`) }],
+  [
+    "imports a factory whose imports is closed once it is fetched",
+    {
+      shared: (factory) => void withImports(factory, { "more.yaml": importing("main") }),
+      local: closedOnceFetched("imports"),
+      problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be read: EACCES: permission denied, scandir '${importedAt(sha)}/imports'`],
+    },
+  ],
+  [
+    "imports a factory with an import file that is closed once it is fetched",
+    {
+      shared: (factory) => void withImports(factory, { "more.yaml": importing("main") }),
+      local: closedOnceFetched("imports/more.yaml"),
+      problems: (sha) => inner(sha, `imports/more.yaml: it can't be read: EACCES: permission denied, open '${importedAt(sha)}/imports/more.yaml'`),
+    },
+  ],
+  [
+    "imports a factory that imports a commit that can't be fetched",
+    {
+      shared: (factory) => void withImports(factory, { "more.yaml": `source: acme/parts@${"0".repeat(40)}\n` }),
+      problems: (sha) => {
+        const fetched = fetchImport(readImports(importedAt(sha)).imports[0]!); // Which ends with git's own words.
+        assert.ok("problem" in fetched && fetched.problem.startsWith(`imports/more.yaml: git couldn't fetch ${"0".repeat(40)} of acme/parts: `));
+        return inner(sha, fetched.problem);
+      },
+    },
+  ],
   ["imports a factory whose blueprint extends what isn't there", { shared: blueprint("more/default"), problems: (sha) => inner(sha, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml") }],
   [
     "imports a factory with params in its blueprint",
