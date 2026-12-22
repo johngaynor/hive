@@ -24,15 +24,17 @@ export interface Left {
   areas: string[];
   /** The shard of all the tests that it is, such as 2/4, or "" when it is no shard. */
   shard: string;
-  /** The worker that has it, or null while it waits: its name, which of its processes that is, and the id of this time that the run was given out. */
-  by: { worker: string; process: string; take: string } | null;
+  /** The worker that it went back from since it failed there before any test, or null when it never did. */
+  backFrom: string | null;
+  /** The worker that has it, or null while it waits: its name, which of its processes that is, the id of this time that the run was given out, and what the worker runs the tests with. */
+  by: { worker: string; process: string; take: string; tools: string } | null;
 }
 
 export interface Queue {
   /** Puts a run at the end of the agent's queue, of all the tests or only of `areas`, or of the `shard` of all of them, and gives back its id. Each shard is a run of its own. A run that is `first` goes out before every run that waits and isn't, also once it has gone back in the queue. */
   add: (agent: string, checkout?: string, areas?: string[], shard?: string, first?: boolean) => number;
-  /** Gives `worker` a run that is first while one waits, and otherwise any. Of those, it is the oldest run of the queue whose turn it is, by its id, or null when none waits but for those in `except`. It is running from then on. `process` and `take` are as in Left. */
-  next: (worker: string, except?: number[], process?: string, take?: string) => number | null;
+  /** Gives `worker` a run that is first while one waits, and otherwise any. Of those, it is the oldest run of the queue whose turn it is, by its id, or null when none waits but for those in `except`. It is running from then on. `process`, `take` and `tools` are as in Left. */
+  next: (worker: string, except?: number[], process?: string, take?: string, tools?: string) => number | null;
   /** The runs that wait, by their ids, in the order in which `next` would give them out if none came or went. */
   order: () => number[];
   /** The runs that have not ended, the oldest first. */
@@ -43,8 +45,8 @@ export interface Queue {
   renew: (id: number, until: number) => void;
   /** The runs whose worker had them until before `now`. */
   lapsed: (now: number) => number[];
-  /** Has the run wait again, as the oldest of its queue, which gets back the turn that it had. Its time limit counts from the start of its next worker. */
-  putBack: (id: number) => void;
+  /** Has the run wait again, as the oldest of its queue, which gets back the turn that it had. Its time limit counts from the start of its next worker. `from` is the worker that it failed on before any test, when that is why, which is kept as `backFrom` in Left from then on. */
+  putBack: (id: number, from?: string) => void;
   end: (id: number, how: End) => void;
   /** The PROTOCOL of the dispatcher that had the table last, or 0 when none has said. */
   protocol: () => number;
@@ -66,8 +68,8 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE INDEX IF NOT EXISTS runs_by_agent ON runs (agent_id, started_at);
 CREATE INDEX IF NOT EXISTS runs_by_status ON runs (status);`;
 
-/** The columns that a table of an older hive may not have. `areas` has their names with a space between them, and is empty for all the tests. `shard` is empty for a run that is no shard. `first` is `yes` for a run that goes out before the others, and empty or null for any other, as each run of an older hive is. */
-const ADDED = ["checkout", "worker_process", "take_id", "areas", "shard", "first"];
+/** The columns that a table of an older hive may not have. `areas` has their names with a space between them, and is empty for all the tests. `shard` is empty for a run that is no shard. `first` is `yes` for a run that goes out before the others, and empty or null for any other, as each run of an older hive is. `tools` is what the worker that has the run runs the tests with. `back_from` is the worker that the run went back from since it failed there before any test, and null when it never did. */
+const ADDED = ["checkout", "worker_process", "take_id", "areas", "shard", "first", "tools", "back_from"];
 
 /** When the queue of a run was served last, or null when it never was. */
 const SERVED = "(SELECT max(started_at) FROM runs WHERE agent_id = run.agent_id)";
@@ -110,11 +112,12 @@ function inTurn(waiting: Waiting[]): number[] {
 
 /** A time of its own for each start, also within a millisecond or when the clock was set back, since the turns go by it. */
 const START = `
-UPDATE runs SET status = 'running', worker_id = ?, worker_process = ?, take_id = ?,
+UPDATE runs SET status = 'running', worker_id = ?, worker_process = ?, take_id = ?, tools = ?,
 started_at = max(?, (SELECT coalesce(max(started_at), 0) + 1 FROM runs)) WHERE id = ?`;
 
 const PUT_BACK = `
-UPDATE runs SET status = 'waiting', worker_id = NULL, worker_process = NULL, take_id = NULL, lease_expires_at = NULL, started_at = NULL WHERE id = ?`;
+UPDATE runs SET status = 'waiting', worker_id = NULL, worker_process = NULL, take_id = NULL, tools = NULL, lease_expires_at = NULL, started_at = NULL,
+back_from = coalesce(?, back_from) WHERE id = ?`;
 
 /** Opens the table in `file`, and makes it when it isn't there. */
 export function openQueue(file: string): Queue {
@@ -127,7 +130,7 @@ export function openQueue(file: string): Queue {
   const find = table.prepare(NEXT);
   const start = table.prepare(START);
   const waiting = table.prepare(WAITING);
-  const left = table.prepare("SELECT id, checkout, areas, shard, status, worker_id, worker_process, take_id FROM runs WHERE status IN ('waiting', 'running') ORDER BY id");
+  const left = table.prepare("SELECT id, checkout, areas, shard, status, worker_id, worker_process, take_id, tools, back_from FROM runs WHERE status IN ('waiting', 'running') ORDER BY id");
   const since = table.prepare("SELECT id FROM runs WHERE status = 'running' AND started_at <= ?");
   const renew = table.prepare("UPDATE runs SET lease_expires_at = ? WHERE id = ?");
   const lapsed = table.prepare("SELECT id FROM runs WHERE status = 'running' AND lease_expires_at < ?");
@@ -135,27 +138,28 @@ export function openQueue(file: string): Queue {
   const finish = table.prepare("UPDATE runs SET status = ? WHERE id = ?");
   return {
     add: (agent, checkout = "", areas = [], shard = "", first = false) => Number(insert.run(agent, checkout, areas.join(" "), shard, first ? "yes" : "", Date.now()).lastInsertRowid),
-    next: (worker, except = [], process = "", take = "") => {
+    next: (worker, except = [], process = "", take = "", tools = "") => {
       const found = find.get(JSON.stringify(except)) as { id: number } | undefined;
       if (found === undefined) return null;
-      start.run(worker, process, take, Date.now(), found.id);
+      start.run(worker, process, take, tools, Date.now(), found.id);
       return found.id;
     },
     order: () => inTurn(waiting.all() as unknown as Waiting[]),
     left: () =>
-      (left.all() as { id: number; checkout: string | null; areas: string | null; shard: string | null; status: string; worker_id: string | null; worker_process: string | null; take_id: string | null }[]).map(
-        ({ id, checkout, areas, shard, status, worker_id: worker, worker_process: process, take_id: take }) => ({
+      (left.all() as { id: number; checkout: string | null; areas: string | null; shard: string | null; status: string; worker_id: string | null; worker_process: string | null; take_id: string | null; tools: string | null; back_from: string | null }[]).map(
+        ({ id, checkout, areas, shard, status, worker_id: worker, worker_process: process, take_id: take, tools, back_from: backFrom }) => ({
           id,
           checkout,
           areas: areasIn(areas),
           shard: shard ?? "",
-          by: status === "waiting" ? null : { worker: worker ?? "", process: process ?? "", take: take ?? "" },
+          backFrom,
+          by: status === "waiting" ? null : { worker: worker ?? "", process: process ?? "", take: take ?? "", tools: tools ?? "" },
         }),
       ),
     runningSince: (time) => (since.all(time) as { id: number }[]).map(({ id }) => id),
     renew: (id, until) => void renew.run(until, id),
     lapsed: (now) => (lapsed.all(now) as { id: number }[]).map(({ id }) => id),
-    putBack: (id) => void putBack.run(id),
+    putBack: (id, from) => void putBack.run(from ?? null, id),
     end: (id, how) => void finish.run(how, id),
     protocol: () => Number(table.prepare("PRAGMA user_version").get()!.user_version),
     setProtocol: (protocol) => table.exec(`PRAGMA user_version = ${protocol}`),
