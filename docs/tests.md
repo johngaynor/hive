@@ -448,20 +448,25 @@ Today    $3.21
 
 The prices are kept in `~/.hive/dispatcher/prices`, a `<price> <name>` line for each rented machine, so only this computer can set them. A line that starts with `#` or can't be read stays there and counts for nothing. When the file itself can't be read, the command names it and says why. When the command refuses something, it exits with 1 and leaves the file as it was.
 
-The dispatcher keeps since when each machine is up in `~/.hive/dispatcher/up`, for every machine but its own computer, also one with no price. It saves that at each change, when it stops and at least every 10 seconds, so after one that was killed, a machine was last heard from up to 10 seconds earlier than it was. When the file can't be read, the list names it and says why, and a dispatcher that starts counts from then on.
+The dispatcher keeps since when each machine is up in `~/.hive/dispatcher/up`, for every machine but its own computer, also one with no price. It saves that at each change, when it stops and at least every 10 seconds, so after one that was killed, a machine was last heard from up to 10 seconds earlier than it was. For how long each machine had a run, how many it was given and at which level it connected are kept there too, so they hold when the dispatcher starts again within 5 minutes. The time while it was down doesn't count as time with a run. A machine that was up when hive was updated to keep these counts from 0, at the level that holds when the dispatcher starts. When the file can't be read, the list names it and says why, and a dispatcher that starts counts from then on.
 
 ### The file of what they cost
 
 Each time that a rented machine has left, or its price changes or is taken away, the dispatcher adds a line to `~/.hive/rented.jsonl`, which only you can read:
 
 ```json
-{"name":"mini-1","from":"2026-12-20T19:02:11.000Z","to":"2026-12-20T21:02:11.000Z","price":0.357,"cost":0.714}
+{"name":"mini-1","from":"2026-12-20T19:02:11.000Z","to":"2026-12-20T21:02:11.000Z","price":0.357,"cost":0.714,"busy":1834.206,"runs":7,"level":"low"}
 ```
 
 - **`name`** is the machine, as the dispatcher names it.
 - **`from` and `to`** say from when to when it was up at that price, in UTC. A machine whose price changed while it was up has a line for each price.
 - **`price`** is what it cost for an hour, in dollars.
 - **`cost`** is the hours times the price, in dollars, and isn't rounded.
+- **`busy`** is for how many seconds of that time the machine had a run, and isn't rounded. It has one from when the dispatcher gives it until the run is gone, whether that passed, failed, was cancelled or went back in its queue. A shard is a run too.
+- **`runs`** is how many runs the machine was given in that time. A run that goes on while the price changes counts its seconds in both lines, and counts here only in the first.
+- **`level`** is the [level](rented-machines.md#let-hive-rent-by-itself) that held when the machine's worker connected, so it is the same on each line until the machine has left. When the level can't be read then, it is the one that the dispatcher last read, or `off` when it has just started.
+
+Lines from before hive kept `busy`, `runs` and `level` have none of them, and stay as they are. [`hive rent usage`](rented-machines.md#see-how-much-of-their-time-had-a-run) sums up the lines that have them.
 
 A machine with no price gets no line. A dispatcher that starts again within 5 minutes goes on from the same moment, and adds a line only for a machine whose price was changed or taken away meanwhile, or that has been gone for 5 minutes by then. One that was down for longer adds a line for each rented machine that was still up, which ends at the moment the dispatcher stopped, or when the machine was last heard from if that was before. One that was killed just after it added a line doesn't add it again.
 

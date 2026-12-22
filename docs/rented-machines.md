@@ -324,6 +324,32 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 **A dispatcher that [starts by itself](tests.md#a-dispatcher-that-starts-by-itself) has the `PATH` of your login shell,** so `aws` has to be on that.
 
+## See how much of their time had a run
+
+`hive rent usage` says for how long the rented machines were up, how much of that time they had a run, and what the rest cost:
+
+```
+What the rented machines did
+
+               today    7 days   30 days
+Up (hours)      4.10     24.36     24.36
+With a run      1.02      5.87      5.87
+                 25%       24%       24%
+Cost           $0.53     $3.17     $3.17
+Idle cost      $0.40     $2.40     $2.40
+```
+
+- **`Up (hours)`** is for how many hours the machines were up at a price, summed over all of them.
+- **`With a run`** is how many of those hours a machine had a run, however that ended. The line under it is that as a percent of the hours up, or `-` when there are none.
+- **`Cost`** is what the hours up cost.
+- **`Idle cost`** is how much of that was for the time with no run.
+
+A day begins at midnight by the local time, and `7 days` and `30 days` are today and the 6 or 29 days before it. A time that goes over midnight counts on each day for its part, with its runs and its cost spread evenly over it.
+
+- **A machine counts once it has left,** which is when it has been gone for 5 minutes, or once its price has changed, for the time before that. One that is still up isn't in the figures.
+- **Time from before hive kept the runs isn't counted.** With no other in the last 30 days, the command says `No rented machine's time has been counted yet. From now on, each one's is once it has left.`
+- **It goes only by [the file of what they cost](tests.md#the-file-of-what-they-cost),** so it asks neither the dispatcher nor AWS, and works with no dispatcher running. It leaves out a line that is damaged. When the file can't be read, it ends with 1 and says why.
+
 ## Give it back
 
 A machine [from an image](#make-an-image) only has to be terminated. On the dispatcher's computer, [`hive rent down`](#rent-and-give-back-with-hive) does that once the machine has no run:

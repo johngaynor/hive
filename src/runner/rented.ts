@@ -37,6 +37,14 @@ export interface UpTime {
   from: number | null;
   /** What it cost before that, at earlier prices, in dollars. */
   before: number;
+  /** For how long it had a run since `from`, in milliseconds, without its last run. A time from before hive kept this has none, nor the three below. */
+  busy?: number | undefined;
+  /** How many runs it was given since `from`. */
+  runs?: number | undefined;
+  /** The level at which the dispatcher rented when it connected. */
+  level?: string | undefined;
+  /** The last run that it had, with when that was gone, or null for one that goes on. It is kept by its moments, since `heard` can go back to before its end. */
+  run?: { from: number; to: number | null } | null | undefined;
 }
 
 /** A stretch that a rented machine was up at one price and that has ended, as a line of ~/.hive/rented.jsonl. A machine whose price changed has one for each price. */
@@ -50,6 +58,12 @@ export interface Stretch {
   price: number;
   /** What the stretch cost, in dollars, which is its hours times the price. */
   cost: number;
+  /** For how many seconds of it the machine had a run. A line from before hive kept this has none, nor the two below. */
+  busy?: number | undefined;
+  /** How many runs the machine was given in it. */
+  runs?: number | undefined;
+  /** The level at which the dispatcher rented when the machine connected. */
+  level?: string | undefined;
 }
 
 /** The times that go on, and the stretches that have ended. */
@@ -66,18 +80,31 @@ export function costOf({ heard, price, from, before }: UpTime): number {
   return before + (price === null || from === null ? 0 : (Math.max(0, heard - from) / HOUR) * price);
 }
 
-/** The time with that price from when the worker was last heard from, up to which the one before it counts. The first price counts from when it connected. */
+/** For how long the worker had a run since `from`, up to when it was last heard from, in milliseconds. */
+function busyOf({ from, heard, busy = 0, run }: UpTime): number {
+  if (from === null) return 0;
+  const last = run == null ? 0 : Math.min(run.to ?? heard, heard) - Math.max(run.from, from);
+  return Math.min(busy + Math.max(0, last), Math.max(0, heard - from));
+}
+
+/** The last run of the time as one that was gone at `now`, or before that when it had ended or the worker was last heard from. */
+function endedRun({ run, heard }: UpTime, now = heard): UpTime["run"] {
+  return run == null ? null : { from: run.from, to: Math.min(run.to ?? now, now, heard) };
+}
+
+/** The time with that price from when the worker was last heard from, up to which the one before it counts. The first price counts from when it connected, and so do its runs. After that, they count anew from when the price does. */
 function withPrice(time: UpTime, price: number | null | undefined): UpTime {
   if (price === undefined || price === time.price) return time;
-  if (time.price === null) return { ...time, price, from: time.from ?? time.heard };
-  return { ...time, price, from: price === null ? null : time.heard, before: costOf(time) };
+  if (time.price === null) return time.from === null ? { ...time, price, from: time.heard, busy: 0, runs: 0 } : { ...time, price };
+  const runs = stretchOf(time).length === 0 ? time.runs : 0; // A run counts in the next line when this price gets none.
+  return { ...time, price, from: price === null ? null : time.heard, before: costOf(time), busy: 0, runs };
 }
 
 /** The stretch of the time at the price that it has, up to when the worker was last heard from, or none when it has no price or no length. */
 function stretchOf(time: UpTime): Stretch[] {
-  const { name, from, heard, price } = time;
+  const { name, from, heard, price, runs = 0, level } = time;
   if (price === null || from === null || heard <= from) return [];
-  return [{ name, from: new Date(from).toISOString(), to: new Date(heard).toISOString(), price, cost: costOf({ ...time, before: 0 }) }];
+  return [{ name, from: new Date(from).toISOString(), to: new Date(heard).toISOString(), price, cost: costOf({ ...time, before: 0 }), busy: busyOf(time) / 1000, runs, level }];
 }
 
 /**
@@ -86,9 +113,10 @@ function stretchOf(time: UpTime): Stretch[] {
  * that is there is up since now. That holds for one that left, for a dispatcher that was down and for a computer that
  * slept. A new price is put in before a worker is heard from now, since it may have changed while the worker was gone,
  * and ends the stretch at the one before it. For one that was there all along, that is the look before this one, a
- * second ago at most.
+ * second ago at most. A worker that is up since now has the level `level`, and one in `running` has a run from now on
+ * that it was given before, as after a sleep.
  */
-export function timesAt(times: UpTime[], now: number, there: string[], priceOf: PriceOf): Rented {
+export function timesAt(times: UpTime[], now: number, there: string[], priceOf: PriceOf, { level, running }: { level?: string; running?: Set<string> } = {}): Rented {
   const isGoing = ({ heard }: UpTime) => now - heard < GONE;
   const going = times.filter(isGoing).map((was) => ({ was, time: withPrice(was, priceOf(was.name)) }));
   const come = there.filter((name) => !going.some(({ time }) => time.name === name));
@@ -96,16 +124,22 @@ export function timesAt(times: UpTime[], now: number, there: string[], priceOf: 
   return {
     times: [
       ...going.map(({ time }) => ({ ...time, ...(there.includes(time.name) ? { heard: now } : {}) })),
-      ...come.map((name): UpTime => ({ name, since: now, heard: now, price: priceOf(name) ?? null, from: now, before: 0 })),
+      ...come.map((name): UpTime => ({ name, since: now, heard: now, price: priceOf(name) ?? null, from: now, before: 0, busy: 0, runs: 0, level, run: running?.has(name) ? { from: now, to: null } : null })),
     ],
     ended: over.flatMap(stretchOf),
   };
 }
 
 /** The local midnight at which the last `days` days began, today included, in milliseconds since 1970. */
-function startOf(days: number, now: number): number {
+export function startOf(days: number, now: number): number {
   const today = new Date(now);
   return new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1).getTime();
+}
+
+/** How much of the stretch came after `start`, from 0 to 1. */
+export function partSince(start: number, { from, to }: Stretch): number {
+  const [began, end] = [Date.parse(from), Date.parse(to)];
+  return Math.max(0, end - Math.max(began, start)) / (end - began);
 }
 
 /** What the rented machines cost by `now`: the stretches that ended, and the times that go on. A stretch counts on each day for its part. */
@@ -113,19 +147,22 @@ export function costAt({ times, ended }: Rented, now: number): RentedCost {
   const stretches = [...ended, ...times.flatMap(stretchOf)];
   const inLast = (days: number) => {
     const start = startOf(days, now);
-    return stretches.reduce((sum, { from, to, cost }) => {
-      const [began, end] = [Date.parse(from), Date.parse(to)];
-      return sum + cost * (Math.max(0, end - Math.max(began, start)) / (end - began));
-    }, 0);
+    return stretches.reduce((sum, stretch) => sum + stretch.cost * partSince(start, stretch), 0);
   };
   return { today: inLast(1), week: inLast(WEEK) };
 }
 
-/** Whether what the file has is a time, with all of its parts. */
+/** Whether what the file has is a time, with all of its parts. One from before hive kept the runs has none of those. */
 function isTime(one: unknown): one is UpTime {
   if (typeof one !== "object" || one === null) return false;
-  const { name, since, heard, price, from, before } = one as Record<keyof UpTime, unknown>;
-  return typeof name === "string" && isName(name) && [since, heard, before].every(Number.isFinite) && [price, from].every((part) => part === null || Number.isFinite(part));
+  const { name, since, heard, price, from, before, busy = 0, runs = 0, level = "", run = null } = one as Record<keyof UpTime, unknown>;
+  return typeof name === "string" && isName(name) && [since, heard, before, busy, runs].every(Number.isFinite) && [price, from].every((part) => part === null || Number.isFinite(part))
+    && typeof level === "string" && (run === null || isRun(run));
+}
+
+function isRun(run: unknown): run is NonNullable<UpTime["run"]> {
+  const { from, to } = run as { from?: unknown; to?: unknown };
+  return Number.isFinite(from) && (to === null || Number.isFinite(to));
 }
 
 /** The times as the dispatcher last saved them. It throws a HiveError when they can't be read. */
@@ -149,7 +186,7 @@ function isStretch(line: unknown): line is Stretch {
 }
 
 /** Every stretch that ended, as the file has them, without the damaged lines. It throws a HiveError when they can't be read, so that this isn't taken for none. */
-function endedStretches(): Stretch[] {
+export function endedStretches(): Stretch[] {
   const file = endedFile();
   try {
     return linesIn<unknown>(read(file) ?? "").filter(isStretch);
@@ -166,7 +203,7 @@ function afterEnded(time: UpTime, ended: Stretch[]): UpTime {
   const line = ended.find(({ name, from }) => name === time.name && Date.parse(from) === time.from);
   if (line === undefined) return time;
   const to = Date.parse(line.to);
-  return afterEnded({ ...time, from: to, heard: Math.max(time.heard, to), before: time.before + line.cost }, ended); // Another line may start there.
+  return afterEnded({ ...time, from: to, heard: Math.max(time.heard, to), before: time.before + line.cost, busy: 0, runs: 0 }, ended); // Another line may start there.
 }
 
 /** What the files have at `now` for a computer whose dispatcher doesn't run: the times that may still go on, and every stretch that ended, also one that the next dispatcher is to add. It throws a HiveError when a file can't be read. */
@@ -182,6 +219,12 @@ export interface Times {
   look: (now: number, there: string[], priceOf: PriceOf) => void;
   /** The worker has gone, and was last heard from at `heard`, or before that when its time says so, as after the computer slept. */
   left: (name: string, heard: number) => void;
+  /** The worker has a run from `now` on. Look at `now` first, so that the run counts at the price of then. */
+  given: (name: string, now: number) => void;
+  /** The worker goes on from `now` with a run that an earlier dispatcher gave it, so it isn't given that anew. */
+  goesOn: (name: string, now: number) => void;
+  /** The run that the worker had is gone at `now`, or when the worker was last heard from. Look at `now` first. */
+  ran: (name: string, now: number) => void;
   of: (name: string) => UpTime | undefined;
   /** What all rented machines cost by `now`, as of the last look. */
   cost: (now: number) => RentedCost;
@@ -189,8 +232,8 @@ export interface Times {
   keep: () => void;
 }
 
-/** Goes on from the times that an earlier dispatcher saved, or from none when they can't be read. */
-export function openTimes(): Times {
+/** Goes on from the times that an earlier dispatcher saved, or from none when they can't be read. `levelNow` gives the level that holds, for a worker that connects. */
+export function openTimes(levelNow: () => string): Times {
   let times: UpTime[] = [];
   /** The times that are in the file, or null when it may have others. */
   let saved: UpTime[] | null = null;
@@ -203,10 +246,20 @@ export function openTimes(): Times {
   }
   try {
     saved = savedTimes();
-    times = saved.map((time) => afterEnded(time, ended));
+    const level = levelNow();
+    times = saved.map((time) => afterEnded({ busy: 0, runs: 0, level, ...time, run: endedRun(time) }, ended));
   } catch {
     // The next look writes the file anew.
   }
+  /** The workers that have a run now, also those that aren't connected. */
+  const running = new Set<string>();
+  const change = (name: string, to: (time: UpTime) => UpTime) => {
+    times = times.map((time) => (time.name === name ? to(time) : time));
+  };
+  const begins = (name: string, now: number, given: number) => {
+    running.add(name);
+    change(name, (time) => ({ ...time, busy: busyOf(time), runs: (time.runs ?? 0) + given, run: { from: now, to: null } }));
+  };
   const keep = () => {
     try {
       save(dispatcherFile("up"), `${JSON.stringify(times)}\n`);
@@ -220,12 +273,13 @@ export function openTimes(): Times {
     saved !== null &&
     saved.length === times.length &&
     saved.every((was, i) => {
-      const { name, since, heard, price, from } = times[i]!;
-      return was.name === name && was.since === since && was.price === price && was.from === from && Math.abs(heard - was.heard) < SAVE;
+      const { name, since, heard, price, from, busy, runs, level, run } = times[i]!;
+      return was.name === name && was.since === since && was.price === price && was.from === from && was.busy === busy && was.runs === runs && was.level === level
+        && was.run?.from === run?.from && was.run?.to === run?.to && Math.abs(heard - was.heard) < SAVE;
     });
   return {
     look: (now, there, priceOf) => {
-      const at = timesAt(times, now, there, priceOf);
+      const at = timesAt(times, now, there, priceOf, { level: levelNow(), running });
       for (const stretch of at.ended) appendLine(endedFile(), stretch); // Before the times are saved without it, so that it isn't lost in between.
       times = at.times;
       const start = startOf(WEEK, now);
@@ -234,8 +288,20 @@ export function openTimes(): Times {
     },
     cost: (now) => costAt({ times, ended }, now),
     left: (name, heard) => {
-      times = times.map((time) => (time.name === name ? { ...time, heard: Math.max(time.from ?? time.since, Math.min(time.heard, heard)) } : time));
+      change(name, (time) => {
+        const its = { ...time, heard: Math.max(time.from ?? time.since, Math.min(time.heard, heard)) };
+        return its.run?.to == null ? its : { ...its, run: endedRun(its) }; // Or the time after `heard` would count once it is back.
+      });
       keep();
+    },
+    given: (name, now) => {
+      begins(name, now, 1);
+      keep(); // Or a dispatcher that is killed now has the run, but not that it was given.
+    },
+    goesOn: (name, now) => begins(name, now, 0),
+    ran: (name, now) => {
+      running.delete(name);
+      change(name, (time) => ({ ...time, run: endedRun(time, now) }));
     },
     of: (name) => times.find((time) => time.name === name),
     keep,
