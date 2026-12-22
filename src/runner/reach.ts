@@ -263,6 +263,8 @@ export interface RentingState {
   rented: number | null;
   /** Why AWS couldn't say, or why no machine could be rented, or null when nothing failed. */
   why: string | null;
+  /** How many of the machines that are idle now are spare, and so not free for the shards of a run. It is left out when none is, and by a dispatcher of an older hive. */
+  spare?: number | undefined;
 }
 
 /** What all rented machines cost, in dollars, with the time that isn't ended yet. A day begins at the local midnight. */
