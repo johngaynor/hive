@@ -30,10 +30,13 @@ async function dashboard(cards: object[]) {
   fakeHerdr();
   await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since the two import each other.
   const { Dashboard } = await import("../../herdr/mods/hive/dashboard.js");
-  const made: any = new Dashboard(context());
+  const own = context();
+  const made: any = new Dashboard(own);
   const draw = () => read(made.draw(THEME));
   return {
     draw,
+    /** What it does later, each as it was put off, such as the look a while after an answer. */
+    timers: own.timers as { ms: number; tick: (cx: object) => void }[],
     says: () => draw().texts.map(({ text }) => text),
     /** A click on the element with this id. */
     click: (id: string) => {
@@ -135,18 +138,52 @@ test("in the folder of a space with several repos, each card of the Dashboard ha
   assert.deepEqual(heads().map((words) => words.slice(0, 2)), [["LAB-12", "The card export"], ["LAB-12", "The card sort"]], "with one repo there is no Tag");
 });
 
-test("in a space with several repos, an answer to a card that is gone says that it wasn't sent, and only in that space", async () => {
-  const { draw, says, click } = await dashboard([]);
-  world.kept["hive-seen"] = several("s1", [{ ...card("export", "Asking", "q1", "yes", "Header?"), repo: "api" }]);
-  click("question-q1");
-  const { spawned } = click("quick-q1");
-  world.reads.shift()({ code: 0, stdout: JSON.stringify({ cards: [] }), stderr: "" });
-  await Promise.all(spawned);
-  world.kept["hive-seen"] = several("s1", []);
-  assert.ok(says().includes("You answered: yes"));
-  world.kept["hive-seen"] = several("s2", []);
-  assert.ok(!draw().ids.has("unsent-q1"), "another space with several repos doesn't say it");
-});
+/** What the panel reads in the repo at `repo`, in the Herdr space s1. */
+const inRepo = (repo: string, cards: object[]) => ({ repo, repos: [], noRepo: null, space: "s1", cards, watch: null });
+const ASKING = card("export", "Asking", "q1", "yes", "Header?");
+const STUCK = { ...card("sort", "Stuck", "", "", ""), asks: null, text: "build failed", resume: { key: "r1", command: ["node", "cli.ts", "resume"] } };
+/** Each row is where you are, what the panel reads there, and what it reads in another place, which has no word of the answer. */
+const PLACES: [where: string, here: (cards: object[]) => object, elsewhere: object][] = [
+  ["in a space with several repos", (cards) => several("s1", cards), several("s2", [])],
+  ["in one repo", (cards) => inRepo("/code/api", cards), inRepo("/code/web", [])],
+];
+/** Each row is what you do, the card, the clicks that do it, the key it goes by, whether the look just before finds the card gone, or else the look a while after finds it as it was, and what the Dashboard then says. */
+const UNSENT: [what: string, card: object, clicks: string[], key: string, gone: boolean, says: string][] = [
+  ["an answer to a card that is gone", ASKING, ["question-q1", "quick-q1"], "q1", true, "Your answer to The card export wasn't sent. The card is gone."],
+  ["an answer that hive hasn't taken", ASKING, ["question-q1", "quick-q1"], "q1", false, "Your answer to The card export wasn't sent. hive hasn't taken the answer. Its tab, hive: export, says why."],
+  ["a resume of a card that is gone", STUCK, ["resume-/code/sort"], "r1", true, "Your resume of The card sort wasn't sent. The card is gone."],
+  ["a resume that hive hasn't done", STUCK, ["resume-/code/sort"], "r1", false, "Your resume of The card sort wasn't sent. hive hasn't resumed the card. Its tab, hive: sort, says why."],
+];
+for (const [where, here, elsewhere] of PLACES) {
+  for (const [what, one, clicks, key, gone, why] of UNSENT) {
+    test(`${where}, ${what} says that it wasn't sent, and only there`, async () => {
+      const { draw, says, click, timers } = await dashboard([]);
+      /** The command that the panel waits for ends. */
+      const ends = async (code: number, cards: object[]) => {
+        await new Promise(setImmediate); // For what goes on after the last one to start it.
+        assert.equal(world.reads.length, 1, "one command is under way");
+        world.reads.shift()({ code, stdout: JSON.stringify({ cards }), stderr: "" });
+      };
+      world.kept["hive-seen"] = here([one]);
+      const { spawned } = clicks.map(click).at(-1)!;
+      await ends(0, gone ? [] : [one]);
+      if (!gone) {
+        await ends(1, []); // Which tabs are idle can't be told.
+        await Promise.all(spawned);
+        const cx = context();
+        timers.at(-1)!.tick(cx);
+        spawned.push(...cx.spawned);
+        await ends(0, [one]);
+      }
+      await Promise.all(spawned);
+      world.kept["hive-seen"] = here([]);
+      assert.ok(draw().ids.has(`unsent-${key}`));
+      assert.ok(says().includes(why), says().join("\n"));
+      world.kept["hive-seen"] = elsewhere;
+      assert.ok(!draw().ids.has(`unsent-${key}`), "another place doesn't say it");
+    });
+  }
+}
 
 test("a question stays open while the Dashboard redraws and another repo shows, and the card's next question starts closed", async () => {
   const ASKING = card("export", "Asking", "q1", "yes", "Header?\n\nI recommend yes.");

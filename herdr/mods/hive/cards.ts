@@ -5,7 +5,7 @@
 // dispatcher and what it did, its notifier, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
 // first one in a checkout, or the one repo of the first that is a space's folder.
-// When that space has several repos, it prints the cards of all of them. With none, it still prints the last three. Of the
+// When that space has several repos, it prints the cards of all of them, and why for each repo whose cards it can't read. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -28,8 +28,8 @@ import { MOST_TIMES, isFinished, issuesShown, position, ranTooOften, sentFor, wa
 import { routines } from "../../../src/routine/routine.ts";
 import { readRuns } from "../../../src/runner/runs.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
-import { HiveError } from "../../../src/error.ts";
-import { SpacesUnread, linkedRepos, repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
+import { HiveError, saidBy } from "../../../src/error.ts";
+import { SpacesUnread, openedRepos, repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
 import type { OtherRepo } from "../../../src/space/space.ts";
 import { checkoutOf } from "../../../src/git/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
@@ -125,6 +125,12 @@ export interface Card extends Stand {
   repo: string | null;
 }
 
+/** A repo of a space whose cards couldn't be read, by the name of its link in the space's repos/, and why. */
+export interface UnreadRepo {
+  name: string;
+  why: string;
+}
+
 /** All that a step said as it ended, or why its session gave no answer. */
 export interface Said {
   step: string;
@@ -196,38 +202,51 @@ export interface Dispatcher {
 /**
  * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, its watch, and the command that starts a card there, once its issue's name is added at the end.
  * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
- * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, and `repos` has each by name and main folder. Everywhere else `repos` is empty. The rest is as with no repo there, since it is for one.
+ * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, and `repos` has each that git opens by name and main folder. Everywhere else `repos` is empty. The rest is as with no repo there, since it is for one.
+ * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`.
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is.
  */
-export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null; repos: OtherRepo[] } {
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null; repos: OtherRepo[]; unread: UnreadRepo[] } {
   const spaces = folders.map(oneRepoOf);
   const space = folders.find((_, i) => spaces[i] !== null) ?? null;
-  const none = { repo: null, label: null, cards: [], watch: null, start: null, space, repos: [] };
+  const none = { repo: null, label: null, cards: [], watch: null, start: null, space, repos: [], unread: [] };
   for (const [i, folder] of folders.entries()) {
-    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null, repos: [] };
+    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null, repos: [], unread: [] };
     const found = spaces[i] ?? null;
     if (found === null) continue;
-    if (found.repo !== null) return { ...cardsIn(found.repo), space, noRepo: null, repos: [] };
-    return { ...none, cards: cardsAcross(found.repos), noRepo: found.noRepo, repos: found.repos };
+    if (found.repo !== null) return { ...cardsIn(found.repo), space, noRepo: null, repos: [], unread: found.unread };
+    const { cards, unread } = cardsAcross(found.repos);
+    return { ...none, cards, noRepo: found.noRepo, repos: found.repos, unread: [...found.unread, ...unread] };
   }
   return { ...none, noRepo: null };
 }
 
-/** Of a space's folder, its one repo, or why it has none, which hive says as a HiveError, with its repos when it has several. Null when the folder is no space's. */
-function oneRepoOf(folder: string): { repo: string; noRepo: null } | { repo: null; noRepo: string; repos: OtherRepo[] } | null {
+/** Of a space's folder, its one repo, or why it has none, which hive says as a HiveError, with those that git opens when it has several. `unread` has those that git can't open, which hive doesn't count when it looks for the one. Null when the folder is no space's. */
+function oneRepoOf(folder: string): { repo: string; noRepo: null; unread: UnreadRepo[] } | { repo: null; noRepo: string; repos: OtherRepo[]; unread: UnreadRepo[] } | null {
   try {
     const repo = repoOfSpace(folder);
-    return repo === null ? null : { repo, noRepo: null };
+    return repo === null ? null : { repo, noRepo: null, unread: openedRepos(folder).closed };
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    const linked = error instanceof SpacesUnread ? [] : linkedRepos(folder); // It would throw the same again.
-    return { repo: null, noRepo: error.message, repos: linked.length > 1 ? linked.map(({ name, folder }) => ({ name, folder })) : [] }; // One repo that is linked twice is no several.
+    if (error instanceof SpacesUnread) return { repo: null, noRepo: error.message, repos: [], unread: [] }; // openedRepos would throw the same again.
+    const { repos, closed } = openedRepos(folder);
+    const several = repos.length + closed.length > 1; // One repo that is linked twice is no several.
+    return { repo: null, noRepo: error.message, repos: several ? repos.map(({ name, main }) => ({ name, folder: main })) : [], unread: closed };
   }
 }
 
-/** The cards of all of `repos`, each with its repo's name, in the order of one repo's. */
-function cardsAcross(repos: OtherRepo[]): Card[] {
-  return repos.flatMap(({ name, folder }) => cardsIn(folder).cards.map((card) => ({ ...card, repo: name }))).sort(byNeed);
+/** The cards of all of `repos`, each with its repo's name, in the order of one repo's. One whose cards can't be read leaves the others as they are, and is in `unread` with why. */
+function cardsAcross(repos: OtherRepo[]): { cards: Card[]; unread: UnreadRepo[] } {
+  const cards: Card[] = [];
+  const unread: UnreadRepo[] = [];
+  for (const { name, folder } of repos) {
+    try {
+      cards.push(...cardsIn(folder).cards.map((card) => ({ ...card, repo: name })));
+    } catch (error) {
+      unread.push({ name, why: saidBy(error) }); // Any error, as one from git, which isn't a HiveError.
+    }
+  }
+  return { cards: cards.sort(byNeed), unread };
 }
 
 /** Orders cards by status, those that need the human first, and then the newest first. */

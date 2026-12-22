@@ -152,9 +152,17 @@ export function spaceOfRepos(folder: string): SpaceOfRepos | null {
 export function reposToWatch(folder: string): SpaceOfRepos | null {
   const space = spaceAt(folder);
   if (space === null) return null;
+  const { repos, closed } = openedRepos(space);
+  if (repos.length + closed.length < 2) return null;
+  if (closed.length > 0) throw new HiveError(`hive can't open these repos of the space ${path.basename(space)}, so it starts a watch for none:\n${closed.map(({ name, why }) => `  ${name}: ${why}`).join("\n")}`);
+  return { space, repos };
+}
+
+/** The repos of the space in `space`, each once, by the first of its links, in order: those that git opens, as `repos`, and those that are there but can't be opened, as `closed`, each with why. A link with no repo behind it is in neither. It throws a SpacesUnread when it can't read the links. */
+export function openedRepos(space: string): { repos: SpaceOfRepos["repos"]; closed: { name: string; why: string }[] } {
   const seen = new Set<string>();
   const repos: SpaceOfRepos["repos"] = [];
-  const closed: string[] = [];
+  const closed: { name: string; why: string }[] = [];
   // Not linksOf, which leaves out a repo that can't be opened when its link's name starts with a dot.
   for (const link of linkNames(space)) {
     const main = ifThere(() => realpathSync.native(path.join(space, "repos", link)));
@@ -165,12 +173,10 @@ export function reposToWatch(folder: string): SpaceOfRepos | null {
       repos.push({ name: link, main });
     } catch (error) {
       const why = whyClosed(main, error);
-      if (why !== null) closed.push(`  ${link}: ${why}`);
+      if (why !== null) closed.push({ name: link, why });
     }
   }
-  if (repos.length + closed.length < 2) return null;
-  if (closed.length > 0) throw new HiveError(`hive can't open these repos of the space ${path.basename(space)}, so it starts a watch for none:\n${closed.join("\n")}`);
-  return { space, repos };
+  return { repos, closed };
 }
 
 /** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo there. */

@@ -29,6 +29,30 @@ export function hiveTabs(space, panes, terminals) {
   });
 }
 
+/**
+ * Whether `tab`, as hiveTabs gives it, is the card's. Cards of two repos can have
+ * the same name, and so can their tabs. A tab that an answer opened, by
+ * `answers` as toClose has them, is that answer's card's, and one in the card's
+ * folder is the card's. One in neither, as a `cd` leaves it, is too, unless it is
+ * in another repo's worktree of that name, or `cards` has another card of the
+ * name, whose tab it may be.
+ */
+export function isTabOf(tab, card, { cards, answers }) {
+  if (tab.name !== tabName(card.name)) return false;
+  const answer = answers[tab.id];
+  if (answer !== undefined) return answer.folder === card.folder;
+  const folders = tab.folders.filter((folder) => typeof folder === "string");
+  if (folders.some((folder) => `${folder}/`.startsWith(`${card.folder}/`))) return true;
+  const shared = cards.some(({ name, folder }) => name === card.name && folder !== card.folder);
+  return !shared && !folders.some((folder) => inOtherRepo(folder, card));
+}
+
+/** Whether the folder is in a worktree with the card's name of another repo, since hive makes each as `<repo>-worktrees/<name>`. */
+function inOtherRepo(folder, { name, folder: own }) {
+  const [repo, inside] = `${folder}/`.split(`-worktrees/${name}/`);
+  return inside !== undefined && `${repo}-worktrees` !== own.slice(0, own.lastIndexOf("/"));
+}
+
 /** Whether nothing runs in the tab: it has a pane, and each pane's foreground process is an idle shell. */
 export function isIdle({ pids }, idle) {
   return pids.length > 0 && pids.every((pid) => pid !== null && idle.has(pid));
@@ -42,17 +66,20 @@ export function isIdle({ pids }, idle) {
  *
  * `tabs` are those of the space with the id `space`, which is the only one that an
  * answer is looked for in, and the only one where it can be given up. `live` has
- * the id of every tab that there is, and `spaces` that of every space.
+ * the id of every tab that there is, and `spaces` that of every space. `cards` are
+ * as toClose has them, for isTabOf to tell apart those of the same name.
  */
-export function claim(answers, { space, tabs, now, live, spaces }) {
+export function claim(answers, { space, tabs, now, live, spaces, cards }) {
   const known = Object.fromEntries(Object.entries(answers.tabs).filter(([id]) => live.includes(id)));
   const pending = [];
+  const cardOf = ({ name, folder }) => ({ name: name.slice(PREFIX.length), folder });
+  const all = [...cards, ...answers.pending.map(cardOf)];
   for (const wait of answers.pending) {
     if (wait.space !== space) {
       if (spaces.includes(wait.space)) pending.push(wait);
       continue;
     }
-    const tab = tabs.find(({ id, name }) => name === wait.name && !wait.before.includes(id) && !(id in known));
+    const tab = tabs.find((tab) => !wait.before.includes(tab.id) && !(tab.id in known) && isTabOf(tab, cardOf(wait), { cards: all, answers: known }));
     if (tab !== undefined) known[tab.id] = { folder: wait.folder, key: wait.key };
     else if (now - wait.at < SHOWS_MS) pending.push(wait);
   }
@@ -84,7 +111,7 @@ export function shellOf({ tabs, card, idle }) {
   return tabs.find((tab) => tab.name === tabName(card.name) && isIdle(tab, idle) && tab.folders.every((folder) => folder === card.folder))?.id ?? null;
 }
 
-/** The tabs that a new answer to the card replaces: those named for it, with nothing running in them, in whatever folder a `cd` has taken them to. */
-export function replaced({ tabs, card, idle }) {
-  return tabs.filter((tab) => tab.name === tabName(card.name) && isIdle(tab, idle)).map(({ id }) => id);
+/** The tabs that a new answer to the card replaces: its own, as isTabOf has it by `cards` and `answers`, with nothing running in them, in whatever folder a `cd` has taken them to. */
+export function replaced({ tabs, card, idle, cards, answers }) {
+  return tabs.filter((tab) => isTabOf(tab, card, { cards, answers }) && isIdle(tab, idle)).map(({ id }) => id);
 }

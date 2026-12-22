@@ -14,7 +14,17 @@ herdr-app do layout.switch '{"name":"hive"}'
 
 The panel is for one repo: that of the terminal you are in, or else of another terminal of the Herdr space, or else of the Herdr space's folder. So when that folder is a [space's folder](spaces.md#spaces), such as `~/.hive/spaces/acme`, the panel is for the space's one repo with no terminal open in it: it has its cards, its issues and its watch, and Start starts a card in it. Where the space has no repo, or only a link that leads nowhere, the panel says so, as `hive run <factory> <card>` does there, in place of "Open a terminal in a repo".
 
-**In the folder of a space with several repos, Agents and the Dashboard have the cards of all of them,** with no terminal open in a repo. They are in the same order as one repo's, by status and then the newest first, whichever repo each is in, and each has a tag with its repo's name before its title. That is the name of the repo's link in the space's `repos/`, and Search in Agents finds it too. Whatever else here goes by the cards of the repo you are in, such as the count of the Dashboard's tab, how many agents are working, the bees and the cards in the Factories chart, goes by the cards of all of them there. The rest is for one repo, such as the Routines tab, the watch and Start on an issue, and says there why it can't tell which one is meant. So the Dashboard doesn't have what a watch says needs you that isn't a card. Open a terminal in one of the repos to have that repo's panel. A space whose one repo is linked twice has no cards there, and says why.
+**In the folder of a space with several repos, Agents and the Dashboard have the cards of all of them,** with no terminal open in a repo. They are in the same order as one repo's, by status and then the newest first, whichever repo each is in, and each has a tag with its repo's name before its title. That is the name of the repo's link in the space's `repos/`, and Search in Agents finds it too. Whatever else here goes by the cards of the repo you are in, such as the count of the Dashboard's tab, how many agents are working, the bees and the cards in the Factories chart, goes by the cards of all of them there. The rest is for one repo, and there is none there:
+
+- **The Routines tab, the Watch row of the Services tab and Start on an issue** say why hive can't tell which repo is meant, Start when you point at it. So the Dashboard doesn't have what a watch says needs you that isn't a card.
+- **Block Chains, Issues and Dependencies** list every open issue of the team, also those of other spaces, and don't say why.
+- **The Factories tab** has the spaces by name, with none first, and draws no chart until you click a factory.
+
+Open a terminal in one of the repos to have that repo's panel. A space whose one repo is linked twice has no cards there, and says why.
+
+**When the cards of one of the space's repos can't be read, Agents and the Dashboard still have those of the others,** and over them a line in red names that repo and says why, such as `Couldn't read the cards of web: fatal: detected dubious ownership …`. So does a repo that git can't open, also when only one other is left, whose panel then shows as that of a space with one repo. A link with no repo behind it gets no such line.
+
+Two cards of two repos can have the same name, and then so do their tabs, `hive: <card>`. The panel tells those apart by the folder that they are in, or by the answer that opened them. A tab that a `cd` has taken out of its card's folder, and that no answer opened, then counts as neither card's, so a click on the card opens a new one.
 
 **Agents** lists the cards of the repo that your terminal is in, or of [all the space's repos](#your-cards-in-herdr) in the folder of a space with several, and looks again every five seconds. Those that need you come first:
 
@@ -155,7 +165,7 @@ The panel closes the tabs called `hive: <card>` that it opened, once nothing run
 
 - **When a card's worktree has been cleared away,** such as after its pull request merged, its tabs close, since the folder they are in is gone.
 - **When the step that an answer started has ended,** the answer's tab closes, unless the card is **Stuck** or still asks the same question, since hive didn't take the answer. The tab then stays, so that you can read why.
-- **A new answer reuses the card's idle tab,** in place of opening another: it closes that tab and opens a new one, so a card has one idle tab at most.
+- **A new answer reuses the card's idle tab,** in place of opening another: it closes that tab and opens a new one, so a card has one idle tab at most. It leaves the tab of a card of the same name in another repo.
 - **It never closes the `hive watch` tab,** or a tab with another name, or a tab in another computer's space.
 
 The list of cards starts none itself. **Start** in Block Chains does, as it says below. The list doesn't ask GitHub about pull requests either. `hive watch` does, once a minute, and the line under a card's title says what it last saw, such as that the checks are running or that it is ready to merge. With no watch running, a card that has been through all its steps stays on **On PR**, and may still wait for its checks, or for you to merge it.

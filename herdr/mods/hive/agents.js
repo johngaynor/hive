@@ -87,6 +87,8 @@ const CARDS = [
 const PRESSES = new Map([["s2", { pid: null }], ["s3", { pid: null, ended: 1, why: "The hive that ran this card was stopped, but its agent is still at work. Wait until it ends, or stop it with:\n  kill 41" }]]);
 /** The repos of a space with two, as cards.ts gives them. */
 const REPOS = [{ name: "api", folder: "/code/api" }, { name: "web", folder: "/code/web" }];
+/** A repo of a space that git can't open, as cards.ts gives it. */
+const UNREAD =[{ name: "web", why: "fatal: detected dubious ownership in repository at '/code/web'" }];
 
 export class AgentsSection {
   constructor(cx) {
@@ -204,6 +206,7 @@ export class AgentsSection {
       [{ repo: null, cards: [] }, "", agents],
       [{ repo: null, repos: REPOS, cards: CARDS.slice(0, 3).map((card, i) => ({ ...card, repo: REPOS[i % 2].name })), noRepo: NO_REPO }, "", agents],
       [{ repo: null, repos: REPOS, cards: [], noRepo: NO_REPO }, "", agents],
+      [{ repo: null, repos: REPOS.slice(0, 1), cards: [], noRepo: NO_REPO, unread: UNREAD }, "", agents],
       [{ repo: null, cards: [], noRepo: NO_REPO }, "", agents],
       ...SAMPLES.map(([tab, issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, width: 600, issues, pick: none, starts: SAMPLE_STARTS }]),
     ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
@@ -217,19 +220,25 @@ function section(t, box, at, search, steps, clear, view) {
   const top = head(t, box, cards.length, count, search, clear, view);
   if (view.tab in ISSUE_TABS) return v_flex().size_full().bg(t.background).child(top).child(ISSUE_TABS[view.tab](t, view.issues, search, cards, view.starts, view.width, view.lit));
   const shown = found(cards, search);
-  const note = noteOf(at) ?? (shown.length === 0 ? "No card matches the search." : null);
+  const note = noteOf(at) ?? (shown.length === 0 && cards.length > 0 ? "No card matches the search." : null);
   // Of all the cards, and not only those the search finds, so that the column holds still as you type.
   const idWidth = numberWidth(cards.map(({ id }) => id));
   return v_flex().size_full().bg(t.background)
     .child(top)
     .when(note !== null, (el) => el.child(div().flex_none().px(16).py(8).text_size(12).text_color(at.problem ? t.ansi1 : t.muted).child(note)))
+    .children(unreadRepos(at).map((line) => div().flex_none().px(16).py(8).text_size(12).text_color(t.ansi1).child(line)))
     .child(v_flex().id("agents").flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar()
       .children(shown.map((card) => row(t, card, idWidth, steps, view))));
 }
 
-/** What is in place of the cards, or above them when they are from an earlier look. */
+/** What is in place of the cards, or above them when they are from an earlier look. With a repo whose cards couldn't be read, it can't say that there are none. */
 export function noteOf(at) {
-  return noCardsNote(at) ?? (at.cards.length === 0 ? "No cards yet. Start one with hive run." : null);
+  return noCardsNote(at) ?? (at.cards.length === 0 && unreadRepos(at).length === 0 ? "No cards yet. Start one with hive run." : null);
+}
+
+/** A line for each repo of the space whose cards are missing, with its name and why, for Agents and the Dashboard to have over the others' cards. Just after an update of the panel, there can still be no `unread`. */
+export function unreadRepos({ unread }) {
+  return (unread ?? []).map(({ name, why }) => `Couldn't read the cards of ${name}: ${why}`);
 }
 
 /** What unreadNote says where the cards show, in Agents and the Dashboard. A space with several repos has the cards of all of them, so there it is null unless they couldn't be read. */

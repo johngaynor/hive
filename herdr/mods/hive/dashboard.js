@@ -35,7 +35,7 @@
 import { div } from "gpui-kit";
 import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces } from "herdr";
-import { COLORS, noCardsNote } from "./agents.js";
+import { COLORS, noCardsNote, unreadRepos } from "./agents.js";
 import { maySend, mayResume, mayTell, needing, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, withFirst } from "./answers.js";
 import { lineOf } from "./find.js";
 import { seen, sent, tellSent } from "./seen.js";
@@ -115,6 +115,7 @@ const SAMPLES = [
   [{ repo: null, cards: [] }, {}],
   [{ ...SEVERAL, cards: [{ ...CARDS[0], repo: "api" }, { ...CARDS[2], repo: "web" }] }, {}],
   [{ ...SEVERAL, cards: [] }, {}],
+  [{ ...SEVERAL, cards: [], unread: [{ name: "web", why: "fatal: detected dubious ownership in repository at '/code/web'" }] }, {}],
   [{}, {}],
   [{ ...API, cards: CARDS.slice(2) }, { sent: { r1: null } }],
   [{ ...API, cards: CARDS.slice(2) }, { sent: { r1: "Sort by date" } }],
@@ -281,12 +282,14 @@ function page(t, at, on) {
   const found = needing(at.cards ?? [], new Set(Object.keys(on.sent)), at.watch?.needs);
   const { first, questions, also, needs } = withFirst(found, on.first);
   const all = [...found.questions, ...found.also];
-  const note = noCardsNote(at) ?? (all.length + needs.length === 0 ? "Nothing needs you." : null);
+  const unread = unreadRepos(at);
+  const note = noCardsNote(at) ?? (all.length + needs.length + unread.length === 0 ? "Nothing needs you." : null); // A card that couldn't be read may need you.
   // An answer or a resume that isn't asked for any more has no place of its own below.
   const listed = (key) => all.some(({ asks, resume }) => asks?.key === key || resume?.key === key);
   const lost = [...on.failures].filter(([key, { place }]) => place === placeOf(at) && !listed(key));
   return v_flex().id("dashboard").size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(13).text_color(t.foreground)
     .when(note !== null, (el) => el.child(div().flex_none().text_color(at.problem ? t.ansi1 : t.muted).child(note)))
+    .children(unread.map((line) => div().flex_none().text_color(t.ansi1).child(line)))
     .children(lost.map((each) => unsent(t, each, on)))
     .when(first !== null, (el) => el.child(first.asks ? question(t, first, on) : other(t, first, on)))
     .children(questions.map((card) => question(t, card, on)))

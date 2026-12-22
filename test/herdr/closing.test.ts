@@ -5,12 +5,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { claim, hiveTabs, replaced, shellOf, tabName, toClose } from "../../herdr/mods/hive/closing.js";
+import { claim, hiveTabs, isTabOf, replaced, shellOf, tabName, toClose } from "../../herdr/mods/hive/closing.js";
 import { idleOf } from "../../herdr/mods/hive/idle.ts";
 import "../leftovers.ts";
 
 const GONE = "/code/api-worktrees/export";
 const HERE = "/code/api-worktrees/sort";
+/** The worktree of a card named export in another repo of the space. */
+const TWIN = "/code/web-worktrees/export";
 
 /** A `hive: export` tab with one pane in the folder, whose foreground process is `pid`. */
 const tab = (id: string, more: object = {}) => ({ id, name: tabName("export"), folders: [GONE], pids: [100], ...more });
@@ -55,10 +57,30 @@ const REPLACED: [what: string, tabs: object[], idle: number[], replaces: string[
   ["a tab where something runs", [tab("t1", { folders: [HERE] })], [], []],
   ["the idle tab of another card", [tab("t1", { folders: [HERE], name: tabName("sort") })], [100], []],
   ["an idle tab that a cd took to another folder", [tab("t1", { folders: [GONE] })], [100], ["t1"]],
+  ["an idle tab in the worktree of the same name of another repo", [tab("t1", { folders: [TWIN] })], [100], []],
+  ["an idle tab that a cd took to a folder in that worktree", [tab("t1", { folders: [`${TWIN}/src`] })], [100], []],
 ];
 for (const [what, tabs, idle, replaces] of REPLACED) {
   test(`a new answer ${replaces.length > 0 ? "replaces" : "leaves"} ${what}`, () => {
-    assert.deepEqual(replaced({ tabs, card: card(), idle: new Set(idle) }), replaces);
+    assert.deepEqual(replaced({ tabs, card: card(), idle: new Set(idle), cards: [card()], answers: {} }), replaces);
+  });
+}
+
+/** Each row is a tab, the tabs that answered, and whether it is the tab of the card in HERE, when a card in TWIN has the same name. */
+const TWINS: [what: string, tab: object, answers: object, isIts: boolean][] = [
+  ["in its own folder", tab("t1", { folders: [HERE] }), {}, true],
+  ["in a folder in its own", tab("t1", { folders: [`${HERE}/src`] }), {}, true],
+  ["in the other's folder", tab("t1", { folders: [TWIN] }), {}, false],
+  ["in neither's folder, with nothing to say whose,", tab("t1", { folders: ["/home"] }), {}, false],
+  ["in no folder that is known", tab("t1", { folders: [undefined] }), {}, false],
+  ["in neither's folder, which an answer to it opened", tab("t1", { folders: ["/home"] }), { t1: ANSWER }, true],
+  ["in neither's folder, which an answer to the other opened", tab("t1", { folders: ["/home"] }), { t1: { folder: TWIN, key: "q9" } }, false],
+];
+for (const [what, one, answers, isIts] of TWINS) {
+  test(`with a card of the same name in another repo, a tab ${what} is ${isIts ? "" : "not "}the card's`, () => {
+    const cards = [card(), card({ folder: TWIN })];
+    assert.equal(isTabOf(one, card(), { cards, answers }), isIts);
+    assert.deepEqual(replaced({ tabs: [one], card: card(), idle: new Set([100]), cards, answers }), isIts ? ["t1"] : [], "a new answer goes by the same");
   });
 }
 
@@ -98,7 +120,7 @@ test("the tab that an answer opened is the new one of its name, once it shows, a
   const wait = { space: "s1", name: tabName("export"), folder: HERE, key: "q1", before: ["t1"], at: 1000 };
   const tabs = [tab("t1"), tab("t2")];
   /** What a look at the space with the id finds, with all that there is in Herdr. */
-  const look = (answers: object, tabs: object[], more: object = {}) => claim(answers as never, { space: "s1", tabs, now: 2000, live: ["t1", "t2"], spaces: ["s1", "s2"], ...more });
+  const look = (answers: object, tabs: object[], more: object = {}) => claim(answers as never, { space: "s1", tabs, now: 2000, live: ["t1", "t2"], spaces: ["s1", "s2"], cards: [], ...more });
   assert.deepEqual(look({ pending: [wait], tabs: {} }, tabs), { pending: [], tabs: { t2: ANSWER } });
   assert.deepEqual(look({ pending: [wait], tabs: {} }, [tab("t1")]), { pending: [wait], tabs: {} }, "it doesn't show yet");
   assert.deepEqual(look({ pending: [wait], tabs: {} }, [tab("t1")], { now: 100_000 }), { pending: [], tabs: {} }, "it never does");
@@ -108,6 +130,20 @@ test("the tab that an answer opened is the new one of its name, once it shows, a
   const elsewhere = { space: "s2", now: 100_000 };
   assert.deepEqual(look({ pending: [wait], tabs: {} }, [tab("t1"), tab("t5")], elsewhere), { pending: [wait], tabs: {} }, "a look at another space neither takes its tabs nor gives the answer up");
   assert.deepEqual(look({ pending: [wait], tabs: {} }, tabs, { ...elsewhere, spaces: ["s2"] }), { pending: [], tabs: {} }, "but the answer of a space that is gone is");
+});
+
+test("two answers on their way to cards of the same name in two repos each get their own tab, whichever shows first", () => {
+  const wait = { space: "s1", name: tabName("export"), folder: HERE, key: "q1", before: [], at: 1000 };
+  const twin = { ...wait, folder: TWIN, key: "q9" };
+  const [its, others] = [tab("t2", { folders: [HERE] }), tab("t1", { folders: [TWIN] })];
+  const look = (pending: object[], tabs: object[], cards: object[] = []) => claim({ pending, tabs: {} } as never, { space: "s1", tabs, now: 2000, live: ["t1", "t2"], spaces: ["s1"], cards });
+  const both = { t1: { folder: TWIN, key: "q9" }, t2: ANSWER };
+  assert.deepEqual(look([wait, twin], [others, its]), { pending: [], tabs: both });
+  assert.deepEqual(look([twin, wait], [others, its]), { pending: [], tabs: both });
+  assert.deepEqual(look([wait, twin], [others]), { pending: [wait], tabs: { t1: both.t1 } }, "the first one's doesn't show yet");
+  const unknown = tab("t1", { folders: [undefined] });
+  assert.deepEqual(look([wait, twin], [unknown]), { pending: [wait, twin], tabs: {} }, "a tab whose folder isn't known yet is nobody's");
+  assert.deepEqual(look([wait], [unknown], [card(), card({ folder: TWIN })]), { pending: [wait], tabs: {} }, "nor is it with one answer on its way, as the other card's tab may have been opened by a click");
 });
 
 /** Each row is a process, started as `file` with `args`, and whether it is a shell with nothing under it. */
