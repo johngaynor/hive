@@ -327,6 +327,7 @@ const [TO_REVIEW, TO_PR] = [[handoff("build", "review")], [{ ...opened, note: { 
 const OPEN_SUBAGENTS: [what: string, note: string | null | undefined, handoffs: Handoff[], text: string, open: number, at?: (folder: string) => void][] = [
   ["no note", undefined, TO_REVIEW, "review", 0],
   ["a note of a process that has ended", subagents(1, [DEFECTS], "99999999 Mon Jan  1 00:00:00 2024"), TO_REVIEW, "review", 0],
+  ["a note of a process whose id is too high, which ps refuses,", subagents(1, [DEFECTS], "99999999999 x"), TO_REVIEW, "review", 0],
   ["text that isn't a note", "Read for defects", TO_REVIEW, "review", 0],
   ["a line that isn't a subagent", `${subagents(2, [DEFECTS])}\nnull`, TO_REVIEW, "review", 0],
   ["a subagent with no description", `${subagents(2, [DEFECTS])}\n${JSON.stringify({ started: Date.now() })}`, TO_REVIEW, "review", 0],

@@ -81,21 +81,27 @@ for (const [what, card, bees] of BEES) {
     const { draw } = await panel(card);
     world.kept["hive-answers"] = { r1: null };
     const { ids } = draw();
-    /** Each beating bee and the text, in the order they are drawn, a bee by whether it holds its size. */
-    const inOrder = (node: any, fixed = false): unknown[] => {
-      if (node === null || typeof node !== "object") return [];
-      if (node.elementId === `text-${FOLDER}`) return ["text"];
-      if ("file" in node) return node.file === "mods/hive/bee-beat.gif" ? [{ fixed }] : [];
-      return node.kids.flatMap((kid: any) => inOrder(kid, "fixed" in node));
-    };
-    assert.deepEqual(inOrder(ids.get(`card-${FOLDER}`)), [...Array(bees).fill({ fixed: true }), "text"]);
     const text = ids.get(`text-${FOLDER}`);
+    /** The element that the text is right in, which is the line. */
+    const lineIn = (node: any): any => {
+      if (node === null || typeof node !== "object") return undefined;
+      return node.kids.includes(text) ? node : node.kids.map(lineIn).find(Boolean);
+    };
+    /** Each picture and the text, in the order they are drawn, a picture with its place and size and those of the box that it is in. */
+    const inOrder = (node: any, box?: any): unknown[] => {
+      if (node === text) return ["text"];
+      if ("file" in node) return [{ file: node.file, at: [node.atLeft, node.atTop], size: [node.wide, node.high], box: [box.wide, box.high], fixed: "fixed" in box, clips: "clips" in box }];
+      return node.kids.flatMap((kid: any) => inOrder(kid, node));
+    };
+    // The GIF has a clear pixel of the bee on each side, which the box cuts off.
+    const bee = { file: "mods/hive/bee-beat.gif", at: [-1, -1], size: [18, 18], box: [16, 16], fixed: true, clips: true };
+    assert.deepEqual(inOrder(lineIn(ids.get(`card-${FOLDER}`))), [...Array(bees).fill(bee), "text"]);
     const says = what.includes("resume") ? "hive resume is on its way" : "build";
     assert.deepEqual([text.kids, text.tip], [[says], says]);
   });
 }
 
-test("the head starts 12 px in,also with the sidebar hidden and the window not in full screen, since the window's buttons are over the Chat head", async () => {
+test("the head starts 12 px in, also with the sidebar hidden and the window not in full screen, since the window's buttons are over the Chat head", async () => {
   newWorld({ fullscreen: false, layout: { id: "root", children: [{ id: "sidebar", hidden: true, children: [] }] } });
   fakeHerdr();
   const { AgentsSection }: any = await import("../../herdr/mods/hive/agents.js");
