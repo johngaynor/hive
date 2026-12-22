@@ -840,6 +840,77 @@ const GUARDED: [command: string, says: string][] = [
   // Shapes that would take the guard too long, or too deep.
   [`bash ${"eval ".repeat(30000)}`, "refused"],
   [`true || ${"find -exec ".repeat(20000)} <<< x`, "refused"],
+  // A brace expansion, which could make an option that reads a file, and the braces that the shell leaves alone.
+  ...["add", "commit", "checkout", "restore", "rm"].map((sub): [string, string] => [`git ${sub} --{pathspec-from-file=../outside.txt,quiet}`, "refused"]),
+  ["git commit --{file=../outside.txt,quiet}", "refused"],
+  ["git merge --{file=../outside.txt,quiet} origin/main", "refused"],
+  ["git commit --{template=../outside.txt,quiet}", "refused"],
+  ["git commit --allow-empty -m {x,-F} ../outside.txt", "refused"],
+  ["git diff --{no-index,stat} a b", "refused"],
+  ["git add src/{a,b}.ts", "refused"],
+  ["git add src/{1..3}.ts", "refused"],
+  ["git restore --{x},pathspec-from-file=../outside.txt}", "refused"],
+  ["git --{no-pager,namespace} x restore --pathspec-from-file=../outside.txt", "refused"],
+  ["git restore --{pathspec-from-file=../outside.txt,{x}}", "refused"],
+  ["git {{restore,--pathspec-from-file=../outside.txt},--quiet}", "refused"],
+  ["git restore --{pathspec-from-file='../outside.txt',quiet}", "refused"],
+  // The same behind a program or a word of the shell that runs git, where the words joined without their quotes don't show it.
+  ["timeout 5 git commit --allow-empty --{file=../outside.txt,date='2020-01-01 10:00'}", "refused"],
+  ["env git restore --{pathspec-from-file='../a b',quiet}", "refused"],
+  ["if git commit --{file=../outside.txt,date='{'}; then true; fi", "refused"],
+  ["{ git commit --{file=../outside.txt,date='a b'}; }", "refused"],
+  ["time git commit -m '#1' --{file=../outside.txt,quiet}", "refused"],
+  ["eval 'git commit' --{file=../outside.txt,date='a b'}", "refused"],
+  ["env git {restore,--pathspec-from-file='../a b'}", "refused"],
+  ["env /usr/bin/git commit --{file=../outside.txt,date='a b'}", "refused"],
+  ["git --no-pager commit --{file=../outside.txt,quiet}", "refused"],
+  ["git --namespace x commit --{file=../outside.txt,quiet}", "refused"],
+  // Behind a program that reads its words again as a command, where git can be written in ways that show only then.
+  ["eval 'true;git' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["eval '\"git\"' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["eval 'g\"i\"t' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["eval git '\"commit\"' --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["eval \"eval 'git commit'\" --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["if ! eval '\"git\"' commit --{file=../outside.txt,trailer='x:{'}; then true; fi", "refused"],
+  ["watch '\"git\"' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["parallel '\"git\"' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["env -S '\"git\"' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ...["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "script", "time /bin/bash", "env sh"].map((shell): [string, string] => [`${shell} -c 'git commit --'{file=../outside.txt,date='a b'}`, "refused"]),
+  ["osascript -e 'do shell script \"git commit --'{file=../outside.txt,date='a b'}'\"'", "refused"],
+  ["sh -c 'git commit --date \"$@\"' sh now --{file=../outside.txt,trailer='a: b'}", "refused"],
+  ...["/usr/bin/watch", "/usr/bin//watch", "/usr/bin/./watch", "/opt/tools/parallel", "env --split-string", "env -iS", "env -u X -S", "env 2>/dev/null -S", "env env -S", "/usr/bin/env -S"].map((program): [string, string] => [`${program} '"git"' commit --{file=../outside.txt,trailer='x:{'}`, "refused"]),
+  ...["env -S'\"git\"'", "env -S 'nice\\_git'", "eval 'true\ngit'", "eval 'g\\\nit'", "eval \"g'i't\"", "eval 'g\\it'", "eval '\"GIT\"'"].map((start): [string, string] => [`${start} commit --{file=../outside.txt,trailer='x:{'}`, "refused"]),
+  ["eval echo src/{a,b}.ts", "nothing"],
+  ["sh -c 'echo \"$@\"' sh src/{a,b}.ts", "nothing"],
+  // env's own options aren't told apart, so each brace expansion behind it counts, also where it runs a git that reads no file.
+  ...["-Csrc/git -S", "-P/opt/git -S", "--chdir=src/git -S", "-u git -S", "-{i,S}", "-v{,S}", "--{debug,split-string}"].map((options): [string, string] => [`env ${options} '"git"' commit --{file=../outside.txt,trailer='x:{'}`, "refused"]),
+  ["env -{v,S'git commit -F ../outside.txt'}", "refused"],
+  ["env {-v,-S'git commit -F ../outside.txt'}", "refused"],
+  ["env -S 'git\\_commit' --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["env git log --stat -- src/git/{git,code}.ts", "refused"],
+  ["time -o git sh -c 'echo x' sh src/{a,b}.ts", "refused"], // A git before the program that takes text counts too.
+  ["time /bin/BASH -c 'git commit --'{file=../outside.txt,date='a b'}", "refused"], // A Mac's disk usually ignores case.
+  ["time git log -S'git' -- src/{a,b}.ts", "nothing"],
+  ["timeout 5 echo src/{a,b}.ts watch git", "nothing"],
+  // Braces in quotes that are refused too, and those that aren't, as the doc says.
+  ["time git commit -m 'fix {a,b}'", "refused"],
+  ["git diff -- 'src/{a,b}.ts'", "refused"],
+  ["if ! env git log --grep='{a,b}'; then true; fi", "refused"],
+  ["time git log --grep='{a,b}'", "nothing"],
+  ["sh -c \"git commit -m 'fix {a,b}'\"", "nothing"],
+  // git in a text, which runs none.
+  ["if grep -q 'run git add' docs/{a,b}.md; then true; fi", "nothing"],
+  ["time git log --grep='when git add' -- src/{a,b}.ts", "nothing"],
+  ["timeout 5 git log -- src/{a,'b c'}.ts", "nothing"],
+  ["env echo src/{a,b}.ts", "nothing"],
+  ["git log -- src/{a,b}.ts", "nothing"],
+  ["git add src/\\{a,b\\}.ts", "nothing"],
+  ["git commit -m 'fix {a,b}'", "nothing"],
+  ["git commit -m \"fix {a,b}\"", "nothing"],
+  [`git commit -m "$(cat <<'EOF'\nfix {a,b}\nEOF\n)"`, "nothing"],
+  ["git diff HEAD@{1}", "nothing"],
+  ["git diff HEAD@{1}..HEAD@{2}", "nothing"],
+  ["git commit --{no-verify,quiet} -m x", "refused"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
@@ -862,6 +933,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   assert.match(await guardWhy(args, folder, { command: "git commit -nm x" }), /^Commit without `--no-verify` or `-n`.* fix what a hook names/, "a commit that skips the hooks is refused with what to do instead");
+  assert.match(await guardWhy(args, folder, { command: "git add src/{a,b}.ts" }), /^Write each word out/, "a brace expansion is refused with how to do without it");
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);
