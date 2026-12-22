@@ -242,12 +242,36 @@ export function eachLink(space: string): LinkOrWhy[] {
     } catch (error) {
       const { code, message } = error as NodeJS.ErrnoException;
       if (code !== "ENOENT" && code !== "ENOTDIR") return [{ name, main: null, why: message }];
-      return none(null, `It leads to ${path.resolve(path.dirname(link), readlinkSync(link))}, which isn't there`);
+      let target: string;
+      try {
+        target = readlinkSync(link);
+      } catch {
+        return []; // It was taken away or replaced since the links were listed.
+      }
+      return none(null, `It leads to ${missingAt(path.isAbsolute(target) ? target : `${path.dirname(link)}/${target}`)}, which isn't there`);
     }
     const { opens, closed } = triedAt(main);
     if (closed !== null) return [{ name, main, why: closed }];
     return opens ? [{ name, main, why: null }] : none(main, `It leads to ${main}, which is no git checkout`);
   });
+}
+
+/** Where `file`, a whole path at which nothing is, really leads: each link on the way is followed as the system does it, a relative one from the real folder that it is in, up to the first name that isn't there. */
+function missingAt(file: string): string {
+  let real = "/";
+  const rest = file.split("/");
+  while (rest.length > 0) {
+    const next = path.join(real, rest.shift()!);
+    try {
+      const target = readlinkSync(next);
+      if (path.isAbsolute(target)) real = "/";
+      rest.unshift(...target.split("/"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EINVAL") return path.join(next, ...rest);
+      real = next; // It is there, and is no link.
+    }
+  }
+  return real;
 }
 
 /** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo there. Where hive refused to run git, there is one, also when its .git is gone. */

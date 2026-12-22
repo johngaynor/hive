@@ -7,7 +7,8 @@
 // click on a factory does nothing: the Factories tab is what draws them. Repos has
 // each link in the space's repos/: its name, its label in Linear when the space has
 // several repos, its Linear team, whether a watch runs for it, and its main folder,
-// or in red why it can't be used. It takes no click either.
+// or in red why it can't be used. It takes no click either. space.ts leaves out a
+// link whose name starts with a dot when it leads to no repo.
 //
 // space.ts reads it with hive's own code, as the tab opens and every few seconds
 // while it shows. It is given the name of the space of the repo you are in, which
@@ -49,6 +50,9 @@ const ELSEWHERE = "it is on another computer";
 const ROW_HEIGHT = 36;
 const RADIUS_CONTROL = 6;
 const ROW_GAP = 10;
+// Several tags in a row, as the design system has them: `space-1_5` between them, and `space-0_5` between their lines.
+const TAG_GAP = 6;
+const TAG_LINE_GAP = 2;
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const HIVES = [{ name: "default", whose: "hive", used: true }, { name: "docs", whose: "hive", used: false }];
@@ -211,12 +215,15 @@ function repoRow(t, id, { name, main, label, team, teamProblem, watch, problem }
   const usable = problem === undefined;
   const { words, below } = usable ? spaceWatch([watch]) : { words: null, below: null };
   const red = [problem, teamProblem === undefined ? undefined : `Couldn't read the team: ${teamProblem}`, below ?? undefined].filter((line) => line !== undefined);
+  const tags = [
+    ...(label === undefined ? [] : [tag(t, `${id}-label`, label)]),
+    ...(usable && teamProblem === undefined ? [tag(t, `${id}-team`, team ?? NO_TEAM)] : []),
+    ...(usable && below === null ? [tag(t, `${id}-watch`, words)] : []),
+  ];
   return v_flex().id(id).w_full().min_h(ROW_HEIGHT).px(8).py(4).gap(2).justify_center().rounded(RADIUS_CONTROL)
     .child(h_flex().w_full().flex_wrap().gap(ROW_GAP).items_center()
       .child(div().id(`${id}-name`).min_w(0).truncate().text_size(13).text_color(usable ? t.muted : t.ansi1).child(name))
-      .when(label !== undefined, (el) => el.child(tag(t, `${id}-label`, label)))
-      .when(usable && teamProblem === undefined, (el) => el.child(tag(t, `${id}-team`, team ?? NO_TEAM)))
-      .when(usable && below === null, (el) => el.child(tag(t, `${id}-watch`, words))))
+      .when(tags.length > 0, (el) => el.child(h_flex().id(`${id}-tags`).min_w(0).flex_wrap().gap_x(TAG_GAP).gap_y(TAG_LINE_GAP).items_center().children(tags))))
     .when(main !== undefined, (el) => el.child(div().id(`${id}-main`).w_full().truncate().text_size(11).text_color(t.dim).tooltip(main).child(main)))
     .children(red.map((line, i) => div().id(`${id}-problem-${i}`).text_size(11).text_color(t.ansi1).child(line)));
 }

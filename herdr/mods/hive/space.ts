@@ -2,8 +2,10 @@
 // name, its folder, its label in Linear, whether it has a CLAUDE.md, the factory
 // that its cards go through, why no card of it starts, each factory that it can
 // name, and each link in its repos/, with the repo's main folder, its Linear team,
-// whether a watch runs for it and its label, or why it can't be used. It is null
-// when you are in none, and why in its place when hive can't tell which one it is.
+// whether a watch runs for it and its label, or why it can't be used. A link whose
+// name starts with a dot, such as .DS_Store, is left out when it leads to no repo.
+// The space is null when you are in none, and there is why in its place when hive
+// can't tell which one it is.
 // It asks no network for a repo's team, which it reads as origin was last fetched.
 //
 // It is given the name of the space of the repo you are in, or "" when the panel
@@ -35,7 +37,7 @@ export interface ShownSpace {
   problem?: string;
   /** Its own factories, then hive's, each with what is wrong with it when it can't be used. */
   factories: Pick<FactoryListing, "name" | "whose" | "used" | "problems">[];
-  /** Each link in its repos/, in order, also one that can't be used. */
+  /** Each link in its repos/, in order, also one that can't be used, but for one whose name starts with a dot and that leads to no repo. */
   repos: ShownRepo[];
   /** Why its repos/ can't be read, when it can't. `repos` is then empty. */
   reposProblem?: string;
@@ -90,7 +92,7 @@ function shownOf({ name, folder, claudeMd, uses, problem, factories }: SpaceList
   };
 }
 
-/** Each link in the repos/ of the space in `folder`, or why that can't be read. */
+/** The links in the repos/ of the space in `folder` that eachLink gives, or why that can't be read. */
 function reposOf(folder: string): Pick<ShownSpace, "repos" | "reposProblem"> {
   try {
     const several = hasSeveralRepos(folder); // Not linkedRepos, which counts the same but throws for a link that leads to itself.

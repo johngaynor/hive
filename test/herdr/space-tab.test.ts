@@ -3,7 +3,7 @@
 // hive space that you are in, and how the tab, space.js, draws that.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import type { TestContext } from "node:test";
 import path from "node:path";
@@ -164,6 +164,31 @@ const LINKS: [what: string, make: (t: TestContext, link: string, good: string) =
     symlinkSync(path.join(good, "gone"), link);
     return { problem: `It leads to ${path.join(good, "gone")}, which isn't there` };
   }],
+  ["a link to another link, which leads nowhere", (_, link, good) => {
+    const [next, gone] = ["next", "gone"].map((name) => path.join(path.dirname(good), name)) as [string, string];
+    symlinkSync(gone, next);
+    symlinkSync(next, link);
+    return { problem: `It leads to ${gone}, which isn't there` };
+  }],
+  ["a link through a folder that is a link, which leads nowhere", (_, link, good) => {
+    const [next, gone] = ["next", "gone"].map((name) => path.join(path.dirname(good), name)) as [string, string];
+    symlinkSync(gone, next);
+    symlinkSync(path.join(next, "web"), link);
+    return { problem: `It leads to ${path.join(gone, "web")}, which isn't there` };
+  }],
+  ["a relative link that leads nowhere, in a repos/ that is a link itself", (_, link, good) => {
+    const [repos, real] = [path.dirname(link), path.join(path.dirname(good), "elsewhere/repos")];
+    mkdirSync(path.dirname(real));
+    renameSync(repos, real);
+    symlinkSync(real, repos);
+    symlinkSync("../gone", link);
+    return { problem: `It leads to ${path.join(path.dirname(good), "elsewhere/gone")}, which isn't there` };
+  }],
+  ["a link that leads through a file", (_, link, good) => {
+    const through = path.join(good, ".git/HEAD/web");
+    symlinkSync(through, link);
+    return { problem: `It leads to ${through}, which isn't there` };
+  }],
   ["a link that leads to itself", (_, link) => {
     loop(link);
     return { problem: `ELOOP: too many symbolic links encountered, realpath '${link}'` };
@@ -190,6 +215,13 @@ const LINKS: [what: string, make: (t: TestContext, link: string, good: string) =
     symlinkSync(repo.checkout, link);
     return repoAt(repo.checkout, { teamProblem: whyOf(() => parseHiveFile("issues: nope\n")) }, "other");
   }, true],
+  ["a repo whose newest commit from origin git can't read", (t, link) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const commit = git(checkout, "rev-parse", "refs/remotes/origin/HEAD");
+    rmSync(path.join(checkout, ".git/objects", commit.slice(0, 2), commit.slice(2)));
+    symlinkSync(checkout, link);
+    return repoAt(checkout, { teamProblem: whyOf(() => git(checkout, "ls-tree", "--full-tree", "refs/remotes/origin/HEAD", "--", "hive.yaml")) }, "other");
+  }, true],
   ["a repo whose watch can't be read", (t, link) => {
     const repo = clonedRepo(t, { space: false });
     onOrigin(repo, "issues: LAB\n");
@@ -205,15 +237,30 @@ const LINKS: [what: string, make: (t: TestContext, link: string, good: string) =
     writeFileSync(path.join(path.dirname(link), ".DS_Store"), "");
     return null;
   }],
+  ["a repo whose link's name starts with a dot", (t, link) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    symlinkSync(checkout, path.join(path.dirname(link), ".dotfiles"));
+    return repoAt(checkout, {}, ".dotfiles");
+  }, true],
+  ["a link whose name starts with a dot, to a repo that git can't open", (t, link) => {
+    const main = clonedRepo(t, { space: false }).checkout;
+    rmSync(path.join(main, ".git/HEAD"));
+    symlinkSync(main, path.join(path.dirname(link), ".dotfiles"));
+    return { name: ".dotfiles", main, problem: whyOf(() => git(main, "rev-parse", "--show-toplevel")) };
+  }],
+  ["a link whose name starts with a dot, which leads nowhere", (_, link, good) => {
+    symlinkSync(path.join(good, "gone"), path.join(path.dirname(link), ".dotfiles"));
+    return null;
+  }],
 ];
 for (const [what, make, several = false] of LINKS) {
-  test(`space.ts prints a repo in full beside ${what}, and that as its own row`, (t) => {
+  test(`space.ts prints a repo in full beside ${what}`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const space = inSpace(t, checkout);
     const other = make(t, path.join(space, "repos/other"), checkout);
-    const rows = [repoAt(checkout), ...(other === null ? [] : [{ name: "other", ...other }])];
+    const rows = [repoAt(checkout), ...(other === null ? [] : [{ name: "other", ...other }])].sort((a, b) => (a.name < b.name ? -1 : 1));
     const { repos, reposProblem } = (printed("acme", "/") as { space: ShownSpace }).space;
-    assert.deepEqual(repos, rows.map((row) => (several ? { ...row, label: `Repo/${row.name}` } : row))); // The first repo's link is named hive-…, which comes before other.
+    assert.deepEqual(repos, rows.map((row) => (several ? { ...row, label: `Repo/${row.name}` } : row)));
     assert.equal(reposProblem, undefined);
   });
 }
@@ -374,23 +421,27 @@ test("the Space tab reads every 5 seconds, but not while another view shows or t
   assert.equal(world.asked.length, 2);
 });
 
-test("a click on a factory in the Space tab does nothing, and its row doesn't look as if it did", async () => {
+/** ACME with a second repo, whose link can't be used. */
+const WITH_BROKEN = having([...ONE_REPO, { name: "web", main: "/code/web", problem: "fatal: not a git repository" }]);
+
+test("a click on a factory or a repo in the Space tab does nothing, and its row doesn't look as if it did", async () => {
   const { see, texts, answer } = await tab();
   see();
-  await answer(says(ACME));
+  await answer(WITH_BROKEN[0]!);
+  const before = texts();
   const { ids } = see();
-  for (const id of ["space-factory-0", "space-factory-1"]) {
+  for (const id of ["space-factory-0", "space-factory-1", "space-repo-0", "space-repo-1"]) {
     const row = ids.get(id);
     assert.ok(row !== undefined, id);
     assert.deepEqual(["click" in row, "hover" in row, "tip" in row], [false, false, false], id);
   }
-  assert.deepEqual(texts(), ACME_SAYS);
+  assert.deepEqual(texts(), before);
 });
 
-test("a factory's row in the Space tab has the type and the colours that the design system has for a row that doesn't open", async () => {
+test("a factory's and a repo's row in the Space tab have the type and the colours that the design system has for a row that doesn't open", async () => {
   const { see, answer } = await tab();
   see();
-  await answer(says(ACME));
+  await answer(WITH_BROKEN[0]!);
   const { ids } = see();
   const look = (id: string) => {
     const { textSize, color, kids } = ids.get(id);
@@ -401,6 +452,11 @@ test("a factory's row in the Space tab has the type and the colours that the des
   assert.deepEqual(look("space-factory-0-unusable"), { textSize: 12, color: "ansi1", bold: true, text: "can't be used" });
   assert.deepEqual(look("space-factory-1-word"), { textSize: 12, color: "accent", bold: true, text: "in use" });
   assert.deepEqual(look("space-factory-0-problem-0"), { textSize: 11, color: "ansi1", bold: false, text: "- factory.yaml: isn't YAML" });
+  assert.deepEqual(look("space-repo-0-name"), { textSize: 13, color: "muted", bold: false, text: "api" });
+  assert.deepEqual(look("space-repo-0-main"), { textSize: 11, color: "dim", bold: false, text: "/code/api" });
+  assert.deepEqual(look("space-repo-1-name"), { textSize: 13, color: "ansi1", bold: false, text: "web" });
+  assert.deepEqual(look("space-repo-1-problem-0"), { textSize: 11, color: "ansi1", bold: false, text: "fatal: not a git repository" });
+  assert.equal(ids.get("space-repo-0-main").tip, "/code/api", "the whole folder, which the row may cut");
 });
 
 const FIRST_NEW ="I want to make a new hive space.";
