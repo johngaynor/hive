@@ -66,16 +66,17 @@ function hiveApart(args: string[], to: number, cwd: string, more: NodeJS.Process
 }
 
 /**
- * Starts another hive in `folder`, with `args`, that goes on once this one has
- * ended, also when what started this one is closed. Waits until its card or
- * routine is under way, or it has ended before that. Call it for one after the other.
+ * Starts another hive on the repo that `folder` is in, with `args`, that goes on
+ * once this one has ended, also when what started this one is closed. It is run in
+ * `folder`, or in `cwd`. Waits until its card or routine is under way, or it has
+ * ended before that. Call it for one after the other.
  */
-export async function startApart(folder: string, args: string[]): Promise<Apart> {
+export async function startApart(folder: string, args: string[], cwd = folder): Promise<Apart> {
   // A file, since a pipe would break once this hive has ended. The card may have no worktree yet to keep it with.
   const file = sharedFile(folder, `hive-output-${process.pid}.txt`);
   const to = openOwn(file, "w");
   const from = openSync(file, "r"); // It is moved meanwhile, and goes with the worktree.
-  const hive = hiveApart([process.argv[1]!, ...args], to, folder, { [OUTPUT]: file });
+  const hive = hiveApart([process.argv[1]!, ...args], to, cwd, { [OUTPUT]: file });
   closeSync(to);
   let kept: Kept | undefined;
   hive.on("message", (told) => (kept = told as Kept));

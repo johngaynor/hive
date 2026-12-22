@@ -140,7 +140,7 @@ EOF`,
   writeFileSync(path.join(bin, "gh.cjs"), `const { appendFileSync } = require("node:fs");
 const given = process.argv.filter((_, i, all) => all[i - 1] === "-f").map((arg) => [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]);
 const { query, ...variables } = Object.fromEntries(given);
-appendFileSync(${JSON.stringify(log)}, JSON.stringify({ query, variables }) + "\\n");
+appendFileSync(${JSON.stringify(log)}, JSON.stringify({ query, variables, cwd: process.cwd() }) + "\\n");
 const answer = Object.entries(${JSON.stringify(answers)}).find(([part]) => query.includes(part))[1];
 if (answer.errors === undefined) process.stdout.write(JSON.stringify(answer));
 else {
@@ -169,16 +169,17 @@ if (process.env.NO_RESUME && process.argv[2] === "resume") {
       return () => rmSync(path.join(bin, "hold"));
     },
     finish: () => writeFileSync(path.join(bin, "go"), ""),
-    asked: () => readLines<{ query: string; variables: Record<string, unknown> }>(log),
+    /** What Linear, or gh, was asked, and for gh, the folder that it was run in. */
+    asked: () => readLines<{ query: string; variables: Record<string, unknown>; cwd?: string }>(log),
   };
 }
 
 /** How the record has the issue of FIX in each place. */
 export const ISSUES: Record<Place, object> = { LAB: { name: "LAB-12", title: FIX.title, link: LINK }, github: { name: "#12", title: FIX.title, link: ON_GITHUB } };
 
-/** Has a chat do flaky-tests, whose agent is to be at work until the chat has been told that the routine runs on. Gives back what the chat was told: the process that does the routine, the file with what that prints, and the command that stops it. */
-export async function doneApart(checkout: string) {
-  const { chat, printed } = await fromChat(checkout, "do", "flaky-tests");
+/** Has a chat do flaky-tests on the repo in `checkout`, whose agent is to be at work until the chat has been told that the routine runs on. The chat is in that repo, or in the folder `from`, where it names the repo as `name`. Gives back what the chat was told: the process that does the routine, the file with what that prints, and the command that stops it. */
+export async function doneApart(checkout: string, named?: { from: string; name: string }) {
+  const { chat, printed } = await fromChat(named?.from ?? checkout, "do", ...(named === undefined ? [] : ["--repo", named.name]), "flaky-tests");
   const told = /^Running judge, with judge\.[^]*\nThe routine runs on by itself [^]* kept in (.*)\n[^\n]*:\n  (kill (\d+))\nended with 0\n$/.exec(printed);
   assert.ok(told !== null, printed);
   const [, file, stop, pid] = told as unknown as [string, string, string, string];
