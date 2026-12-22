@@ -95,13 +95,20 @@ function refusal({ folder, gitDir, commonDir }: GitPlace, { file, to }: Astray):
   return `hive runs no git in the worktree ${folder}, since ${whose} ${leads}, and should lead to ${should}. Something has changed it since hive made the worktree, and git would obey the settings there. To put it right, make ${at} a file with only this line: "${line}". If you changed it yourself, as with git worktree repair after you moved the repo, remove hive's note of where it led instead: "${noteOf(folder)}".`;
 }
 
-/** The note of the worktree in `folder`, a real path, or null when it has none. */
+/**
+ * The note of the worktree in `folder`, a real path, or null when it has none.
+ * Throws a HiveError when the note can't be read. When it can't be told whether
+ * there is one, as when ~/.hive is closed, only a folder whose .git is a file may
+ * have one: a repo's main folder, which has none, works on then.
+ */
 function notedIn(folder: string): GitPlace | null {
   const file = noteOf(folder);
   try {
     const text = read(file);
     return text === null ? null : { ...(JSON.parse(text) as GitPlace), folder };
   } catch (error) {
+    const isSeen = tried(() => (lstatSync(file), file)) !== null;
+    if (!isSeen && !lstatSync(path.join(folder, ".git"), { throwIfNoEntry: false })?.isFile()) return null;
     throw new HiveError(`hive runs no git in ${folder}, since its note of where the git folder is, ${file}, can't be read: ${saidBy(error)}`);
   }
 }

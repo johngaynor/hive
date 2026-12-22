@@ -1,6 +1,6 @@
 // Starts hive: resume, test
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -193,11 +193,25 @@ test("a worktree that hive fails to finish leaves no note", (t) => {
   assert.deepEqual(notes(), before);
 });
 
-test("hive runs no git in a worktree whose note can't be read", (t) => {
-  const { checkout } = clonedRepo(t);
-  const before = new Set(notes().map(([file]) => file));
-  const { folder } = makeWorktree(checkout, "A card");
-  const file = path.join(NOTES, notes().find(([name]) => !before.has(name))![0]!);
-  writeFileSync(file, "{");
-  assert.throws(() => works(folder, "status"), (error) => error instanceof HiveError && error.message.startsWith(`hive runs no git in ${folder}, since its note of where the git folder is, ${file}, can't be read: `));
-});
+/** Each row is what is wrong with the note of a worktree, and what makes it so, which gives back what undoes it. */
+const UNREAD: [what: string, spoil: (file: string) => () => void][] = [
+  ["is damaged", (file) => (writeFileSync(file, "{"), () => {})],
+  ["can't be opened", (file) => (chmodSync(file, 0o000), () => chmodSync(file, 0o600))],
+  ["is in a folder that can't be opened", () => (chmodSync(NOTES, 0o000), () => chmodSync(NOTES, 0o700))],
+];
+
+for (const [what, spoil] of UNREAD) {
+  test(`hive runs no git in a worktree whose note ${what}, and does in the repo's main folder`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const before = new Set(notes().map(([file]) => file));
+    const { folder } = makeWorktree(checkout, "A card");
+    const file = path.join(NOTES, notes().find(([name]) => !before.has(name))![0]!);
+    const undo = spoil(file);
+    try {
+      assert.throws(() => works(folder, "status"), (error) => error instanceof HiveError && error.message.startsWith(`hive runs no git in ${folder}, since its note of where the git folder is, ${file}, can't be read: `));
+      assert.equal(checkoutOf(checkout), checkout);
+    } finally {
+      undo();
+    }
+  });
+}
