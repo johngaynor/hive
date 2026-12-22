@@ -188,12 +188,13 @@ function sourceOf(source: OfsSource): { host: string; owner: string; repo: strin
   };
 }
 
-/** Gives the folder with the files of the import's commit, which it fetches when it isn't there yet, or the problem that keeps it from that. */
-export function fetchImport({ file, host, owner, repo, commit, path: wanted }: Import): { folder: string } | { problem: string } {
+/** Gives the folder with the files of the import's commit, which it fetches when it isn't there yet, unless `fetch` is false, or the problem that keeps it from that. */
+export function fetchImport({ file, host, owner, repo, commit, path: wanted }: Import, fetch = true): { folder: string } | { problem: string } {
   try {
     const all = hiveFolder("sources", EXACT, host, owner, repo);
     const folder = path.join(all, commit);
     if (!isFolder(folder)) {
+      if (!fetch) return { problem: `${file}: ${commit} of ${owner}/${repo} isn't fetched yet` };
       const why = fetchInto(all, commit, `https://${host}/${owner}/${repo}.git`);
       if (why !== null) return { problem: `${file}: git couldn't fetch ${commit} of ${owner}/${repo}: ${why}` };
     }

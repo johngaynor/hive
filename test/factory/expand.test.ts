@@ -486,6 +486,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["imports a factory with a folder in the place of a prompt", { shared: asFolder("stages/plan.md"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: factory.yaml plan: its prompt stages/plan.md ${IS_FOLDER}`] }],
   ["imports a factory with a folder in the place of a worker.md", { shared: asFolder("workers/reviewer/worker.md"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: workers/reviewer/worker.md: it ${IS_FOLDER}`] }],
   ["imports a factory with a folder in the place of its factory.yaml", { shared: asFolder("factory.yaml"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: factory.yaml: it ${IS_FOLDER}`] }],
+  ["imports a factory with a worker.md whose settings aren't YAML", { shared: reviewer("description: 'Theirs"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: workers/reviewer/worker.md: Missing closing 'quote at line 2, column 1:`] }],
   ["imports a factory with a file in the place of workers", { shared: workersIsFile, problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: ${NOT_A_FOLDER} '${importedAt(sha)}/workers'`] }],
   ["imports a factory with a link to nothing in its workers", { shared: (factory) => symlinkSync("nowhere", path.join(factory, "workers/other")), problems: () => isLink("workers/other") }],
   // Its own files, none of which is passed over for the shared one.
@@ -651,8 +652,11 @@ for (const [what, { shared, local, problems }] of WRONG) {
     try {
       assert.throws(() => expanded(folder), (error) => {
         assert.ok(error instanceof FactoryError, String(error));
-        assert.deepEqual(error.problems, problems(sha, folder));
+        const all = problems(sha, folder);
+        assert.deepEqual(error.problems, all);
         assert.ok(error.message.startsWith(`${folder} can't be used:\n- `), error.message);
+        const cause = all.find((problem) => !problem.endsWith(`the factory in ${IN} of acme/parts at ${sha} can't be used:`))!;
+        assert.equal(error.inOneLine, `${folder} can't be used: ${cause.replace(/:$/, "")}`);
         return true;
       });
     } finally {
@@ -767,6 +771,17 @@ test("a chain expands with no network once its commits are fetched, an inner fac
 
   rmSync(sources, { recursive: true });
   assert.equal(expanded(folder), plain, "by its own record");
+});
+
+test("with fetch false, an import of an import isn't fetched either, and is the problem", (t) => {
+  const { folder, first, second, kept: fetched } = chainOf(t);
+  fetchImport(readImports(folder).imports[0]!);
+  assert.throws(() => expanded(folder, { fetch: false }), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, inner(second, `${BASE}: ${first} of acme/parts isn't fetched yet`));
+    return true;
+  });
+  assert.deepEqual(fetched(), [second]);
 });
 
 test("a chain that comes back to a factory that it has been through names each on the way, and hive fetches nothing more for it", (t) => {
