@@ -200,6 +200,8 @@ interface Op {
 interface Redir {
   kind: "redir";
   text: string;
+  /** The file descriptor before it, as the `3` of `3<`, when it has one. */
+  fd?: string | undefined;
   heredoc?: { delimiter: string; body: string; quoted: boolean };
   target?: Word;
   /** The commands that the substitutions in its word or its text run. */
@@ -225,7 +227,7 @@ function unescaped(text: string, start: number, find: string): number {
  * `at` itself when none does. The commands that it runs are added to `inner`.
  * `quoted` is whether it is in double quotes or in a heredoc. A rare form that
  * the shells read in more than one way is Unreadable, so that a command with it
- * is refused when it names a program that the guard has a word on.
+ * is refused.
  */
 function expansionEnd(text: string, at: number, quoted: boolean, inner: string[]): number {
   if (text[at] === "`") {
@@ -237,55 +239,77 @@ function expansionEnd(text: string, at: number, quoted: boolean, inner: string[]
   }
   const next = text[at + 1];
   if (next === "(") {
-    const end = text[at + 2] === "(" ? arithmeticEnd(text, at + 3) : read(text, at + 2, true).end;
-    inner.push(text[at + 2] === "(" ? text.slice(at + 3, end - 2) : text.slice(at + 2, end - 1));
+    if (text[at + 2] === "(") return arithmeticEnd(text, at + 3, ")", inner);
+    const { end } = read(text, at + 2, true);
+    inner.push(text.slice(at + 2, end - 1));
     return end;
   }
+  if (next === "[") return arithmeticEnd(text, at + 2, "]", inner);
   if (next === "{") return braceEnd(text, at + 2, quoted, inner);
   if (next === "'" && !quoted) return unescaped(text, at + 2, "'") + 1;
   return at;
 }
 
-/** Where a `$((…))` ends whose text starts at `start`. One with a quote or of many lines, or that is really a `$(` with a `(…)` first, is Unreadable. */
-function arithmeticEnd(text: string, start: number): number {
-  let depth = 2;
-  for (let i = start; i < text.length; i++) {
+/** Where the text in double quotes ends that starts at `start`, just after its closing quote. It is Unreadable with a character of `never` in it, but for one in an expansion. */
+function quotedEnd(text: string, start: number, never: string, inner: string[]): number {
+  let i = start;
+  while (i < text.length) {
     const char = text[i]!;
-    if (char === "\n" || char === "'" || char === '"') break;
-    if (char === "\\") i++;
-    else if (char === "$" || char === "`") i = Math.max(i, expansionEnd(text, i, true, []) - 1);
-    else if (char === "(") depth++;
-    else if (char === ")" && --depth === 1 && text[i + 1] !== ")") break;
-    else if (depth === 0) return i + 1;
+    if (char === '"') return i + 1;
+    if (never.includes(char)) break;
+    if (char === "\\") i += 2;
+    else i = Math.max(i + 1, char === "$" || char === "`" ? expansionEnd(text, i, true, inner) : 0);
   }
   throw new Unreadable();
 }
 
-/** Where a `${…}` ends whose text starts at `start`. In double quotes, a quote in it means one thing after `:-` and another after `//`, so there only a pair with nothing special between them is read. */
+/** Where arithmetic ends whose text starts at `start`: a `$((…))` or a `((…))`, or with `]` for `close`, a `$[…]`. In it, a `#` starts no comment and a `<<` no heredoc. One that is really a `(` with a `(…)` first is Unreadable. */
+function arithmeticEnd(text: string, start: number, close: ")" | "]", inner: string[]): number {
+  let depth = close === ")" ? 2 : 1;
+  let i = start;
+  while (i < text.length) {
+    const char = text[i]!;
+    if (char === "'") break;
+    if (char === "\\") i += 2;
+    else if (char === '"') i = quotedEnd(text, i + 1, "()[]", inner);
+    else if (char === "$" || char === "`") i = Math.max(i + 1, expansionEnd(text, i, true, inner));
+    else {
+      i++;
+      if (char === (close === ")" ? "(" : "[")) depth++;
+      else if (char === close && --depth === 0) return i;
+      else if (char === ")" && close === ")" && depth === 1 && text[i] !== ")") break;
+    }
+  }
+  throw new Unreadable();
+}
+
+/**
+ * Where a `${…}` ends whose text starts at `start`. When it is itself in double
+ * quotes, a `'` in it quotes in some shells and after some operators, as in
+ * `"${X//$'\n'/ }"`, and is a plain character in others, as in `"${X:-it's}"`.
+ * There it is read only where both come to the same, with nothing between two
+ * of them that would count without them.
+ */
 function braceEnd(text: string, start: number, quoted: boolean, inner: string[]): number {
   if (/[\s|]/.test(text[start] ?? "")) throw new Unreadable(); // `${ command; }`, which newer shells run.
   let i = start;
   while (i < text.length) {
     const char = text[i]!;
     if (char === "}") return i + 1;
-    if (char === "{") break;
+    if (char === "{") {
+      if (!text.startsWith("{}}", i)) break;
+      return i + 3; // As in `${X:-{}}`: whether a shell ends it at the first `}` or the second, the word goes on after both.
+    }
+    const ansi = char === "$" && text[i + 1] === "'";
     if (char === "\\") i += 2;
-    else if (char === "$" || char === "`") i = Math.max(i + 1, expansionEnd(text, i, quoted, inner));
-    else if ((char === "'" || char === '"') && quoted) {
-      const end = text.indexOf(char, i + 1);
-      if (end < 0 || /['"`{}()\\]/.test(text.slice(i + 1, end))) break;
+    else if (char === "'" || (ansi && quoted)) {
+      const from = i + (ansi ? 2 : 1);
+      const end = ansi ? unescaped(text, from, "'") : text.indexOf("'", from);
+      if (end < 0 || (quoted && /["`{}]|\$\(/.test(text.slice(from, end)))) break;
       i = end + 1;
-    } else if (char === "'") {
-      const end = text.indexOf("'", i + 1);
-      if (end < 0) break;
-      i = end + 1;
-    } else if (char === '"') {
-      for (i++; text[i] !== '"'; ) {
-        if (i >= text.length) throw new Unreadable();
-        i = text[i] === "\\" ? i + 2 : Math.max(i + 1, "$`".includes(text[i]!) ? expansionEnd(text, i, true, inner) : 0);
-      }
-      i++;
-    } else if (!quoted && (char === "<" || char === ">") && text[i + 1] === "(") {
+    } else if (char === "$" || char === "`") i = Math.max(i + 1, expansionEnd(text, i, quoted, inner));
+    else if (char === '"') i = quotedEnd(text, i + 1, quoted ? "}'" : "", inner);
+    else if (!quoted && (char === "<" || char === ">") && text[i + 1] === "(") {
       const { end } = read(text, i + 2, true);
       inner.push(text.slice(i + 2, end - 1));
       i = end;
@@ -331,14 +355,29 @@ export function lex(command: string): Token[] {
   return read(command, 0, false).tokens;
 }
 
-/** The words of the shell after which a command starts. */
-const BEFORE_COMMAND = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
+/** The words of the shell after which a command starts, when they are themselves where one could. */
+const BEFORE_COMMAND = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "coproc"]);
+
+/** The words of the shell after which a command may start one word later, as after the name in `function f {`. */
+const BEFORE_NAME = new Set(["time", "coproc", "function"]);
+
+/**
+ * What a `)` in a substitution belongs to: a `(`, the `(` of a list as in
+ * `a=(…)`, whose words start no command, or a `case`, by where the reader is in
+ * it. That is at its subject, at its `in`, in a pattern, whose `)` closes
+ * nothing, or in the commands after one.
+ */
+type Open = "(" | "list" | "subject" | "in" | "pattern" | "commands";
+
+/** Whether the token is a word that is written so. */
+const isWord = (token: Token | null | undefined, raw: string | RegExp) => token?.kind === "word" && (typeof raw === "string" ? token.raw === raw : raw.test(token.raw));
 
 /** The tokens of the text from `start` on, and where they end: at the end of the text, or in a substitution, just after the `)` that closes it. */
 function read(command: string, start: number, inSubstitution: boolean): { tokens: Token[]; end: number } {
   const tokens: Token[] = [];
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
-  const open: ("(" | "case")[] = []; // What a `)` in a substitution belongs to. The one after a pattern of `case` closes nothing.
+  const open: Open[] = [];
+  let begins = true; // Whether a command starts at the next word, so that a word of the shell counts as one.
   let word: Word | null = null;
   let i = start;
   const current = (): Word => {
@@ -352,12 +391,27 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       last.target = word;
       last.inner.push(...word.inner);
     } else {
-      const starts = last === undefined || last.kind === "op" || (last.kind === "word" && BEFORE_COMMAND.has(last.raw));
-      if (word.raw === "case" && starts) open.push("case");
-      else if (word.raw === "esac" && open.at(-1) === "case" && (starts || (last?.kind === "word" && last.raw === "in"))) open.pop();
+      if (inSubstitution) keyword(word.raw);
+      begins = begins && BEFORE_COMMAND.has(word.raw);
       tokens.push(word);
     }
     word = null;
+  };
+  /** Follows a `case` in a substitution, by a word that isn't read into `tokens` yet. */
+  const keyword = (raw: string) => {
+    const top = open.at(-1);
+    if (top === "subject") open.splice(-1, 1, "in");
+    else if (top === "in") {
+      if (raw !== "in") throw new Unreadable();
+      open.splice(-1, 1, "pattern");
+    } else if (top === "pattern") {
+      if (raw === "esac") open.pop();
+    } else if (raw === "case" || (raw === "esac" && top === "commands")) {
+      const before = tokens.slice(-2).map((token) => (token.kind === "word" ? token.raw : ""));
+      if (begins) raw === "case" ? open.push("subject") : open.pop();
+      // An argument, but for a few places where a shell may take it for its own word.
+      else if (tokens.at(-1)?.kind === "redir" || BEFORE_COMMAND.has(before.at(-1) ?? "") || (before.length === 2 && BEFORE_NAME.has(before[0]!))) throw new Unreadable();
+    }
   };
   /** Adds the text from `i` to `to` to the word as it is, as something that the shell changes. */
   const expansion = (w: Word, to: number) => {
@@ -393,21 +447,34 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
         i = next;
       }
       tokens.push({ kind: "op", text: "\n" });
+      begins = open.at(-1) !== "list";
     } else if (char === "#" && word === null) {
       const at = command.indexOf("\n", i);
       tokens.push({ kind: "op", text: "#" });
       i = at < 0 ? command.length : at;
+    } else if (command.startsWith("((", i) && word === null && open.at(-1) !== "pattern" && (begins || isWord(tokens.at(-1), "for"))) {
+      const w: Word = { kind: "word", text: ":", raw: ":", quoted: false, expands: false, inner: [] }; // Arithmetic runs nothing but its substitutions.
+      i = arithmeticEnd(command, i + 2, ")", w.inner);
+      tokens.push(w);
+      begins = false;
     } else if (";|()".includes(char) || (char === "&" && command[i + 1] !== ">")) {
+      const list = isWord(word, /^[A-Za-z_]\w*(\[.*\])?\+?=$/);
       end();
-      if (inSubstitution && char === "(") open.push("(");
-      if (inSubstitution && char === ")") {
-        if (open.length === 0) {
-          if (waiting.length > 0) throw new Unreadable();
-          return { tokens, end: i + 1 };
-        }
-        if (open.at(-1) === "(") open.pop();
+      const text = [";;&", "&&", "||", ";;", ";&", ";|", "|&"].find((op) => command.startsWith(op, i)) ?? char;
+      if (inSubstitution) {
+        const top = open.at(-1);
+        if (char === "(" && top !== "pattern") open.push(list ? "list" : "(");
+        else if (char === ")") {
+          if (top === undefined) {
+            if (waiting.length > 0) throw new Unreadable();
+            return { tokens, end: i + 1 };
+          }
+          if (top === "pattern") open.splice(-1, 1, "commands");
+          else if (top === "(" || top === "list") open.pop();
+          else throw new Unreadable();
+        } else if (top === "commands" && [";;", ";&", ";;&", ";|"].includes(text)) open.splice(-1, 1, "pattern");
       }
-      const text = [";;&", "&&", "||", ";;", ";&", "|&"].find((op) => command.startsWith(op, i)) ?? char;
+      begins = open.at(-1) !== "list";
       tokens.push({ kind: "op", text });
       i += text.length;
     } else if ((char === "<" || char === ">") && command[i + 1] === "(") {
@@ -417,13 +484,14 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       expansion(w, to);
     } else if (char === "<" || char === ">" || char === "&") {
       const before = word as Word | null; // The functions above change it, which TypeScript doesn't see.
-      if (char !== "&" && before !== null && /^(\d+|\{\w+\})$/.test(before.raw)) word = null; // The number of a file descriptor, or the variable that gets it.
+      const fd = char !== "&" && before !== null && /^(\d+|\{\w+\})$/.test(before.raw) ? before.raw : undefined; // The number of a file descriptor, or the variable that gets it.
+      if (fd !== undefined) word = null;
       end();
       // Those with a `|` after `>>`, `&>` or `>&` are zsh's.
       const text = ["<<<", "<<-", "<<", "<>", "<&", "&>>|", "&>>", "&>|", "&>", ">>|", ">>", ">&|", ">&", ">|"].find((op) => command.startsWith(op, i)) ?? char;
       i += text.length;
       if (/^[^<].*[^|]$|^>$/.test(text) && command[i] === "!") throw new Unreadable(); // To zsh the `!` is a part of `>!`, and to bash it is the file.
-      const redir: Redir = { kind: "redir", text, inner: [] };
+      const redir: Redir = { kind: "redir", text, fd, inner: [] };
       tokens.push(redir);
       if (text === "<<" || text === "<<-") {
         while (command[i] === " " || command[i] === "\t") i++;
@@ -524,13 +592,22 @@ const TAKES_VALUE: Record<string, string> = {
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh"]);
 
 /** The programs that read a word that they are given as a command again, with the variables that were set for them. */
-const READS_AGAIN = new Set([...SHELLS, "eval", "script", "watch", "parallel"]);
+const READS_AGAIN = new Set([...SHELLS, "eval", "script", "watch", "parallel", "osascript"]);
+
+/** An option of `script` whose next word is the command that it runs. */
+const ATTACHED_NEXT = /^(-[a-zA-Z]*c|--c[a-z]*)$/;
 
 /** The programs whose option `-c` takes a command that can be attached to it, after other letters too, as in `script -qc'…'`. */
 const ATTACHES = new Set(["script", "fish"]);
 
-/** The files that are a command's own stdin, or what another descriptor has. */
-const STDIN_FILE = /^\/(dev\/(stdin|fd\/)|proc\/[^/]+\/fd\/)/;
+/** The long options of the shells that take no value and leave open where the commands come from. */
+const PLAIN_OPTIONS = new Set(["--login", "--norc", "--noprofile", "--posix", "--restricted", "--verbose", "--noediting", "--interactive", "--no-config"]);
+
+/** The long options of the shells that take the next word as their value. */
+const VALUE_OPTIONS = new Set(["--rcfile", "--init-file", "--emulate"]);
+
+/** A substitution that gives what is on stdin, as `$(cat)`. */
+const GIVES_STDIN = /^\s*(cat(\s+(-|\/dev\/stdin))?|<\s*\/dev\/stdin)\s*$/;
 
 /** A word that sets a variable, by its text, as one that `env` is given, which may be quoted. */
 const SETS = /^[A-Za-z_]\w*\+?=/;
@@ -799,9 +876,8 @@ function* runBy(run: Word[]): Generator<string> {
  * place, split into words, whether the value is attached to the option or the
  * next word. `env` splits it by rules of its own, where a `;` is a plain
  * character and `\_` a space, so only a value that it splits as the shell does
- * is split here. Any other becomes a word that can't be read, so that it is
- * refused when it names a program that the guard has a word on, or could, by a
- * variable.
+ * is split here. Any other becomes a word that can't be read and names git, so
+ * that it is refused.
  */
 function withSplit(words: Word[]): Word[] {
   let left = [...words];
@@ -831,7 +907,7 @@ function withSplit(words: Word[]): Word[] {
       plain = false;
     }
     if (plain && tokens.every((token) => token.kind === "word")) left = [...tokens, ...left];
-    else out.push({ ...word, text: `' ${value.includes("$") ? "git " : ""}${value.replace(/\\.|'/g, " ")}` }); // The quote that isn't closed makes it unreadable.
+    else out.push({ ...word, text: "' git" }); // The quote that isn't closed makes it unreadable.
   }
   return out;
 }
@@ -849,13 +925,15 @@ function withSplit(words: Word[]): Word[] {
  */
 const gitsIn = (words: Word[]) => programsIn(words, (name) => name === "git");
 
-/** Where a program that `wanted` takes is the one that is run, among the words of a command. */
+/** Where a program that `wanted` takes is the one that is run, among the words of a command. One that `command -v` only looks up isn't, nor is a name that `find` looks for. */
 function programsIn(words: Word[], wanted: (name: string) => boolean): number[] {
   const found: number[] = [];
+  let program = "";
   let takes: string | undefined = "";
   let skip = 0; // How many words that aren't options the program takes before the command.
   let maybe = false; // Whether the word may be the value of a long option before it.
   const enter = (name: string) => {
+    program = name;
     takes = TAKES_VALUE[name];
     skip = name === "timeout" || name === "gtimeout" || name === "repeat" ? 1 : 0;
     maybe = false;
@@ -863,9 +941,15 @@ function programsIn(words: Word[], wanted: (name: string) => boolean): number[] 
   for (let at = 0; at < words.length; at++) {
     const { text } = words[at]!;
     const name = path.basename(text);
-    if (takes === undefined) {
+    if (program === "find") {
+      if (!/^-(exec|ok)(dir)?$/.test(text)) continue;
+      const start = at + 1;
+      while (at + 1 < words.length && ![";", "+"].includes(words[at + 1]!.text)) at++;
+      for (const inside of programsIn(words.slice(start, at + 1), wanted)) found.push(start + inside);
+    } else if (takes === undefined) {
       if (wanted(name)) found.push(at);
     } else if (text.startsWith("-")) {
+      if (program === "command" && /^-\w*[vV]/.test(text)) break;
       maybe = /^--[^=]+$/.test(text);
       const letter = text.startsWith("--") ? -1 : [...text].findIndex((char) => takes!.includes(char));
       if (letter > 0 && letter === text.length - 1) at++; // Its value is the next word.
@@ -882,63 +966,143 @@ function programsIn(words: Word[], wanted: (name: string) => boolean): number[] 
   return found;
 }
 
-/** Whether the shell, or the `.` or `source`, at `at` takes its commands from stdin: with no script named, or with one that is stdin itself. One with `-c` does when the command that it is given does. */
-function readsStdin(words: Word[], at: number): boolean {
-  const shell = SHELLS.has(path.basename(words[at]!.text));
-  let command = false; // Whether it is given a command, by `-c`.
-  let i = at + 1;
-  for (; shell && i < words.length; i++) {
-    const { text } = words[i]!;
-    if (!/^[-+]./.test(text) || text === "--") break;
-    if (text === "--rcfile" || text === "--init-file" || /^[-+][a-zA-Z]*[oO]$/.test(text)) i++; // Its value.
-    if (/^-[a-zA-Z]*s/.test(text)) return true;
-    if (/^-[a-zA-Z]*c/.test(text)) command = true;
+/** Whether the shell may expand the word to nothing, so that it is no script's name: a variable or a substitution alone, without quotes, or `"$@"`. */
+function mayVanish({ raw, quoted, expands }: Word): boolean {
+  if (!expands || (quoted && !raw.includes("@"))) return false;
+  const text = raw.replaceAll('"', "");
+  try {
+    for (let i = 0; i < text.length; ) {
+      const end = expansionEnd(text, i, false, []);
+      const next = end > i ? end : i + (/^\$(\w+|[@*#?$!-])/.exec(text.slice(i))?.[0].length ?? 0);
+      if (next === i) return false;
+      i = next;
+    }
+  } catch {
+    // What can't be told may be nothing.
   }
-  if (shell && (words[i]?.text === "-" || words[i]?.text === "--")) i++;
-  const next = words[i];
-  if (next === undefined) return shell && !command;
-  if (command) return commandReadsStdin(next.text);
-  return STDIN_FILE.test(next.text) || (shell && /^\$(\w+|\{\w+\})$/.test(next.raw)); // A variable without quotes may be empty.
+  return true;
 }
 
-/** Whether a shell in the words of a command takes its commands from stdin, and whether a variable is set for it, or null when none does. */
-function shellOnStdin(words: Word[]): { set: boolean } | null {
+/** Whether the word names a command's own stdin, or what another descriptor has, in any spelling, or could by a glob, or is what a `<(cat)` gives. */
+function namesStdin({ text, expands, inner }: Word): boolean {
+  const file = path.posix.normalize(text);
+  return /(^|\/)(dev\/(stdin|fd\/)|proc\/[^/]+\/fd\/)/.test(file) || (expands && /(^|\/)(dev|proc)\//.test(file)) || inner.some((command) => GIVES_STDIN.test(command));
+}
+
+/** The command that the shell at `at` is given by `-c`, if any, and whether it takes commands from its stdin. It does unless it clearly has a script or a command that doesn't, or is only asked its version. An option that isn't known here could take the word after it, so then it does too. */
+function shellAt(words: Word[], at: number): { command?: Word | undefined; stdin: boolean } {
+  const fish = path.basename(words[at]!.text) === "fish";
+  let command = false;
+  let stdin = false;
+  let i = at + 1;
+  for (; i < words.length; i++) {
+    const word = words[i]!;
+    const { text } = word;
+    if (text === "-" || text === "--") {
+      i++;
+      break;
+    }
+    if (!/^[-+]./.test(text)) break;
+    if (/^--(version|help)$/.test(text)) return { stdin: false };
+    const attached = fish ? /^(?:-[ilnP]*c|--command=)([\s\S]+)$/.exec(text)?.[1] : undefined;
+    if (attached !== undefined) return { command: { ...word, text: attached }, stdin: commandReadsStdin(attached) };
+    if (text.startsWith("--")) {
+      if (VALUE_OPTIONS.has(text)) i++;
+      else if (fish && text === "--command") command = true;
+      else if (!PLAIN_OPTIONS.has(text)) stdin = true;
+      continue;
+    }
+    if (text.startsWith("-") && text.includes("c")) command = true;
+    if (!(fish ? /^-[cilnP]+$/ : /^[-+][abcefhiklmnoprtuvxBCDEHOPT]+$/).test(text)) stdin = true; // As one with an `s`.
+    i += text.replace(/[^oO]/g, "").length; // Each takes a value of its own.
+  }
+  const next = words[i]?.text === ";" ? undefined : words[i]; // The end of what `find -exec` runs.
+  if (command) return { command: next, stdin: next === undefined || next.text === "{}" || next.inner.some((inner) => GIVES_STDIN.test(inner)) || commandReadsStdin(next.text) };
+  return { stdin: stdin || next === undefined || mayVanish(next) || namesStdin(next) };
+}
+
+/** Whether a program in the words of a command takes commands from its stdin, and whether a variable is set for it, or null when none does. */
+function readerOfStdin(words: Word[]): { set: boolean } | null {
   const run = withSplit(words);
   const setBefore = (at: number) => run.slice(0, at).some((word) => SETS.test(word.text));
-  for (const at of programsIn(run, (name) => SHELLS.has(name) || name === "." || name === "source")) if (readsStdin(run, at)) return { set: setBefore(at) };
+  const script = run.findIndex((word) => path.basename(word.text) === "script");
+  for (const at of programsIn(run, (name) => SHELLS.has(name) || name === "." || name === "source")) {
+    const shell = SHELLS.has(path.basename(run[at]!.text));
+    const alone = script >= 0 && script < at && ATTACHED_NEXT.test(run[at - 1]!.text); // As in `script -c sh /dev/null`, where the word after it isn't the shell's.
+    if (shell ? alone || shellAt(run, at).stdin : run[at + 1] !== undefined && namesStdin(run[at + 1]!)) return { set: setBefore(at) };
+  }
+  for (const at of programsIn(run, (name) => name === "parallel")) if (!run.slice(at).some((word) => word.text.startsWith(":::"))) return { set: setBefore(at) };
   const again = run.findIndex((word) => READS_AGAIN.has(path.basename(word.text)) && !SHELLS.has(path.basename(word.text)));
-  if (again >= 0 && [...attachedIn(run), ...run.slice(again + 1).map((word) => word.text)].some((text) => /\s/.test(text) && commandReadsStdin(text))) return { set: setBefore(again) };
-  return null;
+  if (again < 0) return null;
+  const after = run.slice(again + 1);
+  const reads = after.some((word) => word.inner.some((inner) => GIVES_STDIN.test(inner))) || [...attachedIn(run), ...after.map((word) => word.text)].some((text) => /\s/.test(text) && commandReadsStdin(text));
+  return reads ? { set: setBefore(again) } : null;
 }
 
-/** shellOnStdin of any command in a text, as in one that a shell is given by `-c`. */
+/** Whether the command is given a stdin of its own, by a redirection of its own, from a text or from a file that isn't the stdin that it had. */
+const hasOwnStdin = (part: Token[]) => part.some((token) => token.kind === "redir" && (token.fd ?? "0") === "0" && (token.heredoc !== undefined || token.text === "<<<" || (token.text === "<" && token.target !== undefined && !token.target.expands && !namesStdin(token.target))));
+
+/** Whether a command in a text, as in one that a shell is given by `-c` or that a substitution runs, takes commands from the stdin that all of it is given. */
 function commandReadsStdin(text: string): boolean {
   budget -= text.length;
   if (budget < 0) return true;
   try {
-    return commandsIn(lex(text)).some((part) => shellOnStdin(wordsOf(part)) !== null);
+    return commandsIn(lex(text)).some((part) => (!hasOwnStdin(part) && readerOfStdin(wordsOf(part)) !== null) || innerOf(part).some(commandReadsStdin));
   } catch {
-    return false; // It is refused as it is, when it names a program that the guard has a word on.
+    return false; // It is refused as it is, as one that can't be read.
   }
+}
+
+/** The texts that the command is given, by a heredoc or a `<<<`, on any descriptor. The shell takes the escapes off that of a heredoc whose delimiter isn't quoted. */
+function textsOf(part: Token[]): string[] {
+  return part.flatMap((token) => {
+    if (token.kind !== "redir") return [];
+    if (token.heredoc !== undefined) return [token.heredoc.quoted ? token.heredoc.body : token.heredoc.body.replace(/\\([\\$`\n])/g, (_, char: string) => (char === "\n" ? "" : char))];
+    return token.text === "<<<" && token.target !== undefined ? [token.target.text] : [];
+  });
+}
+
+/** A text that a shell could take as commands. `sure` is whether it is that shell's own, so that it is refused when it can't be read. */
+interface Given {
+  text: string;
+  set: boolean;
+  sure: boolean;
 }
 
 /**
  * The texts that a shell among the tokens could take as commands on its stdin,
- * from a heredoc or a `<<<`, and whether a variable is set for it. A shell in a
- * group, as in `{ sh; } <<'EOF'`, gets the text that is given to the group, and
- * one after a pipe gets what `cat` passes on, so where any shell takes its
- * commands from stdin, each text counts but one that git or gh is given.
+ * and whether a variable is set for it. One that is given no stdin of its own
+ * could get any text in the command but one that git or gh is given: that of
+ * its group, as in `{ sh; } <<'EOF'`, or what `cat` passes on to it by a pipe.
  */
-function onStdin(tokens: Token[]): { texts: string[]; set: boolean } {
+function onStdin(tokens: Token[]): Given[] {
   const parts = commandsIn(tokens);
-  const texts = parts.flatMap((part) => {
-    const program = wordsOf(part).find((word) => !isAssignment(word));
-    if (program !== undefined && ["git", "gh"].includes(program.text)) return [];
-    return part.flatMap((token) => (token.kind !== "redir" ? [] : token.heredoc !== undefined ? [token.heredoc.body] : token.text === "<<<" && token.target !== undefined ? [token.target.text] : []));
+  if (parts.every((part) => textsOf(part).length === 0)) return [];
+  const others = parts.flatMap((part) => (["git", "gh"].includes(wordsOf(part).find((word) => !isAssignment(word))?.text ?? "") ? [] : textsOf(part)));
+  return parts.flatMap((part) => {
+    const reader = readerOfStdin(wordsOf(part));
+    const own = reader === null ? [] : textsOf(part).map((text) => ({ text, set: reader.set, sure: true }));
+    const any = (reader !== null && !hasOwnStdin(part)) || innerOf(part).some(commandReadsStdin);
+    return [...own, ...(any ? others.map((text) => ({ text, set: reader?.set ?? false, sure: false })) : [])];
   });
-  if (texts.length === 0) return { texts, set: false };
-  const shells = parts.map((part) => shellOnStdin(wordsOf(part))).filter((shell) => shell !== null);
-  return { texts: shells.length > 0 ? texts : [], set: shells.some(({ set }) => set) };
+}
+
+/** The words of the command that a shell, `eval`, `script` or `fish` among the words reads again, as one text for each, and whether a variable is set for it. */
+function givenIn(run: Word[]): Given[] {
+  const found: Given[] = [];
+  const add = (at: number, text: string) => found.push({ text, set: run.slice(0, at).some((word) => SETS.test(word.text)), sure: true });
+  for (const at of programsIn(run, (name) => SHELLS.has(name))) {
+    const { command } = shellAt(run, at);
+    if (command !== undefined) add(at, command.text);
+  }
+  const textOf = (words: Word[]) => words.map((word) => word.text).join(" ");
+  for (const at of programsIn(run, (name) => name === "eval")) add(at, textOf(run.slice(at + 1)));
+  for (const at of programsIn(run, (name) => name === "script")) {
+    for (const text of attachedIn(run.slice(at))) add(at, text);
+    const option = run.findIndex((word, i) => i > at && ATTACHED_NEXT.test(word.text));
+    if (option > 0 && run[option + 1] !== undefined) add(at, run[option + 1]!.text);
+  }
+  return found;
 }
 
 /** The programs that change the folder that the commands after them run in. */
@@ -953,15 +1117,14 @@ const MOVES = new Set(["cd", "pushd", "popd"]);
  * runs the command, which hands it on to git.
  */
 function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, set = false): string | null {
-  const stdin = onStdin(tokens);
-  for (const text of stdin.texts) {
-    const why = gitReadsOf(text, place, cwd, moved || wordsOf(tokens).some((word) => MOVES.has(path.basename(word.text))), set || stdin.set);
+  for (const given of onStdin(tokens)) {
+    const why = gitReadsOf(given.text, place, cwd, moved || wordsOf(tokens).some((word) => MOVES.has(path.basename(word.text))), set || given.set, given.sure);
     if (why !== null) return why;
   }
   for (const part of commandsIn(tokens)) {
     const words = wordsOf(part);
     for (const inner of innerOf(part)) {
-      const why = gitReadsOf(inner, place, cwd, moved, set);
+      const why = gitReadsOf(inner, place, cwd, moved, set, true);
       if (why !== null) return why;
     }
     const first = words.findIndex((word) => !isAssignment(word));
@@ -987,9 +1150,15 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, set
         const why = gitReadsIn(run.slice(at + 1), redirs, place, cwd, moved);
         if (why !== null) return why;
       }
+      for (const given of givenIn(run)) {
+        const why = gitReadsOf(given.text, place, cwd, moved, set || first > 0 || given.set, true);
+        if (why !== null) return why;
+      }
       // The words of a program that reads them again were judged above, but for a variable that it hands on.
       const again = run.findIndex((word) => READS_AGAIN.has(path.basename(word.text)));
       if (again >= 0 && setBefore(again)) {
+        // The language of osascript isn't the shell's, so there any mention of git counts.
+        if (path.basename(run[again]!.text) === "osascript" && run.slice(again + 1).some((word) => NAMES_GIT.test(word.text))) return `${PLAIN_GIT}.`;
         for (const text of [...attachedIn(run), ...run.slice(again + 1).map((word) => word.text)].filter((text) => /\s/.test(text))) {
           const why = gitReadsOf(text, place, cwd, moved, true);
           if (why !== null) return why;
@@ -1001,17 +1170,34 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, set
   return null;
 }
 
-/** gitReads of a command given as text, as one that a substitution or another program runs. */
-function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, set = false): string | null {
+/** Whether a text names one of the programs, also with quotes or escapes in the name. */
+const names = (programs: string[]) => {
+  const named = new RegExp(`(^|[^\\w.-])(${programs.join("|")})([^\\w.-]|$)`);
+  return { test: (text: string) => named.test(text) || named.test(text.replace(/['"\\]/g, "")) };
+};
+const NAMES_GIT = names(["git"]);
+const NAMES_GUARDED = names(GUARDED);
+
+/** Why a command that hive can't read is refused. */
+const UNREADABLE = "hive can't read this command. Write it plainly, with each quote closed.";
+
+/**
+ * gitReads of a command given as text, as one that a substitution or another
+ * program runs. `sure` is whether a shell runs the text as it is, so that it is
+ * refused when it can't be read. Any other is only a text that the guard puts
+ * together from words, as `runBy` does, or that may be no command, so it is
+ * refused then only when it names git.
+ */
+function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, set = false, sure = false): string | null {
   budget -= command.length;
   if (budget < 0) return TOO_MANY;
-  const key = `${moved ? "moved" : "here"}${set ? " set" : ""}\n${command}`;
+  const key = `${moved ? "moved" : "here"}${set ? " set" : ""}${sure ? " sure" : ""}\n${command}`;
   if (readsSaid.has(key)) return readsSaid.get(key)!;
   let said: string | null;
   try {
     said = gitReads(lex(command), place, cwd, moved, set);
   } catch {
-    said = /(^|[^\w.-])git([^\w.-]|$)/.test(command) ? "hive can't read this command. Write it plainly, with each quote closed." : null;
+    said = sure || NAMES_GIT.test(command) ? UNREADABLE : null;
   }
   readsSaid.set(key, said);
   return said;
@@ -1035,9 +1221,9 @@ function guards(command: string): boolean {
   try {
     tokens = lex(command);
   } catch {
-    return GUARDED.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(command));
+    return NAMES_GUARDED.test(command); // gitReads has refused it already when a shell runs it as it is.
   }
-  if ([...innerOf(tokens), ...onStdin(tokens).texts].some(isGuarded)) return true;
+  if ([...innerOf(tokens), ...onStdin(tokens).map(({ text }) => text)].some(isGuarded)) return true;
   return commandsIn(tokens).some((part) => kindOf(wordsOf(part)) !== null);
 }
 
@@ -1166,12 +1352,12 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   try {
     tokens = lex(command);
   } catch {
-    return isGuarded(command) ? { deny: "hive can't read this command. Write it plainly, with each quote closed." } : null;
+    return { deny: UNREADABLE }; // Its text can hide the name of a program that a shell would still run.
   }
   const reads = gitReads(tokens, place, cwd);
   if (reads !== null) return { deny: reads };
   const parts = commandsIn(tokens);
-  const nested = [...innerOf(tokens), ...onStdin(tokens).texts].some(isGuarded);
+  const nested = [...innerOf(tokens), ...onStdin(tokens).map(({ text }) => text)].some(isGuarded);
   const found = parts.map((part) => kindOf(wordsOf(part))).find((kind) => kind !== null);
   if (budget < 0) return { deny: TOO_MANY };
   if (found === undefined && !nested) return null;
