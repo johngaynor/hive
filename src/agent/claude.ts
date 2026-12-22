@@ -19,6 +19,7 @@ import { clearLimitWait, limitWaitOf, limitWaitText, noteLimitWait } from "./lim
 import type { LimitWait } from "./limit-wait.ts";
 import { limitLine } from "./resets.ts";
 import type { Limit } from "./resets.ts";
+import { subagentName } from "./subagents.ts";
 
 export interface SessionSpec {
   /** The folder it works in. */
@@ -91,6 +92,14 @@ interface Event {
   usage_limit?: { resets_at?: number | null; rate_limit_type?: string };
   /** Of a `rate_limit_event`: whether the request was `rejected`, and when the limit resets. */
   rate_limit_info?: { status?: string; resetsAt?: number; rateLimitType?: string };
+  /** Of what a subagent says, does or is told: the call of the tool that started it. Null or not there for the session's own agent. */
+  parent_tool_use_id?: string | null;
+  /** Beside a `parent_tool_use_id`, the subagent's description. */
+  task_description?: string;
+  /** Of a `task_started`: the call of the tool that started the task, what kind of task it is, which is `local_agent` for a subagent, and its description. */
+  tool_use_id?: string;
+  task_type?: string;
+  description?: string;
 }
 
 /** A part of what the agent says, does or is told. */
@@ -154,10 +163,15 @@ export async function runSession(spec: SessionSpec, billing = whoPays(spec.stop)
   stop?.addEventListener("abort", pass);
   running.child.stdin?.end(spec.message);
   const waits = limitWaits(spec);
+  /** The description of each subagent, by the call that started it. One that has ended stays, for an event of its that comes later. */
+  const subagents = new Map<string, string | undefined>();
   createInterface({ input: running.child.stdout! }).on("line", (line) => {
     const event = eventIn(keyless(line));
     waits.seen(event);
-    if (doing !== undefined) for (const text of seenIn(event, spec.folder)) doing(text);
+    if (event?.type === "system" && event.subtype === "task_started" && event.task_type === "local_agent" && event.tool_use_id !== undefined) subagents.set(event.tool_use_id, event.description);
+    const parent = event?.parent_tool_use_id ?? undefined;
+    const by = parent === undefined ? undefined : subagentName(subagents.get(parent) ?? event?.task_description);
+    if (doing !== undefined) for (const text of seenIn(event, spec.folder, by)) doing(text);
   });
   const { code, ...printed } = await ended;
   waits.ended();
@@ -251,8 +265,8 @@ function limitWaits({ folder, doing, waiting }: SessionSpec): { seen: (event: Ev
   };
 }
 
-/** What an event shows the agent to do, a short line for each thing: what it says, the tools it uses, and those that fail. */
-function seenIn(event: Event | null, folder: string): string[] {
+/** What an event shows the agent to do, a short line for each thing: what it says, the tools it uses, and those that fail. Each line on a subagent starts with its name, `by`, in brackets. */
+function seenIn(event: Event | null, folder: string, by?: string): string[] {
   const content = event?.message?.content;
   if (!Array.isArray(content)) return [];
   const seen = content.map(({ type, text = "", name, input = {}, content: output, is_error }) => {
@@ -262,7 +276,8 @@ function seenIn(event: Event | null, folder: string): string[] {
     const on = [input.file_path, input.command, input.pattern, input.description].find((value) => typeof value === "string");
     return `${name} ${on ?? ""}`;
   });
-  return seen.map((text) => short(text.replaceAll(`${folder}/`, ""))).filter((text) => text !== "");
+  const lines = seen.map((text) => text.replaceAll(`${folder}/`, "").trim()).filter((text) => text !== "");
+  return lines.map((text) => short(by === undefined ? text : `[${by}] ${text}`));
 }
 
 /** Its first line, cut to fit on one line of a terminal. */
