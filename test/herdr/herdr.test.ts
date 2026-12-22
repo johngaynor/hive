@@ -975,9 +975,9 @@ for (const [what, line] of [["is still being written",'{"time":"2026-'], ["was c
 test("in a repo, the panel lists each routine that hive do lists, in its order, with what it does, whether it gives a card, and the command that starts one", async (t) => {
   const { checkout } = clonedRepo(t);
   const { can, start } = await routinesOf(checkout);
-  assert.deepEqual(can.map(({ name, card }) => [name, card]), [["doc-promises", true], ["flaky-tests", true], ["guard", true], ["lessons", true], ["promises", true], ["security", true], ["test-analysis", true]]);
+  assert.deepEqual(can.map(({ name, card }) => [name, card]), [["dead-code", true], ["doc-promises", true], ["flaky-tests", true], ["guard", true], ["lessons", true], ["promises", true], ["security", true], ["test-analysis", true]]);
   assert.deepEqual(can, CAN);
-  assert.match(can[0]!.description, /^Maps every promise /);
+  assert.match(can[0]!.description, /^Finds the code, tests, files and dependencies /);
   assert.deepEqual(start, DO);
   assert.deepEqual(await routinesOf(null), { running: [], ended: [], can: [], start: null, issues: null });
 });

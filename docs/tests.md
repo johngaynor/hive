@@ -203,7 +203,7 @@ In `off` and `held`, a line that starts with `#` counts for nothing, so hive wri
 The file `tiers` there gives the [tier](#running-the-tests-on-other-machines) of each machine that isn't in tier 1, which `hive machine tier` writes. The dispatcher reads it every second too.
 The file `shown` there names the machines that have [shown that they can run tests](#running-the-tests-on-other-machines), each with what it ran them with. The dispatcher writes it, and reads it when it starts.
 The file `prices` there gives [what each rented machine costs](#what-rented-machines-cost) for an hour, which `hive machine price` writes. The dispatcher reads it every second, as it does `off` and `tiers`.
-The file `rent-level` there has the level at which the dispatcher [rents machines by itself](rented-machines.md#let-hive-rent-by-itself), which `hive rent level` writes. A level that was set for a while has a line of its own above that one, with the moment at which it ends. The dispatcher reads the file each time that it looks whether to rent, every 15 seconds.
+The file `rent-level` there has the level at which the dispatcher [rents machines by itself](rented-machines.md#let-hive-rent-by-itself), which `hive rent level` writes. A level that was set for a while has a line of its own above that one, with the moment at which it ends. The dispatcher reads the file each time that it looks whether to rent, every 15 seconds. It also reads it every second, and as a run is given or gone, to [note the level](#the-file-of-what-they-cost) for a machine that connects.
 The file `up` there has [since when each other machine is up](#what-rented-machines-cost), which the dispatcher writes.
 It also makes two tokens there on its first start, which only you can read, and refuses every request without the one that it takes. hive reads them from there by itself, and never prints them:
 
@@ -288,7 +288,7 @@ Add the port when it isn't 4483, as in `100.101.102.103:5000`. Each machine runs
   ```
 
   - That takes the hold away, and says `mini-1 gets test runs again. It was held, since 2 runs had failed on it before any test started.` The machine gets runs again within about 2 seconds, still as one that has shown nothing, and the count begins anew. The command also switches the machine on if it was [switched off](#running-the-tests-on-other-machines). It takes the name of a held machine whose worker isn't connected too, and with no dispatcher running it counts once one runs.
-  - Until then, the machine stands as one that can't take runs. The watch lists it under what needs you as `mini-1: can't run the tests: 2 runs failed on it before any test started`, and [Herdr](your-cards-in-herdr.md#your-cards-in-herdr) shows it as unreachable with that reason, also when its worker has gone. When no other machine that is there can take runs, `hive test` fails and says so for each.
+  - Until then, the machine stands as one that can't take runs. The watch lists it under what needs you as `mini-1: can't run the tests: 2 runs failed on it before any test started`, and [Herdr](your-cards-in-herdr.md#your-cards-in-herdr) shows it as unreachable with that reason, also when its worker has gone, for as long as the dispatcher lists it. A rented machine that was given back [is listed no more](rented-machines.md#let-hive-rent-by-itself). When no other machine that is there can take runs, `hive test` fails and says so for each.
   - A run that ended as failed since no other machine could take it doesn't count, and a held machine isn't one that could take a run. So the last machine that can take runs is never held.
   - Only the worker that the runs failed on is held, also when it starts again with its computer's name with or without `.local`, or in other capitals. Another one on the same computer, under another user, still gets runs. The command goes by the name with or without the user in front, as `hive machine off` does, so it ends the hold of each worker of that computer, and has a line for each.
   - Several runs of one queue, such as a routine's, count as one.
@@ -315,7 +315,7 @@ Add the port when it isn't 4483, as in `100.101.102.103:5000`. Each machine runs
   - When it can't update, it says why, also in the dispatcher's terminal, and tries again about once a minute until it works. That is so when a change of your own in the checkout is in the way, the checkout is on another branch, origin can't be reached or `npm install` fails. Your own work in the checkout stays as it is.
   - When the latest hive doesn't match either, it says that too, and doesn't start again. The dispatcher's hive may be the older one then. Update hive on its computer, and it starts itself again.
   - When the new code can't start, the worker ends with the reason, and is yours to start again.
-- **The watch tells you when a machine has vanished or can't take runs,** and why, under what needs you, such as `mini-1: can't run the tests: its worker hasn't been heard from for 30 seconds`. [The Herdr panel](your-cards-in-herdr.md#your-cards-in-herdr) shows it as unreachable. Both see it when it is back. One that you took away without Ctrl-C in its worker's terminal stays listed until you start the dispatcher again. When the dispatcher itself can't say how its machines stand, such as one that still runs an older hive after an update, the watch tells you that instead.
+- **The watch tells you when a machine has vanished or can't take runs,** and why, under what needs you, such as `mini-1: can't run the tests: its worker hasn't been heard from for 30 seconds`. [The Herdr panel](your-cards-in-herdr.md#your-cards-in-herdr) shows it as unreachable. Both see it when it is back. One that you took away without stopping its worker first stays listed until you start the dispatcher again. Only a rented machine that was given back [leaves the list by itself](rented-machines.md#let-hive-rent-by-itself). When the dispatcher itself can't say how its machines stand, such as one that still runs an older hive after an update, the watch tells you that instead.
 
 Each machine needs:
 
@@ -449,20 +449,25 @@ Today    $3.21
 
 The prices are kept in `~/.hive/dispatcher/prices`, a `<price> <name>` line for each rented machine, so only this computer can set them. A line that starts with `#` or can't be read stays there and counts for nothing. When the file itself can't be read, the command names it and says why. When the command refuses something, it exits with 1 and leaves the file as it was.
 
-The dispatcher keeps since when each machine is up in `~/.hive/dispatcher/up`, for every machine but its own computer, also one with no price. It saves that at each change, when it stops and at least every 10 seconds, so after one that was killed, a machine was last heard from up to 10 seconds earlier than it was. When the file can't be read, the list names it and says why, and a dispatcher that starts counts from then on.
+The dispatcher keeps since when each machine is up in `~/.hive/dispatcher/up`, for every machine but its own computer, also one with no price. It saves that at each change, when it stops and at least every 10 seconds, so after one that was killed, a machine was last heard from up to 10 seconds earlier than it was. For how long each machine had a run, how many it was given and at which level it connected are kept there too, so they hold when the dispatcher starts again within 5 minutes. The time while it was down doesn't count as time with a run. A machine that was up when hive was updated to keep these counts from 0, at the level that holds when the dispatcher starts. When the file can't be read, the list names it and says why, and a dispatcher that starts counts from then on.
 
 ### The file of what they cost
 
 Each time that a rented machine has left, or its price changes or is taken away, the dispatcher adds a line to `~/.hive/rented.jsonl`, which only you can read:
 
 ```json
-{"name":"mini-1","from":"2026-12-20T19:02:11.000Z","to":"2026-12-20T21:02:11.000Z","price":0.357,"cost":0.714}
+{"name":"mini-1","from":"2026-12-20T19:02:11.000Z","to":"2026-12-20T21:02:11.000Z","price":0.357,"cost":0.714,"busy":1834.206,"runs":7,"level":"low"}
 ```
 
 - **`name`** is the machine, as the dispatcher names it.
 - **`from` and `to`** say from when to when it was up at that price, in UTC. A machine whose price changed while it was up has a line for each price.
 - **`price`** is what it cost for an hour, in dollars.
 - **`cost`** is the hours times the price, in dollars, and isn't rounded.
+- **`busy`** is for how many seconds of that time the machine had a run, and isn't rounded. It has one from when the dispatcher gives it until the run is gone, whether that passed, failed, was cancelled or went back in its queue. A shard is a run too.
+- **`runs`** is how many runs the machine was given in that time. A run that goes on while the price changes counts its seconds in both lines, and counts here only in the first.
+- **`level`** is the [level](rented-machines.md#let-hive-rent-by-itself) that held when the machine's worker connected, so it is the same on each line until the machine has left. When the level can't be read then, it is the one that the dispatcher last read, or `off` when it has just started.
+
+Lines from before hive kept `busy`, `runs` and `level` have none of them, and stay as they are. [`hive rent usage`](rented-machines.md#see-how-much-of-their-time-had-a-run) sums up the lines that have them.
 
 A machine with no price gets no line. A dispatcher that starts again within 5 minutes goes on from the same moment, and adds a line only for a machine whose price was changed or taken away meanwhile, or that has been gone for 5 minutes by then. One that was down for longer adds a line for each rented machine that was still up, which ends at the moment the dispatcher stopped, or when the machine was last heard from if that was before. One that was killed just after it added a line doesn't add it again.
 

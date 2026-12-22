@@ -316,6 +316,13 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 - **A machine is given back once it has been connected with no run for the level's time.** At `off`, that is as soon as it has no run. One that is still starting is waited for. The spare of `aggressive` stays for longer, as said above.
 - **A machine with no worker connected for 10 minutes is terminated,** counted from its launch, from when the dispatcher started, from when its computer last woke up or from when the machine's worker was last there, whichever is latest. The dispatcher then says `No worker on rent-1 was connected for 10 minutes, so its machine was terminated.`
 
+**A machine that was given back is listed no more,** so neither Herdr nor the watch shows it as unreachable. At each look, at every level and also at `off`, the dispatcher drops each machine called `rent-1` to `rent-32` whose worker has gone and of which AWS lists no instance with the tag `hive-rent=yes` that is pending or running. It says so once, as `rent-3 was given back, so it is listed no more.`
+
+- **It doesn't matter who gave it back:** the dispatcher, `hive rent down` or you, by terminating it at AWS.
+- **Its tier, its price and what it has cost stay.** When a worker of that name asks for runs again, it is listed again.
+- **None is dropped while the dispatcher can't reach AWS or doesn't ask it,** as at `off` when none of those names has a price.
+- **A machine with any other name is never dropped.** One of your own that has gone [stays listed](tests.md#running-the-tests-on-other-machines).
+
 **When AWS can't be reached,** such as with no `aws` command, with no sign-in or with one that has ended, the dispatcher rents nothing and gives nothing back. It says why once, in [the words that `hive rent` has for it](#rent-and-give-back-with-hive), and asks AWS again every 5 minutes. Runs go to the machines that are there, as ever.
 
 - **When AWS refuses a launch,** such as when no template has room, the dispatcher says why once too, and tries to rent again after 5 minutes. It goes on giving machines back meanwhile.
@@ -323,6 +330,32 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 - **When you switch a machine on with `hive machine on`** while the dispatcher waits for its run to end, the machine stays, and the dispatcher says so. It is given back later by the rules above.
 
 **A dispatcher that [starts by itself](tests.md#a-dispatcher-that-starts-by-itself) has the `PATH` of your login shell,** so `aws` has to be on that.
+
+## See how much of their time had a run
+
+`hive rent usage` says for how long the rented machines were up, how much of that time they had a run, and what the rest cost:
+
+```
+What the rented machines did
+
+               today    7 days   30 days
+Up (hours)      4.10     24.36     24.36
+With a run      1.02      5.87      5.87
+                 25%       24%       24%
+Cost           $0.53     $3.17     $3.17
+Idle cost      $0.40     $2.40     $2.40
+```
+
+- **`Up (hours)`** is for how many hours the machines were up at a price, summed over all of them.
+- **`With a run`** is how many of those hours a machine had a run, however that ended. The line under it is that as a percent of the hours up, or `-` when there are none.
+- **`Cost`** is what the hours up cost.
+- **`Idle cost`** is how much of that was for the time with no run.
+
+A day begins at midnight by the local time, and `7 days` and `30 days` are today and the 6 or 29 days before it. A time that goes over midnight counts on each day for its part, with its runs and its cost spread evenly over it.
+
+- **A machine counts once it has left,** which is when it has been gone for 5 minutes, or once its price has changed, for the time before that. One that is still up isn't in the figures.
+- **Time from before hive kept the runs isn't counted.** With no other in the last 30 days, the command says `No rented machine's time has been counted yet. From now on, each one's is once it has left.`
+- **It goes only by [the file of what they cost](tests.md#the-file-of-what-they-cost),** so it asks neither the dispatcher nor AWS, and works with no dispatcher running. It leaves out a line that is damaged. When the file can't be read, it ends with 1 and says why.
 
 ## Give it back
 
@@ -333,6 +366,11 @@ hive rent down <name>
 ```
 
 Tailscale removes the machine by itself some time later, since it joined as an ephemeral one.
+
+The machine also leaves the dispatcher's list, and its tier, its price and what it has cost stay. When its worker tells the dispatcher that it stops, as one does that is stopped while it can reach the dispatcher, that is at once, whatever the machine is called. When its worker vanishes without that:
+
+- **A machine called `rent-1` to `rent-32`** shows as unreachable until [the dispatcher's next look](#let-hive-rent-by-itself) at which AWS lists it no more, however it was terminated.
+- **A machine with any other name** stays listed as unreachable until a worker of that name asks for runs again or you start the dispatcher again.
 
 `hive rent down` doesn't find a machine that was launched without the tag `hive-rent=yes`, so terminate that one by its instance ID. This breaks off a run that it has: the worker stops as the machine shuts down, so the run goes back in its queue at once.
 
