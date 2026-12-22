@@ -43,12 +43,12 @@ import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere, workerKey } from "./reach.ts";
 import type { Line, Purged, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { readRun } from "../card/run-file.ts";
-import { asArgument, heldText, isOffIn, keepHeld, namesIn, offText } from "./off.ts";
+import { asArgument, heldText, isHeldIn, isOffIn, keepHeld, namesIn, offText } from "./off.ts";
 import { hasShown, noteShown, readShown, toolsIn } from "./shown.ts";
 import { inTierOrder, tierIn, tierLines, tiersText } from "./tiers.ts";
 import { pricesIn, pricesText } from "./prices.ts";
@@ -422,10 +422,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   let heldNow = readHeld() ?? "";
   let unkept: string[] = [];
   let held = namesIn(heldNow);
-  const isHeld = (worker: string) => held.includes(worker);
+  const isHeld = (worker: string) => isHeldIn(held, worker);
   /** Why the worker can't do any runs, or null when it can, where `why` is what its Standing has. */
   const whyOf = (worker: string, why: string | null) => (isHeld(worker) ? HELD : why);
-  /** The queues whose runs went back from each machine since they failed there before any test, with none shown there since. Another dispatcher begins anew. */
+  /** The queues whose runs went back from each machine since they failed there before any test, with none shown there since, by workerKey(). Another dispatcher begins anew. */
   const wentBack = new Map<string, Set<string>>();
   /** The file of the tiers, as it was last read, and the tiers in it. One that can't be read counts as none, so that every machine is in tier 1. */
   let tiersNow = ifRead(tiersText) ?? "";
@@ -472,7 +472,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     held = [...namesIn(text), ...unkept];
     for (const [name, { why }] of before) {
       if (isHeld(name)) continue;
-      wentBack.delete(name);
+      wentBack.delete(workerKey(name));
       if (why === null) saysTakes(name);
     }
   };
@@ -483,7 +483,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   /** Gives the worker no more runs, until its name is taken out of the file. */
   const holdBack = (worker: string) => {
     const name = shownName(worker);
-    wentBack.delete(worker);
+    wentBack.delete(workerKey(worker));
     unkept.push(worker);
     let text = heldNow;
     let failed: string | null = null;
@@ -500,7 +500,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   };
   /** Notes that a run on the worker has passed or reported a test. */
   const hasRunTests = (worker: string) => {
-    wentBack.delete(worker);
+    wentBack.delete(workerKey(worker));
     noteShown(shown, worker, workers.get(worker)!.tools, says);
   };
 
@@ -565,17 +565,21 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     follow(id, run, to, from).catch(() => to.destroy()); // Such as when someone removed the log.
   };
 
+  /** Whether both are names of one worker, which may start again with another form of its name. */
+  const isOneWorker = (one: string, other: string) => workerKey(one) === workerKey(other);
+  /** Whether the worker has said that it couldn't start the run. */
+  const couldNotStart = ({ notBy }: Run, worker: string) => [...notBy.keys()].some((name) => isOneWorker(name, worker));
   /** Whether a machine that could take the run may only not be back yet: any soon after a start, and the dispatcher's own worker for a lease after it has gone, since it starts again when it has died. One that dies at each start, or hangs, isn't waited for longer. */
-  const mayComeBack = ({ notBy }: Run) => {
+  const mayComeBack = (run: Run) => {
     if (Date.now() < patientUntil) return true;
     const own = workers.get(OWN);
     const goneSince = own === undefined ? began : own.isGone ? own.since : null;
-    return goneSince !== null && Date.now() - goneSince < lease && !isOff(OWN) && !isHeld(OWN) && !notBy.has(OWN);
+    return goneSince !== null && Date.now() - goneSince < lease && !isOff(OWN) && !isHeld(OWN) && !couldNotStart(run, OWN);
   };
   /** Whether a machine other than `worker` is there that could take the run, also one that is busy now. One that has gone has a `why` too. */
-  const couldGoElsewhere = ({ notBy }: Run, worker: string) => [...workers].some(([name, { why }]) => name !== worker && whyOf(name, why) === null && !isOff(name) && !notBy.has(name));
+  const couldGoElsewhere = (run: Run, worker: string) => [...workers].some(([name, { why }]) => !isOneWorker(name, worker) && whyOf(name, why) === null && !isOff(name) && !couldNotStart(run, name));
   /** Whether the worker isn't to get the run now. */
-  const isRuledOut = (run: Run, worker: string) => run.notBy.has(worker) || (run.backFrom === worker && (mayComeBack(run) || couldGoElsewhere(run, worker)));
+  const isRuledOut = (run: Run, worker: string) => couldNotStart(run, worker) || (run.backFrom !== null && isOneWorker(run.backFrom, worker) && (mayComeBack(run) || couldGoElsewhere(run, worker)));
 
   /** Gives out runs for as long as one waits that a free worker can have, to those of the lowest tier first, and within a tier to the one that asked first. One whose hive test isn't connected keeps its place. A worker that is switched off or held gets none. */
   const giveOut = () => {
@@ -620,10 +624,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       return isHeld(name) ? `${HELD}. Once it is put right, run ${on}.` : why;
     };
     const there = [...workers].filter(([, { isGone }]) => !isGone).map(([name, { why }]): [string, string | null] => [name, cant(name, why)]);
-    for (const [id, { to, notBy }] of [...runs]) {
-      if (to === null || !isWaiting(id) || !there.every(([name, why]) => why !== null || notBy.has(name))) continue;
-      const unable = there.flatMap(([name, why]) => (why === null || notBy.has(name) ? [] : [`${shownName(name)}: ${why}`]));
-      const tried = [...notBy].map(([name, why]) => `${shownName(name)}: ${why}`); // They have said so in the run's output already.
+    for (const [id, run] of [...runs]) {
+      if (run.to === null || !isWaiting(id) || !there.every(([name, why]) => why !== null || couldNotStart(run, name))) continue;
+      const unable = there.flatMap(([name, why]) => (why === null || couldNotStart(run, name) ? [] : [`${shownName(name)}: ${why}`]));
+      const tried = [...run.notBy].map(([name, why]) => `${shownName(name)}: ${why}`); // They have said so in the run's output already.
       end(id, "failed", { failed: ["The tests couldn't be run.", ...unable].join("\n"), why: [...tried, ...unable] });
     }
   };
@@ -924,8 +928,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
               queue.putBack(id, worker);
               recordBack(run, why);
               tell(id, { back: `${why}, so the run goes back in the queue.` });
-              const queues = (wentBack.get(worker) ?? new Set()).add(run.agent);
-              wentBack.set(worker, queues);
+              const queues = (wentBack.get(workerKey(worker)) ?? new Set()).add(run.agent);
+              wentBack.set(workerKey(worker), queues);
               if (queues.size >= MOST_BACK) holdBack(worker);
               settle();
             }

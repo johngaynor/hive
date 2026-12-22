@@ -4,18 +4,18 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { lineNow } from "../../herdr/mods/hive/tests.ts";
 import { hiveFolder, save } from "../../src/files.ts";
-import { asArgument } from "../../src/runner/off.ts";
+import { asArgument, keepHeld } from "../../src/runner/off.ts";
 import { OWN } from "../../src/runner/reach.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { CLI, LIMIT, NAMED, TAKES, didFor, didIn, dispatcherIn, finish, keepBusy, otherComputer, ownHome, portOf, repoWithFile, startDispatcher, startNamed, startTest, startWorker, tokenOf, until } from "../dispatching.ts";
-import type { Computer, Dispatching } from "../dispatching.ts";
+import { CLI, LIMIT, NAMED, TAKES, didFor, didIn, dispatcherIn, finish, keepBusy, letEnd, otherComputer, ownHome, portOf, repoWithFile, startDispatcher, startNamed, startTest, startWorker, tokenOf, until } from "../dispatching.ts";
+import type { Computer, Dispatching, Named } from "../dispatching.ts";
 import { fakeGh } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { BACK, FAILS, WHY, heldLine, joins, namesOf, ofRoutine, put, ranOn, stop, take, untilGone } from "./dispatcher-shared.ts";
@@ -38,6 +38,15 @@ async function goesBack(t: TestContext, name: string) {
   const run = startNamed(t, name);
   await until(`${name} goes back`, () => run.said().endsWith(BACK));
   return run;
+}
+
+/** How a run ends what it says when it goes back, from whichever machine. */
+const GOES_BACK = "so the run goes back in the queue.\n";
+
+/** Lets all of the runs end on that computer, in whichever order it gets them, and waits until they have. */
+async function finishAll(runs: Named[], home: string): Promise<void> {
+  for (const { name } of runs) letEnd(home, name);
+  for (const run of runs) await finish(run, home);
 }
 
 /** Waits for as long as mini normally takes to ask for another run, once it has looked at its tools. */
@@ -150,7 +159,7 @@ test("a held machine can't take runs, as the panel and the watch say, also when 
   assert.deepEqual(ranOn(mini.home), ["b", "c", "d"]);
   assert.ok(!again.said().includes("gets no more runs"), "one run isn't enough again");
   assert.deepEqual([namesOf(home, "held"), await row()], [[], [["idle", null, false]]]);
-  for (const run of [a, b, c, d]) await finish(run, home);
+  await finishAll([a, b, c, d], home);
 });
 
 test("of two workers on one computer, each under a user of its own, only the one that runs failed on is held, and the other takes those runs, also when it is the last", async (t) => {
@@ -165,12 +174,103 @@ test("of two workers on one computer, each under a user of its own, only the one
   bad.put("just", FAILS);
   startWorker(bad, portOf(home), "b@mini");
   await until("b@mini takes runs", () => said().includes("b@mini: takes runs.\n"));
-  const [b, c] = [startNamed(t, "b"), startNamed(t, "c")];
+  const b = startNamed(t, "b");
+  await until("b goes back", () => b.said().endsWith(GOES_BACK)); // So that it is queued before c.
+  const c = startNamed(t, "c");
   await until("b@mini is held", () => said().includes(heldLine("b@mini")));
   assert.deepEqual(namesOf(home, "held"), ["b@mini"]);
   const states = (await lineNow()).rows.filter(({ name }) => name.endsWith("@mini")).map(({ name, state }) => [name, state]);
   assert.deepEqual(states, [["a@mini", "busy"], ["b@mini", "unreachable"]]);
-  for (const run of [a, b, c]) await finish(run, good.home);
+  await finishAll([a, b, c], good.home);
+});
+
+test("a worker that starts again under its name with or without .local, or in other capitals, is the same one for its count, its hold and the runs that went back from it", async (t) => {
+  const { home, said } = await startDispatcher(t, NAMED);
+  const a = await keepBusy(t, home);
+  const mini = otherComputer(t, tokenOf(home));
+  mini.put("just", FAILS);
+  const startsAs = async (name: string, stands: string) => {
+    const worker = startWorker(mini, portOf(home), name);
+    await until(`${name} is there`, () => said().includes(`${name}: ${stands}\n`));
+    return async () => {
+      remember();
+      process.kill(-worker.process.pid!, "SIGINT");
+      await worker.ended;
+    };
+  };
+  const first = await startsAs("mini.local", "takes runs.");
+  const b = startNamed(t, "b");
+  await until("b goes back", () => b.said().endsWith(GOES_BACK));
+  await first();
+  const second = await startsAs("Mini", "takes runs.");
+  await untilAsked();
+  assert.deepEqual(ranOn(mini.home), ["b"], "b doesn't go there again");
+  const c = startNamed(t, "c");
+  await until("Mini is held", () => said().includes(heldLine("Mini")));
+  assert.deepEqual(namesOf(home, "held"), ["Mini"]);
+  await second();
+  await startsAs("mini.local", UNABLE);
+  await untilAsked();
+  assert.deepEqual(ranOn(mini.home), ["b", "c"]);
+  await finishAll([a, b, c], home);
+});
+
+test("two workers whose names differ only in .local count as one machine, so neither could take the other's run, and none is held", async (t) => {
+  const home = ownHome(t, NAMED);
+  hiveFolder("dispatcher");
+  save(path.join(home, ".hive/dispatcher/off"), `${OWN}\n`);
+  const { said } = await dispatcherIn(home);
+  for (const name of ["mini", "mini.local"]) {
+    const computer = otherComputer(t, tokenOf(home));
+    computer.put("just", FAILS);
+    startWorker(computer, portOf(home), name);
+    await until(`${name} takes runs`, () => said().includes(`${name}: takes runs.\n`));
+  }
+  for (const name of ["b", "c"]) {
+    const run = startNamed(t, name);
+    assert.equal(await run.ended, 7, run.said());
+    assert.ok(!run.said().includes(GOES_BACK), run.said());
+  }
+  assert.deepEqual(namesOf(home, "held"), []);
+});
+
+test("keepHeld adds a worker of another user on a computer that is held already, and none that is there under another form of its name", async (t) => {
+  const home = ownHome(t, "exit 0");
+  hiveFolder("dispatcher");
+  save(path.join(home, ".hive/dispatcher/held"), "a@mini.local\n");
+  keepHeld(["a@Mini", "b@mini", OWN]);
+  assert.deepEqual(namesOf(home, "held"), ["a@mini.local", "b@mini", OWN]);
+});
+
+test("a hold counts once the file can be read, and goes on while it can't be read any more, which the dispatcher says each time", async (t) => {
+  const home = ownHome(t, NAMED);
+  hiveFolder("dispatcher");
+  const file = path.join(home, ".hive/dispatcher/held");
+  /** Puts a link to a folder in place of the file at once, so that the dispatcher never finds none there. No one can read that as a file, not even root. */
+  const breaks = () => {
+    symlinkSync(home, `${file}.link`);
+    renameSync(`${file}.link`, file);
+  };
+  breaks();
+  const dispatcher = await dispatcherIn(home);
+  const unread = () => dispatcher.said().split(`Which machines are held can't be read from ${file}: `).length - 1;
+  await until("it says so", () => unread() === 1);
+  const a = await keepBusy(t, home);
+  const mini = await joins(t, dispatcher);
+  const state = async () => (await lineNow()).rows.find(({ name }) => name === "mini")?.state;
+  assert.equal(await state(), "idle");
+
+  save(file, "mini\n");
+  await until("mini is held", async () => (await state()) === "unreachable");
+  breaks();
+  await until("it says so again", () => unread() === 2);
+  const b = startNamed(t, "b");
+  await setTimeout(2500);
+  assert.deepEqual([await state(), ranOn(mini.home), unread()], ["unreachable", [], 2]);
+
+  save(file, "");
+  await until("b goes back from mini", () => b.said().endsWith(BACK));
+  await finishAll([a, b], home);
 });
 
 test("a machine is held also when that can't be kept, and the dispatcher says in its terminal that it can neither read nor write the file", async (t) => {
@@ -200,6 +300,14 @@ test("hive machine off and on switch a machine also when the file of those that 
   const CANT = `Whether it is held can't be told, since ${file} can't be read: EISDIR: illegal operation on a directory, read\n`;
   assert.deepEqual([machine("off", OWN), namesOf(home, "off")], [`this Mac is switched off for test runs. The dispatcher gives it no new runs, and a run that it has goes on to its end.\n${NONE}`, [OWN]]);
   assert.deepEqual([machine("on", OWN), namesOf(home, "off")], [`this Mac is switched on for test runs.\n${CANT}${NONE}`, []]);
+  const refused = (how: "off" | "on") => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, "machine", how, "gone"], { encoding: "utf8", timeout: LIMIT, killSignal: "SIGKILL" });
+    return [status, stdout, stderr];
+  };
+  for (const how of ["off", "on"] as const) assert.deepEqual(refused(how), [1, "", `No dispatcher is running, so only this computer can be named: this Mac.\n${CANT}`]);
+  await dispatcherIn(home);
+  await until("this Mac is listed", async () => (await lineNow()).dispatcher);
+  for (const how of ["off", "on"] as const) assert.deepEqual(refused(how), [1, "", `The dispatcher has no machine called gone. It has: this Mac.\n${CANT}`]);
 });
 
 /** Each row is a name that a machine can have, and how it stands in a command that the human is told to run. */
@@ -212,6 +320,8 @@ const ARGUMENTS: [name: string, argument: string][] = [
   ["it's`id`", "'it'\\''s`id`'"],
   ["#mini", "'#mini'"],
   ["~", "'~'"],
+  ["=mini", "'=mini'"], // Which zsh would take for the path of a command.
+  ["x\\';reboot;#", "'x'\\\\''\\'';reboot;#'"], // In fish, a \' within quotes doesn't end them.
 ];
 
 test("a machine's name in a command that the human is told to run is that name to a shell, and nothing more", async () => {

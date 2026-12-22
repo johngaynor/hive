@@ -217,6 +217,11 @@ export function bare(name: string): string {
   return name.split("@").at(-1)!.toLowerCase().replace(/\.local$/, "");
 }
 
+/** What two names of one worker have in common: the user in front as it is, and the computer's name as bare() has it, since a worker that starts again may have it in another form. */
+export function workerKey(name: string): string {
+  return name === OWN ? OWN : `${name.slice(0, name.lastIndexOf("@") + 1)}${bare(name)}`;
+}
+
 /**
  * Begins a request to the dispatcher. It isn't a fetch, which gives up on an answer that is silent for 5 minutes, as slow tests can be.
  * When the connection breaks or `signal` stops it, whoever waits for the answer or reads it gets the error.

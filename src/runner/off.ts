@@ -7,14 +7,14 @@
 //
 // Beside it, ~/.hive/dispatcher/held names the machines that the dispatcher
 // itself holds, since runs failed there before any test, in the same form. The
-// dispatcher adds a name, and hive machine on takes it out. A hold is of the
-// worker with just that name, since two users on one computer are two workers,
-// of which one may run tests well. The command finds it with bare() all the same.
+// dispatcher adds a name, and hive machine on takes it out. A hold is of one
+// worker, by workerKey(), since two users on one computer are two workers, of
+// which one may run tests well. The command finds it with bare() all the same.
 
-import { quote } from "../agent/guard.ts";
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
-import { OWN, bare, dispatcherFile, isOwnName, ownNameOrOwn, shownName } from "./reach.ts";
+import { quoted } from "../plain.ts";
+import { OWN, bare, dispatcherFile, isOwnName, ownNameOrOwn, shownName, workerKey } from "./reach.ts";
 import { standsHere } from "./stands.ts";
 
 /** The file as it is now, or empty when there is none. */
@@ -27,9 +27,16 @@ export function heldText(): string {
   return read(dispatcherFile("held")) ?? "";
 }
 
-/** Adds the workers to the file of those that are held, as it is now, so that a name that was just taken out stays out. Gives back the file's new text. */
+/** Adds the workers to the file of those that are held, as it is now, so that a name that was just taken out stays out. One that is there under another form of its name isn't added. Gives back the file's new text. */
 export function keepHeld(workers: string[]): string {
-  return saveNames("held", [...new Set([...namesIn(heldText()), ...workers])]);
+  const names = namesIn(heldText());
+  for (const worker of workers) if (!isHeldIn(names, worker)) names.push(worker);
+  return saveNames("held", names);
+}
+
+/** Whether that worker is one of those names of the machines that are held. */
+export function isHeldIn(names: string[], worker: string): boolean {
+  return names.some((name) => workerKey(name) === workerKey(worker));
 }
 
 function saveNames(file: "off" | "held", names: string[]): string {
@@ -50,9 +57,10 @@ export function isOffIn(names: string[], worker: string): boolean {
   return names.some((name) => name !== OWN && bare(name) === bare(worker));
 }
 
-/** How a machine is named in a command that the human is told to run. A worker chooses its own name, so one with anything that a shell could take for more is quoted. */
+/** How a machine is named in a command that the human is told to run. A worker chooses its own name, so one with anything that a shell could take for more is quoted, for any shell. */
 export function asArgument(name: string): string {
-  return name === OWN ? `"${name}"` : quote(name);
+  if (name === OWN) return `"${name}"`;
+  return /^[\w@%+:,./-]+$/.test(name) ? name : quoted(name);
 }
 
 /** Switches the machine that the user named off or on for test runs, where on also ends a hold, and says what it did. It throws a HiveError when no machine has that name. */
@@ -64,9 +72,9 @@ export async function switchMachine(given: string, off: boolean): Promise<string
   try {
     held = namesIn(heldText());
   } catch (error) { // The machine can be switched all the same.
-    if (!off) unread = `\nWhether it is held can't be told, since ${dispatcherFile("held")} can't be read: ${(error as Error).message}`;
+    unread = `\nWhether it is held can't be told, since ${dispatcherFile("held")} can't be read: ${(error as Error).message}`;
   }
-  const name = nameOf(given, [...names, ...held], stands === null ? null : stands.machines.slice(1).map(({ name }) => name));
+  const name = nameOf(given, [...names, ...held], stands === null ? null : stands.machines.slice(1).map(({ name }) => name), unread);
   const shown = shownName(name);
   const was = isOffIn(names, name);
   const without = (all: string[]) => all.filter((one) => !isOffIn([one], name));
@@ -74,15 +82,15 @@ export async function switchMachine(given: string, off: boolean): Promise<string
   const freed = off ? [] : held.filter((one) => isOffIn([one], name));
   if (freed.length > 0) saveNames("held", without(held));
   const said = freed.length > 0 ? freed.map((one) => `${shownName(one)} gets test runs again. It was held, since 2 runs had failed on it before any test started.`).join("\n") : was === off ? `${shown} was switched ${off ? "off" : "on"} for test runs already.` : off ? `${shown} is switched off for test runs. The dispatcher gives it no new runs, and a run that it has goes on to its end.` : `${shown} is switched on for test runs.`;
-  return `${said}${unread}${stands === null ? "\nNo dispatcher is running, so this counts once one runs." : ""}`;
+  return `${said}${off ? "" : unread}${stands === null ? "\nNo dispatcher is running, so this counts once one runs." : ""}`;
 }
 
-/** The name under which the machine is kept: OWN for this computer, and the dispatcher's own name for another. `names` are those that are switched off or held, and `others` are the names that the dispatcher lists beside this computer, or null when none runs. */
-function nameOf(given: string, names: string[], others: string[] | null): string {
+/** The name under which the machine is kept: OWN for this computer, and the dispatcher's own name for another. `names` are those that are switched off or held, and `others` are the names that the dispatcher lists beside this computer, or null when none runs. `unread` says that those that are held couldn't be read, or is empty, since the machine may be one of them. */
+function nameOf(given: string, names: string[], others: string[] | null, unread: string): string {
   if (given === OWN || isOwnName(given)) return OWN;
   const found = [...(others ?? []), ...names.filter((name) => name !== OWN)].find((name) => bare(name) === bare(given));
   if (found !== undefined) return found;
   const own = ownNameOrOwn();
-  if (others === null) throw new HiveError(`No dispatcher is running, so only this computer can be named: ${own}.`);
-  throw new HiveError(`The dispatcher has no machine called ${given}. It has: ${[own, ...others].join(", ")}.`);
+  if (others === null) throw new HiveError(`No dispatcher is running, so only this computer can be named: ${own}.${unread}`);
+  throw new HiveError(`The dispatcher has no machine called ${given}. It has: ${[own, ...others].join(", ")}.${unread}`);
 }
