@@ -35,7 +35,9 @@ const DEALT: [what: string, files: string, times: Record<string, number>, shards
   ["the longest first, each to the shard with the least time, and ties by path and by number", "f e d c b a", { a: 1, b: 3, c: 3, d: 5, e: 1, f: 2 }, shardsOf(2), ["d f e", "b c a"]],
   ["a tie between shards whose times add up to the same only in decimals", "a b c d e", { a: 0.8, b: 0.6, c: 0.3, d: 0.1, e: 0.1 }, shardsOf(2), ["a d e", "b c"]],
   // Files a and z aren't listed. The path of z is after that of b, which has the longest time, so that z before b shows more than a tie.
-  ["files that aren't listed before every listed one, as the longest listed time", "a b c d e z", { b: 100, c: 6, d: 4, e: 1 }, shardsOf(2), ["a b", "z c d e"]],
+  ["files that aren't listed before every listed one, by path", "z e d c b a", { b: 100, c: 6, d: 4, e: 1 }, shardsOf(2), ["a b", "z c d e"]],
+  // File a isn't listed. As the median, 4, or as less, it would leave d to its own shard too.
+  ["a file that isn't listed as the longest listed time", "a b c d", { b: 10, c: 4, d: 4 }, shardsOf(2), ["a c", "b d"]],
   ["none of a file that is listed and isn't there", "a b c", { a: 1, b: 3, c: 1, gone: 9 }, shardsOf(2), ["b", "a c"]],
   ["files with no times at all in turn", "a b c", {}, shardsOf(2), ["a c", "b"]],
   ["every file to one shard", "a b c", { a: 1, b: 3, c: 2 }, shardsOf(1), ["b c a"]],
@@ -133,4 +135,5 @@ test("hive's own tests print how long each file took at the very end with TEST_T
   const times = readTimes(path.join(folder, "times.txt"));
   assert.deepEqual([...times.keys()], Object.keys(TIMED));
   assert.ok(times.get("test/a.test.ts")! >= 1, last.join("\n"));
+  assert.ok(times.get("test/b.test.ts")! < times.get("test/a.test.ts")!, `the time of b ends with b, though node holds what it says of b back until a has ended:\n${last.join("\n")}`);
 });
