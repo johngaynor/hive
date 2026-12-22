@@ -20,7 +20,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
-import { button, dropdown } from "./dropdown.js";
+import { BLINK_MS, button, dropdown } from "./dropdown.js";
 import { about, head } from "./machines.js";
 import { otherMac, short } from "./readings.js";
 import { closedHere } from "./tabs.js";
@@ -54,8 +54,8 @@ const MONO_WIDTH = 7.2;
 const LEVELS = ["off", "low", "moderate", "aggressive", "max"].map((level) => [level, level]);
 const FOREVER = "forever";
 const TIMES = [[FOREVER, "until I change it"], ["30m", "30 minutes"], ["1h", "1 hour"], ["2h", "2 hours"], ["4h", "4 hours"]];
-/** How the dropdowns and Set stand at first: nothing picked, no menu open, no Set that runs, and none that was refused. */
-const AT_REST = { picked: {}, menu: null, busy: false, why: null };
+/** How the dropdowns and Set stand at first: nothing picked, no menu open, no Set that runs, whose square is `faint` for half of each blink, and none that was refused. */
+const AT_REST = { picked: {}, menu: null, busy: false, faint: false, why: null };
 
 const COST = { today: 4.2, week: 11.05 };
 /** The moment at which the samples are drawn. */
@@ -120,7 +120,7 @@ export class RentedView {
   open = false;
   /** The space and the tab that this was last drawn over, and how often a view had been asked for by then. */
   over = {};
-  /** How the dropdowns and Set stand: what is picked, by `level` and `time`, which of the two is open, or null, whether level.ts runs, and why the last Set was refused, or null. */
+  /** How the dropdowns and Set stand: what is picked, by `level` and `time`, which of the two is open, or null, whether level.ts runs, whether the square of Set is faint then, and why the last Set was refused, or null. */
   set = AT_REST;
   /** How many Sets have ended. A read that began before the last of them did may have the old level. */
   sets = 0;
@@ -131,6 +131,14 @@ export class RentedView {
       this.look();
       this.read(cx);
     });
+    cx.timer.every(BLINK_MS, (cx) => this.blink(cx));
+  }
+
+  /** Turns the square of Set faint or back, only while level.ts runs and the tab can be seen, since a redraw draws the whole window again. */
+  blink(cx) {
+    if (!this.set.busy || shown() !== "rented" || window()?.visible === false) return;
+    this.set = { ...this.set, faint: !this.set.faint };
+    cx.notify();
   }
 
   /** Notes whether the tab shows. Once it is closed, what was picked and why Set was refused are forgotten, but not that level.ts runs. */
@@ -166,7 +174,7 @@ export class RentedView {
     const level = picked.level ?? this.data?.level?.level;
     if (busy || !level) return;
     const time = picked.time ?? FOREVER;
-    this.set = { picked, menu: null, busy: true, why: null };
+    this.set = { ...AT_REST, picked, busy: true };
     cx.notify();
     cx.spawn(async (cx) => {
       const why = await setTo(level, ...(time === FOREVER ? [] : [time]));
@@ -200,13 +208,13 @@ export function samples(t) {
 }
 
 /** The two dropdowns and the button Set, in a row that wraps in a narrow tab. `level` is the one that holds, or null for none that can be read. */
-function controls(t, id, level, { picked, menu, busy }, { toggle, pick, apply }) {
+function controls(t, id, level, { picked, menu, busy, faint }, { toggle, pick, apply }) {
   const one = (which, choices, value, width) => dropdown(t, `${id}-${which}`, { choices, value, width, open: menu === which, waits: busy }, (cx) => toggle(which, cx), (key, cx) => pick(which, key, cx));
   const chosen = picked.level ?? level;
   return h_flex().flex_none().flex_wrap().items_start().gap(8)
     .child(one("level", LEVELS, chosen, 120))
     .child(one("time", TIMES, picked.time ?? FOREVER, 150))
-    .child(button(t, id, busy ? "Setting…" : "Set", busy, chosen === null ? undefined : apply));
+    .child(button(t, id, busy ? "Setting…" : "Set", { busy, faint }, chosen === null ? undefined : apply));
 }
 
 /** `data` is what `take` gives, or null before the first read. It has no level when rented.ts couldn't be run. `set` is how the dropdowns and Set stand, and `on` what a click on them does. */

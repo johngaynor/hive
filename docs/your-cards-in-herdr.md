@@ -398,7 +398,7 @@ Below that is a line of totals, such as `2 up · $0.71 an hour · today at least
 - **`2 up`** is how many rented machines are connected to the dispatcher now, also one that is switched off or can't take runs, and **`$0.71 an hour`** is what those cost together.
 - **`today` and `7 days`** count every rented machine, also one that has left. They are the least it could be, since a machine also costs before its worker connects.
 - **With none connected,** the line starts with `0 up · $0.00 an hour` and still gives today and 7 days, and below it is `No rented machine is up.`
-- **While no dispatcher runs, or it can't say,** such as one that still runs an older hive after an update, the tab says `The dispatcher doesn't say what rented machines cost. Start it, or start it again.` in place of the totals and the table. Point at that to see why, where there is a reason. A read that fails altogether, such as when `node` can't be started, says only this, with no level, and drops the last figures and the table.
+- **While no dispatcher runs, or it can't say,** such as one that still runs an older hive after an update, the tab says `The dispatcher doesn't say what rented machines cost. Start it, or start it again.` in place of the totals and the table. Point at that to see why, where there is a reason. A read that fails altogether, such as when `node` can't be started, says only this, with no level, under why your last Set was refused if it was, and drops the last figures and the table.
 
 Below the totals is a table with a row for each rented machine that is connected, also one that is switched off or can't take runs, so that you can compare them and tell which one to give back. The rows are by name, with `rent-2` before `rent-11`. These are its columns:
 
