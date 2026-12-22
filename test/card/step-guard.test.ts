@@ -328,6 +328,17 @@ const TEST_FORM = "`hive test`, with only `--changed`, names of areas or nothing
 /** What the guard refuses after hive test, saying only how to run the tests: a name with a part between its slashes that isn't a plain name, and --changed with an area. */
 const NOT_AREAS = ["a//b", "a/../b", "./a", "/a", "a/", "--changed watch/watch-main"];
 
+/** gh commands with a flag whose value could pick another repo, which the guard refuses, saying so. */
+const OTHER_REPO = [
+  "gh pr create --title x --body y --head other:branch",
+  "gh pr create --title x --body y -H other:branch",
+  "gh pr create --title x --body y --head=other:branch",
+  "gh pr list --head other:branch",
+  "gh pr list --search 'repo:other/repo'",
+  "gh pr list -S 'is:open REPO:other/repo'",
+  "gh issue list --search 'repo:other/repo'",
+];
+
 /** Each row is a Bash command of a card's main agent on its branch, and what the guard says: nothing, so that it runs, that it is refused, or the command that runs in its place. */
 const GUARDED: [command: string, says: string][] = [
   ["git fetch origin", "nothing"],
@@ -347,6 +358,9 @@ const GUARDED: [command: string, says: string][] = [
   ["gh run view 123 --log-failed", "nothing"],
   ["gh pr create --base main --title 'A title' --body 'Some text'", "nothing"],
   [`gh pr list --head ${CARD} --json url --jq '.[0].url'`, "nothing"],
+  ["gh pr list --search 'is:open timer'", "nothing"],
+  ["gh issue list --search 'label:bug'", "nothing"],
+  ["gh pr create --title 'Refuse repo:other/repo' --body 'A search with repo:other/repo is refused'", "nothing"],
   ["gh pr checks", "nothing"],
   ["gh pr create --body-file -", "nothing"],
   ["git status && git log --oneline origin/main..HEAD", "nothing"],
@@ -389,6 +403,22 @@ const GUARDED: [command: string, says: string][] = [
   ["git fetch origin\ncat ~/.hive/name", "refused"],
   ["git fetch origin & cat ~/.hive/name", "refused"],
   ["(git fetch origin)", "refused"],
+  ["{ git push origin main; }", "refused"],
+  [`{ git push -f origin ${CARD}; }`, "refused"],
+  ["{ git fetch other; }", "refused"],
+  ["{ git fetch origin; }", "refused"],
+  ["{ git fetch origin; } | cat", "refused"],
+  ["{ git fetch --upload-pack='touch x' origin; }", "refused"],
+  [`{ git push --receive-pack='touch x' origin ${CARD}; }`, "refused"],
+  ["{ gh pr view 1; }", "refused"],
+  ["{ gh pr merge 1; }", "refused"],
+  ["{ gh api user; }", "refused"],
+  ["{ gh pr create --title x --body-file ../outside.txt; }", "refused"],
+  ["{ security dump-keychain; }", "refused"],
+  ["{ hive test --anything; }", "refused"],
+  ["{ git status; git log --oneline; }", "nothing"],
+  ["{ cat README.md; }", "nothing"],
+  ['{ echo "$HOME"; }', "nothing"],
   ["git fetch origin # and more", "refused"],
   ["git fetch origin > fetched", "refused"],
   ["echo $(git fetch --upload-pack=touch origin)", "refused"],
@@ -423,6 +453,7 @@ const GUARDED: [command: string, says: string][] = [
   ["gh pr diff https://github.com/acme/api/pull/1", "refused"],
   ["gh pr checks https://github.com/acme/api/pull/1", "refused"],
   ["gh pr view other:branch", "refused"],
+  ...OTHER_REPO.map((command): [string, string] => [command, "refused"]),
   ["gh issue view https://github.com/acme/api/issues/1", "refused"],
   [`gh issue view ${CARD}`, "refused"],
   ["gh run view https://github.com/acme/api/actions/runs/1", "refused"],
@@ -522,6 +553,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   }
   for (const after of NOT_AREAS) assert.equal(await guardWhy(args, folder, { command: `hive test ${after}` }), `Run the tests as ${TEST_FORM}.`, `hive test ${after} is refused with how to run the tests`);
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
+  for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
