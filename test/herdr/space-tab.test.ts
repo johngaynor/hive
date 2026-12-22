@@ -1,10 +1,10 @@
 // Starts hive: none
 // Herdr's Space tab: what its script, herdr/mods/hive/space.ts, prints of the
 // hive space that you are in, how the tab, space.js, draws that, and how the tab
-// adds a repo to the space through repo.ts.
+// adds a repo to the space and takes one out through repo.ts.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import type { TestContext } from "node:test";
 import path from "node:path";
@@ -320,7 +320,7 @@ const BROKEN = { space: { name: "acme", folder: "/spaces/acme", label: "Space/ac
 const UNREADABLE = { space: { ...BROKEN.space, designs: [{ kind: "system", link: LINK, problem: "EACCES: permission denied, scandir '/spaces/acme/design/system'" }, { kind: "prototypes" }] } };
 /** What the tab says of ACME before its repos, then of its one repo, and then of its designs. */
 const ABOVE = ["Space", "Change…", "acme", "Space/acme", "/spaces/acme", "Has a CLAUDE.md, which each step of its cards is given", "Factory", "hive's factory default", "small", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", "Repos"];
-const API_SAYS = ["api", "LAB", "watch on", "/code/api"];
+const API_SAYS = ["api", "LAB", "watch on", "Remove", "/code/api"];
 const BELOW = ["Add", "Designs", "system", LINK, "Saved 2026-12-19 16:46 UTC", "prototypes", EARLIER, "Not saved"];
 const ACME_SAYS = [...ABOVE, ...API_SAYS, ...BELOW];
 const ACME_RED = ["can't be used", "- factory.yaml: isn't YAML", "- steps: has none"];
@@ -360,10 +360,10 @@ async function tab(more: object = {}) {
 const DRAWS: [what: string, more: object, reads: object[], texts: string[], red: string[]][] = [
   ["a space whose cards start", {}, [says(ACME)], ACME_SAYS, ACME_RED],
   ["a space that starts no card", {}, [says(BROKEN)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Repos", "No repos.", "Add", "Designs", "system", "None named", "prototypes", "None named"], [REASON]],
-  ["a space with several repos, each with its label", {}, having([{ ...ONE_REPO[0], label: "Repo/api" }, { name: "web", main: "/code/web", team: null, watch: watchIs("web", false), label: "Repo/web" }]), [...ABOVE, "api", "Repo/api", "LAB", "watch on", "/code/api", "web", "Repo/web", "no team", "watch off", "/code/web", ...BELOW], ACME_RED],
-  ["links that can't be used beside a repo", {}, having([...ONE_REPO, { name: "gone", problem: "It leads to /code/gone, which isn't there" }, { name: "web", main: "/code/web", problem: "fatal: not a git repository" }]), [...ABOVE, ...API_SAYS, "gone", "It leads to /code/gone, which isn't there", "web", "/code/web", "fatal: not a git repository", ...BELOW], [...ACME_RED, "gone", "It leads to /code/gone, which isn't there", "web", "fatal: not a git repository"]],
-  ["a repo whose team can't be read", {}, having([{ ...ONE_REPO[0], team: null, teamProblem: "issues is wrong" }]), [...ABOVE, "api", "watch on", "/code/api", "Couldn't read the team: issues is wrong", ...BELOW], [...ACME_RED, "Couldn't read the team: issues is wrong"]],
-  ["a repo whose watch can't be read", {}, having([{ ...ONE_REPO[0], watch: watchIs("api", null, "EISDIR") }]), [...ABOVE, "api", "LAB", "/code/api", "Couldn't read the watch of api: EISDIR", ...BELOW], [...ACME_RED, "Couldn't read the watch of api: EISDIR"]],
+  ["a space with several repos, each with its label", {}, having([{ ...ONE_REPO[0], label: "Repo/api" }, { name: "web", main: "/code/web", team: null, watch: watchIs("web", false), label: "Repo/web" }]), [...ABOVE, "api", "Repo/api", "LAB", "watch on", "Remove", "/code/api", "web", "Repo/web", "no team", "watch off", "Remove", "/code/web", ...BELOW], ACME_RED],
+  ["links that can't be used beside a repo", {}, having([...ONE_REPO, { name: "gone", problem: "It leads to /code/gone, which isn't there" }, { name: "web", main: "/code/web", problem: "fatal: not a git repository" }]), [...ABOVE, ...API_SAYS, "gone", "Remove", "It leads to /code/gone, which isn't there", "web", "Remove", "/code/web", "fatal: not a git repository", ...BELOW], [...ACME_RED, "gone", "It leads to /code/gone, which isn't there", "web", "fatal: not a git repository"]],
+  ["a repo whose team can't be read", {}, having([{ ...ONE_REPO[0], team: null, teamProblem: "issues is wrong" }]), [...ABOVE, "api", "watch on", "Remove", "/code/api", "Couldn't read the team: issues is wrong", ...BELOW], [...ACME_RED, "Couldn't read the team: issues is wrong"]],
+  ["a repo whose watch can't be read", {}, having([{ ...ONE_REPO[0], watch: watchIs("api", null, "EISDIR") }]), [...ABOVE, "api", "LAB", "Remove", "/code/api", "Couldn't read the watch of api: EISDIR", ...BELOW], [...ACME_RED, "Couldn't read the watch of api: EISDIR"]],
   ["a space whose repos/ can't be read", {}, having([], { reposProblem: "EACCES" }), [...ABOVE, "Couldn't read the repos: EACCES", ...BELOW], [...ACME_RED, "Couldn't read the repos: EACCES"]],
   ["a design whose files can't be read", {}, [says(UNREADABLE)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Repos", "No repos.", "Add", "Designs", "system", LINK, "Can't be read", "- EACCES: permission denied, scandir '/spaces/acme/design/system'", "prototypes", "None named"], [REASON, "Can't be read", "- EACCES: permission denied, scandir '/spaces/acme/design/system'"]],
   ["a folder in no space", { kept: told("s1", null) }, [says({ space: null })], ["This folder is in no hive space.", "New space…"], []],
@@ -426,7 +426,7 @@ test("when the design of the space's hive.yaml can't be used, the Space tab says
   see();
   await answer(says(said));
   const { texts } = see();
-  assert.deepEqual(texts.map(({ text }) => text), ["Space", "Change…", "acme", "Space/acme", space, "Has no CLAUDE.md", "Factory", "hive's factory default", "●", "default", "hive's", "in use", "docs", "hive's", "Repos", path.basename(path.dirname(checkout)), "no team", "watch off", checkout, "Add", "Designs", designsProblem]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Space", "Change…", "acme", "Space/acme", space, "Has no CLAUDE.md", "Factory", "hive's factory default", "●", "default", "hive's", "in use", "docs", "hive's", "Repos", path.basename(path.dirname(checkout)), "no team", "watch off", "Remove", checkout, "Add", "Designs", designsProblem]);
   assert.deepEqual(texts.filter(({ color }) => color === "ansi1").map(({ text }) => text), [designsProblem]);
 });
 
@@ -619,7 +619,22 @@ for (const inHome of [false, true]) {
   });
 }
 
-const TAKES = "Give a space and the main folder of a repo, and --apply to add it, or nothing after them to see what that would change.";
+test("repo.ts --remove says what taking a repo out would change and removes nothing, and with --apply removes only that link", (t) => {
+  const [kept, goes] = [clonedRepo(t, { space: false }).checkout, clonedRepo(t, { space: false }).checkout];
+  const space = inSpace(t, kept);
+  symlinkSync(goes, path.join(space, "repos/web"));
+  const name = path.basename(path.dirname(kept));
+  const change = (written: boolean) => ({ space: "acme", folder: space, written, hiveYaml: { removed: [], added: [] }, links: { made: [], removed: [{ link: "repos/web", to: goes }] }, untouched: [] });
+  assert.deepEqual(added("acme", "--remove", "web"), change(false));
+  assert.deepEqual(linksIn(space), { [name]: kept, web: goes });
+  assert.deepEqual(added("acme", "--remove", "web", "--apply"), change(true));
+  assert.deepEqual(linksIn(space), { [name]: kept });
+  assert.ok(existsSync(path.join(goes, ".git")), "the repo itself stays");
+});
+
+const TAKES = "Give a space and the main folder of a repo to add, or --remove and the name of a repo to take out, and then --apply to make that change, or nothing to see what it would change.";
+/** How hive ends its reason for a name that is no link in the repos of acme, which has the repo `had`. */
+const noLink = (name: string) => (had: string) => `since "${name}" is the name of no link in its repos.\nThe links in it:\n  repos/${path.basename(path.dirname(had))} → ${had}`;
 /** Each row is what repo.ts is given that it refuses, from the repo that the space acme has and one that it hasn't, and how the reason that it gives ends. */
 const REFUSED: [what: string, args: (t: TestContext, had: string, other: string) => string[], why: string | ((had: string, other: string) => string)][] = [
   ["a folder that isn't there", (_, had) => ["acme", `${had}/gone`, "--apply"], (had) => `since ${had}/gone, which hive space repo names, isn't there.`],
@@ -644,6 +659,13 @@ const REFUSED: [what: string, args: (t: TestContext, had: string, other: string)
   ["--remove", (_t, _, other) => ["acme", other, "--remove"], TAKES],
   ["a flag that it doesn't know", (_t, _, other) => ["acme", other, "--replace"], TAKES],
   ["one argument too many", (_t, _, other) => ["acme", other, "--apply", other], TAKES],
+  ["--remove with no name", () => ["acme", "--remove"], TAKES],
+  ["--remove with an empty name", () => ["acme", "--remove", ""], TAKES],
+  ["--remove with an empty name and --apply", () => ["acme", "--remove", "", "--apply"], TAKES],
+  ["--remove with --apply where the name goes", () => ["acme", "--remove", "--apply"], noLink("--apply")],
+  ["--remove with a name that is no link", () => ["acme", "--remove", "nosuch", "--apply"], noLink("nosuch")],
+  ["--remove with a flag that it doesn't know", (_, had) => ["acme", "--remove", path.basename(path.dirname(had)), "--all"], TAKES],
+  ["--remove with one argument too many", (_, had) => ["acme", "--remove", path.basename(path.dirname(had)), "--apply", "web"], TAKES],
 ];
 for (const [what, args, why] of REFUSED) {
   test(`repo.ts refuses ${what}, says why, and leaves the space's repos as they were`, (t) => {
@@ -692,11 +714,16 @@ const LOOK_SAYS = ["repos/web → /code/web", LABELS_SAY];
 const REFUSES = "The repo of the space acme can't be changed, since /code/web is in no git checkout.";
 const WITH_WEB = { space: { ...ACME.space, repos: [...ONE_REPO, { ...ONE_REPO[0], name: "web", main: "/code/web" }] } };
 
-/** The open tab once it has read ACME, with ~/code/web typed in its box. */
-async function adding() {
+/** What repo.ts says of taking out web, one of the two repos of WITH_WEB, and the lines of its look. */
+const GOES = { ...WOULD, links: { made: [], removed: [{ link: "repos/web", to: "/code/web" }] }, repoLabels: undefined };
+const ONLY_LINK = "Only the link goes, never the repo itself. Its cards under way go on.";
+const GOES_SAYS = ["repos/web → /code/web, removed", ONLY_LINK];
+
+/** The open tab once it has read the space, which is ACME unless `read` is another, with ~/code/web typed in its box. */
+async function adding(read: object = says(ACME)) {
   const it = await tab();
   it.see();
-  await it.answer(says(ACME));
+  await it.answer(read);
   it.view.box.set_value("~/code/web");
   const section = () => drawn(it.see().ids.get("space-repos"));
   /** What the section Repos says beside its label and the row of api. */
@@ -732,7 +759,7 @@ test("Add asks repo.ts what would change, and Apply has it make that change once
   assert.deepEqual(it.runs(), [["acme", "~/code/web"]], "one at a time");
   await it.answer(says(WOULD));
   assert.equal(looked.later.notified, 1);
-  assert.deepEqual([it.under(), it.clicks()], [["Add", ...LOOK_SAYS, "Apply", "Cancel"], ["space-add", "space-look-apply", "space-look-close"]]);
+  assert.deepEqual([it.under(), it.clicks()], [["Add", ...LOOK_SAYS, "Apply", "Cancel"], ["space-repo-0-remove", "space-add", "space-look-apply", "space-look-close"]]);
   assert.equal(world.asked.length, 2, "the space isn't read again");
 
   it.view.box.set_value(" /code/other ");
@@ -776,17 +803,79 @@ test("Cancel closes the look and asks for nothing, and Add closes an open look f
   assert.deepEqual(it.under(), ["Add", REFUSES, "Nothing was changed.", "Close"]);
 });
 
-/** Each row is what else repo.ts can say would change, and the lines of the look. */
-const LOOKS: [what: string, change: object, lines: string[]][] = [
+test("Remove asks repo.ts what would change, under its row, and Apply has it take that repo out once and reads the space again at once", async () => {
+  const it = await adding(says(WITH_WEB));
+  const { ids: first } = it.see();
+  it.click("space-repo-1-remove");
+  assert.deepEqual([it.under(), it.clicks()], [["web", "Looking…", "/code/web", "Add"], []]);
+  for (const id of ["space-repo-0-remove", "space-repo-1-remove", "space-add"]) it.click(id, first);
+  assert.deepEqual(it.runs(), [["acme", "--remove", "web"]], "one at a time");
+  await it.answer(says(GOES));
+  assert.deepEqual([it.under(), it.clicks()], [["web", "/code/web", ...GOES_SAYS, "Apply", "Cancel", "Add"], ["space-repo-0-remove", "space-repo-1-remove", "space-look-apply", "space-look-close", "space-add"]]);
+
+  const { ids: before } = it.see();
+  it.click("space-look-apply");
+  const applying = ["web", "/code/web", ...GOES_SAYS, "Applying…", "Cancel", "Add"];
+  assert.deepEqual([it.under(), it.clicks()], [applying, []]);
+  for (const id of ["space-repo-0-remove", "space-repo-1-remove", "space-look-apply", "space-look-close", "space-add"]) it.click(id, before);
+  assert.deepEqual(it.under(), applying);
+  assert.deepEqual(it.runs(), [["acme", "--remove", "web"], ["acme", "--remove", "web", "--apply"]]);
+  await it.answer(says({ ...GOES, written: true }));
+  assert.deepEqual(world.asked.at(-1), ["node", [SCRIPT, "acme", "/code/s1"]], "it reads at once");
+  await it.answer(says(ACME));
+  assert.deepEqual(it.under(), ["Add", AGAIN], "the row is gone");
+  assert.equal(it.view.box.value(), "~/code/web", "the box is for Add alone");
+});
+
+test("only one look is open at a time, of Add or of a row, also of one whose link can't be used", async () => {
+  const it = await adding(WITH_BROKEN[0]);
+  const web = ["web", "/code/web", "fatal: not a git repository"];
+  it.click("space-add");
+  await it.answer(says(WOULD));
+  assert.deepEqual(it.under(), [...web, "Add", ...LOOK_SAYS, "Apply", "Cancel"]);
+  it.click("space-repo-1-remove");
+  assert.deepEqual(it.under(), ["web", "Looking…", "/code/web", "fatal: not a git repository", "Add"]);
+  await it.answer(says(GOES));
+  assert.deepEqual(it.under(), [...web, ...GOES_SAYS, "Apply", "Cancel", "Add"]);
+  it.click("space-repo-0-remove");
+  assert.deepEqual(it.under(), ["Looking…", ...web, "Add"]);
+  await it.answer(says({ ...GOES, links: { made: [], removed: [{ link: "repos/api", to: "/code/api" }] } }));
+  assert.deepEqual(it.under(), ["repos/api → /code/api, removed", ONLY_LINK, "Apply", "Cancel", ...web, "Add"]);
+  it.click("space-add");
+  assert.deepEqual(it.under(), [...web, "Looking…"]);
+  await it.answer(says(WOULD));
+  it.click("space-look-close");
+  assert.deepEqual(it.under(), [...web, "Add"]);
+  assert.deepEqual(it.runs(), [["acme", "~/code/web"], ["acme", "--remove", "web"], ["acme", "--remove", "api"], ["acme", "~/code/web"]]);
+});
+
+test("why a repo can't be taken out shows under its row, and under all of them once that row is gone", async () => {
+  const it = await adding(says(WITH_WEB));
+  const why = 'The repo of the space acme can\'t be taken out, since "web" is the name of no link in its repos.';
+  it.click("space-repo-1-remove");
+  await it.answer(says({ refused: why }));
+  assert.deepEqual(it.under(), ["web", "/code/web", why, "Nothing was changed.", "Close", "Add"]);
+  it.tick();
+  await it.answer(says(ACME));
+  assert.deepEqual(it.under(), ["Add", why, "Nothing was changed.", "Close"]);
+  it.click("space-look-close");
+  assert.deepEqual(it.under(), ["Add"]);
+});
+
+/** Each row is what else repo.ts can say would change, the lines of the look, and whether a click on Remove opened it, in place of one on Add. */
+const LOOKS: [what: string, change: object, lines: string[], goes?: true][] = [
+  ["the last repo that goes", { ...GOES, noRepoLeft: true }, [...GOES_SAYS, "No card of the space starts until it has a repo again."], true],
+  ["a repo that goes from a space that then still has several", { ...GOES, repoLabels: WOULD.repoLabels }, [...GOES_SAYS, LABELS_SAY], true],
   ["a space that then has one repo, with no word of labels", { repoLabels: undefined }, ["repos/web → /code/web"]],
   ["a link that goes and lines of hive.yaml", { links: { made: WOULD.links.made, removed: [{ link: "repos/old", to: "/code/old" }] }, hiveYaml: { removed: ["factory: a"], added: ["factory: b"] } }, ["repos/web → /code/web", "repos/old → /code/old, removed", "- factory: a", "+ factory: b", LABELS_SAY]],
 ];
-for (const [what, change, lines] of LOOKS) {
+for (const [what, change, lines, goes = false] of LOOKS) {
   test(`a look in the Space tab says what would change for ${what}`, async () => {
     const it = await adding();
-    it.click("space-add");
+    it.click(goes ? "space-repo-0-remove" : "space-add");
     await it.answer(says({ ...WOULD, ...change }));
-    assert.deepEqual(it.under(), ["Add", ...lines, "Apply", "Cancel"]);
+    const look = [...lines, "Apply", "Cancel"];
+    assert.deepEqual(it.under(), goes ? [...look, "Add"] : ["Add", ...look]);
   });
 }
 
@@ -868,7 +957,7 @@ for (const [what, leave, back] of LEAVES) {
     end(DONE);
     await new Promise(setImmediate);
     await it.answer(says(ACME));
-    assert.deepEqual([it.under(), it.clicks()], [["Add"], ["space-add"]]);
+    assert.deepEqual([it.under(), it.clicks()], [["Add"], ["space-repo-0-remove", "space-add"]]);
     assert.equal(it.runs().length, 2);
   });
 }
