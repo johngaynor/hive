@@ -665,7 +665,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
 
 /** Each row is what became of the .git of a card's worktree that a terminal is in, how, and how the panel has that card, or null when it has it no more. */
 const REPLACED: [what: string, replace: (dotGit: string) => void, text: RegExp | null][] = [
-  ["was replaced", (dotGit) => writeFileSync(dotGit, "gitdir: /elsewhere\n"), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to \/elsewhere, /],
+  ["was replaced", (dotGit) => writeFileSync(dotGit, "gitdir: /elsewhere\n"), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to "\/elsewhere", /],
   ["is gone", (dotGit) => rmSync(dotGit), null],
 ];
 

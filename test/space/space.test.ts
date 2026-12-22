@@ -501,7 +501,7 @@ function besideReplaced(t: TestContext, count: number, name: string) {
   symlinkSync(bad, path.join(space, "repos", name));
   const why = (error: unknown) => {
     assert.ok(error instanceof HiveError, String(error));
-    assert.ok(error.message.startsWith(`hive can't use repos/${name} of the space acme: hive runs no git in the worktree ${bad}, since its .git leads to /elsewhere, `), error.message);
+    assert.ok(error.message.startsWith(`hive can't use repos/${name} of the space acme: hive runs no git in the worktree ${bad}, since its .git leads to "/elsewhere", `), error.message);
     return true;
   };
   return { checkout, space, own, api, why };

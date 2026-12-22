@@ -223,8 +223,9 @@ function reposOrClosed(space: string): RepoOrClosed[] {
   return repos;
 }
 
-/** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo there. */
+/** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo there. Where hive refused to run git, there is one, also when its .git is gone. */
 function whyClosed(main: string, error: unknown): string | null {
+  if (error instanceof HiveError) return error.message;
   try {
     lstatSync(path.join(main, ".git"));
   } catch (unread) {

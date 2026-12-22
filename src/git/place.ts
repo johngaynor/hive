@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError, saidBy } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
+import { plain } from "../plain.ts";
 
 /** A checkout and its git folders, as they are to be. */
 export interface GitPlace {
@@ -104,8 +105,19 @@ function refusal({ folder, gitDir, commonDir }: GitPlace, { file, to, unread }: 
     file === ".git"
       ? { whose: "its .git", at: path.join(folder, ".git"), should: gitDir, line: `gitdir: ${gitDir}` }
       : { whose: "the commondir of its git folder", at: path.join(gitDir, "commondir"), should: commonDir, line: commonDir };
-  const leads = unread !== undefined ? `can't be read as a path (${unread})` : to === null ? "leads to no git folder" : to === at ? "is a git folder itself" : `leads to ${to}`;
+  const leads = unread !== undefined ? `can't be read as a path (${unread})` : to === null ? "leads to no git folder" : to === at ? "is a git folder itself" : `leads to ${shown(to)}`;
   return `hive runs no git in the worktree ${folder}, since ${whose} ${leads}, and should lead to ${should}. Something has changed it since hive made the worktree, and git would obey the settings there. To put it right, make ${at} a file with only this line: "${line}". If you changed it yourself, as with git worktree repair after you moved the repo, remove hive's note of where it led instead: "${noteOf(folder)}".`;
+}
+
+/** How much of a path from a .git or commondir is shown. */
+const LONGEST = 300;
+
+/** The path that a .git or commondir names, in quotes, on one line, with a sign for each control character, and cut when it is long. Anyone may have written it, and what hive says of it is also in what a chat in a space's folder is told. */
+function shown(to: string): string {
+  const whole = [...to];
+  const cut = whole.length > LONGEST ? `${whole.slice(0, LONGEST).join("")}…` : to;
+  const signs = cut.replace(/[\t\n\r]/g, (mark) => String.fromCharCode(0x2400 + mark.charCodeAt(0))).replace(/[\u2028\u2029]/g, "�"); // plain leaves these.
+  return `"${plain(signs).replaceAll('"', '\\"')}"`;
 }
 
 /**
@@ -149,8 +161,9 @@ function from(folder: string, to: string): string {
   return path.isAbsolute(to) ? to : `${folder}/${to}`;
 }
 
-/** What the file has after `start`, just as git takes it: all of it but the ends of lines at its end. Git keeps a space there, so that it names another folder. Throws when the file isn't UTF-8, since git goes by its bytes, and the text would name another folder, and when it has a NUL in it, where git takes the path to end. */
+/** What the file has after `start`, just as git takes it: all of it but the ends of lines at its end. Git keeps a space there, so that it names another folder. Throws when it is no regular file, before it reads any of it, since a read of a pipe or a device may never end. Throws too when the file isn't UTF-8, since git goes by its bytes, and the text would name another folder, and when it has a NUL in it, where git takes the path to end. */
 function lineOf(file: string, start: string): string {
+  if (!statSync(file).isFile()) throw new Error("it is no regular file");
   const bytes = readFileSync(file);
   let text: string;
   try {
