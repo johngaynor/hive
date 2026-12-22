@@ -61,7 +61,7 @@ test("rented.ts gives no cost while no dispatcher runs", async (t) => {
 
 const LOW = ": the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.";
 const LOW_UNTIL = `The level is low until 22 Dec 16:02, and then off${LOW}\n1 machine is rented.`;
-const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back as soon as it has no run.\nNo machine is rented.\nNo dispatcher is running, so this counts once one runs.";
+const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\nNo machine is rented.\nNo dispatcher is running, so this counts once one runs.";
 const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.";
 const NO_AWS = "hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.";
 const ANSWERED_500 = "The dispatcher didn't say how its machines stand. It answered with 500.";
