@@ -16,7 +16,7 @@ import { HiveError } from "../../src/error.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
-import { lockWatch } from "../../src/watch/file.ts";
+import { lockWatch, watchOf } from "../../src/watch/file.ts";
 import { clonedRepo, newRun, ownSpaceFolder } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read } from "../fake-herdr.ts";
 
@@ -165,7 +165,7 @@ test("all-spaces.ts prints the cards of both repos of a space with two, each wit
   assert.deepEqual(cards!.map(({ title, status, repo }) => [title, status, repo]), [["Sort the orders", "Stuck", name], ["Export the orders", "Asking", "api"]], "by status, whichever repo each is in");
   assert.deepEqual(cards!.map(({ title, repo }) => [title, repo]), cardsOf([space]).cards.map(({ title, repo }) => [title, repo]), "as the Dashboard has them");
   assert.deepEqual([why, watch, unread], [undefined, null, []]);
-  assert.deepEqual(watches, [{ name: "api", running: true, why: null }, { name, running: false, why: null }]);
+  assert.deepEqual(watches, [{ name: "api", running: true, process: { pid: process.pid, since: watchOf(api)!.since.getTime() }, why: null }, { name, running: false, process: null, why: null }]);
   assert.equal(after.agents, "Agents: 0 working, 1 wait for you, 2 stuck or failed");
   const others = path.basename(ownSpaceFolder(other));
   assert.deepEqual(find(after, others), find(before, others));
@@ -173,7 +173,7 @@ test("all-spaces.ts prints the cards of both repos of a space with two, each wit
 
 /** A card's row as all-spaces.ts prints it. */
 const printedCard = (id: string, title: string, more: Partial<CardRow> = {}): CardRow => ({ id, name: title, title, status: "On PR", steps: ["plan"], at: 1, factory: "default", model: "", since: 0, link: null, ...more });
-const WATCHES = (api: boolean | null, web: boolean | null): RepoWatch[] => Object.entries({ api, web }).map(([name, running]) => ({ name, running, why: running === null ? "EISDIR" : null }));
+const WATCHES = (api: boolean | null, web: boolean | null): RepoWatch[] => Object.entries({ api, web }).map(([name, running]) => ({ name, running, process: running ? { pid: 7, since: 0 } : null, why: running === null ? "EISDIR" : null }));
 const TWO = [printedCard("LAB-1", "Sort", { repo: "web" }), printedCard("LAB-2", "Export", { repo: "api" })];
 const TWO_ROWS = [["LAB-1", "web", "Sort"], ["LAB-2", "api", "Export"]];
 const UNREAD = [{ name: "web", why: "fatal: It is broken." }];

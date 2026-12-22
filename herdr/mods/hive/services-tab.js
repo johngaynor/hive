@@ -1,7 +1,7 @@
 // The Services tab, over the side that your terminals are on. It has a row for
 // the watch, which says whether the repo you are in has a watch, since when, and
 // when it last looked, or in the folder of a space with several repos, which of
-// them have none, with no button, and then a row for the dispatcher, which says whether this
+// them have none, where its button is for the watches of them all, and then a row for the dispatcher, which says whether this
 // computer has one, and since when, and then the same for the notifier. Each has
 // Start or Stop for its service alone, and watching.js has their words, and when
 // each can be pressed. There is one dispatcher and one notifier for the computer,
@@ -33,7 +33,7 @@ import { choice, repoTag, small } from "./switch.js";
 import { closedHere } from "./tabs.js";
 import { hereName } from "./tests.js";
 import { asked, show, shown } from "./views.js";
-import { startWatch, stopWatch } from "./watch.js";
+import { startWatch, stopWatch, stopWatches } from "./watch.js";
 import { NO_REPO, ONE_UNREAD, SOME_WATCHED, STARTS_MS, STOPS_MS, dispatcherLine, keyOf, notifierLine, watchLine, whenOf } from "./watching.js";
 
 /** The part of the layout that it is. */
@@ -41,6 +41,8 @@ const PART = "services-tab";
 /** How often it is drawn again while it shows, as when the watch last looked is in seconds, and a press in the sidebar counts here only for a while. */
 const DRAWS_MS = 10_000;
 const WATCH = { title: "Watch", tips: { Start: "Run hive watch in a tab of its own", Stop: "Interrupt it, as Ctrl-C does" } };
+/** The same in the folder of a space with several repos. */
+const WATCHES = { title: "Watch", tips: { Start: "Run hive watch for every repo of the space, in a tab of its own", Stop: "Interrupt the watch of each repo, as Ctrl-C does" } };
 const DISPATCHER = { title: "Dispatcher", tips: { Start: "Run hive dispatcher in a tab of its own", Stop: "Interrupt it, as Ctrl-C does" } };
 const NOTIFIER = { title: "Notifier", tips: { Start: "Run hive notifier in a tab of its own", Stop: "Interrupt it, as Ctrl-C does" } };
 
@@ -93,12 +95,19 @@ const NONE = { starts: {}, stops: {} };
 const IDLE = { running: null };
 const watched = (watch, dispatcher = IDLE, notifier = IDLE) => ({ repo: "/code/api", watch: { running: RUNS, looked: NOW - 20_000, start: [], ...watch }, dispatcher, notifier });
 const stopped = (seconds, why) => ({ starts: {}, stops: { [keyOf(RUNS)]: { at: NOW - seconds * 1000, why } } });
+/** The folder of a space with several repos, and the same with a watch for each of its two, or for none. */
+const across = (watches) => ({ repo: null, watch: null, noRepo: NO_REPO, across: { folder: "/spaces/acme", watch: [] }, watches, dispatcher: IDLE, notifier: IDLE });
+const [ALL_ON, ALL_OFF] = [{ running: true, process: RUNS, why: null }, { running: false, process: null, why: null }].map((at) => across(["api", "web"].map((name) => ({ name, ...at }))));
 // Herdr's check gives all the samples together little time, so each has a state that no other has. The watch, the dispatcher and the notifier run as the same process in them, so that a Stop shows in each row.
 const SAMPLES = [
   [{}, NONE],
   [{ repo: null, watch: null, dispatcher: IDLE, notifier: IDLE }, NONE, { cant: ELSEWHERE }],
   [{ repo: null, watch: null, noRepo: NO_REPO, dispatcher: { problem: "node ended with 1" }, notifier: { problem: "EISDIR: illegal operation on a directory, read" } }, NONE],
-  ...[SOME_WATCHED, ONE_UNREAD].map((watches) => [{ repo: null, watch: null, noRepo: NO_REPO, watches, dispatcher: IDLE, notifier: IDLE }, NONE]),
+  ...[ALL_ON, ALL_OFF, across(SOME_WATCHED), across(ONE_UNREAD)].map((at) => [at, NONE]),
+  [ALL_OFF, { starts: { "/spaces/acme": NOW - 1000 }, stops: {} }],
+  [across(SOME_WATCHED), stopped(1)],
+  [across(SOME_WATCHED), stopped(30)],
+  [ALL_ON, stopped(1, "Couldn't stop it: kill EPERM")],
   [{ repo: "/code/api", watch: null, problem: "this space is on another computer", dispatcher: { running: RUNS }, notifier: { running: RUNS } }, NONE],
   [watched({ looked: null }), NONE],
   [watched({}, { running: RUNS }, { running: RUNS }), stopped(1)],
@@ -158,15 +167,18 @@ function linesOf(at, pressed, now, here) {
   return { watch: watchLine(at, pressed, now), dispatcher: dispatcherLine(at.dispatcher, pressed, now, here), notifier: notifierLine(at.notifier, pressed, now, here) };
 }
 
-/** Starts a watch over the repo, or stops the one it has, unless that was pressed a moment ago, since a click can come before the button is drawn as dimmed. */
+/** Starts a watch over the repo, or stops the one it has, unless that was pressed a moment ago, since a click can come before the button is drawn as dimmed. In the folder of a space with several repos, it starts one over each, or stops each that runs. */
 function pressWatch(cx) {
   const at = seen();
   const { button, can } = watchLine(at, presses(), Date.now());
   if (!can) return;
-  const { repo, watch } = at;
-  if (button === "Start") startWatch(repo, watch);
+  const { watches, across } = at;
+  const of = watches ? across.folder : at.repo;
+  if (button === "Start") startWatch(of, watches ? { start: across.watch } : at.watch);
   else cx.spawn(async (cx) => {
-    await stopWatch(repo, watch.running); // Why it couldn't is among the presses.
+    // Why it couldn't is among the presses.
+    if (watches) await stopWatches(of, watches.flatMap(({ process }) => process ?? []));
+    else await stopWatch(of, at.watch.running);
     cx.notify();
   });
   cx.notify();
@@ -214,7 +226,7 @@ function page(t, at, lines, now, clicks = {}, chosen = "both") {
   const unread = at.didUnread ?? []; // Of the repos of a space with several.
   const unknown = chosen === "watch" && unread.length > 0; // Those watches may have done something.
   return v_flex().id("services").size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(13).text_color(t.foreground)
-    .child(statusRow(t, "watches", WATCH, lines.watch, clicks.watch))
+    .child(statusRow(t, "watches", at.watches ? WATCHES : WATCH, lines.watch, clicks.watch))
     .child(statusRow(t, "dispatchers", DISPATCHER, lines.dispatcher, clicks.dispatcher))
     .child(statusRow(t, "notifiers", NOTIFIER, lines.notifier, clicks.notifier))
     .when(unread.length > 0, (el) => el.child(div().id("services-did-unread").flex_none().text_size(12).text_color(t.ansi1)

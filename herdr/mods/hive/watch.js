@@ -1,8 +1,10 @@
 // Starts and stops `hive watch` for the repo you are in, for the sidebar's
 // Services section, which services.js draws, and for the Services tab, which
-// services-tab.js draws and which goes by what was pressed in either.
+// services-tab.js draws and which goes by what was pressed in either. That tab
+// also does so for every repo of a space with several, and notes both by the
+// space's folder.
 import { run } from "herdr";
-import { noteStart, stopNoted } from "./switch.js";
+import { noteStart, stopEachNoted, stopNoted } from "./switch.js";
 
 /** Runs a watch over the repo in a tab of its own, as `watch`, which cards.ts gave, says to. */
 export function startWatch(repo, watch) {
@@ -13,4 +15,9 @@ export function startWatch(repo, watch) {
 /** Interrupts the repo's watch, as Ctrl-C does, and gives back why it couldn't, or null. */
 export function stopWatch(repo, running) {
   return stopNoted(repo, running);
+}
+
+/** Interrupts the watches of the repos of the space in `folder`, each once. */
+export function stopWatches(folder, all) {
+  return stopEachNoted(folder, all);
 }
