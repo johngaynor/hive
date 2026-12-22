@@ -180,7 +180,7 @@ interface Word {
   kind: "word";
   /** Its text with the quotes and escapes taken off. A substitution or a variable is left as it is written. */
   text: string;
-  /** As it is written. */
+  /** As it is written, with the `(` that stands after it, if one does, so that `lex` reads the same word from it again. */
   raw: string;
   /** Whether it has a quote or an escape in it. */
   quoted: boolean;
@@ -231,7 +231,10 @@ function closing(text: string, start: number, open: string, close: string): numb
 const ONE_WORD = /\$(?=['"\s;&|)]|$)/y;
 
 /** A `$` inside double quotes that surely gives one word: `$NAME`, `$1`, `${NAME}`, `$(…)`, or one that stands for itself. Any other form could give more, as `$@`, `${a[@]}`, `${!a}` and zsh's `$a[@]`, `$=a` and `${(f)a}` do. */
-const ONE_WORD_QUOTED = /\$(?:[A-Za-z_]\w*(?![\w[])|\d(?!\[)|\{(?:[A-Za-z_]\w*|\d+)\}(?!\[)|\(|(?=["\s|)/.,\\]))/y;
+const ONE_WORD_QUOTED = /\$(?:[A-Za-z_]\w*(?![\w[]|\\\n)|\d(?!\[|\\\n)|\{(?:[A-Za-z_]\w*|\d+)\}(?!\[|\\\n)|\(|(?=["\s|)/.,\\]))/y;
+
+/** Signs that mean something else together with what comes after them, with a line's end between that the shell takes out: a backslash and a newline. */
+const CONTINUED = /([$<>&|;]+)(?:\\\n)+/y;
 
 /** Whether the pattern, one of the two above, matches the command at `at`. */
 function matchesAt(pattern: RegExp, command: string, at: number): boolean {
@@ -288,7 +291,17 @@ export function lex(command: string): Token[] {
     if (at >= command.length) throw new Unreadable();
     expansion(w, at + 1, command.slice(i + 1, at));
   };
+  /** Takes the lines' ends of CONTINUED at `i` out of the command, as the shell does before it reads on. */
+  const join = () => {
+    for (;;) {
+      CONTINUED.lastIndex = i;
+      const found = CONTINUED.exec(command);
+      if (found === null) return;
+      command = command.slice(0, i) + found[1]! + command.slice(i + found[0].length);
+    }
+  };
   while (i < command.length) {
+    join();
     const char = command[i]!;
     if (char === "\\" && command[i + 1] === "\n") {
       i += 2;
@@ -320,7 +333,10 @@ export function lex(command: string): Token[] {
       end();
       if (char === "(" && tokens.at(-1)?.kind !== "op") {
         const before = tokens.findLast((token): token is Word => token.kind === "word");
-        if (before !== undefined) before.splits = true;
+        if (before !== undefined) {
+          before.splits = true;
+          before.raw += "(";
+        }
       }
       const text = [";;&", "&&", "||", ";;", ";&", "|&"].find((op) => command.startsWith(op, i)) ?? char;
       tokens.push({ kind: "op", text });
@@ -342,7 +358,7 @@ export function lex(command: string): Token[] {
         while (i < command.length && !" \t\n;&|()<>".includes(command[i]!)) i++;
         const raw = command.slice(start, i);
         const delimiter = raw.replace(/['"\\]/g, "");
-        if (delimiter === "") throw new Unreadable();
+        if (delimiter === "" || raw.endsWith("\\")) throw new Unreadable();
         redir.heredoc = { delimiter, body: "", quoted: delimiter !== raw };
         waiting.push(redir);
       }
@@ -368,6 +384,7 @@ export function lex(command: string): Token[] {
           w.raw += command.slice(i, i + 2);
           i += 2;
         } else if (inside === "$") {
+          join();
           if (!matchesAt(ONE_WORD_QUOTED, command, i)) w.splits = true;
           dollar(w);
         } else if (inside === "`") backtick(w);
@@ -420,6 +437,12 @@ const wordsOf = (tokens: Token[]) => tokens.filter((token): token is Word => tok
 
 /** Programs that run a command that their words name, and words of the shell that come before a command. */
 const RUNS_ANOTHER = new Set(["env", "command", "exec", "builtin", "eval", "source", ".", "xargs", "sudo", "doas", "nohup", "nice", "time", "timeout", "gtimeout", "stdbuf", "caffeinate", "script", "watch", "parallel", "find", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "osascript", "if", "then", "else", "elif", "do", "while", "until", "!", "{", "coproc", "select", "function"]);
+
+/** Those of RUNS_ANOTHER that are words of the shell, with the command itself after them and no text of one. */
+const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
+
+/** Those of RUNS_ANOTHER that join the words after them into one text, which a shell reads again. */
+const JOINS_WORDS = new Set(["eval", "watch", "parallel"]);
 
 /** The programs that the guard has a word on. */
 const GUARDED = ["git", "gh", "hive", "security"];
@@ -670,16 +693,20 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
  * it: those that start at a word that could start one, so that the one after
  * its own options and their values is among them, as in `timeout 10 git …` or
  * `env -i git …`, and each word alone, as for `sh -c '…'`. A word could start
- * one when it names a program that the guard has a word on, when the shell
- * would read it again as more than a plain word, when it sets a variable for
- * the command after it, as `GIT_DIR=…` does for git, quoted or not, since the
- * suffix is joined from the words' texts and so read again unquoted, or when it names a
- * program that the guard reads on its own account, env, one that gives git words
+ * one when it names a program that the guard has a word on, when it isn't a
+ * plain word, when it sets a variable for the command after it, as `GIT_DIR=…`
+ * does for git, quoted or not, or when it names a program that the guard reads
+ * on its own account: env, one that joins its words, one that gives git words
  * from elsewhere or one that moves to another folder. A plain word of any other
  * name starts nothing that a later word doesn't, so it is passed over: taking
  * each word as a start would make the work grow with the square of the words
  * at each wrapper. Each is made only as it is read, so that once the guard has
  * spent its budget on the command, no more are made.
+ *
+ * The words of a command keep their quotes, since the program is given each as
+ * one word, whatever signs of the shell's are in it. Only a program of
+ * JOINS_WORDS has them read again without. A word of KEYWORDS reads no text at
+ * all, so for one, no word is a command by itself.
  *
  * A command can also be attached to an option, as in `script -c'git …'`, so
  * what each option could have attached is among them. `-S` and
@@ -688,16 +715,27 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
  * with the words after it.
  */
 function* runBy(name: string, words: Word[]): Generator<string> {
+  const keyword = KEYWORDS.has(name);
   const texts = words.map((word) => word.text);
+  const raws = words.map((word) => word.raw);
   for (let at = 0; at < texts.length; at++) {
     const text = texts[at]!;
-    if (name === "env") for (const value of splitStrings(text)) yield spaced(["env", value, ...texts.slice(at + 1)].join(" "));
-    yield* attachedIn(text);
+    if (name === "env") {
+      for (const value of splitStrings(text)) {
+        const [split, after] = value === "" ? [texts[at + 1] ?? "", at + 2] : [value, at + 1];
+        yield ["env", envWords(split), ...raws.slice(after)].join(" ");
+      }
+    }
+    if (!keyword) yield* attachedIn(text);
     const own = path.basename(text);
-    if (own === "env") yield spaced(texts.slice(at).join(" "));
-    else if (GUARDED.includes(own) || !PLAIN_WORD.test(text) || isAssignment(words[at]!) || /^[A-Za-z_]\w*\+?=/.test(text) || WORDS_FROM_ELSEWHERE.has(own) || MOVES.has(own)) yield texts.slice(at).join(" ");
+    const variable = /^[A-Za-z_]\w*\+?=/.exec(text)?.[0];
+    if (variable !== undefined) yield [variable, ...raws.slice(at + 1)].join(" "); // Without its value, whose substitutions are read where the word is.
+    else if (GUARDED.includes(own) || !PLAIN_WORD.test(text) || own === "env" || JOINS_WORDS.has(own) || WORDS_FROM_ELSEWHERE.has(own) || MOVES.has(own) || (keyword && RUNS_ANOTHER.has(own) && own !== "." && own !== "source")) {
+      yield raws.slice(at).join(" ");
+      if (JOINS_WORDS.has(name)) yield texts.slice(at).join(" ");
+    }
   }
-  yield* texts;
+  if (!keyword) yield* texts;
 }
 
 /** A word that the shell reads again as it is. */
@@ -705,6 +743,33 @@ const PLAIN_WORD = /^[\w@%+=:,./-]+$/;
 
 /** The text with the escapes that env's `-S` takes for a space, such as `\_`, as one. */
 const spaced = (text: string) => text.replace(/\\[_tnrfv]/g, " ");
+
+/**
+ * The words that env's `-S` splits the text into, as the shell would write them.
+ * env knows quotes, escapes and `${NAME}`, and of the shell's other signs none,
+ * so each of those is escaped, and stands for itself. A `\c` ends the text.
+ */
+function envWords(text: string): string {
+  let out = "";
+  let quote = "";
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]!;
+    if (char === "\\") {
+      const next = text[++i] ?? "";
+      if (next === "c") break;
+      if (/[_tnrfv]/.test(next)) out += " ";
+      else if (next !== "" && next !== "\n") out += `\\${next}`;
+    } else if (char === quote) quote = "";
+    else if (quote === "" && (char === "'" || char === '"')) {
+      quote = char;
+      out += "''"; // The word is there also when nothing is in the quotes.
+    } else if (char === "$") out += char;
+    else if (quote !== "") out += char === "'" ? "\\'" : `'${char}'`;
+    else if (/\s/.test(char)) out += " ";
+    else out += /[;&|()<>#`]/.test(char) ? `\\${char}` : char;
+  }
+  return out;
+}
 
 /** What an option of env has attached for `-S` or `--split-string`, or "" when that is the next word. */
 function* splitStrings(option: string): Generator<string> {
@@ -717,17 +782,22 @@ function* splitStrings(option: string): Generator<string> {
   for (let at = 1; at < letters.length; at++) if (letters[at] === "S") yield option.slice(at + 1);
 }
 
-/** Each text that an option could have attached as a command: the value after `=`, or what is after any of its letters, since programs differ in which take one. A plain word is none, since it runs nothing with an option or a path. */
+/** Each text that an option could have attached as a command: the value after `=`, or what is after any of its letters, since programs differ in which take one. A value of one word is none, such as the `{}` of `-I{}` or the `*` of `--include='*'`, since it runs nothing with an option or a path. */
 function* attachedIn(option: string): Generator<string> {
-  if (!option.startsWith("-") || PLAIN_WORD.test(option)) return;
+  if (!option.startsWith("-")) return;
+  const values: string[] = [];
   if (option.startsWith("--")) {
     const eq = option.indexOf("=");
-    if (eq > 0) yield option.slice(eq + 1);
-    return;
+    if (eq > 0) values.push(option.slice(eq + 1));
+  } else {
+    const letters = /^-[A-Za-z0-9]+/.exec(option)?.[0] ?? "";
+    if (MANY_WORDS.test(option)) for (let at = 1; at < letters.length; at++) values.push(option.slice(at + 1));
   }
-  const letters = /^-[A-Za-z0-9]+/.exec(option)?.[0] ?? "";
-  for (let at = 1; at < letters.length; at++) yield option.slice(at + 1);
+  for (const value of values) if (MANY_WORDS.test(value)) yield value;
 }
+
+/** What makes a text more than one word for a shell: a space, an operator, an expansion, or braces with a comma. */
+const MANY_WORDS = /[\s;&|<>()$`]|\{[^}]*,/;
 
 /** The programs that change the folder that the commands after them run in. `chdir` is zsh's other name for `cd`. */
 const MOVES = new Set(["cd", "chdir", "pushd", "popd"]);
@@ -735,8 +805,8 @@ const MOVES = new Set(["cd", "chdir", "pushd", "popd"]);
 /** Whether a command that can't be read names one of MOVES. */
 const NAMES_MOVE = new RegExp(`(^|[^\\w.-])(${[...MOVES].join("|")})($|[^\\w.-])`);
 
-/** The programs that, given a word, have the shell itself run what the guard can't see or doesn't read there: a text or a file, a command under another name, one for later or for many times, or a folder's name for a `cd` to it. */
-const COULD_MOVE = new Set(["eval", "source", ".", "alias", "trap", "setopt", "shopt", "emulate", "autoload", "zmodload", "mapfile", "readarray", "repeat"]);
+/** The programs that, given a word, have the shell itself run what the guard can't see or doesn't read there: a text or a file, a command under another name, or one for later or for many times. A folder's own name isn't one: a shell takes it for a `cd` only when it reads its commands from a terminal or stdin. */
+const COULD_MOVE = new Set(["eval", "source", ".", "alias", "trap", "emulate", "autoload", "zmodload", "mapfile", "readarray", "repeat"]);
 
 /** Words that the shell takes before a command that it runs itself, each with its options. */
 const BEFORE_COMMAND = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "time", "command", "builtin", "exec", "coproc", "noglob", "nocorrect"]);
@@ -781,13 +851,10 @@ function partMoves(words: Word[]): boolean {
   return false;
 }
 
-/** Whether the shell itself could move by the program with these words after it: one of COULD_MOVE, one whose name could become any, a folder's own name, which zsh can take for a `cd` to it, or a `set` of more than the options that scripts start with. */
+/** Whether the shell itself could move by the program with these words after it: one of COULD_MOVE, or one whose name could become any. */
 function movesItself(program: Word, args: Word[]): boolean {
   if (program.expands && couldBe(program.raw, [...MOVES])) return true;
-  const { text } = program;
-  if (text === ".." || text.endsWith("/")) return true;
-  if (text === "set") return !args.every((arg) => /^([-+][eufxo]+|pipefail)$/.test(arg.text));
-  return COULD_MOVE.has(path.basename(text)) && args.length > 0;
+  return COULD_MOVE.has(path.basename(program.text)) && args.length > 0;
 }
 
 /** The options by which a program runs its command in another folder: the letters, and the long ones, which it also takes shortened. */
@@ -813,7 +880,7 @@ function runsElsewhere(words: Word[]): boolean {
 
 /** Whether a word is git, or has it in a command that it holds, at any depth, also attached to an option, as in `-S'git …'`. So the text is read with no quotes or escapes, which could stand anywhere in the name. */
 function namesGit(text: string): boolean {
-  return [text, spaced(text)].some((written) => /(^|[^\w.-]|(^|\s)-\w+)git([^\w.-]|$)/.test(written.replace(/['"\\]/g, "")));
+  return [text, spaced(text)].some((written) => /(^|[^\w.-]|(^|\s)-\w+)git([^\w.-]|$)/.test(written.replace(/\\\n|['"\\]/g, "")));
 }
 
 /** Whether a program of WORDS_FROM_ELSEWHERE, called `name`, runs git: as a word of its own, or in a word that it gives to a shell. parallel is a shell for its words itself. A word that only names git otherwise, as in `xargs grep 'git log'`, is no command. */
