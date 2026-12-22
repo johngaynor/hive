@@ -1,6 +1,6 @@
 // Starts hive: machine, dispatcher, worker, test
 // A machine is marked as rented with hive machine price, which also lists the
-// rented ones, with whether each is connected.
+// rented ones, with since when each is up and what it has cost.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -77,7 +77,7 @@ test("hive machine price takes a machine by the name that Tests shows, or one th
   }
 });
 
-test("hive machine price lists each rented machine with its price, and as connected while its worker is there, also one that has a run, is switched off or can't do runs", async (t) => {
+test("hive machine price lists each rented machine with its price and its cost, and since when it is up while its worker is there, also one that has a run, is switched off or can't do runs", async (t) => {
   const home = ownHome(t, NAMED);
   const lists = async (stdout: string, when: string) => assert.deepEqual(await machine("price"), { status: 0, stdout, stderr: "" }, when);
   await lists(NONE, "with no dispatcher and no price");
@@ -112,23 +112,57 @@ test("hive machine price lists each rented machine with its price, and as connec
   const STATES = { gone: "unreachable", "gone-off": "off", up: "idle", "up-busy": "busy", "up-off": "off", "up-unable": "unreachable" };
   await untilStands(STATES);
 
-  for (const name of [...Object.keys(STATES), "never"]) assert.equal((await machine("price", name, name === "up" ? "0.357" : "2")).status, 0, name);
-  await lists(
-    [
-      "gone       $2 an hour      not connected",
-      "gone-off   $2 an hour      not connected",
-      "never      $2 an hour      not connected",
-      "up         $0.357 an hour  connected",
-      "up-busy    $2 an hour      connected",
-      "up-off     $2 an hour      connected",
-      "up-unable  $2 an hour      connected\n",
-    ].join("\n"),
-    "while the dispatcher runs",
-  );
+  const NAMES = [...Object.keys(STATES), "never"].sort();
+  const priceOf = (name: string) => (name === "up" ? "0.0002" : "0.001"); // So low that each cost is $0.00 for as long as the test goes on.
+  for (const name of NAMES) assert.equal((await machine("price", name, priceOf(name))).status, 0, name);
+  /** Each line of the list, with its moment, which the test can't know, as "since then". */
+  const rows = async () => (await machine("price")).stdout.trim().split("\n").map((line) => line.split(/ {2,}/).map((cell) => cell.replace(/^since \d{1,2} [A-Z][a-z]{2} \d\d:\d\d$/, "since then")));
+  const expected = (stands: (name: string) => string) => NAMES.map((name) => [name, `$${priceOf(name)} an hour`, stands(name), "$0.00"]);
+  assert.deepEqual(await rows(), expected((name) => (name.startsWith("up") ? "since then" : "not connected")), "while the dispatcher runs");
   letEnd(busy.home, "a");
   assert.equal(await a.ended, 0, a.said());
   await stop(dispatcher);
-  await lists([...Object.keys(STATES), "never"].sort().map((name) => `${name.padEnd(9)}  ${(name === "up" ? "$0.357 an hour" : "$2 an hour").padEnd(14)}  not connected\n`).join(""), "once the dispatcher has stopped");
+  assert.deepEqual(await rows(), expected(() => "not connected"), "once the dispatcher has stopped");
+});
+
+test("hive machine price says since when a machine is up and its cost so far, which goes on from the same moment when the dispatcher starts again", async (t) => {
+  const home = ownHome(t, "exit 0");
+  const { process: dispatcher, said } = await dispatcherIn(home);
+  const port = portOf(home);
+  const before = Date.now();
+  startWorker(otherComputer(t, tokenOf(home)), port, "mini");
+  await until("mini takes runs", () => said().includes("mini: takes runs.\n"));
+  assert.equal((await machine("price", "mini", "36000")).status, 0); // $10 a second.
+
+  /** The moment and the cost that the command prints for mini, or null for a cost with no moment. */
+  const printed = async () => {
+    const { stdout } = await machine("price");
+    const [, moment = "", cost] = /^mini {3}\$36000 an hour {3}(since \d{1,2} [A-Z][a-z]{2} \d\d:\d\d|not connected) {3}\$(\d+\.\d\d)\n$/.exec(stdout) ?? assert.fail(stdout);
+    return { moment, cost: Number(cost) };
+  };
+  const rented = async () => (await standsHere())!.machines.find(({ name }) => name === "mini")?.rented;
+  const [first, its] = [await printed(), (await rented())!];
+  assert.match(first.moment, /^since /);
+  assert.equal(its.price, 36000);
+  assert.ok(its.since >= before && its.since <= Date.now(), "it is up since its worker connected");
+  assert.ok(first.cost > 0 && first.cost <= its.cost + 0.01, `$${first.cost} is no more than $${its.cost}, which it cost a moment later`);
+
+  await stop(dispatcher);
+  const off = await printed();
+  assert.equal(off.moment, "not connected");
+  assert.ok(off.cost >= first.cost, "it has the cost that it had");
+  await dispatcherIn(home, port);
+  await until("mini is back", async () => (await rented()) !== undefined);
+  const again = await printed();
+  assert.equal(again.moment, first.moment);
+  assert.ok(again.cost > off.cost, `the cost has grown from $${off.cost} to $${again.cost}`);
+  assert.equal((await rented())!.since, its.since);
+});
+
+test("hive machine price says why when since when the machines are up can't be read, with exit 1", async (t) => {
+  const file = path.join(ownHome(t, "exit 0"), ".hive/dispatcher/up");
+  mkdirSync(file, { recursive: true });
+  assert.deepEqual(await machine("price"), { status: 1, stdout: "", stderr: `Since when the rented machines are up can't be read from ${file}: EISDIR: illegal operation on a directory, read\n` });
 });
 
 /** The arguments of both forms of the command. */
