@@ -9,6 +9,7 @@ import type { TestContext } from "node:test";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { factoryOf, hasSeveralRepos, reposOfSpaces } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
+import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { DOCS, clonedRepo, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
@@ -104,7 +105,7 @@ const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void,
 ];
 
 for (const [what, make, says, givenToo] of UNUSABLE) {
-  test(`when ${what}, hive run with no factory${givenToo ? ", or with one, or with --repo, and hive log --repo," : ""} says what to do, reads no card and makes nothing`, (t) => {
+  test(`when ${what}, hive run with no factory${givenToo ? ", or with one, or with --repo, and hive log --repo," : ""} says what to do, reads no card and makes nothing${givenToo ? ", and hive log with no --repo needs no space" : ""}`, (t) => {
     setEnv(t, "LINEAR_API_KEY", undefined); // With no key, a card that is read before the space gives another error.
     const claude = fakeClaude(t, [asks]);
     const { checkout } = clonedRepo(t, { space: false });
@@ -119,6 +120,10 @@ for (const [what, make, says, givenToo] of UNUSABLE) {
       assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
       assert.ok(!existsSync(`${checkout}-worktrees`));
       assert.deepEqual(claude.calls(), []);
+    }
+    if (givenToo) {
+      const { status, stdout, stderr } = hive(checkout, "log");
+      assert.deepEqual([status, stdout, stderr], [0, `${NOTHING_LOGGED}\n`, ""]);
     }
   });
 }
