@@ -1245,7 +1245,7 @@ const FIND_RUNS = /^\S*\s([\s\S]*\s)?-(exec|ok)(dir)?(\s|$)/;
 /** The commands that `xargs` makes of one that it is given, as xargsRuns says it, and of the words of a text: with all of them on one line, and with those of each line, which spends the budget. */
 function withWords(command: string, text: string): string[] {
   const lines = text.split("\n");
-  budget -= command.length * lines.length;
+  budget -= command.length * lines.length + text.length;
   if (budget < 0) return []; // judge() refuses the command then.
   const made = [...new Set([`${command} ${lines.join(" ")}`, lines.map((line) => `${command} ${line}`).join("\n")])];
   return path.basename(command.split(" ", 1)[0]!) === "find" ? made.filter((one) => FIND_RUNS.test(one)) : made;
@@ -1277,8 +1277,9 @@ function setIn(run: Word[]): (at: number) => boolean {
  * What takes commands from its stdin: whether a variable is set for it, and
  * whether what it reads may be only arguments. `words` are the commands that
  * `xargs` gives the words that it reads, on one line or on many, as in `xargs
- * env`. With `finds`, each of those is a `find`, so that the words are a command
- * only together with it.
+ * env`. With `finds`, each of those is a `find` that has no `-exec` yet, so that
+ * the words are a command only together with it. After an `-exec`, as in `find .
+ * -exec env`, they can be one of their own.
  */
 interface Reader {
   set: boolean;
@@ -1294,7 +1295,7 @@ function readerOfStdin(run: Word[]): Reader | null {
   const words = xargs === undefined ? [] : xargsRuns(split.slice(xargs + 1));
   const reader = readerIn(split);
   if (reader !== null) return { ...reader, words };
-  return words.length === 0 ? null : { set: setIn(split)(split.length), data: true, words, finds: words.every((command) => path.basename(command.split(" ", 1)[0]!) === "find") };
+  return words.length === 0 ? null : { set: setIn(split)(split.length), data: true, words, finds: words.every((command) => path.basename(command.split(" ", 1)[0]!) === "find" && !FIND_RUNS.test(command)) };
 }
 
 /** That program, but for an `xargs` that gives its words to another. */
@@ -1365,7 +1366,8 @@ interface Given {
  * could get any text in the command but one that git or gh is given: that of
  * its group, as in `{ sh; } <<'EOF'`, or what `cat` passes on to it by a pipe.
  * Those are given once for all such shells, so that the work doesn't grow with
- * the shells times the texts.
+ * the shells times the texts. Each `xargs` gets them with its own command, which
+ * spends the budget.
  */
 function onStdin(tokens: Token[]): Given[] {
   const parts = commandsIn(tokens);
