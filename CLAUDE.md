@@ -9,7 +9,7 @@
 
 ## Which test areas a change needs
 
-`hive test runner card` runs only those two areas, and `hive test` runs them all. An area is a path under `test/`, either a folder or a file without `.test.ts`. So `watch` is every test file under `test/watch/`, `runner` is every test file under `test/runner/`, and `cli` is `test/cli.test.ts`. Give each name in full, since hive refuses a `*`. An area deeper down, such as `watch/watch-main` for `test/watch/watch-main.test.ts`, has a `/` in it, and an agent can name it.
+`hive test runner card` runs only those two areas, and `hive test` runs them all. An area is a path under `test/`, either a folder or a file without `.test.ts`. So `watch` is every test file under `test/watch/`, `runner` is every test file under `test/runner/`, and `cli` is `test/cli.test.ts`. Give each name in full, since hive refuses a `*`. An area deeper down, such as `watch/watch-main` for `test/watch/watch-main.test.ts`, has a `/` in it, and an agent can name it. A name that is both a folder and a file, such as `fixture`, runs both.
 
 Run `hive test --changed` while you work. It picks the areas of what changed against origin's default branch, committed or not, and says which and why before it runs them:
 
@@ -44,6 +44,7 @@ These need all the tests, and `hive test --changed` runs them all for these by i
 - Every file at the root of `src/` but `src/cli.ts`, which are `src/error.ts`, `src/files.ts`, `src/launchd.ts`, `src/lock.ts`, `src/node.ts`, `src/plain.ts` and `src/systemd.ts`. Nearly all of hive uses them. They import only each other, and `test/imports.test.ts` fails when one imports from a folder of `src/`.
 - `src/git/git.ts`, which runs git, `src/git/worktree.ts`, `src/git/code.ts`, which tells which commit hive's checkout is at, and `src/card/log.ts`, the log of the steps that cards run. Nearly all of hive uses them too.
 - `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and every other helper at the root of `test/` whose name doesn't end in `.test.ts`.
+- Every file under `test/fixture/`, which holds [the test factory](docs/tests.md#the-factory-that-hives-own-tests-use) that hive's own tests run cards through.
 - `package.json`, `package-lock.json` and `justfile`.
 - Any other file that `hive test --changed` can't place by its path.
 

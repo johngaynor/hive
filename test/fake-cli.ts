@@ -12,12 +12,12 @@ import { MOST_TIMES } from "../src/card/position.ts";
 import { isLocked, runnerOf, saveRun } from "../src/card/run-file.ts";
 import type { Run, Slice } from "../src/card/run-types.ts";
 import { makeWorktree, worktreesOf } from "../src/git/worktree.ts";
-import { answered, clonedRepo, fakeClaude, fakeGhIssues, newRun, until } from "./fake-claude.ts";
+import { FACTORY, answered, clonedRepo, fakeClaude, fakeGhIssues, newRun, until } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
 export const CLI = path.join(import.meta.dirname, "../src/cli.ts");
-export const FACTORY = path.join(import.meta.dirname, "../factories/default");
+export { FACTORY };
 
 export const asks = answered("main", { status: "needs-human", handoff: "Text or a number?" });
 

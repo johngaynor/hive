@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { FactoryError, REVIEW_ROLE, firstStep, graphOf, mermaid, readFactory, readRoutine } from "../../src/factory/factory.ts";
-import { DOCS, copyOfDefault, copyWithNoModels, swap } from "../fake-claude.ts";
+import { DOCS, FACTORY, copyOfFactory, copyOfFactoryWithNoModels, swap } from "../fake-claude.ts";
 
 const DEFAULT = path.join(import.meta.dirname, "../../factories/default");
 
@@ -314,7 +314,7 @@ for (const [labels, step] of FIRST) {
 }
 
 test("a step runs on its own model, or else its agent's, or else the factory's", (t) => {
-  const folder = copyWithNoModels(t);
+  const folder = copyOfFactoryWithNoModels(t);
   swap(folder, "factory.yaml", 'model: ""', "model: opus");
   swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nmodel: sonnet");
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: null\n");
@@ -327,20 +327,20 @@ test("a step runs on its own model, or else its agent's, or else the factory's",
 });
 
 test("without x-may, a step of the main agent may change and a step of any other may only read", (t) => {
-  const folder = copyOfDefault(t);
+  const folder = copyOfFactory(t);
   const file = path.join(folder, "factory.yaml");
   writeFileSync(file, readFileSync(file, "utf8").replace(/^ +x-may: .*\n/gm, ""));
   assert.deepEqual(Object.values(readFactory(folder).steps).map(({ name, may }) => [name, may]), [["research", "change"], ["fast", "change"], ["plan", "change"], ["build", "change"], ["review", "read"], ["qa", "change"], ["pr", "change"]]);
 });
 
 test("a step of the main agent can have x-may: read", (t) => {
-  const folder = copyOfDefault(t);
+  const folder = copyOfFactory(t);
   swap(folder, "factory.yaml", "x-may: edit ", "x-may: read ");
   assert.equal(readFactory(folder).steps.research!.may, "read");
 });
 
 test("a step with x-subagents: false may start no subagents", (t) => {
-  const folder = copyOfDefault(t);
+  const folder = copyOfFactory(t);
   swap(folder, "factory.yaml", "x-subagents: true ", "x-subagents: false ");
   assert.equal(readFactory(folder).steps.research!.subagents, false);
 });
@@ -354,7 +354,7 @@ const ROLES: [what: string, to: string, role: string][] = [
 
 for (const [what, to, role] of ROLES) {
   test(`each agent has the role that its worker.md gives, and the reviewer ${what} has ${role}`, (t) => {
-    const folder = copyOfDefault(t);
+    const folder = copyOfFactory(t);
     swap(folder, "workers/reviewer/worker.md", "workerRole: review", to);
     const { agents } = readFactory(folder);
     assert.deepEqual([agents.foreman!.role, agents.reviewer!.role], ["foreman", role]);
@@ -366,7 +366,7 @@ const NODE = String.raw`(?:[A-Za-z]\w*|step\d+\["[^"]*"\]|start\(\(start\)\)|don
 /** A line that Mermaid draws: one edge, its label in quotes with no bare " inside. */
 const EDGE = new RegExp(String.raw`^  ${NODE} -->(?:\|"[^"]*"\|)? ${NODE}$`);
 
-/** Each row changes a copy of the default factory with swaps in its factory.yaml, and has lines that its flowchart then holds. */
+/** Each row changes a copy of the test factory with swaps in its factory.yaml, and has lines that its flowchart then holds. */
 const UNSAFE: [what: string, swaps: [from: string, to: string][], lines: string[]][] = [
   [
     "a step whose name has a space and a quote",
@@ -378,9 +378,9 @@ const UNSAFE: [what: string, swaps: [from: string, to: string][], lines: string[
   ["a when with a quote, a bar and a line break", [["when: Nothing must be fixed. }", String.raw`when: "Nothing \"must\" |\n  be fixed." }`]], ['  review -->|"Nothing #quot;must#quot; | be fixed."| qa']],
 ];
 
-/** The swaps that rename the default factory's step `from` to `to`, at each place it is named. */
+/** The swaps that rename the test factory's step `from` to `to`, at each place it is named. */
 function renamed(from: string, to: string): [string, string][] {
-  const edges = readFileSync(path.join(DEFAULT, "factory.yaml"), "utf8").split(`stage: ${from},`).length - 1;
+  const edges = readFileSync(path.join(FACTORY, "factory.yaml"), "utf8").split(`stage: ${from},`).length - 1;
   return [
     [`    ${from}:\n`, `    ${to}:\n`],
     [`to: ${from}\n`, `to: ${to}\n`],
@@ -390,7 +390,7 @@ function renamed(from: string, to: string): [string, string][] {
 
 for (const [what, swaps, lines] of UNSAFE) {
   test(`the flowchart of a factory with ${what} is one that Mermaid can draw`, (t) => {
-    const folder = copyOfDefault(t);
+    const folder = copyOfFactory(t);
     for (const [from, to] of swaps) swap(folder, "factory.yaml", from, to);
     const [first, ...edges] = mermaid(graphOf(readFactory(folder))).split("\n");
     assert.equal(first, "flowchart LR");
@@ -399,7 +399,7 @@ for (const [what, swaps, lines] of UNSAFE) {
   });
 }
 
-/** Each row breaks a copy of the default factory one way: the file, what to swap for what, and the problem it gives. */
+/** Each row breaks a copy of the test factory one way: the file, what to swap for what, and the problem it gives. */
 const BROKEN: [what: string, file: string, from: string, to: string, problem: string][] = [
   ["a key OFS doesn't have", "factory.yaml", "outputs: The plan, on one page.", "output: The plan.", "factory.yaml blueprint.stages.plan: must NOT have additional properties: output"],
   ["an agent that isn't there", "factory.yaml", "worker: reviewer", "worker: critic", "factory.yaml review: there is no agent critic in workers/"],
@@ -626,7 +626,7 @@ test("schemas/ofs-0.2.0 holds OFS's files byte for byte, as SOURCE.md lists them
 
 for (const [what, file, from, to, problem] of BROKEN) {
   test(`a factory with ${what} is refused`, (t) => {
-    const folder = copyOfDefault(t);
+    const folder = copyOfFactory(t);
     swap(folder, file, from, to);
     assert.throws(() => readFactory(folder), (error) => {
       assert.ok(error instanceof FactoryError);

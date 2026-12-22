@@ -73,7 +73,7 @@ for (const [what, tracker, args, handoffs, blocked = false] of BREAKS) {
     const moved = isLinear ? "LAB-13 is now In Progress.\n" : "";
     const started = `
 ${name(13)} has started, since ${name(12)} was broken down and nothing blocks it.
-The card runs in ${own}, on the branch card/${path.basename(own)}, through hive's factory default.
+The card runs in ${own}, on the branch card/${path.basename(own)}, through the factory in ${FACTORY}.
 ${moved}Running plan, with foreman. This can take a few minutes.
 
 The card runs on by itself from here, also once this chat or terminal is closed. What it prints is kept in ${outputOf(own)}

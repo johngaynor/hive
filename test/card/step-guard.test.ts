@@ -33,9 +33,6 @@ const HIDDEN = [
   "~/.zsh_sessions",
 ];
 
-/** What the main agent's prompts name and it doesn't run: those that they tell it never to use, as research does, and one for the human. */
-const NOT_ITS_OWN = ["git stash", "git fetch", "git remote add origin <the repo's URL>"];
-
 /** A card's worktree on its own branch, beside a checkout of a repo whose origin is a folder, and what claude was given for a build step there. */
 async function cardSession(t: TestContext): Promise<{ args: string[]; folder: string; checkout: string }> {
   const { checkout } = clonedRepo(t);
@@ -87,10 +84,10 @@ async function guardOutput(args: string[], cwd: string, input: object): Promise<
 test("the main agent is allowed each git and gh command that its steps tell it to run, and the guard takes each", async (t) => {
   const { args, folder } = await cardSession(t);
   const rules = rulesIn(args);
+  // The test factory's prompts name these commands for this test: those that hive's default factory has its main agent run.
   const prompts = Object.values(factory.steps).filter((step) => step.agent === factory.mainAgent).map((step) => step.prompt);
-  const named = prompts.flatMap((prompt) => [...prompt.matchAll(/`((?:git|gh) [^`]+)`/g)].map((match) => match[1]!));
-  assert.ok(named.includes("git merge origin/main"), "the commands are found in the prompts");
-  const own = named.filter((command) => !NOT_ITS_OWN.includes(command));
+  const own = prompts.flatMap((prompt) => [...prompt.matchAll(/`((?:git|gh) [^`]+)`/g)].map((match) => match[1]!));
+  assert.ok(own.includes("git merge origin/main"), "the commands are found in the prompts");
   assert.deepEqual(own.filter((command) => !allows(rules, command)), []);
   /** The command, as the agent would run it, with something in place of each `<…>`. */
   const filled = (command: string) => {

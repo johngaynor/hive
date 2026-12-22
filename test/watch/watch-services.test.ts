@@ -7,7 +7,7 @@ import type { TestContext } from "node:test";
 import { fileOf, git, ignoreFile } from "../../src/git/git.ts";
 import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { SERVICES_YAML, copyOfDefault, didOf, fakeDocker, ghPull, swap } from "../fake-claude.ts";
+import { SERVICES_YAML, copyOfFactory, didOf, fakeDocker, ghPull, swap } from "../fake-claude.ts";
 import { BRANCH, opened, watched } from "../fake-watch.ts";
 
 /** The note in git's folder of where a card's app is on the tailnet, for the Herdr panel. */
@@ -23,15 +23,15 @@ function withServices(t: TestContext) {
   return card;
 }
 
-/** Has the card's run, which ended after pr of the default factory, which keeps its services up, have GitHub give `pulls`. */
+/** Has the card's run, which ended after pr of the test factory, which keeps its services up, have GitHub give `pulls`. */
 function keeping({ folder, gh }: ReturnType<typeof withServices>, pulls: Record<string, object | string>) {
   gh.set(pulls);
   return { project: "hive-a-card", worktree: folder };
 }
 
-/** Has the card's run, which ended after pr, go through a copy of the default factory whose pr doesn't keep its services up. */
+/** Has the card's run, which ended after pr, go through a copy of the test factory whose pr doesn't keep its services up. */
 function notKeeping({ folder }: ReturnType<typeof withServices>, t: TestContext) {
-  const factory = copyOfDefault(t);
+  const factory = copyOfFactory(t);
   swap(factory, "factory.yaml", "x-keep-services: true", "x-keep-services: false");
   saveRun({ ...readRun(folder)!, factory });
   return { project: "hive-a-card", worktree: folder };

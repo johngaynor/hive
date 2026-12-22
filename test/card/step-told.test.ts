@@ -9,7 +9,7 @@ import type { Handoff } from "../../src/card/run-types.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
-import { KEY, answered, clonedRepo, commitAll, copyOfDefault, fakeClaude, leaveSpace, newRun, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
+import { KEY, answered, clonedRepo, commitAll, copyOfFactory, fakeClaude, leaveSpace, newRun, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
 import { SECRETS, allows, factory, rulesIn, toldAsAllowed } from "./step-shared.ts";
 
 /** What Claude Code is told that the main agent may run, in a repo that names no commands. */
@@ -77,7 +77,7 @@ test("the hand-off of any other agent than the main one has the commit that the 
 /** What an agent that runs the tests is told of how long they can take. */
 const HOUR = /A run through `hive dispatcher` is also ended, as failed, once it has gone on for 1 hour\. Its wait in the queue doesn't count, and has no limit\./;
 
-/** The default factory, with plan's x-may as read, as a step of the main agent that may only read. */
+/** The test factory, with plan's x-may as read, as a step of the main agent that may only read. */
 const readPlan: Factory = { ...factory, steps: { ...factory.steps, plan: { ...factory.steps.plan!, may: "read" } } };
 
 /** What the agent of a step that may only read is told to do instead of what is refused. */
@@ -198,7 +198,7 @@ for (const [step, tools, disallowed, from = factory] of ALLOWED) {
 }
 
 test("an agent that may only read can use the web too, at a step that has it", async (t) => {
-  const folder = copyOfDefault(t);
+  const folder = copyOfFactory(t);
   swap(folder, "factory.yaml", "worker: reviewer ", "x-web: true\n      worker: reviewer ");
   const withWeb = readFactory(folder);
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Met.", next: "pr" })]);

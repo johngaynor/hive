@@ -13,16 +13,16 @@ import { remember } from "./leftovers.ts";
 const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, ...env } = process.env;
 
 /** The tests in each file of a folder where run.sh runs them. */
-const AREAS: Record<string, string[]> = { "test/one.test.ts": ["a", "b"], "test/two.test.ts": ["c"], "test/more/three.test.ts": ["d"] };
+const AREAS: Record<string, string[]> = { "test/one.test.ts": ["a", "b"], "test/two.test.ts": ["c"], "test/more/three.test.ts": ["d"], "test/more.test.ts": ["e"] };
 
 /** Each row is the areas that run.sh is given, its TEST_SHARD, the tests that it then runs, and what it says when it runs none. The two shards of every file have each test once between them. */
 const RUN: [what: string, areas: string[], shard: string, ran: string[], says: string][] = [
   ["the files of the areas it is given", ["one", "more/three"], "", ["a", "b", "d"], ""],
-  ["every file in the folder of an area", ["more"], "", ["d"], ""],
-  ["every file with no areas", [], "", ["a", "b", "c", "d"], ""],
+  ["every file in the folder of an area, and the file of that name beside it", ["more"], "", ["d", "e"], ""],
+  ["every file with no areas", [], "", ["a", "b", "c", "d", "e"], ""],
   ["nothing when an area has no folder and no file", ["one", "nope", "three"], "", [], "There is no area nope, since there is no folder test/nope/ and no file test/nope.test.ts.\nThere is no area three, since there is no folder test/three/ and no file test/three.test.ts.\n"],
-  ["the first of two shards", [], "1/2", ["c", "d"], ""],
-  ["the second of two shards", [], "2/2", ["a", "b"], ""],
+  ["the first of two shards", [], "1/2", ["a", "b", "e"], ""],
+  ["the second of two shards", [], "2/2", ["c", "d"], ""],
   ["the first of two shards of the areas it is given", ["one", "more/three"], "1/2", ["d"], ""],
 ];
 

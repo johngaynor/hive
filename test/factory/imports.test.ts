@@ -9,7 +9,7 @@ import { FactoryError, readFactory, readRoutine } from "../../src/factory/factor
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import type { Import } from "../../src/factory/imports.ts";
 import { git } from "../../src/git/git.ts";
-import { copyOfDefault, setEnv } from "../fake-claude.ts";
+import { copyOfFactory, setEnv } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 
 const SHA = "131a6e04ef01c287967a0470a55a9cf48b05b907";
@@ -128,7 +128,7 @@ const REFUSED: [what: string, read: (folder: string) => unknown, from: "factory"
 
 for (const [what, read, from, text, spec, problems] of REFUSED) {
   test(`${what} is refused`, (t) => {
-    let folder = from === "factory" ? copyOfDefault(t) : tempFolder(t);
+    let folder = from === "factory" ? copyOfFactory(t) : tempFolder(t);
     if (from === "routine") {
       folder = path.join(folder, "lessons");
       cpSync(path.join(import.meta.dirname, "../../routines/lessons"), folder, { recursive: true });

@@ -11,8 +11,8 @@ import { git } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { clonedHive, clonedRepo, inSpace, linearInTurn, linkSecondRepo, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
-import { FACTORY, hive } from "../fake-cli.ts";
+import { DEFAULT, clonedHive, clonedRepo, inSpace, linearInTurn, linkSecondRepo, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { hive } from "../fake-cli.ts";
 import "../leftovers.ts";
 
 const SPACES = path.join(homedir(), ".hive/spaces");
@@ -52,7 +52,7 @@ for (const [given, line] of MAKES) {
     assert.equal(listed.spaces.find((space) => space.name === name)?.uses?.called, "hive's factory default");
     const steps = listed.spaces.flatMap((space) => space.factories.flatMap((factory) => factory.graph?.steps ?? []));
     assert.ok(steps.length > 0 && steps.every((step) => "may" in step && !("push" in step)), "each step of a graph says what its agent may do, and none whether it may push");
-    assert.equal(factoryOf(checkout), FACTORY);
+    assert.equal(factoryOf(checkout), DEFAULT);
   });
 }
 
@@ -171,7 +171,7 @@ test("hive space factory sets the factory in hive.yaml, and keeps its comments a
   assert.equal(status, 0);
   assert.equal(stdout, `Set the factory of the space acme in ${space}:\n  hive.yaml:\n    - factory: default\n    + factory: hive:default\nLeft as it is:\n  ${underWay("hive:default")}\n`);
   assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), "# our space\nfactory: hive:default\nissues: LAB # the team\n");
-  assert.equal(factoryOf(checkout), FACTORY);
+  assert.equal(factoryOf(checkout), DEFAULT);
 });
 
 test("hive space factory gives a space with no hive.yaml one, with the factory", (t) => {
@@ -182,7 +182,7 @@ test("hive space factory gives a space with no hive.yaml one, with the factory",
   assert.equal(status, 0);
   assert.ok(stdout.startsWith(`Set the factory of the space acme in ${space}:\n  hive.yaml:\n    + factory: default\n`), stdout);
   assert.equal(readFileSync(path.join(space, "hive.yaml"), "utf8"), "factory: default\n");
-  assert.equal(factoryOf(checkout), FACTORY);
+  assert.equal(factoryOf(checkout), DEFAULT);
 });
 
 test("hive space factory --dry-run says what it would write, and writes nothing, and --json gives it for a program", (t) => {
@@ -469,7 +469,7 @@ test("hive space repo puts the new repo in place of the space's links, and hive 
   const there = watching(b);
   assert.equal(there.status, 0, there.stderr);
   assert.deepEqual(watching(space), there);
-  assert.equal(factoryOf(b), FACTORY);
+  assert.equal(factoryOf(b), DEFAULT);
 });
 
 test("hive space repo makes the space's repos when it has none", (t) => {
@@ -1185,7 +1185,7 @@ test("hive space remove deletes the space, its links and its own factories, and 
   const { checkout, space, name, link } = spaced(t);
   const card = "Keeps hive's factory";
   const { folder } = makeWorktree(checkout, card);
-  saveRun(newRun(card, folder));
+  saveRun({ ...newRun(card, folder), factory: DEFAULT });
   const before = lookOf(checkout);
   const { status, stdout, stderr } = hive(checkout, "space", "remove", name);
   assert.equal(stderr, "");
@@ -1194,7 +1194,7 @@ test("hive space remove deletes the space, its links and its own factories, and 
   assert.equal(existsSync(space), false);
   assert.deepEqual(readdirSync(SPACES).filter((one) => one.startsWith(".")), [], "no half-removed space is left");
   assert.deepEqual(lookOf(checkout), before);
-  assert.equal(readRun(folder)?.factory, FACTORY);
+  assert.equal(readRun(folder)?.factory, DEFAULT);
   const listed = JSON.parse(hive(checkout, "factories", "--json").stdout) as { spaces: { name: string }[] };
   assert.equal(listed.spaces.find((one) => one.name === name), undefined);
 });

@@ -58,7 +58,8 @@ for (const [args, handoffs, [where, from], worktree = "a-card"] of FROM_CHAT) {
 
     const { chat, printed } = await fromChat(from(checkout, folder, t), ...args);
     remember(runnerOf(folder) ?? assert.fail(`no hive runs the card: ${printed}`));
-    const says = `${handoffs === null ? `The card runs in ${folder}, on the branch card/${worktree}, through hive's factory default.\n` : ""}Running plan, with foreman.`;
+    const through = args.includes(FACTORY) ? `the factory in ${FACTORY}` : "hive's factory default"; // With none given, it is the one that the space names.
+    const says = `${handoffs === null ? `The card runs in ${folder}, on the branch card/${worktree}, through ${through}.\n` : ""}Running plan, with foreman.`;
     assert.ok(printed.startsWith(says), printed);
     assert.ok(printed.includes(outputOf(folder)), printed);
     assert.ok(printed.endsWith("\nended with 0\n"), printed);

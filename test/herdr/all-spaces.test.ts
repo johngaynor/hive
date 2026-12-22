@@ -44,7 +44,7 @@ test("all-spaces.ts prints each space by name, with its factory, its watch and i
   for (const checkout of [one, two, empty]) {
     const space = find(before, checkout!);
     const { cards } = cardsOf([checkout!]);
-    assert.deepEqual(space.cards, cards.map(({ id, name, title, status, steps, at, model, since, link }) => ({ id, name, title, status, steps, at, factory: "default", model, since, link })), "its cards as the Dashboard reads them");
+    assert.deepEqual(space.cards, cards.map(({ id, name, title, status, steps, at, model, since, link }) => ({ id, name, title, status, steps, at, factory: "factory", model, since, link })), "its cards, whose runs go through the test factory, as the Dashboard reads them");
     assert.equal(space.factory, "hive's factory default");
     assert.equal(space.watch, checkout === two, "a watch runs only for the second");
   }

@@ -11,7 +11,7 @@ import { factoryOf, hasSeveralRepos, reposOfSpaces } from "../../src/space/space
 import { git } from "../../src/git/git.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { DOCS, clonedRepo, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { DEFAULT, DOCS, clonedRepo, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import "../leftovers.ts";
 
@@ -143,7 +143,7 @@ for (const [what, factories, ...named] of LOOKUP) {
     for (const [i, [written, own]] of named.filter((one) => one !== undefined).entries()) {
       writeFileSync(path.join(space, "hive.yaml"), `factory: ${written}\n`);
       const name = written.slice(written.indexOf(":") + 1);
-      const factory = own ? path.join(space, "factories", name) : path.join(path.dirname(FACTORY), name);
+      const factory = own ? path.join(space, "factories", name) : path.join(path.dirname(DEFAULT), name);
       assert.equal(factoryOf(checkout), factory);
       const { status, stdout, stderr } = hive(checkout, "run", `Card ${i}`);
       assert.equal(status, 0, stderr);
@@ -165,7 +165,7 @@ test("hive run from the folder of a space with one repo starts the card in that 
   assert.ok(stdout.includes(`\n  cd "${folder}"\n`), stdout);
   assert.equal(git(folder, "branch", "--show-current"), "card/a-card");
   assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
-  assert.equal(readRun(folder)!.factory, FACTORY);
+  assert.equal(readRun(folder)!.factory, DEFAULT);
 });
 
 for (const [runs, dot] of [[false, false], [true, false], [true, true]] as const) {
@@ -273,14 +273,14 @@ const usable = (folder: string, whose: "space" | "hive", used: boolean, hides = 
 });
 
 /** What it says of the factories that hive ships, when the space uses the one in the folder `used`, if any. */
-const shipped = (used: string | null) => [FACTORY, DOCS].map((folder) => usable(folder, "hive", folder === used));
+const shipped = (used: string | null) => [DEFAULT, DOCS].map((folder) => usable(folder, "hive", folder === used));
 
 for (const [what, factories, [written, own]] of LOOKUP) {
   test(`hive factories --json lists each space, its own factories and hive's, and the one that it uses, when ${what.split(", and then")[0]}`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const space = inSpace(t, checkout, { file: `factory: ${written}\n`, factories });
     const name = written.slice(written.indexOf(":") + 1);
-    const folder = own ? path.join(space, "factories", name) : path.join(path.dirname(FACTORY), name);
+    const folder = own ? path.join(space, "factories", name) : path.join(path.dirname(DEFAULT), name);
     const { status, stdout, stderr } = listed(t, "--json");
     assert.equal(status, 0, stderr);
     assert.deepEqual(JSON.parse(stdout), {
@@ -368,8 +368,8 @@ for (const [what, make, says] of BROKEN) {
       name: "good",
       folder: good,
       claudeMd: false,
-      uses: { written: "default", name: "default", whose: "hive", folder: FACTORY, called: "hive's factory default" },
-      factories: shipped(FACTORY),
+      uses: { written: "default", name: "default", whose: "hive", folder: DEFAULT, called: "hive's factory default" },
+      factories: shipped(DEFAULT),
     });
     const text = listed(t);
     assert.equal(text.status, 0, text.stderr);
@@ -425,7 +425,7 @@ test("a space's other keys, a second link to the repo, and what else is among th
   t.after(() => [empty, stray].forEach((one) => rmSync(one, { recursive: true, force: true })));
   mkdirSync(empty);
   writeFileSync(stray, "");
-  assert.equal(factoryOf(checkout), FACTORY);
+  assert.equal(factoryOf(checkout), DEFAULT);
 });
 
 /** Each row is how many repos a space links to, what else is in its repos/, by name, and whether the space has several repos. `loop` is a link that leads to itself, which the file system refuses to follow, and `again` a second link to the first repo. Loops come both first and last by name, so that one is met whatever the order. */
