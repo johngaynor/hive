@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# Has a rented machine at AWS take hive's test runs, with nobody signed in to
+# it: it finds its name and its secrets, joins Tailscale, updates this checkout
+# and installs the worker. The unit that rent/image.sh writes runs it at each
+# boot of a machine made from the image. Safe to run again.
+#
+# It never shows the Tailscale key or the workers' token, nor gives either to a
+# command as an argument. docs/rented-machines.md says where they come from.
+
+set -euo pipefail
+
+checkout=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+. "$checkout/rent/plain.sh"
+metadata=http://169.254.169.254/latest
+PATH=$PATH:/snap/bin # Where aws is, which a unit may not have on its PATH.
+
+# So that git and npm give up on a connection that hangs, rather than outlast the 5 minutes.
+export GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30 npm_config_fetch_timeout=60000
+
+name='' region='' key='' token='' dispatcher=''
+
+# In memory where there is a XDG_RUNTIME_DIR, as in a unit. Only this user can enter it.
+work=''
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+work=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/hive-boot.XXXXXX")
+
+# Prints a text with <hidden> in place of the key, the token and any other value
+# given after it, and with a sign in place of each control character.
+hidden() {
+  local text=$1 secret
+  shift
+  for secret in "$@" "$key" "$token"; do
+    [ -z "$secret" ] || text=${text//"$secret"/<hidden>}
+  done
+  printf %s "$text" | plain
+  echo # Not before plain, which would take a carriage return at the end for a part of this line break.
+}
+
+# Runs a command, and shows what it said only when it fails, with the secrets hidden.
+quietly() {
+  local said
+  said=$("$@" 2>&1 < /dev/null) && return
+  hidden "$said" >&2
+  return 1
+}
+
+# Runs a step, whose name in a few words comes first, again every 10 seconds
+# until it works, and ends the script when it still fails after 5 minutes. set -e
+# does nothing in a step, so each command there says itself what its failure does.
+patiently() {
+  local step=$1 deadline=$((SECONDS + 300))
+  shift
+  until "$@"; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "This machine takes no runs: $step still fails after 5 minutes." >&2
+      exit 1
+    fi
+    echo "This failed, so it runs again in 10 seconds: $step" >&2
+    sleep 10
+  done
+}
+
+# Runs curl, passes on what it got, and shows what it said when it fails.
+fetch() {
+  curl --silent --show-error --max-time 10 "$@" 2> "$work/said" && return
+  hidden "$(cat -- "$work/said")" >&2
+  return 1
+}
+
+# Asks the instance metadata service for a path, and puts the answer in $answer, which is empty when it has none.
+ask() {
+  local said code
+  said=$(fetch --header "X-aws-ec2-metadata-token: $session" --write-out '\n%{http_code}' "$metadata/meta-data/$1") || return 1
+  code=${said##*$'\n'}
+  answer=${said%$'\n'*}
+  case $code in
+    200) ;;
+    404) answer='' ;;
+    *)
+      echo "The instance metadata service answered $code for $1." >&2
+      return 1
+      ;;
+  esac
+}
+
+# A wrong name or none ends the script here: trying again wouldn't change it.
+read_name() {
+  local session answer
+  session=$(fetch --fail --request PUT --header "X-aws-ec2-metadata-token-ttl-seconds: 300" "$metadata/api/token") || return 1
+  ask tags/instance/Name || return 1
+  if [ -z "$answer" ]; then
+    echo "This machine has no Name tag that it can read, so it starts no worker. Its launch template has to allow tags in the instance metadata." >&2
+    exit 1
+  fi
+  if ! [[ $answer =~ ^rent-[1-9][0-9]*$ ]]; then
+    echo "This machine's Name tag is \"$(printf %s "$answer" | plain)\", and not rent-<number>, so it starts no worker." >&2
+    exit 1
+  fi
+  name=$answer
+  ask placement/region || return 1
+  region=$answer
+  [ -n "$region" ] && return
+  echo "The instance metadata service doesn't say the region." >&2
+  return 1
+}
+
+# Reads the parameter $2 into the variable $1. What aws has printed of a value
+# when it fails may be a secret that isn't in $key or $token yet, so it is hidden too.
+read_parameter() {
+  local value
+  if ! value=$(AWS_MAX_ATTEMPTS=1 aws ssm get-parameter --region "$region" --name "/hive/rent/$2" --with-decryption \
+    --query Parameter.Value --output text --cli-connect-timeout 10 --cli-read-timeout 20 2> "$work/said" < /dev/null); then
+    hidden "$(cat -- "$work/said")" "$value" >&2
+    return 1
+  fi
+  if [ -z "$value" ]; then
+    echo "The parameter /hive/rent/$2 is empty." >&2
+    return 1
+  fi
+  printf -v "$1" %s "$value"
+}
+
+read_parameters() {
+  read_parameter key tailscale-key && read_parameter token token && read_parameter dispatcher dispatcher
+}
+
+join_tailscale() {
+  (umask 077 && printf %s "$key" > "$work/key") || return 1
+  quietly sudo tailscale up --auth-key="file:$work/key" --hostname="$name" --timeout=30s || return 1
+  rm -f -- "$work/key"
+}
+
+# The token is written beside its place first, so that it never has the mode of a file that was there.
+write_token() {
+  local folder=~/.hive/dispatcher
+  quietly mkdir -p "$folder" || return 1
+  quietly chmod 700 ~/.hive "$folder" || return 1
+  quietly rm -f -- "$folder/token.new" || return 1
+  (umask 077 && printf '%s\n' "$token" > "$folder/token.new") || return 1
+  quietly mv -f -- "$folder/token.new" "$folder/token"
+}
+
+# Without --no-save, npm may rewrite package-lock.json, which would be in the way of the next pull.
+update_hive() {
+  (cd -- "$checkout" && quietly git pull --ff-only && quietly npm install --no-save --ignore-scripts)
+}
+
+main() {
+  local user
+  user=$(id -un)
+  patiently "reading its name and region from AWS" read_name
+  patiently "reading its parameters from Parameter Store" read_parameters
+  patiently "joining Tailscale" join_tailscale
+  patiently "writing the workers' token" write_token
+  patiently "updating hive" update_hive
+  if ! quietly "$checkout/bin/hive" install worker "$dispatcher" "$user@$name"; then
+    echo "This machine takes no runs: its worker can't be installed." >&2
+    exit 1
+  fi
+  echo "The worker $user@$name is installed."
+}
+
+# On one line, since bash reads a script as it goes, and the update may change this one.
+main; exit
