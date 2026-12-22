@@ -1,11 +1,11 @@
 // Prints the hive space that you are in, as JSON, for the Space tab to draw: its
 // name, its folder, its label in Linear, whether it has a CLAUDE.md, the factory
 // that its cards go through, why no card of it starts, each factory that it can
-// name, and each link in its repos/, with the repo's main folder, its Linear team,
-// whether a watch runs for it and its label, or why it can't be used. A link whose
+// name, each link in its repos/, with the repo's main folder, its Linear team,
+// whether a watch runs for it and its label, or why it can't be used, and the
+// designs that it names, with when each was saved. It is null when you are in none,
+// and why in its place when hive can't tell which one it is. A link in repos/ whose
 // name starts with a dot, such as .DS_Store, is left out when it leads to no repo.
-// The space is null when you are in none, and there is why in its place when hive
-// can't tell which one it is.
 // It asks no network for a repo's team, which it reads as origin was last fetched.
 //
 // It is given the name of the space of the repo you are in, or "" when the panel
@@ -19,7 +19,9 @@ import path from "node:path";
 import { HiveError, saidBy } from "../../../src/error.ts";
 import { checkoutOf } from "../../../src/git/git.ts";
 import { worktreesOf } from "../../../src/git/worktree.ts";
-import { SpacesUnread, eachLink, hasSeveralRepos, listSpaces, spaceAt, spaceOf, spacesWith } from "../../../src/space/space.ts";
+import { DESIGN_KINDS, savedDesign, spaceNamed, whenSaved } from "../../../src/repo/design.ts";
+import type { DesignKind, NamedDesign } from "../../../src/repo/design.ts";
+import { SpacesUnread, eachLink, hasSeveralRepos, listSpaces, spaceAt, spaceDesigns, spaceOf, spacesWith } from "../../../src/space/space.ts";
 import type { FactoryListing, LinkOrWhy, SpaceListing } from "../../../src/space/space.ts";
 import { placeAcross, watchesOf } from "./cards.ts";
 import type { RepoWatch } from "./cards.ts";
@@ -41,6 +43,10 @@ export interface ShownSpace {
   repos: ShownRepo[];
   /** Why its repos/ can't be read, when it can't. `repos` is then empty. */
   reposProblem?: string;
+  /** Each kind of design, with the link that its hive.yaml names, if any, and when it was saved from that link, such as "2026-12-19 16:46 UTC", if it was, or as `problem` why its files can't be read. */
+  designs?: { kind: DesignKind; link?: string; saved?: string; problem?: string }[];
+  /** Why there are no `designs`, when its hive.yaml can't be read or the `design` in it can't be used. */
+  designsProblem?: string;
 }
 
 /** A link in the space's repos/ as the tab shows it: a repo that can be used, or why it can't. */
@@ -89,6 +95,7 @@ function shownOf({ name, folder, claudeMd, uses, problem, factories }: SpaceList
     ...(problem === undefined ? {} : { problem }),
     factories: factories.map(({ name, whose, used, problems }) => ({ name, whose, used, ...(problems === undefined ? {} : { problems }) })),
     ...reposOf(folder),
+    ...shownDesigns(folder),
   };
 }
 
@@ -115,6 +122,35 @@ function teamOf(main: string): { team: string | null; teamProblem?: string } {
     return { team: place === "github" ? null : place };
   } catch (error) {
     return { team: null, teamProblem: saidBy(error) }; // Any error, as one from git, which isn't a HiveError.
+  }
+}
+
+/** The designs that the hive.yaml of the space in `folder` names, or why they can't be told, which is no reason not to show the rest of the space. */
+function shownDesigns(folder: string): Pick<ShownSpace, "designs" | "designsProblem"> {
+  try {
+    const named = spaceNamed(folder, spaceDesigns(folder), {});
+    const designs = DESIGN_KINDS.map((kind) => {
+      const one = named[kind];
+      if (one === undefined) return { kind };
+      return { kind, link: one.link, ...whetherSaved(kind, one) };
+    });
+    return { designs };
+  } catch (error) {
+    if (error instanceof SpacesUnread) return { designsProblem: `${path.join(folder, "hive.yaml")} can't be read, so hive can't tell which designs it names: ${error.why}` }; // Its message is about the factory.
+    if (!(error instanceof HiveError)) throw error;
+    return { designsProblem: error.message };
+  }
+}
+
+/** When the design `one` was saved, if it was, or why the file system didn't let hive look at its files. */
+function whetherSaved(kind: DesignKind, one: NamedDesign): { saved?: string; problem?: string } {
+  try {
+    const saved = savedDesign(kind, one);
+    return saved === null ? {} : { saved: whenSaved(saved.at) };
+  } catch (error) {
+    const { code, message } = error as NodeJS.ErrnoException;
+    if (code === undefined) throw error;
+    return { problem: message };
   }
 }
 

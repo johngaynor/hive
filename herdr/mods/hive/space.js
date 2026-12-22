@@ -1,5 +1,5 @@
 // The Space tab, over the side that your terminals are on, right after the
-// Dashboard: the hive space that you are in, in three sections. Space has its name,
+// Dashboard: the hive space that you are in, in four sections. Space has its name,
 // its label in Linear, its folder and whether it has a CLAUDE.md. Factory has the
 // factory that its cards go through, or in red why none starts, and then each
 // factory that the space can name, its own first and then hive's, with whose it
@@ -8,7 +8,10 @@
 // each link in the space's repos/: its name, its label in Linear when the space has
 // several repos, its Linear team, whether a watch runs for it, and its main folder,
 // or in red why it can't be used. It takes no click either. space.ts leaves out a
-// link whose name starts with a dot when it leads to no repo.
+// link whose name starts with a dot when it leads to no repo. Designs has the link
+// on claude.ai that the space names for each kind of design, and when its files
+// were saved from there, or in red why they, or the space's hive.yaml, can't be
+// read or used.
 //
 // space.ts reads it with hive's own code, as the tab opens and every few seconds
 // while it shows. It is given the name of the space of the repo you are in, which
@@ -44,15 +47,17 @@ const NO_SPACE = "This folder is in no hive space.";
 const NO_REPOS = "No repos.";
 const NO_TEAM = "no team";
 const ELSEWHERE = "it is on another computer";
-// A factory's or a repo's row, as the design system's CardRow has one that doesn't open: `row-height` high at least, with
-// `radius-control` corners and `space-2_5` between its parts. Its name is `ui` in `fg-2`, its words `ui-sm-semibold`,
-// and the lines under it `ui-xs`.
+// A factory's, a repo's or a design's row, as the design system's CardRow has one that doesn't open: `row-height` high
+// at least, with `radius-control` corners and `space-2_5` between its parts. Its name is `ui` in `fg-2`, its words
+// `ui-sm-semibold` and the lines under it `ui-xs`, and a design's link and state `ui-sm` in `fg-3`.
 const ROW_HEIGHT = 36;
 const RADIUS_CONTROL = 6;
 const ROW_GAP = 10;
 // Several tags in a row, as the design system has them: `space-1_5` between them, and `space-0_5` between their lines.
 const TAG_GAP = 6;
 const TAG_LINE_GAP = 2;
+/** How wide the kinds of the designs are, so that their links start in line. */
+const KIND_WIDTH = 80;
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const HIVES = [{ name: "default", whose: "hive", used: true }, { name: "docs", whose: "hive", used: false }];
@@ -64,18 +69,27 @@ const REPOS = [
   { name: "web", main: "/Users/you/code/web", team: null, watch: OFF, label: "Repo/web" },
 ];
 const BROKEN_LINKS = [...ONE_REPO, { name: "gone", problem: "It leads to /Users/you/code/gone, which isn't there" }, { name: "old", main: "/Users/you/code/old", problem: "fatal: not a git repository (or any of the parent directories): .git" }];
-const API = { name: "api", folder: "/Users/you/.hive/spaces/api", label: "Space/api", claudeMd: true, uses: "hive's factory default", factories: [{ name: "small", whose: "space", used: false }, ...HIVES], repos: REPOS };
+const LINK = "https://claude.ai/code/artifact/00000000-0000-4000-8000-000000000000";
+const API = {
+  name: "api", folder: "/Users/you/.hive/spaces/api", label: "Space/api", claudeMd: true, uses: "hive's factory default", factories: [{ name: "small", whose: "space", used: false }, ...HIVES], repos: REPOS,
+  designs: [{ kind: "system", link: `${LINK}?with=${"a-long-end-".repeat(8)}`, saved: "2026-12-19 16:46 UTC" }, { kind: "prototypes", link: LINK }],
+};
+const UNNAMED = { ...API, designs: [{ kind: "system" }, { kind: "prototypes" }] };
+const UNREADABLE = { ...API, designs: [{ kind: "system", link: LINK, problem: "EACCES: permission denied, scandir '/Users/you/.hive/spaces/api/design/system'" }, { kind: "prototypes", link: LINK }] };
 const BROKEN = {
   repos: BROKEN_LINKS,
   name: "web", folder: "/Users/you/.hive/spaces/web", label: "Space/web", claudeMd: false,
   problem: "/Users/you/.hive/spaces/web/hive.yaml names the factory nosuch, which neither the space nor hive has",
   factories: [{ name: "small", whose: "space", used: false, problems: ["factory.yaml: name: isn't a string", "steps.build: names the agent nosuch, which isn't there"] }, ...HIVES.map((each) => ({ ...each, used: false }))],
+  designsProblem: "/Users/you/.hive/spaces/web/hive.yaml can't be used:\n- hive doesn't know the design logo, only system and prototypes\nPut it right there. hive reads it again each time.",
 };
 const UNREAD = "hive can't read your spaces: EACCES: permission denied, scandir '/Users/you/.hive/spaces'";
 // Each is what the tab knows, the Herdr space's folder and whether that is on another computer, and why the last chat couldn't start, if so.
 const SAMPLES = [
   [{}],
   [{ space: API }],
+  [{ space: UNNAMED }],
+  [{ space: UNREADABLE }],
   [{ space: BROKEN }],
   [{ space: null }],
   [{ problem: UNREAD }],
@@ -90,7 +104,7 @@ const SAMPLES = [
 
 export function samples(t) {
   return SAMPLES.map(([known, at = { folder: "/code/api", away: false }, problem = null], i) =>
-    div().id(`space-sample-${i}`).w(720).h(known.space ? 660 : 120).flex_none().child(page(t, `space-sample-${i}-view`, known, { ...at, problem, change: () => {} })));
+    div().id(`space-sample-${i}`).w(720).h(known.space ? 800 : 120).flex_none().child(page(t, `space-sample-${i}-view`, known, { ...at, problem, change: () => {} })));
 }
 
 /** What space.ts says of the space called `name`, or that `folder` is in, or `{ problem }` when it couldn't be read. */
@@ -177,7 +191,7 @@ function page(t, id, { space, problem }, chat) {
     .when(problem !== undefined, (el) => el.child(div().id(`${id}-unread`).text_color(t.ansi1).child(`Couldn't read the space: ${problem}`)))
     .children(space === undefined ? (problem === undefined ? [div().child("Looking…")] : [])
       : space === null ? [div().child(NO_SPACE), h_flex().w_full().child(newSpaceButton(t, id, chat))]
-      : [spaceSection(t, id, space, chat), factorySection(t, id, space), reposSection(t, id, space)])
+      : [spaceSection(t, id, space, chat), factorySection(t, id, space), reposSection(t, id, space), designsSection(t, id, space)])
     .when(chat.problem !== null, (el) => el.child(div().id(`${id}-chat-problem`).text_color(t.ansi1).child(chat.problem)));
 }
 
@@ -238,4 +252,25 @@ function row(t, id, { name, whose, used, problems }) {
       .when(used, (el) => el.child(div().id(`${id}-word`).flex_none().text_size(12).font_semibold().text_color(t.accent).child("in use")))
       .when(problems !== undefined, (el) => el.child(div().id(`${id}-unusable`).flex_none().text_size(12).font_semibold().text_color(t.ansi1).child("can't be used"))))
     .children((problems ?? []).map((problem, i) => div().id(`${id}-problem-${i}`).pl(20).text_size(11).text_color(t.ansi1).child(`- ${problem}`)));
+}
+
+function designsSection(t, id, { designs, designsProblem }) {
+  return panel(t, `${id}-designs`)
+    .child(title("Designs"))
+    .child(designsProblem === undefined
+      ? v_flex().w_full().gap(2).children(designs.map((each) => designRow(t, `${id}-design-${each.kind}`, each)))
+      : div().id(`${id}-designs-problem`).text_color(t.ansi1).child(designsProblem));
+}
+
+/** A design: its kind, the link that the space names for it, cut on one line, and at the end when its files were saved from there, if they were, and under it why they can't be read, when they can't. It takes no click. */
+function designRow(t, id, { kind, link, saved, problem }) {
+  const state = link === undefined ? "None named" : saved === undefined ? "Not saved" : `Saved ${saved}`;
+  return v_flex().id(id).w_full().min_h(ROW_HEIGHT).px(8).py(4).gap(2).justify_center().rounded(RADIUS_CONTROL)
+    .child(h_flex().w_full().gap(ROW_GAP).items_center()
+      .child(div().id(`${id}-kind`).flex_none().w(KIND_WIDTH).text_size(13).text_color(t.muted).child(kind))
+      .child(link === undefined ? div().flex_1() : div().id(`${id}-link`).flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).tooltip(link).child(link))
+      .child(problem === undefined
+        ? div().id(`${id}-state`).flex_none().text_size(12).text_color(t.dim).child(state)
+        : div().id(`${id}-unreadable`).flex_none().text_size(12).font_semibold().text_color(t.ansi1).child("Can't be read")))
+    .when(problem !== undefined, (el) => el.child(div().id(`${id}-problem`).pl(KIND_WIDTH + ROW_GAP).text_size(11).text_color(t.ansi1).child(`- ${problem}`)));
 }
