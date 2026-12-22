@@ -342,8 +342,9 @@ function read(command: string, start: number, what: "command" | "substitution" |
       endTarget();
       i++;
       for (const { text, heredoc } of waiting.splice(0)) {
-        const lines = command.slice(i).split("\n");
-        const last = lines.findIndex((line) => (text === "<<-" ? line.replace(/^\t+/, "") : line) === heredoc!.delimiter);
+        const written = command.slice(i).split("\n");
+        const lines = text === "<<-" ? written.map((line) => line.replace(/^\t+/, "")) : written; // The shell takes the tabs, and only tabs, off each line of a `<<-`, its last one too.
+        const last = lines.indexOf(heredoc!.delimiter);
         if (last < 0) throw new Unreadable("a heredoc whose last word isn't on a line of its own");
         heredoc!.body = lines.slice(0, last).join("\n");
         if (!heredoc!.quoted) {
@@ -351,7 +352,7 @@ function read(command: string, start: number, what: "command" | "substitution" |
           if (lines.slice(0, last).some((line) => line.endsWith("\\"))) throw new Unreadable("a line that ends in a backslash in a heredoc whose word isn't quoted");
           heredoc!.inner = innerOf(read(heredoc!.body, 0, "text").tokens);
         }
-        i += lines.slice(0, last + 1).join("\n").length + 1;
+        i += written.slice(0, last + 1).join("\n").length + 1;
       }
       tokens.push({ kind: "op", text: "\n" });
     } else if (char === "#" && word === null) {

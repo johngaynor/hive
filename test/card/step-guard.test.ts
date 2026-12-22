@@ -540,6 +540,12 @@ const GUARDED: [command: string, says: string][] = [
   [`git commit -m "$(cat <<'EOF'\nA message\nEOF\n)"`, "nothing"],
   ["git commit -m '-F ../outside.txt'", "nothing"],
   ["git restore --pathspec-from-file=- <<'EOF'\nREADME.md\nEOF", "nothing"],
+  // A heredoc ends where the shell ends it: at its delimiter with nothing before it, or, for <<-, with tabs before it, but no spaces.
+  ["cat <<-'EOF'\nx\n\tEOF\ngit restore --pathspec-from-file=../outside.txt\ncat <<'EOF'\nEOF", "refused"],
+  ["cat <<-'EOF'\nx\n\tEOF\ngit push origin main\ncat <<'EOF'\nEOF", "refused"],
+  ["git commit -F - <<-'EOF'\n\tA message\n\tEOF", "nothing"],
+  ["git commit -F - <<'EOF'\nA message\n\tEOF\ngit push origin main\nEOF", "nothing"],
+  ["cat <<-'EOF'\nx\n EOF\ngit push origin main\nEOF", "nothing"],
   ["git add src/*.ts", "nothing"],
   ["git diff HEAD~1 -- src", "nothing"],
   ["git --no-pager log", "nothing"],
