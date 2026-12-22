@@ -9,6 +9,7 @@ import type { TestContext } from "node:test";
 import path from "node:path";
 import { test } from "node:test";
 import type { ShownSpace } from "../../herdr/mods/hive/space.ts";
+import { recordSaved, spaceNamed, whenSaved } from "../../src/repo/design.ts";
 import { clonedRepo, inSpace, linkLost, linkSecondRepo, whyRefused } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
@@ -16,8 +17,22 @@ import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fa
 const printed = (name: string, folder: string) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/space.ts"), name, folder], { encoding: "utf8" }));
 
 const HIVES = (used: string | null) => ["default", "docs"].map((name) => ({ name, whose: "hive", used: name === used }));
-/** What space.ts prints of the space acme in `folder`, which has one repo and no CLAUDE.md, and uses hive's default. */
-const plain = (folder: string) => ({ space: { name: "acme", folder, label: "Space/acme", claudeMd: false, uses: "hive's factory default", factories: HIVES("default") } });
+/** What space.ts prints of the designs of a space that names none. */
+const UNNAMED = [{ kind: "system" }, { kind: "prototypes" }];
+/** What space.ts prints of the space acme in `folder`, which has one repo and no CLAUDE.md, names no design, and uses hive's default. */
+const plain = (folder: string) => ({ space: { name: "acme", folder, label: "Space/acme", claudeMd: false, uses: "hive's factory default", factories: HIVES("default"), designs: UNNAMED } });
+
+const LINK = "https://claude.ai/code/artifact/0f0cfd93-655a-4ed9-a7d8-177e44aa120e";
+const EARLIER = "https://claude.ai/code/artifact/591e02ce-ffe1-4c8f-8117-9aeee370588e";
+/** A hive.yaml that names hive's default factory, and `link` as the system design. */
+const naming = (link: string) => `factory: default\ndesign:\n  system: ${link}\n`;
+/** Saves a file of the system design of `space` and records it as saved from `link`, and gives when, in hive's words, and the folder of its files. */
+function saveSystem(space: string, link: string): { when: string; folder: string } {
+  const one = spaceNamed(space, { system: link }, {}).system!;
+  mkdirSync(one.folder, { recursive: true });
+  writeFileSync(path.join(one.folder, "README.md"), "# The design\n");
+  return { when: whenSaved(recordSaved("system", one).at), folder: one.folder };
+}
 
 /** Has `link` lead to itself, which the file system refuses to follow. */
 const loop = (link: string) => symlinkSync(link, link);
@@ -39,7 +54,12 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     const space = inSpace(t, checkout, { file: "factory: small\n", factories: ["small"] });
     linkSecondRepo(t, space, checkout);
     writeFileSync(path.join(space, "CLAUDE.md"), "The api serves web.\n");
-    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: true, uses: "the space acme's factory small", factories: [{ name: "small", whose: "space", used: true }, ...HIVES(null)] } }];
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: true, uses: "the space acme's factory small", factories: [{ name: "small", whose: "space", used: true }, ...HIVES(null)], designs: UNNAMED } }];
+  }],
+  ["the link of a design that is saved, and when it was saved", (t) => {
+    const space = inSpace(t, clonedRepo(t, { space: false }).checkout, { file: naming(LINK) });
+    const { when } = saveSystem(space, LINK);
+    return ["acme", "/", { space: { ...plain(space).space, designs: [{ kind: "system", link: LINK, saved: when }, { kind: "prototypes" }] } }];
   }],
   ["the space of the name, with one repo and no CLAUDE.md, and not the one that the folder is in", (t) => {
     const space = inSpace(t, clonedRepo(t, { space: false }).checkout);
@@ -107,13 +127,13 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     assert.match(said.problem!, /^The factory small that the space names is the space's own, and hive uses none of its own in its place\./);
     assert.ok(said.factories[0]!.problems!.length > 0);
     // The reasons are hive's own, which the tests of the spaces and the factories check.
-    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", problem: said.problem, factories: [{ name: "small", whose: "space", used: true, problems: said.factories[0]!.problems }, ...HIVES(null)] } }];
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", problem: said.problem, factories: [{ name: "small", whose: "space", used: true, problems: said.factories[0]!.problems }, ...HIVES(null)], designs: UNNAMED } }];
   }],
   ["why no card starts, for a space that names a factory that isn't there", (t) => {
     const space = inSpace(t, clonedRepo(t, { space: false }).checkout, { file: "factory: nosuch\n" });
     const { problem } = (printed("acme", "/") as { space: ShownSpace }).space;
     assert.ok(problem!.startsWith(`${space}/hive.yaml names the factory nosuch, which neither the space nor hive has.`), problem);
-    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, problem, factories: HIVES(null) } }];
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, problem, factories: HIVES(null), designs: UNNAMED } }];
   }],
 ];
 for (const [what, make] of PRINTS) {
@@ -132,9 +152,9 @@ const FACTORIES = [
   { name: "small", whose: "space", used: false, problems: ["factory.yaml: isn't YAML", "steps: has none"] },
   { name: "default", whose: "hive", used: true },
 ];
-const ACME = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: true, uses: "hive's factory default", factories: FACTORIES } };
-const BROKEN = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: false, problem: REASON, factories: [{ name: "default", whose: "hive", used: false }] } };
-const ACME_SAYS = ["Space", "Change…", "acme", "Space/acme", "/spaces/acme", "Has a CLAUDE.md, which each step of its cards is given", "Factory", "hive's factory default", "small", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use"];
+const ACME = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: true, uses: "hive's factory default", factories: FACTORIES, designs: [{ kind: "system", link: LINK, saved: "2026-12-19 16:46 UTC" }, { kind: "prototypes", link: EARLIER }] } };
+const BROKEN = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: false, problem: REASON, factories: [{ name: "default", whose: "hive", used: false }], designs: UNNAMED } };
+const ACME_SAYS = ["Space", "Change…", "acme", "Space/acme", "/spaces/acme", "Has a CLAUDE.md, which each step of its cards is given", "Factory", "hive's factory default", "small", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", "Designs", "system", LINK, "Saved 2026-12-19 16:46 UTC", "prototypes", EARLIER, "Not saved"];
 const ACME_RED = ["can't be used", "- factory.yaml: isn't YAML", "- steps: has none"];
 
 const herdrSpace = (id: string, more: object = {}) => ({ id, name: id, active: true, folder: `/code/${id}`, tabs: [{ id: `${id}-t`, active: true }], ...more });
@@ -169,7 +189,7 @@ async function tab(more: object = {}) {
 /** Each row is what differs in the world, how the reads end one after the other, what the tab then says, and which of that is in red. */
 const DRAWS: [what: string, more: object, reads: object[], texts: string[], red: string[]][] = [
   ["a space whose cards start", {}, [says(ACME)], ACME_SAYS, ACME_RED],
-  ["a space that starts no card", {}, [says(BROKEN)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's"], [REASON]],
+  ["a space that starts no card", {}, [says(BROKEN)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Designs", "system", "None named", "prototypes", "None named"], [REASON]],
   ["a folder in no space", { kept: told("s1", null) }, [says({ space: null })], ["This folder is in no hive space.", "New space…"], []],
   ["a read that hasn't ended", {}, [], ["Looking…"], []],
   ["a failed read with nothing shown before", {}, [FAILS], [FAILED], [FAILED]],
@@ -193,6 +213,50 @@ for (const [what, more, reads, texts, red] of DRAWS) {
     assert.deepEqual(world.asked, Array.from({ length: Math.max(1, reads.length) }, () => ["node", [SCRIPT, name, "/code/s1"]]), "it only reads the space");
   });
 }
+
+/** Each row is how the system design stands in the space, what its hive.yaml says, what was saved, and what the design's row in the tab then says. */
+const NOT_SAVED: [what: string, file: string, save: (space: string) => void, texts: string[]][] = [
+  ["named and never saved", naming(LINK), () => {}, ["system", LINK, "Not saved"]],
+  ["saved from an earlier link, with its files still there", naming(LINK), (space) => saveSystem(space, EARLIER), ["system", LINK, "Not saved"]],
+  ["recorded as saved from its link, with its files gone", naming(LINK), (space) => rmSync(saveSystem(space, LINK).folder, { recursive: true }), ["system", LINK, "Not saved"]],
+  ["not named, while the other kind is", `factory: default\ndesign:\n  prototypes: ${LINK}\n`, () => {}, ["system", "None named"]],
+];
+for (const [what, file, save, texts] of NOT_SAVED) {
+  test(`the Space tab says ${texts.at(-1)} of a design that is ${what}`, async (t) => {
+    save(inSpace(t, clonedRepo(t, { space: false }).checkout, { file }));
+    const { see, answer } = await tab();
+    see();
+    await answer(says(printed("acme", "/")));
+    assert.deepEqual(drawn(see().ids.get("space-design-system")).texts.map(({ text }) => text), texts);
+  });
+}
+
+test("when the design of the space's hive.yaml can't be used, the Space tab says why in red under Designs, and the other sections still show", async (t) => {
+  const space = inSpace(t, clonedRepo(t, { space: false }).checkout, { file: naming("https://example.com/design") });
+  const said = printed("acme", "/") as { space: ShownSpace };
+  const { designsProblem, ...rest } = said.space;
+  assert.ok(designsProblem?.startsWith(`${space}/hive.yaml can't be used:\n- design system has to be one https://claude.ai/ link with artifact in its path, not "https://example.com/design"`), designsProblem);
+  const { designs: _, ...others } = plain(space).space;
+  assert.deepEqual(rest, others);
+
+  const { see, answer } = await tab();
+  see();
+  await answer(says(said));
+  const { texts } = see();
+  assert.deepEqual(texts.map(({ text }) => text), ["Space", "Change…", "acme", "Space/acme", space, "Has no CLAUDE.md", "Factory", "hive's factory default", "●", "default", "hive's", "in use", "docs", "hive's", "Designs", designsProblem]);
+  assert.deepEqual(texts.filter(({ color }) => color === "ansi1").map(({ text }) => text), [designsProblem]);
+});
+
+test("a design's link in the Space tab is cut on one line and whole when hovered, and its row takes no click", async () => {
+  const { see, answer } = await tab();
+  see();
+  await answer(says(ACME));
+  const { ids } = see();
+  const { cut, tip } = ids.get("space-design-system-link");
+  assert.deepEqual({ cut, tip }, { cut: true, tip: LINK });
+  const row = ids.get("space-design-system");
+  assert.deepEqual(["click" in row, "hover" in row], [false, false]);
+});
 
 /** Each row is what is known of the space before space.ts can be asked, and what the tab says, in red but for Looking…. */
 const UNASKED: [what: string, more: object, text: string][] = [

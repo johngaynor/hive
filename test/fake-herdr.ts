@@ -22,7 +22,7 @@ function counted(method: (...args: any[]) => any): (...args: any[]) => any {
   };
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, background, border colour as `edge`, width, height, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft`, least width as `leastWide`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips` and scrolls sideways as `scrollsX`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, and what the pointer coming onto it or leaving it does, as `hover`. */
+/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, background, border colour as `edge`, width, height, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft`, least width as `leastWide`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips`, cuts its text on one line as `cut` and scrolls sideways as `scrollsX`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, and what the pointer coming onto it or leaving it does, as `hover`. */
 function element(): any {
   world.elements = (world.elements ?? 0) + 1;
   world.calls = (world.calls ?? 0) + 1;
@@ -53,6 +53,7 @@ function element(): any {
     if (name === "overflow_hidden") return () => ((target.clips = true), proxy);
     if (name === "overflow_x_scroll") return () => ((target.scrollsX = true), proxy);
     if (name === "pl") return (left: number) => ((target.padLeft = left), proxy);
+    if (name === "truncate") return () => ((target.cut = true), proxy);
     if (name === "tooltip") return (text: string) => ((target.tip = text), proxy);
     if (name === "on_click") return (click: (event: object, cx: object) => void) => ((target.click = click), proxy);
     if (name === "on_key_down") return (keyDown: (event: { key: string }, cx: object) => void) => ((target.keyDown = keyDown), proxy);
