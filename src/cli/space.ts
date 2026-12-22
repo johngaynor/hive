@@ -5,7 +5,7 @@
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { HiveError } from "../error.ts";
-import { changeRepo, newSpace, removeSpace, renameSpace, setDesign, setFactory } from "../space/edit.ts";
+import { changeRepo, newSpace, removeSpace, renameSpace, setDesign, setFactory, setRepoFactory } from "../space/edit.ts";
 import type { SpaceChange, SpaceRemoval } from "../space/edit.ts";
 import { fail, say } from "./out.ts";
 import { USAGE } from "./usage.ts";
@@ -46,17 +46,27 @@ export function spaceRepo(rest: string[]): void {
   });
 }
 
-/** hive space factory, with what follows `factory`: sets the factory that the space's hive.yaml names, and says what it wrote, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
+/** hive space factory, with what follows `factory`: sets the factory that the space's hive.yaml names, or with --repo the one that it names for that repo, which --remove takes out, and says what it wrote, for a person or with --json for a program. A set of arguments that it can't take is the usage, with exit 2. */
 export function spaceFactory(rest: string[]): void {
   let parsed;
   try {
-    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { repo: { type: "string" }, remove: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
   } catch {
     return fail(USAGE, 2);
   }
   const { positionals, values } = parsed;
-  if (positionals.length !== 2) return fail(USAGE, 2);
-  sayChange(values.json === true, () => setFactory({ space: positionals[0]!, factory: positionals[1]!, dryRun: values["dry-run"] === true }), ({ space, folder, written }) =>
+  const { repo } = values;
+  const [remove, dryRun] = [values.remove === true, values["dry-run"] === true];
+  if (positionals.length !== (remove ? 1 : 2) || (remove && repo === undefined)) return fail(USAGE, 2);
+  const name = positionals[0]!;
+  if (repo !== undefined) {
+    return sayChange(values.json === true, () => setRepoFactory({ space: name, repo, factory: remove ? null : positionals[1]!, dryRun }), ({ space, folder, written, hiveYaml }) => {
+      if (remove && hiveYaml.removed.length === 0) return `Nothing to take out of the space ${space} in ${folder}:`;
+      if (remove) return written ? `Took the factory of the repo ${repo} of the space ${space} out in ${folder}:` : `The factory of the repo ${repo} of the space ${space} would be taken out in ${folder}, but --dry-run writes nothing:`;
+      return written ? `Set the factory of the repo ${repo} of the space ${space} in ${folder}:` : `The factory of the repo ${repo} of the space ${space} would be set in ${folder}, but --dry-run writes nothing:`;
+    });
+  }
+  sayChange(values.json === true, () => setFactory({ space: name, factory: positionals[1]!, dryRun }), ({ space, folder, written }) =>
     written ? `Set the factory of the space ${space} in ${folder}:` : `The factory of the space ${space} would be set in ${folder}, but --dry-run writes nothing:`,
   );
 }
