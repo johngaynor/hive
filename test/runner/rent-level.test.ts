@@ -1,8 +1,9 @@
 // Starts hive: rent level, test
 // The level at which the dispatcher rents machines at AWS by itself: what hive
 // rent level says of it, how many machines the dispatcher rents while runs wait,
-// and when it gives them back. The dispatcher runs in this process, by a clock
-// that the test moves, and the workers and hive tests are requests to it.
+// when it gives them back, and when it lists one that was given back no more. The
+// dispatcher runs in this process, by a clock that the test moves, and the
+// workers and hive tests are requests to it.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -16,7 +17,7 @@ import { USAGE } from "../../src/cli/usage.ts";
 import { lock } from "../../src/lock.ts";
 import { levelNow, setLevel } from "../../src/runner/level.ts";
 import { switchMachine } from "../../src/runner/off.ts";
-import { momentOf } from "../../src/runner/prices.ts";
+import { momentOf, pricesNow } from "../../src/runner/prices.ts";
 import { HOST, PROTOCOL, asText, ask, dispatcherFile, tokenHere } from "../../src/runner/reach.ts";
 import type { Line } from "../../src/runner/reach.ts";
 import { decide } from "../../src/runner/scaler.ts";
@@ -46,6 +47,8 @@ interface Working {
   ends: (how: Line) => void;
   /** Stops it, as a machine does that shuts down. */
   leave: () => Promise<void>;
+  /** Breaks its connection while it waits for a run, as when its machine is terminated, and waits until the dispatcher has it as gone. */
+  vanish: () => Promise<void>;
 }
 
 /** A run that was handed in. Its shards are runs of their own. */
@@ -88,8 +91,8 @@ async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
     cloud.setTime(now);
     t.mock.timers.setTime(now);
   };
-  const answered = async (method: "GET" | "POST", token: "token" | "own-token", route: string, query: Record<string, string>, body = ""): Promise<IncomingMessage> => {
-    const request = ask({ host: HOST, port: here.port, token: tokenHere(token) }, method, route, query, stop.signal);
+  const answered = async (method: "GET" | "POST", token: "token" | "own-token", route: string, query: Record<string, string>, body = "", signal = stop.signal): Promise<IncomingMessage> => {
+    const request = ask({ host: HOST, port: here.port, token: tokenHere(token) }, method, route, query, signal);
     request.end(body);
     const [answer] = (await once(request, "response")) as [IncomingMessage];
     answer.on("error", () => {}); // The dispatcher stops, or the test has ended.
@@ -99,9 +102,10 @@ async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
     const self = { worker: name, id: randomUUID(), version: String(PROTOCOL) };
     let [has, passes, hasLeft] = [null as string | null, false, false];
     let ends: (how: Line) => void = () => {};
+    const breaks = new AbortController();
     const goOn = async () => {
       while (!hasLeft) {
-        const answer = await answered("GET", "token", "/work", { ...self, ready: "yes" });
+        const answer = await answered("GET", "token", "/work", { ...self, ready: "yes" }, "", AbortSignal.any([stop.signal, breaks.signal]));
         answer.resume();
         const { "x-take": take, "x-checkout": checkout } = answer.headers as Record<string, string | undefined>;
         if (take === undefined) return;
@@ -123,6 +127,10 @@ async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
       leave: async () => {
         hasLeft = true;
         (await answered("POST", "token", "/leave", self)).resume();
+      },
+      vanish: async () => {
+        breaks.abort();
+        await until(`${name} has gone`, async () => (await standOf(name))?.isConnected === false);
       },
     };
   };
@@ -164,6 +172,9 @@ async function busyMini({ works, handsIn }: Scene): Promise<Working> {
 const names = (count: number) => Array.from({ length: count }, (_, i) => `rent-${i + 1}`);
 const sorted = (all: string[]) => [...all].sort();
 const allEnded = (runs: HandedIn[]) => until("every run has ended", () => runs.every(({ hasEnded }) => hasEnded()));
+/** How the dispatcher says that the worker of that name stands, or undefined when it doesn't list it. */
+const standOf = async (name: string) => (await standsHere())!.machines.find((one) => one.name === name);
+const listedNoMore = (name: string) => `${name} was given back, so it is listed no more.\n`;
 const isFree = (name: string) => async () => (await standsHere())!.machines.some((one) => one.name === name && one.state === "idle");
 
 /** Waits until the machine, which has no run any more, is given back by the rules of off: within a minute by the test's clock, where low takes 3. The first look can come before its worker has asked for another run. */
@@ -760,6 +771,86 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.ok(performance.now() - began < 20_000, "it doesn't wait for aws");
       assert.ok(!existsSync(dispatcherFile("renting")), "the lock is free for the next one");
       assert.match(readFileSync(dispatcherFile("prices"), "utf8"), /^0\.16 ubuntu@rent-2$/m, "the machine may be there");
+    },
+  ],
+  ...([
+    ["with no instance", "low", "ubuntu@rent-1", () => {}],
+    ["with no instance at off, where one has a price", "off", "ubuntu@rent-1", () => writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-2\n")],
+    ["whose instance has no tag", "low", "ubuntu@rent-1", (cloud) => cloud.add("rent-1", false)],
+    ["whose name has no user", "low", "rent-32", () => {}],
+  ] as [string, string, string, (cloud: Cloud) => void][]).map(([what, level, name, arrange]): (typeof SCENES)[number] => [
+    `a rented worker that has gone, ${what}, is listed no more from the next look on`,
+    level,
+    async ({ cloud, here, look, works }) => {
+      arrange(cloud);
+      await (await works(name)).vanish();
+      await look();
+      assert.equal(await standOf(name), undefined);
+      assert.ok(here.said().includes(listedNoMore(name.replace("ubuntu@", ""))), here.said());
+    },
+  ]),
+  ...([
+    ["a rented worker whose instance still runs", "low", "ubuntu@rent-1", (cloud) => cloud.add("rent-1"), LOOK],
+    ["a rented worker at off, where no machine has a price and AWS isn't asked,", "off", "ubuntu@rent-1", () => {}, 60 * MINUTE],
+    ...["mini-1", "ubuntu@rent-33", "rent-1@mini-1", "ubuntu@my-rent-1"].map((name) => [`a worker called ${name}`, "low", name, () => {}, 60 * MINUTE]),
+  ] as [string, string, string, (cloud: Cloud) => void, number][]).map(([what, level, name, arrange, ms]): (typeof SCENES)[number] => [
+    `${what} stays listed as unreachable once it has gone`,
+    level,
+    async ({ cloud, here, look, works }) => {
+      arrange(cloud);
+      await (await works(name)).vanish();
+      for (let i = 0; i < 3; i++) await look(ms);
+      assert.equal((await standOf(name))?.state, "unreachable");
+      assert.ok(!here.said().includes("listed no more"), here.said());
+      if (level === "off") assert.equal(cloud.calls(), 0);
+    },
+  ]),
+  [
+    "a rented worker that has gone stays listed while AWS can't be reached, and is listed no more once it can",
+    "low",
+    async ({ cloud, here, look, works }) => {
+      cloud.fails("Unable to locate credentials");
+      await (await works("ubuntu@rent-1")).vanish();
+      for (let i = 0; i < 3; i++) await look();
+      assert.equal((await standOf("ubuntu@rent-1"))?.state, "unreachable");
+      assert.ok(!here.said().includes("listed no more"), here.said());
+      cloud.fails(null);
+      await look(5 * MINUTE);
+      assert.equal(await standOf("ubuntu@rent-1"), undefined);
+    },
+  ],
+  [
+    "that a machine is listed no more is said once, also when it had two workers, and one that asks again is listed again and stays while it is connected",
+    "low",
+    async ({ here, look, works }) => {
+      for (const name of ["#x@rent-3", "ubuntu@rent-3"]) await (await works(name)).vanish();
+      const said = () => here.said().split(listedNoMore("rent-3")).length - 1;
+      for (let i = 0; i < 3; i++) await look();
+      assert.equal(said(), 1, here.said());
+      assert.deepEqual((await standsHere())!.machines.slice(1), []);
+      await works("ubuntu@rent-3"); // It waits until the dispatcher lists it as connected.
+      for (let i = 0; i < 2; i++) await look();
+      assert.equal((await standOf("ubuntu@rent-3"))?.state, "idle");
+      assert.equal(said(), 1, here.said());
+    },
+  ],
+  [
+    "a machine that is listed no more keeps its tier, its price and what it has cost",
+    "low",
+    async ({ look, works }) => {
+      const files = [["tiers", "4 ubuntu@rent-1\n"], ["prices", "6 ubuntu@rent-1\n"]] as const;
+      for (const [file, text] of files) writeFileSync(dispatcherFile(file), text);
+      const first = await works("ubuntu@rent-1");
+      await look(4 * MINUTE);
+      await first.vanish();
+      await (await works("ubuntu@rent-1")).vanish(); // It was last heard from just now, so it has cost 4 minutes.
+      const before = (await standsHere())!.rentedCost!.week;
+      assert.equal(before.toFixed(2), "0.40");
+      await look();
+      assert.equal(await standOf("ubuntu@rent-1"), undefined);
+      assert.equal((await standsHere())!.rentedCost!.week, before);
+      for (const [file, text] of files) assert.equal(readFileSync(dispatcherFile(file), "utf8"), text);
+      assert.match(await pricesNow(), /^ubuntu@rent-1 +\$6 an hour +not connected +\$0\.40$/m);
     },
   ],
 ];

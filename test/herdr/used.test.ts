@@ -334,6 +334,22 @@ for (const [what, part, file, name] of VIEWS) {
   });
 }
 
+test("the bees of the pixel hive have more or fewer small bees at the next draw after the cards were read with other numbers of open subagents", async () => {
+  fakeHerdr();
+  newWorld({ layout: stack("pixel"), tabs: [{ id: "t1", active: true }] });
+  const { PixelHive }: any = await import("../../herdr/mods/hive/pixel.js");
+  const view = new PixelHive(context());
+  /** The pictures of the bees around the hive, each with its place, once the cards were read with these numbers. */
+  const bees = (...open: number[]) => {
+    world.kept["hive-seen"] = { cards: [{ status: "Stuck", asks: null, resume: null, subagents: 1 }, ...open.map((subagents) => ({ status: "Working", asks: null, subagents }))] };
+    const pictures = (node: any): any[] => (node === null || typeof node !== "object" ? [] : "file" in node ? [node.file] : node.kids.flatMap(pictures));
+    return pictures(view.draw(THEME, false, 800, 600, context())).filter((file) => /(bee|furious)-\d/.test(file)).map((file) => file.replace("mods/hive/pixel/", ""));
+  };
+  assert.deepEqual(bees(0, 3), ["furious-1.gif", "bee-2.gif", "bee-3-with-3.gif"]);
+  assert.deepEqual(bees(1, 2), ["furious-1.gif", "bee-2-with-1.gif", "bee-3-with-2.gif"]);
+  assert.deepEqual(bees(4, 0), ["furious-1.gif", "bee-2-with-3.gif", "bee-3.gif"]);
+});
+
 /** A factory's graph of one step, as graphOf gives it, and what its flowchart says below its name. */
 const ONE = {
   name: "One",
