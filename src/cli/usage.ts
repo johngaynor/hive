@@ -23,15 +23,17 @@ export const USAGE = `Usage:
                               and cards under way keep their copy. Each check is made first, and a refusal writes nothing. --dry-run and --json as above
   hive space repo <space> <main folder> [--dry-run] [--json]
   hive space repo <space> <main folder> --add [--dry-run] [--json]
-  hive space repo <space> --remove [--dry-run] [--json]
-                              Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out.
+  hive space repo <space> --remove [<name>] [--dry-run] [--json]
+                              Make that repo the space's one repo, in place of the links in its repos, or with --remove take them out,
+                              or with a name only the link repos/<name>, and keep the rest.
                               With --add, keep those links and add the repo to them, named after its folder. Once the space has several repos,
                               an issue needs the label of its repo, Repo/<name>, to start from Todo or by a merge, and hive prints each label.
                               Each check is made first, and a refusal changes nothing. A watch of any of these repos has to be started again
   hive space rename <space> <new name> [--label] [--dry-run] [--json]
                               Rename the space's folder, unless a card is under way through one of its own factories. Say how many
                               open issues still have the old label Space/<space>, and when a watch has to be started again.
-                              With --label, rename that label in Linear to Space/<new name> first, and the folder only once it is
+                              With --label, rename that label to Space/<new name> first, in each Linear team that the space's repos name
+                              in issues, and the folder only once that is done. Every team is asked before any label is renamed
   hive space remove <space> [--dry-run] [--json]
                               Delete the space's folder, the links in its repos and its own factories, and never a repo that a link leads to.
                               It refuses while anything in its repos is no link, or a card under way goes through one of its own factories.
@@ -65,8 +67,9 @@ export const USAGE = `Usage:
                               On another computer, run what the dispatcher at that address has waiting too, one at a time, until you stop it.
                               The name is what ssh knows this computer by, when that isn't its hostname
   hive install worker <address> [<name>]
-                              On a Mac, have that worker start now, at each login and again each time that it ends,
-                              in place of the one that was installed before
+                              On a Mac or on Linux, have that worker start now, at each login and again each time that it ends,
+                              in place of the one that was installed before. On Linux it needs systemd, and has the worker start at boot too,
+                              or says how to when it can't
   hive uninstall worker       Stop the worker that was installed, and have it start no more
   hive install dispatcher     On a Mac, have the dispatcher start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
@@ -114,6 +117,9 @@ export const USAGE = `Usage:
                               Each card's worktree made from then on gets a copy of them
   hive design card <issue>    Make and print the folder that a chat saves the files of the design that the issue links itself into,
                               before its card starts, and list those saved there. Each step of the card gets a copy of them
+  hive design card --repo <name> <issue>
+                              The same in the repo of that name, from the folder of a space with several repos.
+                              The name is that of the repo's link in the space's repos
   hive services               List the local services that the repo's hive.yaml names, each with its recipe, port and what it depends on,
                               then print the Compose file that hive would run for them in this checkout, where Docker picks each host port
   hive install watch <repo or space folder>...

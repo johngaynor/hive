@@ -134,12 +134,12 @@ test("in the folder of a space with several repos, each card of the Dashboard ha
   world.kept["hive-seen"] = several("s1", []);
   assert.deepEqual(says(), ["Nothing needs you."]);
 
-  world.kept["hive-seen"] = { repo: "/code/api", repos: [], cards: [{ ...asking, repo: null }, { ...stuck, repo: null }], watch: null };
+  world.kept["hive-seen"] = { repo: "/code/api", repos: null, cards: [{ ...asking, repo: null }, { ...stuck, repo: null }], watch: null };
   assert.deepEqual(heads().map((words) => words.slice(0, 2)), [["LAB-12", "The card export"], ["LAB-12", "The card sort"]], "with one repo there is no Tag");
 });
 
 /** What the panel reads in the repo at `repo`, in the Herdr space s1. */
-const inRepo = (repo: string, cards: object[]) => ({ repo, repos: [], noRepo: null, space: "s1", cards, watch: null });
+const inRepo = (repo: string, cards: object[]) => ({ repo, repos: null, noRepo: null, space: "s1", cards, watch: null });
 const ASKING = card("export", "Asking", "q1", "yes", "Header?");
 const STUCK = { ...card("sort", "Stuck", "", "", ""), asks: null, text: "build failed", resume: { key: "r1", command: ["node", "cli.ts", "resume"] } };
 /** Each row is where you are, what the panel reads there, and what it reads in another place, which has no word of the answer. */

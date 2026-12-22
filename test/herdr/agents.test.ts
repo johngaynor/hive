@@ -96,7 +96,7 @@ test("in the folder of a space with several repos, each card's row has its repo'
   world.kept["hive-seen"] = { repo: null, repos, cards, noRepo, problem: "node ended with 1" };
   assert.ok(draw().texts.some(({ text }) => text === "Couldn't read the cards: node ended with 1"));
 
-  world.kept["hive-seen"] = { repo: "/code/api", repos: [], cards: [working({ repo: null })], noRepo: null };
+  world.kept["hive-seen"] = { repo: "/code/api", repos: null, cards: [working({ repo: null })], noRepo: null };
   assert.ok(!draw().ids.has(`repo-${FOLDER}`), "with one repo there is no Tag");
 });
 
@@ -120,7 +120,7 @@ test("of two cards of the same name in two repos, each goes to its own tab, and 
   assert.deepEqual([lit(), click(web)], [[api], [["tab.select", { id: "t2" }]]]);
 
   // In a terminal of web, only its cards are read.
-  world.kept["hive-seen"] = { repo: "/code/web", repos: [], cards: [other("export", "On PR", { folder: web })] };
+  world.kept["hive-seen"] = { repo: "/code/web", repos: null, cards: [other("export", "On PR", { folder: web })] };
   world.tabs.pop();
   assert.deepEqual(click(web), newTab(web), "the tab in the worktree of a repo whose cards aren't read isn't its own");
   world.panes = [{ tab: "t1", terminal: "a", cwd: "/home" }];
@@ -142,7 +142,7 @@ test("Agents and the Dashboard name each repo whose cards couldn't be read, and 
   world.kept["hive-seen"] = { ...at, cards: [] };
   assert.deepEqual(red(), [says, says]);
   for (const none of ["No cards yet. Start one with hive run.", "Nothing needs you."]) assert.ok(!all().includes(none), `it can't tell that: ${none}`);
-  world.kept["hive-seen"] = { repo: "/code/api", repos: [], cards: [], noRepo: null, unread };
+  world.kept["hive-seen"] = { repo: "/code/api", repos: null, cards: [], noRepo: null, unread };
   assert.deepEqual(red(), [says, says], "also where only one repo of the space can be opened");
 });
 
