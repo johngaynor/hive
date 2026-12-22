@@ -1,4 +1,4 @@
-// Starts hive: show, run, answer, resume, design, services
+// Starts hive: show, run, answer, resume, stop, design, services
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -386,6 +386,15 @@ for (const [what, where, args, reads, says] of REPO_REFUSED) {
     assert.deepEqual([status, stdout, stderr], [1, "", `${says(own, checkout, other ?? "")}\n`]);
     assert.deepEqual(stands(), before);
     assert.deepEqual([asked().length, claude.calls()], [reads, []]);
+  });
+}
+
+/** Each row is a command that works only in a card's own worktree. */
+for (const args of [["answer", "x"], ["resume"], ["stop"]]) {
+  test(`hive ${args.join(" ")}, from the folder of a space with two repos, says to go to the card's own worktree`, (t) => {
+    const { from } = acme(t, "the folder of a space with two repos");
+    const { status, stdout, stderr } = hive(from, ...args);
+    assert.deepEqual([status, stdout, stderr], [1, "", "This is the folder of the space acme, and a card's run is in the card's own worktree. Go there first.\n"]);
   });
 }
 

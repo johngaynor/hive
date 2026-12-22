@@ -39,7 +39,7 @@ export const PORT = 4483;
  * answer about a run, in the header AREAS, and one that can run a shard of them
  * in the header SHARDS, and hive test goes by those.
  */
-export const PROTOCOL = 6; // 6 is the first whose worker runs a shard of the tests, which an older one would run whole.
+export const PROTOCOL = 7; // 7 is the first whose worker says in `tools` what it runs the tests with.
 
 /** The header that is `yes` in the dispatcher's answer to a worker whose PROTOCOL is another, and in no other answer. */
 export const OTHER_HIVE = "x-other-hive";
@@ -79,8 +79,8 @@ export const NOT_RUN = 255;
 /** What is so while the dispatcher's lock is held. */
 export const DISPATCHING = "a dispatcher is running on this computer";
 
-/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs, `tiers` gives the tier of each machine that isn't in tier 1, and `prices` what each rented machine costs for an hour. */
-export function dispatcherFile(name: "lock" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off" | "tiers" | "prices"): string {
+/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs, `tiers` gives the tier of each machine that isn't in tier 1, `shown` names those that have shown that they can run tests, each with what it ran them with, and `prices` gives what each rented machine costs for an hour. */
+export function dispatcherFile(name: "lock" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off" | "tiers" | "shown" | "prices"): string {
   return path.join(homedir(), ".hive", "dispatcher", name);
 }
 
