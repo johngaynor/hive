@@ -536,11 +536,11 @@ export function whoseFactory(folder: string): string {
 interface NamedFactory {
   /** The factory, when what is named resolves to one that the space or hive has. */
   uses?: { written: string; name: string; whose: "space" | "hive"; folder: string; called: string };
-  /** Why no card that would go through it starts, as factoryOf says it, when one doesn't. */
+  /** What is wrong with what is named, so that no card goes through it. When that is the factory, it is what factoryOf says. */
   problem?: string;
 }
 
-/** A name under `repo-factories` of a space's hive.yaml. One that is no repo of the space has only a problem, which is noSuchRepo. */
+/** A name under `repo-factories` of a space's hive.yaml. One that is no link to a repo's main folder, as isMisnamed tells, or to a repo that git can't open has only a problem. One that leads to where hive refuses to run git has no problem for that, though no card starts there. */
 export interface RepoListing extends NamedFactory {
   name: string;
 }
@@ -620,10 +620,16 @@ function namedFactory(find: () => ResolvedFactory): NamedFactory {
   return named;
 }
 
-/** That `name`, under `repo-factories` of a space's hive.yaml, is no repo of the space. */
-export const noSuchRepo = (name: string) => `Its hive.yaml names a factory for the repo ${name}, which the space doesn't have`;
+/** How a problem with a name itself under `repo-factories` starts, and not one with the repo or the factory. */
+const namesFor = (name: string) => `Its hive.yaml names a factory for the repo ${name}, `;
 
-/** Each name under `repo-factories` of the hive.yaml of the space in `space`, with the factory that the cards of that repo go through. That of a repo that is named by several of its links is the same for each, as factoryOf has it. None when the file can't be used, which the space's own problem says. Only the links that are named are followed, so that no other one keeps the space from being listed. */
+/** That `name`, under `repo-factories` of a space's hive.yaml, is no repo of the space. */
+const noSuchRepo = (name: string) => `${namesFor(name)}which the space doesn't have`;
+
+/** Whether the problem of a RepoListing is that its name is no link to a repo's main folder. It is then a sentence of its own about the space's hive.yaml. */
+export const isMisnamed = ({ name, problem }: RepoListing) => problem?.startsWith(namesFor(name)) === true;
+
+/** Each name under `repo-factories` of the hive.yaml of the space in `space`, with the factory that is named for the cards of that repo. That of a repo that is named by several of its links is the same for each, as factoryOf has it. None when the file can't be used, which the space's own problem says. Only the links that are named are followed, so that no other one keeps the space from being listed. */
 function repoListings(space: string): RepoListing[] {
   let byRepo: WrittenFactories["byRepo"];
   try {
@@ -635,13 +641,29 @@ function repoListings(space: string): RepoListing[] {
   return Object.keys(byRepo).map((name) => ({
     name,
     ...namedFactory(() => {
-      const main = linkNames(space).includes(name) ? ifThere(() => realpathSync.native(path.join(space, "repos", name))) : null;
-      const { opens, why } = main === null ? { opens: false, why: null } : openedAt(main);
-      if (main === null || (!opens && why === null)) throw new HiveError(noSuchRepo(name));
-      const link = namedLink(space, byRepo, main) ?? name;
+      const link = namedLink(space, byRepo, mainNamed(space, name)) ?? name;
       return factoryNamed(space, byRepo[link], link);
     }),
   }));
+}
+
+/** The main folder of the repo that the link `name` in the space's repos/ leads to, or the worktree that it leads to when hive refuses to run git there. It throws a HiveError with the problem of a RepoListing when the space has no such link, when it leads to no checkout or to another folder of one, by which no card goes, and when there is a repo that git can't open. */
+function mainNamed(space: string, name: string): string {
+  const leads = linkNames(space).includes(name) ? ifThere(() => realpathSync.native(path.join(space, "repos", name))) : null;
+  if (leads === null) throw new HiveError(noSuchRepo(name));
+  let main: string;
+  try {
+    git(leads, "rev-parse", "--show-toplevel");
+    const own = path.join(leads, ".git");
+    if (existsSync(own)) git(leads, "rev-parse", "--resolve-git-dir", own); // Git passes over a .git that it can't open, and may have taken a repo further up in its place.
+    main = realpathSync.native(worktreesOf(leads).repo);
+  } catch (error) {
+    if (error instanceof HiveError) return leads;
+    const closed = whyClosed(leads, error);
+    throw new HiveError(closed === null ? noSuchRepo(name) : `hive can't open this repo: ${closed}`);
+  }
+  if (main !== leads) throw new HiveError(`${namesFor(name)}but its link leads to ${leads}, and not to the repo's main folder, which is ${main}. So no card goes by what is named there`);
+  return main;
 }
 
 /** The names of the factories that hive ships. */

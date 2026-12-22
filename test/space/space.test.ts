@@ -1,7 +1,7 @@
 // Starts hive: run, answer, resume, stop, factories, watching, log
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -17,7 +17,7 @@ import { makeWorktree } from "../../src/git/worktree.ts";
 import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
-import { DEFAULT, DOCS, clonedRepo, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { DEFAULT, DOCS, clonedRepo, commands, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { unfetchShipped } from "../factory/shipped-shared.ts";
@@ -555,11 +555,14 @@ test("hive factories says which of a space's repos has a factory of its own, and
 /** `text` as `hive factories` puts it below the line that it belongs to. */
 const below = (text: string) => text.replace(/^/gm, "    ");
 
-/** What a row of WRONG_BY_REPO is given: the name of the first repo's link, and why no card starts in the repo api, as factoryOf throws it, or "" when one does. */
-type Wrong = { name: string; why: string };
+/** What a row of WRONG_BY_REPO is given: the name of the first repo's link and its main folder, the folder that the link web leads to, or "" when there is none, and why no card starts in the repo api, as factoryOf throws it, or "" when one does. */
+type Wrong = { name: string; own: string; web: string; why: string };
 
-/** Each row is what the hive.yaml of the space acme says, what else is in its repos/, the `repos` that hive factories --json then gives, and what it says for a person of the space's factory and its repos, and of the space's cards after that, if anything. The space has the repo api, and its own factory small can't be used. */
-const WRONG_BY_REPO: [what: string, file: (name: string) => string, link: (t: TestContext, repos: string, own: string) => void, repos: (given: Wrong) => object[], says: (given: Wrong) => string, starts?: string][] = [
+/** What hive says of the name web when its link leads to a folder of the first repo that isn't its main folder. */
+const notMain = ({ own, web }: Wrong) => `Its hive.yaml names a factory for the repo web, but its link leads to ${web}, and not to the repo's main folder, which is ${own}. So no card goes by what is named there`;
+
+/** Each row is what the hive.yaml of the space acme says, what else is in its repos/, whose maker may give back a function that undoes it, the `repos` that hive factories --json then gives, and what it says for a person of the space's factory and its repos, and of the space's cards after that, if anything. The space has the repo api, and its own factory small can't be used. */
+const WRONG_BY_REPO: [what: string, file: (name: string) => string, link: (t: TestContext, repos: string, own: string) => (() => void) | void, repos: (given: Wrong) => object[], says: (given: Wrong) => string, starts?: string][] = [
   [
     "a repo's factory is one that nobody has",
     () => "factory: default\nrepo-factories: { api: nosuch }\n",
@@ -589,6 +592,87 @@ const WRONG_BY_REPO: [what: string, file: (name: string) => string, link: (t: Te
     ({ why }) => [{ name: "api", problem: why }],
     ({ why }) => `  No card of its repo api starts:\n${below(why)}\n`,
     "  No card of it starts:\n",
+  ],
+  [
+    "its factory is one that nobody has, and a repo's is the space's own and can't be used",
+    () => "factory: nosuch\nrepo-factories: { api: space:small }\n",
+    () => {},
+    ({ why }) => [{ name: "api", uses: OWN_SMALL, problem: why }],
+    ({ why }) => `  Its repo api uses the space acme's factory small\n  No card of its repo api starts:\n${below(why)}\n`,
+    "  No card of it starts:\n",
+  ],
+  [
+    "its factory is one that nobody has, and a name that is no repo comes before a repo with a good one",
+    () => "factory: nosuch\nrepo-factories: { wbe: docs, api: docs }\n",
+    () => {},
+    () => [{ name: "wbe", problem: "Its hive.yaml names a factory for the repo wbe, which the space doesn't have" }, { name: "api", uses: HIVES_DOCS }],
+    () => "  Its hive.yaml names a factory for the repo wbe, which the space doesn't have\n  Its repo api uses hive's factory docs\n",
+    "  No card of its other repos starts:\n",
+  ],
+  [
+    "a path to a repo is named",
+    () => "factory: default\nrepo-factories: { ../repos/api: docs }\n",
+    () => {},
+    () => [{ name: "../repos/api", problem: "Its hive.yaml names a factory for the repo ../repos/api, which the space doesn't have" }],
+    () => "  Uses hive's factory default\n  Its hive.yaml names a factory for the repo ../repos/api, which the space doesn't have\n",
+  ],
+  [
+    "a link to a folder in no checkout is named",
+    () => "factory: default\nrepo-factories: { web: docs }\n",
+    (_, repos, own) => symlinkSync(path.dirname(own), path.join(repos, "web")),
+    () => [{ name: "web", problem: "Its hive.yaml names a factory for the repo web, which the space doesn't have" }],
+    () => "  Uses hive's factory default\n  Its hive.yaml names a factory for the repo web, which the space doesn't have\n",
+  ],
+  [
+    "a link to a card's worktree is named",
+    () => "factory: default\nrepo-factories: { web: docs }\n",
+    (_, repos, own) => symlinkSync(makeWorktree(own, "A card").folder, path.join(repos, "web")),
+    (given) => [{ name: "web", problem: notMain(given) }],
+    (given) => `  Uses hive's factory default\n  ${notMain(given)}\n`,
+  ],
+  [
+    "its factory is one that nobody has, and a link to a folder inside a checkout is named",
+    () => "factory: nosuch\nrepo-factories: { web: docs }\n",
+    (_, repos, own) => {
+      mkdirSync(path.join(own, "inside"));
+      symlinkSync(path.join(own, "inside"), path.join(repos, "web"));
+    },
+    (given) => [{ name: "web", problem: notMain(given) }],
+    (given) => `  ${notMain(given)}\n`,
+    "  No card of it starts:\n",
+  ],
+  [
+    "a repo that git refuses, as for its owner, is named",
+    () => "factory: default\nrepo-factories: { web: docs }\n",
+    (t, repos) => {
+      const { checkout } = clonedRepo(t, { space: false });
+      symlinkSync(checkout, path.join(repos, "web"));
+      commands(t, { git: `if [ "$(pwd -P)" = "${checkout}" ]; then echo 'fatal: detected dubious ownership' >&2; exit 128; fi\nPATH="${process.env.PATH}" exec git "$@"` });
+    },
+    () => [{ name: "web", problem: "hive can't open this repo: fatal: detected dubious ownership" }],
+    () => "  Uses hive's factory default\n  No card of its repo web starts:\n    hive can't open this repo: fatal: detected dubious ownership\n",
+  ],
+  [
+    "a repo whose main folder can't be opened is named",
+    () => "factory: default\nrepo-factories: { web: docs }\n",
+    (t, repos) => {
+      const { checkout } = clonedRepo(t, { space: false });
+      symlinkSync(checkout, path.join(repos, "web"));
+      chmodSync(checkout, 0o000);
+      return () => chmodSync(checkout, 0o755);
+    },
+    ({ web }) => [{ name: "web", problem: `hive can't open this repo: EACCES: permission denied, lstat '${web}/.git'` }],
+    ({ web }) => `  Uses hive's factory default\n  No card of its repo web starts:\n    hive can't open this repo: EACCES: permission denied, lstat '${web}/.git'\n`,
+  ],
+  [
+    "a repo inside another, whose git folder is damaged, is named", // Git passes over that git folder and finds the outer repo.
+    () => "factory: default\nrepo-factories: { web: docs }\n",
+    (_, repos, own) => {
+      mkdirSync(path.join(own, "inner/.git"), { recursive: true });
+      symlinkSync(path.join(own, "inner"), path.join(repos, "web"));
+    },
+    ({ web }) => [{ name: "web", problem: `hive can't open this repo: fatal: not a gitdir '${web}/.git'` }],
+    ({ web }) => `  Uses hive's factory default\n  No card of its repo web starts:\n    hive can't open this repo: fatal: not a gitdir '${web}/.git'\n`,
   ],
   [
     "a link whose folder is gone is named",
@@ -625,17 +709,25 @@ for (const [what, file, link, repos, says, starts] of WRONG_BY_REPO) {
     const { space, own, name, api } = twoRepos(t, "", ["small"]);
     writeFileSync(path.join(space, "hive.yaml"), file(name));
     writeFileSync(path.join(space, "factories/small/factory.yaml"), "name: [small");
-    link(t, path.join(space, "repos"), own);
+    const undo = link(t, path.join(space, "repos"), own);
     const good = inSpace(t, own, { name: "good" });
-    const given = { name, why: "" };
+    const web = path.join(space, "repos/web");
+    const given = { name, own, web: existsSync(web) ? realpathSync(web) : "", why: "" };
+    let json: ReturnType<typeof listed>;
+    let text: ReturnType<typeof listed>;
     try {
-      factoryOf(api);
-    } catch (error) {
-      assert.ok(error instanceof HiveError, String(error));
-      given.why = error.message;
+      try {
+        factoryOf(api);
+      } catch (error) {
+        assert.ok(error instanceof HiveError, String(error));
+        given.why = error.message;
+      }
+      json = listed(t, "--json");
+      text = listed(t);
+    } finally {
+      undo?.(); // So that the repo can be cleared away.
     }
 
-    const json = listed(t, "--json");
     assert.equal(json.status, 0, json.stderr);
     const [acme, healthy] = JSON.parse(json.stdout).spaces;
     assert.deepEqual(acme.repos, repos(given));
@@ -644,9 +736,8 @@ for (const [what, file, link, repos, says, starts] of WRONG_BY_REPO) {
     assert.deepEqual(acme.factories.slice(1), shipped(starts === undefined ? DEFAULT : null));
     assert.deepEqual(healthy, { name: "good", folder: good, claudeMd: false, uses: HIVES_DEFAULT, factories: shipped(DEFAULT) });
 
-    const text = listed(t);
     assert.equal(text.status, 0, text.stderr);
-    const start = `acme, in ${space}\n${says(given)}  Has no CLAUDE.md\n${starts ?? "  Its own factories:\n"}`;
+    const start = `acme, in ${space}\n${says(given)}  Has no CLAUDE.md\n${starts === undefined ? "" : `${starts}${below(acme.problem)}\n`}  Its own factories:\n`;
     assert.equal(text.stdout.slice(0, start.length), start);
     assert.ok(text.stdout.includes(`\n\ngood, in ${good}\n  Uses hive's factory default\n  Has no CLAUDE.md\n`), text.stdout);
   });

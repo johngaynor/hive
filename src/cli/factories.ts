@@ -10,7 +10,7 @@ import { expanded, filesIn } from "../factory/expand.ts";
 import { SPEC, readFactory } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
 import { fetchAll } from "../factory/imports.ts";
-import { noSuchRepo } from "../space/space.ts";
+import { isMisnamed } from "../space/space.ts";
 import type { SpaceListing } from "../space/space.ts";
 import { fail, say } from "./out.ts";
 
@@ -65,11 +65,11 @@ export function factoriesText(spaces: SpaceListing[]): string {
       if (uses !== undefined) lines.push(`  Uses ${uses.called}`);
       for (const repo of repos) {
         if (repo.uses !== undefined) lines.push(`  Its repo ${repo.name} uses ${repo.uses.called}`);
-        if (repo.problem === noSuchRepo(repo.name)) lines.push(`  ${repo.problem}`);
+        if (isMisnamed(repo)) lines.push(`  ${repo.problem}`);
         else if (repo.problem !== undefined) lines.push(`  No card of its repo ${repo.name} starts:`, indent(repo.problem, "    "));
       }
       lines.push(claudeMd ? "  Has a CLAUDE.md, which each step of its cards is given" : "  Has no CLAUDE.md");
-      const some = repos.some((repo) => repo.problem === undefined); // Cards of such a repo start, whatever the space's own factory is.
+      const some = repos.some((repo) => repo.problem === undefined); // The space's own factory keeps no card of such a repo from starting, though something else may, such as a link to where hive refuses to run git.
       if (problem !== undefined) lines.push(some ? "  No card of its other repos starts:" : "  No card of it starts:", indent(problem, "    "));
       for (const [whose, title] of [["space", "Its own factories:"], ["hive", "hive's factories:"]] as const) {
         const listed = factories.filter((factory) => factory.whose === whose);
