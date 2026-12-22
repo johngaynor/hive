@@ -49,6 +49,8 @@ export function show(factory: Factory): string {
     const own = step.agent === factory.mainAgent ? "the main agent" : "a fresh session";
     lines.push("", `${step.name} (${step.agent}, ${own})`);
     if (step.model !== "") lines.push(`  runs on ${step.model}`);
+    const { effort } = factory.agents[step.agent]!;
+    if (effort !== "") lines.push(`  works at ${effort} effort`);
     if (step.web) lines.push("  can search the web and read pages");
     if (step.may === "edit") lines.push("  may change files, but not commit, push or open a pull request");
     if (step.may === "read") lines.push("  may only read");

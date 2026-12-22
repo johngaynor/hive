@@ -36,6 +36,15 @@ test("show prints where a card starts, by its label, the gate that asks only a c
   assert.equal(stdout.match(/keeps its services up/g)?.length, 1, "only the step with the key says so");
 });
 
+test("show prints the effort of each step whose worker has one, and nothing about it under the others", (t) => {
+  const folder = copyOfFactoryWithNoModels(t);
+  swap(folder, "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: claude-code, model: opus, reasoningLevel: high }");
+  const { status, stdout, stderr } = hive(folder, "show", folder);
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.includes("\nreview (reviewer, a fresh session)\n  runs on opus\n  works at high effort\n  may only read\n"), stdout);
+  assert.equal(stdout.match(/effort/g)?.length, 1, "only the reviewer's step says so");
+});
+
 test("show --mermaid prints every way in and every edge of the factory as a flowchart, and another flag is refused", () => {
   const { status, stdout, stderr } = hive(FACTORY, "show", FACTORY, "--mermaid");
   assert.equal(status, 0, stderr);

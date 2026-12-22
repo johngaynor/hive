@@ -4,8 +4,11 @@
 //
 // This also reads the cards, the watch and the routines, running and ended, of
 // the repo you are in, for the other sections. The repo is that of the terminal
-// you are in, or else of another one in the space. A space's own folder comes last, since it may be no checkout at
-// all. cards.ts works out how each card stands, with hive's own code, and reads
+// you are in, or else of another one in the space, or else of the space's own
+// folder. But when that is the folder of a hive space with several repos, it can
+// decide first, for all of them. cards.ts says when, and takes the last folder
+// that it is given as the space's own, so that one always comes last, also when
+// it is empty or there already. cards.ts works out how each card stands, with hive's own code, and reads
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
@@ -23,7 +26,7 @@
 // pixel.js draws, the Tests view, which runs.js draws, the Machines tab, which
 // machines.js draws, the Rented tab, which rented.js draws, the Factories tab, which
 // factories.js draws, and the row of tabs and icons that switches between those nine and your terminals, which views.js draws.
-// The Tests view, the terminals and the pixel hive have an icon there, and the others a tab.
+// The Dashboard, All spaces, Services and Rented have a word there, and the others an icon.
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
 //
@@ -88,14 +91,14 @@ const SECTIONS = {
   bar: (cx) => new BarSection(cx),
 };
 
-/** Where the repo may be, the likeliest first. */
+/** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */
 function folders(space) {
   const active = new Map(space.tabs.map((tab) => [tab.id, tab.active]));
   // Just after you go to another space, this can still be a terminal of the old one. Nor is it a pane when you are in a chat.
   const near = focused()?.pane;
   const nearness = ({ pane, tab }) => (pane === near ? 2 : active.get(tab) ? 1 : 0);
   const here = panes().filter(({ tab }) => active.has(tab)).sort((a, b) => nearness(b) - nearness(a));
-  return [...new Set([...here.map(({ cwd }) => cwd), space.folder].filter(Boolean))];
+  return [...new Set(here.map(({ cwd }) => cwd).filter(Boolean)), space.folder || ""];
 }
 
 function activeSpace() {
