@@ -66,7 +66,7 @@
 0.2 test/herdr/machines-switch.test.ts
 0.2 test/herdr/machines-tier.test.ts
 0.6 test/herdr/mod-check.test.ts
-0.1 test/herdr/pieces.test.ts
+14.0 test/herdr/pieces.test.ts
 0.2 test/herdr/questions.test.ts
 0.2 test/herdr/reading.test.ts
 0.2 test/herdr/readings.test.ts
