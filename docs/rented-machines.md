@@ -196,8 +196,8 @@ hive rent down rent-1
 
 It breaks off no run. The dispatcher gives the machine no new runs, as with [`hive machine off`](tests.md#running-the-tests-on-other-machines). Once the machine has no run, hive terminates its instance, and says `Gave rent-1 back.` when its worker has gone. The machine is then switched on again, so that a new one can have its name. Its tier and its price stay.
 
-- **While the machine has a run,** the command says `Waiting for the run on rent-1 to end.` and waits for as long as that takes. A machine whose worker isn't connected is terminated at once, and so is each one when no dispatcher runs.
-- **Ctrl-C while it waits keeps the machine.** It then gets runs again, unless it was switched off before, and the command ends with 1. The same goes for when AWS refuses to terminate it. Once the instance is terminated, Ctrl-C only ends the wait for its worker to go, which takes 2 minutes at most.
+- **While the machine has a run,** the command says `Waiting for the run on rent-1 to end.` and waits for as long as that takes. A machine whose worker isn't connected is terminated at once, and so is each one when no dispatcher runs. When the dispatcher is only starting again, the command waits up to a minute for it, since a run goes on meanwhile. A dispatcher that stopped less than 10 seconds ago counts as one that may be starting again.
+- **Ctrl-C while it waits keeps the machine.** It then stands as it did before, so it gets runs again unless it was switched off or [held](tests.md#running-the-tests-on-other-machines), and the command ends with 1. The same goes for when AWS refuses to terminate it. Once the instance is terminated, Ctrl-C only ends the wait for its worker to go, which takes 2 minutes at most.
 - **With `--all`, all of them are given back at the same time.** Each is terminated as soon as it has no run. One that can't be given back doesn't keep the others, and the command then ends with 1.
 - **It terminates only what `hive rent` lists.** For any other name it ends with 1 and says `No rented machine is called <name>.` When two instances have the same name, it terminates both.
 
