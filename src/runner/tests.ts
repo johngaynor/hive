@@ -153,7 +153,7 @@ function shardsOf(checkout: string): number | null {
   try {
     return readTestShards(checkout);
   } catch (error) {
-    console.error(`The tests run as one, since hive can't tell whether to run them in shards: ${saidBy(error)}`);
+    console.error(plain(`The tests run as one, since hive can't tell whether to run them in shards: ${saidBy(error)}`));
     return null;
   }
 }
@@ -172,7 +172,7 @@ async function shardsNow(most: number): Promise<number | null> {
   try {
     stands = await standsHere();
   } catch (error) {
-    console.error(`The tests run as one, since the dispatcher can't say which machines are free: ${saidBy(error)}`);
+    console.error(plain(`The tests run as one, since the dispatcher can't say which machines are free: ${saidBy(error)}`));
     return null;
   }
   if (stands === null) return null;

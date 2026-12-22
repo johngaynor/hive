@@ -218,6 +218,18 @@ const NO_STEP: [what: string, args: string[], where: (t: TestContext, checkout: 
   ],
   ["resume of a card that waits for an answer", ["resume"], (_, _checkout, folder) => folder, 0, /^Which\?\n[^]*answer yes\n/],
   [
+    "resume of a card that review sends back a 4th time",
+    ["resume"],
+    (_, _checkout, folder) => {
+      const handoff = (step: string, text: string, next: string) => ({ step, text, next, session: "main", answers: [] });
+      const rounds = Array.from({ length: 4 }, () => [handoff("build", "Built.", "review"), handoff("review", "No test.", "build")]).flat();
+      saveRun({ ...newRun("A card", folder), handoffs: [handoff("plan", "The plan.", "build"), ...rounds] });
+      return folder;
+    },
+    0,
+    /^No test\.\n\nreview has sent this card back to build 3 times with no word from you in between, and sends it back again\. Approve to have build go on with it, or say what to do instead\.\n[^]*answer approve\n/,
+  ],
+  [
     "do in a repo with no origin",
     ["do", "flaky-tests"],
     (_, checkout) => {
@@ -247,6 +259,7 @@ for (const [what, args, where, code, says] of NO_STEP) {
     const { folder } = makeWorktree(checkout, "A card");
     saveRun({ ...newRun("A card", folder), handoffs: [{ step: "plan", text: "Which?", next: null, needsHuman: true, session: "main", answers: [] }] });
     const cwd = where(t, checkout, folder);
+    const { handoffs } = readRun(folder)!;
     const ended = () => {
       const { status, stdout, stderr } = hive(cwd, ...args);
       return { status, stdout, stderr };
@@ -260,5 +273,7 @@ for (const [what, args, where, code, says] of NO_STEP) {
     assert.deepEqual(leftOutputs(checkout), []);
     assert.equal(existsSync(outputOf(folder)), false, "no run has printed anything");
     assert.equal(claude.calls().length, 0);
+    const left = readRun(folder)!.handoffs.map(({ noted, ...handoff }) => handoff); // That the events file has the question is all that may be new.
+    assert.deepEqual(left, handoffs, "no hand-off is added, or marked as resumed");
   });
 }

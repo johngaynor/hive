@@ -11,7 +11,7 @@ import { fileOf, git } from "../../src/git/git.ts";
 import { holder } from "../../src/lock.ts";
 import { lockRun, outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { ghPull, leaveSpace, linearWith, until } from "../fake-claude.ts";
+import { event, ghPull, leaveSpace, linearWith, until } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, DONE, NEXT, REVIEWED, asks, chain, didFor, fixed, folderOf, handoff, idle, sliced, slicing, waitingClaude, watched } from "../fake-watch.ts";
 import { remember } from "../leftovers.ts";
 
@@ -175,6 +175,22 @@ test("when a card's session isn't at work in time, the wait for it says what the
   remember();
   first.kill("SIGKILL");
   await once(first, "exit");
+});
+
+test("what a card's agent says and does is kept in the card's hive-output.txt, and the watch prints only its hand-off", async (t) => {
+  const acts = event("assistant", { type: "text", text: "I'll read the code." }, { type: "tool_use", name: "Bash", input: { command: "echo hi" } });
+  const { checkout, folder } = watched(t, [], [acts + asks]);
+  saveRun({ ...readRun(folder)!, byWatch: true });
+  const { first, said } = watchApart(checkout);
+  await until("the watch prints the hand-off", () => /^## a-card: plan\n\nWhich one\?$/m.test(readFileSync(said, "utf8")), 30);
+  remember();
+  first.kill("SIGKILL");
+  await once(first, "exit");
+  const [kept, printed] = [outputOf(folder), said].map((file) => readFileSync(file, "utf8")) as [string, string];
+  for (const line of ["I'll read the code.", "Bash echo hi"]) {
+    assert.ok(kept.includes(`\n  ${line}\n`), `its file has ${JSON.stringify(kept)}`);
+    assert.ok(!printed.includes(line), `the watch printed ${JSON.stringify(printed)}`);
+  }
 });
 
 test("a card that a merge started says why its session ended, until another hive has run it",async (t) => {
