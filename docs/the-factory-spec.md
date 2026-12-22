@@ -28,6 +28,8 @@ hive reads no older version beside it. A factory of 0.1 needs only that first li
 
 The spec 0.2.0 has hooks, and shared settings, blueprints and workers that a factory takes in with `extends`. Of these, hive carries out only a factory's blueprint and workers that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, so hive doesn't pass over the rest: each is a problem of the factory, listed with all its other problems, and the factory, or routine, can't be used.
 
+The spec also lets a factory say where its repos are hosted. hive works with GitHub alone, so it refuses any other forge in the same way, rather than let a card find that out only partway. `github` passes, and so does an empty `codeForges`.
+
 | In | Key | Problem |
 | -- | -- | -- |
 | `factory.yaml` | `hooks`, also an empty list | `factory.yaml: it has hooks, which hive can't run yet` |
@@ -38,6 +40,21 @@ The spec 0.2.0 has hooks, and shared settings, blueprints and workers that a fac
 | `factory.yaml`, in a `blueprint` that extends | `params` or `staffing.foreman` | `factory.yaml blueprint: it has staffing.foreman, which hive can't read yet`, one for each |
 | `workers/<name>/worker.md`, in a worker that extends | `params` | `workers/<name>: it has params, which hive can't read yet` |
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
+| `factory.yaml` | An entry of `codeForges` other than `github` | `factory.yaml: its codeForges has gitlab, and hive can only work with github`, one for each |
+| `factory.yaml`, in an entry of `repositories` | A `codeForge` other than `github` | `factory.yaml: its repository acme/api is on gitlab, and hive can only work with github`, one for each |
+
+**hive refuses hooks by decision,** and not because the work is still to be done:
+
+- **The spec asks for it.** A runtime that can't enforce a factory's hooks has to reject the run before a worker starts, as `SPEC.md` says under "Hook sources and enforcement", at the commit [named above](#the-schemas). `strict: false` doesn't change that.
+- **A hook could do anything that you can.** Claude Code runs hooks outside the sandbox, with all your rights, so hive would have to trust everyone who can write a hook's files.
+- **A hook source can name two places, and hive can trust neither.** With `repository`, the folder is in a repository attached to the factory. hive attaches none, and the only checkout that it makes for a card is the worktree, where the card's agent can write, so the hook could run the agent's code. Without `repository`, it is an absolute path on the computer. hive can't tell who writes there, and a factory from elsewhere could name any program that you have.
+- **Either of two things would change the decision.** One is a source in the spec that means the factory's own folder, which hive could copy into `~/.hive`, where no agent can write. The spec has no key for that. The other is attached repositories in hive that no agent can write.
+
+Until then, a rule for an agent goes in one of these, and no real need has turned up that only a factory's hook could meet:
+
+- **A step's `x-` keys,** such as [`x-may`](step-keys.md#what-a-steps-agent-may-do), for what the agent of that step may do.
+- **hive's guard,** `src/agent/guard.ts`, which checks the commands of every agent. A new rule there is a change to hive.
+- **The repo's own `.claude/settings.json`,** from the default branch on GitHub. Its hooks run outside the sandbox too, so one that runs a script in the worktree can run what the agent made of it, as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says.
 
 **A routine can't extend anything yet.** Its problems are `factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet`, `workers/<name>: it extends a shared worker, which hive can't read yet`, and `imports/base.yaml: a routine can't use what it imports yet` for each import file with nothing else wrong.
 
