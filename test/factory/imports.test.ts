@@ -8,7 +8,7 @@ import { expanded } from "../../src/factory/expand.ts";
 import { FactoryError, readRoutine } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import type { Import } from "../../src/factory/imports.ts";
-import { copyOfDefault, setEnv, waitLess } from "../fake-claude.ts";
+import { copyOfFactory, setEnv, waitLess } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { sharedRepo, tempFolder, withImports } from "./imports-shared.ts";
 
@@ -114,7 +114,7 @@ const REFUSED: [what: string, read: (folder: string) => unknown, from: "factory"
 
 for (const [what, read, from, text, spec, problems] of REFUSED) {
   test(`${what} is refused`, (t) => {
-    let folder = from === "factory" ? copyOfDefault(t) : tempFolder(t);
+    let folder = from === "factory" ? copyOfFactory(t) : tempFolder(t);
     if (from === "routine") {
       folder = path.join(folder, "lessons");
       cpSync(path.join(import.meta.dirname, "../../routines/lessons"), folder, { recursive: true });

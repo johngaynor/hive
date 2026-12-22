@@ -103,7 +103,7 @@ test("the watch prints the sub-issues that it broke a card down into, which of t
   watching.kill("SIGINT");
   await once(watching, "exit", { signal: AbortSignal.timeout(10_000) });
   const own = path.join(`${checkout}-worktrees`, "13-download-a-csv");
-  assert.ok(printed.includes(`\n#13 has started, since #12 was broken down and nothing blocks it. It runs in ${own}, on the branch card/13-download-a-csv, through hive's factory default.\n`), printed);
+  assert.ok(printed.includes(`\n#13 has started, since #12 was broken down and nothing blocks it. It runs in ${own}, on the branch card/13-download-a-csv, through the factory in ${FACTORY}.\n`), printed);
   const stands = `
 12-export-orders was broken down.
 

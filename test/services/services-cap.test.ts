@@ -17,10 +17,10 @@ import { makeWorktree } from "../../src/git/worktree.ts";
 import { fileOf } from "../../src/git/git.ts";
 import { END } from "../../src/factory/factory.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
-import { SERVICES_YAML, answered, clonedRepo, didOf, fakeClaude, fakeDocker, fakeGh, newRun, until } from "../fake-claude.ts";
+import { FACTORY, SERVICES_YAML, answered, clonedRepo, didOf, fakeClaude, fakeDocker, fakeGh, newRun, until } from "../fake-claude.ts";
 import { handoff } from "../fake-watch.ts";
 
-const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));
+const factory = readFactory(FACTORY);
 
 const GB = 1024 ** 3;
 
@@ -69,7 +69,7 @@ test("hive reads the Mac's memory and its pressure from sysctl", (t) => {
   assert.equal(serviceSlots().slots, 6, "the default goes by what sysctl says");
 });
 
-/** A repo with services on origin, and a step of the default factory's that wants `wanted`, ready to run in it. */
+/** A repo with services on origin, and a step of the test factory's that wants `wanted`, ready to run in it. */
 function cardWithServices(t: TestContext, wanted: StepServices = "data") {
   const { checkout, commitToOrigin } = clonedRepo(t);
   commitToOrigin("hive.yaml", SERVICES_YAML);
