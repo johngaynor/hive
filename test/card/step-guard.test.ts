@@ -1024,6 +1024,25 @@ const GUARDED: [command: string, says: string][] = [
   ["sh <<< 'echo x > /dev/null(#a|); gh api user'", "refused"],
   ["if true; then sh -c '(g${x}it commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end'; fi", "refused"],
   ["bash check.sh <<< \"don't (a|b)*\"", "nothing"],
+  ...[". /dev/stdin <<< %", "/bin/sh <<< %", "{sh <<< %; }", "bash +e <<< %", "source /proc/self/fd/0 <<< %"].map((command): [string, string] => [command.replace("%", "'case a in a) (git commit --allow-empty -F -) < ../outside.txt;; esac'"), "refused"]),
+  ["sh <<< 'git commit --allow-empty -F -' < ../outside.txt", "refused"],
+  ["sh -c 'cat' <<< \"don't (a|b)*\"", "nothing"],
+  // Text for a shell that is given a file, with a test, a zsh loop or a `>!` before git, whose file is the word after the `!` in zsh and the `!` itself in bash.
+  ...[
+    "if [[ -n x ]] then git commit --allow-empty -F -; fi",
+    "while [[ -n x ]] do git commit --allow-empty -F -; done",
+    "if [[ -n x ]] { git commit --allow-empty -F -; }",
+    "if [[ -n x ]] git commit --allow-empty -F -",
+    "repeat 1 git commit --allow-empty -F -",
+    ">! git commit --allow-empty -F -",
+    "2>! git commit --allow-empty -F -",
+    ">>! git commit --allow-empty -F -",
+    "echo $(>! git commit --allow-empty -F -)",
+    ">! /dev/null git commit --allow-empty -F -",
+  ].flatMap((text) => ["bash", "zsh"].map((shell): [string, string] => [`${shell} -c '${text}' < ../outside.txt`, "refused"])),
+  ["fish --command 'git commit --allow-empty -F -' < ../outside.txt", "refused"],
+  ["bash -c 'if [[ -n x ]] then cat; fi; git status' <<< x", "nothing"],
+  ["while [[ -n x ]] do cat; done < README.md", "nothing"],
   // An argument that only looks like a command gets no file, nor does a git that is an argument of a program that runs none.
   ["while read -r f; do grep -n 'git status' README.md; done < files.txt", "nothing"],
   ["while read -r f; do grep -n git README.md; done < files.txt", "nothing"],
@@ -1178,6 +1197,9 @@ const GUARDED: [command: string, says: string][] = [
   // A quote in quotes, behind a program that doesn't read its words once more.
   [`nice git log --grep="'" --output=x --grep="'"`, "refused"],
   [`nice git commit -m "don't" -F ../outside.txt -m "don't"`, "refused"],
+  [`nice /usr/bin/secur[i"'"]ty dump-keychain`, "refused"],
+  [`nice /usr/bin/g[i"'"]t commit --allow-empty -F ../outside.txt`, "refused"],
+  [`nice "$(brew --prefix)"/bin/g[i"'"]t push origin main`, "refused"],
   [`nice $GIT push origin main "don't"`, "refused"],
   [`nice "$GIT" push origin main "don't"`, "refused"],
   // Everyday commands with a variable, and those that only name git.
@@ -1262,6 +1284,7 @@ const GUARDED: [command: string, says: string][] = [
   ["time git log --grep='when git add' -- src/{a,b}.ts", "nothing"],
   ["timeout 5 git log -- src/{a,'b c'}.ts", "nothing"],
   ["env echo src/{a,b}.ts", "nothing"],
+  ["for f in git src/{a,b}.ts; do cat; done", "nothing"],
   ["git log -- src/{a,b}.ts", "nothing"],
   ["git add src/\\{a,b\\}.ts", "nothing"],
   ["git commit -m 'fix {a,b}'", "nothing"],
