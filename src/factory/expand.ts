@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
-import { FactoryError, LABEL, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
+import { FactoryError, LABEL, LEADS, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
 import type { Worker } from "./factory.ts";
 import { fetchImport, readImports } from "./imports.ts";
 import type { Import } from "./imports.ts";
@@ -24,8 +24,8 @@ import { mapping } from "./schema.ts";
 /** The folder in ~/.hive that the expanded factories are in. */
 const EXPANDED = "expanded";
 
-/** What the records go by. It has to change with what hive makes of the same files, so that no record of an older hive is taken for this one's. */
-const RECORDS = "1";
+/** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
+const RECORDS = "3";
 
 /** What the spec lets a blueprint that extends have beside that, for changes to the one that it extends, and hive refuses. It reads workers and gateOverrides, and staffing but for the `foreman` there. */
 const CHANGES = ["params"];
@@ -59,9 +59,10 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * The folder to read the factory in `folder` from: `folder` itself for one that
  * imports and extends nothing, or else the one that it was expanded into, once
  * readFactory has read that with no problem. It fetches each import that isn't
- * fetched yet. It throws a FactoryError for `folder` that lists every problem.
+ * fetched yet, or with `fetch` false, has that as a problem. It throws a
+ * FactoryError for `folder` that lists every problem.
  */
-export function expanded(folder: string): string {
+export function expanded(folder: string, { fetch = true }: { fetch?: boolean } = {}): string {
   // Each file is read once, and the record goes by what that gave. With a second read for the record, a file that is saved in between would have what the old one expanded to on record as the new one's.
   const files: Files = new Map();
   const reader = keeping(folder, files);
@@ -108,7 +109,7 @@ export function expanded(folder: string): string {
 
   const shared = new Map<Import, Shared>();
   for (const one of read.imports) {
-    const found = readShared(one);
+    const found = readShared(one, fetch);
     if ("problems" in found) problems.push(...found.problems);
     else shared.set(one, found);
   }
@@ -293,19 +294,19 @@ function takenTwice(imports: Import[], workers: Worker[], extending: Map<string,
 }
 
 /**
- * Fetches the import, and reads the factory in its folder, or gives all that is
- * wrong with that. No file is read before it is seen to be no link, since one in
+ * Fetches the import, unless `fetch` is false, and reads the factory in its
+ * folder, or gives all that is wrong with that. No file is read before it is seen to be no link, since one in
  * a shared repo could lead to a file of the user's. That goes for all that
  * readFactory reads there, also what the import doesn't select.
  */
-function readShared(one: Import): Shared | { problems: string[] } {
+function readShared(one: Import, fetch: boolean): Shared | { problems: string[] } {
   const { file, blueprints } = one;
   const at = path.normalize(one.path ?? ".").replace(/\/$/, "");
   const where = at === "." ? "the root" : one.path!;
   const repo = `${one.owner}/${one.repo} at ${one.commit}`;
   const wrong = (...why: string[]) => ({ problems: why.map((each) => `${file}: ${each}`) });
   if (blueprints.length > 0 && at === ".") return wrong("it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder");
-  const fetched = fetchImport(one);
+  const fetched = fetchImport(one, fetch);
   if ("problem" in fetched) return { problems: [fetched.problem] };
   const root = path.join(fetched.folder, at);
   const areLinks = (links: Set<string>) => wrong(...[...links].map((link) => `${link} in ${where} is a link, and hive takes only files`));
@@ -343,7 +344,7 @@ function readShared(one: Import): Shared | { problems: string[] } {
 
     const named = path.basename(at);
     const why = [
-      ...problemsOf(root, `the factory in ${where} of ${repo} can't be used:`),
+      ...problemsOf(root, `the factory in ${where} of ${repo} ${LEADS}`),
       ...blueprints.filter((name) => name !== named).map((name) => `it selects the blueprint ${name}, and ${where} gives only ${named}`),
       ...one.workers.filter((name) => found !== null && !workers.some((worker) => worker.name === name)).map((name) => `it selects the worker ${name}, and ${where} has no workers/${name}/worker.md`),
     ];
