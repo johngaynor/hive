@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test as anyTest } from "node:test";
-import { usageAt } from "../../src/runner/rent-usage.ts";
+import { levelsAt, usageAt } from "../../src/runner/rent-usage.ts";
 import type { Stretch } from "../../src/runner/rented.ts";
 import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
 import { fakeAws } from "../fake-aws.ts";
@@ -36,6 +36,39 @@ With a run      0.00      1.00      6.50
                    -       25%       27%
 Cost           $0.00     $0.53     $3.13
 Idle cost      $0.00     $0.40     $2.28
+
+By level, in the last 30 days
+
+                                 Up (hours)   With a run     Cost   Idle cost
+a level that hive doesn't know        20.00          28%    $2.60       $1.89
+low                                    4.00          25%    $0.53       $0.40
+`;
+
+/** Lines of several levels, in another order than the one that they are printed in. The one of burst is from before the 30 days. */
+const LEVELS = [
+  line(ago(4), 2, 0, { cost: 0.504, runs: 0, level: "moderate" }),
+  line(ago(3), 4, 2, { cost: 1 }),
+  line(ago(20), 8, 1, { cost: 4, level: "aggressive" }),
+  line(ago(40), 4, 0, { cost: 9, level: "burst" }),
+  line(ago(3), 4, 1, { cost: 2, level: "aggressive" }),
+];
+
+/** What it prints for those: low and moderate have the same idle cost to the cent, so they go by name. */
+const BY_LEVEL = `What the rented machines did
+
+               today    7 days   30 days
+Up (hours)      0.00     10.00     18.00
+With a run      0.00      3.00      4.00
+                   -       30%       22%
+Cost           $0.00     $3.50     $7.50
+Idle cost      $0.00     $2.50     $6.00
+
+By level, in the last 30 days
+
+             Up (hours)   With a run     Cost   Idle cost
+aggressive        12.00          17%    $6.00       $5.00
+low                4.00          50%    $1.00       $0.50
+moderate           2.00           0%    $0.50       $0.50
 `;
 
 /** Each row is a line that is left out, beside those that count. */
@@ -66,7 +99,8 @@ const asText = (lines: unknown[]) => lines.map((one) => `${JSON.stringify(one)}\
 
 /** Each row is the text of the file, or null for no file, and what the command prints. */
 const PRINTS: [what: string, text: string | null, stdout: string][] = [
-  ["the table, without the lines that don't count", `{"name":"rent-1"\n${asText([...COUNTED, ...LEFT_OUT.map(([, one]) => one)])}`, TABLE],
+  ["both tables, without the lines that don't count", `{"name":"rent-1"\n${asText([...COUNTED, ...LEFT_OUT.map(([, one]) => one)])}`, TABLE],
+  ["the levels by their idle cost and then by name", asText(LEVELS), BY_LEVEL],
   ["that none is counted yet with no file", null, NONE],
   ["that none is counted yet with only lines that don't count", asText(LEFT_OUT.map(([, one]) => one)), NONE],
 ];
@@ -93,7 +127,7 @@ test("hive rent usage with an argument is no command, so it prints the usage", a
   const { status, stdout, stderr } = await usage("today");
   assert.deepEqual([status, stdout], [2, ""]);
   assert.match(stderr, /^Usage:\n/);
-  assert.match(stderr, /\n  hive rent usage +\S/);
+  assert.match(stderr, /\n  hive rent usage +\S.*(\n {30}.*)*for each rent level/);
 });
 
 /** It is 09:00 on 14 December, by the local time of wherever the test runs. */
@@ -118,3 +152,7 @@ for (const [what, lines, ...sums] of PERIODS) {
     assert.deepEqual(got, sums);
   });
 }
+
+anyTest("a stretch over the start of the 30 days counts for its level for its part", () => {
+  assert.deepEqual(levelsAt([line(at(30, 21), 4, 2)] as Stretch[], NOW), [["low", { up: 1, busy: 0.5, cost: 1, idle: 0.5 }]]);
+});

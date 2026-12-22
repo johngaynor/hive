@@ -277,6 +277,8 @@ The sign-in needs these permissions, as a policy. The last lets it give the mach
 | `low` | each waiting run | 5 | 3 minutes |
 | `off` | nothing | 0 | none: it is given back at once |
 
+**To judge a level,** see what its idle machines cost, which [`hive rent usage`](#see-how-much-of-their-time-had-a-run) says for each level that machines were rented at in the last 30 days.
+
 **The spare of `aggressive` is one rented machine with no run, beyond those for the waiting runs,** so that the next run starts at once:
 
 - **It is there while a run waits or a rented machine has one,** and isn't given back for being idle meanwhile. When it takes a run, the dispatcher rents another one.
@@ -333,7 +335,7 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 
 ## See how much of their time had a run
 
-`hive rent usage` says for how long the rented machines were up, how much of that time they had a run, and what the rest cost:
+`hive rent usage` says for how long the rented machines were up, how much of that time they had a run, and what the rest cost, in all and for each [rent level](#let-hive-rent-by-itself):
 
 ```
 What the rented machines did
@@ -344,12 +346,23 @@ With a run      1.02      5.87      5.87
                  25%       24%       24%
 Cost           $0.53     $3.17     $3.17
 Idle cost      $0.40     $2.40     $2.40
+
+By level, in the last 30 days
+
+             Up (hours)   With a run     Cost   Idle cost
+aggressive        12.36           8%    $1.61       $1.48
+low               12.00          40%    $1.56       $0.92
 ```
 
 - **`Up (hours)`** is for how many hours the machines were up at a price, summed over all of them.
 - **`With a run`** is how many of those hours a machine had a run, however that ended. The line under it is that as a percent of the hours up, or `-` when there are none.
 - **`Cost`** is what the hours up cost.
 - **`Idle cost`** is how much of that was for the time with no run.
+
+**The table by level has the same figures for each level, in the last 30 days,** with `With a run` only as the percent. The level with the most idle cost comes first, and those with the same go by name.
+
+- **A machine counts at the level that held when its worker connected,** until it has left, also when you set another level meanwhile or rented it by hand.
+- **Only a level with time that counts in those 30 days has a row.** It is shown by the name that it had then, also when hive has no level of that name any more.
 
 A day begins at midnight by the local time, and `7 days` and `30 days` are today and the 6 or 29 days before it. A time that goes over midnight counts on each day for its part, with its runs and its cost spread evenly over it.
 

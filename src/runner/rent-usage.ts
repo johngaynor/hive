@@ -1,6 +1,7 @@
 // How much of their time the rented machines had a run, and what the time with
-// none cost, as hive rent usage prints it. It goes only by the lines that the
-// dispatcher adds to ~/.hive/rented.jsonl, so it needs neither that nor AWS.
+// none cost, in all and for each rent level, as hive rent usage prints it. It
+// goes only by the lines that the dispatcher adds to ~/.hive/rented.jsonl, so it
+// needs neither that nor AWS.
 
 import { table } from "./compute.ts";
 import { endedStretches, partSince, startOf } from "./rented.ts";
@@ -23,7 +24,7 @@ export interface Sums {
 }
 
 /** A line that says how long the machine had a run. */
-type Counted = Stretch & { busy: number };
+type Counted = Stretch & { busy: number; level: string };
 
 const secondsOf = ({ from, to }: Stretch) => (Date.parse(to) - Date.parse(from)) / 1000;
 
@@ -33,37 +34,58 @@ function isCounted(stretch: Stretch): stretch is Counted {
   return typeof busy === "number" && busy >= 0 && busy <= secondsOf(stretch) && Number.isInteger(runs) && (runs as number) >= 0 && typeof level === "string";
 }
 
-/** What the rented machines did by `now` in each period, or null when no line of the longest one says how long a machine had a run. A stretch counts in each period for its part. */
+/** What the machines did in those stretches from `start` on. A stretch counts for its part. */
+function sumsSince(start: number, counted: Counted[]): Sums {
+  const sums: Sums = { up: 0, busy: 0, cost: 0, idle: 0 };
+  for (const stretch of counted) {
+    const [part, seconds] = [partSince(start, stretch), secondsOf(stretch)];
+    sums.up += (part * seconds) / 3600;
+    sums.busy += (part * stretch.busy) / 3600;
+    sums.cost += part * stretch.cost;
+    sums.idle += part * stretch.cost * (1 - stretch.busy / seconds);
+  }
+  return sums;
+}
+
+/** What the rented machines did by `now` in each period, or null when no line of the longest one says how long a machine had a run. */
 export function usageAt(stretches: Stretch[], now: number): Sums[] | null {
   const counted = stretches.filter(isCounted);
   if (!counted.some((stretch) => partSince(startOf(LONGEST, now), stretch) > 0)) return null;
-  return PERIODS.map(([, days]) => {
-    const start = startOf(days, now);
-    const sums: Sums = { up: 0, busy: 0, cost: 0, idle: 0 };
-    for (const stretch of counted) {
-      const [part, seconds] = [partSince(start, stretch), secondsOf(stretch)];
-      sums.up += (part * seconds) / 3600;
-      sums.busy += (part * stretch.busy) / 3600;
-      sums.cost += part * stretch.cost;
-      sums.idle += part * stretch.cost * (1 - stretch.busy / seconds);
-    }
-    return sums;
-  });
+  return PERIODS.map(([, days]) => sumsSince(startOf(days, now), counted));
 }
+
+/** What the machines of each rent level did by `now` in the longest period, for the levels that have a line in it. The one with the most idle cost is first, and those with the same to the cent, as it is printed, go by name. */
+export function levelsAt(stretches: Stretch[], now: number): [level: string, sums: Sums][] {
+  const start = startOf(LONGEST, now);
+  const levels = new Map<string, Counted[]>();
+  for (const stretch of stretches.filter(isCounted)) {
+    if (partSince(start, stretch) > 0) levels.set(stretch.level, [...(levels.get(stretch.level) ?? []), stretch]);
+  }
+  const cents = ({ idle }: Sums) => Number(idle.toFixed(2));
+  return [...levels]
+    .map(([level, counted]): [string, Sums] => [level, sumsSince(start, counted)])
+    .sort(([a, its], [b, others]) => cents(others) - cents(its) || a.localeCompare(b, "en"));
+}
+
+const hours = (count: number) => count.toFixed(2);
+const dollars = (amount: number) => `$${amount.toFixed(2)}`;
+const percent = ({ up, busy }: Sums) => (up === 0 ? "-" : `${Math.round((busy / up) * 100)}%`);
 
 /** What hive rent usage prints. It throws a HiveError when the lines can't be read. */
 export function usageText(now = Date.now()): string {
-  const periods = usageAt(endedStretches(), now);
+  const stretches = endedStretches();
+  const periods = usageAt(stretches, now);
   if (periods === null) return "No rented machine's time has been counted yet. From now on, each one's is once it has left.";
   const row = (name: string, cell: (sums: Sums) => string) => [name, ...periods.map(cell)];
-  const dollars = (amount: number) => `$${amount.toFixed(2)}`;
-  const rows = [
+  const byPeriod = table([
     ["", ...PERIODS.map(([name]) => name)],
-    row("Up (hours)", ({ up }) => up.toFixed(2)),
-    row("With a run", ({ busy }) => busy.toFixed(2)),
-    row("", ({ up, busy }) => (up === 0 ? "-" : `${Math.round((busy / up) * 100)}%`)),
+    row("Up (hours)", ({ up }) => hours(up)),
+    row("With a run", ({ busy }) => hours(busy)),
+    row("", percent),
     row("Cost", ({ cost }) => dollars(cost)),
     row("Idle cost", ({ idle }) => dollars(idle)),
-  ];
-  return `What the rented machines did\n\n${table(rows)}`;
+  ]);
+  const levels = levelsAt(stretches, now).map(([level, sums]) => [level, hours(sums.up), percent(sums), dollars(sums.cost), dollars(sums.idle)]);
+  const byLevel = table([["", "Up (hours)", "With a run", "Cost", "Idle cost"], ...levels], [13, 13, 9, 12]);
+  return `What the rented machines did\n\n${byPeriod}\n\nBy level, in the last ${LONGEST} days\n\n${byLevel}`;
 }
