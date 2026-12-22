@@ -23,7 +23,7 @@
 // pixel.js draws, the Tests view, which runs.js draws, the Machines tab, which
 // machines.js draws, the Rented tab, which rented.js draws, the Factories tab, which
 // factories.js draws, and the row of tabs and icons that switches between those nine and your terminals, which views.js draws.
-// The Tests view, the terminals and the pixel hive have an icon there, and the others a tab.
+// The Dashboard, All spaces, Services and Rented have a word there, and the others an icon.
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
 //
