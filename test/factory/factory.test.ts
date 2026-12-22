@@ -597,6 +597,7 @@ const ROUTINES: [routine: string, step: string, agent: string, runs: RegExp, nev
   ["promises", "verify", "verifier", /Run no tests/, /hive/i, 0, 0, false],
   ["test-analysis", "analyse", "analyst", /Run `hive test` 3 times, and start all 3 runs at once/, null, 0, 30, false],
   ["doc-promises", "map", "mapper", /Run no tests/, /hive/i, 0, 0, true],
+  ["dead-code", "find", "finder", /Run no tests/, /hive/i, 0, 0, true],
 ];
 
 for (const [routine, step, agent, runs, never, pulls, uses, mayStart] of ROUTINES) {
