@@ -2,7 +2,8 @@
 // Herdr's Space tab: what its script, herdr/mods/hive/space.ts, prints of the
 // hive space that you are in, how the tab, space.js, draws that, and how the tab
 // adds a repo to the space and takes one out through repo.ts, and sets its
-// factory through space-set.ts, whose own tests are in space-set.test.ts.
+// factory and takes out a design's link through space-set.ts, whose own tests are
+// in space-set.test.ts.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -322,7 +323,7 @@ const UNREADABLE = { space: { ...BROKEN.space, designs: [{ kind: "system", link:
 /** What the tab says of ACME before its repos, then of its one repo, and then of its designs. */
 const ABOVE = ["Space", "Change…", "acme", "Space/acme", "/spaces/acme", "Has a CLAUDE.md, which each step of its cards is given", "Factory", "hive's factory default", "small", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", "Repos"];
 const API_SAYS = ["api", "LAB", "watch on", "Remove", "/code/api"];
-const BELOW = ["Add", "Designs", "system", LINK, "Saved 2026-12-19 16:46 UTC", "prototypes", EARLIER, "Not saved"];
+const BELOW = ["Add", "Designs", "system", LINK, "Saved 2026-12-19 16:46 UTC", "Remove", "prototypes", EARLIER, "Not saved", "Remove"];
 const ACME_SAYS = [...ABOVE, ...API_SAYS, ...BELOW];
 const ACME_RED = ["can't be used", "- factory.yaml: isn't YAML", "- steps: has none"];
 /** ACME with these repos instead. */
@@ -366,7 +367,7 @@ const DRAWS: [what: string, more: object, reads: object[], texts: string[], red:
   ["a repo whose team can't be read", {}, having([{ ...ONE_REPO[0], team: null, teamProblem: "issues is wrong" }]), [...ABOVE, "api", "watch on", "Remove", "/code/api", "Couldn't read the team: issues is wrong", ...BELOW], [...ACME_RED, "Couldn't read the team: issues is wrong"]],
   ["a repo whose watch can't be read", {}, having([{ ...ONE_REPO[0], watch: watchIs("api", null, "EISDIR") }]), [...ABOVE, "api", "LAB", "Remove", "/code/api", "Couldn't read the watch of api: EISDIR", ...BELOW], [...ACME_RED, "Couldn't read the watch of api: EISDIR"]],
   ["a space whose repos/ can't be read", {}, having([], { reposProblem: "EACCES" }), [...ABOVE, "Couldn't read the repos: EACCES", ...BELOW], [...ACME_RED, "Couldn't read the repos: EACCES"]],
-  ["a design whose files can't be read", {}, [says(UNREADABLE)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Use", "Repos", "No repos.", "Add", "Designs", "system", LINK, "Can't be read", "- EACCES: permission denied, scandir '/spaces/acme/design/system'", "prototypes", "None named"], [REASON, "Can't be read", "- EACCES: permission denied, scandir '/spaces/acme/design/system'"]],
+  ["a design whose files can't be read", {}, [says(UNREADABLE)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Use", "Repos", "No repos.", "Add", "Designs", "system", LINK, "Can't be read", "Remove", "- EACCES: permission denied, scandir '/spaces/acme/design/system'", "prototypes", "None named"], [REASON, "Can't be read", "- EACCES: permission denied, scandir '/spaces/acme/design/system'"]],
   ["a folder in no space", { kept: told("s1", null) }, [says({ space: null })], ["This folder is in no hive space.", "New space…"], []],
   ["a read that hasn't ended", {}, [], ["Looking…"], []],
   ["a failed read with nothing shown before", {}, [FAILS], [FAILED], [FAILED]],
@@ -391,7 +392,7 @@ for (const [what, more, reads, texts, red] of DRAWS) {
   });
 }
 
-/** Each row is how the system design stands in the space, what its hive.yaml says, what was saved, and what the design's row in the tab then says. */
+/** Each row is how the system design stands in the space, what its hive.yaml says, what was saved, and what the design's row in the tab then says before its Remove, which it has when it has a link. */
 const NOT_SAVED: [what: string, file: string, save: (space: string) => void, texts: string[]][] = [
   ["named and never saved", naming(LINK), () => {}, ["system", LINK, "Not saved"]],
   ["saved from an earlier link, with its files still there", naming(LINK), (space) => saveSystem(space, EARLIER), ["system", LINK, "Not saved"]],
@@ -410,7 +411,7 @@ for (const [what, file, save, texts] of NOT_SAVED) {
     const { see, answer } = await tab();
     see();
     await answer(says(printed("acme", "/")));
-    assert.deepEqual(drawn(see().ids.get("space-design-system")).texts.map(({ text }) => text), texts);
+    assert.deepEqual(drawn(see().ids.get("space-design-system")).texts.map(({ text }) => text), texts.includes(LINK) ? [...texts, "Remove"] : texts);
   });
 }
 
@@ -714,15 +715,91 @@ test("why a factory can't be used shows under its row, and under all of them onc
   assert.deepEqual(section(), rows);
 });
 
-test("while a change is applied in the Space tab, no button of the factories and the repos takes a click, also not as it was drawn before, and the square blinks", async () => {
+const KEEP_COPY = "Cards under way keep their copy.";
+const SYSTEM_ROW = ["system", LINK, "Saved 2026-12-19 16:46 UTC", "Remove"];
+const PROTOTYPES_ROW = ["prototypes", EARLIER, "Not saved", "Remove"];
+/** What space-set.ts prints of a design's `link` that goes. */
+const goes = (kind: string, link: string, written = false) => says({ space: "acme", folder: "/spaces/acme", written, hiveYaml: { removed: [`  ${kind}: ${link}`], added: [] }, links: { made: [], removed: [] }, untouched: [] });
+/** What the tab says in what has that id. */
+const textsOf = (it: { see: () => any }, id: string): string[] => drawn(it.see().ids.get(`space-${id}`)).texts.map(({ text }) => text);
+
+test("Remove on a design in the Space tab shows the line that would go under the row, Apply takes the link out and reads the space again at once, and the row then says that cards keep their copy until the tab is left", async () => {
+  const it = await choosing();
+  const rows = () => [textsOf(it, "design-system"), textsOf(it, "design-prototypes")];
+  const repos = textsOf(it, "repos");
+  it.click("design-system-remove");
+  assert.deepEqual(rows(), [[...SYSTEM_ROW, "Looking…", "Cancel"], PROTOTYPES_ROW]);
+  assert.deepEqual(textsOf(it, "repos"), repos);
+  await it.endLast(goes("system", LINK));
+  const look = [`-   system: ${LINK}`, "Apply", "Cancel"];
+  assert.deepEqual(rows(), [[...SYSTEM_ROW, ...look], PROTOTYPES_ROW]);
+  assert.deepEqual(textsOf(it, "repos"), repos, "the look is only under its own row");
+  assert.deepEqual(it.sets(), ["look design acme system remove"]);
+
+  it.click("look-apply");
+  assert.deepEqual(rows()[0], [...SYSTEM_ROW, look[0], "Applying…", "Cancel"]);
+  assert.deepEqual(it.sets(), ["look design acme system remove", "apply design acme system remove"]);
+  assert.equal(it.reads(), 1);
+  await it.endLast(goes("system", LINK, true));
+  assert.equal(it.reads(), 2, "it reads at once");
+  const without = says({ space: { ...ACME.space, designs: [{ kind: "system" }, ACME.space.designs[1]] } });
+  await it.endLast(without);
+  const gone = ["system", "None named", KEEP_COPY];
+  assert.deepEqual(rows(), [gone, PROTOTYPES_ROW]);
+  assert.deepEqual(textsOf(it, "repos"), repos, "with no line on the watch");
+  it.tick();
+  await it.endLast(without);
+  assert.deepEqual(rows(), [gone, PROTOTYPES_ROW], "another read leaves the line");
+
+  it.click("design-prototypes-remove");
+  await it.endLast(goes("prototypes", EARLIER));
+  assert.deepEqual(rows()[0], gone, "another look leaves the line");
+  it.click("look-apply");
+  await it.endLast(goes("prototypes", EARLIER, true));
+  await it.endLast(says({ space: { ...ACME.space, designs: UNNAMED } }));
+  assert.deepEqual(rows(), [gone, ["prototypes", "None named", KEEP_COPY]]);
+
+  world.layout = DASHBOARD;
+  it.see();
+  world.layout = { ...DASHBOARD, active: "space" };
+  assert.deepEqual(rows(), [["system", "None named"], ["prototypes", "None named"]]);
+});
+
+test("a look at a design closes one at a factory in the Space tab and the other way round, also before it has its lines", async () => {
+  const it = await choosing();
+  await it.lookAtDocs();
+  it.click("design-system-remove");
+  assert.deepEqual([it.row(1), textsOf(it, "design-system")], [DOCS, [...SYSTEM_ROW, "Looking…", "Cancel"]]);
+  it.click("factory-1-use");
+  assert.deepEqual([it.row(1), textsOf(it, "design-system")], [[...DOCS, "Looking…", "Cancel"], SYSTEM_ROW]);
+  await it.answer(goes("system", LINK));
+  assert.deepEqual([it.row(1), textsOf(it, "design-system")], [[...DOCS, "Looking…", "Cancel"], SYSTEM_ROW], "its late answer is dropped");
+});
+
+test("why a design's link can't be taken out shows in red under its row, and under the section once the rows are gone", async () => {
+  const it = await choosing();
+  const why = "The space acme names no system design, so nothing was written.";
+  it.click("design-system-remove");
+  await it.endLast(says({ refused: why }));
+  assert.deepEqual(textsOf(it, "design-system"), [...SYSTEM_ROW, why, NOTHING, "Close"]);
+  assert.deepEqual(drawn(it.see().ids.get("space-design-system")).texts.filter(({ color }) => color === "ansi1").map(({ text }) => text), [why]);
+  it.tick();
+  const { designs: _, ...space } = ACME.space;
+  await it.endLast(says({ space: { ...space, designsProblem: "hive.yaml can't be used" } }));
+  assert.deepEqual(textsOf(it, "designs"), ["Designs", "hive.yaml can't be used", why, NOTHING, "Close"]);
+  it.click("look-close");
+  assert.deepEqual(textsOf(it, "designs"), ["Designs", "hive.yaml can't be used"]);
+});
+
+test("while a change is applied in the Space tab, no button of the factories, the repos and the designs takes a click, also not as it was drawn before, and the square blinks", async () => {
   const it = await choosing();
   await it.lookAtDocs();
   const { ids: before } = it.see();
   it.click("look-apply");
   const { ids } = it.see();
-  const buttons = ["factory-1-use", "factory-2-use", "look-apply", "look-close", "add", "repo-0-remove"].map((id) => `space-${id}`);
+  const buttons = ["factory-1-use", "factory-2-use", "look-apply", "look-close", "add", "repo-0-remove", "design-system-remove"].map((id) => `space-${id}`);
   assert.deepEqual(buttons.filter((id) => "click" in ids.get(id)), []);
-  assert.deepEqual(buttons.map((id) => ("alpha" in ids.get(id) ? ids.get(id).alpha : 1)), [0.45, 0.45, 1, 0.45, 0.45, 0.45], "the others wait");
+  assert.deepEqual(buttons.map((id) => ("alpha" in ids.get(id) ? ids.get(id).alpha : 1)), [0.45, 0.45, 1, 0.45, 0.45, 0.45, 0.45], "the others wait");
   it.view.box.set_value("/code/web");
   const asked = world.asked.length;
   for (const id of buttons) before.get(id).click({}, context());
