@@ -87,6 +87,64 @@ When hive reads a factory, or a routine, a file of it that is there and can't be
 
 **Which factories and routines there are is settled before that.** Of those that hive ships, in `factories/` and `routines/` of its own checkout, hive knows only the ones whose `factory.yaml` it can find. So one in a closed folder, or whose `factory.yaml` is a link that leads nowhere, is left out with no problem told. A space's own are the folders in its `factories/`, so a link there that leads nowhere is none.
 
+## Parameters of a prompt
+
+A prompt can declare parameters: places in its text that something else could fill, each with a default. **The way to declare them is Warp's, and not the spec's.** The Open Factory Spec has `params` to fill a parameter, and doesn't say how a prompt declares one. The tags here are those of Warp's public [warpdotdev/factory-components](https://github.com/warpdotdev/factory-components), as its `docs/maintaining.md` gives them:
+
+```
+<slot name="additional_instructions" description="More instructions for this step."/>
+
+<slot name="commit_message" description="How a commit message is written.">
+<default>
+Write a Conventional Commits message.
+</default>
+</slot>
+
+<choice name="issue_link" default="link_only" description="Whether the pull request closes the issue.">
+<when value="link_only" description="Give the link alone.">
+Put no word such as `Closes` before it.
+</when>
+<when value="closes" description="Close the issue on merge.">
+Put `Closes` before it.
+</when>
+</choice>
+```
+
+They work in the prompt of a step, in a file or in `factory.yaml`, and in the text of a `worker.md`, of a factory and of a routine alike. In a gate's `prompt`, or a step's `inputs` or `outputs`, they are plain text.
+
+**The agent reads the default of each parameter, and never a tag:**
+
+- **A slot** gives what is in its `<default>`, or nothing when it has none.
+- **A choice** gives what is in the `<when>` that its `default` names, and nothing of the others.
+- **All other text stays as it is,** but for blank space at the start and the end of the prompt, which hive takes off as ever. A parameter that gives nothing takes its lines out, and leaves one blank line where there was one on each side of it.
+
+hive can't fill a parameter with anything else yet, so it [refuses `params`](#what-hive-refuses-of-020).
+
+**How the tags are written:**
+
+- **Each tag is on a line of its own,** whole, and can be indented, as under a list item. After other text, a list marker or a backtick, it is plain text.
+- **A placeholder is plain text too,** such as a line that starts with `<default branch>` or `<when it fails>`: one of the four names in lowercase, then only other words up to its `>`. With a `=` after one of the words, a `/>` at its end, or no `>` on the line, hive takes it for a tag, and says so when it can't read it.
+- **A slot needs a `name`,** a choice a `name` and a `default`, and each `<when>` a `value`, in quotes. A `description` can be left out. hive passes over any other attribute.
+- **A `<default>` or a `<when>` can be empty,** also as `<default/>` or `<when value="none"/>`. Nothing can be nested in one.
+- **A tag in a code block is a tag there too.** Nothing public says how Warp reads one, so this is hive's own choice. To show a tag as text, put something before it on its line.
+
+A wrong declaration is a problem of the factory, listed with those of its steps and workers, so no card starts with it. Before each comes where it is: the prompt's file, such as `stages/pr.md`, `workers/<name>/worker.md`, or `factory.yaml <step>` for a prompt written there. A file that two steps share has each problem once.
+
+| When | Problem |
+| -- | -- |
+| A choice's `default` names none of its values | `stages/pr.md: its choice issue_link has the default open, which is none of its values` |
+| Two parameters of one prompt have the same name, also a slot and a choice, or a shared worker's and that of the worker that extends it | `stages/pr.md: it declares issue_link twice` |
+| Two `<when>` of a choice have the same value | `stages/pr.md: its choice issue_link has the value closes twice` |
+| A slot or a choice has no `name`, a choice no `default`, or a `<when>` no `value`, also when it is empty | `stages/pr.md: its tag <slot description="More."/> has no name`, or `has no default` or `has no value` |
+| A tag is never closed | `stages/pr.md: its tag <slot name="commit_message"> is never closed` |
+| A closing tag has no opening one | `stages/pr.md: its tag </slot> has no opening one` |
+| A tag is inside a `<default>` or a `<when>` | `stages/pr.md: its tag <slot name="more"/> is inside <default>, which can only have text in it` |
+| Another tag than `<default>` is right inside a slot, or than `<when>` inside a choice | `stages/pr.md: its tag <slot name="more"/> is inside <slot name="commit_message">, which can only have <default> in it` |
+| A `<default>` is in no slot, or a `<when>` in no choice | `stages/pr.md: its tag <default> is in no <slot>` |
+| A slot has two `<default>` | `stages/pr.md: its slot commit_message has more than one <default>` |
+| There is text in a slot outside its `<default>`, or in a choice outside its `<when>`, which no agent would read | `stages/pr.md: its slot commit_message has text outside its <default>: `, and then the first line of it |
+| A line that starts with a tag has other text or another tag on it, or the tag isn't whole, such as one over two lines, a value with no quotes or a word with no value, as in `<slot required name="more"/>` | `stages/pr.md: a tag must be whole and alone on its line, which this isn't: `, and then the line |
+
 ## Imports
 
 A factory, or a routine, can name shared parts in a git repo, in an import file: `imports/<alias>.yaml` or `imports/<alias>.yml` in its folder. The name of the file without its ending is the import's alias.
@@ -122,11 +180,14 @@ workers: { include: [foreman, reviewer] }
 
 ### Fetching them
 
-`hive imports <folder>` fetches what the factory or routine in that folder imports, and prints where each import is, in the order of their aliases:
+`hive imports <folder>` fetches what the factory or routine in that folder imports, and what those factories import in turn, at any depth. It prints a line for each import, with the import file that names it and where it is:
 
 ```
-base: johngaynor/hive-factories at 131a6e04ef01c287967a0470a55a9cf48b05b907, its folder factories/default, in /Users/you/.hive/sources/exact/github.com/johngaynor/hive-factories/131a6e04ef01c287967a0470a55a9cf48b05b907
+imports/base.yaml: acme/parts at 5f0c3e1d2b4a69788796a5b4c3d2e1f00f1e2d3c, its folder factories/strict, in /Users/you/.hive/sources/exact/github.com/acme/parts/5f0c3e1d2b4a69788796a5b4c3d2e1f00f1e2d3c
+imports/base.yaml: acme/parts at 5f0c3e1d2b4a69788796a5b4c3d2e1f00f1e2d3c: imports/more.yaml: johngaynor/hive-factories at 131a6e04ef01c287967a0470a55a9cf48b05b907, its folder factories/default, in /Users/you/.hive/sources/exact/github.com/johngaynor/hive-factories/131a6e04ef01c287967a0470a55a9cf48b05b907
 ```
+
+Here `factories/strict` of `acme/parts` has an `imports/more.yaml` of its own. The line of an import in it comes right after that of the import that leads to it, and starts with the chain to it: each import file on the way, with its repo and commit. The imports of one factory are in the order of their aliases.
 
 - **Each commit has a folder of its own,** `~/.hive/sources/exact/github.com/<owner>/<repo>/<sha>/`, with the files of that commit and no `.git`. git fetches it from `https://github.com/<owner>/<repo>.git`, without its submodules, into a folder beside that one, which gets its name only once all the files are there. Each file has the bytes that the commit has, whatever your git settings and the repo's `.gitattributes` say of filters, line ends, `$Id$` and encodings. So a file in Git LFS comes as its pointer. An older hive kept its commits in `~/.hive/sources/github.com/`, where those settings could change the files. hive no longer uses that folder, so you can delete it.
 - **What is fetched once isn't fetched again.** hive uses the folder that is there, with no git and no network.
@@ -137,9 +198,9 @@ base: johngaynor/hive-factories at 131a6e04ef01c287967a0470a55a9cf48b05b907, its
 - **Such a stall adds up.** Each import that isn't fetched yet can take about a minute and a half, one after the other, each time that hive expands the factory. So two of them can hold a pass of the watch for about three minutes. The imports of an import count too, and hive knows of them only once that one is fetched. So with GitHub down, a chain stops at its first commit that isn't fetched yet, after about a minute and a half. When each is answered only on its last try, a chain of three holds a pass for about four and a half minutes. What was fetched is kept, so the next pass asks only for the rest. `hive factories` and Herdr's Factories and All spaces tabs expand every space's own factories, and the one that a space uses twice. For cards under way, a pass tries each factory that it can't expand only once, however many cards go through it.
 - **To show a card under way, or the tests that it runs, Herdr never fetches what the card's factory imports,** since it reads them again and again. While such an import isn't fetched, the card is stuck there, and its text is the first problem of its factory, such as `<folder> can't be used: <file>: <sha> of <owner>/<repo> isn't fetched yet`. That stays so until something else has fetched it, such as a pass of the watch or `hive resume`. What the tabs expand of each space's own factories, as said above, does fetch.
 - **When hive can't make, read or write its folders there,** such as with a file in the place of one, the problem is `<file>: hive can't keep <owner>/<repo> in ~/.hive/sources: `, and then why.
-- **With a problem, it says `<folder>'s imports can't be used:`,** lists each one, and exits with 1. It fetches nothing while any import file has a problem.
+- **With a problem, it says `<folder>'s imports can't be used:`,** lists each one, and exits with 1. A problem of an inner import file comes after the chain that leads to it, in the words that `hive expand` has for it. The command fetches none of the imports of a factory while any of that factory's own import files has a problem, but goes on with the other factories.
 - **With no import files,** it says `<folder> imports nothing.`
-- **It fetches only the folder's own imports,** and not those that an imported factory has itself. hive fetches these when it expands the factory.
+- **It follows each chain to its end,** which is a factory with no import files. It goes no further, with a problem, at an imported factory where an import file, or `imports` itself, is a link, and at one with an import that [comes back to a factory that the chain has already been through](#what-a-factory-can-extend). In `<folder>` itself, it follows such a link, since the files there are your own.
 - **It doesn't read `factory.yaml`,** so it also works on a factory that `hive show` refuses.
 - **It isn't needed before a card starts,** since hive fetches what isn't there yet whenever it expands a factory, as the next part says.
 - **git asks for no name or password,** neither in the terminal nor through an askpass program. For a repo that needs a sign-in, it takes one that your credential helper has saved, and with none the fetch fails.
