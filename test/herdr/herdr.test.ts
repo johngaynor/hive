@@ -707,6 +707,14 @@ test("from the folder of a space with two repos, the panel has the cards of both
   assert.equal(inRepo.across, null);
 });
 
+/** Puts in place of `checkout` a clone of an origin with no commit yet, as of a repo just made on GitHub. */
+function cloneEmpty(checkout: string): void {
+  const folder = path.dirname(checkout);
+  rmSync(checkout, { recursive: true });
+  git(folder, "init", "--quiet", "--bare", "empty.git");
+  git(folder, "clone", "--quiet", path.join(folder, "empty.git"), checkout);
+}
+
 /** Each row is the hive.yaml of each of a space's two repos, on origin's default branch, or null for none, the teams whose issues the panel then lists, why it can't tell the team of api, or null when it can, and what else is so of the two repos, given their main folders. */
 const TEAMS: [what: string, api: string | null, own: string | null, teams: string[], why?: RegExp | null, make?: (t: TestContext, api: string, own: string) => void][] = [
   ["a team each", "issues: LAB\n", "issues: WEB\n", ["LAB", "WEB"]],
@@ -715,7 +723,17 @@ const TEAMS: [what: string, api: string | null, own: string | null, teams: strin
   ["no issues and no file", "commands: []\n", null, []],
   ["a team each, and are in another space too", "issues: LAB\n", "issues: WEB\n", ["LAB", "WEB"], null, (t, api, own) => [api, own].forEach((repo) => inSpace(t, repo, { name: "beta" }))],
   ["a team each, one with no origin any more", "issues: LAB\n", "issues: WEB\n", ["WEB"], null, (_, api) => git(api, "remote", "remove", "origin")],
-  ["a team each, one with no default branch of origin here", "issues: LAB\n", "issues: WEB\n", ["WEB"], /git remote set-head origin --auto/, (_, api) => git(api, "remote", "set-head", "origin", "--delete")],
+  ["a team each, one with no default branch of origin here", "issues: LAB\n", "issues: WEB\n", ["WEB"], /^git doesn't know origin's default branch in \S+\/repo\. Run there: git fetch origin && git remote set-head origin --auto$/, (_, api) => git(api, "remote", "set-head", "origin", "--delete")],
+  ["a team each, one cloned while its origin had no commit", "issues: LAB\n", "issues: WEB\n", ["WEB"], null, (_, api) => cloneEmpty(api)],
+  ["a team each, one whose origin was never fetched, and may have no commit", "issues: LAB\n", "issues: WEB\n", ["WEB"], /^git knows no branch of origin in \S+\/repo\. Push a first commit if origin has none\. Then run there: git fetch origin && git remote set-head origin --auto$/, (_, api) => {
+    const origin = git(api, "remote", "get-url", "origin");
+    git(api, "remote", "remove", "origin");
+    git(api, "remote", "add", "origin", origin);
+  }],
+  ["a team each, one whose newest commit from origin git can't read", "issues: LAB\n", "issues: WEB\n", ["WEB"], /^fatal: /, (_, api) => {
+    const commit = git(api, "rev-parse", "refs/remotes/origin/HEAD");
+    rmSync(path.join(api, ".git/objects", commit.slice(0, 2), commit.slice(2)));
+  }],
   ["what isn't YAML and a team", "issues: [\n", "issues: WEB\n", ["WEB"], /it isn't YAML/],
   ["a key that hive doesn't know and a team", "issues: LAB\nteam: LAB\n", "issues: WEB\n", ["WEB"], /hive doesn't know the key team/],
   ["what is no team's key and no file", "issues: web\n", null, [], /issues has to be github, or a team's key/],

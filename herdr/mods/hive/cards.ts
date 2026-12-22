@@ -31,7 +31,7 @@ import { standsHere } from "../../../src/runner/stands.ts";
 import { HiveError, saidBy } from "../../../src/error.ts";
 import { SpacesUnread, linkedRepos, openedRepos, repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
 import type { LinkedRepo, OtherRepo } from "../../../src/space/space.ts";
-import { checkoutOf, works } from "../../../src/git/git.ts";
+import { checkoutOf, git, works } from "../../../src/git/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
 import type { Run } from "../../../src/card/run-types.ts";
@@ -252,11 +252,20 @@ function acrossOf(folder: string, closed: UnreadRepo[]): Across {
   return { folder, teams: [...teams], repos, unread };
 }
 
-/** The same as placeOf, for a repo of a space with several. One with no origin names no place, since no run starts in it. It throws when the repo's place can't be told, also when origin's default branch isn't known here, and then says what to do. */
+/**
+ * The same as placeOf, for a repo of a space with several. One with no origin, or whose origin had no commit when it was
+ * cloned and hasn't been fetched from since, names no place, since no run starts in it. It throws when the repo's place
+ * can't be told, also when origin's default branch isn't known here, and then says what to do.
+ */
 function placeAcross(repo: string): string | null {
-  if (works(repo, "rev-parse", "--verify", "--quiet", `${ORIGIN_HEAD}^{commit}`)) return placeOf(repo);
+  // Only whether the ref is there: when git can't read its commit, placeOf throws what git says of that.
+  if (works(repo, "rev-parse", "--verify", "--quiet", ORIGIN_HEAD)) return placeOf(repo);
   if (!hasOrigin(repo)) return null;
-  throw new HiveError(`git doesn't know origin's default branch in ${repo}. Run there: git fetch origin && git remote set-head origin --auto`);
+  const setHead = "git fetch origin && git remote set-head origin --auto";
+  if (git(repo, "for-each-ref", "--count=1", "refs/remotes/origin") !== "") throw new HiveError(`git doesn't know origin's default branch in ${repo}. Run there: ${setHead}`);
+  // A clone of an origin with no commit has a branch that follows origin's, though there is none of origin's here. After git remote add there is neither, so then origin may just not have been fetched.
+  if (works(repo, "config", "--local", "--get-regexp", "^branch\\..*\\.remote$", "^origin$")) return null;
+  throw new HiveError(`git knows no branch of origin in ${repo}. Push a first commit if origin has none. Then run there: ${setHead}`);
 }
 
 /** Of a space's folder, its one repo, or why it has none, which hive says as a HiveError, with those that git opens when they are several. `unread` has those that git can't open, which hive doesn't count when it looks for the one. Null when the folder is no space's. */
