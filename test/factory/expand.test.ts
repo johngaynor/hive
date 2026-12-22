@@ -446,17 +446,6 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: (sha) => inner(sha, `imports/more.yaml: it can't be read: EACCES: permission denied, open '${importedAt(sha)}/imports/more.yaml'`),
     },
   ],
-  [
-    "imports a factory that imports a commit that can't be fetched",
-    {
-      shared: (factory) => void withImports(factory, { "more.yaml": `source: acme/parts@${"0".repeat(40)}\n` }),
-      problems: (sha) => {
-        const fetched = fetchImport(readImports(importedAt(sha)).imports[0]!); // Which ends with git's own words.
-        assert.ok("problem" in fetched && fetched.problem.startsWith(`imports/more.yaml: git couldn't fetch ${"0".repeat(40)} of acme/parts: `));
-        return inner(sha, fetched.problem);
-      },
-    },
-  ],
   ["imports a factory whose blueprint extends what isn't there", { shared: blueprint("more/default"), problems: (sha) => inner(sha, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml") }],
   [
     "imports a factory with params in its blueprint",
@@ -651,6 +640,22 @@ for (const [what, { shared, local, problems }] of WRONG) {
     assert.deepEqual(kept(), []);
   });
 }
+
+// Not a row of WRONG, since what git says at the end can differ from one fetch to the next.
+test("a commit that an imported factory imports and that can't be fetched is the one problem, after the chain that leads to it", (t) => {
+  const missing = "0".repeat(40);
+  const { folder, sha } = strictOf(t, (factory) => void withImports(factory, { "more.yaml": `source: acme/parts@${missing}\n` }));
+  assert.throws(() => expanded(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    const [problem = "", ...more] = error.problems;
+    const [start] = inner(sha, `imports/more.yaml: git couldn't fetch ${missing} of acme/parts: `) as [string];
+    assert.equal(problem.slice(0, start.length), start);
+    assert.match(problem.slice(start.length), /^\S.*$/, "one line of git's");
+    assert.deepEqual(more, []);
+    return true;
+  });
+  assert.deepEqual(kept(), []);
+});
 
 /** Makes a factory in `folder` that extends the blueprint `name` of the repo's factories/<name> at `sha`, and selects `workers` there. */
 function over(folder: string, sha: string, name: string, workers = "foreman, reviewer"): string {
