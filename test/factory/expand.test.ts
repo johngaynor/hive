@@ -250,6 +250,39 @@ for (const [what, written, plain] of STAFFED) {
   });
 }
 
+/** Each row is what a factory has beside its `extends`, the blueprint's worker that it then has, the worker of each stage whose worker isn't that one, and what is changed in the import first. */
+const REPLACED: [what: string, changes: object, main: string, others: Record<string, string>, shared?: (factory: string) => void][] = [
+  ["the blueprint's own worker", { workers: { foreman: "lead" } }, "lead", { review: "reviewer" }],
+  ["another worker, by the alias of an import", { workers: { reviewer: "base/foreman" } }, "foreman", {}],
+  ["a worker that staffing gave a stage to", { staffing: { review: "foreman" }, workers: { foreman: "lead" } }, "lead", {}],
+  [
+    "a worker that staffing took a stage from",
+    { staffing: { plan: "reviewer" }, workers: { foreman: "lead" } },
+    "lead",
+    { plan: "reviewer", review: "reviewer" },
+    (factory) => {
+      const file = path.join(factory, "factory.yaml");
+      writeFileSync(file, readFileSync(file, "utf8").replace(/(\n {4}plan:\n[^]*?) {6}x-may: change\n/, "$1")); // Or only the blueprint's worker could have the stage.
+    },
+  ],
+  ["each of two workers by the other", { workers: { foreman: "reviewer", reviewer: "foreman" } }, "reviewer", { review: "foreman" }],
+];
+for (const [what, changes, main, others, shared] of REPLACED) {
+  test(`a factory whose workers replace ${what} expands to one with its workers so changed, and nothing else`, (t) => {
+    const { folder } = strictOf(t, shared);
+    writeWorker(folder, "lead", "description: Leads.", "Lead.");
+    const before = parse(readFileSync(path.join(expanded(folder), "factory.yaml"), "utf8")).blueprint;
+    writeFileSync(path.join(folder, "factory.yaml"), stringify({ ...parse(extending()), blueprint: { extends: "base/default", ...changes } }));
+    const plain = expanded(folder);
+    before.worker = main;
+    for (const [stage, was] of Object.entries<Record<string, unknown>>(before.stages)) was.worker = others[stage] ?? main;
+    assert.deepEqual(parse(readFileSync(path.join(plain, "factory.yaml"), "utf8")).blueprint, before);
+    const { mainAgent, steps } = readFactory(plain);
+    assert.equal(mainAgent, main);
+    for (const [stage, { agent }] of Object.entries(steps)) assert.equal(agent, others[stage] ?? main, stage);
+  });
+}
+
 /** The gates of a blueprint's stages as factory.yaml has them, by the stage and then the gate, with no entry for a stage that has none. */
 type Gates = Record<string, Record<string, Record<string, string>>>;
 
@@ -320,6 +353,8 @@ const write = (file: string, text: string) => (folder: string) => writeFileSync(
 const blueprint = (from: string, more = "") => write("factory.yaml", extending(from).replace(/ }\n$/, `${more} }\n`));
 /** Has the factory extend the shared blueprint with `gives` as its staffing. */
 const staffing = (gives: string) => blueprint("base/default", `, staffing: { ${gives} }`);
+/** Has the factory extend the shared blueprint with `replaces` as its workers, and `more` beside that. */
+const replacing = (replaces: string, more = "") => blueprint("base/default", `${more}, workers: { ${replaces} }`);
 const imports = (blueprints: string, workers?: string) => (folder: string, sha: string) => void withImports(folder, { "base.yaml": importing(sha, blueprints, workers) });
 const reviewer = (settings: string) => (folder: string) => writeWorker(folder, "reviewer", settings, "Be strict.");
 const swapped = (from: string, to: string) => (folder: string) => swap(folder, "factory.yaml", from, to);
@@ -452,11 +487,23 @@ const WRONG: [what: string, wrong: Wrong][] = [
   [
     "gives steps to workers that may be in an import file with a problem",
     {
-      local: (folder) => { withImports(folder, { "base.yaml": importing("main") }); staffing("review: base/strict, plan: strict")(folder); },
+      local: (folder) => { withImports(folder, { "base.yaml": importing("main") }); replacing("reviewer: base/strict, foreman: strict", ", staffing: { review: base/strict, plan: strict }")(folder); },
       problems: () => [`${BASE}: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`],
     },
   ],
   ["gives a step to a worker that may be in a workers that can't be read", { local: (folder) => { workersIsFile(folder); staffing("review: strict")(folder); }, problems: (_, folder) => [`${NOT_A_FOLDER} '${folder}/workers'`] }],
+  // Whom it puts in the place of the shared blueprint's workers.
+  ...([
+    ["replace one that no stage has", "auditor: foreman", ["blueprint: its workers names auditor, which no stage of base/default has as its worker"]],
+    ["replace one that staffing took the only stage from", "reviewer: foreman", ["blueprint: its workers names reviewer, which no stage of base/default has as its worker"], ", staffing: { review: foreman }"],
+    ["replace one that isn't there, which staffing gives a stage to", "strict: foreman", [`blueprint: its staffing gives review to base/strict, and ${BASE} doesn't select the worker strict`], ", staffing: { review: base/strict }"],
+    ["replace one of the spec's own", "warp/acme/reviewer: foreman", ["blueprint: its workers names warp/acme/reviewer, and hive has none of the spec's own parts"]],
+    ["put in one that isn't there", "reviewer: strict", ["blueprint: its workers puts strict in the place of reviewer, and there is no worker strict"]],
+    ["put in one of an import that isn't there", "reviewer: other/strict", ["blueprint: its workers puts other/strict in the place of reviewer, and there is no imports/other.yaml"]],
+    ["put in one that the import doesn't select", "reviewer: base/strict", [`blueprint: its workers puts base/strict in the place of reviewer, and ${BASE} doesn't select the worker strict`]],
+    ["put in a number", "reviewer: 1", ["blueprint.workers.reviewer: must be string"]],
+    ["put in one at a version", "reviewer: strict@1", [String.raw`blueprint.workers.reviewer: must match pattern "^[^/@\\\r\n]+(/[^/@\\\r\n]+)?$"`]],
+  ] as [string, string, string[], string?][]).map(([what, replaces, problems, more]): [string, Wrong] => [`has workers that ${what}`, { local: replacing(replaces, more), problems: () => problems.map((problem) => `factory.yaml ${problem}`) }]),
   // The fetch and the import file, whose own problem is all that is said.
   ["has an import file with a problem", { local: (folder) => void withImports(folder, { "base.yaml": importing("main") }), problems: () => [`${BASE}: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`] }],
   ["imports a folder that isn't in the repo", { local: (folder, sha) => void withImports(folder, { "base.yaml": importing(sha).replace(IN, "more/default") }), problems: (sha) => [`${BASE}: acme/parts at ${sha} has no folder more/default`] }],
@@ -472,10 +519,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ...["warp/default", "warp/default@1", "team/default"].map((from): [string, Wrong] => [`extends ${from}`, { local: blueprint(from), problems: () => [`factory.yaml blueprint: it extends ${from}, and hive has none of the spec's own parts`] }]),
   ["has a worker that extends one of the spec's own", { local: reviewer("extends: warp/roster/reviewer@1"), problems: () => ["workers/reviewer: it extends warp/roster/reviewer@1, and hive has none of the spec's own parts"] }],
   ["has staffing.foreman in its blueprint", { local: staffing("foreman: strict"), problems: () => ["factory.yaml blueprint: it has staffing.foreman, which hive can't read yet"] }],
-  ...Object.entries({ params: "{ plan: { depth: deep } }", workers: "{ reviewer: foreman }" }).map(([key, value]): [string, Wrong] => [
-    `has ${key} in its blueprint`,
-    { local: blueprint("base/default", `, ${key}: ${value}`), problems: () => [`factory.yaml blueprint: it has ${key}, which hive can't read yet`] },
-  ]),
+  ["has params in its blueprint", { local: blueprint("base/default", ", params: { plan: { depth: deep } }"), problems: () => ["factory.yaml blueprint: it has params, which hive can't read yet"] }],
   // What its gateOverrides can't change. Every object of JavaScript seems to have a constructor.
   ...([
     ["name a stage that the import doesn't have", "{ audit: { sign-off: null } }", ["blueprint: its gateOverrides names the stage audit, which base/default doesn't have"]],
@@ -559,16 +603,25 @@ test("hive expand prints the folder, the files and the factory.yaml that a card 
   }
 });
 
-test("hive expand prints the worker that staffing gives a step to, and neither extends nor staffing", (t) => {
-  const { folder } = strictOf(t);
-  writeWorker(folder, "strict-reviewer", "extends: base/reviewer", "Be strict.");
-  staffing("review: strict-reviewer")(folder);
-  const { status, stdout, stderr } = hive(folder, "expand", folder);
-  assert.deepEqual([status, stderr], [0, ""]);
-  const printed = stdout.slice(stdout.indexOf("\n\n") + 2);
-  assert.equal(parse(printed).blueprint.stages.review.worker, "strict-reviewer");
-  assert.doesNotMatch(printed, /\b(extends|staffing):/);
-});
+/** Each row is a key that changes who does the steps, the worker that it names, with its settings, the change, and the workers that hive expand then prints for the blueprint and for review. */
+const PRINTED: [key: string, name: string, settings: string, change: (folder: string) => void, main: string, review: string][] = [
+  ["staffing", "strict-reviewer", "extends: base/reviewer", staffing("review: strict-reviewer"), "foreman", "strict-reviewer"],
+  ["workers", "lead", "description: Leads.", replacing("foreman: lead"), "lead", "reviewer"],
+];
+for (const [key, name, settings, change, main, review] of PRINTED) {
+  test(`hive expand prints the worker that ${key} names in each of its places, and neither extends nor ${key}`, (t) => {
+    const { folder } = strictOf(t);
+    writeWorker(folder, name, settings, "Ours.");
+    change(folder);
+    const { status, stdout, stderr } = hive(folder, "expand", folder);
+    assert.deepEqual([status, stderr], [0, ""]);
+    const printed = stdout.slice(stdout.indexOf("\n\n") + 2);
+    const { worker, stages } = parse(printed).blueprint;
+    assert.equal(worker, main);
+    for (const [stage, { worker: its }] of Object.entries<{ worker: string }>(stages)) assert.equal(its, stage === "review" ? review : main, stage);
+    assert.doesNotMatch(printed, /\b(extends|staffing|workers):/);
+  });
+}
 
 test("hive expand prints a gate as the factory's gateOverrides change it, and neither that key nor extends", (t) => {
   const { folder } = strictOf(t);
