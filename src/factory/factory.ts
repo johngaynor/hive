@@ -116,13 +116,20 @@ export const END = "end";
 /** OFS's `workerRole` of a worker that reviews, which is how hive tells a reviewer, whatever the factory names its steps and workers. */
 export const REVIEW_ROLE = "review";
 
+/** How a problem ends that only leads to those after it, which are what is wrong with a factory that this one imports. */
+export const LEADS = "can't be used:";
+
 /** A factory that can't be used, with everything found wrong with it. */
 export class FactoryError extends HiveError {
   readonly problems: string[];
+  /** The folder and the first problem that says what is wrong, for where there is room for one line, since the first line of the message names no problem. */
+  readonly inOneLine: string;
 
   constructor(folder: string, problems: string[]) {
     super(`${folder} can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
     this.problems = problems;
+    const first = problems.find((problem) => !problem.endsWith(LEADS)) ?? "";
+    this.inOneLine = `${folder} can't be used: ${first.replace(/:$/, "")}`; // What is wrong with a file's YAML ends in a colon, as readYaml gives it.
   }
 }
 
@@ -552,19 +559,20 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
 }
 
 /**
- * What OFS lets a factory have and hive can't carry out yet: hooks, the shared
- * settings, blueprints and workers that `extends` names, and `harness.auth`.
- * Each is refused rather than passed over, since a hook that went unread could be
- * one that was meant to refuse something. As for `harness.auth`, who pays for a
- * run is the human's to set, and a factory's author may not pick which of the
- * human's accounts or keys does. An `auth` of null sets nothing, so it passes.
- * So is a `runner` that isn't null refused, since an agent that was meant for a
- * sandbox elsewhere would run on this computer.
- * `agentDefaults` is refused too, since hive reads only `workerDefaults`. So is a
- * forge other than GitHub, for a repo or in `codeForges`, since hive works with
- * GitHub alone, and a card would find that out only partway. With `follows`, the
- * `extends` of the blueprint and of the workers are left out, for the one that
- * follows them.
+ * What OFS lets a factory have and hive can't carry out yet: hooks, a
+ * `networkPolicy`, `harness.auth`, and the shared settings, blueprints and workers
+ * that `extends` names. Each is refused rather than passed over, since a hook that
+ * went unread could be one that was meant to refuse something, and a factory with
+ * a `networkPolicy` reads as one with limits that hive doesn't hold it to. As for
+ * `harness.auth`, who pays for a run is the human's to set, and a factory's author
+ * may not pick which of the human's accounts or keys does. So is a `runner`
+ * refused, since an agent that was meant for a sandbox elsewhere would run on this
+ * computer. A `networkPolicy`, `harness.auth` or `runner` that is null sets
+ * nothing, so it passes. `agentDefaults` is refused too, since hive reads only
+ * `workerDefaults`. So is a forge other than GitHub, for a repo or in
+ * `codeForges`, since hive works with GitHub alone, and a card would find that out
+ * only partway. With `follows`, the `extends` of the blueprint and of the workers
+ * are left out, for the one that follows them.
  */
 export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], follows = false): string[] {
   const problems: string[] = [];
@@ -575,6 +583,8 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
     const harness = mapping(from?.harness);
     return has(harness, "auth") && harness?.auth !== null;
   };
+  const hasPolicy = (from: Record<string, unknown> | null) => has(from, "networkPolicy") && from?.networkPolicy !== null;
+  const policy = "it has a networkPolicy, which hive can't carry out yet";
   const runner = "it names a runner, and hive runs every agent on this computer";
   const factory = mapping(spec);
   const defaults = mapping(factory?.workerDefaults);
@@ -582,6 +592,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   if (has(defaults, "hooks")) problems.push(`${SPEC} workerDefaults: ${hooks}`);
   if (hasAuth(defaults)) problems.push(`${SPEC} workerDefaults: ${auth}`);
   if (defaults?.runner != null) problems.push(`${SPEC} workerDefaults: ${runner}`);
+  if (hasPolicy(factory)) problems.push(`${SPEC}: ${policy}`);
   // What isn't as OFS shapes it has a problem from the schema already.
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
   const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
@@ -603,6 +614,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   for (const { name, settings } of workers) {
     if (has(mapping(settings), "hooks")) problems.push(`workers/${name}: ${hooks}`);
     if (hasAuth(mapping(settings))) problems.push(`workers/${name}: ${auth}`);
+    if (hasPolicy(mapping(settings))) problems.push(`workers/${name}: ${policy}`);
     if (mapping(settings)?.runner != null) problems.push(`workers/${name}: ${runner}`);
     if (!follows && has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
   }

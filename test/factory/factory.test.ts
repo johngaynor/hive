@@ -595,11 +595,25 @@ for (const [what, end, problem] of NO_ROUTINE) {
   });
 }
 
+/** Each row is the problems of a factory, and the one that it is told by in one line. */
+const IN_ONE_LINE: [what: string, problems: string[], told: string][] = [
+  ["two problems", ["factory.yaml: it has hooks", "workers/one: it has params"], "factory.yaml: it has hooks"],
+  ["a file that isn't YAML, whose problem ends in a colon, and another problem", ["workers/one/worker.md: Missing closing 'quote at line 2, column 1:", "workers/two: it has params"], "workers/one/worker.md: Missing closing 'quote at line 2, column 1"],
+  ["a line that leads to the problems of the factory that it imports", ["base.yaml: the factory in it can't be used:", "base.yaml: plan goes to nowhere", "base.yaml: it has hooks"], "base.yaml: plan goes to nowhere"],
+  ["such a line before a file that isn't YAML", ["base.yaml: the factory in it can't be used:", "base.yaml: workers/one/worker.md: Missing closing 'quote at line 2, column 1:", "base.yaml: it has hooks"], "base.yaml: workers/one/worker.md: Missing closing 'quote at line 2, column 1"],
+];
+for (const [what, problems, told] of IN_ONE_LINE) {
+  test(`in one line, a factory with ${what} is told by the first that says what is wrong`, () => {
+    assert.equal(new FactoryError("/a/factory", problems).inOneLine, `/a/factory can't be used: ${told}`);
+  });
+}
+
 const SPEC_HEAD = 'schemaVersion: "0.2.0"\nname: A factory\nrepositories: []\n';
 const DEFAULTS = "workerDefaults: { model: opus }\n";
 const HOOKS = "[{ format: cursor, path: /hooks }]";
 const NOT_RUN = "it has hooks, which hive can't run yet";
 const NO_AUTH = "its harness has auth, which hive can't carry out yet";
+const NO_POLICY = "it has a networkPolicy, which hive can't carry out yet";
 const NOT_ELSEWHERE = "it names a runner, and hive runs every agent on this computer";
 
 /** A factory.yaml down to its blueprint, whose workerDefaults have a harness with `auth`. */
@@ -630,6 +644,10 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
   ...["{ source: environment }", "{ source: secret, secretName: CLAUDE_KEY }"].flatMap((auth): [string, string, string, string][] => [
     [`harness.auth: ${auth} in workerDefaults`, `${headWithAuth(auth)}${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NO_AUTH}`],
     [`harness.auth: ${auth} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, workerWithAuth(auth), `workers/one: ${NO_AUTH}`],
+  ]),
+  ...["{}", "{ deniedHosts: [example.com] }"].flatMap((policy): [string, string, string, string][] => [
+    [`networkPolicy: ${policy}`, `${SPEC_HEAD}networkPolicy: ${policy}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: ${NO_POLICY}`],
+    [`networkPolicy: ${policy} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `networkPolicy: ${policy}\n`, `workers/one: ${NO_POLICY}`],
   ]),
   ["a runner in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: big }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_ELSEWHERE}`],
   ["a runner in a worker", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "runner: big\n", `workers/one: ${NOT_ELSEWHERE}`],
@@ -692,6 +710,8 @@ const TAKEN: [what: string, head: string, worker?: string][] = [
   ["a runner in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { runner: big }\n`],
   ["harness.auth: null in workerDefaults", headWithAuth("null")],
   ["harness.auth: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, workerWithAuth("null")],
+  ["networkPolicy: null", `${SPEC_HEAD}networkPolicy: null\n${DEFAULTS}`],
+  ["networkPolicy: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "networkPolicy: null\n"],
 ];
 
 for (const [what, head, worker] of TAKEN) {

@@ -5,17 +5,19 @@
 // folders is a record for each factory that was expanded, by the hash of the
 // factory's own files, of the folder that came of it. Since an import names its
 // commit by its SHA, the same files always give the same folder, so what was
-// expanded once needs neither the repo nor the fetched copy again.
+// expanded once needs neither the repo nor the fetched copy again. An import can
+// be of a factory that imports and extends itself. That one is expanded first, in
+// the same way, into a folder and with a record of its own.
 
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
-import { FactoryError, LABEL, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
+import { FactoryError, LABEL, LEADS, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
 import type { Worker } from "./factory.ts";
-import { fetchImport, readImports } from "./imports.ts";
+import { fetchImport, folderOf, importLinks, leadTo, linkTo, loopsOf, readImports } from "./imports.ts";
 import type { Import } from "./imports.ts";
 import { isThere, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
@@ -43,8 +45,9 @@ interface Own {
   files: Files;
 }
 
-/** What an import's folder holds, once it is checked. */
+/** What an import gives, once it is checked. */
 interface Shared {
+  /** The folder that the rest is from: the import's own, or the one that it was expanded into. */
   root: string;
   blueprint: Record<string, unknown>;
   workers: Map<string, Worker>;
@@ -59,9 +62,16 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * The folder to read the factory in `folder` from: `folder` itself for one that
  * imports and extends nothing, or else the one that it was expanded into, once
  * readFactory has read that with no problem. It fetches each import that isn't
- * fetched yet. It throws a FactoryError for `folder` that lists every problem.
+ * fetched yet, or with `fetch` false, has that as a problem, and expands each that
+ * imports or extends something itself first, in the same way. It throws a
+ * FactoryError for `folder` that lists every problem.
  */
-export function expanded(folder: string): string {
+export function expanded(folder: string, { fetch = true }: { fetch?: boolean } = {}): string {
+  return expandedAfter(folder, [], fetch);
+}
+
+/** Does what `expanded` says for the factory in `folder`, which the imports of `chain` led to, from the outermost on. */
+function expandedAfter(folder: string, chain: Import[], fetch: boolean): string {
   // Each file is read once, and the record goes by what that gave. With a second read for the record, a file that is saved in between would have what the old one expanded to on record as the new one's.
   const files: Files = new Map();
   const reader = keeping(folder, files);
@@ -80,6 +90,7 @@ export function expanded(folder: string): string {
   const staffing = extendsBlueprint ? readStaffing(blueprint.staffing, found, read) : { given: new Map<string, string>(), problems: [] };
   const replacing = extendsBlueprint ? readReplacing(blueprint.workers, ofSpec, found, read) : { given: new Map<string, string>(), problems: [] };
   const extending = new Map(workers.filter(extendsWorker).map((worker) => [worker.name, follow((worker.settings as { extends?: unknown }).extends, "worker", read)]));
+  const loops = loopsOf(read.imports, chain);
   const problems = [
     ...without(ofSpec, `${SPEC} blueprint.extends`, taken),
     ...[...extending].reduce((left, [name, extended]) => without(left, `workers/${name}/worker.md extends`, extended), ofWorkers),
@@ -98,8 +109,10 @@ export function expanded(folder: string): string {
       ];
     }),
     ...read.problems,
+    ...loops,
     ...takenTwice(read.imports, workers, extending),
   ];
+  if (loops.length > 0) throw new FactoryError(folder, problems); // Before anything more is fetched for a chain that has no end.
 
   const own: Own = { folder, spec, workers, files };
   const record = problems.length > 0 ? null : recordOf(files);
@@ -108,7 +121,7 @@ export function expanded(folder: string): string {
 
   const shared = new Map<Import, Shared>();
   for (const one of read.imports) {
-    const found = readShared(one);
+    const found = readShared(one, chain, fetch);
     if ("problems" in found) problems.push(...found.problems);
     else shared.set(one, found);
   }
@@ -293,19 +306,22 @@ function takenTwice(imports: Import[], workers: Worker[], extending: Map<string,
 }
 
 /**
- * Fetches the import, and reads the factory in its folder, or gives all that is
- * wrong with that. No file is read before it is seen to be no link, since one in
- * a shared repo could lead to a file of the user's. That goes for all that
- * readFactory reads there, also what the import doesn't select.
+ * Fetches the import, unless `fetch` is false, and reads the factory in its
+ * folder, or gives all that is wrong with that. One that imports or extends
+ * something itself is expanded first, with `one` added to `chain`, the imports
+ * that led to the factory that has `one`, and what is read is what that gave. No
+ * file is read before it is seen to be no link, since one in a shared repo could
+ * lead to a file of the user's. That goes for all that readFactory and the
+ * expanding read there, also what the import doesn't select.
  */
-function readShared(one: Import): Shared | { problems: string[] } {
+function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { problems: string[] } {
   const { file, blueprints } = one;
-  const at = path.normalize(one.path ?? ".").replace(/\/$/, "");
+  const at = folderOf(one);
   const where = at === "." ? "the root" : one.path!;
   const repo = `${one.owner}/${one.repo} at ${one.commit}`;
   const wrong = (...why: string[]) => ({ problems: why.map((each) => `${file}: ${each}`) });
   if (blueprints.length > 0 && at === ".") return wrong("it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder");
-  const fetched = fetchImport(one);
+  const fetched = fetchImport(one, fetch);
   if ("problem" in fetched) return { problems: [fetched.problem] };
   const root = path.join(fetched.folder, at);
   const areLinks = (links: Set<string>) => wrong(...[...links].map((link) => `${link} in ${where} is a link, and hive takes only files`));
@@ -313,12 +329,10 @@ function readShared(one: Import): Shared | { problems: string[] } {
     const specLink = linkTo(root, SPEC);
     if (specLink !== null) return areLinks(new Set([specLink]));
     if (!isThere(path.join(root, SPEC))) return wrong(`${repo} has no ${SPEC} in ${where}`);
-    const files: Files = new Map();
-    const reader = keeping(root, files);
-    const spec = mapping(readSpec(root, reader).data) ?? {}; // What is wrong with it, readFactory says below.
-    const blueprint = mapping(spec.blueprint) ?? {};
+    const written = mapping(readSpec(root).data) ?? {}; // What is wrong with it, readFactory says below.
+    const itsBlueprint = mapping(written.blueprint) ?? {};
 
-    const links = new Set<string>();
+    const links = new Set(importLinks(root));
     const workersLink = linkTo(root, "workers");
     if (workersLink !== null) links.add(workersLink);
     else {
@@ -329,52 +343,44 @@ function readShared(one: Import): Shared | { problems: string[] } {
         if (link !== null) links.add(link);
       }
     }
-    for (const { file: prompt } of promptsOf(root, blueprint)) {
+    for (const { file: prompt } of promptsOf(root, itsBlueprint)) {
       const link = linkTo(root, prompt);
       if (link !== null) links.add(link);
     }
     if (links.size > 0) return areLinks(links);
 
-    const { workers: found } = readWorkers(root, reader);
-    const workers = found ?? [];
-    if (lstatSync(path.join(root, "imports"), { throwIfNoEntry: false }) !== undefined || [spec, blueprint, ...stagesOf(blueprint), ...workers.map(({ settings }) => mapping(settings) ?? {})].some((part) => Object.hasOwn(part, "extends"))) {
-      return wrong(`the factory in ${where} imports something itself, which hive can't follow yet`);
+    const its = readImports(root);
+    const parts = [written, itsBlueprint, ...stagesOf(itsBlueprint), ...(readWorkers(root).workers ?? []).map(({ settings }) => mapping(settings) ?? {})];
+    const isPlain = its.imports.length === 0 && its.problems.length === 0 && !parts.some((part) => Object.hasOwn(part, "extends"));
+    let from = root;
+    let unusable: string[] = [];
+    try {
+      if (!isPlain) from = expandedAfter(root, [...chain, one], fetch);
+      readFactory(from); // Also for one that isn't plain, since one that only extends settings, or in a step, comes back as it is.
+    } catch (error) {
+      if (!(error instanceof FactoryError)) throw error;
+      unusable = isPlain ? wrong(`the factory in ${where} of ${repo} ${LEADS}`, ...error.problems).problems : error.problems.map((problem) => `${leadTo(one)}${problem}`);
     }
 
+    const files: Files = new Map();
+    const reader = keeping(from, files);
+    const { workers: found } = readWorkers(from, reader);
+    const workers = found ?? [];
+    const areKnown = found !== null && (isPlain || unusable.length === 0); // Those that a factory imports itself are there only once it is expanded.
     const named = path.basename(at);
-    const why = [
-      ...problemsOf(root, `the factory in ${where} of ${repo} can't be used:`),
-      ...blueprints.filter((name) => name !== named).map((name) => `it selects the blueprint ${name}, and ${where} gives only ${named}`),
-      ...one.workers.filter((name) => found !== null && !workers.some((worker) => worker.name === name)).map((name) => `it selects the worker ${name}, and ${where} has no workers/${name}/worker.md`),
+    const problems = [
+      ...unusable,
+      ...wrong(
+        ...blueprints.filter((name) => name !== named).map((name) => `it selects the blueprint ${name}, and ${where} gives only ${named}`),
+        ...one.workers.filter((name) => areKnown && !workers.some((worker) => worker.name === name)).map((name) => `it selects the worker ${name}, and ${where} has no workers/${name}/worker.md`),
+      ).problems,
     ];
-    if (why.length > 0) return wrong(...why);
-    return { root, blueprint, workers: new Map(workers.map((worker) => [worker.name, worker])), files };
+    if (problems.length > 0) return { problems };
+    const blueprint = mapping(mapping(readSpec(from, reader).data)?.blueprint) ?? {};
+    return { root: from, blueprint, workers: new Map(workers.map((worker) => [worker.name, worker])), files };
   } catch (error) {
     if (!isOfFiles(error)) throw error;
     return wrong(`the factory in ${where} of ${repo} can't be read: ${error.message}`); // Such as one whose folder was closed since it was fetched.
-  }
-}
-
-/** The first link on the way from `root` to `file`, or `file` itself when that is one, by its path from `root`, as `file` is, or null when there is none. */
-function linkTo(root: string, file: string): string | null {
-  const parts = file.split("/");
-  for (let to = 1; to <= parts.length; to++) {
-    const at = parts.slice(0, to).join("/");
-    const found = lstatSync(path.join(root, at), { throwIfNoEntry: false });
-    if (found?.isSymbolicLink()) return at;
-    if (!found?.isDirectory()) return null;
-  }
-  return null;
-}
-
-/** What readFactory finds wrong with the factory in `folder`, after `first`, or nothing. */
-function problemsOf(folder: string, first: string): string[] {
-  try {
-    readFactory(folder);
-    return [];
-  } catch (error) {
-    if (!(error instanceof FactoryError)) throw error;
-    return [first, ...error.problems];
   }
 }
 
