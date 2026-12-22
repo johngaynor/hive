@@ -159,11 +159,21 @@ test("hive machine price says since when a machine is up and its cost so far, wh
   assert.equal((await rented())!.since, its.since);
 });
 
-test("hive machine price says why when since when the machines are up can't be read, with exit 1", async (t) => {
-  const file = path.join(ownHome(t, "exit 0"), ".hive/dispatcher/up");
-  mkdirSync(file, { recursive: true });
-  assert.deepEqual(await machine("price"), { status: 1, stdout: "", stderr: `Since when the rented machines are up can't be read from ${file}: EISDIR: illegal operation on a directory, read\n` });
-});
+/** Each row is what is in place of the file of the times, its text or null for a folder, and why that can't be read. */
+const NO_TIMES: [what: string, text: string | null, why: string][] = [
+  ["is a folder", null, "EISDIR: illegal operation on a directory, read"],
+  ["has no list", "{}", "it isn't a list of times"],
+  ["has a list of something else", "[null]", "it isn't a list of times"],
+];
+
+for (const [what, text, why] of NO_TIMES) {
+  test(`hive machine price says why when the file of since when the machines are up ${what}, with exit 1`, async (t) => {
+    const file = path.join(ownHome(t, "exit 0"), ".hive/dispatcher/up");
+    mkdirSync(text === null ? file : path.dirname(file), { recursive: true });
+    if (text !== null) writeFileSync(file, text);
+    assert.deepEqual(await machine("price"), { status: 1, stdout: "", stderr: `Since when the rented machines are up can't be read from ${file}: ${why}\n` });
+  });
+}
 
 /** The arguments of both forms of the command. */
 const FORMS = [["price", "mini", "2"], ["price"]];

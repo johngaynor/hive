@@ -5,7 +5,7 @@
 
 import { HiveError } from "../error.ts";
 import { read, save } from "../files.ts";
-import { dispatcherFile } from "./reach.ts";
+import { dispatcherFile, isName } from "./reach.ts";
 
 /** How long a worker can be gone and still have been up all along, in milliseconds. docs/tests.md names it too. */
 export const GONE = 5 * 60_000;
@@ -38,7 +38,7 @@ export function costOf({ heard, price, from, before }: UpTime): number {
   return before + (price === null || from === null ? 0 : (Math.max(0, heard - from) / HOUR) * price);
 }
 
-/** The time with that price from now on, or from when the worker was last heard from when it is gone. The first price counts from when it connected. */
+/** The time with that price from when the worker was last heard from, up to which the one before it counts. The first price counts from when it connected. */
 function withPrice(time: UpTime, price: number | null | undefined): UpTime {
   if (price === undefined || price === time.price) return time;
   if (time.price === null) return { ...time, price, from: time.from ?? time.heard };
@@ -48,15 +48,24 @@ function withPrice(time: UpTime, price: number | null | undefined): UpTime {
 /**
  * What the times are at `now`, when the workers in `there` are connected. A worker that was last heard from GONE ago or
  * more left at that moment, so its time has ended and is dropped, and one that is there is up since now. That holds for
- * one that left, for a dispatcher that was down and for a computer that slept.
+ * one that left, for a dispatcher that was down and for a computer that slept. A new price is put in before a worker is
+ * heard from now, since it may have changed while the worker was gone. For one that was there all along, that is the
+ * look before this one, a second ago at most.
  */
 export function timesAt(times: UpTime[], now: number, there: string[], priceOf: PriceOf): UpTime[] {
   const going = times.filter(({ heard }) => now - heard < GONE);
   const come = there.filter((name) => !going.some((time) => time.name === name));
   return [
-    ...going.map((time) => withPrice(there.includes(time.name) ? { ...time, heard: now } : time, priceOf(time.name))),
+    ...going.map((time) => ({ ...withPrice(time, priceOf(time.name)), ...(there.includes(time.name) ? { heard: now } : {}) })),
     ...come.map((name): UpTime => ({ name, since: now, heard: now, price: priceOf(name) ?? null, from: now, before: 0 })),
   ];
+}
+
+/** Whether what the file has is a time, with all of its parts. */
+function isTime(one: unknown): one is UpTime {
+  if (typeof one !== "object" || one === null) return false;
+  const { name, since, heard, price, from, before } = one as Record<keyof UpTime, unknown>;
+  return typeof name === "string" && isName(name) && [since, heard, before].every(Number.isFinite) && [price, from].every((part) => part === null || Number.isFinite(part));
 }
 
 /** The times as the dispatcher last saved them. It throws a HiveError when they can't be read. */
@@ -64,8 +73,8 @@ export function savedTimes(): UpTime[] {
   const file = dispatcherFile("up");
   try {
     const times = JSON.parse(read(file) ?? "[]") as unknown;
-    if (!Array.isArray(times)) throw new Error("it has no list");
-    return times as UpTime[];
+    if (!Array.isArray(times) || !times.every(isTime)) throw new Error("it isn't a list of times");
+    return times;
   } catch (error) {
     throw new HiveError(`Since when the rented machines are up can't be read from ${file}: ${(error as Error).message}`);
   }

@@ -3,16 +3,18 @@
 // sets: the module alone, and then through a dispatcher in this process.
 
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
+import { HOST, PROTOCOL, ask } from "../../src/runner/reach.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
-import { costOf, openTimes, timesAt } from "../../src/runner/rented.ts";
+import { costOf, openTimes, savedTimes, timesAt } from "../../src/runner/rented.ts";
 import type { UpTime } from "../../src/runner/rented.ts";
 import { standsHere } from "../../src/runner/stands.ts";
-import { LIMIT, NAMED, dispatchHere, hasBegun, otherComputer, ownHome, startNamed, startWorker, tokenOf, until } from "../dispatching.ts";
-import type { Computer, Working } from "../dispatching.ts";
+import { AGAIN, LIMIT, NAMED, dispatchHere, hasBegun, letEnd, otherComputer, ownHome, startNamed, startWorker, tokenOf, until } from "../dispatching.ts";
+import type { Computer, Named, Working } from "../dispatching.ts";
 
 /** A test that fails when it isn't done in time. Those that go through the dispatcher start many processes. */
 const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: 2 * LIMIT }, work);
@@ -37,6 +39,7 @@ const LOOKS: [what: string, looks: Look[], up: [since: number, cost: number] | n
   ["that gets its first price while it is gone costs that from when it connected", [...during(0, 30, null), [32, false, 2]], [0, 1]],
   ["whose price changes while it is up costs the sum at both", [...during(0, 30, 2), ...during(30, 60, 4)], [0, 3]],
   ["whose price changes while it is gone costs the old one until it was last heard from", [...during(0, 30, 2), [32, false, 4], [34, true, 4], ...during(35, 60, 4)], [0, 3]],
+  ["whose price changed while it was gone, and that is seen only once it is back, costs the old one until it was last heard from", [...during(0, 30, 2), [34, true, 4], ...during(35, 60, 4)], [0, 3]],
   ["whose price was taken away and set again isn't counted for the time between", [...during(0, 30, 2), ...during(30, 60, null), ...during(60, 90, 4)], [0, 3]],
   ["whose price is taken away keeps what it cost", [...during(0, 30, 2), ...during(30, 60, null)], [0, 1]],
   ["keeps its price while the prices can't be read", [...during(0, 30, 2), ...during(31, 60, undefined)], [0, 2]],
@@ -65,15 +68,40 @@ anyTest("a machine that vanishes was last heard from when the dispatcher says, b
   assert.equal(savedIn(home)!.heard, MINUTE);
 });
 
-anyTest("the times are saved at each change and every 10 seconds, and a file that can't be written or read doesn't end the dispatcher", (t) => {
+/** A time as the file has it, with something else in place of some of it. */
+const timeWith = (other: Record<string, unknown>) => JSON.stringify([{ name: "mini", since: 0, heard: 0, price: 2, from: 0, before: 0, ...other }]);
+
+/** Each row is what the file has that can't be read as times. */
+const UNREADABLE: [what: string, text: string][] = [
+  ["no JSON", "no list"],
+  ["no list", "{}"],
+  ["null", "null"],
+  ["a list with null in it", "[null]"],
+  ["a time with no name", timeWith({ name: undefined })],
+  ["a time whose name no worker can have", timeWith({ name: "my mini" })],
+  ["a time whose moment is a text", timeWith({ heard: "0" })],
+  ["a time with no cost before", timeWith({ before: null })],
+  ["a time whose price is a text", timeWith({ price: "2" })],
+];
+
+for (const [what, text] of UNREADABLE) {
+  anyTest(`a file of the times that has ${what} is named with why, and the dispatcher counts from then on`, (t) => {
+    const file = path.join(ownHome(t, "exit 0"), ".hive/dispatcher/up");
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+    assert.throws(savedTimes, ({ message }: Error) => message.startsWith(`Since when the rented machines are up can't be read from ${file}: `));
+    openTimes().look(MINUTE, ["mini"], () => 3);
+    assert.deepEqual(savedTimes(), [{ name: "mini", since: MINUTE, heard: MINUTE, price: 3, from: MINUTE, before: 0 }]);
+  });
+}
+
+anyTest("the times are saved at each change and every 10 seconds, and a file that can't be written doesn't end the dispatcher", (t) => {
   const home = ownHome(t, "exit 0");
   const file = path.join(home, ".hive/dispatcher/up");
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, "no list");
   const times = openTimes();
   const look = (second: number, price: number) => times.look(second * 1000, ["mini"], () => price);
   look(0, 2);
-  assert.equal(savedIn(home)!.heard, 0, "it was unreadable, and is written anew");
   look(9, 2);
   assert.equal(savedIn(home)!.heard, 0);
   look(10, 2);
@@ -154,22 +182,65 @@ for (const [minutes, since, cost] of AWAY) {
   });
 }
 
-test("a machine that had a run when the dispatcher stopped and never comes back isn't connected, and left at that moment", async (t) => {
-  const { home, port, mini, worker, began, at, stop } = await rentedMini(t);
+/** Has mini run the tests called "a", which this computer can't take. */
+async function keepMiniBusy(t: TestContext, home: string, mini: Computer): Promise<Named> {
   writeFileSync(path.join(home, ".hive/dispatcher/off"), "this Mac\n");
   await until("this Mac is off", async () => (await standsHere())!.machines[0]!.state === "off");
-  startNamed(t, "a");
+  const a = startNamed(t, "a");
   await until("a runs on mini", () => hasBegun(mini.home, "a"));
+  return a;
+}
+
+test("a machine that had a run when the dispatcher stopped and never comes back isn't connected, also once its run is cancelled, and left at that moment", async (t) => {
+  const { home, port, mini, worker, began, at, stop } = await rentedMini(t);
+  const a = await keepMiniBusy(t, home, mini);
   await stop();
   process.kill(-worker.process.pid!, "SIGKILL");
   await worker.ended;
   at(2);
   await dispatchHere(t, {}, port);
-  const { state, isConnected, rented } = (await miniNow())!;
-  assert.deepEqual([state, isConnected, rented], ["busy", false, undefined], "it isn't there, though its run may still go on");
+  const stands = async () => {
+    const { state, isConnected, rented } = (await miniNow())!;
+    return [state, isConnected, rented];
+  };
+  assert.deepEqual(await stands(), ["busy", false, undefined], "it isn't there, though its run may still go on");
+  await until("a goes on", () => a.said().includes(AGAIN));
+  a.process.kill("SIGINT");
+  await a.ended;
+  await until("its run is cancelled", async () => (await miniNow())!.state !== "busy");
+  assert.deepEqual((await stands()).slice(1), [false, undefined], "nothing was heard from it");
   assert.equal(savedIn(home)!.heard, began);
   at(5);
   await until("its time has ended", () => savedIn(home) === undefined);
+});
+
+test("a machine that goes on with its run after the dispatcher was off for 4 minutes has been up all along, and costs the price that changed meanwhile from when it was last heard from", async (t) => {
+  const { home, port, mini, began, at, stop } = await rentedMini(t);
+  const a = await keepMiniBusy(t, home, mini);
+  at(3);
+  await stop();
+  setPrices(home, "120 mini\n");
+  at(7);
+  await dispatchHere(t, {}, port);
+  await until("mini is back", async () => (await rentedNow()) !== undefined);
+  at(8);
+  await isUp(began, 0, 3 + 5 * 2);
+  letEnd(mini.home, "a");
+  assert.equal(await a.ended, 0, a.said());
+});
+
+test("a price that changes just before a machine that was gone asks for work counts from when it was last heard from", async (t) => {
+  const { home, port, worker, began, at } = await rentedMini(t);
+  at(3);
+  await stopWorker(worker);
+  at(7);
+  setPrices(home, "120 mini\n"); // The dispatcher has no time to look at it by itself before the worker asks.
+  const request = ask({ host: HOST, port, token: tokenOf(home) }, "GET", "/work", { worker: "mini", id: "another process", version: String(PROTOCOL) }).end();
+  const [answer] = await once(request, "response");
+  assert.equal(answer.statusCode, 204);
+  answer.resume();
+  at(8);
+  await isUp(began, 0, 3 + 5 * 2);
 });
 
 test("a price that is set, changed or taken away counts within 2 seconds, and holds when the worker and the dispatcher start again", async (t) => {
@@ -197,4 +268,22 @@ test("a price that is set, changed or taken away counts within 2 seconds, and ho
   await stop();
   await dispatchHere(t, {}, port);
   await until("mini is back once more", async () => (await rentedNow())?.price === 3);
+});
+
+test("a dispatcher that starts while the prices can't be read goes on with those that the machines had, until it can read them", async (t) => {
+  const { home, port, began, at, stop } = await rentedMini(t);
+  const prices = path.join(home, ".hive/dispatcher/prices");
+  at(3);
+  await stop();
+  rmSync(prices);
+  mkdirSync(prices); // Which no one can read as a file.
+  await dispatchHere(t, {}, port);
+  await until("mini is back", async () => (await miniNow())?.isConnected === true);
+  at(4);
+  await isUp(began, 0, 4);
+  rmSync(prices, { recursive: true });
+  setPrices(home, "120 mini\n");
+  await until("the new price counts", async () => (await rentedNow())?.price === 120);
+  at(5);
+  await isUp(began, 0, 6);
 });
