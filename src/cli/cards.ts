@@ -16,6 +16,7 @@ import { begin } from "../card/issue-start.ts";
 import { logSummary } from "../card/log-summary.ts";
 import { position } from "../card/position.ts";
 import { carriedIn, holdOf, readRun, saveEnding, saveRun } from "../card/run-file.ts";
+import { moveRun } from "../card/run-factory.ts";
 import type { Handoff, Run } from "../card/run-types.ts";
 import { answerGate, resumeRun } from "../card/run.ts";
 import { holdRun } from "../card/start.ts";
@@ -80,13 +81,13 @@ export async function start(folder: string, text: string, from?: string, own?: s
   readFactory(expanded(folder)); // As startCard does, but before the card is read, and so is spaceOf below, so that what is said is the same whatever its tracker says.
   from ??= checkout();
   spaceOf(from);
-  await begin(from, folder, card ?? (await readCard(text)), (run) => goOn(readFactory(run.factory), run, tell), say, own);
+  await begin(from, folder, card ?? (await readCard(text)), (run) => goOn(moveRun(run), run, tell), say, own);
 }
 
 export async function answer(text: string): Promise<void> {
   await alone(cardCheckout(), async () => {
     const run = keptRun();
-    const factory = readFactory(run.factory);
+    const factory = moveRun(run);
     answerGate(factory, run, text);
     const lines = await settleQuestion(run);
     saveRun(run);
@@ -99,7 +100,7 @@ export async function answer(text: string): Promise<void> {
 export async function resume(): Promise<void> {
   await alone(cardCheckout(), async () => {
     const run = keptRun();
-    const factory = readFactory(run.factory);
+    const factory = moveRun(run);
     if (position(factory, run).gate !== undefined) say(run.handoffs.at(-1)!.text);
     else resumeRun(run);
     takeUp(run);
@@ -120,7 +121,7 @@ export async function carryOn(): Promise<void> {
   setTellWatch((why) => saveEnding(folder, why));
   try {
     const run = readRun(folder)!;
-    await runSteps(readFactory(run.factory), run, tell);
+    await runSteps(moveRun(run), run, tell);
     tellWatch("");
   } catch (error) {
     tellWatch(wrongWith(error));

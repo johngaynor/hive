@@ -522,7 +522,8 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
   const allowed = [...[...always[may], ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
   const mayEdit = may === "change" || may === "edit";
   // No agent may schedule a wakeup: its session would stay open after it hands off, and a later turn would come after its answer.
-  const disallowed = [...(mayEdit ? [] : EDIT_TOOLS), "ScheduleWakeup", ...(subagents ? [] : SUBAGENT_TOOLS)];
+  // The web tools are refused by name too, since Claude Code lets WebFetch read some documentation sites that nobody allowed.
+  const disallowed = [...(mayEdit ? [] : EDIT_TOOLS), "ScheduleWakeup", ...(subagents ? [] : SUBAGENT_TOOLS), ...(web ? [] : WEB_TOOLS)];
   return [
     "--print",
     ...(resume === undefined ? [] : [`--resume=${resume}`]),

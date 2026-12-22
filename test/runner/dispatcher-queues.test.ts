@@ -142,6 +142,31 @@ test("runs that a routine starts at once from its one checkout go side by side o
   for (const { said } of runs) assert.match(said(), /^Run [123] passed, in \d+ seconds?, on (mini|this Mac)\. All that it printed is in \.hive-runs\/run-[123]\.txt\.\n$/);
 });
 
+test("a run of the fast step stops none that is running, and goes out next, before one that waited already", async (t) => {
+  const { home } = await startDispatcher(t, NAMED);
+  const [a, b] = (await startAll(t, home, ["a", "b"])) as [Named, Named];
+  const began = startedBy(home, "a");
+  const urgent = startTest(t, cardAt(t, "urgent", undefined, undefined, "fast").folder);
+  await until("the fast step's run is handed in", () => urgent.said() === WAITS);
+  const statuses = () => rowsIn(home).map(([, status]) => status);
+  assert.deepEqual(statuses(), ["running", "waiting", "waiting"]);
+  assert.equal(startedBy(home, "a"), began);
+  assert.ok(isGoing(began), "the tests that were running go on");
+
+  letEnd(home, "a");
+  assert.equal(await a.ended, 0, a.said());
+  assert.equal(butTurns(a.said()), "a is done\n");
+  assert.equal(startedBy(home, "a"), began, "its tests began only once");
+  await until("the fast step's run has its turn", () => hasBegun(home, "urgent"));
+  assert.ok(!hasBegun(home, "b"), "the one that waited already still waits");
+  assert.deepEqual(statuses(), ["passed", "waiting", "running"]);
+  letEnd(home, "urgent");
+  assert.equal(await urgent.ended, 0, urgent.said());
+  await until("the one that waited has its turn", () => hasBegun(home, "b"));
+  letEnd(home, "b");
+  assert.equal(await b.ended, 0, b.said());
+});
+
 test("a worker that was told that nothing waits yet asks again, and gets a run at once", async (t) => {
   const home = ownHome(t, "exit 0");
   const stop = new AbortController();
