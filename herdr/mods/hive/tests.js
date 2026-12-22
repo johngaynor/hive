@@ -5,9 +5,14 @@
 // While a dispatcher runs on this computer, tests.ts has its machines and its
 // queue. Without one, it has this computer alone, and the section says how to
 // have others run tests. It asks no other machine, so a bar keeps moving while
-// one gives no answer. macs.ts reads how busy the others are, which can take a
-// while. This only draws what they print. While the sidebar is in Work, which
-// hides the section, it reads neither: the Work block reads tests.ts then.
+// one gives no answer. This only draws what it prints. While the sidebar is in
+// Work, which hides the section, it doesn't read it: the Work block does then.
+//
+// This also keeps and shares what other parts of the panel show of the machines:
+// how each stands, from tests.ts, and how busy each is, which the section
+// neither reads nor shows. The bar along the bottom has askMacs here run macs.ts,
+// which reads the others over SSH and can take a while, only while it shows its
+// Machines widget. This computer's readings are the bar's own, or the Work block's.
 import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, window } from "herdr";
@@ -22,7 +27,6 @@ const NAME = "hive-name";
 const WAITING = "hive-waiting";
 const HERE_READINGS = "hive-here-readings";
 const READ_MS = 2000;
-const ASK_MS = 5000;
 const DIAMOND = PathBuilder.fill().move_to("50%", "0%").line_to("100%", "50%").line_to("50%", "100%").line_to("0%", "50%").close().build();
 const STRIPES = PathBuilder.stroke(4).move_to("0%", "50%").line_to("100%", "50%").dash_array([6, 6]).build();
 const ALONE = "Run hive dispatcher here and hive worker on other machines, and they show here.";
@@ -54,7 +58,7 @@ function keep(said) {
   if (JSON.stringify(now) !== JSON.stringify(shared(READINGS))) setShared(READINGS, now); // It has every part of Herdr drawn again.
 }
 
-/** The machines and how each stands, this computer first, for the pixel hive, the grid of Machines and the Machines tab. None until that is known, or when the dispatcher can't say. */
+/** The machines and how each stands, this computer first, for the pixel hive, the Work block, the bar's Machines widget and the Machines tab. None until that is known, or when the dispatcher can't say. */
 export function machines() {
   return shared(STANDS) ?? [];
 }
@@ -64,15 +68,14 @@ export function readings() {
   return shared(READINGS) ?? {};
 }
 
-/** Asks macs.ts how busy the other machines are, and keeps what they gave. The Tests section asks, and the bar's Machines widget while no section does, in Work. */
+/** Asks macs.ts how busy the other machines are, and keeps what they gave. Only the bar asks, while it shows its Machines widget. */
 export async function askMacs() {
   const { code, stdout } = await exec("node", [`${appHome()}/mods/hive/macs.ts`]).catch(() => ({ code: 1 }));
   if (code === 0) keep(JSON.parse(stdout));
 }
 
 /**
- * This computer's readings, as the grid of Machines, the Work block or the bar
- * last read them, for the bar's Machines widget: the history, the reading now,
+ * This computer's readings, as the bar, or in Work the Work block, last read them, for the bar's Machines widget: the history, the reading now,
  * or null when it couldn't be read, and why, as `problem`. Null before that.
  * They share it only while the bar shows Machines, since each change has every
  * part of Herdr drawn again.
@@ -90,7 +93,7 @@ export function otherNames() {
   return machines().slice(1).map(({ name }) => name);
 }
 
-/** How a machine stands, as the pixel hive, the grid and the tab have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`, which each shows as idle with the word off. While a dispatcher runs, each has `isOff`, also while it has a run, for the Machines tab's switch, and `tier`, for its tag. */
+/** How a machine stands, as the pixel hive, the Work block, the bar and the tab have it, with how far its run is for the bar's Machines widget. One that is switched off and has no run is `off`, which each shows as idle with the word off. While a dispatcher runs, each has `isOff`, also while it has a run, for the Machines tab's switch, and `tier`, for its tag. */
 const stands = ({ name, state, text, more, since, id = null, tests = null, isOff, tier }) => ({ name, state, text, more, since, id, tests, ...(typeof isOff === "boolean" ? { isOff } : {}), ...(typeof tier === "number" ? { tier } : {}) });
 
 function tell(rows = []) {
@@ -101,7 +104,7 @@ function tell(rows = []) {
 /**
  * How this computer stood when that was last known, or null before that. Unlike
  * `machines()`, it stays while the dispatcher can't say how its machines stand.
- * The Machines section has its cell from this then.
+ * The Work block and the bar have its cell from this then.
  */
 export function here() {
   return shared(HERE) ?? null;
@@ -134,33 +137,15 @@ export class TestsSection {
   at = null;
   drawn = "";
   busy = false;
-  asked = false;
-  asking = false;
 
   constructor(cx) {
     if (checking()) return;
     cx.timer.every(READ_MS, (cx) => this.read(cx));
-    cx.timer.every(ASK_MS, (cx) => this.ask(cx));
     this.read(cx);
-    this.ask(cx);
-  }
-
-  ask(cx) {
-    const hidden = this.asked && window()?.visible === false; // The first look is never put off.
-    if (this.asking || hidden || isWork()) return; // Nothing in Work shows the other machines' readings.
-    this.asking = true;
-    cx.spawn(async () => {
-      try {
-        await askMacs();
-      } finally {
-        this.asking = false;
-        this.asked = true;
-      }
-    });
   }
 
   read(cx) {
-    const hidden = this.drawn !== "" && window()?.visible === false;
+    const hidden = this.drawn !== "" && window()?.visible === false; // The first look is never put off.
     if (this.busy || hidden || isWork()) return; // The Work block reads tests.ts then.
     this.busy = true;
     cx.spawn(async (cx) => {
@@ -186,7 +171,7 @@ export function samples(t) {
 
 /**
  * Reads tests.ts, and shares how the machines stand, this computer and its
- * name, for the pixel hive, the grid, the Work block and the Machines tab, and
+ * name, for the pixel hive, the Work block, the bar and the Machines tab, and
  * how many runs wait, for the line under the word. It
  * gives what tests.ts said, with `problem` when the dispatcher couldn't say or
  * the read failed. The Tests section reads it, and the Work block while that is on.
@@ -254,7 +239,7 @@ function tag(areas = [], shard = "") {
   return names.length > TAG_MOST ? `${names.slice(0, TAG_MOST - 1)}…` : names;
 }
 
-/** A shape for each state, so that it can be told without its colour. The Machines section and the Machines tab draw it too. */
+/** A shape for each state, so that it can be told without its colour. The Work sidebar's cell and the Machines tab draw it too. */
 export function light(t, { state }) {
   if (state === "unreachable") return div().flex_none().size(8).mx(-1).child(paint(DIAMOND, t.ansi1));
   return state === "busy" ? div().flex_none().size(6).bg(t.accent) : div().flex_none().size(6).border_1().border_color(t.dim);

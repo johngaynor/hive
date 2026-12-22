@@ -38,6 +38,15 @@ test("hive-v2 is the layout hive with a hidden, empty row hive-v2 at the end of 
   assert.deepEqual(v2, layoutOf("hive"));
 });
 
+for (const name of ["hive", "hive-v2"]) {
+  test(`in ${name}, the sidebar has the word hive, the spaces, and the Tests, Services and Usage sections, in that order, and no grid of machines`, () => {
+    const layout = layoutOf(name);
+    const parts = nodes(byId(layout, "sidebar")).filter(({ type, hidden }) => type === "block" && hidden !== true).map(({ content }) => `${content.mod} ${content.props?.part ?? ""}`.trim());
+    assert.deepEqual(parts, ["sheet-side top", "hive", "sheet-side spaces", "hive tests", "hive services", "hive limits", "sheet-side foot"]);
+    assert.deepEqual(nodes(layout).filter(({ id, content }) => id === "hive-load" || content?.props?.part === "load"), []);
+  });
+}
+
 /** Each row is the layout on, and whether hive takes it for hive-v2. */
 for (const [name, v2] of [["hive-v2", true], ["hive", false], [null, false]] as const) {
   test(`with ${name ?? "no layout"} on, isV2() is ${v2}`, async () => {
@@ -71,7 +80,7 @@ for (const kept of [{}, { "hive-layout": "work" }]) {
 
 /** What Herdr is asked to do in hive-v2: show Vibe's sidebar, hide the middle and the Work block, and show the terminals. */
 const V2_RUNS = [
-  ...["hive-tests", "hive-services", "hive-limits", "hive-load"].map((id) => ["layout.show", { id }]),
+  ...["hive-tests", "hive-services", "hive-limits"].map((id) => ["layout.show", { id }]),
   ["layout.hide", { id: "middle" }],
   ["layout.hide", { id: "hive-work" }],
   ["layout.select", { stack: "right-body", child: "work" }],
@@ -183,22 +192,21 @@ const scripts = () => world.asked.map(([, [file, ...args]]: [string, string[]]) 
 
 /** Each row is the choice kept while hive-v2 is on. */
 for (const kept of ["vibe", "work"]) {
-  test(`in hive-v2, with ${kept} kept, the sidebar's Tests and Usage sections and the grid read as in Vibe, and the Work block reads nothing`, async () => {
+  test(`in hive-v2, with ${kept} kept, the sidebar's Tests and Usage sections read as in Vibe, and the Work block reads nothing`, async () => {
     startV2(kept);
     // TypeScript takes these for tests.ts and limits.ts, which are beside them.
     const { TestsSection }: any = await import("../../herdr/mods/hive/tests.js");
     const { LimitsSection }: any = await import("../../herdr/mods/hive/limits.js");
-    const { MachinesGrid } = await import("../../herdr/mods/hive/grid.js");
     const { WorkSection } = await import("../../herdr/mods/hive/work.js");
     new WorkSection(context());
     assert.deepEqual(scripts(), [], "the Work block reads nothing");
-    for (const Section of [TestsSection, LimitsSection, MachinesGrid] as any[]) new Section(context());
-    assert.deepEqual(scripts(), ["tests.ts", "macs.ts", "limits.ts", "spend.ts", "reading.ts"], "the Tests section asks the other machines, and the grid reads this Mac");
+    for (const Section of [TestsSection, LimitsSection]) new Section(context());
+    assert.deepEqual(scripts(), ["tests.ts", "limits.ts", "spend.ts"], "neither reads how busy a machine is");
   });
 }
 
 /** Each row is the choice clicked in hive-v2's row, with the other one kept, and what Herdr is then asked to hide, show and select, as setLayout does. */
-const VIBE_BLOCKS = ["hive-tests", "hive-services", "hive-limits", "hive-load", "middle"];
+const VIBE_BLOCKS = ["hive-tests", "hive-services", "hive-limits", "middle"];
 for (const [choice, kept, runs] of [
   ["work", "vibe", [...VIBE_BLOCKS.map((id) => ["layout.hide", { id }]), ["layout.show", { id: "hive-work" }], ["layout.select", { stack: "right-body", child: "work" }]]],
   ["vibe", "work", [...VIBE_BLOCKS.map((id) => ["layout.show", { id }]), ["layout.hide", { id: "hive-work" }]]],
