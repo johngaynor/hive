@@ -309,7 +309,7 @@ blueprint:
 
 - **Each line of a text gets the indentation of the parameter's tag,** so it fits under a list item, but for a blank one. Blank space at the end of the text is taken off.
 - **A step is filled by itself,** also when another step has the same prompt file. The other one keeps its defaults, or gets what its own `params` say.
-- **The expanded factory has the text in the place of the tags,** in the prompt's file, or in the step's `prompt` in `factory.yaml` when the shared blueprint has it there, or when another step has the same file. No tag is left in any step's prompt. A prompt in `factory.yaml` can't end up with no text at all, which the spec's schema refuses.
+- **The expanded factory has the text in the place of the tags,** in the prompt's file, or in the step's `prompt` in `factory.yaml` when the shared blueprint has it there, or when another step has the same file. No tag is left in any step's prompt. `params` can't leave a prompt in `factory.yaml` with no text at all, which the spec's schema refuses. One that has none by its defaults alone, such as a single slot with no default that nothing fills, is an empty file in the expanded factory, `empty.md`, or `empty-2.md` and so on when a prompt has that name already.
 - **A text can't declare a parameter,** so it can have no line that [is a tag](#parameters-of-a-prompt).
 
 **The factory that is imported can import and extend too,** at any depth. So a team's `strict`, which extends `default` and changes its reviewer, can be extended in turn, with no need to repeat what it changed.

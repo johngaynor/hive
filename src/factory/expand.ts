@@ -29,7 +29,7 @@ import { mapping } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "6";
+const RECORDS = "7";
 
 /** The one key of `staffing` that hive refuses. Of a blueprint that extends, it reads all else that the spec lets it have: the rest of staffing, workers, gateOverrides and params. */
 const FOREMAN = "foreman";
@@ -512,6 +512,14 @@ function withGates(blueprint: Record<string, unknown>, overrides: unknown, name:
   return { blueprint: { ...blueprint, stages: Object.fromEntries(stages) }, problems };
 }
 
+/** A name for an empty prompt file that is none of `files`, and no folder that one of them is in, also on a Mac. */
+function freeName(files: string[]): string {
+  const taken = new Set(files.map((file) => folded(file.split("/")[0]!)));
+  let name = "empty.md";
+  for (let next = 2; taken.has(folded(name)); next++) name = `empty-${next}.md`;
+  return name;
+}
+
 /** What `written`, in the `params` of a blueprint, gives a parameter, or null for what the schema refuses. */
 function givenBy(written: unknown): Given | null {
   if (typeof written === "string") return written.trim() === "" ? null : written;
@@ -532,6 +540,9 @@ function givenBy(written: unknown): Given | null {
  * - A prompt in a file stays in that file. When another stage has the same file, a
  *   stage that `params` fills gets its prompt in the blueprint itself, so that the
  *   other one keeps its own.
+ * - A prompt in the blueprint that has no text by its defaults alone goes to an
+ *   empty file, since the schema refuses an empty one there. One that `params`
+ *   leaves with no text stays there, for the schema to refuse.
  * - `from` stays as it is, as withStaffing has it. Its blueprint is given back
  *   itself when nothing in it changes.
  */
@@ -584,6 +595,7 @@ function withParams(root: string, from: Prompted, params: unknown, name: string)
   if (problems.length > 0) return { ...from, problems };
 
   const prompts: Files = new Map();
+  const empty = freeName([...files.values()]);
   let isChanged = false;
   for (const [stage, read] of [...stages]) {
     const file = files.get(stage);
@@ -592,7 +604,9 @@ function withParams(root: string, from: Prompted, params: unknown, name: string)
     const filled = pieces?.some((piece) => typeof piece !== "string") ? filledWith(pieces, values) : null;
     const isShared = file !== undefined && [...files].some(([other, its]) => other !== stage && folded(its) === folded(file));
     if (filled !== null && (file === undefined || (isShared && values.size > 0))) {
-      stages.set(stage, { ...mapping(read), prompt: filled });
+      const isEmpty = filled.trim() === "" && values.size === 0;
+      if (isEmpty) prompts.set(empty, Buffer.from(""));
+      stages.set(stage, { ...mapping(read), prompt: isEmpty ? { file: empty } : filled });
       isChanged = true;
     } else if (file !== undefined) {
       const bytes = filled === null ? from.prompts.get(file) : Buffer.from(filled);

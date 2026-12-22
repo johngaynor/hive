@@ -408,6 +408,20 @@ const FILLED: [what: string, shared: (factory: string) => void, params: object |
   ["a text of several lines for a prompt with line ends of Windows", prompted({ plan: `One.\n${HOW}\nTwo.`.replaceAll("\n", "\r\n") }), { plan: { how: "First.\nSecond." } }, { plan: "One.\r\nFirst.\r\nSecond.\r\nTwo." }],
   ["a slot of a prompt in factory.yaml", planPrompt(JSON.stringify(`One.\n${HOW}`)), { plan: { how: "Ours." } }, { plan: "One.\nOurs." }],
   ["nothing for a prompt in factory.yaml", planPrompt(JSON.stringify(`One.\n${HOW}`)), undefined, { plan: "One.\nWrite it well." }],
+  ["nothing for a prompt in factory.yaml that is only a slot with no default", planPrompt(JSON.stringify(EXTRA)), undefined, { plan: "" }],
+  [
+    "nothing for such a prompt, beside steps whose prompts are where hive would put the empty one",
+    (factory) => {
+      planPrompt(JSON.stringify(EXTRA))(factory);
+      for (const [stage, file] of [["build", "Empty.md"], ["qa", "empty-2.md/qa.md"]] as const) {
+        swap(factory, "factory.yaml", `prompt: { file: stages/${stage}.md }`, `prompt: { file: ${file} }`);
+        mkdirSync(path.dirname(path.join(factory, file)), { recursive: true });
+        writeFileSync(path.join(factory, file), `Do ${stage}.`);
+      }
+    },
+    undefined,
+    { plan: "", build: "Do build.", qa: "Do qa." },
+  ],
   [
     "a slot of one of two steps that share a file",
     (factory) => { planPrompt("{ file: ./stages/pr.md }")(factory); prompted({ pr: `One.\n${HOW}` })(factory); },
@@ -439,11 +453,12 @@ test("a factory with a blueprint of its own that imports only workers expands to
   ownBlueprint((own) => {
     prompted({ plan: `One.\n${HOW}` })(own);
     swapped("prompt: { file: stages/pr.md }", `prompt: ${JSON.stringify(`Two.\n${LINK}`)}`)(own);
+    swapped("prompt: { file: stages/qa.md }", `prompt: ${JSON.stringify(EXTRA)}`)(own);
   })(folder, sha);
   const plain = expanded(folder);
   assert.deepEqual(tagged(plain), []);
-  const { plan, pr } = readFactory(plain).steps;
-  assert.deepEqual([plan!.prompt, pr!.prompt], ["One.\nWrite it well.", "Two.\nPut nothing before it."]);
+  const { plan, pr, qa } = readFactory(plain).steps;
+  assert.deepEqual([plan!.prompt, pr!.prompt, qa!.prompt], ["One.\nWrite it well.", "Two.\nPut nothing before it.", ""]);
 });
 
 test("a factory that an older hive expanded with the tags left in its prompts is expanded anew", (t) => {
@@ -453,7 +468,7 @@ test("a factory that an older hive expanded with the tags left in its prompts is
   cpSync(plain, old, { recursive: true });
   prompted({ plan: HOW })(old);
   for (const file of readdirSync(path.dirname(plain))) if (file.endsWith(".json")) rmSync(path.join(path.dirname(plain), file));
-  writeFileSync(olderRecord(folder, "5", plain), JSON.stringify(path.basename(old)));
+  writeFileSync(olderRecord(folder, "6", plain), JSON.stringify(path.basename(old)));
   assert.deepEqual(tagged(old), ["stages/plan.md"]);
   assert.equal(expanded(folder), plain);
   assert.deepEqual(tagged(plain), []);
@@ -862,16 +877,23 @@ for (const [what, change, workers, differs, innermost] of CHAINS) {
   });
 }
 
-test("a factory can fill a parameter of an import with a blueprint of its own that imports its workers", (t) => {
-  const { sha: first, commit } = sharedDefault(t);
-  const second = commit((work) => {
-    const its = path.join(work, "factories/strict");
-    ownBlueprint(prompted({ plan: HOW }))(strict(its, first), first);
+/** Each row is how the plan of a factory with a blueprint of its own declares a parameter, and the name of that. */
+const OWN_DECLARED: [what: string, change: (factory: string) => void, name: string][] = [
+  ["in a file", prompted({ plan: HOW }), "how"],
+  ["in a prompt in factory.yaml that is only a slot with no default", planPrompt(JSON.stringify(EXTRA)), "extra"],
+];
+for (const [what, change, name] of OWN_DECLARED) {
+  test(`a factory can fill a parameter ${what} of an import with a blueprint of its own that imports its workers`, (t) => {
+    const { sha: first, commit } = sharedDefault(t);
+    const second = commit((work) => {
+      const its = path.join(work, "factories/strict");
+      ownBlueprint(change)(strict(its, first), first);
+    });
+    const folder = over(path.join(tempFolder(t), "outer"), second, "strict");
+    blueprint("base/strict", `, params: { plan: { ${name}: Ours. } }`)(folder);
+    assert.equal(readFactory(expanded(folder)).steps.plan!.prompt, "Ours.");
   });
-  const folder = over(path.join(tempFolder(t), "outer"), second, "strict");
-  blueprint("base/strict", ", params: { plan: { how: Ours. } }")(folder);
-  assert.equal(readFactory(expanded(folder)).steps.plan!.prompt, "Ours.");
-});
+}
 
 test("a factory can't fill a parameter of a blueprint that its import extends, since that one has settled it", (t) => {
   const { folder } = chainOf(t, undefined, undefined, prompted({ plan: HOW }));
