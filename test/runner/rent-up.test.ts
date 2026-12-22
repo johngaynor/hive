@@ -35,7 +35,7 @@ const rented = (name: string, what = "c8g.2xlarge on spot at $0.16") => `Rented 
 const AT_OFF = "The level is off, so the dispatcher gives each machine back as soon as it has no run. To have it keep them for longer, set another with hive rent level.\n";
 
 /** One of the dispatcher's files in the test's home folder, or null when there is none. */
-function kept(name: "tiers" | "prices"): string | null {
+function kept(name: "tiers" | "prices" | "off" | "held"): string | null {
   const file = path.join(process.env.HOME!, ".hive/dispatcher", name);
   return existsSync(file) ? readFileSync(file, "utf8") : null;
 }
@@ -60,8 +60,8 @@ test("hive rent up 2 gives each machine the lowest name that no instance and no 
   const launches = launchingAws(t, { rented: ["rent-1"] });
   assert.deepEqual(await rentUp("2"), { status: 0, stdout: rented("rent-3") + rented("rent-4") + AT_OFF, stderr: "" });
   assert.deepEqual(launches(), [
-    { args: launch(ARM, "rent-3"), tiers: "4 ubuntu@rent-3\n", prices: "0.16 ubuntu@rent-3\n" },
-    { args: launch(ARM, "rent-4"), tiers: "4 ubuntu@rent-3\n4 ubuntu@rent-4\n", prices: "0.16 ubuntu@rent-3\n0.16 ubuntu@rent-4\n" },
+    { args: launch(ARM, "rent-3"), tiers: "4 ubuntu@rent-3\n", prices: "0.16 ubuntu@rent-3\n", off: "", held: "" },
+    { args: launch(ARM, "rent-4"), tiers: "4 ubuntu@rent-3\n4 ubuntu@rent-4\n", prices: "0.16 ubuntu@rent-3\n0.16 ubuntu@rent-4\n", off: "", held: "" },
   ]);
 });
 
@@ -224,6 +224,34 @@ for (const [what, refuses, args, tried, ends, prices, { fails, level, ...more } 
   });
 }
 
+const WAS_OFF = "rent-1 was switched off for test runs, and is switched on for the new machine.\n";
+const WAS_HELD = "rent-1 was held, since runs had failed on it before any test started, and is free for the new machine.\n";
+const NONE_HAS_ROOM = { [ARM]: NO_ROOM, [X86]: NO_ROOM, [ON_DEMAND]: NO_ROOM };
+
+/** Each row is how the name of the new machine was left, the names in `off` and in `held` that are its, what hive says of that, and what AWS answers for each template that doesn't launch. */
+const LEFT: [what: string, off: string[], held: string[], said: string, refuses?: Record<string, string>][] = [
+  ["switched off", ["ubuntu@rent-1"], [], WAS_OFF],
+  ["held, for two users", [], ["ubuntu@rent-1", "a@rent-1"], WAS_HELD],
+  ["switched off and held", ["ubuntu@rent-1"], ["ubuntu@rent-1"], WAS_OFF + WAS_HELD],
+  ["neither switched off nor held", [], [], ""],
+  ["switched off and held, also when no template launches it,", ["ubuntu@rent-1"], ["ubuntu@rent-1"], WAS_OFF + WAS_HELD, NONE_HAS_ROOM],
+];
+
+for (const [what, off, held, said, refuses] of LEFT) {
+  test(`a machine whose name was left ${what} is on and not held from its launch on, and hive rent up says what was so`, async (t) => {
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] })));
+    const others = "this Mac\nubuntu@rent-10\n";
+    for (const [file, its] of [["off", off], ["held", held]] as const) {
+      writeFileSync(path.join(process.env.HOME!, ".hive/dispatcher", file), its.map((name) => `${name}\n`).join("") + others);
+    }
+    const launches = launchingAws(t, { ...(refuses === undefined ? {} : { refuses }) });
+    const { status, stdout } = await rentUp();
+    assert.deepEqual([status, stdout], refuses === undefined ? [0, said + rented("rent-1") + AT_OFF] : [1, said]);
+    assert.deepEqual(launches().map((one) => [one.off, one.held]), Array.from({ length: refuses === undefined ? 1 : 3 }, () => [others, others]));
+    assert.deepEqual([kept("off"), kept("held")], [others, others]);
+  });
+}
+
 test("a launch that aws never answers may have worked, so hive tries nothing else, keeps the price and says so", async (t) => {
   ownHome(t, "exit 0");
   const launches = launchingAws(t, { refuses: { [ARM]: "never" } });
@@ -254,6 +282,8 @@ const UNREAD: [file: string, stderr: string][] = [
   ["own-token", `The dispatcher can't be reached, since one of its files in ~/.hive/dispatcher can't be read: ${IS_FOLDER}`],
   ["tiers", `The tiers of the machines can't be read from ~/.hive/dispatcher/tiers: ${IS_FOLDER}`],
   ["prices", `The prices of the rented machines can't be read from ~/.hive/dispatcher/prices: ${IS_FOLDER}`],
+  ["off", `Which machines are switched off can't be told, since ~/.hive/dispatcher/off can't be read: ${IS_FOLDER}`],
+  ["held", `Whether rent-1 is held can't be told, since ~/.hive/dispatcher/held can't be read: ${IS_FOLDER}`],
 ];
 
 for (const [file, stderr] of UNREAD) {

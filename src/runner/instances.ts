@@ -10,7 +10,7 @@ import { HiveError } from "../error.ts";
 import { hiveFolder } from "../files.ts";
 import { isHeld, lock } from "../lock.ts";
 import { AwsError, LIMIT, UnreadableAnswer, aws } from "./aws.ts";
-import { asArgument, heldText, isOffIn, keepHeld, namesIn, offText, switchMachine } from "./off.ts";
+import { asArgument, freeForNew, heldNames, isOffIn, keepHeld, offNames, switchMachine } from "./off.ts";
 import { connectedFirst, isThere, momentOf, othersIn, pricesIn, pricesText, removePrice, setPrice, table } from "./prices.ts";
 import { DISPATCHING, OWN, dispatcherFile, dispatcherHere, isOwnName } from "./reach.ts";
 import { whenFree } from "./runs.ts";
@@ -188,21 +188,16 @@ async function freed(name: string, worker: string): Promise<string> {
 
 /** Whether the machine is switched off. It throws a HiveError when the file can't be read. */
 function isOffNow(name: string): boolean {
-  if (isOwn(name)) return false;
-  try {
-    return isOffIn(namesIn(offText()), name);
-  } catch (error) {
-    throw new HiveError(`Which machines are switched off can't be told, since ${dispatcherFile("off")} can't be read: ${(error as Error).message}`);
-  }
+  return !isOwn(name) && isOffIn(offNames(), name);
 }
 
 /** The names under which the machine is held, and why that can't be told, or nothing when it can. */
 function heldNow(name: string): { held: string[]; unread: string } {
   if (isOwn(name)) return { held: [], unread: "" };
   try {
-    return { held: namesIn(heldText()).filter((one) => isOf(one, name)), unread: "" };
+    return { held: heldNames().filter((one) => isOf(one, name)), unread: "" };
   } catch (error) {
-    return { held: [], unread: `Whether it is held can't be told, since ${dispatcherFile("held")} can't be read: ${(error as Error).message}` };
+    return { held: [], unread: (error as Error).message };
   }
 }
 
@@ -467,11 +462,16 @@ async function freeNames(counted: (rented: Instance[]) => number, { taken = () =
   return NAMES.filter((name) => !rented.has(name) && !others.includes(name) && !avoids(name)).slice(0, count);
 }
 
-/** Launches the machine `name` from the first template that AWS has room for, of those on spot with `holds`, with its tier and price set before. `missing` has what AWS said of each template that isn't there, which isn't tried again, and gets those found here. `onLaunch` is told once the machine is or may be launched. It throws a HiveError when it isn't launched, as notRented gives it, or when that can't be told, and then the price stays. */
+/** Launches the machine `name` from the first template that AWS has room for, of those on spot with `holds`, with its tier and price set before. Its name is switched on and its hold ends before that too, since they were of another computer, and both stay so when no machine is launched. `missing` has what AWS said of each template that isn't there, which isn't tried again, and gets those found here. `onLaunch` is told once the machine is or may be launched. It throws a HiveError when it isn't launched, as notRented gives it, or when that can't be told, and then the price stays. */
 async function rentAs(name: string, missing: Map<string, string>, { says, waits, onLaunch, stop, holds }: Renting): Promise<void> {
   const worker = workerOn(name);
   const refused: string[] = [];
   let hasPrice = false; // Whether this hive gave it one, and not one from before.
+  try {
+    freeForNew(name, says);
+  } catch (error) {
+    throw notRented(name, null, refused, (error as Error).message);
+  }
   for (const template of TEMPLATES.filter(({ isSpot }) => isSpot || holds === undefined)) {
     const gone = missing.get(template.name);
     if (gone !== undefined) {
