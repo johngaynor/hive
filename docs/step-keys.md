@@ -22,6 +22,30 @@ The main agent carries on its session when the model changes between two of its 
 Each model has a cache of its own, though, so such a change costs one read of the session so far with no cache.
 When one of its steps has a model and the next has none, hive asks Claude Code for its `default` model, since the session would otherwise stay on the one before.
 
+## Setting a worker's effort
+
+A worker can say how hard it thinks, with the Open Factory Spec's own key `harness.reasoningLevel`, at the top of its `worker.md`:
+
+```yaml
+workerRole: review
+harness: { type: claude-code, model: opus, reasoningLevel: high }
+```
+
+The level is `low`, `medium`, `high`, `xhigh` or `max`. hive gives it to each session of the worker, as `claude --effort`, also to one that is carried on. It is the worker's and not a step's, so it holds at every step that the worker does, also at one with an `x-model` of its own.
+The first of these that is there counts, unless the repo's settings have an `env` with an effort, as below:
+
+1. The worker's own `harness.reasoningLevel`. `null` or an empty text there means no level, whatever the factory's default is.
+2. The factory's default, in the `harness` of `workerDefaults`.
+3. Claude Code's own choice, which is the `effortLevel` in the repo's `.claude/settings.json`, or else the model's default.
+
+`hive show` prints the level that the factory gives, from 1 or 2, under each step whose worker has one, as `works at high effort`. It doesn't look at the repo's settings.
+
+- **The spec takes a `harness` or a `model`, not both.** So a worker with a level names its model in `harness` too. One with only a `model` gets the level of `workerDefaults`.
+- **hive refuses any other level,** `ultracode` too, as `workers/reviewer: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`. It doesn't check that the model takes the level.
+- **A `CLAUDE_CODE_EFFORT_LEVEL` in the shell that starts hive doesn't count.** Claude Code would put it before the factory's level, so hive doesn't pass it on.
+- **One in the `env` of the repo's `.claude/settings.json` can still win.** hive passes that `env` on to each session with [the repo's other settings](what-an-agent-can-do.md#what-an-agent-can-do), from the default branch on GitHub. By the order in Claude Code's docs, it goes before the factory's level, though `hive show` prints that one.
+- **A [routine's](routines.md#routines) worker can have a level too,** in the same two places.
+
 ## Letting a step use the web
 
 A step in `factory.yaml` can search the web and read pages when it has `x-web: true`, hive's own key as `x-model` is:

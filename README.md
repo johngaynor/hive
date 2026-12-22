@@ -225,7 +225,7 @@ Each subject has a doc of its own in `docs/`:
 - [Local services](docs/local-services.md): the services that a repo's cards need, such as a database or its app.
 - [The factory spec](docs/the-factory-spec.md): the version of the Open Factory Spec that hive reads, its schemas, what of it hive refuses, how hive fetches what a factory imports, and what a factory can extend.
 - [The docs factory](docs/the-docs-factory.md): hive's factory for a card that changes only docs, its steps and how to use it.
-- [A step's keys](docs/step-keys.md): the keys of a step or a gate in `factory.yaml`: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-findings`, `x-services` and `x-label`.
+- [A step's keys](docs/step-keys.md): the keys of a step or a gate in `factory.yaml`: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-findings`, `x-services` and `x-label`. Also a worker's effort.
 - [The code](docs/the-code.md): how hive's own code is laid out.
 
 ## The default factory
