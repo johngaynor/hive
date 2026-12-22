@@ -4,8 +4,11 @@
 //
 // This also reads the cards, the watch and the routines, running and ended, of
 // the repo you are in, for the other sections. The repo is that of the terminal
-// you are in, or else of another one in the space. A space's own folder comes last, since it may be no checkout at
-// all. cards.ts works out how each card stands, with hive's own code, and reads
+// you are in, or else of another one in the space, or else of the space's own
+// folder. But when that is the folder of a hive space with several repos, it can
+// decide first, for all of them. cards.ts says when, and takes the last folder
+// that it is given as the space's own, so that one always comes last, also when
+// it is empty or there already. cards.ts works out how each card stands, with hive's own code, and reads
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //

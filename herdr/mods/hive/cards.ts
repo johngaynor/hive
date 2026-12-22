@@ -5,8 +5,9 @@
 // dispatcher and what it did, its notifier, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
 // first one in a checkout, or the one repo of the first that is a space's folder.
-// But when the last one is the folder of a space with several repos, that space
-// decides, whatever the others are.
+// But when the last one is the folder of a space with several repos, of which git
+// opens at least two, and is in no checkout itself, that space decides, whatever
+// the others are.
 // When the space that decides has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, which of them have a watch, what their watches did, or why that can't be read, and the routines that run and ended on each, with why for each repo of which it can't read one. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
@@ -235,7 +236,7 @@ export interface Dispatcher {
 
 /**
  * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, and its watch.
- * The last of the folders is the Herdr space's own, or "" when it has none, and those before it are its terminals', the nearest first. When the last is the folder of a space with several repos, of which git opens at least two, all is as for that folder alone, wherever the terminals are.
+ * The last of the folders is the Herdr space's own, or "" when it has none, and those before it are its terminals', the nearest first. When the last is the folder of a space with several repos, of which git opens at least two, and is in no checkout itself, all is as for that folder alone, wherever the terminals are.
  * Otherwise the repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards and the label of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
  * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the space's folder, with what its issues are listed by. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
  * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.

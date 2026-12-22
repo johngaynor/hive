@@ -734,17 +734,35 @@ for (const [where, pick] of NEAREST) {
   });
 }
 
-test("a terminal in the folder of a space with two repos doesn't make the panel that space's when the Herdr space's own folder is another or none", (t) => {
-  const { checkout } = clonedRepo(t);
-  const space = ownSpaceFolder(checkout);
-  const [, own] = linkSecondRepo(t, space, checkout) as [string, string];
-  const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
-  t.after(() => rmSync(nowhere, { recursive: true }));
-  for (const last of [nowhere, ""]) {
-    const { repo, repos } = cardsOf([own, space, last]);
-    assert.deepEqual([repo, repos], [own, null], `with "${last}" last`);
-  }
-  assert.deepEqual(cardsOf([""]), cardsOf([]), "no folder is not the one that hive runs in");
+/** Each row is why the folder of a space with two repos doesn't decide, and the folders after that of the nearest terminal, which is in one of the repos, given the space's folder and a folder in no repo. */
+const UNDECIDED: [why: string, after: (space: string, nowhere: string) => string[]][] = [
+  ["it is a farther terminal's, and the Herdr space's own is another", (space, nowhere) => [space, nowhere]],
+  ["it is a farther terminal's, and the Herdr space has none", (space) => [space, ""]],
+  [
+    "it is in a git checkout itself",
+    (space) => {
+      git(space, "init", "--quiet");
+      return [space];
+    },
+  ],
+];
+for (const [why, after] of UNDECIDED) {
+  test(`the panel is for the nearest terminal's repo, and not for its space with two repos, when that space's folder doesn't decide, since ${why}`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const space = ownSpaceFolder(checkout);
+    const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+    cardAt(own, "A card", []);
+    cardAt(api, "Another card", []);
+    const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+    t.after(() => rmSync(nowhere, { recursive: true }));
+    const read = cardsOf([own, ...after(space, nowhere)]);
+    assert.deepEqual([read.repo, read.cards.map(({ title, repo }) => [title, repo]), read.across], [own, [["A card", null]], null]);
+    assert.deepEqual(read, { ...cardsOf([own]), space });
+  });
+}
+
+test("with no folder at all, the panel is for no repo, and not for that of the folder that hive runs in", () => {
+  assert.deepEqual(cardsOf([""]), cardsOf([]));
 });
 
 /** Puts in place of `checkout` a clone of an origin with no commit yet, as of a repo just made on GitHub. */
@@ -873,6 +891,9 @@ for (const [what, make, says, unread = []] of NO_ONE_REPO) {
     const { noRepo, ...rest } = printed<ReturnType<typeof cardsOf>>(space);
     assert.deepEqual([rest.repo, rest.repos, rest.unread.map(({ name }) => name), rest.label, rest.cards, rest.watch, rest.watches, rest.did, rest.didUnread, rest.space], [null, null, unread, null, [], null, null, null, null, space]);
     for (const part of says(space, checkout)) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
+    const other = clonedRepo(t, { space: false }).checkout;
+    cardAt(other, "Another card", []);
+    assert.deepEqual(cardsOf([other, space]), { ...cardsOf([other]), space }, "with a terminal in a repo, that repo decides");
   });
 }
 
