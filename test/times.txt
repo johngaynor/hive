@@ -27,6 +27,7 @@
 6.0 test/card/step-services.test.ts
 13.9 test/card/step-told.test.ts
 92.4 test/cli.test.ts
+0.7 test/compile-cache.test.ts
 0.2 test/docs.test.ts
 26.1 test/factory/expand.test.ts
 4.4 test/factory/factory.test.ts
@@ -51,7 +52,8 @@
 0.3 test/herdr/flow.test.ts
 0.1 test/herdr/graph.test.ts
 0.1 test/herdr/groups.test.ts
-122.8 test/herdr/herdr.test.ts
+35.8 test/herdr/herdr-space.test.ts
+43.0 test/herdr/herdr.test.ts
 0.2 test/herdr/hive-v2.test.ts
 0.2 test/herdr/issues.test.ts
 3.6 test/herdr/limits.test.ts
@@ -87,8 +89,9 @@
 7.4 test/log.test.ts
 0.1 test/node.test.ts
 0.1 test/notify/brief.test.ts
+36.7 test/notify/notifier-acts.test.ts
 38.9 test/notify/notifier-brief.test.ts
-101.3 test/notify/notifier-events.test.ts
+45.2 test/notify/notifier-events.test.ts
 31.8 test/notify/notifier-merges.test.ts
 17.7 test/notify/notifier.test.ts
 0.1 test/plain.test.ts

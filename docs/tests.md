@@ -133,6 +133,17 @@ A test of hive's engine that only needs some factory to run a card through uses 
 - **The files under `test/` that name a shipped factory are on a list in `test/fixture.test.ts`,** each with why. The tests of the shipped factories themselves are among them. A file names one when its text has `factories/default` or `factories/docs`, or what hive prints of one, such as `hive's factory default`. That test fails when another file does so, and when one on the list no longer does. It looks only at the text, so a test that reaches a shipped factory without naming it, as `test/watch/watch-space.test.ts` does, isn't on the list.
 - **A change to a file under `test/fixture/` runs all the tests** with [`hive test --changed`](#test-areas), since hive can't tell by its path which tests use it.
 
+## The compile cache of the hives that the tests start
+
+Most of the time that hive takes to start goes to node loading hive's own modules. So a test file that imports [`test/fake-claude.ts`](../test/fake-claude.ts), itself or through another helper, has the hives that it starts share node's compile cache, and a start takes less time once an earlier hive of the file has ended by itself and saved what it compiled:
+
+- **The cache is in a temporary folder,** `hive-compiled-` and some letters in the system's temporary folder, which `NODE_COMPILE_CACHE` names. It isn't in the temporary home folder that the tests get, since tests look at what that holds.
+- **Each test file has a folder of its own,** which starts empty, so the first hive that a file starts is a slow one. The file's process removes the folder as it exits, so a run that gets to its end leaves none behind.
+- **A run that is stopped partway leaves the folders of the files that were running,** such as with Ctrl-C or when hive ends one that hangs, since a signal then ends their processes before they can remove them. The temporary home folders of those files stay too. You can delete them once no tests run.
+- **A real hive runs without it.** Only the tests set the variable.
+
+[`test/compile-cache.test.ts`](../test/compile-cache.test.ts) checks that the cache is used, and that its folder is gone after a process that ended by itself.
+
 ## How hive's own tests are dealt out to shards
 
 With `TEST_SHARD`, such as `2/6`, hive's own tests run only that shard of the test files. [The checks on a pull request](what-a-repo-needs.md#what-a-repo-needs) run them that way, and so can [the dispatcher](#taking-turns-with-the-tests). [`test/shards.ts`](../test/shards.ts) deals the files out by how long each takes, so that the shards end at about the same time:
