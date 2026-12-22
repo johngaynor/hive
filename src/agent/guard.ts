@@ -490,8 +490,16 @@ function unbraced(word: Word): Word {
 
 /** Where the `do` or the `{` is of the loop at `at`, as in `for x do git log`, or the end of the words when they are only what it goes through. */
 function bodyAt(words: Word[], at: number): number {
-  const body = words.findIndex((next, i) => i > at && (next.raw === "do" || next.raw.startsWith("{")));
-  return body < 0 ? words.length : body;
+  let body = at + 1;
+  while (body < words.length && words[body]!.raw !== "do" && !words[body]!.raw.startsWith("{")) body++;
+  return Math.min(body, words.length);
+}
+
+/** Where the words start after the first `]]` from `at` on, or the end of the words when there is none. */
+function afterTest(words: Word[], at: number): number {
+  let end = at;
+  while (end < words.length && words[end]!.raw !== "]]") end++;
+  return Math.min(end + 1, words.length);
 }
 
 /** Where the command starts in the words of a part, after words of the shell, variables and a test in `[[ … ]]`: as at `git` in `do git log`, `} then git log`, `for x do git log`, `repeat 2 git log` or `if [[ -n x ]] then git log`. `files` are the words right after a redirection, of which `givenIn` leaves only the `!` of `>! x`. `past` is how many words that takes: two in zsh, whose file is the `x`, and one in bash, whose file is the `!`. */
@@ -500,10 +508,8 @@ function commandAt(words: Word[], files: Set<Token>, past: 1 | 2): number {
   while (at < words.length) {
     const word = unbraced(words[at]!);
     if (["for", "foreach", "select"].includes(word.raw)) at = bodyAt(words, at);
-    else if (word.raw === "[[") {
-      const end = words.findIndex((next, i) => i > at && next.raw === "]]");
-      at = end < 0 ? words.length : end + 1;
-    } else if (files.has(words[at]!)) at += past;
+    else if (word.raw === "[[") at = afterTest(words, at);
+    else if (files.has(words[at]!)) at += past;
     else if (word.raw === "repeat") at += 2;
     else if (isAssignment(word) || SHELL_WORDS.has(word.raw) || COMES_BEFORE.has(word.raw)) at++;
     else return at;
@@ -1019,8 +1025,8 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed
   return null;
 }
 
-/** Whether the word is a text with a variable and a space of its own, as the `"git add: $f"` of `echo "git add: $f"`, and so no program's name. A space inside a substitution isn't its own. */
-const isPhrase = ({ raw, text }: Word) => /[$`]/.test(raw) && /\s/.test(text.replace(/\$\([^()]*\)|\$\{[^{}]*\}|`[^`]*`/g, ""));
+/** Whether the word is taken for a text rather than a program's name: one with a variable or a substitution, and a space, that doesn't start as a path or with either of them, as the `"git add: $f"` of `echo "git add: $f"`. So the name of a program in a relative folder with a space, as `"my tools/$G"`, is taken for one too, since nothing tells it from `"reading src/$f"`. */
+const isPhrase = ({ raw, text }: Word) => /[$`]/.test(raw) && /\s/.test(text) && !/^[$`/~.]/.test(text);
 
 /**
  * The commands that a program in RUNS_ANOTHER could run, from the words after
@@ -1132,6 +1138,7 @@ function readsBehind(words: Word[], pieces: boolean, place: Place, cwd: string, 
 function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed = false, piece = false): string | null {
   const { parts, unsure } = partsIn(tokens);
   if (unsure && !piece && wordsOf(tokens).some((word) => mentions(word.text, ["git"]))) return NO_STDIN_FILE;
+  let testing = false; // Whether a `[[` before this part is still open, as in `[[ a && b ]]`, which `commandsIn` cuts at the `&&`.
   for (const { part, fed: held } of parts) {
     const around = fed || (held && !(unsure && piece));
     for (const word of wordsOf(part)) {
@@ -1141,34 +1148,39 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
       }
     }
     const here = filesOf(part, isHereText);
-    const words = givenIn(part).filter((word) => !here.has(word)); // The text after a `<<<` can be a command, wherever it stands, so it is read on its own below.
-    const first = words.findIndex((word) => !isAssignment(unbraced(word)));
-    if (first < 0) continue;
-    const { raw, text } = unbraced(words[first]!);
-    const name = path.basename(text);
-    // A redirection after words of the shell, as in `do wc -l < a`, is for the program after them.
     const files = filesOf(part, () => true);
-    const runs = ([1, 2] as const).flatMap((past) => words.slice(commandAt(words, files, past)).slice(0, 1)).map((word) => path.basename(unbraced(word).text)); // As bash and as zsh reads it.
-    const stdin = runs.some((program) => program === "git" || program === "-" || RUNS_ANOTHER.has(program)) && (around || part.some(isFromFile)); // A git after any other program is taken for its argument, as in `do grep git "$f"`.
-    if (stdin && runs.includes("git")) return NO_STDIN_FILE;
-    if (name === "git") {
-      if (first > 0) return `${PLAIN_GIT}.`;
-      const why = gitReadsIn(words.slice(1), place, cwd, moved, stdin);
-      if (why !== null) return why;
-    } else if (name === "-" || RUNS_ANOTHER.has(name) || COMES_BEFORE.has(raw)) {
-      const from = raw === "for" || raw === "foreach" ? bodyAt(words, first) : first; // The words before that are only what the loop goes through.
-      if (bracesBehind(words.slice(from))) return `${NO_BRACES}.`;
-      const pieces = RUNS_ANOTHER.has(name) && runs.length > 0; // With no program there, the text after a `<<<` is run by none, as in `done <<< '…'`.
-      const isRun = here.size > 0 && runsStdin(words);
-      for (const word of isRun || pieces ? wordsOf([...here]) : []) {
-        const why = gitReadsOf(word.text, place, cwd, moved, isRun && part.some(isFromFile), !isRun); // zsh gives a program both, the text and the file.
+    const all = givenIn(part).filter((word) => !here.has(word)); // The text after a `<<<` can be a command, wherever it stands, so it is read on its own below.
+    // The words after a test are judged as well as the whole, and not in its place, so that a `[[` that is none, as in `echo [[`, hides nothing.
+    const isAfterTest = testing || (all.length > 0 && unbraced(all[0]!).raw === "[[");
+    for (const word of all) testing = word.raw !== "]]" && (testing || unbraced(word).raw === "[[");
+    for (const words of isAfterTest ? [all, all.slice(afterTest(all, 0))] : [all]) {
+      const first = words.findIndex((word) => !isAssignment(unbraced(word)));
+      if (first < 0) continue;
+      const { raw, text } = unbraced(words[first]!);
+      const name = path.basename(text);
+      // A redirection after words of the shell, as in `do wc -l < a`, is for the program after them.
+      const runs = ([1, 2] as const).flatMap((past) => words.slice(commandAt(words, files, past)).slice(0, 1)).map((word) => path.basename(unbraced(word).text)); // As bash and as zsh reads it.
+      const stdin = runs.some((program) => program === "git" || program === "-" || RUNS_ANOTHER.has(program)) && (around || part.some(isFromFile)); // A git after any other program is taken for its argument, as in `do grep git "$f"`.
+      if (stdin && runs.includes("git")) return NO_STDIN_FILE;
+      if (name === "git") {
+        if (first > 0) return `${PLAIN_GIT}.`;
+        const why = gitReadsIn(words.slice(1), place, cwd, moved, stdin);
         if (why !== null) return why;
+      } else if (name === "-" || RUNS_ANOTHER.has(name) || COMES_BEFORE.has(raw)) {
+        const from = raw === "for" || raw === "foreach" ? bodyAt(words, first) : first; // The words before that are only what the loop goes through.
+        if (bracesBehind(words.slice(from))) return `${NO_BRACES}.`;
+        const pieces = RUNS_ANOTHER.has(name) && runs.length > 0; // With no program there, the text after a `<<<` is run by none, as in `done <<< '…'`.
+        const isRun = here.size > 0 && runsStdin(words);
+        for (const word of isRun || pieces ? wordsOf([...here]) : []) {
+          const why = gitReadsOf(word.text, place, cwd, moved, isRun && part.some(isFromFile), !isRun); // zsh gives a program both, the text and the file.
+          if (why !== null) return why;
+        }
+        const behind = readsBehind(words.slice(from), pieces, place, cwd, moved, stdin);
+        if (behind.why !== null) return behind.why;
+        moved = behind.moved;
       }
-      const behind = readsBehind(words.slice(from), pieces, place, cwd, moved, stdin);
-      if (behind.why !== null) return behind.why;
-      moved = behind.moved;
+      if (MOVES.has(name)) moved = true;
     }
-    if (MOVES.has(name)) moved = true;
   }
   return null;
 }
