@@ -391,9 +391,15 @@ function commandsIn(tokens: Token[]): Token[][] {
   return commands.filter((command) => command.length > 0);
 }
 
-/** The words of the shell that open a group of commands, each with the one that closes it. */
-const CLOSED_BY = new Map([["{", "}"], ["if", "fi"], ["while", "done"], ["until", "done"], ["for", "done"], ["select", "done"], ["case", "esac"]]);
+/** The words of the shell that open a group of commands that `partsIn` follows, each with the one that closes it. */
+const CLOSED_BY = new Map([["{", "}"], ["if", "fi"], ["while", "done"], ["until", "done"], ["for", "done"], ["select", "done"]]);
 const CLOSERS = new Set(CLOSED_BY.values());
+
+/** The words of the shell inside a group, each with the closer of the group that it stands in, whether that group could be closed before it, and whether it could be after it. */
+const INSIDE = new Map([["do", { closer: "done", before: false, after: true }], ["then", { closer: "fi", before: false, after: true }], ["elif", { closer: "fi", before: true, after: false }], ["else", { closer: "fi", before: true, after: true }]]);
+
+/** The words of the shell for groups that `partsIn` doesn't follow: the patterns of a `case` can be any word, and `foreach` is zsh's own. */
+const UNFOLLOWED = new Set(["case", "esac", "foreach", "end"]);
 
 /** The words of the shell with a command right after them. */
 const SHELL_WORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
@@ -401,39 +407,37 @@ const SHELL_WORDS = new Set(["if", "then", "else", "elif", "do", "while", "until
 /** Whether the redirection gives stdin from a file, and not from a heredoc. */
 const isFromFile = (token: Token) => token.kind === "redir" && token.text.startsWith("<") && !token.text.startsWith("<<");
 
+/** The words of a command that name the files of those of its redirections that `which` takes. */
+const filesOf = (part: Token[], which: (redir: Redir) => boolean) => new Set(part.filter((token, i) => {
+  const before = part[i - 1];
+  return token.kind === "word" && before?.kind === "redir" && before.heredoc === undefined && which(before);
+}));
+
 /**
  * The commands among the tokens, as `commandsIn` cuts them, each with whether
- * a group around it, in brackets or braces or as a loop, an `if` or a `case`,
- * gets its stdin from a file. Where the shell's reading isn't certain, it says
- * that they do: a file given after a closer that has no opener here counts for
- * every command before it.
+ * a group around it, in brackets or braces or as a loop or an `if`, gets its
+ * stdin from a file. It follows only groups in which each word of the shell
+ * stands where the one before it lets it, up to the closer of each. Any other,
+ * such as a `case`, a loop or an `if` in one of zsh's short forms, or a brace
+ * that only one of bash and zsh takes for a group's, leaves it unsure of which
+ * group a file is given to. With a file anywhere in it, each command of such a
+ * text counts as given one, since a wrong guess would let git read it.
  */
 function partsIn(tokens: Token[]): { part: Token[]; fed: boolean }[] {
   const parts: Token[][] = [[]];
-  const open: { closer: string; from: number }[] = []; // The groups open here, each with its first part.
-  const braces: number[] = []; // The first part of each `{` among them.
+  const open: { closer: string; from: number; ready: boolean }[] = []; // The groups open here, each with its first part, and whether its closer can come now, as after the `do` of a loop.
   const change: number[] = []; // By how many more groups with a file each part is held than the one before it, so that nested groups cost no more than one pass.
+  let unsure = false;
   let ended: { from: number; to: number } | null = null; // The parts of the group that the next redirection is for.
+  let followed = false; // Whether a plain word came after that group, as `{fd}` in `{fd}>a`, so that the next redirection may be for the group or not.
   let leads = true; // Whether a word of the shell is read as one here.
   let target = false; // Whether the next word is the file of a redirection.
-  const push = (closer: string, from: number) => {
-    open.push({ closer, from });
-    if (closer === "}") braces.push(from);
-  };
-  /** Closes the nearest group with this closer, and drops those opened in it. Only `esac` looks past a `case`, since `done)` in one can be a pattern. */
+  let testing = false; // Whether this is inside `[[ … ]]`, where no word is one of the shell's, though it may come after a `||`.
   const close = (closer: string) => {
-    let from = 0;
-    while (open.length > 0) {
-      const last = open.at(-1)!;
-      if (last.closer !== closer && last.closer === "esac") break;
-      open.pop();
-      if (last.closer === "}") braces.pop();
-      if (last.closer === closer) {
-        from = last.from;
-        break;
-      }
-    }
-    ended = { from, to: parts.length - 1 };
+    const group = open.pop();
+    if (group?.closer === closer && group.ready) ended = { from: group.from, to: parts.length - 1 };
+    else unsure = true;
+    followed = false;
   };
   for (const token of tokens) {
     if (token.kind === "op") {
@@ -441,31 +445,51 @@ function partsIn(tokens: Token[]): { part: Token[]; fed: boolean }[] {
       ended = null;
       leads = true;
       target = false;
-      if (token.text === "(") push(")", parts.length - 1);
+      if (token.text === "(") open.push({ closer: ")", from: parts.length - 1, ready: true });
       else if (token.text === ")") close(")");
       continue;
     }
     parts.at(-1)!.push(token);
     if (token.kind === "redir") {
       target = token.heredoc === undefined;
-      const group = ended as { from: number; to: number } | null; // The functions above change it, which TypeScript doesn't see.
+      const group = ended as { from: number; to: number } | null; // `close` changes it, which TypeScript doesn't see.
       if (group !== null && isFromFile(token)) {
+        if (followed) unsure = true;
         change[group.from] = (change[group.from] ?? 0) + 1;
         change[group.to] = (change[group.to] ?? 0) - 1;
       }
-    } else if (target) {
+      continue;
+    }
+    if (target) {
       target = false;
-    } else if (leads && CLOSERS.has(token.raw)) {
-      close(token.raw);
-    } else if (token.raw === "}") {
-      ended = { from: braces.at(-1) ?? 0, to: parts.length }; // zsh ends a group at this one too, and bash takes it for a plain word, so the group stays open.
+      continue;
+    }
+    const { raw } = token;
+    const opens = CLOSED_BY.get(raw);
+    const inside = INSIDE.get(raw);
+    if (raw === "[[") testing = true;
+    else if (raw === "]]") testing = false;
+    if (!leads) {
+      if (raw === "{" || raw === "}") unsure = true; // zsh takes these for a group's anywhere in a command.
+      followed = true;
+    } else if (UNFOLLOWED.has(raw) || (testing && (opens !== undefined || inside !== undefined || CLOSERS.has(raw)))) {
+      unsure = true;
+      leads = false;
+    } else if (CLOSERS.has(raw)) {
+      close(raw);
     } else {
-      ended = null;
-      const closer = leads ? CLOSED_BY.get(token.raw) : undefined;
-      if (closer !== undefined) push(closer, parts.length - 1);
-      leads = leads && (SHELL_WORDS.has(token.raw) || token.raw === "time");
+      const group = open.at(-1);
+      if (opens !== undefined) open.push({ closer: opens, from: parts.length - 1, ready: opens === "}" });
+      else if (inside !== undefined) {
+        if (group?.closer === inside.closer && group.ready === inside.before) group.ready = inside.after;
+        else unsure = true;
+      }
+      followed = true;
+      leads = SHELL_WORDS.has(raw) || raw === "time";
     }
   }
+  if (open.length > 0) unsure = true;
+  if (unsure && tokens.some(isFromFile)) return parts.filter((part) => part.length > 0).map((part) => ({ part, fed: true }));
   let held = 0;
   return parts
     .map((part, i) => {
@@ -730,7 +754,8 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
     const name = path.basename(words[first]!.text);
     const rest = words.slice(first + 1);
     // A redirection after words of the shell, as in `do wc -l < a`, is for the program after them.
-    const program = words.find((word) => !isAssignment(word) && !SHELL_WORDS.has(word.raw));
+    const files = filesOf(part, () => true);
+    const program = words.find((word) => !isAssignment(word) && !SHELL_WORDS.has(word.raw) && !files.has(word));
     const runs = program === undefined ? "" : path.basename(program.text);
     const stdin = around || ((runs === "git" || RUNS_ANOTHER.has(runs)) && part.some(isFromFile));
     if (name === "git") {
@@ -739,7 +764,8 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
       if (why !== null) return why;
     } else if (RUNS_ANOTHER.has(name)) {
       if (WORDS_FROM_ELSEWHERE.has(name) && rest.some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${name}, which gives it words that hive can't see.`;
-      for (const text of runBy(rest)) {
+      const read = filesOf(part, isFromFile); // What the program reads isn't a command that it runs, as in `bash a.sh < <(git log)`. The text after a `<<<` can be one.
+      for (const text of runBy(rest.filter((word) => !read.has(word)))) {
         const why = gitReadsOf(text, place, cwd, moved, stdin);
         if (why !== null) return why;
       }
