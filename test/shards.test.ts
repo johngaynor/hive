@@ -13,12 +13,12 @@ const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, TEST_TIMES: ___
 /** The TEST_SHARD of each of that many shards. */
 const shardsOf = (total: number) => Array.from({ length: total }, (_, at) => `${at + 1}/${total}`);
 
-test("each of hive's own test files is in exactly one shard, for 1 to 8 shards", () => {
+test("each of hive's own test files is in exactly one shard, for 1 to 12 shards", () => {
   const root = path.join(import.meta.dirname, "..");
   const files = globSync("test/**/*.test.ts", { cwd: root }).sort();
   const times = readTimes(path.join(root, "test/times.txt"));
   assert.ok(times.size > 0, "test/times.txt lists times");
-  for (let total = 1; total <= 8; total++) {
+  for (let total = 1; total <= 12; total++) {
     assert.deepEqual(shardsOf(total).flatMap((shard) => dealt(files, times, shard)).sort(), files, `${total} shards`);
   }
 });
