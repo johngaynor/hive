@@ -1,12 +1,13 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
+import { runSession } from "../../src/agent/claude.ts";
 import { git } from "../../src/git/git.ts";
 import { KEY, answered, clonedRepo, fakeClaude, inSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { CARD, SECRETS, allows, factory, rulesIn, settingsIn, toldAsAllowed } from "./step-shared.ts";
@@ -105,6 +106,9 @@ test("the main agent is allowed each git and gh command that its steps tell it t
 const MAIN_OUTSIDE = (...pushes: string[]) => ["hive test", "hive test *", "git fetch origin", ...pushes, ...["pr create", "pr edit", "pr view", "pr list", "pr checks", "pr diff", "run view", "run list", "issue view", "issue list"].map((command) => `gh ${command} *`)];
 const CARD_PUSHES = [`git push origin ${CARD}`, `git push -u origin ${CARD}`, `git push --set-upstream origin ${CARD}`];
 
+/** Files of hive's that are there as a session starts: one in the git folder of the card's worktree, and one in the shared git folder. */
+const [OWN_FILE, SHARED_FILE] = ["hive-output.txt", "hive-output-other.txt"];
+
 /** Each row is a session, how it is run in a repo whose checkout is `checkout`, and the commands that run outside its sandbox. It gives back what claude was given, and the folder that the session ran in. */
 const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promise<{ args: string[]; cwd: string }>, outside: string[]][] = [
   [
@@ -122,6 +126,7 @@ const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promi
     async (t, checkout) => {
       const folder = path.join(path.dirname(checkout), "card");
       git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+      writeFileSync(path.join(checkout, ".git/worktrees/card", OWN_FILE), "");
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
       await runStep(factory, factory.steps.build!, newRun("A card", folder));
       return claude.calls()[0]!;
@@ -171,6 +176,9 @@ const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promi
 /** The files in the git folder `folder` that say where git finds a worktree's settings and hooks. */
 const pointersIn = (folder: string) => ["commondir", "gitdir", "config.worktree"].map((file) => path.join(folder, file));
 
+/** What else no command may write in the shared git folder: the git folders of submodules, and hive's own files. */
+const NOT_THE_CARDS = ["modules", "worktrees/*/modules", "worktrees/*/modules/**", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"];
+
 for (const [what, run, outside] of SANDBOXES) {
   test(`the commands of ${what} run in the sandbox, which the repo's settings can't loosen, and only those that need a sign-in run outside it, and a guard that fails has its command refused`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
@@ -186,6 +194,7 @@ for (const [what, run, outside] of SANDBOXES) {
     commitToOrigin(".claude/settings.json", JSON.stringify({ sandbox: loose }));
     git(checkout, "worktree", "add", "--quiet", "-b", "another", path.join(path.dirname(checkout), "another"));
     const shared = path.join(checkout, ".git");
+    writeFileSync(path.join(shared, SHARED_FILE), "");
     git(checkout, "config", "maintenance.auto", "false"); // A newer git would prune what is no worktree of its own, as the ones below, after the fetch before the session.
     const elsewhere = path.join(shared, "elsewhere");
     mkdirSync(elsewhere);
@@ -206,7 +215,73 @@ for (const [what, run, outside] of SANDBOXES) {
     const own = cwd === checkout ? shared : path.join(shared, "worktrees", path.basename(cwd));
     const settings = [path.join(shared, "config"), path.join(shared, "hooks")];
     const where = [...["*", "another", "linked"].flatMap((name) => pointersIn(path.join(shared, "worktrees", name))), ...pointersIn(elsewhere), ...pointersIn(own), ...(own === shared ? [] : [path.join(cwd, ".git")])];
-    assert.deepEqual(denyWrite, [...settings, ...where, "./build"], "nor git's settings and hooks, nor what says where git finds them, in any worktree, with another card's by its full name, and a linked one's also where the link leads");
+    const others = [path.join(shared, "worktrees/another"), path.join(shared, "worktrees/linked"), elsewhere];
+    const fixed = [...settings, ...where, ...NOT_THE_CARDS.map((name) => path.join(shared, name)), ...(own === shared ? [] : [path.join(own, "modules")]), ...others];
+    assert.deepEqual(denyWrite.slice(0, fixed.length), fixed, "nor git's settings and hooks, nor what says where git finds them, in any worktree, nor the submodules' git folders, hive's own files or another worktree's git folder, with another card's by its full name, and a linked one's also where the link leads");
+    assert.equal(denyWrite.at(-1), "./build");
+    // By name, for a sandbox that takes no wildcard. hive has files of its own there too, so only what each entry may be is checked beside those that must be there.
+    const named: string[] = denyWrite.slice(fixed.length, -1);
+    for (const file of [path.join(shared, SHARED_FILE), ...(path.basename(cwd) === "card" ? [path.join(own, OWN_FILE)] : [])]) assert.ok(named.includes(file), `${file} is named`);
+    const isHives = (file: string) => [own, shared].includes(path.dirname(file)) && path.basename(file).startsWith("hive-");
+    assert.deepEqual(named.filter((file) => !isHives(file)), [], "nothing else is, such as all worktrees or the session's own git folder, which commits need");
+    // Those of hive's that aren't there now were there as the session started: its own locks and notes, which it takes away as it ends, and all in the folder of a routine's worktree, which goes then.
+    const PASSING = ["hive-agent.lock", "hive-run.lock", "hive-routine.lock", "hive-limit-wait.txt"];
+    const missing = named.filter((file) => !existsSync(file) && existsSync(path.dirname(file)) && !PASSING.includes(path.basename(file)));
+    assert.deepEqual(missing, [], "a file that isn't there isn't named, since the sandbox could make it, and an empty hive-stopped is a hold");
+    assert.equal(new Set(named).size, named.length, "each is named once");
+  });
+}
+
+/** Each row is a state of the shared git folder's `worktrees` in which the git folder of a card's own worktree could be taken for another's, and what makes it so. */
+const WORKTREES: [what: string, make: (worktrees: string) => void][] = [
+  [
+    "is a link to elsewhere",
+    (worktrees) => {
+      const elsewhere = path.join(worktrees, "../../../elsewhere");
+      renameSync(worktrees, elsewhere);
+      symlinkSync(elsewhere, worktrees);
+      for (const name of ["card", "another", "car"]) writeFileSync(path.join(elsewhere, name, "commondir"), `${path.dirname(worktrees)}\n`);
+    },
+  ],
+  ["has a link to the card's own git folder", (worktrees) => symlinkSync(path.join(worktrees, "card"), path.join(worktrees, "same"))],
+  ["has a link to the shared git folder, which holds the card's own", (worktrees) => symlinkSync(path.dirname(worktrees), path.join(worktrees, "up"))],
+];
+
+for (const [what, make] of WORKTREES) {
+  test(`when the shared git folder's worktrees ${what}, a command can't write the other worktrees' git folders, and still can its own`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(path.dirname(checkout), "card");
+    git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+    // The name of one is the start of the card's.
+    for (const name of ["another", "car"]) git(checkout, "worktree", "add", "--quiet", "--detach", path.join(path.dirname(checkout), name));
+    const worktrees = path.join(checkout, ".git/worktrees");
+    make(worktrees);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await runSession({ folder, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {} });
+    const { denyWrite } = settingsIn(claude.calls()[0]!.args).sandbox.filesystem as { denyWrite: string[] };
+    assert.deepEqual(denyWrite.filter((file) => path.dirname(file) === worktrees), [path.join(worktrees, "another"), path.join(worktrees, "car")], "the others are named, and no link to its own is");
+    const own = realpathSync(path.join(worktrees, "card"));
+    assert.deepEqual(denyWrite.filter((file) => existsSync(file) && `${own}/`.startsWith(`${realpathSync(file)}/`)), [], "nor is its own, or a folder that holds it, by any path");
+  });
+}
+
+for (const [what, place] of [["the card's own git folder", "worktrees/card"], ["the shared git folder", "."]] as const) {
+  test(`a session doesn't start when hive can't list the files in ${what}, since the sandbox would leave hive's own out`, { skip: process.getuid?.() === 0 && "root can list every folder" }, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(path.dirname(checkout), "card");
+    git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+    const unlisted = path.join(checkout, ".git", place);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    chmodSync(unlisted, 0o300); // git still finds each file in it by its name.
+    try {
+      await assert.rejects(runSession({ folder, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {} }), (error: Error) => {
+        assert.ok(error.message.includes(`the session can't start, since hive can't read which files are in ${unlisted}: EACCES`), error.message);
+        return true;
+      });
+    } finally {
+      chmodSync(unlisted, 0o700); // So that the repo can be removed.
+    }
+    assert.equal(claude.calls().length, 0);
   });
 }
 
@@ -260,8 +335,9 @@ for (const step of ["build", "research", "review"]) {
     assert.deepEqual(permissions, { deny: ["Read(secrets)", ...SECRETS, `Edit(/${web}/**)`, ...shielded.map((glob) => `Read(/${glob})`)], additionalDirectories: [web] }, "the file tools may read it, but for its keys, and change nothing in it");
     assert.deepEqual(sandbox.filesystem.denyRead, [...HIDDEN, "~/secrets", ...shielded], "commands can't read its keys");
     const shared = path.join(checkout, ".git");
-    const kept = [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersIn(path.join(shared, "worktrees", "*")), ...pointersIn(shared)];
-    assert.deepEqual(sandbox.filesystem.denyWrite, [...kept, "./build", web], "commands can write nothing in it, and a repo with no worktrees has none to name");
+    const kept = [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersIn(path.join(shared, "worktrees", "*")), ...pointersIn(shared), ...NOT_THE_CARDS.map((name) => path.join(shared, name))];
+    const denyWrite = (sandbox.filesystem.denyWrite as string[]).filter((file) => kept.includes(file) || path.dirname(file) !== shared || !path.basename(file).startsWith("hive-")); // Without hive's own files, by their names, such as its locks.
+    assert.deepEqual(denyWrite, [...kept, "./build", web], "commands can write nothing in it, and a repo with no worktrees has none to name");
 
     const prompt = toldAsAllowed(args);
     assert.ok(prompt.includes(`- \`web\`: \`${web}\``), "it is told the repo's name and folder");
@@ -548,275 +624,6 @@ const GUARDED: [command: string, says: string][] = [
   ["git diff /etc/hosts", "refused"],
   ["git diff ~/.netrc", "refused"],
   ["git diff --stat outside-link", "refused"],
-  ["git diff -- -S ../outside.txt", "refused"],
-  // -O has git read a file and --output has it write one, each only in the folder.
-  ["git diff -O../outside.txt HEAD~1", "refused"],
-  ["git log -p -O../outside.txt", "refused"],
-  ["git log -O ../outside.txt", "refused"],
-  ["git log -pO../outside.txt", "refused"],
-  ["git log -U -O../outside.txt", "refused"],
-  ["git show -O../outside.txt", "refused"],
-  ["git log -1 --output=/tmp/claude/x", "refused"],
-  ["git log -1 --output ../x", "refused"],
-  ["git show --outp=../x", "refused"],
-  ["git diff --output=../x", "refused"],
-  ["git log -Ooutside-link", "refused"],
-  ["cd src && git log -Oorder.txt", "refused"],
-  ["git diff -Oorder.txt HEAD~1", "nothing"],
-  ["git log -1 --output=log.txt", "nothing"],
-  ["git log -SOther", "nothing"],
-  ["git log -S Other", "nothing"],
-  ["git log --oneline -5", "nothing"],
-  ["git log --author=O", "nothing"],
-  ["git log --output-indicator-new=x", "nothing"],
-  ["git show HEAD~1:README.md", "nothing"],
-  ["git log -1 --output=dangling-link", "refused"],
-  ["git log -1 --output=$HOME/x", "refused"],
-  ["git log -1 --output=$(echo ../x)", "refused"],
-  ["git diff -U -O../outside.txt", "refused"],
-  ["git show -U -O../outside.txt", "refused"],
-  ["git log -O order.txt", "nothing"],
-  ["git show --output log.txt HEAD~1", "nothing"],
-  ["git diff -O order.txt HEAD~1", "nothing"],
-  ["git log -S /api", "nothing"],
-  // zsh takes a group after a glob for a part of it, so the name before the group is still a glob's.
-  ["/usr/bin/gi?(N) log -1 --output=../x", "refused"],
-  // A git in a text that eval, watch or env's -S reads again is refused by its name, however the text is put together.
-  ["eval 'A=1; git' push origin main", "refused"],
-  ["env -S \"-u A git log -1 --grep='\\c' --output=../x\"", "refused"],
-  ["env -S'git #' log -1 --output=../x", "refused"],
-  // A shell that is given `-i` can take a folder's name for a cd to it.
-  ["bash -O autocd -ic '/etc/; git diff passwd hosts'", "refused"],
-  // A heredoc's delimiter goes on after a line's end that the shell takes out.
-  ["g''it log -1 --output=../x <<EO\\\nF\nEO\nEOF", "refused"],
-  ["if grep -q eval src/a.ts; then git diff HEAD~1 -- src; fi", "nothing"],
-  ["/usr/bin/gi?(N) push origin main", "refused"],
-  ["git lo?(N) -1 --output=../x", "refused"],
-  ["git pus?(N) origin main", "refused"],
-  ["watch 'A=1; git' log -1 --output=../x", "refused"],
-  ["eval 'A=\"' '\"; g\\it log --output=../x'", "refused"],
-  ["eval 'A=\"' '\"; $G push origin main'", "refused"],
-  ["eval git 'log -1 --output=../x'", "refused"],
-  ["nice watch git 'push origin main'", "refused"],
-  ["eval 'A=1; gh' pr merge 1", "refused"],
-  ["env -S'git commit -m\"\\_\"' --pathspec-from-file=../outside.txt", "refused"],
-  ["env -S 'git\\c x' log -1 --output=../x", "refused"],
-  ["env -S '-i ${G} push origin main'", "refused"],
-  ["env 2>/dev/null -S'git #' log -1 --output=../x", "refused"],
-  ["env -u A -S'git #' log -1 --output=../x", "refused"],
-  ["env -S'ls -la'", "nothing"],
-  // What looks like env's -S is the option of the program that env runs.
-  ["env git log -S 'git log'", "nothing"],
-  ["env -u A rg -S git src", "nothing"],
-  ["bash -ic 'git diff HEAD~1 -- src'", "refused"],
-  ["zsh -o inter_active -o autocd -c '/etc/; git diff passwd hosts'", "refused"],
-  ["fish -c '/etc/; git diff passwd hosts'", "refused"],
-  ["bash -eo pipefail -c 'git diff HEAD~1 -- src'", "nothing"],
-  ["nice git diff HEAD~1 -- src/fish", "nothing"],
-  ["cat <<E\\\nOF\nx\nEOF\ngit push origin main\nE", "refused"],
-  ["cat <<'E F'\n'\nE F\ngit push origin main\necho ''\\'", "refused"],
-  // One that can't be read is refused for a name in it, however that is quoted.
-  ["g''it push origin main 'x", "refused"],
-  ["sh -c \"g''it log --output=../x 'x\"", "refused"],
-  // Shapes that take long to read, if each sign has the rest of the command read again.
-  [`echo "${"$".repeat(200_000)}"`, "nothing"],
-  [`echo "${"$\\\n".repeat(50_000)}"`, "refused"],
-  // A program is given its words as they are quoted, so a sign of the shell's among them ends no command, and one that is quoted is no glob.
-  ["timeout 5 git log -1 --grep ';' --output=../x", "refused"],
-  ["git log HEAD\"$\\\n@\"", "refused"],
-  ["timeout 10 git log --format='%h (%an)'", "nothing"],
-  ["timeout 30 git diff HEAD~1 -- src/", "nothing"],
-  ["ls | xargs -I{} echo \"file: {}\"", "nothing"],
-  ["{ git log -1 --grep '|' --output=../x; }", "refused"],
-  ["if true; then git log -1 --grep '&' --output=../x; fi", "refused"],
-  ["timeout 5 git log -1 src(P:--output=../x:)", "refused"],
-  ["git log --format='%h (%an)'", "nothing"],
-  ["{ git log --grep='fix(guard)'; }", "nothing"],
-  ["if true; then git commit -m 'git log (it) runs'; fi", "nothing"],
-  ["time git log --format='%h (%an)'", "nothing"],
-  ["env git log --format='%h (%an)'", "nothing"],
-  ["{ git log --grep='git log (it)'; }", "nothing"],
-  ["if true; then sh -c 'git push origin main'; fi", "refused"],
-  // The shell takes a backslash and the newline after it out, also inside double quotes and after a `$`, but not in a comment.
-  ["git log HEAD\"$A\\\n[@]\"", "refused"],
-  ["git log HEAD\"$1\\\n[@]\"", "refused"],
-  ["git log HEAD\"${A}\\\n[@]\"", "refused"],
-  ["git log -1 2>\\\n&1 --output=../x", "refused"],
-  ["git log -1 --output=log.txt --grep=\"$\\\n(ln -s ../x log.txt)\"", "refused"],
-  ["$\\\nGIT push origin main", "refused"],
-  ["cat <\\\n<'EOF'\n'\nEOF\ngit push origin main\necho ''\\'", "refused"],
-  ["echo x # $\\\ngit push origin main", "refused"],
-  ["echo ../x | xargs -I% sh -c 'g\\\nit diff % README.md'", "refused"],
-  ["env -u git --chdir=.. sh -c 'g\\\nit diff HEAD~1 -- src'", "refused"],
-  ["git log --oneline \\\n  -5", "nothing"],
-  // What is attached to an option, and is no command.
-  ["xargs -I{} grep -n foo {}.ts", "nothing"],
-  ["time ls -I*", "nothing"],
-  ["time grep -rn --include='*' foo src", "nothing"],
-  ["git log -1 HEAD\"$A[@]\"", "refused"],
-  ["git log -1 HEAD\"$AB[@]\"", "refused"],
-  ["git log -1 HEAD\"$1[@]\"", "refused"],
-  ["git log -1 HEAD\"${A}[@]\"", "refused"],
-  ["env -S 'git\\_log\\_-1\\_--output=../x'", "refused"],
-  ["echo ../x | xargs -I% env -S'git log -1 %'", "refused"],
-  ["if true; then command . ./move.sh; fi; git diff HEAD~1 -- src", "refused"],
-  ["fish -C'git log -1 --output=../x' -c true", "refused"],
-  ["bash -c 'echo \"$HOME\"'", "nothing"],
-  ["env git diff --cached -- src", "nothing"],
-  // -O and --output are taken only of a git that is all of the command, whatever else is in it.
-  ["env git log -1 --output=log.txt", "refused"],
-  ["git status; git log -1 --output=log.txt", "refused"],
-  ["echo $(git log -1 --output=log.txt)", "refused"],
-  ["git log -1 --output=log.txt --grep=\"$(ln -s ../x log.txt)\"", "refused"],
-  ["git log -1 --output=log.txt <<EOF\n$(ln -s ../x log.txt)\nEOF", "refused"],
-  // The shell splits what an expansion outside double quotes gives, so that a part of it could be an option.
-  ["git log HEAD$(echo ' -O../outside.txt')", "refused"],
-  ["git log -n$N", "refused"],
-  ["git log --author=$NAME", "refused"],
-  ["git show HEAD`echo ' -O../outside.txt'`", "refused"],
-  ["git log HEAD${X}", "refused"],
-  ["git log HEAD$@", "refused"],
-  ["git log HEAD$=X", "refused"],
-  ["git diff -U$N HEAD~1", "refused"],
-  // Inside them, only the plain forms are sure to give one word.
-  ["git log HEAD\"$@\"", "refused"],
-  ["git log HEAD\"${A[@]}\"", "refused"],
-  ["git log HEAD\"${!X}\"", "refused"],
-  ["git log HEAD\"${Z-${Z}$@}\"", "refused"],
-  ["git log HEAD\"${${A}[@]}\"", "refused"],
-  ["git log HEAD\"${=X}\"", "refused"],
-  ["git log HEAD\"$=X\"", "refused"],
-  ["git log HEAD~\"$1\" --grep=\"^fix$\" -- src/\"$NAME\"", "nothing"],
-  ["git log --grep=fix$", "nothing"],
-  ["git log --grep=$'a b'", "nothing"],
-  ["git add src/$NAME", "nothing"],
-  // zsh takes a group after a word for a glob, whose qualifiers can add words.
-  ["git show src*(P:-O../outside.txt:)", "refused"],
-  ["git show HEAD (src)(P:-O../outside.txt:)", "refused"],
-  ["git log (src)(P:-O../outside.txt:)", "refused"],
-  ["git (log)(P:--output=../x:)", "refused"],
-  ["git log && (cd src && ls)", "nothing"],
-  ["git log -n\"$N\"", "nothing"],
-  ["git log --author=\"$NAME\" --since=\"${DAY}\" --grep=\"$(cat grep.txt)\"", "nothing"],
-  ["git diff HEAD~\"$N\" -U\"$N\" -M\"$N\" -l\"$N\"", "refused"],
-  ["git diff -U\"$N\" -M\"$N\" -C\"$N\" -B\"$N\" -X\"$P\" -l\"$N\" HEAD~1", "nothing"],
-  ["git log -U\"$N\" -M\"$N\" -C\"$N\" -B\"$N\" -X\"$P\" -l\"$N\"", "nothing"],
-  ["git show -U\"$N\" -M\"$N\" -C\"$N\" -B\"$N\" -X\"$P\" -l\"$N\"", "nothing"],
-  // The path that --output takes is after it, so one before it is no matter.
-  ["git log -S /api --output log.txt", "nothing"],
-  ["git log --output-indicator-new=/", "nothing"],
-  // A value that starts with O, in each short option that takes one: read as -O, it would name a file outside.
-  ...["log -S", "log -G", "log -I", "log -L", "show -S", "show -G", "show -I", "show -L", "diff -S", "diff -G", "diff -I"].map((option): [string, string] => [`git ${option}O/etc`, "nothing"]),
-  // What looks like an option can be the value of the one before it, so the word after it is still read.
-  ["git diff --src-prefix -S ../outside.txt README.md", "refused"],
-  ["git diff --src-prefix -O --output=/tmp/claude/x HEAD~1", "refused"],
-  ["git log --author -S -O../outside.txt", "refused"],
-  ["git log --grep -S --output=../x", "refused"],
-  ["git show --src-prefix -S --output=../x", "refused"],
-  // The shell takes a redirection out, so the option's value is the word after it.
-  ["git log -1 --output 2>&1 ../x", "refused"],
-  ["git log -p -O 2>&1 ../outside.txt", "refused"],
-  ["git show --output {fd}>log.txt ../x", "refused"],
-  ["git log --output 2>&1 >log.txt ../x", "refused"],
-  ["env git log -1 --output 2>&1 ../x", "refused"],
-  // An option that the shell writes, in whole or in part.
-  ["git log -1 --output$X=../x", "refused"],
-  ["git log -1 \"--output$X\"=../x", "refused"],
-  ["git log -1 \"--outp`echo ut`\"=../x", "refused"],
-  ["git log -1 --outp$\"ut\"=../x", "refused"],
-  ["git log -1 --outpu*", "refused"],
-  ["git log -1 --outpu?=../x", "refused"],
-  ["git log -1 --outpu[t]=../x", "refused"],
-  ["git log -p$'\\x4f../outside.txt'", "refused"],
-  ["git log $\"-O../outside.txt\"", "refused"],
-  ["git show -\"$X\"", "refused"],
-  ["git commit --fil$X=../outside.txt", "refused"],
-  ["git -$'C' .. log -1 --output=x", "refused"],
-  ["git -\"$X\".. log -1 --output=x", "refused"],
-  ["git --git-di\"$X\"=../x log", "refused"],
-  ["git --namespace $X log", "refused"],
-  ["git --namespace=$X log", "refused"],
-  // A program that runs git in another folder. `git diff HEAD~1 -- src` runs, but for that.
-  ...["-C ..", "-iC ..", "--chdir=..", "--chd=..", "-$X..", "-S '-C ..'", "--split-string='-C ..'", "-S '-v -C ..'", "--split-string '-v -C ..'"].map((options): [string, string] => [`env ${options} git diff HEAD~1 -- src`, "refused"]),
-  ...["-D ..", "--chdir=..", "-R ..", "--chroot=..", "-i", "--login"].map((options): [string, string] => [`sudo ${options} git diff HEAD~1 -- src`, "refused"]),
-  ["nice env -C .. git diff HEAD~1 -- src", "refused"],
-  ["env -u git --chdir=.. sh -c 'git diff HEAD~1 -- src'", "refused"],
-  ["sh -c 'git diff --color -C HEAD~1'", "nothing"],
-  ["env -i git diff --check -C HEAD~1", "nothing"],
-  ["sudo git diff --cached -- src", "nothing"],
-  // One that gives words to a git in a quoted command.
-  ["find .. -maxdepth 1 -execdir sh -c 'git log -1' \\;", "refused"],
-  ["echo ../x | xargs -I% sh -c \"g''it log -1 %\"", "refused"],
-  ["echo ../x | xargs -I% sh -c 'echo $(g\"\"it log -1 %)'", "refused"],
-  ["echo ../x | xargs -I% script -qc'git log -1 %'", "refused"],
-  ["echo ../x | xargs -I% env -S 'git\\_log\\_%'", "refused"],
-  ["parallel 'git log -1 {}' ::: ../x", "refused"],
-  ["find . -name x | xargs grep -n 'git log'", "nothing"],
-  ["find . -name 'my git notes'", "nothing"],
-  // What could move the shell, wherever it stands in the command.
-  ...[
-    "cd ..",
-    "chdir ..",
-    "eval 'cd ..'",
-    "A='; cd ..'; eval \"echo $A\"",
-    "nice eval \"c''d ..\"",
-    "{ eval \"c''d ..\"; }",
-    "2>/dev/null cd ..",
-    "c? ..",
-    "c?(N) ..",
-    ". ./move.sh",
-    "{ . ./move.sh; }",
-    "function m { . ./move.sh; }; m",
-    "A=1 . ./move.sh",
-    ...["BASH_ENV", "ENV", "ZDOTDIR", "HOME"].map((name) => `export ${name}=./move`),
-    "time builtin source ./move.sh",
-    "while command -p source ./move.sh; do break; done",
-    "alias m='cd ..'\nm",
-    "trap \"c''d ..\" DEBUG",
-    "emulate zsh -c m",
-    "autoload move",
-    "zmodload zsh/parameter",
-    "mapfile -C move lines",
-    "readarray -C move lines",
-    "repeat 1 . ./move.sh",
-    // Each word that can stand before a command of the shell's own.
-    ...["if", "then", "else", "elif", "do", "while", "until", "!", "time", "command", "builtin", "exec", "coproc", "noglob", "nocorrect"].map((word) => `${word} alias m=./move.sh`),
-  ].map((command): [string, string] => [`${command}; git diff HEAD~1 -- src`, "refused"]),
-  ["git diff HEAD~1 -- src; cd ..", "refused"],
-  ["echo $(cd .. && git diff HEAD~1 -- src)", "refused"],
-  // And what couldn't.
-  ...[
-    "{ echo \"$HOME\"; }",
-    "git add .",
-    "cp -r . \"$DIR\"",
-    "grep -rn timeout . --include='*.ts'",
-    "timeout 10 grep -rn eval src",
-    "timeout 10 grep -rn x src/watch src/git",
-    "if grep -rn time . --include='*.ts'; then ls; fi",
-    "find src/ -name '*.ts'",
-    "find .. -name x",
-    "if true; then git add . src/; fi",
-    "if true; then git add source src; fi",
-    "sh -c 'ls *'",
-    "set -euo pipefail",
-    "setopt extendedglob",
-    "shopt -s globstar",
-  ].map((command): [string, string] => [`${command}; git diff HEAD~1 -- src`, "nothing"]),
-  ["cd src && git log --oneline -5", "nothing"],
-  // A command that is attached to an option of the program that runs it, or that follows one of env's.
-  ["env -S'git restore --pathspec-from-file=../outside.txt'", "refused"],
-  ["env --split-string='git log -1 --output=../x'", "refused"],
-  ["env -iS'git log -1' --output=../x", "refused"],
-  ["env -S'-i git log -1 --output=../x'", "refused"],
-  ["env -S '-v -i git log -1 --output=../x'", "refused"],
-  ["env --split-string '-v -i git log -1 --output=../x'", "refused"],
-  ["env --split='-i git log -1 --output=../x'", "refused"],
-  ["script --command='git log -1 --output=../x' /dev/null", "refused"],
-  ["nice env -S 'git\\_log\\_--output=../x'", "refused"],
-  ["env -S'git\\_log\\_--output=../x'", "refused"],
-  ["script -qec'git log -1 --output=../x' /dev/null", "refused"],
-  ["script -qc'$GIT' /dev/null", "refused"],
-  ["script -qc'{git,push,origin,main}' /dev/null", "refused"],
   ["git commit -F - < ../outside.txt", "refused"],
   ["git commit *", "refused"],
   ["git -C .. status", "refused"],
@@ -850,6 +657,142 @@ const GUARDED: [command: string, says: string][] = [
   ["timeout 5 xargs git log", "refused"],
   ["parallel git log ::: README.md", "refused"],
   ["timeout 5 cd .. \\; git diff outside.txt card/README.md", "refused"],
+  // git's --output, which writes a file.
+  ["git log --output=x", "refused"],
+  ["git log --output x", "refused"],
+  ["git log --output=-", "refused"],
+  ["git log '--output=x'", "refused"],
+  ["git show --output=x", "refused"],
+  ["git diff --output=x", "refused"],
+  ["git --no-pager log --output=x", "refused"],
+  ["git status && git log --output=x", "refused"],
+  ["sh -c 'git show --output=x'", "refused"],
+  ["env git log --output=x", "refused"],
+  ["echo $(git log --output=x)", "refused"],
+  ["git log --out{put,}=x", "refused"],
+  ["git log --out$(echo put)=x", "refused"],
+  ["git log -{-output=x,p}", "refused"],
+  ["git show --out{put,}=x", "refused"],
+  ["git diff --out{put,}=x", "refused"],
+  ["git log --outpu?=x", "refused"],
+  ["git show --out*", "refused"],
+  ["git diff --outpu[t]=x", "refused"],
+  ["git log --out`echo put`=x", "refused"],
+  ["git show --out\"$put\"=x", "refused"],
+  ["git --attr-source HEAD log --output=x", "refused"],
+  ["git --shallow-file x log --output=x", "refused"],
+  ["git --attr-source HEAD fetch origin", "refused"],
+  ["git --shallow-file x push origin main", "refused"],
+  ["git show $sha", "refused"],
+  ["{ git log --output=x; }", "refused"],
+  ["for f in a b; do git log --output=x; done", "refused"],
+  ["watch -n 5 git push origin main", "refused"],
+  ["bash <<< 'git log --output=x'", "refused"],
+  // The file of a redirection, which can sit anywhere in a command, is none of its words.
+  ["2>&1 git log --output=x", "refused"],
+  [">x git show --output=y", "refused"],
+  ["git 2>/dev/null log --output=x", "refused"],
+  ["git commit -F 2>- ../outside.txt", "refused"],
+  ["2>&1 git push origin main", "refused"],
+  ["sh -c '2>&1 git push origin main'", "refused"],
+  ["cat 2>$(git log --output=x)", "refused"],
+  // But the word after a heredoc's delimiter is one, and so is a `!`, since zsh reads `>!` as `>|`, with the file after it.
+  ["git commit -F - <<'EOF' -F ../outside.txt\nA message\nEOF", "refused"],
+  [">! x git push origin main", "refused"],
+  [">>! x git commit -F ../outside.txt", "refused"],
+  ["&>! x security find-generic-password -s hive", "refused"],
+  ["git log --oneline 2>/dev/null", "nothing"],
+  ["git log --oneline > log.txt", "nothing"],
+  // A quote in quotes, behind a program that doesn't read its words once more.
+  [`nice git log --grep="'" --output=x --grep="'"`, "refused"],
+  [`nice git commit -m "don't" -F ../outside.txt -m "don't"`, "refused"],
+  // Everyday commands with a variable, and those that only name git.
+  ["git log --since=\"$day\" -n\"$count\"", "nothing"],
+  ["git log --since=$day HEAD~$count", "nothing"],
+  ["{ git log --since=\"$day\"; }", "nothing"],
+  ["git log --grep='$HOME'", "nothing"],
+  ["files=(src/*.ts); wc -l \"${files[@]}\"", "nothing"],
+  ["[[ \"$v\" =~ ^([0-9]+)$ ]] && echo ok", "nothing"],
+  ["echo $((1 + 2)) && git status", "nothing"],
+  [`gh pr create --title "fix: an agent's commands can't write hive's own files in git's folders (LAB-1486)" --body "It refuses git log (and git show)."`, "nothing"],
+  ["gh pr create --title 'feat: git (all of it)' --body 'It refuses `git log --output=x`.'", "nothing"],
+  [`gh pr edit 12 --title "git's --output isn't taken"`, "nothing"],
+  [`gh pr list --search "git's folders (LAB-1486)"`, "nothing"],
+  ["git log --oneline", "nothing"],
+  ["git log --output-indicator-new=x", "nothing"],
+  ["git diff --output-indicator-new=x", "nothing"],
+  ["git commit -m '--output=x'", "nothing"],
+  ["git show HEAD:README.md", "nothing"],
+  // A brace expansion, which could make an option that reads a file, and the braces that the shell leaves alone.
+  ...["add", "commit", "checkout", "restore", "rm"].map((sub): [string, string] => [`git ${sub} --{pathspec-from-file=../outside.txt,quiet}`, "refused"]),
+  ["git commit --{file=../outside.txt,quiet}", "refused"],
+  ["git merge --{file=../outside.txt,quiet} origin/main", "refused"],
+  ["git commit --{template=../outside.txt,quiet}", "refused"],
+  ["git commit --allow-empty -m {x,-F} ../outside.txt", "refused"],
+  ["git diff --{no-index,stat} a b", "refused"],
+  ["git add src/{a,b}.ts", "refused"],
+  ["git add src/{1..3}.ts", "refused"],
+  ["git restore --{x},pathspec-from-file=../outside.txt}", "refused"],
+  ["git --{no-pager,namespace} x restore --pathspec-from-file=../outside.txt", "refused"],
+  ["git restore --{pathspec-from-file=../outside.txt,{x}}", "refused"],
+  ["git {{restore,--pathspec-from-file=../outside.txt},--quiet}", "refused"],
+  ["git restore --{pathspec-from-file='../outside.txt',quiet}", "refused"],
+  // The same behind a program or a word of the shell that runs git, where the words joined without their quotes don't show it.
+  ["timeout 5 git commit --allow-empty --{file=../outside.txt,date='2020-01-01 10:00'}", "refused"],
+  ["env git restore --{pathspec-from-file='../a b',quiet}", "refused"],
+  ["if git commit --{file=../outside.txt,date='{'}; then true; fi", "refused"],
+  ["{ git commit --{file=../outside.txt,date='a b'}; }", "refused"],
+  ["time git commit -m '#1' --{file=../outside.txt,quiet}", "refused"],
+  ["eval 'git commit' --{file=../outside.txt,date='a b'}", "refused"],
+  ["env git {restore,--pathspec-from-file='../a b'}", "refused"],
+  ["env /usr/bin/git commit --{file=../outside.txt,date='a b'}", "refused"],
+  ["git --no-pager commit --{file=../outside.txt,quiet}", "refused"],
+  ["git --namespace x commit --{file=../outside.txt,quiet}", "refused"],
+  // Behind a program that reads its words again as a command, where git can be written in ways that show only then.
+  ["eval 'true;git' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["eval '\"git\"' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["eval 'g\"i\"t' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["eval git '\"commit\"' --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["eval \"eval 'git commit'\" --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["if ! eval '\"git\"' commit --{file=../outside.txt,trailer='x:{'}; then true; fi", "refused"],
+  ["watch '\"git\"' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["parallel '\"git\"' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["env -S '\"git\"' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ...["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "script", "time /bin/bash", "env sh"].map((shell): [string, string] => [`${shell} -c 'git commit --'{file=../outside.txt,date='a b'}`, "refused"]),
+  ["osascript -e 'do shell script \"git commit --'{file=../outside.txt,date='a b'}'\"'", "refused"],
+  ["sh -c 'git commit --date \"$@\"' sh now --{file=../outside.txt,trailer='a: b'}", "refused"],
+  ...["/usr/bin/watch", "/usr/bin//watch", "/usr/bin/./watch", "/opt/tools/parallel", "env --split-string", "env -iS", "env -u X -S", "env 2>/dev/null -S", "env env -S", "/usr/bin/env -S"].map((program): [string, string] => [`${program} '"git"' commit --{file=../outside.txt,trailer='x:{'}`, "refused"]),
+  ...["env -S'\"git\"'", "env -S 'nice\\_git'", "eval 'true\ngit'", "eval 'g\\\nit'", "eval \"g'i't\"", "eval 'g\\it'", "eval '\"GIT\"'"].map((start): [string, string] => [`${start} commit --{file=../outside.txt,trailer='x:{'}`, "refused"]),
+  ["eval echo src/{a,b}.ts", "nothing"],
+  ["sh -c 'echo \"$@\"' sh src/{a,b}.ts", "nothing"],
+  // env's own options aren't told apart, so each brace expansion behind it counts, also where it runs a git that reads no file.
+  ...["-Csrc/git -S", "-P/opt/git -S", "--chdir=src/git -S", "-u git -S", "-{i,S}", "-v{,S}", "--{debug,split-string}"].map((options): [string, string] => [`env ${options} '"git"' commit --{file=../outside.txt,trailer='x:{'}`, "refused"]),
+  ["env -{v,S'git commit -F ../outside.txt'}", "refused"],
+  ["env {-v,-S'git commit -F ../outside.txt'}", "refused"],
+  ["env -S 'git\\_commit' --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["env git log --stat -- src/git/{git,code}.ts", "refused"],
+  ["time -o git sh -c 'echo x' sh src/{a,b}.ts", "refused"], // A git before the program that takes text counts too.
+  ["time /bin/BASH -c 'git commit --'{file=../outside.txt,date='a b'}", "refused"], // A Mac's disk usually ignores case.
+  ["time git log -S'git' -- src/{a,b}.ts", "nothing"],
+  ["timeout 5 echo src/{a,b}.ts watch git", "nothing"],
+  // Braces in quotes that are refused too, and those that aren't, as the doc says.
+  ["time git commit -m 'fix {a,b}'", "refused"],
+  ["git diff -- 'src/{a,b}.ts'", "refused"],
+  ["if ! env git log --grep='{a,b}'; then true; fi", "refused"],
+  ["time git log --grep='{a,b}'", "nothing"],
+  ["sh -c \"git commit -m 'fix {a,b}'\"", "nothing"],
+  // git in a text, which runs none.
+  ["if grep -q 'run git add' docs/{a,b}.md; then true; fi", "nothing"],
+  ["time git log --grep='when git add' -- src/{a,b}.ts", "nothing"],
+  ["timeout 5 git log -- src/{a,'b c'}.ts", "nothing"],
+  ["env echo src/{a,b}.ts", "nothing"],
+  ["git log -- src/{a,b}.ts", "nothing"],
+  ["git add src/\\{a,b\\}.ts", "nothing"],
+  ["git commit -m 'fix {a,b}'", "nothing"],
+  ["git commit -m \"fix {a,b}\"", "nothing"],
+  [`git commit -m "$(cat <<'EOF'\nfix {a,b}\nEOF\n)"`, "nothing"],
+  ["git diff HEAD@{1}", "nothing"],
+  ["git diff HEAD@{1}..HEAD@{2}", "nothing"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
@@ -857,9 +800,9 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   const outsideFile = path.join(path.dirname(folder), "outside.txt");
   writeFileSync(outsideFile, "A secret\n");
   symlinkSync(outsideFile, path.join(folder, "outside-link")); // A link in the folder to a file outside it.
-  symlinkSync(path.join(path.dirname(folder), "not-there.txt"), path.join(folder, "dangling-link")); // One to a file outside it that isn't there, which git would make.
   const said = await Promise.all(GUARDED.map(async ([command]) => [command, await guardSays(args, folder, { command })]));
-  assert.deepEqual(said, GUARDED);
+  const wrong = said.flatMap(([command, says], at) => (says === GUARDED[at]![1] ? [] : [`${command!.slice(0, 100)} is ${says}`]));
+  assert.equal(wrong.join("\n"), "", "each command is taken or refused as its row says");
   const wrappedGh = await guardWhy(args, folder, { command: "timeout 5 gh pr merge 5" });
   assert.match(wrappedGh, /^Run this /, "gh behind a wrapper is refused as a command to run on its own");
   // git through a program that gives it words from elsewhere, as find does, is refused with why that is, before anything else is said of it.
@@ -872,11 +815,9 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   for (const command of OTHER_REPO) assert.match(await guardWhy(args, folder, { command }), /could pick another repo/, `${command} is refused with why`);
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
-  assert.match(await guardWhy(args, folder, { command: "git log --author=$NAME" }), /in double quotes/, "an expansion that the shell splits is refused with how to write it");
-  for (const command of ["git diff HEAD~$N", "git diff HEAD~\"$N\""]) assert.match(await guardWhy(args, folder, { command }), /no variable or substitution/, `${command} is refused with a form that git diff takes`);
-  for (const command of ["git log -O../outside.txt", "git log --output ../x", "git log --output=$X", "git log -O$X", "git status; git log --output=x"]) assert.match(await guardWhy(args, folder, { command }), /`git log -1 --output=log\.txt`/, `${command} is refused with the form that is taken`);
-  // env's option could be `-C`, which is said before that a program with a variable in its name is hidden.
-  assert.match(await guardWhy(args, folder, { command: "env -$X.. git diff HEAD~1 -- src" }), /no `cd`/, "env with an option that could be -C is refused as one that moves");
+  assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
+  for (const command of ["git show $sha", "git log --out{put,}=x"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word out .* a commit by its name or hash, .* an option by its full name/,`and so does that of ${command}`);
+  assert.match(await guardWhy(args, folder, { command: "git add src/{a,b}.ts" }), /^Write each word out/, "a brace expansion is refused with how to do without it");
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);

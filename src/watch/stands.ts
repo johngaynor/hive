@@ -9,11 +9,11 @@ import { noteCardEvent } from "../card/events.ts";
 import { END } from "../factory/factory.ts";
 import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
-import { keepUnmerged } from "../card/hold.ts";
+import { keepChanged, keepUnmerged } from "../card/hold.ts";
 import { noteDid } from "../card/log.ts";
 import { MOST_TIMES, fixedAt, position, sentFor, waitsFor } from "../card/position.ts";
 import { factoryFor, moveRun, plainOf } from "../card/run-factory.ts";
-import { holdOf, isLocked, readRun, resaveRun, savedAt } from "../card/run-file.ts";
+import { ChangedRun, holdOf, isLocked, readRun, resaveRun, savedAt } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
 import { standsHere } from "../runner/stands.ts";
 import type { Status, Watch } from "./types.ts";
@@ -26,7 +26,7 @@ import { CHECKS_START, changeRun, firstLine, running, standsOf, stopOf } from ".
 import type { Asks } from "./common.ts";
 import { readLook, readSeen, saveLook, saveSeen } from "./file.ts";
 import type { Need, Seen } from "./file.ts";
-import { answerFrom, goOnFromTodo, mayGoOn, readReply, stopIfCanceled } from "./linear.ts";
+import { answerFrom, goOnFromTodo, mayGoOn, readReply, stopChanged, stopIfCanceled } from "./linear.ts";
 import type { Statuses } from "./linear.ts";
 import { cutOffStart, isWorktree, offBranch, wrongWith } from "../git/worktree.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
@@ -68,7 +68,9 @@ function tellPanel(watch: Watch, needs: Need[]): void {
 /**
  * Gives null for a worktree that holds no card, or whose card is cleared away.
  * Whatever goes wrong is told as how this card stands, so that the watch goes
- * on for the others. What it saw is saved for the Herdr panel.
+ * on for the others. A card whose run something other than hive changed has
+ * auto-merge turned off too, and is still stopped when its issue is cancelled
+ * while it runs. What it saw is saved for the Herdr panel.
  */
 async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, statuses: () => Promise<Statuses>, required: AsksRequired, stop?: AbortSignal): Promise<Status | null> {
   const { inHand, needsYou } = standsOf(card);
@@ -117,7 +119,14 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, 
     return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", await seeTo(watch, card, run, pull, asks, statuses, required, stop), pull?.url ?? null);
   } catch (error) {
     if (!isWorktree(card.folder)) return null; // A hive that broke the card down has removed it meanwhile, or a human has.
-    return needsYou(wrongWith(error));
+    if (!(error instanceof ChangedRun)) return needsYou(wrongWith(error));
+    const text = await keepChanged(card, error);
+    try {
+      await stopChanged(watch, card, stop);
+    } catch (wrong) {
+      return isWorktree(card.folder) ? needsYou(`${text} hive couldn't tell whether its issue is cancelled, which would stop it: ${firstLine(wrongWith(wrong))}`) : null;
+    }
+    return needsYou(text);
   }
 }
 

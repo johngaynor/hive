@@ -82,6 +82,15 @@ Read each test case the range adds against the cases already in its file and the
 
 For each finding sent back, read the code as it is now and say whether it is fixed, at every place its class of bug occurs, not only the line named. Report no finding of an earlier round again as a new one. Look for new defects only in what changed since the last round.
 
+What a later round sends back is narrower than in the first:
+
+- **Grade a new finding as in any round,** by "How to write a finding" and the repo's `REVIEW.md`.
+- **A new Critical finding** is sent back.
+- **A new Important finding** is sent back only when the fix broke it: the same input or state gave the right result at the commit that the last Review names in its line `Round <n>, on <commit>`, and gives a wrong one now. Its scenario then says so, and names that commit.
+- **Any other new Important finding** is left open: it is listed in the Review and sends nothing back. That holds for a fault in code that the round added which makes nothing wrong that was right at that commit, such as a case that the fix still doesn't cover. It also holds for text that the round added, in the README, a doc, a `CLAUDE.md`, a prompt or a comment, and for a test or a test row that is missing for what the round added.
+- **A finding that an earlier round sent back and that is not fixed** is sent back again. So is a Done when item that is not met.
+- **The first review of a fix that the pr step sent** counts as a first round, since the rounds are counted from the fix on, as "When the pr step sent a fix" says: every Critical or Important finding in the fix is sent back. The rules above hold from the second review of that fix.
+
 ### How to write a finding
 
 Each finding opens with one line in this form, so that its class is always named:
@@ -147,7 +156,7 @@ Don't give a reader your own findings, or what another reader is looking for, so
 - **A report is a finding only once you have checked it against the code.** Read the place it names, and follow its scenario through the code yourself. Settle the grade yourself too, by "How to write a finding" and the repo's `REVIEW.md`.
 - **Leave out one that you can't confirm.** Don't mention it in the Review, not even as a doubt.
 - **List nothing twice.** Leave out one that you, another reader or an earlier round found already, also when it is told in other words. When two readers report the same new one, it counts for the first of them, in the order defects, security, tests.
-- **One that is confirmed and new is a finding of this round,** as your own are. It goes in the Review's list and in `findings`, and sends the work back when it is Critical or Important.
+- **One that is confirmed and new is a finding of this round,** as your own are. It goes in the Review's list and in `findings`. In a first round, it sends the work back when it is Critical or Important, and in a later one by the rules under "On a round after the first" in section 3.
 - **A reader that failed or gave no report** doesn't hold the review up. Name it in the Review, with why, don't start it again, and go on without it.
 
 ## 6. Hand off
@@ -164,6 +173,7 @@ Round <n>, on <the commit the worktree was at>.
 
 **Findings:**
 - **<Grade>** `<path>:<line>` <class of bug>: <scenario> Round <n>, sent back.
+- **<Grade>** `<path>:<line>` <class of bug>: <scenario> Round <n>, left open.
 - **<Grade>** `<path>:<line>` <class of bug>: <scenario> Round <n>.
 
 **Readers:** defects <n>, security <n>, tests <n> confirmed new findings.
@@ -177,7 +187,7 @@ Leave out **Proof:** when you ran no tests, or the run kept nothing.
 
 In **Readers:**, give for each reader how many findings it gave in this round that you confirmed and that were new, with `0` for none. For one that failed or gave no report, write `no report, <why>` in place of its number, as in `security no report, its session failed`. A round that starts no readers keeps the line of the last Review.
 
-List the findings most severe first, each ending with the round that found it, and with `sent back` for a Critical or Important one. When no round has found any, write `**Findings:** none.` in the list's place. Carry the findings of earlier rounds over as they were, with their round, never as a new finding. Change only the end of one sent back: `Round <n>, sent back, fixed in round <n>.` once it is fixed, or `Round <n>, sent back, not fixed in round <n>.` while it is not.
+List the findings most severe first, each ending with the round that found it, and a Critical or Important one with `sent back` or, in a later round, with `left open`, by the rules of section 3. When no round has found any, write `**Findings:** none.` in the list's place. Carry the findings of earlier rounds over as they were, with their round, never as a new finding. Change only the end of one sent back: `Round <n>, sent back, fixed in round <n>.` once it is fixed, or `Round <n>, sent back, not fixed in round <n>.` while it is not. A finding left open is carried over to later Reviews as it was, and is never sent back by a later round.
 
 The round is 1 the first time, and one more each time the work has been sent back to the build step before.
 
@@ -193,8 +203,8 @@ Don't give again the findings carried over from an earlier round. When this roun
 Then choose what comes next. The first of these comes before the others, and **Not shown yet.** is only for a Review that asks it:
 
 - **A refused command leaves an item unshown.** Hand off as needs-human, with the Review and the question. Name the command in full and each item that needs it, and give two answers, the one you recommend first. They can allow it, by adding it to the repo's list as your instructions say, and answering yes. Recommend that when the list can hold the command and it reaches nothing outside the card. Or they can have the run go on with the item unshown, and the pull request then says that nobody has shown it.
-- **Nothing must be fixed.** Every Done when item is met or for the human, no finding of this round is Critical or Important, and no finding sent back is still not fixed. The work is ready for its pull request.
-- **Something must be fixed.** A Done when item is not met, a finding of this round is Critical or Important, or one an earlier round sent back is not fixed. The work goes back to the build step. A Minor finding is listed in the Review and sends nothing back.
+- **Nothing must be fixed.** Every Done when item is met or for the human, no finding of this round is sent back, and no finding sent back is still not fixed. The work is ready for its pull request.
+- **Something must be fixed.** A Done when item is not met, a finding of this round is sent back, or one an earlier round sent back is not fixed. The work goes back to the build step. A Minor finding, and one left open, is listed in the Review and sends nothing back.
 
 ## If something goes wrong
 

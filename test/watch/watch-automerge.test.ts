@@ -1,13 +1,13 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import type { Handoff } from "../../src/card/run-types.ts";
+import type { Handoff, Run } from "../../src/card/run-types.ts";
 import { END } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
-import { holdOf, readRun, saveRun } from "../../src/card/run-file.ts";
+import { holdOf, lockStart, readRun, recordOf, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CHECK_RULE, DOCS, FREE_PLAN, copyOfFactory, didOf, ghPull, newRun, swap } from "../fake-claude.ts";
@@ -86,10 +86,10 @@ for (const [what, pull, merges, text, needsYou, updated = false] of NOT_REQUIRED
   });
 }
 
-/** Has the run of the card in `folder` look as if it was saved before the 3 minutes that checks get to show. */
+/** Has the run of the card in `folder`, if it is still there, look as if it was saved before the 3 minutes that checks get to show. */
 const age = (folder: string) => {
   const long = new Date(Date.now() - 4 * 60_000);
-  utimesSync(runFile(folder), long, long);
+  if (existsSync(runFile(folder))) utimesSync(runFile(folder), long, long);
 };
 const squash = (commit: string) => `${URL} --squash --match-head-commit ${commit}`;
 const MERGED_IT = `the watch merged it, ${URL}`;
@@ -128,6 +128,22 @@ for (const [what, hiveFile, pull, aged, asked, text, needsYou] of MERGES) {
 
 const UNREVIEWED = `ready to merge, ${URL}, but its newest commit wasn't reviewed, so it waits for you to merge it`;
 const NO_RECORD = `ready to merge, ${URL}, but hive has no record of which commit was reviewed, so it waits for you to merge it`;
+const UNRECORDED = `ready to merge, ${URL}, but hive has no record that it saved this run, so it waits for you to merge it`;
+const CHANGED = /^The run in .*hive-run\.json was changed by something other than hive, so this card can't go on\. .* once its worktree and branch are gone\.$/;
+const GONE = /^The run that hive saved in .*hive-run\.json is gone, so this card can't go on\. .* start the card again once they are gone\. To keep the worktree for something else, delete .*saved-runs\/[0-9a-f]{64}\.$/;
+const UNREADABLE = /^The run that hive saved in .*hive-run\.json can't be read, so this card can't go on\. .* once its worktree and branch are gone\. /;
+
+/** A copy of the test factory in which nothing is reviewed. */
+function unreviewing(t: TestContext): string {
+  const factory = copyOfFactory(t);
+  swap(factory, "factory.yaml", "worker: reviewer ", "worker: foreman ");
+  return factory;
+}
+
+/** Changes the run of the card in `folder` as something other than hive would, straight in its file. */
+function forge(folder: string, change: Partial<Run>): void {
+  writeFileSync(runFile(folder), JSON.stringify({ ...readRun(folder)!, ...change }));
+}
 
 /** What a row of SINCE can do to a card that has committed a.txt, which its reviewer may have passed. */
 interface Since {
@@ -137,7 +153,7 @@ interface Since {
 }
 
 /** Each row is what comes of a card once its a.txt is committed, why its pull request then waits for the human, which is null when it merges by itself, and whether auto-merge is on. */
-const SINCE: [what: string, change: (card: Since) => void, waits: string | null, on?: boolean][] = [
+const SINCE: [what: string, change: (card: Since) => void, waits: string | RegExp | null, on?: boolean][] = [
   ["nothing since the review", ({ folder }) => reviewAt(folder), null],
   ["a merge of main since the review", ({ folder }) => (reviewAt(folder), mergeIn(folder)), null],
   ["two merges of main since the review", ({ folder, commitToOrigin }) => (reviewAt(folder), mergeIn(folder), commitToOrigin("b.txt"), mergeIn(folder)), null],
@@ -177,11 +193,7 @@ const SINCE: [what: string, change: (card: Since) => void, waits: string | null,
   ],
   [
     "no review in a factory with no other agent than its main one",
-    ({ t, folder }) => {
-      const factory = copyOfFactory(t);
-      swap(factory, "factory.yaml", "worker: reviewer ", "worker: foreman ");
-      saveRun({ ...readRun(folder)!, factory });
-    },
+    ({ t, folder }) => saveRun({ ...readRun(folder)!, factory: unreviewing(t) }),
     null,
   ],
   [
@@ -204,6 +216,26 @@ const SINCE: [what: string, change: (card: Since) => void, waits: string | null,
     },
     UNREVIEWED,
   ],
+  ["a review in a run that hive has no record of", ({ folder }) => (reviewAt(folder), recordOf(folder).drop()), UNRECORDED],
+  ["no review in a run that hive has no record of, in a factory with no review step, and auto-merge on", ({ t, folder }) => (saveRun({ ...readRun(folder)!, factory: unreviewing(t) }), recordOf(folder).drop()), UNRECORDED, true],
+  ["a review in a run that hive had no record of, and has saved again", ({ folder }) => (reviewAt(folder), recordOf(folder).drop(), saveRun(readRun(folder)!)), null],
+  ["a forged run in a factory with no review step", ({ t, folder }) => forge(folder, { factory: unreviewing(t) }), CHANGED],
+  ["a forged run in a factory with no review step, and auto-merge on", ({ t, folder }) => forge(folder, { factory: unreviewing(t) }), CHANGED, true],
+  [
+    "a forged run that names its newest commit as reviewed",
+    ({ folder }) => {
+      reviewAt(folder);
+      const commit = commitFiles(folder, "b.txt");
+      forge(folder, { handoffs: readRun(folder)!.handoffs.map((one) => (one.step === "review" ? { ...one, commit } : one)) });
+    },
+    CHANGED,
+  ],
+  ["a review in a run that something removed", ({ folder }) => (reviewAt(folder), rmSync(runFile(folder))), GONE],
+  ["a review in a run that something removed, and auto-merge on", ({ folder }) => (reviewAt(folder), rmSync(runFile(folder))), GONE, true],
+  ["a review in a run that something put a folder in the place of, and auto-merge on", ({ folder }) => (reviewAt(folder), rmSync(runFile(folder)), mkdirSync(runFile(folder))), UNREADABLE, true],
+  // An agent's commands can write the lock of a start too, so it says nothing of a run that hive saved.
+  ["a forged run in a factory with no review step, the lock of a start held, and auto-merge on", ({ t, folder }) => (forge(folder, { factory: unreviewing(t) }), t.after(lockStart(folder, "a-card")!)), CHANGED, true],
+  ["a review in a run that something removed, the lock of a start held, and auto-merge on", ({ t, folder }) => (reviewAt(folder), rmSync(runFile(folder)), t.after(lockStart(folder, "a-card")!)), GONE, true],
 ];
 
 for (const required of [true, false]) {
@@ -218,7 +250,10 @@ for (const required of [true, false]) {
       gh.set({ [BRANCH]: ghPull({ headRefOid: commit, ...(on ? ON : {}) }) });
       age(folder);
       const [status] = await pass(watch);
-      assert.deepEqual([status!.text, status!.needsYou], waits === null ? [required ? MERGES_ITSELF : MERGED_IT, false] : [waits, true]);
+      const text = waits ?? (required ? MERGES_ITSELF : MERGED_IT);
+      if (typeof text === "string") assert.equal(status!.text, text);
+      else assert.match(status!.text, text);
+      assert.equal(status!.needsYou, waits !== null);
       assert.deepEqual(gh.merges().map(({ asked }) => asked), waits === null ? [required ? turnOn(commit) : squash(commit)] : on ? [TURN_OFF] : []);
     });
   }
