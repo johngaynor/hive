@@ -5,6 +5,8 @@
 - **An `origin` on GitHub**, with `gh` signed in, for the pull request.
 - **A check on its pull requests that runs its tests,** so that a failing test never reaches the default branch. hive's own repo has two checks on each pull request, both in [`.github/workflows/tests.yml`](../.github/workflows/tests.yml): `tests`, which runs the tests in 6 shards side by side, and `typecheck`, which runs `npm run typecheck` once, so that a type error shows under its own name and the tests still run. `just test` on your own computer checks the types too, before any test runs.
 
+**hive's own git doesn't run the repo's git hooks,** also not a `post-checkout` that sets up a new worktree, since an agent could have changed what a hook runs. So what a worktree needs is for the `test` recipe to set up. That is so for every hook that is a file. [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) names two rare ones, set in git's config, that can still run.
+
 That is all hive asks. The tests can also [report how far they are](tests.md#how-far-the-tests-are), and the repo can [allow its agents more commands](more-commands-for-the-agents.md#more-commands-for-the-agents). How a repo runs its tests stays in the repo, and nothing about any one repo goes in hive or in a factory.
 
 Allowing only squash merges is recommended, but not needed, since hive works with any merge method.
