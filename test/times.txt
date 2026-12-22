@@ -18,6 +18,7 @@
 23.3 test/card/log-summary.test.ts
 0.4 test/card/readers-trial.test.ts
 1.7 test/card/run-factory.test.ts
+1.8 test/card/run-file.test.ts
 62.2 test/card/run.test.ts
 17.2 test/card/step-accounts.test.ts
 10.0 test/card/step-card-design.test.ts
@@ -190,6 +191,7 @@
 25.3 test/watch/watch-space.test.ts
 27.4 test/watch/watch-starts.test.ts
 6.0 test/watch/watch-stops.test.ts
+7.0 test/watch/watch-subagents.test.ts
 89.9 test/watch/watch-todo.test.ts
 6.2 test/watch/watch-trouble.test.ts
 27.8 test/watch/watch-updates.test.ts
