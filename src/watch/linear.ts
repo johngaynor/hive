@@ -12,7 +12,7 @@ import { stopFromLinear } from "../card/hold.ts";
 import { noteDid } from "../card/log.ts";
 import { answerGate, resumeRun } from "../card/run.ts";
 import { position } from "../card/position.ts";
-import { cancellationOf, holdOf, readRun, saveRun } from "../card/run-file.ts";
+import { cancellationOf, holdOf, isLocked, readRun, saveRun, unprovenRun } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
 import type { Watch } from "./types.ts";
 import { carryOn } from "./carry.ts";
@@ -20,7 +20,7 @@ import { firstLine, isStopped, issueOf, running, takeRun } from "./common.ts";
 import { isWorktree, worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
 
-export { answerFrom, goOnFromTodo, mayGoOn, readReply, readStatuses, stopIfCanceled };
+export { answerFrom, goOnFromTodo, mayGoOn, readReply, readStatuses, stopChanged, stopIfCanceled };
 export type { Statuses };
 
 /** The type of the status of each card's issue in Linear, by the issue's link. */
@@ -62,11 +62,10 @@ async function readStatuses(watch: Watch, stop?: AbortSignal): Promise<Statuses>
  * on with the card since. Gives back whether it is held from now on. What still
  * runs it then is said once, and isn't interrupted again, since that could be
  * the human's own hive by the next pass. A card that can't even be held is tried
- * again on each pass.
+ * again on each pass. `text` is the card's, which says what its issue is.
  */
-async function stopIfCanceled(watch: Watch, { folder }: Worktree | OffBranch, statuses: () => Promise<Statuses>, stop?: AbortSignal): Promise<boolean> {
-  const run = readRun(folder)!;
-  const source = sourceOf(run.card);
+async function stopIfCanceled(watch: Watch, { folder }: Worktree | OffBranch, statuses: () => Promise<Statuses>, stop?: AbortSignal, text = readRun(folder)!.card): Promise<boolean> {
+  const source = sourceOf(text);
   if (source === null) return false;
   const type = (await statuses()).get(source.link);
   if (type === undefined) return false;
@@ -80,7 +79,7 @@ async function stopIfCanceled(watch: Watch, { folder }: Worktree | OffBranch, st
   if (cancellation.isSeen() || watch.ending || stop?.aborted) return false;
 
   const hold = holdOf(folder);
-  let text = "Stopped from Linear";
+  let did = "Stopped from Linear";
   try {
     if (!(await stopFromLinear(folder))) return false;
   } catch (error) {
@@ -90,19 +89,30 @@ async function stopIfCanceled(watch: Watch, { folder }: Worktree | OffBranch, st
     if (halted && !isHeld) return false;
     const why = wrongWith(error).replace(/\s*\n\s*/g, " ");
     if (!halted) {
-      text = isHeld ? `${text}, but what runs it hasn't ended: ${why}` : `Couldn't be stopped from Linear: ${why}`;
-      if (!isHeld && watch.stopsSaid.get(folder) === text) return false;
-      watch.on.chained?.(`${source.name} is cancelled in Linear. ${text}`);
+      did = isHeld ? `${did}, but what runs it hasn't ended: ${why}` : `Couldn't be stopped from Linear: ${why}`;
+      if (!isHeld && watch.stopsSaid.get(folder) === did) return false;
+      watch.on.chained?.(`${source.name} is cancelled in Linear. ${did}`);
     }
     if (!isHeld) {
-      watch.stopsSaid.set(folder, text);
-      noteDid(watch.repo, { name: source.name, text });
+      watch.stopsSaid.set(folder, did);
+      noteDid(watch.repo, { name: source.name, text: did });
       return false;
     }
   }
   watch.stopsSaid.delete(folder);
-  noteDid(watch.repo, { name: source.name, text });
+  noteDid(watch.repo, { name: source.name, text: did });
   return true;
+}
+
+/**
+ * Does what stopIfCanceled does for a card that runs, and whose run something
+ * other than hive changed, by the issue that the run names now. Linear is asked
+ * for that issue alone, so that what someone else wrote there can't spoil the
+ * read for the other cards. Throws a HiveError when it can't be asked.
+ */
+async function stopChanged(watch: Watch, card: Worktree | OffBranch, stop?: AbortSignal): Promise<void> {
+  const text = isLocked(card.folder) ? unprovenRun(card.folder)?.card : undefined;
+  if (text !== undefined) await stopIfCanceled(watch, card, () => statusTypesOf([text]), stop, text);
 }
 
 /**
