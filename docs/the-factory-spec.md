@@ -30,6 +30,8 @@ The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and wor
 
 hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes of its own, which hive doesn't have, so an agent that was meant to run in one would run on your own computer. `runner: null` names none, and passes.
 
+`mcpServers`, `secrets` and `cloudProviders` promise a worker MCP servers, secrets or a sign-in to a cloud, and hive can't give an agent any of them yet. The worker would run, and be paid for, without the tool or the credential that it was promised, so hive refuses these too. An empty one, such as `secrets: []`, promises nothing, and passes.
+
 The spec also lets a factory say where its repos are hosted. hive works with GitHub alone, so it refuses any other forge in the same way, rather than let a card find that out only partway. `github` passes, and so does an empty `codeForges`.
 
 | In | Key | Problem |
@@ -37,6 +39,9 @@ The spec also lets a factory say where its repos are hosted. hive works with Git
 | `factory.yaml` | `hooks`, also an empty list | `factory.yaml: it has hooks, which hive can't run yet` |
 | `factory.yaml`, in `workerDefaults` | `hooks`, also an empty list | `factory.yaml workerDefaults: it has hooks, which hive can't run yet` |
 | `workers/<name>/worker.md` | `hooks`, also an empty list | `workers/<name>: it has hooks, which hive can't run yet` |
+| `factory.yaml` | `mcpServers`, `secrets` or `cloudProviders`, unless it is empty | `factory.yaml: it has mcpServers, which hive can't give an agent yet`, one for each |
+| `factory.yaml`, in `workerDefaults` | `mcpServers` or `secrets`, unless it is empty | `factory.yaml workerDefaults: it has mcpServers, which hive can't give an agent yet`, one for each |
+| `workers/<name>/worker.md` | `mcpServers` or `secrets`, unless it is empty | `workers/<name>: it has secrets, which hive can't give an agent yet`, one for each |
 | `factory.yaml`, in `workerDefaults` | `harness.auth`, but not `null` | `factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet` |
 | `workers/<name>/worker.md` | `harness.auth`, but not `null` | `workers/<name>: its harness has auth, which hive can't carry out yet` |
 | `factory.yaml` | `networkPolicy`, also an empty `{}`, but not `null` | `factory.yaml: it has a networkPolicy, which hive can't carry out yet` |
@@ -72,7 +77,7 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
-Every other key of the spec that hive doesn't read, such as `mcpServers`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. `scorerDefaults` is left alone too, also with a `runner` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers` or a `secrets` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
 ## Files that can't be read
 
