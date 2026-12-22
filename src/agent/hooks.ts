@@ -30,8 +30,12 @@ export function hooksFor(folder: string, shared: string, env: NodeJS.ProcessEnv)
   const set = hooksPath(folder, env, ["--type=path"]);
   const written = hooksPath(folder, env);
   if (written === "") return null; // It names no folder, so git runs no hooks from one, and someone may have wanted that.
-  const from = [set || hooks]; // git has no path for an optional folder that isn't there, and uses the shared `hooks` until it is.
-  if (written?.startsWith(OPTIONAL)) from.push(hooksPath(folder, withHooksEntry(env, written.slice(OPTIONAL.length)), ["--type=path"]) ?? "");
+  const from = [set || hooks];
+  if (written?.startsWith(OPTIONAL)) {
+    const behind = hooksPath(folder, withHooksEntry(env, written.slice(OPTIONAL.length)), ["--type=path"]) ?? "";
+    // When nothing is there, git has no path for it, or gives an earlier core.hooksPath, and can use the shared `hooks` until something is.
+    if (set !== behind) from.push(behind, hooks);
+  }
   if (!from.some((place) => canWrite(place, folder, shared))) return null;
   return canWrite(hooks, folder, shared) ? "/dev/null" : hooks;
 }

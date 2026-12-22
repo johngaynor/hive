@@ -58,7 +58,7 @@ The same hook keeps every git command, in the sandbox too, from reading a file o
 - **It leads anywhere else,** such as to a folder of your own in your home folder, which the agent can't write. Those hooks run, as ever.
 - **It is empty,** which turns the hooks of every folder off. It stays so.
 
-A newer git takes `:(optional)` before the path, and uses the git folder's own `hooks` while nothing is there. hive goes by where such a path leads, even when nothing is there yet, since the agent could make the folder later.
+A newer git takes `:(optional)` before the path, and uses the git folder's own `hooks` while nothing is there. hive goes by where such a path leads, even when nothing is there yet, since the agent could make the folder later. An older git takes `:(optional)` as a part of the path, and so looks for the folder in the worktree. hive then sets `core.hooksPath` as for any folder there.
 
 When hive can't read the setting, the session doesn't start, and hive says why.
 
