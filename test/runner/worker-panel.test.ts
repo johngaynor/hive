@@ -10,7 +10,7 @@ import { noteRoutine } from "../../src/routine/routine-note.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { LIMIT, NAMED, TAKES, finish, hasBegun, keepBusy, letEnd, names, otherComputer, portOf, repoWithFile, startDispatcher, startNamed, startTest, startWorker, test, tokenOf, until } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
-import { commands, fakeGh } from "../fake-claude.ts";
+import { SAYS_VERSION, commands, fakeGh } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 
 test("the panel and the watch say whose tests each machine runs, how far they are, and who waits in the order that the runs go out, while workers come and go", async (t) => {
@@ -68,7 +68,7 @@ test("while a routine's runs go on two machines at once, the row of each counts 
   const here = startTest(t, checkout);
   await until("one runs here", () => hasBegun(home, "a"));
   const mini = otherComputer(t, tokenOf(home));
-  mini.put("just", tests("total 5\\npassed\\nfailed\\n"));
+  mini.put("just", SAYS_VERSION + tests("total 5\\npassed\\nfailed\\n"));
   const worker = startWorker(mini, portOf(home), "mini");
   await until("mini takes runs", () => said().includes(TAKES));
   const there = startTest(t, checkout);
