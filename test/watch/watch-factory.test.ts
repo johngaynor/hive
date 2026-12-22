@@ -1,10 +1,10 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { readRun, saveRun } from "../../src/card/run-file.ts";
+import { readRun, saveRun, savedAt } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { pass } from "../../src/watch/watch.ts";
@@ -18,11 +18,11 @@ const PLANNED = [handoff("plan", "build")];
 /** A card that a watch started and that stands at build, through a factory that was plain then, and has come to extend an import since. */
 function extendedSince(t: TestContext) {
   const card = watched(t, PLANNED, [asks]);
-  const { repo, sha } = sharedDefault(t, (shared) => writeFileSync(path.join(shared, "made-for"), t.name), { ownHome: false }); // So that no two tests, which share a home, have the same commit.
+  const { repo, sha, commit } = sharedDefault(t, (shared) => writeFileSync(path.join(shared, "made-for"), t.name), { ownHome: false }); // So that no two tests, which share a home, have the same commit.
   const factory = copyOfFactory(t);
   saveRun({ ...readRun(card.folder)!, factory, byWatch: true });
   strict(factory, sha);
-  return { ...card, repo, sha, factory };
+  return { ...card, repo, sha, commit, factory };
 }
 
 /** Checks that the run has gone through build, in what `factory` expanded to, with its hand-offs from before. */
@@ -33,12 +33,36 @@ function wentOn(run: Run, factory: string): void {
   assert.equal(run.handoffs.at(-1)!.step, "build");
 }
 
-test("a card whose factory has come to extend an import goes on at its next step with a pass, in what that expands to", async (t) => {
+test("a pass saves a card that waits for you with what its factory has come to expand to, with no step run, and as saved when it was before", async (t) => {
   const { folder, calls, watch, factory } = extendedSince(t);
+  const before = { ...readRun(folder)!, handoffs: [handoff("plan", null, { needsHuman: true, text: "Which one?" })] };
+  saveRun(before);
+  const at = new Date(Date.now() - 60 * 60_000);
+  utimesSync(runFile(folder), at, at);
   const [status] = await pass(watch);
-  assert.match(status!.text, /^build is running, since /);
+  assert.equal(status!.text, "plan asks you: Which one?");
+  const run = readRun(folder)!;
+  assert.match(run.factory, /\/\.hive\/expanded\/[0-9a-f]{64}$/);
+  assert.deepEqual(run, { ...before, factory: run.factory, from: factory });
+  assert.ok(Math.abs(savedAt(folder).getTime() - at.getTime()) < 1000, "its time still says since when it waits");
+  assert.equal(calls().length, 0, "no session starts");
+});
+
+test("a card whose factory has come to expand to one without its step stays as it was, with that in the list, and goes on once that has the step", async (t) => {
+  const { folder, calls, watch, factory, sha, commit } = extendedSince(t);
+  const spec = "factories/default/factory.yaml";
+  const without = commit((work) => writeFileSync(path.join(work, spec), readFileSync(path.join(work, spec), "utf8").replace(/\bbuild\b(?!\.md)/g, "make")));
+  strict(factory, without);
+  const before = readFileSync(runFile(folder), "utf8");
+  const [status] = await pass(watch);
   await idle(watch);
-  assert.deepEqual(calls().map(({ cwd }) => cwd), [folder]);
+  assert.deepEqual([status!.text, status!.needsYou], ["Strict has no step build any more, so this run can't go on. Start it again.", true]);
+  assert.equal(readFileSync(runFile(folder), "utf8"), before);
+  assert.equal(calls().length, 0, "no session starts");
+
+  strict(factory, sha);
+  assert.match((await pass(watch))[0]!.text, /^build is running, since /);
+  await idle(watch);
   wentOn(readRun(folder)!, factory);
 });
 

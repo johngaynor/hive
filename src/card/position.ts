@@ -127,14 +127,19 @@ export function fixedAt({ handoffs }: Pick<Run, "handoffs">): number {
   return handoffs.findLastIndex(({ waited }) => waited?.fixed);
 }
 
+/** Whether the last step's own hand-off took the run to its end, not a question that waits. The run alone says so, whatever its factory. */
+export function wentToEnd({ handoffs }: Pick<Run, "handoffs">): boolean {
+  const last = handoffs.at(-1);
+  return last !== undefined && last.next === END && last.needsHuman !== true;
+}
+
 /**
  * Whether the card's services stay up once its run has stopped: when it has
  * ended, not broken down, after a step whose stage has `x-keep-services: true`,
  * and that step's own hand-off took it to the end, not a question that waits.
  */
 export function keepsServices(factory: Factory, run: Run): boolean {
-  const last = run.handoffs.at(-1);
-  if (last === undefined || last.next !== END || last.needsHuman === true || factory.steps[last.step]?.keepServices !== true) return false;
+  if (!wentToEnd(run) || factory.steps[run.handoffs.at(-1)!.step]?.keepServices !== true) return false;
   const { next, slices } = position(factory, run);
   return next === END && slices === undefined;
 }

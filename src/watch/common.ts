@@ -60,14 +60,14 @@ function readAsks(repo: string): Asks {
   }
 }
 
-/** Has `change` made to the run, and saves it, unless another hive has it or ran it meanwhile. */
-function changeRun(card: Worktree, run: Run, change: () => void): void {
+/** Has `change` made to the run, and saves it with `save`, unless another hive has it or ran it meanwhile. */
+function changeRun(card: Worktree, run: Run, change: () => void, save = saveRun): void {
   const free = lockRun(card.folder);
   if (free === null) return;
   try {
     if (!isDeepStrictEqual(readRun(card.folder), run)) return;
     change();
-    saveRun(run);
+    save(run);
   } finally {
     free();
   }

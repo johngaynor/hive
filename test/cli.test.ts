@@ -230,7 +230,7 @@ function extendedSince(t: TestContext) {
   assert.deepEqual([before.factory, before.from, before.handoffs.map(({ step }) => step)], [factory, undefined, ["plan", "build"]]);
   strict(factory, sha);
   const resume = () => hive(folder, "resume");
-  /** Checks that `resumed` ran build again, in what the factory expanded to. */
+  /** Checks that the command, which gave this, ran build again, in what the factory expanded to. */
   const wentOn = ({ status, stdout, stderr }: ReturnType<typeof hive>) => {
     assert.equal(status, 0, stderr);
     assert.match(stdout, /^Running build, with foreman\./);
@@ -242,9 +242,10 @@ function extendedSince(t: TestContext) {
   return { claude, repo, sha, factory, folder, resume, wentOn };
 }
 
-test("a card whose factory has come to extend an import goes on at its next step with resume, in what that expands to", (t) => {
-  const { resume, wentOn } = extendedSince(t);
-  wentOn(resume());
+test("a card whose factory has come to extend an import goes on at its next step with answer, in what that expands to", (t) => {
+  const { folder, wentOn } = extendedSince(t);
+  wentOn(hive(folder, "answer", "Try the other way."));
+  assert.deepEqual(readRun(folder)!.told, [{ text: "Try the other way.", after: 2 }]);
 });
 
 test("resume says why a card's factory can't be expanded and leaves the run as it was, and goes on once it can be", (t) => {

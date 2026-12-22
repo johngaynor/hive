@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync, utimesSync } from "node:fs";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { factoryFor, moveRun } from "../../src/card/run-factory.ts";
@@ -20,6 +20,29 @@ function expandedFrom(t: TestContext): Required<Pick<Run, "factory" | "from">> {
   const from = strict(copyOfFactory(t), sha);
   return { factory: expanded(from), from };
 }
+
+test("a run isn't saved with what its factory has come to expand to while that lacks a step that the run names, and is once it has it, as saved when it was before", (t) => {
+  const { sha } = sharedDefault(t, () => {}, { ownHome: false });
+  const factory = copyOfFactory(t);
+  const { folder } = makeWorktree(clonedRepo(t).checkout, "A card");
+  const saved: Run = { ...newRun("A card", folder), factory, handoffs: [handoff("plan", "made-up")] };
+  saveRun(saved);
+  const at = new Date(Date.now() - 60 * 60_000);
+  utimesSync(fileOf(folder), at, at);
+  strict(factory, sha);
+  const run = readRun(folder)!;
+  assert.throws(() => moveRun(run), { message: "Strict has no step made-up any more, so this run can't go on. Start it again." });
+  assert.deepEqual([run, readRun(folder)], [saved, saved]);
+
+  const goesOn = { ...saved, handoffs: [handoff("plan", "build")] };
+  saveRun(goesOn);
+  utimesSync(fileOf(folder), at, at);
+  const moved = readRun(folder)!;
+  moveRun(moved);
+  assert.deepEqual(readRun(folder), { ...goesOn, factory: expanded(factory), from: factory });
+  assert.deepEqual(moved, readRun(folder));
+  assert.ok(Math.abs(statSync(fileOf(folder)).mtimeMs - at.getTime()) < 1000);
+});
 
 /** Each row is a factory with nothing to expand, as a run is saved with it. */
 const STAYS: [what: string, saved: (t: TestContext) => Pick<Run, "factory" | "from">][] = [

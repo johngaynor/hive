@@ -9,7 +9,7 @@ import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { SERVICES_YAML,copyOfFactory, didOf, fakeDocker, ghPull, swap } from "../fake-claude.ts";
-import { BRANCH, opened, watched } from "../fake-watch.ts";
+import { BRANCH, handoff, opened, watched } from "../fake-watch.ts";
 
 /** The note in git's folder of where a card's app is on the tailnet, for the Herdr panel. */
 const APP_NOTE = "hive-services-app.txt";
@@ -41,8 +41,8 @@ function notKeeping({ folder }: ReturnType<typeof withServices>, t: TestContext)
 /** What docker was asked to do to the stacks, besides listing them. */
 const downs = (calls: string[]) => calls.filter((call) => call.startsWith("compose "));
 
-/** Each row is how a card's stack comes to be, the stack that docker lists for it, and what the watch's log says of it, or null when the watch leaves it up. */
-const STACKS: [what: string, make: (card: ReturnType<typeof withServices>, t: TestContext) => { project: string; worktree: string }, said: string | null][] = [
+/** Each row is how a card's stack comes to be, the stack that docker lists for it, and what the watch's log says of it, or null when the watch leaves it up, and what the log says went wrong, if anything did. */
+const STACKS: [what: string, make: (card: ReturnType<typeof withServices>, t: TestContext) => { project: string; worktree: string }, said: string | null, wrong?: RegExp][] = [
   ["whose worktree is gone", ({ folder }) => ({ project: "hive-gone-card", worktree: path.join(path.dirname(folder), "gone-card") }), "gone-card: Brought down its services, hive-gone-card, since its worktree or run is gone"],
   [
     "whose card merged",
@@ -74,6 +74,16 @@ const STACKS: [what: string, make: (card: ReturnType<typeof withServices>, t: Te
       return { project: "hive-a-card", worktree: folder };
     },
     null,
+    /: Couldn't bring down every stack of services that no card needs: \/\S+ can't be used: imports\/base\.yaml: git couldn't fetch 0{40} of acme\/parts: \S/,
+  ],
+  [
+    "whose hive was killed at a step, while its factory can't be expanded",
+    ({ folder }, t) => {
+      sharedDefault(t, () => {}, { ownHome: false });
+      saveRun({ ...readRun(folder)!, factory: strict(copyOfFactory(t), "0".repeat(40)), handoffs: [handoff("plan", "build")] });
+      return { project: "hive-a-card", worktree: folder };
+    },
+    "a-card: Brought down its services, hive-a-card, since no run of it goes on",
   ],
   [
     "whose card a hive runs, in a step that needs them",
@@ -85,7 +95,7 @@ const STACKS: [what: string, make: (card: ReturnType<typeof withServices>, t: Te
   ],
 ];
 
-for (const [what, make, said] of STACKS) {
+for (const [what, make, said, wrong] of STACKS) {
   test(`the watch ${said === null ? "leaves up" : "brings down, with its volumes,"} a stack of services ${what}`, async (t) => {
     const card = withServices(t);
     const { checkout, folder, gh, watch } = card;
@@ -96,6 +106,9 @@ for (const [what, make, said] of STACKS) {
     assert.deepEqual(downs(docker.calls()), said === null ? [] : [`compose -p ${stack.project} down -v`]);
     const brought = didOf(checkout).filter((line) => line.includes("Brought down"));
     assert.deepEqual(brought, said === null ? [] : [said]);
+    const failed = didOf(checkout).filter((line) => line.includes("Couldn't"));
+    assert.equal(failed.length, wrong === undefined ? 0 : 1, failed.join("\n"));
+    if (wrong !== undefined) assert.match(failed[0]!, wrong);
     if (existsSync(folder)) {
       const kept = said === null || stack.worktree !== folder;
       assert.equal(existsSync(path.join(folder, ".hive-services.env")), kept, "the file goes with the stack of its own worktree");

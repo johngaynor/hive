@@ -12,8 +12,8 @@ import type { Pull } from "../git/pulls.ts";
 import { keepUnmerged } from "../card/hold.ts";
 import { noteDid } from "../card/log.ts";
 import { MOST_TIMES, fixedAt, position, sentFor, waitsFor } from "../card/position.ts";
-import { factoryFor, goThrough, plainOf } from "../card/run-factory.ts";
-import { holdOf, isLocked, readRun, savedAt } from "../card/run-file.ts";
+import { factoryFor, moveRun, plainOf } from "../card/run-factory.ts";
+import { holdOf, isLocked, readRun, resaveRun, savedAt } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
 import { standsHere } from "../runner/stands.ts";
 import type { Status, Watch } from "./types.ts";
@@ -112,8 +112,8 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, 
       return kept === null ? null : saw("merged", needsYou(`merged, but its worktree is still there, since ${kept}`), pull.url);
     }
     if (await hasChanged(false)) return again();
-    const plain = plainOf(run); // When that fails, the card is listed with why, and the next pass tries again.
-    if (plain !== run.factory) changeRun(card, run, () => goThrough(run, plain));
+    // When either fails, the card is listed with why, and the next pass tries again.
+    if (plainOf(run) !== run.factory) moveRun(run, (move) => changeRun(card, run, move, resaveRun));
     return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", await seeTo(watch, card, run, pull, asks, statuses, required, stop), pull?.url ?? null);
   } catch (error) {
     if (!isWorktree(card.folder)) return null; // A hive that broke the card down has removed it meanwhile, or a human has.

@@ -117,10 +117,13 @@ export const REVIEW_ROLE = "review";
 /** A factory that can't be used, with everything found wrong with it. */
 export class FactoryError extends HiveError {
   readonly problems: string[];
+  /** The folder and the first problem, for where there is room for one line, since the first line of the message names no problem. */
+  readonly inOneLine: string;
 
   constructor(folder: string, problems: string[]) {
     super(`${folder} can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
     this.problems = problems;
+    this.inOneLine = `${folder} can't be used: ${problems[0]?.split("\n")[0]}`;
   }
 }
 

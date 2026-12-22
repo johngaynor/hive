@@ -478,7 +478,7 @@ test("the panel's card is stuck while what its factory has come to import isn't 
     const { status, text, factory, steps, at } = cardsOf([checkout]).cards[0]!;
     return { status, text, factory, step: steps[at] };
   };
-  assert.deepEqual(shown(), { status: "Stuck", text: `${factory} can't be used:`, factory, step: undefined });
+  assert.deepEqual(shown(), { status: "Stuck", text: `${factory} can't be used: imports/base.yaml: ${sha} of acme/parts isn't fetched yet`, factory, step: undefined });
   assert.deepEqual(kept(), [], "git fetched nothing");
 
   expanded(factory);

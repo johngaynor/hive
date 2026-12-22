@@ -14,7 +14,8 @@ import { git } from "../../src/git/git.ts";
 import { holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { clonedRepo, commands, fakeClaude, fakeGh, fromChat, ghPull, newRun, until } from "../fake-claude.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { clonedRepo, commands, copyOfFactory, fakeClaude, fakeGh, fromChat, ghPull, newRun, until } from "../fake-claude.ts";
 import { CLI, FACTORY, STOP, asks, hive, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
@@ -111,6 +112,17 @@ for (const [what, pull, onBranch, asked, why] of HOLDS) {
     assert.equal(calls().length, 0);
   });
 }
+
+test("hive stop holds a card at its end whose factory has come to extend an import, and leaves its run as it was", (t) => {
+  const { folder, merges } = ended(t, ghPull(AUTO_MERGE));
+  const { sha } = sharedDefault(t, () => {}, { ownHome: false });
+  saveRun({ ...readRun(folder)!, factory: strict(copyOfFactory(t), sha) });
+  const before = readRun(folder);
+  const { status, stdout, stderr } = hive(folder, "stop");
+  assert.deepEqual([status, stdout, stderr], [0, HELD, ""]);
+  assert.deepEqual(merges(), [TURN_OFF]);
+  assert.deepEqual(readRun(folder), before);
+});
 
 /** The issue of the team LAB with this number, that a card for a failed case was put in, with its title. */
 const caseIssue = (number: number, title: string) => ({ id: `id-${number}`, name: `LAB-${number}`, title, link: `https://linear.app/acme/issue/LAB-${number}` });
