@@ -411,10 +411,11 @@ Below the totals is a table with a row for each rented machine that is connected
 
 In a tab narrower than 600, the columns An hour and Up since are left out.
 
-Below the table is a chart, `Runs and machines, last 24 hours`, so that you can see when rented machines came and went, and whether they stayed long. It has only the machines so far, and not the runs:
+Below the table is a chart, `Runs and machines, last 24 hours`, so that you can see when rented machines came and went, and whether they stayed long. Its bars are only of the machines so far, and the runs are in what pointing at a bar says:
 
 - **It has 96 bars,** one for each quarter hour of the clock, with the one that goes on now at the right. In a tab too narrow for them, it scrolls sideways.
 - **Each bar has your own machines at the bottom,** in grey, and the rented ones on them, in the accent colour, as the legend under the chart says. Each part is the most that were connected at once in that quarter hour. Your own are those without a price, with this computer, and one that is switched off for test runs isn't counted. A rented one that is switched off is, since it still costs.
+- **Point at a bar to see its figures,** such as `14:15 to 14:30 · 4 own machines · 6 rented · 9 runs, 3 of them waiting`, by the local time. The machines are the most of each, as the bar has them. The runs are the most that there were at once, those that a machine had and those that waited together, and `3 of them waiting` is how many waited at that same moment. Anywhere in the bar's place works, also above a low bar, and where there was no machine and no run, it says 0 for each. A quarter hour with nothing kept says nothing.
 - **The scale at the left** is in whole machines, with 0 at the bottom, and goes as high as the highest bar needs.
 - **A quarter hour with no bar** is mostly one in which no dispatcher ran. [The dispatcher keeps the figures](tests.md#taking-turns-with-the-tests) once a minute while it runs, and none are filled in later.
 - **It also shows while no dispatcher runs, or it can't say.** With nothing kept of those 24 hours, the tab says `Nothing is kept of the last 24 hours yet.` in place of the chart, and when the file can't be read, `Couldn't read the last 24 hours:` and why, in red.
