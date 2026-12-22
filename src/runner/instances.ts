@@ -9,7 +9,7 @@ import { standsHere } from "./stands.ts";
 
 /** A machine that is rented at AWS. */
 export interface Instance {
-  /** Its Name tag, or its ID when it has none. */
+  /** Its Name tag in one line, or its ID when it has none or an empty one. */
   name: string;
   /** Such as c8g.2xlarge. */
   kind: string;
@@ -28,7 +28,7 @@ export async function rentedInstances(): Promise<Instance[]> {
   const { Reservations } = (await aws(["ec2", "describe-instances", "--filters", "Name=tag:hive-rent,Values=yes", "Name=instance-state-name,Values=pending,running"])) as Described;
   return Reservations.flatMap(({ Instances }) => Instances)
     .map((one) => ({
-      name: one.Tags?.find(({ Key }) => Key === "Name")?.Value || one.InstanceId, // The tag can be there and be empty.
+      name: one.Tags?.find(({ Key }) => Key === "Name")?.Value.replace(/\s+/g, " ").trim() || one.InstanceId, // The tag can be there and be empty, and a line break in it would pass for another machine's line.
       kind: one.InstanceType,
       isSpot: one.InstanceLifecycle === "spot", // One on demand has none.
       since: Date.parse(one.LaunchTime),

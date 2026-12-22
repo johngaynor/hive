@@ -173,7 +173,7 @@ rent-2   c7i.2xlarge   on demand   since 22 Dec 09:30   not connected
 Each line has the machine's name, its kind, whether it is spot or on demand, since when it is up by the local time, and whether its worker is connected to the dispatcher. With none, it says `No machine is rented.` It only lists them: you [launch](#make-an-image) and [terminate](#give-it-back) a machine with `aws` yourself.
 
 - **It asks AWS, not the dispatcher, which machines there are.** So it also lists one whose worker never connected, which `hive machine price` doesn't show as up. With no dispatcher running it works too, and each machine is `not connected`.
-- **It lists each instance with the tag `hive-rent=yes`** that is pending or running. An instance without that tag isn't in the list, though it costs money too. One with the tag and no `Name` tag is listed by its instance ID.
+- **It lists each instance with the tag `hive-rent=yes`** that is pending or running. An instance without that tag isn't in the list, though it costs money too. One with the tag, but with no `Name` tag or an empty one, is listed by its instance ID.
 - **It looks in one region,** the one that `aws` uses on this computer.
 
 **hive uses this computer's own sign-in at AWS.** It runs the `aws` command, and gives it no profile, key or region, so `aws` uses what the computer has. When it can't, `hive rent` ends with 1 and says why:
