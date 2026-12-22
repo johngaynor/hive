@@ -755,11 +755,24 @@ for (const [why, after] of UNDECIDED) {
     cardAt(api, "Another card", []);
     const nowhere = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
     t.after(() => rmSync(nowhere, { recursive: true }));
+    const here = process.cwd();
+    t.after(() => process.chdir(here));
+    process.chdir(nowhere); // The tests run in hive's own checkout, which git would find for a folder that is "".
     const read = cardsOf([own, ...after(space, nowhere)]);
     assert.deepEqual([read.repo, read.cards.map(({ title, repo }) => [title, repo]), read.across], [own, [["A card", null]], null]);
     assert.deepEqual(read, { ...cardsOf([own]), space });
   });
 }
+
+test("with no terminal in a repo, the folder of a space with two repos that is in a git checkout itself has the panel of that checkout", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const [api] = linkSecondRepo(t, space, checkout) as [string, string];
+  cardAt(api, "A card", []);
+  git(space, "init", "--quiet");
+  const { repo, repos, cards, across } = cardsOf([space]);
+  assert.deepEqual([repo, repos, cards, across], [space, null, [], null]);
+});
 
 test("with no folder at all, the panel is for no repo, and not for that of the folder that hive runs in", () => {
   assert.deepEqual(cardsOf([""]), cardsOf([]));
@@ -981,9 +994,12 @@ test("from the folder of a space with three repos, of which git can't open one a
   };
   // Only of the one that git can't open can its team not be told either.
   const two = { repo: null, repos: [{ name: "api", folder: api }, { name, folder: own }], cards: [["A card", name]], teamless: [["admin", "fatal"]] };
+  const inOwn = () => assert.deepEqual(cardsOf([own, space]), cardsOf([space]), "with a terminal in one of the repos, it is still for the whole space");
   assert.deepEqual(read(), { ...two, unread: [["admin", "fatal"]] }, "only one that git can't open");
+  inOwn();
   mkdirSync(path.join(api, ".git/hive-watch.lock")); // No file, so it can't be read.
   assert.deepEqual(read(), { ...two, unread: [["admin", "fatal"], ["api", "EISDIR"]] });
+  inOwn();
   const { watches, did, didUnread } = printed<ReturnType<typeof cardsOf>>(space);
   assert.deepEqual(didUnread!.map(({ name, why }) => [name, why.split(":")[0]]), [["admin", "fatal"]]);
   assert.deepEqual(did, [...apiDid.map((line) => ({ ...line, repo: "api" })), ...ownDid.map((line) => ({ ...line, repo: name }))], "without the one that git can't open");
