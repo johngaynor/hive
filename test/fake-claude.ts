@@ -969,6 +969,11 @@ export function subagentStarted(id: string, description: string, type = "local_a
   return `${JSON.stringify({ type: "system", subtype: "task_started", task_id: `task-${id}`, tool_use_id: id, description, task_type: type })}\n`;
 }
 
+/** What claude prints when the subagent or other task that the call `id` started has ended, as `status` says. */
+export function subagentEnded(id: string, status = "completed"): string {
+  return `${JSON.stringify({ type: "system", subtype: "task_notification", task_id: `task-${id}`, tool_use_id: id, status })}\n`;
+}
+
 /** What claude prints, as event does, for the subagent that the call `id` started, with its description when there is one. */
 export function subagentEvent(id: string, description: string | undefined, type: "assistant" | "user", ...content: object[]): string {
   return `${JSON.stringify({ type, message: { content }, parent_tool_use_id: id, agent_id: `task-${id}`, task_description: description })}\n`;
