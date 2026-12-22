@@ -55,14 +55,38 @@ test("the Tests section has the dispatcher's machines though SSH reads none, and
   assert.equal(panel.waiting(), 0, "none waits while the dispatcher can't say");
 
   const HOW = "Run hive dispatcher here and hive worker on other machines, and they show here.";
-  // One that is switched off is so for the Machines section, the tab and the bar too, and whether it is off and its tier go on to them, for the tab's switch and tag.
-  for (const [state, text, heading, isOff, tier] of [["idle", "idle", "0 of 1 busy, 0 in queue", undefined, undefined], ["busy", "a-card · build", "1 of 1 busy, 0 in queue", true, 2], ["off", "off", "0 of 1 busy, 0 in queue", true, 1]] as const) {
+  // One that is switched off and has no run has no row here. The Machines section, the tab and the bar still get it, with whether it is off and its tier, for the tab's switch and tag.
+  for (const [state, text, shown, isOff, tier] of [["idle", "idle", ["0 of 1 busy, 0 in queue", "this Mac", "idle", "", ""], undefined, undefined], ["busy", "a-card · build", ["1 of 1 busy, 0 in queue", "this Mac", "a-card · build", "", ""], true, 2], ["off", "off", [""], true, 1]] as const) {
     tick("tests.ts");
     await answer("tests.ts", says({ dispatcher: false, waiting: 0, rows: [row("this Mac", state, text, isOff === undefined ? {} : { isOff, tier })] }));
-    assert.deepEqual(words(), ["Tests", heading, "this Mac", text, "", "", HOW]);
+    assert.deepEqual(words(), ["Tests", ...shown, HOW]);
     assert.deepEqual(panel.machines().map(({ name, state, isOff, tier }: any) => [name, state, isOff, tier]), [["this Mac", state, isOff, tier]]);
     assert.deepEqual(panel.otherNames(), []);
   }
+});
+
+test("a machine that is switched off has no row, no light and no part in the count or the width of the names, once it has no run, and the other parts of Herdr still get it", async () => {
+  const { panel, view, answer, tick, words } = await section();
+  const OFF = "a-long-name"; // The longest name, and short enough that its column would be under the most that one can be.
+  const busy = (name: string, more: object = {}) => row(name, "busy", "a-card · build", more);
+  const off = (name: string) => row(name, "off", "off", { more: "switched off for test runs", isOff: true });
+  const others = [busy("this Mac"), busy("m1"), busy("m2"), busy("m3"), row("m4", "idle", "idle")];
+  /** The machines that have a row, and those that have a light in the narrow sidebar. */
+  const shown = () => ([["machine-", false], ["light-", true]] as const).map(([start, narrow]) => [...drawn(view.draw(THEME, narrow)).ids.keys()].filter((id) => String(id).startsWith(start)).map((id) => id.slice(start.length)));
+  /** How wide the column of names is, in each row. */
+  const widths = () => [...drawn(view.draw(THEME, false)).ids].filter(([id]) => String(id).startsWith("machine-")).map(([, el]) => el.kids[0].kids[1].wide);
+
+  await answer("tests.ts", says({ dispatcher: true, waiting: 0, rows: [...others, busy("mini-5", { isOff: true }), off(OFF)] }));
+  const names = ["this Mac", "m1", "m2", "m3", "m4"];
+  assert.deepEqual(shown(), [[...names, "mini-5"], [...names, "mini-5"]], "one that still has a run is shown");
+  assert.equal(words()[1], "5 of 6 busy, 0 in queue");
+  assert.deepEqual(widths(), Array(6).fill(6 * "this Mac".length));
+  assert.deepEqual(panel.machines().map(({ name }: any) => name), [...names, "mini-5", OFF]);
+
+  tick("tests.ts");
+  await answer("tests.ts", says({ dispatcher: true, waiting: 0, rows: [...others, off("mini-5"), off(OFF)] }));
+  assert.deepEqual(shown(), [names, names], "it goes when its run ends");
+  assert.equal(words()[1], "4 of 5 busy, 0 in queue");
 });
 
 /** Each row is the areas and the shard of a busy machine's run, which nothing says when nothing is known of it, what its tooltip has as tests.ts says it, how many of its tests failed, and its tag, or null for none. */

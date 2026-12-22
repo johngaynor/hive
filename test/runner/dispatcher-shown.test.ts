@@ -12,11 +12,11 @@ import { setTimeout } from "node:timers/promises";
 import { hiveFolder, save } from "../../src/files.ts";
 import { OWN } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
-import { AGAIN, LIMIT, NAMED, TAKES, didFor, didIn, dispatchHere, dispatcherIn, finish, hasBegun, keepBusy, letEnd, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startAll, startDispatcher, startNamed, startTest, startWorker, statuses, tokenOf, until } from "../dispatching.ts";
+import { AGAIN, LIMIT, NAMED, TAKES, didFor, didIn, dispatchHere, dispatcherIn, finish, hasBegun, keepBusy, letEnd, network, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startAll, startDispatcher, startNamed, startTest, startWorker, statuses, tokenOf, until } from "../dispatching.ts";
 import type { Computer, Named } from "../dispatching.ts";
 import { setEnv } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
-import { BACK, FAILS, WHY, heldLine, joins, namesOf, ofRoutine, put, ranOn, stop, take, untilGone } from "./dispatcher-shared.ts";
+import { BACK, FAILS, WHY, heldLine, joins, namesOf, ofRoutine, put, ranOn, stop, take } from "./dispatcher-shared.ts";
 
 /** A test that fails when it isn't done in time. Each one here starts many processes. */
 const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: 2 * LIMIT }, work);
@@ -359,10 +359,15 @@ const ENDS: [what: string, set: (t: TestContext) => Promise<{ home: string; mean
     async (t) => {
       const dispatcher = await startDispatcher(t, FAILS);
       const { home, said } = dispatcher;
-      const { process: worker } = startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini");
-      await until("mini takes runs", () => said().includes(TAKES));
+      let hasAsked = false;
+      const net = await network(t, portOf(home), (text) => {
+        hasAsked ||= text.includes("ready=yes");
+        return text;
+      });
+      const { process: worker } = startWorker(otherComputer(t, tokenOf(home)), net.port, "mini");
+      await until("mini has asked for a run", () => hasAsked); // It takes runs a moment before that, when it has no connection that could break.
       worker.kill("SIGKILL");
-      await untilGone(said);
+      await until("it has gone", () => said().includes("The connection to the worker on mini broke."));
       return dispatcher;
     },
   ],

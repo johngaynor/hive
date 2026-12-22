@@ -12,13 +12,13 @@ import { fromOfCase } from "../src/card/card.ts";
 import { readRun } from "../src/card/run-file.ts";
 import { readFactory } from "../src/factory/factory.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
-import { DOCS, KEY, answered, clonedRepo, copyOfDefault, copyWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, inSpace, linearIssue, linkSecondRepo, setEnv, standInForLinear, swap } from "./fake-claude.ts";
+import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, inSpace, linearIssue, linkSecondRepo, setEnv, standInForLinear, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { sharedDefault, strict } from "./factory/imports-shared.ts";
 import "./leftovers.ts";
 
 test("show prints where a card starts, by its label, the gate that asks only a card with its label, the model of each step that has one, its own or its agent's, which can use the web, which may only read or not push, the services that each brings up, and which keeps them up while its pull request is open", (t) => {
-  const folder = copyWithNoModels(t);
+  const folder = copyOfFactoryWithNoModels(t);
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n      x-web: true\n");
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-web: false\n");
   swap(folder, "factory.yaml", "x-services: none\n", "x-services: [db, cache]\n");
@@ -146,7 +146,7 @@ test("a card runs in a worktree of its own, and starting it twice is refused", (
   assert.equal(status, 0, stderr);
   assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
   assert.equal(git(folder, "branch", "--show-current"), "card/add-a-json-flag");
-  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/add-a-json-flag, through hive's factory default.\nRunning plan`), stdout);
+  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/add-a-json-flag, through the factory in ${FACTORY}.\nRunning plan`), stdout);
   assert.ok(stdout.includes(" minutes.\n  I'll read the code.\n\n## plan\n\nText or a number?\n"), stdout);
   assert.ok(stdout.includes(`\n  cd "${folder}"\n  node ${CLI} answer yes\n`), stdout);
   assert.equal(readRun(folder)!.start, "plan");
@@ -167,7 +167,7 @@ test("with no factory given, a card goes through the one that the repo's space n
     const { status, stdout, stderr } = hive(from, "run", card);
     assert.equal(status, 0, stderr);
     assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/${path.basename(folder)}, through hive's factory default.\nRunning plan`), stdout);
-    assert.equal(readRun(folder)!.factory, FACTORY);
+    assert.equal(readRun(folder)!.factory, DEFAULT);
   }
 
   writeFileSync(path.join(space, "hive.yaml"), "factory: another\n");
@@ -181,7 +181,7 @@ test("a card goes through the factory that is given, also when the repo's space 
   fakeClaude(t, [asks]);
   const { checkout } = clonedRepo(t, { space: false });
   inSpace(t, checkout, { file: "factory: another\n" });
-  const factory = copyOfDefault(t);
+  const factory = copyOfFactory(t);
   const { status, stdout, stderr } = hive(checkout, "run", path.relative(checkout, factory), "A card");
   assert.equal(status, 0, stderr);
   assert.ok(stdout.startsWith(`The card runs in ${checkout}-worktrees/a-card, on the branch card/a-card, through the factory in ${factory}.\n`), stdout);
@@ -231,7 +231,7 @@ test("a Linear issue with the label starts at research, and goes on from there w
 
   const { status, stdout, stderr } = hive(checkout, "run", FACTORY, "LAB-12");
   assert.equal(status, 0, stderr);
-  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/lab-12-how-do-exports-work, through hive's factory default.\nRunning research, with foreman.`), stdout);
+  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/lab-12-how-do-exports-work, through the factory in ${FACTORY}.\nRunning research, with foreman.`), stdout);
   assert.equal(readRun(folder)!.start, "research");
 
   // With no key, the card would fail if it read the issue again. Its questions can't go to the issue then, which it only says, as it does above, where this Linear gives no comment.

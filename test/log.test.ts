@@ -13,9 +13,9 @@ import { runCard } from "../src/card/run.ts";
 import { git } from "../src/git/git.ts";
 import { readRun } from "../src/card/run-file.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
-import { answered, clonedRepo, commitAll, event, fakeClaude, modeOf, newRun } from "./fake-claude.ts";
+import { FACTORY, answered, clonedRepo, commitAll, event, fakeClaude, modeOf, newRun } from "./fake-claude.ts";
 
-const factory = readFactory(path.join(import.meta.dirname, "../factories/default"));
+const factory = readFactory(FACTORY);
 
 test("every step is logged as it starts and as it ends, with its own cost, and the log outlives the worktree", async (t) => {
   fakeClaude(t, [

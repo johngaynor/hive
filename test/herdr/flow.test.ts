@@ -19,8 +19,8 @@ const graph = (names: string[], edges: string[]) => ({
 /** Each row is a shape of factory, the column of each step and of the end, each edge from a step as `from>to kind lane`, and the chips, or null. */
 const SHAPES: [what: string, graph: any, columns: Record<string, number>, edges: string[], chips: Record<string, { to: string; when?: string }[]> | null][] = [
   [
-    "hive's default",
-    graphOf(readFactory("factories/default")),
+    "the test factory",
+    graphOf(readFactory("test/fixture/factory")),
     { research: 1, fast: 1, plan: 2, build: 3, review: 4, qa: 5, pr: 6, [END]: 7 },
     [
       "start>research straight 0 [Flow/research]",

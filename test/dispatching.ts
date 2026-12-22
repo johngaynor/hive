@@ -193,7 +193,7 @@ until [ -e "$HOME/go-$n" ]; do sleep 0.05; done
 kill $started
 echo "$n is done"`;
 
-/** A card's worktree where a step is running, the default factory's first or else `start`, with a file that has `name`, which isn't committed, in a repo whose tests run in that many shards, when it is given a number. The card is "A card" unless it is given another, which the Dispatcher tab then calls by its worktree, as a-card. */
+/** A card's worktree where a step is running, the test factory's first or else `start`, with a file that has `name`, which isn't committed, in a repo whose tests run in that many shards, when it is given a number. The card is "A card" unless it is given another, which the Dispatcher tab then calls by its worktree, as a-card. */
 export function cardAt(t: TestContext, name: string, shards?: number, card = "A card", start?: string): { repo: string; folder: string } {
   const { checkout: repo } = repoWithFile(t, shards);
   const { folder } = makeWorktree(repo, card);

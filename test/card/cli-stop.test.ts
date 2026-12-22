@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { readLog } from "../../src/card/log.ts";
 import { holdOf, isLocked, readRun } from "../../src/card/run-file.ts";
-import { SERVICES_YAML, clonedRepo, copyOfDefault, fakeClaude, fakeDocker, swap, until } from "../fake-claude.ts";
+import { SERVICES_YAML, clonedRepo, copyOfFactory, fakeClaude, fakeDocker, swap, until } from "../fake-claude.ts";
 import { CLI, FACTORY, asks, hive, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
@@ -99,7 +99,7 @@ const STOPPED_BY: [how: string, stop: (folder: string, pid: number) => Promise<v
 ];
 
 for (const [how, stop] of STOPPED_BY) test(`${how} brings down the services that the step it stops had up, with their volumes, and removes the file that says where they were`, async (t) => {
-  const factory = copyOfDefault(t);
+  const factory = copyOfFactory(t);
   swap(factory, "factory.yaml", "x-services: none\n", "x-services: data\n");
   const { checkout, commitToOrigin } = clonedRepo(t);
   commitToOrigin("hive.yaml", SERVICES_YAML);

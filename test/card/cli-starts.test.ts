@@ -8,7 +8,7 @@ import { outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run, Slice } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { spaceLabel } from "../../src/space/space.ts";
-import { STATES, copyOfDefault, ghIssue, ghLink, leaveSpace, linearInTurn, linearIssue, newRun } from "../fake-claude.ts";
+import { STATES, copyOfFactory, ghIssue, ghLink, leaveSpace, linearInTurn, linearIssue, newRun } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { CLI, FACTORY, QUESTION, cardsIn, hive, leftSliced, stops, twoSlices } from "../fake-cli.ts";
 import "../leftovers.ts";
@@ -73,7 +73,7 @@ for (const [what, tracker, args, handoffs, blocked = false] of BREAKS) {
     const moved = isLinear ? "LAB-13 is now In Progress.\n" : "";
     const started = `
 ${name(13)} has started, since ${name(12)} was broken down and nothing blocks it.
-The card runs in ${own}, on the branch card/${path.basename(own)}, through hive's factory default.
+The card runs in ${own}, on the branch card/${path.basename(own)}, through the factory in ${FACTORY}.
 ${moved}Running plan, with foreman. This can take a few minutes.
 
 The card runs on by itself from here, also once this chat or terminal is closed. What it prints is kept in ${outputOf(own)}
@@ -105,7 +105,7 @@ test("when a sub-issue can't be started, hive says why and how to start it, star
 test("the sub-issues of a card whose factory was expanded go through the same folder, and keep whose factory it is, also in the command to start one by hand", async (t) => {
   const { gh, checkout, folder, folderOf, orders, csv, filters, made } = leftSliced(t, []);
   gh.answers = [ghIssue(orders), made(csv), made(filters), ghIssue({ ...csv, parent: orders }), ghIssue({ ...filters, parent: orders })];
-  const [factory, from] = [copyOfDefault(t), path.join(path.dirname(checkout), "factories/small")];
+  const [factory, from] = [copyOfFactory(t), path.join(path.dirname(checkout), "factories/small")];
   saveRun({ ...readRun(folder)!, factory, from });
   git(checkout, "branch", "card/13-download-a-csv"); // So that this one can't be started.
   const { status, stdout, stderr } = hive(folder, "resume");

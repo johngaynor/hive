@@ -8,7 +8,7 @@ import { git } from "../../src/git/git.ts";
 import { isLocked, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { cardName } from "../../src/git/worktree.ts";
-import { answered, commands, copyOfDefault, didOf, ghLink, ghPull, linearWith, swap, until } from "../fake-claude.ts";
+import { answered, commands, copyOfFactory, didOf, ghLink, ghPull, linearWith, swap, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { BRANCH, CONFLICT, FAILED, FIRST, REVIEWED, SLICE, URL, didFor, fixed, handoff, idle, opened, watched } from "../fake-watch.ts";
 import { END } from "../../src/factory/factory.ts";
@@ -55,7 +55,7 @@ test("a conflict and a failed check each send the card back once for each commit
 
 test("a conflict in a factory whose last step only reads sends the card back to the step before it that pushes", async (t) => {
   const { checkout, folder, gh, calls, watch } = watched(t, [handoff("pr", "check"), handoff("check", END)]);
-  const factory = copyOfDefault(t);
+  const factory = copyOfFactory(t);
   swap(factory, "factory.yaml", "{ stage: end, when: The pull request is open and has all of the work. }", "{ stage: check, when: The pull request is open and has all of the work. }");
   swap(factory, "factory.yaml", "and have not pushed it.\" }\n", "and have not pushed it.\" }\n    check:\n      worker: reviewer\n      prompt: { file: stages/review.md }\n      outputs: Whether the pull request holds.\n      to: end\n");
   saveRun({ ...readRun(folder)!, factory });
@@ -115,7 +115,7 @@ for (const [what, claude, did, change = () => {}] of ENDED) {
   test(`the Watch tab is told how the steps that the watch runs end when they ${what}`, async (t) => {
     const { checkout, folder, gh, watch } = watched(t, [{ ...opened, answers: ["approve"] }], claude); // Or it would wait at the gate.
     linearWith(t, [FIRST]);
-    const factory = copyOfDefault(t);
+    const factory = copyOfFactory(t);
     change(factory);
     saveRun({ ...readRun(folder)!, factory, issue: "https://linear.app/acme/issue/LAB-12" });
     gh.set({ [BRANCH]: ghPull(CONFLICT) });
