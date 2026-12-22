@@ -1,0 +1,18 @@
+schemaVersion: "0.2.0"
+name: Dead code
+description: Finds the code, tests, files and dependencies that nothing in the repo uses, on the latest commit of the default branch, and gives one card that lists them to check and clean up
+repositories: []                # none, since it works in any repo
+workerDefaults:
+  harness: { type: claude-code, model: "" }
+blueprint:
+  worker: finder
+  start: { to: find }
+  stages:
+    find:
+      worker: finder
+      x-model: opus
+      x-subagents: true          # a repo can be more than one session can read, so a subagent then reads each part of it
+      x-card: Flow/research      # its research step checks the findings and asks which to remove, so the routine doesn't
+      prompt: { file: stages/find.md }
+      outputs: One line with how many findings there are of each level, each finding by its kind, with its place, its level and why it counts as unused, then what was looked at and found in use, and what wasn't checked.
+      to: end
