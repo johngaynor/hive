@@ -7,6 +7,8 @@
 # With TEST_SHARD, such as 1/6, it runs only that shard of those files, as CI does
 # in each of its jobs. Each file is in one shard. shards.ts deals them out by how
 # long each takes, which test/times.txt lists.
+# With TEST_TIMES=1, as in CI, the last that it prints is a line for each file that
+# ran, with how long it took, as test/times.txt has it.
 # Each test has 2 minutes, or TEST_TIMEOUT in milliseconds. One that takes longer
 # fails by its name, and the others go on. A file can take longer than that.
 
