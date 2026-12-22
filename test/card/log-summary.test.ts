@@ -1,14 +1,15 @@
 // Starts hive: log
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { NOTHING_LOGGED, summary } from "../../src/card/log-summary.ts";
 import type { Entry } from "../../src/card/log.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { clonedRepo, inSpace, linkSecondRepo } from "../fake-claude.ts";
+import { clonedRepo, commands, inSpace, linkSecondRepo } from "../fake-claude.ts";
+import { hive } from "../fake-cli.ts";
 
 const CLI = path.join(import.meta.dirname, "../../src/cli.ts");
 
@@ -21,6 +22,9 @@ function hiveLog(cwd: string, ...args: string[]) {
 function line(entry: Partial<Entry> & Pick<Entry, "step" | "event">): string {
   return JSON.stringify({ time: "2026-12-20T09:00:00.000Z", ...entry });
 }
+
+/** A log with one step. */
+const LOGGED = `${line({ card: "a-card", run: "1", step: "plan", event: "done", seconds: 60, cost: 2 })}\n`;
 
 /** The done lines of `card` as it goes through `steps`, the last of which is only where it goes. They have no seconds, so the steps get no line. */
 function moves(card: string, steps: string[]): string[] {
@@ -328,6 +332,104 @@ test("hive log, in a card's worktree, says that nothing is logged until there is
   const { status, stdout } = hiveLog(folder);
   assert.deepEqual([status, stdout.split("\n")], [0, ["plan: 1 runs, 2 minutes, $0.50", "review: 1 runs, 1 minutes, $1.00", "", "Sent back from review to build: 1 time, on 1 card", "Findings: 1, on 1 card", "  1 Minor: unclear name", "  Found first by defects: 1 Minor, on 1 card", "Asked the human: 1 time, on 1 card", "Test runs that failed: 0, on 0 cards", "Flaky runs: 0", ""]]);
 });
+
+test("hive log prints, in the folder of a space with one repo, what it prints in that repo's main folder", (t) => {
+  const { checkout } = clonedRepo(t, { space: false });
+  writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), LOGGED);
+  const { status, stdout, stderr } = hive(inSpace(t, checkout), "log");
+  assert.deepEqual([status, stdout, stderr], [0, hive(checkout, "log").stdout, ""]);
+  assert.match(stdout, /^plan: 1 runs, 1 minutes, \$2\.00\n/);
+});
+
+/** Has git refuse the repo in `checkout`, as it does for one that another user owns. */
+function gitRefuses(t: TestContext, checkout: string): void {
+  const { PATH } = process.env;
+  commands(t, { git: `case "$(pwd -P) $*" in "${checkout} "*--show-toplevel*) echo 'fatal: detected dubious ownership' >&2; exit 128 ;; esac\nPATH="${PATH}" exec git "$@"` });
+}
+
+/** Each row is what else holds of a space with two repos, what makes it so, given the space's folder and the main folders of its repos, by name, which may give back a function that undoes it, why hive can't open the first repo, api, or null when it can, and the exit code. */
+const SPACES: [what: string, set: (t: TestContext, space: string, api: string, own: string) => (() => void) | void, closed: ((api: string) => string) | null, code: number][] = [
+  ["one has nothing logged", () => {}, null, 0],
+  ["one is linked again after both", (_, space, __, own) => symlinkSync(own, path.join(space, "repos/web")), null, 0],
+  ["a third link leads to a folder that is gone", (_, space, __, own) => symlinkSync(path.join(own, "gone"), path.join(space, "repos/web")), null, 0],
+  ["a third link leads to a folder that is no checkout", (_, space, __, own) => symlinkSync(path.dirname(own), path.join(space, "repos/web")), null, 0],
+  [
+    "the main folder of one can't be opened",
+    (_, __, api) => {
+      chmodSync(api, 0o000);
+      return () => chmodSync(api, 0o755);
+    },
+    (api) => `EACCES: permission denied, lstat '${api}/.git'`,
+    1,
+  ],
+  ["git refuses one, as for its owner", (t, _, api) => gitRefuses(t, api), () => "fatal: detected dubious ownership", 1],
+  [
+    "git refuses one, which is linked again after both",
+    (t, space, api) => {
+      symlinkSync(api, path.join(space, "repos/web"));
+      gitRefuses(t, api);
+    },
+    () => "fatal: detected dubious ownership",
+    1,
+  ],
+];
+for (const [what, set, closed, code] of SPACES) {
+  test(`hive log prints, in the folder of a space with two repos, what it prints in the main folder of each, or why it can't be opened, under its name and by name, when ${what}`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    writeFileSync(path.join(checkout, ".git/hive-log.jsonl"), LOGGED);
+    const space = inSpace(t, checkout); // Its link is called hive-…, so api comes before it, though it is linked after it, and web comes last.
+    const [api] = linkSecondRepo(t, space, checkout) as [string, string];
+    const own = hive(checkout, "log").stdout;
+    assert.match(own, /^plan: 1 runs, 1 minutes, \$2\.00\n/);
+    assert.equal(hive(api, "log").stdout, `${NOTHING_LOGGED}\n`);
+    const undo = set(t, space, api, checkout);
+    try {
+      const { status, stdout, stderr } = hive(space, "log");
+      const first = closed === null ? NOTHING_LOGGED : `hive can't open this repo: ${closed(api)}`;
+      assert.deepEqual([status, stdout, stderr], [code, `api:\n${first}\n\n${path.basename(path.dirname(checkout))}:\n${own}`, ""]);
+    } finally {
+      undo?.(); // So that the repo can be cleared away.
+    }
+  });
+}
+
+/** Each row is a way that the links of a space with two good repos can't be read, what makes it so, given the space's repos folder, which may give back a function that undoes it, and why hive then says that it can't. */
+const UNREAD: [what: string, set: (t: TestContext, repos: string) => (() => void) | void, why: (repos: string) => string][] = [
+  ["a third link leads to itself", (_, repos) => symlinkSync("loop", path.join(repos, "loop")), (repos) => `ELOOP: too many symbolic links encountered, realpath '${repos}/loop'`],
+  [
+    "a third link leads through a folder that can't be opened",
+    (t, repos) => {
+      const { checkout } = clonedRepo(t, { space: false });
+      symlinkSync(checkout, path.join(repos, "shop"));
+      chmodSync(path.dirname(checkout), 0o000);
+      return () => chmodSync(path.dirname(checkout), 0o755);
+    },
+    (repos) => `EACCES: permission denied, realpath '${repos}/shop'`,
+  ],
+  [
+    "its repos folder can't be read",
+    (_, repos) => {
+      chmodSync(repos, 0o000);
+      return () => chmodSync(repos, 0o755);
+    },
+    (repos) => `EACCES: permission denied, scandir '${repos}'`,
+  ],
+];
+for (const [what, set, why] of UNREAD) {
+  test(`hive log, in the folder of a space with two repos, sums up none and says why, when ${what}`, (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout);
+    linkSecondRepo(t, space, checkout);
+    const repos = path.join(space, "repos");
+    const undo = set(t, repos);
+    try {
+      const { status, stdout, stderr } = hive(space, "log");
+      assert.deepEqual([status, stdout, stderr], [1, "", `hive can't read your spaces, so it can't tell which factory this repo's cards go through: ${why(repos)}\n`]);
+    } finally {
+      undo?.(); // So that the folders can be cleared away.
+    }
+  });
+}
 
 /** Where hive log is run: in the space's folder, in the main folder of its repo web, in a worktree of it or in none of these, and whether the space has the repo api too. */
 type RunFrom = "the folder of a space with two repos" | "a checkout in a space with two repos" | "a worktree in a space with two repos" | "the folder of a space with one repo" | "a folder that is neither a checkout nor a space's";

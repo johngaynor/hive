@@ -51,6 +51,8 @@ import { readRun } from "../card/run-file.ts";
 import { asArgument, heldText, isOffIn, keepHeld, namesIn, offText } from "./off.ts";
 import { hasShown, noteShown, readShown, toolsIn } from "./shown.ts";
 import { inTierOrder, tierIn, tierLines, tiersText } from "./tiers.ts";
+import { pricesIn, pricesText } from "./prices.ts";
+import { costOf, openTimes } from "./rented.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 
@@ -161,6 +163,8 @@ interface Standing {
   id: string;
   /** When it was last heard from, in milliseconds since 1970. */
   heard: number;
+  /** It was heard from since this dispatcher started. One that had a run then may be gone, also once that run is cancelled. */
+  isHeard: boolean;
   isGone: boolean;
   /** Why it can't do any runs, or how it has gone, or null when it can. */
   why: string | null;
@@ -221,6 +225,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
           desk.lookOff();
           desk.lookHeld();
           desk.lookTiers();
+          desk.lookPrices();
         }, LOOK);
         on.listening?.(own, address);
         if (!stop.aborted) await once(stop, "abort");
@@ -309,6 +314,8 @@ interface Desk {
   lookHeld: () => void;
   /** Reads again the tier of each machine, and gives out runs when that has changed. */
   lookTiers: () => void;
+  /** Reads again the price of each rented machine, and brings the times that the workers are up to now. */
+  lookPrices: () => void;
   /** Does nothing more, and leaves every run as it is. */
   close: () => void;
 }
@@ -408,6 +415,23 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   let tiersNow = ifRead(tiersText) ?? "";
   let tiers = tierLines(tiersNow);
   const tierOf = (worker: string) => tierIn(tiers, worker);
+  /** The file of the prices, as it was last read, or null when it couldn't be read yet, which leaves each worker the price that it had. */
+  let pricesNow = ifRead(pricesText);
+  const times = openTimes();
+  const isThere = ({ isGone, isHeard }: Standing) => !isGone && isHeard;
+  const lookPrices = () => {
+    if (closed) return;
+    pricesNow = ifRead(pricesText) ?? pricesNow;
+    const there = [...workers].flatMap(([worker, standing]) => (worker !== OWN && isThere(standing) ? [worker] : []));
+    times.look(Date.now(), there, pricesNow === null ? () => undefined : pricesIn(pricesNow));
+  };
+  /** Notes that a worker that is listed was heard from, so it is there, also when it had gone. When it wasn't there before, its time goes on at once, with the price that it has by then. */
+  const hear = (worker: string) => {
+    const standing = workers.get(worker)!;
+    const wasThere = isThere(standing);
+    Object.assign(standing, { heard: Date.now(), isHeard: true, isGone: false });
+    if (!wasThere) lookPrices();
+  };
   /** When this dispatcher started, in milliseconds since 1970. */
   const began = Date.now();
 
@@ -605,6 +629,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     for (const name of [...workers.keys()]) {
       if (name === OWN || busy.has(name) || !isOwnName(name, own)) continue;
       workers.delete(name);
+      times.left(name, Date.now());
       dismiss(name);
     }
   };
@@ -639,6 +664,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const vanish = (worker: string, why: string, its: string) => {
     const standing = workers.get(worker);
     if (standing === undefined || standing.isGone || closed) return;
+    times.left(worker, standing.heard);
     Object.assign(standing, { isGone: true, why: its, since: Date.now() });
     says(`${why}.`);
     record(shownName(worker), `Vanished: ${its}`);
@@ -666,7 +692,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const before = workers.get(name);
     const now = Date.now();
     const isSame = before !== undefined && !before.isGone && before.why === why;
-    workers.set(name, { id, heard: now, isGone: false, why, since: isSame ? before.since : now, tools });
+    workers.set(name, { id, heard: now, isHeard: true, isGone: false, why, since: isSame ? before.since : now, tools });
+    lookPrices();
     if (isSame) return;
     refusals.delete(name);
     const cant = whyOf(name, why);
@@ -728,7 +755,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       tell(id, { back: why });
     } else {
       takes.set(by.take, { run: id, worker: by.worker, since: Date.now(), output: null, isBack: false, isOver: false, stop: () => {} });
-      workers.set(by.worker, { id: by.process, heard: Date.now(), isGone: false, why: null, since: Date.now(), tools: by.tools }); // So that no other one gets its name meanwhile.
+      workers.set(by.worker, { id: by.process, heard: Date.now(), isHeard: false, isGone: false, why: null, since: Date.now(), tools: by.tools }); // So that no other one gets its name meanwhile.
       queue.renew(id, Date.now() + lease);
     }
   }
@@ -746,16 +773,23 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     settle();
   }, BACK);
 
-  const stateOf = (name: string, { isGone, why, since }: Standing): WorkerState => {
-    const isConnected = !isGone;
+  /** How the worker stands, but for its run and whether it can take one. */
+  const placeOf = (name: string, standing: Standing): Pick<WorkerState, "tier" | "isConnected" | "rented"> => {
+    const [isConnected, time] = [isThere(standing), times.of(name)];
+    const isRented = isConnected && time !== undefined && time.price !== null;
+    return { tier: tierOf(name), isConnected, ...(isRented ? { rented: { price: time.price!, since: time.since, cost: costOf(time) } } : {}) };
+  };
+  const stateOf = (name: string, standing: Standing): WorkerState => {
+    const { isGone, why, since } = standing;
+    const place = placeOf(name, standing);
     const take = [...takes.values()].find(({ worker }) => worker === name);
     if (take !== undefined) {
       const run = runs.get(take.run);
-      return { name, state: "busy", why: null, isOff: isOff(name), tier: tierOf(name), isConnected, since: take.since, checkout: run?.checkout ?? null, tests: run?.kept.tests(), ...(run === undefined ? {} : { areas: run.areas, shard: run.shard }) };
+      return { name, state: "busy", why: null, isOff: isOff(name), ...place, since: take.since, checkout: run?.checkout ?? null, tests: run?.kept.tests(), ...(run === undefined ? {} : { areas: run.areas, shard: run.shard }) };
     }
-    if (isOff(name)) return { name, state: "off", why: null, isOff: true, tier: tierOf(name), isConnected, since, checkout: null };
+    if (isOff(name)) return { name, state: "off", why: null, isOff: true, ...place, since, checkout: null };
     const cant = whyOf(name, why);
-    return { name, state: isGone || cant !== null ? "unreachable" : "idle", why: cant, isOff: false, tier: tierOf(name), isConnected, since, checkout: null };
+    return { name, state: isGone || cant !== null ? "unreachable" : "idle", why: cant, isOff: false, ...place, since, checkout: null };
   };
 
   return {
@@ -851,7 +885,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       Object.assign(take, { output: to, isBack: true, isOver: take.isOver || query.has("over"), stop: () => refuse(to, 410) });
       run.news.emit("change");
       queue.renew(id, Date.now() + lease);
-      workers.get(worker)!.heard = Date.now();
+      hear(worker);
       /** It is still the run of this worker, which sends its output in this request. */
       const isOwn = () => !closed && takes.get(number) === take && take.output === to;
       let next = Number(query.get("from"));
@@ -903,7 +937,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       const take = takes.get(number);
       if (take === undefined || closed) return refuse(to, closed ? 503 : 410);
       queue.renew(take.run, Date.now() + lease);
-      workers.get(take.worker)!.heard = Date.now();
+      hear(take.worker);
       take.isBack = true;
       take.isOver ||= query.has("over");
       to.writeHead(204, { connection: "close", "x-got": runs.get(take.run)!.kept.printed() }).end();
@@ -911,7 +945,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     leave: (to, query) => {
       const name = query.get("worker") ?? "";
       if (workers.get(name)?.id === query.get("id") && !closed) {
+        hear(name);
+        lookPrices(); // It was up until now.
         workers.delete(name);
+        times.left(name, Date.now());
         says(`${shownName(name)}: was stopped.`);
         record(shownName(name), "Its worker was stopped");
         dismiss(name);
@@ -922,6 +959,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     },
     tellState: (to) => {
       dropNamesakes();
+      lookPrices(); // So that it has a price that was just set.
       const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: queue.order().flatMap((id) => runs.get(id)?.checkout ?? []) };
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
     },
@@ -973,8 +1011,11 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       [tiersNow, tiers] = [now, tierLines(now)];
       settle();
     },
+    lookPrices,
     close: () => {
       if (closed) return;
+      lookPrices();
+      times.keep(); // Up to this moment, from which the next dispatcher counts.
       closed = true;
       stopTicking();
       clearTimeout(waitForBack);

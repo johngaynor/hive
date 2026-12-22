@@ -1,33 +1,20 @@
 // Starts hive: imports
 import assert from "node:assert/strict";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { FactoryError, readFactory, readRoutine } from "../../src/factory/factory.ts";
+import { expanded } from "../../src/factory/expand.ts";
+import { FactoryError, readRoutine } from "../../src/factory/factory.ts";
 import { fetchImport, readImports } from "../../src/factory/imports.ts";
 import type { Import } from "../../src/factory/imports.ts";
-import { git } from "../../src/git/git.ts";
-import { copyOfDefault, setEnv } from "../fake-claude.ts";
+import { copyOfDefault, setEnv, waitLess } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
+import { sharedRepo, tempFolder, withImports } from "./imports-shared.ts";
 
 const SHA = "131a6e04ef01c287967a0470a55a9cf48b05b907";
 const RIGHT = `source: acme/parts@${SHA}\n`;
 const ONLY_A_COMMIT = "and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>";
-
-function tempFolder(t: TestContext): string {
-  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
-  t.after(() => rmSync(folder, { recursive: true }));
-  return folder;
-}
-
-/** Writes each of `files`, by its name in imports/, in `folder`, and gives back `folder`. */
-function withImports(folder: string, files: Record<string, string>): string {
-  mkdirSync(path.join(folder, "imports"));
-  for (const [name, text] of Object.entries(files)) writeFileSync(path.join(folder, "imports", name), text);
-  return folder;
-}
 
 /** Each row is the import files of a factory, and the problems that they give. */
 const WRONG: [what: string, files: Record<string, string>, problems: string[]][] = [
@@ -88,7 +75,7 @@ for (const [what, make, start] of UNREADABLE) {
       assert.deepEqual(imports, []);
       assert.deepEqual(problems.map((problem) => problem.slice(0, start.length)), [start]);
       // As hive factories needs it, to go on with the other factories.
-      assert.throws(() => readFactory(folder), (error) => error instanceof FactoryError && error.problems.includes(problems[0]!));
+      assert.throws(() => expanded(folder), (error) => error instanceof FactoryError && error.problems.includes(problems[0]!));
     } finally {
       if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
     }
@@ -98,14 +85,14 @@ for (const [what, make, start] of UNREADABLE) {
 test("each way to write a source gives its import, in the order of the aliases", (t) => {
   const folder = withImports(tempFolder(t), {
     "base-2.yaml": `source: { owner: acme, repo: parts, ref: ${SHA}, codeForge: null }\npath: shared/one\n`,
-    "base.yaml": `${RIGHT}blueprints: { include: [default] }\nworkers: { include: [foreman], exclude: [reviewer] }\n`,
+    "base.yaml": `${RIGHT}blueprints: { include: [default] }\nworkers: { include: [foreman, reviewer, foreman], exclude: [reviewer] }\n`,
     "with-host.yml": `source: "github.com : acme/parts.x@${SHA}"\n`,
     "notes.md": "Not an import.",
   });
-  const from = { host: "github.com", owner: "acme", repo: "parts", commit: SHA };
+  const from = { host: "github.com", owner: "acme", repo: "parts", commit: SHA, blueprints: [], workers: [] };
   assert.deepEqual(readImports(folder), {
     imports: [
-      { alias: "base", file: "imports/base.yaml", ...from },
+      { alias: "base", file: "imports/base.yaml", ...from, blueprints: ["default"], workers: ["foreman"] },
       { alias: "base-2", file: "imports/base-2.yaml", ...from, path: "shared/one" },
       { alias: "with-host", file: "imports/with-host.yml", ...from, repo: "parts.x" },
     ],
@@ -113,14 +100,13 @@ test("each way to write a source gives its import, in the order of the aliases",
   });
 });
 
-const NOT_USED = "imports/base.yaml: hive can't use what a factory imports yet";
+const NOT_USED = "imports/base.yaml: a routine can't use what it imports yet";
 const NO_COMMIT = `imports/base.yaml: its source names no commit, ${ONLY_A_COMMIT}`;
 
 /** Each row is a reader, what it reads a copy of, that copy's import file and what else is wrong with its spec, and the problems. */
 const REFUSED: [what: string, read: (folder: string) => unknown, from: "factory" | "routine", text: string, spec: string, problems: string[]][] = [
-  ["a factory with a right import", readFactory, "factory", RIGHT, "", [NOT_USED]],
-  ["a factory with a wrong import", readFactory, "factory", "source: acme/parts", "", [NO_COMMIT]],
-  ["a factory with an import and hooks", readFactory, "factory", RIGHT, "hooks: []\n", ["factory.yaml: it has hooks, which hive can't run yet", NOT_USED]],
+  ["a factory with a wrong import", expanded, "factory", "source: acme/parts", "", [NO_COMMIT]],
+  ["a factory with a wrong import and hooks", expanded, "factory", "source: acme/parts", "hooks: []\n", ["factory.yaml: it has hooks, which hive can't run yet", NO_COMMIT]],
   ["a routine with a right import", readRoutine, "routine", RIGHT, "", [NOT_USED]],
   ["a routine with a wrong import", readRoutine, "routine", "source: acme/parts", "", [NO_COMMIT]],
   ["a routine with an import and a key that the spec doesn't have", readRoutine, "routine", RIGHT, "more: true\n", ["factory.yaml: must NOT have additional properties: more", NOT_USED]],
@@ -145,41 +131,23 @@ for (const [what, read, from, text, spec, problems] of REFUSED) {
   });
 }
 
-/**
- * Has git take a folder on disk for github.com, with the repo acme/parts there,
- * and gives this test a home folder of its own. `old` is a commit of the repo
- * that is the tip of no branch, and `tip` is the one after it.
- */
+/** The repo of sharedRepo, with a few files. `old` is a commit of it that is the tip of no branch, and `tip` is the one after it. */
 function fakeGithub(t: TestContext) {
-  const folder = tempFolder(t);
-  const [home, hub, work] = ["home", "hub", "work"].map((name) => path.join(folder, name)) as [string, string, string];
-  for (const made of [home, hub]) mkdirSync(made);
-  setEnv(t, "HOME", home);
-  setEnv(t, "GIT_CONFIG_COUNT", "1");
-  setEnv(t, "GIT_CONFIG_KEY_0", `url.${hub}/.insteadOf`);
-  setEnv(t, "GIT_CONFIG_VALUE_0", "https://github.com/");
-  git(folder, "init", "--quiet", "--initial-branch=main", work);
-  const commit = (text: string) => {
-    writeFileSync(path.join(work, "README.md"), text);
-    git(work, "add", "--all");
-    git(work, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--message=A commit");
-    return git(work, "rev-parse", "HEAD");
-  };
-  mkdirSync(path.join(work, "shared"));
-  writeFileSync(path.join(work, "shared/one.md"), "One.");
-  symlinkSync("shared", path.join(work, "link"));
-  const old = commit("Old.");
-  writeFileSync(path.join(work, "new.md"), "New.");
-  const tip = commit("Tip.");
-  const repo = path.join(hub, "acme/parts.git");
-  git(folder, "clone", "--quiet", "--bare", work, repo);
-  const fetched = path.join(home, ".hive/sources/github.com/acme/parts");
-  /** What is in the folder that holds the repo's commits, a fetch's own folder too. */
-  const kept = () => (existsSync(fetched) ? readdirSync(fetched).sort() : []);
-  return { repo, old, tip, fetched, kept };
+  const shared = sharedRepo(t);
+  const old = shared.commit((work) => {
+    writeFileSync(path.join(work, "README.md"), "Old.");
+    mkdirSync(path.join(work, "shared"));
+    writeFileSync(path.join(work, "shared/one.md"), "One.");
+    symlinkSync("shared", path.join(work, "link"));
+  });
+  const tip = shared.commit((work) => {
+    writeFileSync(path.join(work, "README.md"), "Tip.");
+    writeFileSync(path.join(work, "new.md"), "New.");
+  });
+  return { ...shared, old, tip };
 }
 
-const importOf = (commit: string, folder?: string): Import => ({ alias: "base", file: "imports/base.yaml", host: "github.com", owner: "acme", repo: "parts", commit, ...(folder === undefined ? {} : { path: folder }) });
+const importOf = (commit: string, folder?: string): Import => ({ alias: "base", file: "imports/base.yaml", host: "github.com", owner: "acme", repo: "parts", commit, blueprints: [], workers: [], ...(folder === undefined ? {} : { path: folder }) });
 
 test("a fetch keeps the files of its commit, which no branch ends at, and the next one needs no repo", (t) => {
   const { repo, old, fetched, kept } = fakeGithub(t);
@@ -193,6 +161,17 @@ test("a fetch keeps the files of its commit, which no branch ends at, and the ne
   assert.deepEqual(fetchImport(importOf(old)), { folder });
 });
 
+test("what an older hive fetched, which git's settings may have changed, isn't used, and is let be", (t) => {
+  const { old, sources } = fakeGithub(t);
+  const older = path.join(sources, "github.com/acme/parts", old);
+  mkdirSync(older, { recursive: true });
+  writeFileSync(path.join(older, "README.md"), "Old.\r\n");
+  const fetched = fetchImport(importOf(old));
+  assert.ok("folder" in fetched);
+  assert.equal(readFileSync(path.join(fetched.folder, "README.md"), "utf8"), "Old.");
+  assert.equal(readFileSync(path.join(older, "README.md"), "utf8"), "Old.\r\n");
+});
+
 test("a fetch that git fails is a problem, and leaves no folder", (t) => {
   const { kept } = fakeGithub(t);
   const result = fetchImport(importOf(SHA));
@@ -203,7 +182,89 @@ test("a fetch that git fails is a problem, and leaves no folder", (t) => {
   assert.deepEqual(kept(), []);
 });
 
-for (const [what, where] of [["~/.hive/sources", () => ""], ["the repo's folder", () => "github.com/acme/parts"], ["the commit's folder", (commit: string) => `github.com/acme/parts/${commit}`]] as const) {
+/** Has git run a script of `lines` in place of asking github.com for a repo, with each of `config` as a setting of the user's. */
+function answering(t: TestContext, lines: string[], config: Record<string, string> = {}): void {
+  const script = path.join(tempFolder(t), "answer.sh");
+  writeFileSync(script, ["#!/bin/sh", ...lines, ""].join("\n"));
+  chmodSync(script, 0o755);
+  settings(t, { [`url.ext::${script} .insteadOf`]: "https://github.com/", "protocol.ext.allow": "always", ...config });
+}
+
+/** Has each of `config` be a setting of the user's git, and no other that a test has set. */
+function settings(t: TestContext, config: Record<string, string>): void {
+  setEnv(t, "GIT_CONFIG_COUNT", String(Object.keys(config).length));
+  Object.entries(config).forEach(([key, value], index) => {
+    setEnv(t, `GIT_CONFIG_KEY_${index}`, key);
+    setEnv(t, `GIT_CONFIG_VALUE_${index}`, value);
+  });
+}
+
+/** Each row is how many times GitHub gives no answer before it does, and what the fetch gives then, or null when that is the commit's folder. */
+const STALLS: [times: number, problem: string | null][] = [
+  [1, null],
+  [3, "it gave no answer in 1 second, the last of 3 tries"],
+];
+for (const [times, problem] of STALLS) {
+  test(`a fetch that GitHub gives no answer to ${times} time${times === 1 ? "" : "s"} ${problem === null ? "is tried again" : "is a problem"}`, (t) => {
+    const { repo, tip, fetched, kept } = fakeGithub(t);
+    waitLess(t);
+    const calls = path.join(tempFolder(t), "calls");
+    // As fickleOrigin has it, a hang doesn't hold the test's own stderr open.
+    answering(t, [`echo >> '${calls}'`, `[ $(wc -l < '${calls}') -gt ${times} ] || exec sleep 3 2>/dev/null`, `exec git upload-pack '${repo}'`]);
+    const start = Date.now();
+    assert.deepEqual(fetchImport(importOf(tip)), problem === null ? { folder: path.join(fetched, tip) } : { problem: `imports/base.yaml: git couldn't fetch ${tip} of acme/parts: ${problem}` });
+    assert.ok(Date.now() - start < times * 3000, "no try is waited for to its end");
+    assert.equal(readFileSync(calls, "utf8").length, Math.min(times + 1, 3));
+    assert.deepEqual(kept(), problem === null ? [tip] : []);
+  });
+}
+
+/** Each row is a way that the user has git ask for a sign-in, which it takes before it asks in the terminal, given the program that asks. */
+const ASKS: [what: string, env: (asker: string) => Record<string, string>, config: (asker: string) => Record<string, string>][] = [
+  ["GIT_ASKPASS", (asker) => ({ GIT_ASKPASS: asker }), () => ({})],
+  ["SSH_ASKPASS", (asker) => ({ SSH_ASKPASS: asker }), () => ({})],
+  ["core.askPass", () => ({}), (asker) => ({ "core.askPass": asker })],
+];
+for (const [what, env, config] of ASKS) {
+  test(`a fetch asks for no sign-in, not with ${what} set and not in the terminal`, (t) => {
+    fakeGithub(t);
+    const folder = tempFolder(t);
+    const [asker, asked, said, told] = ["asker.sh", "asked", "said", "told"].map((name) => path.join(folder, name)) as [string, string, string, string];
+    writeFileSync(asker, `#!/bin/sh\ntouch '${asked}'\necho someone\n`);
+    chmodSync(asker, 0o755);
+    for (const name of ["GIT_ASKPASS", "SSH_ASKPASS"]) setEnv(t, name, env(asker)[name]);
+    // What git does itself when a repo needs a sign-in, but for a host that no one has one for.
+    answering(t, [`echo "GCM_INTERACTIVE=$GCM_INTERACTIVE" >'${told}'`, `printf 'protocol=https\\nhost=example.test\\n\\n' | git credential fill >/dev/null 2>'${said}'`, "exit 1"], { "credential.helper": "", ...config(asker) });
+    assert.ok("problem" in fetchImport(importOf(SHA)));
+    assert.equal(existsSync(asked), false);
+    assert.match(readFileSync(said, "utf8"), /terminal prompts disabled/);
+    assert.equal(readFileSync(told, "utf8"), "GCM_INTERACTIVE=never\n", "the credential helper that goes by it opens no window either");
+  });
+}
+
+/** Each row is a way that a checkout changes the bytes of a file: what the repo's .gitattributes says of the file, the user's settings, and the file as the commit has it, with how it is in the worktree that it is committed from when that differs. */
+const CHANGED: [what: string, attributes: string, config: Record<string, string>, text: string, work?: Buffer][] = [
+  ["a filter of the user's, such as git-lfs, which can ask another host", "filter=mine", { "filter.mine.smudge": "echo Filtered", "filter.mine.required": "true" }, "As it is.\n"], // Not filter=lfs: a git-lfs that is installed, as in CI, would then act on the commit that the test makes.
+  ["core.autocrlf", "", { "core.autocrlf": "true" }, "As it is.\n"],
+  ["eol", "text eol=crlf", {}, "As it is.\n"],
+  ["the old crlf", "crlf", { "core.eol": "crlf" }, "As it is.\n"],
+  ["ident", "ident", {}, "$Id$\n"],
+  ["working-tree-encoding", "text working-tree-encoding=UTF-16LE", {}, "As it is.\n", Buffer.from("As it is.\n", "utf16le")],
+];
+for (const [what, attributes, config, text, work] of CHANGED) {
+  test(`a fetch gives a file as the commit has it, whatever ${what} would make of it`, (t) => {
+    const { repo, commit, fetched } = sharedRepo(t);
+    const sha = commit((folder) => {
+      writeFileSync(path.join(folder, ".gitattributes"), `one.md ${attributes}\n`);
+      writeFileSync(path.join(folder, "one.md"), work ?? text);
+    });
+    settings(t, { [`url.${path.dirname(path.dirname(repo))}/.insteadOf`]: "https://github.com/", ...config });
+    assert.deepEqual(fetchImport(importOf(sha)), { folder: path.join(fetched, sha) });
+    assert.equal(readFileSync(path.join(fetched, sha, "one.md"), "utf8"), text);
+  });
+}
+
+for (const [what, where] of [["~/.hive/sources", () => ""], ["the repo's folder", () => "exact/github.com/acme/parts"], ["the commit's folder", (commit: string) => `exact/github.com/acme/parts/${commit}`]] as const) {
   test(`a file in the place of ${what} is a problem of its own, not one of git's`, (t) => {
     const { old } = fakeGithub(t);
     const inTheWay = path.join(process.env.HOME!, ".hive/sources", where(old));

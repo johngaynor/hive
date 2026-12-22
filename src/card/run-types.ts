@@ -8,6 +8,8 @@ import type { IssueName } from "../trackers/tracker.ts";
 export interface Run {
   /** The factory's folder, as an absolute path. */
   factory: string;
+  /** The factory's own folder, as an absolute path, when it imports what it is made of, so that `factory` is the folder that it was expanded into. hive says whose factory it is by this. A run through a factory that extends nothing has none. */
+  from?: string;
   /** What the human wants done. */
   card: string;
   /** The link to the issue it came from, when that can be broken down into sub-issues. */

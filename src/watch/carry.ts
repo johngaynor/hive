@@ -195,7 +195,7 @@ async function makeSubIssues(watch: Watch, run: Run, hold: Hold, stop?: AbortSig
   if (made !== null) {
     const cause = { since: `${name} was broken down`, after: `after ${name} was broken down`, free: "nothing blocks it" };
     const halted = async () => (stop !== undefined && (await isStopped(stop))) || hold.isOn();
-    if (!(await startFree(run, made, (issue) => startIssue(watch, run.factory, issue, cause, halted, stop)))) return;
+    if (!(await startFree(run, made, (issue) => startIssue(watch, run, issue, cause, halted, stop)))) return;
   }
   const { stands, yours } = howStand(run, made);
   const kept = dropWorktree(run.folder);
@@ -246,7 +246,8 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
 
 /**
  * Starts the card of an issue that nothing should block any more, in the
- * factory in the folder `factory`, and doesn't wait for it. Says what became of
+ * factory in the folder `factory`, whose own folder is `from` when it was
+ * expanded already, and doesn't wait for it. Says what became of
  * it, also when it can't be started. Gives back whether it has a card then, or
  * "halted" when `halted` said that the watch is to start none now, which may
  * also be why something went wrong. Nothing is said or done then. One that a
@@ -261,7 +262,7 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
  * startTodo doesn't read it again until it changes. It is here with carryOn,
  * since each calls the other.
  */
-async function startIssue(watch: Watch, factory: string, issue: IssueName & { parked?: string | null; readsLabels?: boolean; updatedAt?: string }, cause: Cause, halted: () => Promise<boolean>, stop?: AbortSignal): Promise<"started" | "left" | "halted"> {
+async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" | "from">, issue: IssueName & { parked?: string | null; readsLabels?: boolean; updatedAt?: string }, cause: Cause, halted: () => Promise<boolean>, stop?: AbortSignal): Promise<"started" | "left" | "halted"> {
   const { since, after, free, once } = cause;
   try {
     const card = await readCard(issue.link, ({ name }) => stillBlocks(watch, name));
@@ -304,11 +305,11 @@ async function startIssue(watch: Watch, factory: string, issue: IssueName & { pa
       notOwners(watch, issue, put);
       return "left";
     }
-    const started = startCard(watch.repo, factory, card, true);
+    const started = startCard(watch.repo, factory, card, true, from);
     const { folder } = started.run;
     watch.todoSaid.delete(issue.name);
     watch.othersPut.delete(issue.name);
-    tell(watch, issue.name, `Started, since ${since}`, `${issue.name} has started, since ${since} and ${free}. It runs in ${folder}, on the branch ${started.branch}, through ${whoseFactory(started.run.factory)}.`);
+    tell(watch, issue.name, `Started, since ${since}`, `${issue.name} has started, since ${since} and ${free}. It runs in ${folder}, on the branch ${started.branch}, through ${whoseFactory(started.run.from ?? started.run.factory)}.`);
     carryOn(watch, started.run, started.free, stop, async () => {
       if (card.begin !== undefined) watch.on.chained?.(await card.begin());
       return stop === undefined || !(await isStopped(stop));

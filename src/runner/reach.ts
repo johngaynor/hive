@@ -79,8 +79,8 @@ export const NOT_RUN = 255;
 /** What is so while the dispatcher's lock is held. */
 export const DISPATCHING = "a dispatcher is running on this computer";
 
-/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs, `held` those that get none since runs failed there before any test, `tiers` gives the tier of each machine that isn't in tier 1, `shown` names those that have shown that they can run tests, each with what it ran them with, and `prices` gives what each rented machine costs for an hour. */
-export function dispatcherFile(name: "lock" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off" | "held" | "tiers" | "shown" | "prices"): string {
+/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs, `held` those that get none since runs failed there before any test, `tiers` gives the tier of each machine that isn't in tier 1, `shown` names those that have shown that they can run tests, each with what it ran them with, `prices` gives what each rented machine costs for an hour, and `up` since when each worker is up. */
+export function dispatcherFile(name: "lock" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off" | "held" | "tiers" | "shown" | "prices" | "up"): string {
   return path.join(homedir(), ".hive", "dispatcher", name);
 }
 
@@ -266,6 +266,8 @@ export interface WorkerState {
   tier?: number | undefined;
   /** Whether its worker is there, also when it is switched off or can't do runs, which `state` doesn't tell from one that has gone. A dispatcher of an older hive leaves it out. */
   isConnected?: boolean | undefined;
+  /** What it costs for an hour in dollars, since when it is up in milliseconds since 1970, and what it has cost since then. It is there for a rented machine that is connected, and a dispatcher of an older hive leaves it out. */
+  rented?: { price: number; since: number; cost: number } | undefined;
   /** Since when it stands so, in milliseconds since 1970. */
   since: number;
   /** The checkout whose tests it runs, or null when it isn't busy. */

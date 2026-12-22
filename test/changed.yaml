@@ -36,7 +36,8 @@ all:
 # starts a command. Each command that src/cli.ts handles is here, and
 # test/runner/changed.test.ts fails when one isn't.
 commands:
-  show: [src/cli/factories.ts, src/factory/factory.ts]
+  show: [src/cli/factories.ts, src/factory/expand.ts, src/factory/factory.ts]
+  expand: [src/cli/factories.ts, src/factory/expand.ts]
   factories: [src/cli/factories.ts, src/space/space.ts]
   imports: [src/cli/factories.ts, src/factory/imports.ts]
   space new: [src/cli/space.ts, src/space/edit.ts]
@@ -64,7 +65,7 @@ commands:
   machine off: [src/cli/install.ts, src/runner/off.ts, src/runner/stands.ts]
   machine on: [src/cli/install.ts, src/runner/off.ts, src/runner/stands.ts]
   machine tier: [src/cli/install.ts, src/runner/tiers.ts, src/runner/stands.ts]
-  machine price: [src/cli/install.ts, src/runner/prices.ts, src/runner/stands.ts]
+  machine price: [src/cli/install.ts, src/runner/prices.ts, src/runner/rented.ts, src/runner/stands.ts]
   notifier: [src/cli/install.ts, src/notify/run.ts, src/runner/reach.ts, src/launchd.ts]
   notifier pair: [src/cli/install.ts, src/notify/run.ts, src/runner/reach.ts]
   notifier unpair: [src/cli/install.ts, src/notify/run.ts]
