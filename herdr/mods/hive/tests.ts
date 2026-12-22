@@ -8,7 +8,7 @@
 import path from "node:path";
 import { headOf } from "../../../src/card/card.ts";
 import { HiveError } from "../../../src/error.ts";
-import { readFactory } from "../../../src/factory/factory.ts";
+import { factoryFor } from "../../../src/card/run-factory.ts";
 import { useNow } from "../../../src/runner/in-use.ts";
 import { countOf } from "../../../src/runner/progress.ts";
 import { ownName, ownNameOrOwn } from "../../../src/runner/reach.ts";
@@ -100,7 +100,7 @@ function runIn(checkout: string, isOwn = true, tally?: Tally, of?: Of): Pick<Row
     // A routine's runs share their checkout, and the count in it is only of the one on this computer's own worker. So without the dispatcher's, any other has none.
     const tests = tally !== undefined || isOwn || routineIn(checkout) === null ? { ended, failed, all } : null;
     const inStep = run !== null && isLocked(checkout);
-    return doing(inStep ? `${name} · ${position(readFactory(run.factory), run).next}` : name, tests, inStep ? headOf(run.card).id : null); // A run by hand in a card's worktree is no step's.
+    return doing(inStep ? `${name} · ${position(factoryFor(run, { fetch: false }), run).next}` : name, tests, inStep ? headOf(run.card).id : null); // A run by hand in a card's worktree is no step's.
   } catch {
     return doing(name, null); // Such as a checkout that is being removed.
   }
