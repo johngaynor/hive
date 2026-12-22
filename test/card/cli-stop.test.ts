@@ -1,4 +1,4 @@
-// Starts hive: run, stop
+// Starts hive: run, stop, resume, answer, carry-on
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -9,11 +9,13 @@ import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { readLog } from "../../src/card/log.ts";
-import { agentIn, holdOf, isLocked, readRun } from "../../src/card/run-file.ts";
+import { agentIn, holdOf, isLocked, readRun, saveRun } from "../../src/card/run-file.ts";
 import { stopRun } from "../../src/card/stop.ts";
 import { HiveError } from "../../src/error.ts";
+import { newWatch, pass } from "../../src/watch/watch.ts";
 import { SERVICES_YAML, clonedRepo, copyOfFactory, fakeClaude, fakeDocker, swap, until } from "../fake-claude.ts";
 import { CLI, FACTORY, asks, hive, workingClaude } from "../fake-cli.ts";
+import { idle, watched } from "../fake-watch.ts";
 import { remember } from "../leftovers.ts";
 
 interface Interrupted {
@@ -84,10 +86,11 @@ for (const { at, git: words, began, log, goOn } of INTERRUPTED) {
   });
 }
 
-/** Each row is a way to stop a run from outside it while its step's agent works: hive stop in the card's worktree, or Ctrl-C on hive run, which reaches its whole process group as in a terminal. */
-const STOPPED_BY: [how: string, stop: (folder: string, pid: number) => Promise<void>][] = [
+/** Each row is a way to stop a run from outside it while its step's agent works: hive stop in the card's worktree, or Ctrl-C on hive run, which reaches its whole process group as in a terminal. `holds` is whether that keeps a watch from the card. */
+const STOPPED_BY: [how: string, holds: boolean, stop: (folder: string, pid: number) => Promise<void>][] = [
   [
     "hive stop",
+    true,
     async (folder) => {
       const { stdout } = await promisify(execFile)(process.execPath, [CLI, "stop"], { cwd: folder });
       assert.match(stdout, /^The card has stopped\./);
@@ -95,13 +98,14 @@ const STOPPED_BY: [how: string, stop: (folder: string, pid: number) => Promise<v
   ],
   [
     "Ctrl-C",
+    false,
     async (_folder, pid) => {
       process.kill(-pid, "SIGINT");
     },
   ],
 ];
 
-for (const [how, stop] of STOPPED_BY) test(`${how} brings down the services that the step it stops had up, with their volumes, and removes the file that says where they were`, async (t) => {
+for (const [how, holds, stop] of STOPPED_BY) test(`${how} ${holds ? "holds the card" : "puts no hold on the card"}, brings down the services that the step it stops had up, with their volumes, and removes the file that says where they were`, async (t) => {
   const factory = copyOfFactory(t);
   swap(factory, "factory.yaml", "x-services: none\n", "x-services: data\n");
   const { checkout, commitToOrigin } = clonedRepo(t);
@@ -123,6 +127,35 @@ for (const [how, stop] of STOPPED_BY) test(`${how} brings down the services that
   assert.equal(code, 130);
   assert.equal(docker.calls().at(-1), "compose -p hive-a-card down -v");
   assert.equal(existsSync(env), false);
+  assert.equal(holdOf(folder).isOn(), holds);
+});
+
+test("a card that a watch had started and that Ctrl-C stopped is run again by a watch's next pass", async (t) => {
+  const { checkout, folder } = watched(t, []);
+  saveRun({ ...readRun(folder)!, byWatch: true });
+  const { started, finish } = workingClaude(t);
+
+  // It has a process group of its own, as in a terminal, or the interrupt would reach these tests.
+  const running = spawn(process.execPath, [CLI, "resume"], { cwd: folder, stdio: "ignore", detached: true });
+  await until("its agent is at work", () => existsSync(started));
+  remember();
+  const closed = once(running, "close", { signal: AbortSignal.timeout(10_000) });
+  closed.catch(() => {}); // What fails before it is awaited is what there is to say.
+  process.kill(-running.pid!, "SIGINT");
+  const [code] = await closed;
+  assert.equal(code, 130);
+  await until("its agent has ended too", () => !isLocked(folder)); // The card counts as running until then.
+  assert.equal(holdOf(folder).isOn(), false);
+  assert.deepEqual(readRun(folder)!.handoffs, []);
+
+  rmSync(started);
+  finish();
+  const watch = newWatch(checkout);
+  const [status] = await pass(watch);
+  await idle(watch);
+  assert.match(status!.text, /^plan is running/);
+  assert.ok(existsSync(started), "a session has started");
+  assert.deepEqual(readRun(folder)!.handoffs.map(({ step, needsHuman }) => [step, needsHuman]), [["plan", true]]);
 });
 
 // Its own limit fails it if it ever takes the 20 seconds that it is about.
