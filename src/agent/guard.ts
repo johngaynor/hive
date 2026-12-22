@@ -247,7 +247,7 @@ function signAt(command: string, start: number): { sign: string; to: number } | 
 /** The character before `at`, as the shell reads it once it has joined the lines that a backslash cuts. */
 function before(command: string, at: number): string {
   let from = at;
-  while (command.startsWith("\\\n", from - 2)) from -= 2;
+  while (from >= 2 && command.startsWith("\\\n", from - 2)) from -= 2; // `startsWith` takes a place before the start for the start.
   return command[from - 1] ?? "";
 }
 
@@ -503,6 +503,9 @@ function commandAt(words: Word[], files: Set<Token>): number {
 /** Whether the redirection gives stdin from a file, and not from a heredoc. */
 const isFromFile = (token: Token) => token.kind === "redir" && token.text.startsWith("<") && !token.text.startsWith("<<");
 
+/** Whether the redirection gives the word after it as stdin, as in `sh <<< 'git log'`. */
+const isHereText = (token: Token) => token.kind === "redir" && token.text.startsWith("<<<");
+
 /** The words of a command that name the files of those of its redirections that `which` takes. */
 const filesOf = (part: Token[], which: (redir: Redir) => boolean) => new Set(part.filter((token, i) => {
   const before = part[i - 1];
@@ -678,10 +681,23 @@ const JOINS_WORDS = new Set(["eval", "watch", "parallel"]);
 /** The word that a program in SHELLS reads as a command, among those after it, as in `sh -c '…'` or `bash -euo pipefail -c '…'`. */
 function textOf(program: string, rest: Word[]): string | undefined {
   if (!SHELLS.has(program)) return undefined;
-  const flag = rest.findIndex(({ text }) => /^-\w*c\w*$/.test(text));
-  if (flag < 0) return undefined;
-  const from = flag + (rest[flag]!.text.includes("o") ? 2 : 1); // `-o` takes the next word, as in `-ceuo pipefail`.
-  return rest.slice(from).find(({ text }) => !/^[-+]/.test(text))?.text;
+  let at = rest.findIndex(({ text }) => /^-\w+$/.test(text) && text.includes("c"));
+  if (at < 0) return undefined;
+  while (at < rest.length && /^[-+]/.test(rest[at]!.text)) at += /^[-+]\w*[oO]/.test(rest[at]!.text) ? 2 : 1; // `-o` and `-O` take the next word, as in `-ceuo pipefail`.
+  return rest[at]?.text;
+}
+
+/** Whether one of the words, which name no redirection's file, is a program that reads its stdin as commands: a shell, or `source`, with nothing after it but options or a file such as `/dev/stdin`. So it isn't one in `bash check.sh`. */
+function runsStdin(words: Word[]): boolean {
+  return words.some((word, at) => {
+    const name = path.basename(unbraced(word).text);
+    if (!SHELLS.has(name) && name !== "source" && name !== ".") return false;
+    const next = words[at + 1];
+    if (next === undefined) return true;
+    if (!/^([-+]|\/(dev|proc)\/)/.test(next.text)) return false;
+    budget -= words.length - at; // So that many of them cost no more than the budget.
+    return budget < 0 || textOf(name, words.slice(at + 1)) === undefined;
+  });
 }
 
 /** The command that `env` splits out of the value of its `-S`, with the words after that, or null when none of its own options is one. */
@@ -754,8 +770,9 @@ function couldBe(raw: string, names: string[]): boolean {
   return names.some((name) => new RegExp(`^${pattern}$`, "i").test(name));
 }
 
-/** What the command in the words is, or null when it is none that the guard has a word on. `piece` is whether it comes from a piece of text, as `isGuarded` has it. */
-function kindOf(words: Word[], piece = false): Kind | null {
+/** What the command in the words and redirections is, or null when it is none that the guard has a word on. `piece` is whether it comes from a piece of text, as `isGuarded` has it. */
+function kindOf(part: Token[], piece = false): Kind | null {
+  const words = wordsOf(part);
   // A `{` of its own opens a group, whose first command is the words after it, as after a `(`. It isn't left to `RUNS_ANOTHER`, which would take each argument for a command too, and so refuse `{ echo "$HOME"; }`.
   let start = 0;
   while (words[start]?.raw === "{") start++;
@@ -766,8 +783,11 @@ function kindOf(words: Word[], piece = false): Kind | null {
   const name = path.basename(program.text);
   const rest = words.slice(first + 1);
   if (RUNS_ANOTHER.has(name)) {
-    const given = textOf(name, rest);
-    for (const text of runBy(rest)) if (isGuarded(text, piece || !(JOINS_WORDS.has(name) || text === given))) return "hidden";
+    const files = filesOf(part, () => true);
+    const here = filesOf(part, isHereText);
+    const run = here.size > 0 && runsStdin(words.filter((word) => !files.has(word))) ? words.filter((word) => here.has(word)) : [];
+    const given = new Set([textOf(name, rest), ...run.map((word) => word.text)]); // What a shell surely runs.
+    for (const text of runBy(rest)) if (isGuarded(text, piece || !(JOINS_WORDS.has(name) || given.has(text)))) return "hidden";
     return null;
   }
   if (name === "security") return "security";
@@ -994,17 +1014,21 @@ const MOVES = new Set(["cd", "pushd", "popd"]);
  * and whether a command among them may have moved. The words are judged as they
  * stand, with their quotes, since such a command is given them so. The text
  * that a program reads as a command itself, as `sh -c` and `eval` do, is read
- * again. With `pieces`, so is each word before the first git, as a piece of
- * text, since a program there could run it too, as `trap '…' EXIT` does. The
- * words after git are its own, such as a commit's message.
+ * again. With `pieces`, so is each word after the first and before a git, as a
+ * piece of text, since a program there could run it too, as `trap '…' EXIT`
+ * does. The words after git are its own, such as a commit's message, but for
+ * osascript, whose every word can be a script. A piece isn't taken for given
+ * the file that `stdin` is about, since most are only arguments, as in
+ * `grep 'git log' < x`.
  */
 function readsBehind(words: Word[], pieces: boolean, place: Place, cwd: string, start: boolean, stdin: boolean): { why: string | null; moved: boolean } {
   let moved = start;
   const gits = words.map((word) => path.basename(word.text) === "git");
   const lastGit = gits.lastIndexOf(true);
   if (pieces) {
-    for (const { text } of gits.includes(true) ? words.slice(0, gits.indexOf(true)) : words) {
-      const why = gitReadsOf(text, place, cwd, moved, stdin, true);
+    const all = !gits.includes(true) || words.some((word) => path.basename(word.text) === "osascript");
+    for (const { text } of words.slice(1, all ? words.length : gits.indexOf(true))) {
+      const why = gitReadsOf(text, place, cwd, moved, false, true);
       if (why !== null) return { why, moved };
     }
   }
@@ -1029,8 +1053,9 @@ function readsBehind(words: Word[], pieces: boolean, place: Place, cwd: string, 
         if (why !== null) return { why, moved };
       }
       if (SHELLS.has(program) && !isRead) {
+        const fed = stdin && given === undefined && /^[-+]/.test(rest[0]?.text ?? ""); // Else its text was read above, or its first word is a script, and the others are only arguments.
         for (const { text } of rest) {
-          const why = gitReadsOf(text, place, cwd, moved, stdin, true);
+          const why = gitReadsOf(text, place, cwd, moved, fed, true);
           if (why !== null) return { why, moved };
         }
         isRead = true;
@@ -1072,18 +1097,24 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
     // A redirection after words of the shell, as in `do wc -l < a`, is for the program after them.
     const start = commandAt(words, files);
     const runs = start < words.length ? path.basename(unbraced(words[start]!).text) : "";
-    const stdin = around || ((runs === "git" || runs === "-" || RUNS_ANOTHER.has(runs)) && part.some(isFromFile));
+    const stdin = (runs === "git" || runs === "-" || RUNS_ANOTHER.has(runs)) && (around || part.some(isFromFile)); // A git after any other program is only its argument, as in `do grep git "$f"`.
     if (around && runs === "git") return NO_STDIN_FILE; // Also where a redirection comes first, as in `(2>a git log) < b`.
     if (name === "git") {
       if (first > 0) return `${PLAIN_GIT}.`;
       const why = gitReadsIn(words.slice(1), place, cwd, moved, stdin);
       if (why !== null) return why;
     } else if (name === "-" || RUNS_ANOTHER.has(name) || COMES_BEFORE.has(raw)) {
-      const read = filesOf(part, isFromFile); // What the program reads isn't a command that it runs, as in `bash a.sh < <(git log)`. The text after a `<<<` can be one.
+      const read = filesOf(part, isFromFile); // What the program reads isn't a command that it runs, as in `bash a.sh < <(git log)`.
+      const here = filesOf(part, isHereText); // This text can be one, wherever it stands among the words.
       const from = raw === "for" || raw === "foreach" ? bodyAt(words, first) : first; // The words before that are only what the loop goes through.
       if (bracesBehind(words.slice(from))) return `${NO_BRACES}.`;
       const pieces = RUNS_ANOTHER.has(name) && start < words.length; // With no program there, the text after a `<<<` is run by none, as in `done <<< '…'`.
-      const behind = readsBehind(words.slice(from).filter((word) => !read.has(word)), pieces, place, cwd, moved, stdin);
+      const isRun = here.size > 0 && runsStdin(words.filter((word) => !files.has(word)));
+      for (const word of isRun || pieces ? words.filter((one) => here.has(one)) : []) {
+        const why = gitReadsOf(word.text, place, cwd, moved, isRun && part.some(isFromFile), !isRun); // zsh gives a program both, the text and the file.
+        if (why !== null) return why;
+      }
+      const behind = readsBehind(words.slice(from).filter((word) => !read.has(word) && !here.has(word)), pieces, place, cwd, moved, stdin);
       if (behind.why !== null) return behind.why;
       moved = behind.moved;
     }
@@ -1130,7 +1161,7 @@ function guards(command: string, piece: boolean): boolean {
     return (piece ? mentions : couldRun)(command, GUARDED);
   }
   if (wordsOf(tokens).some((word) => word.inner.some((inner) => isGuarded(inner, piece)))) return true;
-  return commandsIn(tokens).some((part) => kindOf(wordsOf(part), piece) !== null);
+  return commandsIn(tokens).some((part) => kindOf(part, piece) !== null);
 }
 
 /** The word, quoted for the shell where it needs to be. */
@@ -1264,7 +1295,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   if (reads !== null) return { deny: reads };
   const parts = commandsIn(tokens);
   const nested = wordsOf(tokens).some((word) => word.inner.some((inner) => isGuarded(inner)));
-  const found = parts.map((part) => kindOf(wordsOf(part))).find((kind) => kind !== null);
+  const found = parts.map((part) => kindOf(part)).find((kind) => kind !== null);
   if (budget < 0) return { deny: TOO_MANY };
   if (found === undefined && !nested) return null;
   if (found === "security") return { deny: "The keychain is out of an agent's reach." };

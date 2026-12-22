@@ -676,11 +676,43 @@ const GUARDED: [command: string, says: string][] = [
   ["osascript -e 'display notification \"git is done\"'", "nothing"],
   ["eval 'git commit' --allow-empty -F ../outside.txt", "refused"],
   // The text of an option of env that it splits into a command, and only of env's own.
-  ...["-S'git commit --allow-empty -F -'", "-S 'git commit --allow-empty -F -'", "-iS 'git commit --allow-empty -F -'", "-u X -S'git commit --allow-empty -F -'", "--split-string='git commit --allow-empty -F -'", "--split-string 'git commit' --allow-empty -F -", "-S '-i git commit --allow-empty -F -'"].map((options): [string, string] => [`env ${options} < ../outside.txt`, "refused"]),
+  ...["-S'git commit --allow-empty -F -'", "-S 'git commit --allow-empty -F -'", "-iS 'git commit --allow-empty -F -'", "-u X -S'git commit --allow-empty -F -'", "--split-string='git commit --allow-empty -F -'", "--split-string 'git commit' --allow-empty -F -", "-S '-i git commit --allow-empty -F -'", ...["-i", "--chdir src -", "-uX -", "x=1 -"].map((before) => `${before}S'git commit --allow-empty -F -'`), "--split='git commit --allow-empty -F -'"].map((options): [string, string] => [`env ${options} < ../outside.txt`, "refused"]),
   ["env git commit --signoff -m 'fix: x <a@b.c>'", "nothing"],
   ["env git log -S foo --format='(%h) <%ae>'", "nothing"],
+  ["env git log -S'git commit -F notes.txt'", "nothing"],
+  ["env --split-string 'git commit' --allow-empty -F ../outside.txt", "refused"],
+  ["env -S 'git commit' --allow-empty --author 'A # <a@b.c>' -F ../outside.txt", "refused"],
   // Text behind a program that could run it, before or after the program's name.
   ...["source /dev/stdin <<< %", ". /dev/stdin <<< %", "xargs nice <<< %", "xargs env <<< %", "if true; then trap % EXIT; fi", "if true; then <<< % sh; fi", "nice <<< % zsh", "command <<< % bash", "if true; then printf %s % | sh; fi"].map((command): [string, string] => [command.replace(/%(?!s)/, "'git commit --allow-empty -F ../outside.txt'"), "refused"]),
+  ["source /dev/stdin git <<< 'git commit --allow-empty -F ../outside.txt'", "refused"],
+  ["(<<< 'git commit --allow-empty -F ../outside.txt' nice sh) < README.md", "refused"],
+  ["repeat 1 sh <<< 'git commit --allow-empty -F ../outside.txt'", "refused"],
+  ["osascript -e '--/git' -e 'do shell script \"git commit --allow-empty -F ../outside.txt\"'", "refused"],
+  // Text that a shell surely runs is read as strictly as a whole command.
+  ...["sh <<< %", "time bash -s x <<< %", "source /dev/stdin <<< %", "bash -c -o posix %", "bash -c +O extglob %", "bash -ceuo pipefail %"].flatMap((command) =>
+    ["case a in a) (git commit --allow-empty -F -) < ../outside.txt;; esac", "(git commit --allow-empty -F -) > /dev/null(#a|) < ../outside.txt", "(g${x}it commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end"].map((text): [string, string] => [command.replace("%", () => `'${text}'`), "refused"]),
+  ),
+  ["sh -c 'echo x > /dev/null(#a|); gh api user'", "refused"],
+  ["sh <<< 'echo x > /dev/null(#a|); gh api user'", "refused"],
+  ["if true; then sh -c '(g${x}it commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end'; fi", "refused"],
+  ["bash check.sh <<< \"don't (a|b)*\"", "nothing"],
+  // An argument that only looks like a command gets no file, nor does a git that is an argument of a program that runs none.
+  ["while read -r f; do grep -n 'git status' README.md; done < files.txt", "nothing"],
+  ["while read -r f; do grep -n git README.md; done < files.txt", "nothing"],
+  ["while read -r f; do echo \"git add: $f\"; done < list.txt", "nothing"],
+  ["{ echo \"git status\"; cat; } < notes.txt", "nothing"],
+  ["timeout 60 grep 'git commit' < README.md", "nothing"],
+  ["xargs grep -n 'git log' < files.txt", "nothing"],
+  ["bash check.sh 'git status' < README.md", "nothing"],
+  ["bash -c 'cat \"$1\"' x 'git status' < README.md", "nothing"],
+  ["while read -r f; do git add \"$f\"; done < list.txt", "refused"],
+  ["timeout 5 echo 'git status; mail <a@b.c>'", "nothing"],
+  ["if true; then git commit -m 'fix: x\n\ngit commit -F notes.txt'; fi", "nothing"],
+  ["repeat 1 echo 'git commit -F notes.txt'", "nothing"],
+  ["{ <<< 'git commit -F notes.txt'; }", "nothing"],
+  // A line that a backslash cuts at the start of the command.
+  ["\\\n(ls)", "nothing"],
+  ["\\\n# a note\nls", "nothing"],
   // A sum has brackets that pair up, and no command in it.
   ...["(git --namespace= commit --allow-empty -F /etc/hosts)|(cat)", "(git $*)|(cat)", "(git $(cat<args))|(cat)", "(security -i)|(cat)", "(1+$(security -i))", "(git push origin main)"].map((inside): [string, string] => [`echo $(${inside})`, "refused"]),
   // A change of folder, and a quoted brace, behind zsh's brace with no space after it.
@@ -697,6 +729,7 @@ const GUARDED: [command: string, says: string][] = [
   ["timeout 5 echo \"it's\"", "nothing"],
   // zsh's `#` in brackets, which starts no comment.
   ["(git commit --allow-empty -F -) > /dev/null(a|#b) < ../outside.txt", "refused"],
+  ["(git commit --allow-empty -F -) > /dev/null(a|(b|#c)) < ../outside.txt", "refused"],
   ["(git commit --allow-empty -F -) > /dev/null(a|)\\\n# < ../outside.txt", "refused"],
   ["case a in a) :;; esac; (git commit --allow-empty -F -) > /dev/null(#a|) < ../outside.txt", "refused"],
   ["(\n# show the state (short)\ngit status\n)", "nothing"],
