@@ -503,6 +503,22 @@ const GUARDED: [command: string, says: string][] = [
   ["env GIT_DIR\\=../x git log", "refused"],
   ["timeout 5 xargs git log", "refused"],
   ["timeout 5 cd .. \\; git diff outside.txt card/README.md", "refused"],
+  // A brace expansion, which could make an option that reads a file, and the braces that the shell leaves alone.
+  ...["add", "commit", "checkout", "restore", "rm"].map((sub): [string, string] => [`git ${sub} --{pathspec-from-file=../outside.txt,quiet}`, "refused"]),
+  ["git commit --{file=../outside.txt,quiet}", "refused"],
+  ["git merge --{file=../outside.txt,quiet} origin/main", "refused"],
+  ["git commit --{template=../outside.txt,quiet}", "refused"],
+  ["git commit --allow-empty -m {x,-F} ../outside.txt", "refused"],
+  ["git diff --{no-index,stat} a b", "refused"],
+  ["git add src/{a,b}.ts", "refused"],
+  ["git add src/{1..3}.ts", "refused"],
+  ["git restore --{x},pathspec-from-file=../outside.txt}", "refused"],
+  ["git --{no-pager,namespace} x restore --pathspec-from-file=../outside.txt", "refused"],
+  ["git commit -m 'fix {a,b}'", "nothing"],
+  ["git commit -m \"fix {a,b}\"", "nothing"],
+  [`git commit -m "$(cat <<'EOF'\nfix {a,b}\nEOF\n)"`, "nothing"],
+  ["git diff HEAD@{1}", "nothing"],
+  ["git diff HEAD@{1}..HEAD@{2}", "nothing"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
@@ -523,6 +539,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const after of NOT_AREAS) assert.equal(await guardWhy(args, folder, { command: `hive test ${after}` }), `Run the tests as ${TEST_FORM}.`, `hive test ${after} is refused with how to run the tests`);
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
+  assert.match(await guardWhy(args, folder, { command: "git add src/{a,b}.ts" }), /^Write each word out/, "a brace expansion is refused with how to do without it");
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);

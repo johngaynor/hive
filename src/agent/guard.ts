@@ -185,6 +185,8 @@ interface Word {
   quoted: boolean;
   /** Whether the shell would change it: a variable, a substitution, `$'…'`, a glob, a brace or a tilde. */
   expands: boolean;
+  /** Whether the shell would make several words of it by a brace expansion, as of `src/{a,b}.ts`, or could. */
+  braces: boolean;
   /** The commands that its substitutions run. */
   inner: string[];
 }
@@ -230,9 +232,26 @@ export function lex(command: string): Token[] {
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
   let word: Word | null = null;
   let i = 0;
+  let open: boolean[] = []; // The unquoted braces open in the word, each with whether it has had a `,` or `..`.
+  let dotAt = -1; // How long the word's `raw` was after its last unquoted dot.
   const current = (): Word => {
-    word ??= { kind: "word", text: "", raw: "", quoted: false, expands: false, inner: [] };
+    if (word === null) {
+      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, braces: false, inner: [] };
+      open = [];
+      dotAt = -1;
+    }
     return word;
+  };
+  /** Marks the word when an unquoted character, which isn't added to it yet, ends a brace expansion. */
+  const brace = (w: Word, char: string) => {
+    if (char === "{") open.push(false);
+    else if (char === "," || (char === "." && dotAt === w.raw.length)) {
+      if (open.length > 0) open[open.length - 1] = true;
+    } else if (char === "}") {
+      if (open.at(-1) === true) w.braces = true;
+      else if (open.length > 1) open.pop(); // The last one stays open, since bash passes over the first `}` of `{a},b}`.
+    }
+    if (char === ".") dotAt = w.raw.length + 1;
   };
   const end = () => {
     if (word !== null) tokens.push(word);
@@ -370,6 +389,7 @@ export function lex(command: string): Token[] {
     } else {
       const w = current();
       if ("*?[{~".includes(char)) w.expands = true;
+      brace(w, char);
       w.text += char;
       w.raw += char;
       i++;
@@ -503,6 +523,7 @@ const TAKES_NEXT = ["--namespace", "--super-prefix"];
 const WORDS_FROM_ELSEWHERE = new Set(["xargs", "parallel", "find"]);
 
 const NO_FILE = "git reads no message from a file here: give it with `-m 'a message'`, or on stdin, as in `-F - <<'EOF'`";
+const NO_BRACES = "Write each word out, with no braces for the shell to expand, as in `git add src/a.ts src/b.ts`";
 const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
 const IN_WORKTREE = "git diff compares only what is in the card's folder: name paths inside it, as in `git diff HEAD~1 -- src`";
 const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
@@ -545,6 +566,8 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
     if (ELSEWHERE.some((option) => text.startsWith(option))) return `${PLAIN_GIT}.`;
     at += TAKES_NEXT.includes(text) ? 2 : 1;
   }
+  // A brace expansion up to git's command could make another word the command than the one found here.
+  if (rest.slice(0, at + 1).some((word) => word.braces)) return `${NO_BRACES}.`;
   const sub = rest[at];
   if (sub === undefined) return null;
   if (sub.expands) return couldBe(sub.raw, Object.keys(READS)) ? `${PLAIN_GIT}, with its command by its plain name.` : null;
@@ -552,6 +575,7 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
   if (reads === undefined) return null;
   const why = (long: string) => (long === "pathspec-from-file" ? `${NO_PATHSPEC_FILE}.` : long === "no-index" ? `${IN_WORKTREE}, without \`--no-index\`.` : `${NO_FILE}.`);
   const args = rest.slice(at + 1);
+  if (args.some((word) => word.braces)) return `${NO_BRACES}.`; // Before the loop, which passes over values.
   for (let i = 0; i < args.length; i++) {
     const { text, expands } = args[i]!;
     // A word that the shell could make into an option, as a glob that a file named `-F…` matches.
@@ -800,11 +824,11 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * `sh -c`, `env` or a substitution, it refuses a git that could read a file
  * outside the card's folder: by `--pathspec-from-file`, `-F`/`--file`,
  * `-t`/`--template` or `--no-index`, in any spelling but with `-` for stdin; by
- * a `git diff` of a path outside the folder; with stdin from a file; or with
- * `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env`, `--exec-path` or a
- * variable before it. Every other git runs in the sandbox as it is. Then it
- * takes the commands that run outside the sandbox only on their own, in the
- * forms that it knows.
+ * a `git diff` of a path outside the folder; by a brace expansion, which could
+ * make any of these; with stdin from a file; or with `-C`, `-c`, `--git-dir`,
+ * `--work-tree`, `--config-env`, `--exec-path` or a variable before it. Every
+ * other git runs in the sandbox as it is. Then it takes the commands that run
+ * outside the sandbox only on their own, in the forms that it knows.
  */
 export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
