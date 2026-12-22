@@ -99,7 +99,7 @@ if [[ $call == $FAILS ]]; then
   if [ "$failed" -lt "$TIMES" ]; then
     echo $((failed + 1)) > "$BOX/failed"
     [ "$me" != aws ] || echo "$value"
-    echo "It broke: $SAYS" >&2
+    printf 'It broke: %s' "$SAYS" >&2
     exit 1
   fi
 fi
@@ -196,9 +196,10 @@ test("rent/boot.sh finds its name and secrets, joins Tailscale, updates hive and
 
 const NO_TAG = "This machine has no Name tag that it can read, so it starts no worker. Its launch template has to allow tags in the instance metadata.";
 /** What a terminal would act on, with characters of each kind that plain has a sign for, and some that stay. */
-const CONTROLS = "\u001b[2J\u0007\b\u000b\u001f\u007f\u0080\u009f é\t☕";
-for (const name of ["web-1", "rent-0", "rent-01", "rent-7x", "my-rent-7", "rent-", `rent-7${CONTROLS}`, ""]) {
-  test(`rent/boot.sh starts no worker and reads no parameter with ${name === "" ? "no Name tag" : `the Name tag ${plain(name)}`}`, (t) => {
+const CONTROLS = "\u001b[2J\u0007\b\u000b\r\u001f\u007f\u0080\u009f é\t☕";
+// A carriage return at the end is a sign too, and only one before a line break is a part of that.
+for (const name of ["web-1", "rent-0", "rent-01", "rent-7x", "my-rent-7", "rent-", `rent-7${CONTROLS}`, "rent-7\r", "rent-7\r\nrent-8", ""]) {
+  test(`rent/boot.sh starts no worker and reads no parameter with ${name === "" ? "no Name tag" : `the Name tag ${JSON.stringify(name)}`}`, (t) => {
     const { status, stdout, stderr, calls, sleeps } = machine(t).run("boot.sh", { NAME: name });
     const why = name === "" ? NO_TAG : `This machine's Name tag is "${plain(name)}", and not rent-<number>, so it starts no worker.`;
     assert.deepEqual([status, stdout, stderr, calls, sleeps], [1, "", `${why}\n`, NAMED, 0]);
@@ -206,8 +207,8 @@ for (const name of ["web-1", "rent-0", "rent-01", "rent-7x", "my-rent-7", "rent-
 }
 
 const STILL = (step: string) => `This machine takes no runs: ${step} still fails after 5 minutes.`;
-const BOTH = `${KEY}${CONTROLS} and ${TOKEN}`;
-const BOTH_HIDDEN = `It broke: <hidden>${plain(CONTROLS)} and <hidden>`;
+const BOTH = `${KEY}${CONTROLS} and ${TOKEN}\r`;
+const BOTH_HIDDEN = `It broke: <hidden>${plain(CONTROLS)} and <hidden>␍`;
 const NAMING = STILL("reading its name and region from AWS");
 const PARAMETERS = STILL("reading its parameters from Parameter Store");
 const UPDATE = STILL("updating hive");
@@ -324,22 +325,24 @@ for (const [what, release, user, processor, takes] of MACHINES) {
 }
 
 const JOINED = "This machine is joined to Tailscale. Run sudo tailscale logout first, so that the image isn't.";
-/** Each row is what the machine has, the file that shows it, what Tailscale says of itself, why the script refuses, and what it has called by then. */
-const HOLDS: [what: string, file: string, status: string, why: string, calls: string[]][] = [
-  ["the workers' token", "home/.hive/dispatcher/token", "", "This machine has the workers' token, in ~/.hive/dispatcher/token. An image of it would hold that secret. Remove it first.", []],
-  ["Tailscale, joined and running", "state", '{"BackendState": "Running"}', JOINED, [TESTS_STATE, ASKS_STATUS]],
-  ["Tailscale, joined and stopped", "state", '{"BackendState": "Stopped"}', JOINED, [TESTS_STATE, ASKS_STATUS]],
-  ["a Tailscale that can't say whether it is joined", "state", `no${CONTROLS}`, `This script can't tell whether this machine is joined to Tailscale, so it changed nothing: no${plain(CONTROLS)}`, [TESTS_STATE, ASKS_STATUS]],
-  ["a Tailscale that is still starting", "state", '{"BackendState": "NoState"}', `This script can't tell whether this machine is joined to Tailscale, so it changed nothing: {"BackendState": "NoState"}`, [TESTS_STATE, ASKS_STATUS]],
-  ["a worker", "home/.config/systemd/user/hive.worker.service", "", "A hive worker is installed on this machine. Run bin/hive uninstall worker first, so that the image starts none under this name.", [TESTS_STATE]],
+const CANT_TELL = "This script can't tell whether this machine is joined to Tailscale, so it changed nothing: ";
+/** Each row is what the machine has, the file that shows it, what the stand-ins do for that, why the script refuses, and what it has called by then. */
+const HOLDS: [what: string, file: string, env: Record<string, string>, why: string, calls: string[]][] = [
+  ["the workers' token", "home/.hive/dispatcher/token", {}, "This machine has the workers' token, in ~/.hive/dispatcher/token. An image of it would hold that secret. Remove it first.", []],
+  ["Tailscale, joined and running", "state", { STATUS: '{"BackendState": "Running"}' }, JOINED, [TESTS_STATE, ASKS_STATUS]],
+  ["Tailscale, joined and stopped", "state", { STATUS: '{"BackendState": "Stopped"}' }, JOINED, [TESTS_STATE, ASKS_STATUS]],
+  ["a Tailscale whose service is off", "state", { FAILS: "tailscale status*", SAYS: `${CONTROLS}\r` }, `${CANT_TELL}It broke: ${plain(CONTROLS)}␍`, [TESTS_STATE, ASKS_STATUS]],
+  ["a Tailscale that doesn't say whether it is joined", "state", { STATUS: "{}" }, `${CANT_TELL}{}`, [TESTS_STATE, ASKS_STATUS]],
+  ["a Tailscale that is still starting", "state", { STATUS: '{"BackendState": "NoState"}' }, `${CANT_TELL}{"BackendState": "NoState"}`, [TESTS_STATE, ASKS_STATUS]],
+  ["a worker", "home/.config/systemd/user/hive.worker.service", {}, "A hive worker is installed on this machine. Run bin/hive uninstall worker first, so that the image starts none under this name.", [TESTS_STATE]],
 ];
 
-for (const [what, file, says, why, asked] of HOLDS) {
+for (const [what, file, env, why, asked] of HOLDS) {
   test(`rent/image.sh refuses a machine with ${what}, and changes nothing`, (t) => {
     const { at, run } = machine(t);
     mkdirSync(path.dirname(at(file)), { recursive: true });
     writeFileSync(at(file), "");
-    const { status, stdout, stderr, calls } = run("image.sh", { STATUS: says });
+    const { status, stdout, stderr, calls } = run("image.sh", env);
     assert.deepEqual([status, stdout, stderr, calls], [1, "", `${why}\n`, ["sudo true", ...asked]]);
     assert.deepEqual([existsSync(at("home/.config/systemd/user/hive.rent-boot.service")), existsSync(at("home/.hive/rent-boot.log"))], [false, false]);
   });

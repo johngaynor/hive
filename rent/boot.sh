@@ -35,7 +35,8 @@ hidden() {
   for secret in "$@" "$key" "$token"; do
     [ -z "$secret" ] || text=${text//"$secret"/<hidden>}
   done
-  printf '%s\n' "$text" | plain
+  printf %s "$text" | plain
+  echo # Not before plain, which would take a carriage return at the end for a part of this line break.
 }
 
 # Runs a command, and shows what it said only when it fails, with the secrets hidden.
