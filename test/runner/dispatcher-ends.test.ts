@@ -235,6 +235,19 @@ test("with test-shards, a run of all the tests goes as one when the dispatcher c
   assert.deepEqual(asked.map(({ pathname, searchParams }) => [pathname, searchParams.get("shard")]), [["/runs", null]], "one run reached the queue, and it is no shard");
 });
 
+test("a run of all the tests goes as the shards that test-shards says, and no more, with a dispatcher of an older hive that doesn't say its level", async (t) => {
+  const shards: (string | null)[] = [];
+  const answers = (answer: ServerResponse, { method, url }: IncomingMessage) => {
+    if (method === "POST") shards.push(new URL(url!, "http://dispatcher").searchParams.get("shard"));
+    answer.end();
+  };
+  const workers = Array.from({ length: 8 }, (_, i) => ({ name: `mini-${i + 1}`, state: "idle", why: null, since: 5, checkout: null }));
+  await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, answers, () => ({ "x-run": "7", "x-shards": "yes" }), (answer) => answer.writeHead(200).end(JSON.stringify({ workers, waiting: [] })));
+  const { said, ended } = startTest(t, repoWithFile(t, 2).checkout);
+  assert.equal(await ended, 0, said());
+  assert.deepEqual(shards.sort(), ["1/2", "2/2"]);
+});
+
 /** Each row is why hive test can't split the tests into shards, the repo's hive.yaml, how the dispatcher's machines stand, and what hive test prints of the control characters in it. */
 const CANT_SPLIT: [why: string, file: string, state: typeof TWO_FREE, says: RegExp][] = [
   ["a hive.yaml with a key that hive doesn't know", '"a\\e[2Kb": 1\n', TWO_FREE, /^The tests run as one, since hive can't tell whether to run them in shards: .*\n- hive doesn't know the key a␛\[2Kb$/m],
