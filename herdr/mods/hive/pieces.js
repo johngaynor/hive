@@ -6,16 +6,16 @@
 // for that thing. Any mix of what the minis do is then a choice of pieces.
 //
 // A bee around the hive is a card, one bee for each, up to BEES. One that is
-// working has a calm bee, bee-1 to bee-8, one that asks you an agitated bee,
-// agitated-1 to agitated-8, and one that is stuck a furious bee, furious-1 to
-// furious-8. The number is the bee's place. Each place has a loop of its own,
+// working has a calm bee, bee-1 to bee-16, one that asks you an agitated bee,
+// agitated-1 to agitated-16, and one that is stuck a furious bee, furious-1 to
+// furious-16. The number is the bee's place. Each place has a loop of its own,
 // whatever the bee's mood, so that the first N places show N bees. herdr/bees.ts
 // makes them, and a bee drawn by hand may replace any of them. A bee to a mini,
 // bees-1 to bees-3, is a test run that went to that mini.
 //
 // A calm bee has a small bee behind it for each subagent that its card has open,
 // up to MOST_SMALL. Those are in the bee's own GIF, so that they keep up with it:
-// bee-1-with-1 to bee-8-with-3, the place and then how many small bees.
+// bee-1-with-1 to bee-16-with-3, the place and then how many small bees.
 import { shownAs } from "./answers.js";
 
 /** The size of the whole picture, in its own big pixels. */
@@ -25,7 +25,7 @@ const ISLAND = { width: 412, height: 230 };
 /** How many minis the picture has. */
 const MINIS = 3;
 /** How many places there are for bees around the hive, which those of every mood share. */
-const BEES = 8;
+const BEES = 16;
 /** The most small bees that a working card has, one for each open subagent: behind its bee here, and before its line in Agents. */
 export const MOST_SMALL = 3;
 /** The moods of the bees around the hive, with the pieces of each. Those of the first mood get their places first. */
