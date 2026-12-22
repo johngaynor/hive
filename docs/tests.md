@@ -31,6 +31,7 @@ It has about 5,000 characters at most, and cuts a long error short. So when many
 
 You can run `hive test` yourself, from any checkout with a `just test`. Such a run isn't logged, since no step made it, but it counts in [`hive compute`](#what-the-tests-use).
 It also works from a git hook or `git rebase --exec`: the tests run on the checkout that it is run in, and get none of the variables, such as `GIT_DIR`, that git sets to say which repo it is in.
+Nor do they get the `core.hooksPath` that hive sets [for an agent's git](what-an-agent-can-do.md#what-an-agent-can-do) in some repos, so a test that makes a repo with hooks finds them on.
 
 **The tests get none of hive's keys.** hive takes `LINEAR_API_KEY` and `ANTHROPIC_API_KEY` out of their environment, so that a test that prints it doesn't put a key in a log or a report. That holds wherever they run and whoever runs them, also when you set the variable yourself, in a terminal or in your shell's profile. A repo whose tests need such a key has to give it to them in another way, such as in a variable with another name.
 
