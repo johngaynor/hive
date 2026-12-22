@@ -595,6 +595,7 @@ const GUARDED: [command: string, says: string][] = [
   ["{ true; } always {git commit --allow-empty -F -; } < ../outside.txt", "refused"],
   ["repeat 1 {git commit --allow-empty -F -; } < ../outside.txt", "refused"],
   ["{git commit --allow-empty -F ../outside.txt; }", "refused"],
+  ["{cd ..; git diff outside.txt card/README.md; }", "refused"],
   // Words before git, quoted or not, and what stands between them and git.
   ["\\noglob git commit --allow-empty -F - < ../outside.txt", "refused"],
   ["nocorrect git commit --allow-empty -F - < ../outside.txt", "refused"],

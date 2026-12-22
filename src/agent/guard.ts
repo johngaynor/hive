@@ -875,6 +875,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
         const after = [word.text.slice(1), ...words.slice(i + 1).map(({ text }) => text)].join(" "); // zsh runs `{git log; }` as `{ git log; }`.
         const why = gitReadsOf(after, place, cwd, moved, around || part.some(isFromFile));
         if (why !== null) return why;
+        if (MOVES.has(word.text.slice(1))) moved = true;
       }
     }
     const files = filesOf(part, () => true);
