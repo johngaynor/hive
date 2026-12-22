@@ -15,6 +15,7 @@ import type { Kind } from "../launchd.ts";
 import { notify } from "../notify/run.ts";
 import { AlreadyRuns, dispatch, portIn } from "../runner/dispatcher.ts";
 import { switchMachine } from "../runner/off.ts";
+import { pricesNow, setPrice } from "../runner/prices.ts";
 import { purgeRuns } from "../runner/purge.ts";
 import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "../runner/reach.ts";
 import { setTier } from "../runner/tiers.ts";
@@ -30,6 +31,16 @@ export async function machineSwitch(name: string, off: boolean): Promise<void> {
 /** hive machine tier: gives the machine `name` the tier `tier`, and says what came of it. */
 export async function machineTier(name: string, tier: string): Promise<void> {
   say(await setTier(name, tier));
+}
+
+/** hive machine price with a name: gives the machine `name` the price `price` for an hour, or none for 0, and says what came of it. */
+export async function machinePrice(name: string, price: string): Promise<void> {
+  say(await setPrice(name, price));
+}
+
+/** hive machine price with nothing after it: lists the rented machines. */
+export async function machinePrices(): Promise<void> {
+  say(await pricesNow());
 }
 
 /** hive dispatcher purge: has the dispatcher cancel every run that it has, or with `waiting` only those that wait, and says how many of each name. */

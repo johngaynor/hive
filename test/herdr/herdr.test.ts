@@ -55,6 +55,9 @@ const FLAKY = { id: "id-21", name: "#21", title: "Fix the flaky test of the time
 /** The pr step's hand-off when its change doesn't explain a failed check, whose card is in FLAKY, so that the card waits for that. */
 const waiting = handoff("pr", null, { needsHuman: true, cards: [{ title: FLAKY.title, text: "It timed out.", case: "test/timer.test.ts > the timer ends", put: { issue: FLAKY, how: "made", labelled: true, readsLabels: false } }], blocking: {} });
 
+/** What a card asks before review sends it back to build a 4th time. */
+const ASKS_FIRST = "review has sent this card back to build 3 times with no word from you in between, and sends it back again. Approve to have build go on with it, or say what to do instead.";
+
 /** Each row ends with which of `hive resume` and `hive answer` go on with the card, when it is stuck, and the step that spoke last. The one whose factory can't be read is stuck with none. */
 const STANDS: [handoffs: Handoff[], status: string, text: string, goesOn: ("resume" | "answer")[], said: string | null][] = [
   [[], "Stuck", "stopped before plan was done", ["resume", "answer"], null],
@@ -68,14 +71,20 @@ const STANDS: [handoffs: Handoff[], status: string, text: string, goesOn: ("resu
   [[handoff("plan", END, { slices: [{ ...SLICE, linked: true }] })], "Stuck", "broken down, but its worktree is still there", ["resume"], "plan"],
   [[handoff("pr", END)], "On PR", "ended after pr. Only hive watch can say how its pull request stands.", [], null],
   [[waiting], "On PR", `waits for #21 ${FLAKY.title}, ${FLAKY.link}, before its failed check is seen to. Only hive watch can say whether it is closed, and see to the card once it is.`, [], null],
+  [Array.from({ length: 4 }, () => [handoff("build", "review"), handoff("review", "build")]).flat(), "Approve?", `after review: ${ASKS_FIRST}`, [], null],
 ];
+/** What a card with one of these statuses asks, and the answer that a button gives. */
+const ASKED: Record<string, [text: string, quick: string]> = {
+  Asking: ["What plan said.\nMore.", "yes"],
+  "Approve?": [`What review said.\nMore.\n\n${ASKS_FIRST}`, "approve"],
+};
 for (const [handoffs, status, text, goesOn, saidBy] of STANDS) {
   test(`the panel says of a card that ${text}`, (t) => {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "A card", handoffs);
     assert.deepEqual(only(checkout), [[status, text]]);
     const { asks, resume, answer, said, link } = cardsOf([checkout]).cards[0]!;
-    assert.deepEqual(asks && [asks.text, asks.quick], status === "Asking" ? ["What plan said.\nMore.", "yes"] : null);
+    assert.deepEqual(asks && [asks.text, asks.quick], ASKED[status] ?? null);
     assert.deepEqual([resume && "resume", answer && "answer"].filter((way) => way !== null), goesOn);
     if (answer !== null) assert.equal(answer.key, resume!.key, "so that sending one keeps the other from being sent");
     assert.deepEqual(said, saidBy && { step: saidBy, text: `What ${saidBy} said.\nMore.`, session: "main" });
