@@ -2,11 +2,9 @@
 // code than that hive has loaded, and starts it again with the new code. The
 // watch, the dispatcher and the notifier, which run for long, all do so.
 
-import { execFile } from "node:child_process";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { promisify } from "node:util";
-import { git } from "./git.ts";
+import { git, gitAside } from "./git.ts";
 
 /** The folder of a hive, and the commit that its code is from. */
 export interface Code {
@@ -51,8 +49,8 @@ export async function whenChanged(changed: () => void, stop: AbortSignal): Promi
   while (!stop.aborted) {
     try {
       await setTimeout(LOOK, undefined, { signal: stop });
-      const { stdout } = await promisify(execFile)("git", ["--no-replace-objects", ...comparing(code.commit)], { cwd: code.folder, signal: stop });
-      if (stdout !== "" && !stop.aborted) return changed();
+      const changes = await gitAside(code.folder, { signal: stop }, ...comparing(code.commit));
+      if (changes !== "" && !stop.aborted) return changed();
     } catch {} // It was stopped, or git can't say, and then the next look asks again.
   }
 }

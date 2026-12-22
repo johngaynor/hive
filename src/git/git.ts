@@ -2,9 +2,10 @@
 // worktree, where no commit and no agent comes across them, and those of no one
 // card in the folder that all of the repo's worktrees share.
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import { read } from "../files.ts";
 
 /** The checkout that `folder` is in, or null when it isn't in one. */
@@ -66,9 +67,47 @@ const REPO_VARIABLES = [
 for (const name of REPO_VARIABLES) delete process.env[name];
 
 /**
+ * What every git that hive runs is given before its command. Git can have refs
+ * that put another commit in the place of one, and an agent can make those, so
+ * here they don't count. This git also runs outside every sandbox, and what an
+ * agent, a test or a container wrote in the worktree could have it run a
+ * program there, so it runs no hook that is a file, wherever the repo has them,
+ * and no core.fsmonitor. Git gives what -c sets on to the git that it starts in
+ * a submodule, or in a repo inside the worktree that is staged, whose own config
+ * could name one. The hooks that git's config sets are for withoutHooks.
+ */
+const ALWAYS = ["--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+
+/** The commands of git's that change no ref, index or file, and so run no hook. A git that is given another command, or an option first, has the hooks of its config turned off. */
+const HOOKLESS = new Set(["cat-file", "for-each-ref", "ls-files", "ls-remote", "ls-tree", "merge-base", "merge-tree", "rev-list", "rev-parse", "show-ref"]);
+
+/** Has git print the settings of each hook that its config sets, as hook.<name>.command, which git runs from 2.54 on and core.hooksPath doesn't turn off. It exits with 1 when there are none. */
+const LIST_HOOKS = [...ALWAYS, "config", "--null", "--name-only", "--get-regexp", "^hook\\..*\\."];
+
+/** The variable that has git read `false` for a hook. */
+const OFF = "HIVE_HOOK_ENABLED";
+
+/**
+ * What git is given before its command to turn off the hooks that LIST_HOOKS
+ * `printed`, each by its name. Such a name can have a = in it, which -c would
+ * take for the end of the setting. Two kinds of hook stay on. One is set only
+ * for a worktree that the git starts another git in, as `git worktree add` and
+ * `git worktree remove` do: under an includeIf for its branch or git folder, or
+ * in its config.worktree. The list is of the folder that hive runs git in, and
+ * doesn't have it. The other has a name that isn't UTF-8, which Node can't give on.
+ */
+function withoutHooks(printed: string): string[] {
+  const names = new Set(printed.split("\0").filter((key) => key !== "").map((key) => key.slice("hook.".length, key.lastIndexOf("."))));
+  return [...names].map((name) => `--config-env=hook.${name}.enabled=${OFF}`);
+}
+
+/**
  * Runs git in `folder` and gives back what it printed. When git fails, the
- * error's `stderr` says why. Git can have refs that put another commit in the
- * place of one, and an agent can make those, so here they don't count.
+ * error's `stderr` says why. Every git of hive's goes through this file, since
+ * hooks are turned off nowhere else. A status or a diff that looks at a worktree,
+ * or at what a pull request changes, is to have --ignore-submodules=dirty, which
+ * still sees a submodule at another commit, whatever the repo's settings say,
+ * but starts no git inside it, and so sees no edits there.
  */
 export function git(folder: string, ...args: string[]): string {
   return gitWith(folder, {}, args);
@@ -90,8 +129,53 @@ export function gitUnasked(folder: string, timeout: number, ...args: string[]): 
   return gitWith(folder, { GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", GCM_INTERACTIVE: "never" }, args, timeout);
 }
 
+/** What gitRaw takes besides git's own arguments. */
+interface Raw {
+  /** What git reads on its stdin, which is empty without it. */
+  input?: string;
+  /** After how many milliseconds git is stopped, as in gitUnasked. */
+  timeout?: number;
+  /** How much git may print, in bytes, when that is more than Node takes by itself. */
+  maxBuffer?: number;
+  /** What git's environment has besides hive's own. */
+  env?: Record<string, string>;
+}
+
+/** Runs git as git does, but gives back all that it printed, with the space at its ends. */
+export function gitRaw(folder: string, { input, env, ...limits }: Raw, ...args: string[]): string {
+  return execFileSync("git", [...ALWAYS, ...hooksOff(folder, args), ...args], { ...limits, cwd: folder, encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...env, [OFF]: "false" } });
+}
+
+/** What turns off the hooks that git's config sets in `folder`, as withoutHooks says, for a git with `args`. When git can't list them, that is an error, as it would be for the git itself. */
+function hooksOff(folder: string, args: string[]): string[] {
+  if (HOOKLESS.has(args[0]!)) return [];
+  try {
+    return withoutHooks(execFileSync("git", LIST_HOOKS, { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+  } catch (error) {
+    if ((error as { status?: number | null }).status === 1) return [];
+    throw error;
+  }
+}
+
+/** The same as hooksOff, for gitAside. */
+async function hooksOffAside(folder: string, limits: { timeout?: number; signal?: AbortSignal }, args: string[]): Promise<string[]> {
+  if (HOOKLESS.has(args[0]!)) return [];
+  try {
+    return withoutHooks((await promisify(execFile)("git", LIST_HOOKS, { ...limits, cwd: folder })).stdout);
+  } catch (error) {
+    if ((error as { code?: number | string | null }).code === 1) return [];
+    throw error;
+  }
+}
+
+/** Runs git as gitRaw does, without holding up what else this process does. It is stopped after `timeout` milliseconds, or on `signal`. */
+export async function gitAside(folder: string, limits: { timeout?: number; signal?: AbortSignal }, ...args: string[]): Promise<string> {
+  const off = await hooksOffAside(folder, limits, args);
+  return (await promisify(execFile)("git", [...ALWAYS, ...off, ...args], { ...limits, cwd: folder, env: { ...process.env, [OFF]: "false" } })).stdout;
+}
+
 function gitWith(folder: string, env: Record<string, string>, args: string[], timeout?: number): string {
-  return execFileSync("git", ["--no-replace-objects", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env }, timeout }).trim();
+  return gitRaw(folder, { env, timeout }, ...args).trim();
 }
 
 /** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, gave no answer, so that is an error and not a no. */
