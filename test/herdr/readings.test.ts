@@ -129,6 +129,10 @@ const RUNS: [status: string, text: string, runs: boolean, name?: string][] = [
   ["Working", "build, running the tests on m+1.local: 143 so far", true, "m+1.local"],
   ["Working", "build, running the tests on mm1-local", false, "m+1.local"],
   ["Finished", "running the tests on mini-1", false, "mini-1"],
+  // A subagent can have any description.
+  ["Working", "review, 1 subagent: running the tests", false],
+  ["Working", "review, 2 subagents: Read for defects, running the tests", false],
+  ["Working", "build, running the tests on mini-1 · 2 subagents", true, "mini-1"],
 ];
 for (const [status, text, runs, name] of RUNS) test(`a card that is ${status} and whose text is "${text}" ${runs ? "runs" : "doesn't run"} its tests here, on ${name ?? "a computer with no name"}`, () => assert.equal(runningTests([CARD(status, text)], name), runs));
 

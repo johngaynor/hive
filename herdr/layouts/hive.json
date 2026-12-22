@@ -220,7 +220,7 @@
               "id": "middle",
               "type": "column",
               "size": {
-                "weight": 5
+                "weight": 4
               },
               "min": 300,
               "resizable": false,
@@ -236,43 +236,7 @@
                 {
                   "id": "middle-body",
                   "type": "column",
-                  "divider": {
-                    "width": 8,
-                    "color": "chrome",
-                    "hover": "border",
-                    "active": "border"
-                  },
                   "children": [
-                    {
-                      "id": "agents",
-                      "type": "column",
-                      "min": 120,
-                      "background": "background",
-                      "corners": {
-                        "radii": [
-                          11,
-                          11,
-                          11,
-                          11
-                        ],
-                        "outside": "chrome"
-                      },
-                      "children": [
-                        {
-                          "id": "agents-list",
-                          "type": "block",
-                          "content": {
-                            "mod": "hive",
-                            "props": {
-                              "part": "agents"
-                            }
-                          }
-                        }
-                      ],
-                      "size": {
-                        "weight": 1
-                      }
-                    },
                     {
                       "id": "chat",
                       "type": "column",
@@ -347,7 +311,7 @@
               "id": "right",
               "type": "column",
               "size": {
-                "weight": 6
+                "weight": 7
               },
               "min": 300,
               "resizable": false,
@@ -605,6 +569,84 @@
                       }
                     }
                   ]
+                }
+              ]
+            },
+            {
+              "id": "side",
+              "type": "column",
+              "size": {
+                "weight": 4
+              },
+              "min": 300,
+              "resizable": false,
+              "children": [
+                {
+                  "id": "side-top",
+                  "type": "row",
+                  "size": {
+                    "px": 8
+                  },
+                  "children": []
+                },
+                {
+                  "id": "side-body",
+                  "type": "row",
+                  "resizable": false,
+                  "children": [
+                    {
+                      "id": "side-sections",
+                      "type": "column",
+                      "children": [
+                        {
+                          "id": "agents",
+                          "type": "column",
+                          "min": 120,
+                          "background": "background",
+                          "corners": {
+                            "radii": [
+                              11,
+                              11,
+                              11,
+                              11
+                            ],
+                            "outside": "chrome"
+                          },
+                          "children": [
+                            {
+                              "id": "agents-list",
+                              "type": "block",
+                              "content": {
+                                "mod": "hive",
+                                "props": {
+                                  "part": "agents"
+                                }
+                              }
+                            }
+                          ],
+                          "size": {
+                            "weight": 1
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "id": "side-right-margin",
+                      "type": "row",
+                      "size": {
+                        "px": 8
+                      },
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "id": "side-bottom",
+                  "type": "row",
+                  "size": {
+                    "px": 8
+                  },
+                  "children": []
                 }
               ]
             }
