@@ -24,10 +24,10 @@ const ROUND = [says({ dispatcher: false, waiting: 0, rows: [] }), READING, WIFI,
 const RUNS = (choice: "vibe" | "work") => {
   const [vibe, work] = choice === "work" ? ["layout.hide", "layout.show"] : ["layout.show", "layout.hide"];
   const terminals = choice === "work" ? [["layout.select", { stack: "right-body", child: "work" }]] : [];
-  return [...["hive-tests", "hive-services", "hive-limits", "hive-load", "middle"].map((id) => [vibe, { id }]), [work, { id: "hive-work" }], ...terminals];
+  return [...["hive-tests", "hive-services", "hive-limits", "middle"].map((id) => [vibe, { id }]), [work, { id: "hive-work" }], ...terminals];
 };
 /** What Herdr is asked to do in hive-v2: show Vibe's sidebar, hide the middle and the Work block, and show the terminals. */
-const V2_RUNS = [...RUNS("vibe").slice(0, 4), ["layout.hide", { id: "middle" }], ["layout.hide", { id: "hive-work" }], ["layout.select", { stack: "right-body", child: "work" }]];
+const V2_RUNS = [...RUNS("vibe").slice(0, 3), ["layout.hide", { id: "middle" }], ["layout.hide", { id: "hive-work" }], ["layout.select", { stack: "right-body", child: "work" }]];
 /** Those of the bar's block, which bar.test.ts checks, are left out. */
 const layoutRuns = () => world.runs.filter(([what, asked]: [string, { id?: string }]) => (what === "layout.hide" || what === "layout.show" || what === "layout.select") && asked?.id !== "hive-bar");
 const selects = () => world.runs.filter(([what]: [string]) => what === "layout.select");
@@ -151,15 +151,14 @@ test("in Work, the sections it hides read nothing, and the Work block reads test
   // TypeScript takes these for tests.ts and limits.ts, which are beside them.
   const { TestsSection }: any = await import("../../herdr/mods/hive/tests.js");
   const { LimitsSection }: any = await import("../../herdr/mods/hive/limits.js");
-  const { MachinesGrid } = await import("../../herdr/mods/hive/grid.js");
   const { WorkSection } = await import("../../herdr/mods/hive/work.js");
-  const hidden = [TestsSection, LimitsSection, MachinesGrid].map((Section: any) => {
+  const hidden = [TestsSection, LimitsSection].map((Section: any) => {
     const cx = context();
     new Section(cx);
     return cx;
   });
   hidden.forEach(tickAll);
-  assert.deepEqual(scripts(), [], "no tests.ts, macs.ts, limits.ts or reading.ts");
+  assert.deepEqual(scripts(), [], "no tests.ts or limits.ts");
 
   const cx = context();
   new WorkSection(cx);
@@ -438,16 +437,9 @@ for (const [what, tests, reads, said] of TRAFFIC) {
   });
 }
 
-test("the Work block has the grid's cell for this Mac at the bottom left, with the Wi-Fi cell beside it, and is as high as that cell", async () => {
-  await start("vibe");
-  const { MachinesGrid } = await import("../../herdr/mods/hive/grid.js");
+test("the Work block has a cell for this Mac at the bottom left, with the Wi-Fi cell beside it, and is as high as that cell", async () => {
+  await start("work");
   const { WorkSection, workHeight } = await import("../../herdr/mods/hive/work.js");
-  const grid: any = new MachinesGrid(context());
-  world.reads.shift()(READING);
-  world.asked = [];
-  await new Promise(setImmediate);
-
-  world.kept["hive-layout"] = "work";
   const work: any = new WorkSection(context());
   assert.deepEqual(scripts(), ["tests.ts", "reading.ts", "wifi.ts", "wifi.ts --latency"]);
   world.kept["hive-seen"] = { cards: [] };
@@ -461,15 +453,14 @@ test("the Work block has the grid's cell for this Mac at the bottom left, with t
     const { ids } = drawn(tree);
     const first = ids.get("machine-0");
     const { texts, fills } = drawn(first);
-    return { texts, fills, tip: first.tip, more: ids.has("machine-1") };
+    return { texts: texts.map(({ text, color }) => `${text}:${color}`), fills, tip: first.tip, more: ids.has("machine-1") };
   };
-  for (const [narrow, width] of [[false, 320], [true, 44]] as const) {
-    const mine = cell(work.draw(THEME, narrow, width));
-    assert.deepEqual(mine, cell(grid.draw(THEME, narrow, width)));
-    assert.equal(mine.more, false, "no other machine beside it");
-  }
-  assert.deepEqual(cell(work.draw(THEME, false, 320)).texts.map(({ text }) => text), ["studio", "63%", "81%"]);
-  assert.equal(cell(work.draw(THEME, false, 320)).tip, "LAB-1 · 2m");
+  // The fills are the light's, the chart's with its one bar, and the memory meter's with what is in use.
+  assert.deepEqual(cell(work.draw(THEME, false, 320)), {
+    texts: ["studio:foreground", "63%:foreground", "81%:blocked"], fills: ["accent", "surface", "accent", "surface", "blocked"], tip: "LAB-1 · 2m", more: false,
+  });
+  assert.deepEqual(cell(work.draw(THEME, true, 44)), { texts: ["63%:foreground"], fills: ["accent"], tip: "studio: LAB-1 · 2m", more: false });
+  work.draw(THEME, false, 320);
 
   const resized = () => world.runs.filter(([what, { id }]: [string, { id: string }]) => what === "layout.resize" && id === "hive-work").map(([, { px }]: [string, { px: number }]) => px);
   assert.deepEqual(resized(), [158, 44, 158]);
@@ -486,6 +477,34 @@ test("the Work block has the grid's cell for this Mac at the bottom left, with t
   const find = (node: any): any => (node.id === "hive-work" ? node : (node.children ?? []).map(find).find(Boolean));
   const block = find(JSON.parse(readFileSync(path.join(import.meta.dirname, "../../herdr/layouts/hive.json"), "utf8")));
   assert.deepEqual([block.size.px, block.hidden, block.content], [workHeight(320, false), true, { mod: "hive", props: { part: "work" } }]);
+});
+
+test("as this Mac gets, changes or loses its name, its Work cell has the new one at the next look, also while the dispatcher can't say, and keeps its readings and agents", async () => {
+  await start("work");
+  const { WorkSection } = await import("../../herdr/mods/hive/work.js");
+  const cx = context();
+  const work: any = new WorkSection(cx);
+  world.reads[1](READING);
+  await new Promise(setImmediate);
+  world.kept["hive-seen"] = { cards: [{ name: "a-card", status: "Working", text: "build" }] };
+  const problem = "The dispatcher gave no answer in 5 seconds.";
+  const rows = (...names: string[]) => ({ waiting: 0, rows: names.map((name) => ({ name, state: "idle", text: "idle", more: null, since: null, tests: null })) });
+  /** Each row is what tests.ts says, and the name in the cell. Each comes after the one before it. */
+  const LOOKS: [said: object, name: string][] = [
+    [{ name: null, problem }, "this Mac"],
+    [{ name: "studio", problem }, "studio"],
+    [{ name: null, dispatcher: false, ...rows("this Mac") }, "this Mac"],
+    [{ name: "john-ms-m5m", dispatcher: true, ...rows("john-ms-m5m", "mini") }, "john-ms-m5m"],
+    [{ name: "studio", problem }, "studio"],
+    [{ name: null, problem }, "this Mac"],
+  ];
+  for (const [i, [said, name]] of LOOKS.entries()) {
+    if (i > 0) work.readTests(cx);
+    world.reads[scripts().lastIndexOf("tests.ts")](says(said));
+    await new Promise(setImmediate);
+    const cell = drawn(work.draw(THEME, false, 320)).ids.get("machine-0");
+    assert.deepEqual([...drawn(cell).texts.map(({ text }) => text), cell.tip], [name, "63%", "81%", "1 agent"]);
+  }
 });
 
 // The spaces that have had their turn are kept while the panel's modules are, so

@@ -169,19 +169,6 @@
               }
             },
             {
-              "id": "hive-load",
-              "type": "block",
-              "size": {
-                "px": 182
-              },
-              "content": {
-                "mod": "hive",
-                "props": {
-                  "part": "load"
-                }
-              }
-            },
-            {
               "id": "hive-work",
               "type": "block",
               "size": {
