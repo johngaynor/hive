@@ -6,13 +6,14 @@
 // or in Linear.
 
 import { noteCardEvent } from "../card/events.ts";
-import { END, readFactory } from "../factory/factory.ts";
+import { END } from "../factory/factory.ts";
 import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import { keepFound, keepUnmerged } from "../card/hold.ts";
 import { noteDid } from "../card/log.ts";
 import { MOST_TIMES, fixedAt, position, sentFor, waitsFor } from "../card/position.ts";
-import { ChangedRun, holdOf, isLocked, readRun, savedAt } from "../card/run-file.ts";
+import { factoryFor, moveRun, plainOf } from "../card/run-factory.ts";
+import { ChangedRun, holdOf, isLocked, readRun, resaveRun, savedAt } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
 import { standsHere } from "../runner/stands.ts";
 import type { Status, Watch } from "./types.ts";
@@ -21,7 +22,7 @@ import type { AsksRequired } from "./automerge.ts";
 import { REVIEW_OPEN, noteUpdated, problemOf, sayUpdated, seeToReview, seeToUpdate, seeToWait, sendBack, settle, triedTooOften } from "./back.ts";
 import { pickUp } from "./carry.ts";
 import { clearAway } from "./close.ts";
-import { CHECKS_START, firstLine, running, standsOf, stopOf } from "./common.ts";
+import { CHECKS_START, changeRun, firstLine, running, standsOf, stopOf } from "./common.ts";
 import type { Asks } from "./common.ts";
 import { readLook, readSeen, saveLook, saveSeen } from "./file.ts";
 import type { Need, Seen } from "./file.ts";
@@ -112,6 +113,8 @@ async function look(watch: Watch, card: Worktree | OffBranch, asks: () => Asks, 
       return kept === null ? null : saw("merged", needsYou(`merged, but its worktree is still there, since ${kept}`), pull.url);
     }
     if (await hasChanged(false)) return again();
+    // When either fails, the card is listed with why, and the next pass tries again.
+    if (plainOf(run) !== run.factory) moveRun(run, (move) => changeRun(card, run, move, resaveRun));
     return saw(pull === null ? "none" : pull.state === "CLOSED" ? "closed" : "open", await seeTo(watch, card, run, pull, asks, statuses, required, stop), pull?.url ?? null);
   } catch (error) {
     if (!isWorktree(card.folder)) return null; // A hive that broke the card down has removed it meanwhile, or a human has.
@@ -141,7 +144,7 @@ function noteSeen(folder: string, run: Run, { pull, needsYou, url, text }: Pick<
   }
   if (pull !== "open" || !needsYou || (before?.needsYou === true && before.pull === "open")) return;
   try {
-    if (holdOf(folder).by() !== null || position(readFactory(run.factory), run).next !== END) return;
+    if (holdOf(folder).by() !== null || position(factoryFor(run), run).next !== END) return;
   } catch {
     return; // How the card stands says why.
   }

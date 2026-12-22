@@ -6,11 +6,12 @@
 
 import { existsSync } from "node:fs";
 import { HiveError } from "../error.ts";
-import { END, readFactory } from "../factory/factory.ts";
+import { END } from "../factory/factory.ts";
 import { readPull, turnOffAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import { position } from "./position.ts";
 import { stopRun } from "./stop.ts";
+import { factoryFor } from "./run-factory.ts";
 import { cancellationOf, holdOf, isLocked, readRun } from "./run-file.ts";
 import { offBranch, worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
@@ -71,7 +72,7 @@ function isWaiting(checkout: string): boolean {
 function isAtEnd(checkout: string): boolean {
   const run = readRun(checkout)!;
   try {
-    const { next, gate, slices } = position(readFactory(run.factory), run);
+    const { next, gate, slices } = position(factoryFor(run), run);
     return next === END && gate === undefined && slices === undefined;
   } catch (error) {
     if (error instanceof HiveError) return false;

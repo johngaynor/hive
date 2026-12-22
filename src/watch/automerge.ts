@@ -8,7 +8,8 @@
 
 import path from "node:path";
 import { heldBackOf } from "../repo/commands.ts";
-import { REVIEW_ROLE, readFactory } from "../factory/factory.ts";
+import { REVIEW_ROLE } from "../factory/factory.ts";
+import { factoryFor } from "../card/run-factory.ts";
 import { mergePull, requiresCheck, turnOffAutoMerge, turnOnAutoMerge } from "../git/pulls.ts";
 import type { Pull } from "../git/pulls.ts";
 import { noteDid } from "../card/log.ts";
@@ -188,12 +189,12 @@ function whyYours(repo: string, run: Run, { base, commit }: Pull, latest: Latest
  * ever reviewed, so there this keeps nothing from merging. All of that is what
  * the run says, so one that hive has no record of saving comes first.
  */
-function whyUnreviewed(repo: string, { factory, folder, handoffs }: Run, commit: string, latest: Latest): string {
-  if (!recordOf(folder).isThere()) return "hive has no record that it saved this run, so it waits for you to merge it";
-  const { steps, agents } = readFactory(factory);
+function whyUnreviewed(repo: string, run: Run, commit: string, latest: Latest): string {
+  if (!recordOf(run.folder).isThere()) return "hive has no record that it saved this run, so it waits for you to merge it";
+  const { steps, agents } = factoryFor(run);
   const isReview = (step: string) => agents[steps[step]!.agent]!.role === REVIEW_ROLE;
   if (!Object.keys(steps).some(isReview)) return "";
-  const seen = handoffs.findLast(({ step, next }) => next !== null && isReview(step))?.commit;
+  const seen = run.handoffs.findLast(({ step, next }) => next !== null && isReview(step))?.commit;
   if (seen === undefined) return "hive has no record of which commit was reviewed, so it waits for you to merge it";
   return onlyMergedSince(repo, latest, seen, commit) ? "" : "its newest commit wasn't reviewed, so it waits for you to merge it";
 }

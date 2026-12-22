@@ -7,7 +7,7 @@
 // run, and takes no run that differs from its record.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync, statSync, utimesSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "../error.ts";
@@ -35,6 +35,14 @@ export function saveRun(run: Run): void {
   if (before !== null) save(record, [...before, hashOf(text)].join("\n"));
   save(file, text);
   save(record, hashOf(text));
+}
+
+/** Saves a run that hasn't got any further, such as one whose factory was expanded, so that savedAt still gives when it was saved before. */
+export function resaveRun(run: Run): void {
+  const file = fileOf(run.folder);
+  const { atime, mtime } = statSync(file);
+  saveRun(run);
+  utimesSync(file, atime, mtime);
 }
 
 /** The record of what hive last saved of the run in `checkout`. Only getting it runs git, so it can be dropped after the worktree has gone. */
@@ -270,7 +278,7 @@ function startLock(checkout: string, name: string): string {
   return sharedFile(checkout, `hive-start-${name}.lock`);
 }
 
-/** When the run in `checkout` was last saved, which is when the step it is at began. */
+/** When the run in `checkout` was last saved but by resaveRun, which is when the step it is at began. */
 export function savedAt(checkout: string): Date {
   return statSync(fileOf(checkout)).mtime;
 }
