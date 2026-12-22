@@ -41,7 +41,7 @@ The spec 0.2.0 has hooks, shared settings, blueprints and workers that a factory
 | `workers/<name>/worker.md`, in a worker that extends | `params` | `workers/<name>: it has params, which hive can't read yet` |
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
 
-**A factory can't say who pays for a run.** Only your own files in `~/.hive` and the keychain decide [which account or API key hive's agents are billed to](../README.md#hive), and a factory's author may not pick which of your keys that is. So hive refuses `harness.auth` with `source: environment` and with `source: secret` alike. `auth: null` sets nothing, so it passes.
+**A factory can't say who pays for a run.** Which account or API key hive's agents are billed to is yours to set, as [the README](../README.md#hive) says, and a factory's author may not pick it for you. So hive refuses `harness.auth` with `source: environment` and with `source: secret` alike. `auth: null` sets nothing, so it passes.
 
 **A routine can't extend anything yet.** Its problems are `factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet`, `workers/<name>: it extends a shared worker, which hive can't read yet`, and `imports/base.yaml: a routine can't use what it imports yet` for each import file with nothing else wrong.
 

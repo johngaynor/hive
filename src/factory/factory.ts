@@ -536,10 +536,10 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * What OFS lets a factory have and hive can't carry out yet: hooks, the shared
  * settings, blueprints and workers that `extends` names, and `harness.auth`.
  * Each is refused rather than passed over, since a hook that went unread could be
- * one that was meant to refuse something. As for `harness.auth`, only the human's
- * files in ~/.hive and the keychain decide who pays for a run, and a factory's
- * author may not pick which of the human's keys does. An `auth` of null sets
- * nothing, so it passes. `agentDefaults` is refused too, since hive reads
+ * one that was meant to refuse something. As for `harness.auth`, who pays for a
+ * run is the human's to set, and a factory's author may not pick which of the
+ * human's accounts or keys does. An `auth` of null sets nothing, so it passes.
+ * `agentDefaults` is refused too, since hive reads
  * only `workerDefaults`. With `follows`, the `extends` of the blueprint and of the
  * workers are left out, for the one that follows them.
  */
