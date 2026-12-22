@@ -434,6 +434,15 @@ const REFUSED_FACTORY: [what: string, ask: (t: TestContext, checkout: string) =>
     },
     () => [`hive can't use repos/web of the space acme: ${whyRefused(realpathSync(path.join(SPACES, "acme/repos/web")))}`],
   ],
+  ...(["set", "take out"] as const).map((verb): [string, (t: TestContext, checkout: string) => string[], (checkout: string) => string[]] => [
+    `the repo's link leads to a folder inside a checkout, and its factory is to ${verb}`,
+    (t, checkout) => {
+      mkdirSync(path.join(checkout, "inside"));
+      symlinkSync(path.join(checkout, "inside"), path.join(inSpace(t, checkout, { file: "factory: default\nrepo-factories:\n  web: docs\n" }), "repos/web"));
+      return ["acme", ...(verb === "set" ? ["default"] : ["--remove"]), "--repo", "web"];
+    },
+    (checkout) => [`The link repos/web of the space acme leads to ${checkout}/inside, and not to the repo's main folder, which is ${checkout}. So no card goes by a factory that is named for it.`],
+  ]),
   ["neither the space nor hive has the factory for the repo", (t, checkout) => (inSpace(t, checkout), ["acme", "nosuch", "--repo", path.basename(path.dirname(checkout))]), ["names the factory nosuch, which neither the space nor hive has", "The space's own factories, in "]],
   ...(["small", "[small]"] as const).map((value): [string, (t: TestContext, checkout: string) => string[], string[]] => [
     `repo-factories is ${value}`,

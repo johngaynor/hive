@@ -147,7 +147,7 @@ function refuseOtherName(name: string, space: string, own: LinkedRepo, others: L
   throw new HiveError(`${not} ${noRepoNamed(name, space, [own, ...others])}`);
 }
 
-/** The repo of the space in `space` that has a link called `name`, which needn't be its first. It throws a HiveError that lists the space's repos when none has, and one that says why when hive refuses to run git where that link leads. */
+/** The repo of the space in `space` that has a link called `name`, which needn't be its first. It throws a HiveError that lists the space's repos when none has, and one that says why when hive refuses to run git where that link leads, or when it leads to another folder than a repo's main folder, by which no card goes. */
 export function repoCalled(space: string, name: string): LinkedRepo {
   const links = linksOf(space);
   const called = path.basename(space);
@@ -155,6 +155,8 @@ export function repoCalled(space: string, name: string): LinkedRepo {
   const repos = reposOf(links);
   const named = repos.find(({ links }) => links.includes(name));
   if (named === undefined) throw new HiveError(noRepoNamed(name, called, repos));
+  const main = realpathSync.native(worktreesOf(named.folder).repo);
+  if (main !== named.folder) throw new HiveError(`The link repos/${name} of the space ${called} leads to ${named.folder}, and not to the repo's main folder, which is ${main}. So no card goes by a factory that is named for it.`);
   return named;
 }
 
