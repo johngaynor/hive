@@ -21,10 +21,10 @@ export function stopNoted(of, running) {
   return stopRunning(running);
 }
 
-/** The same for several that run for `of`, such as the watches of a space's repos, all at once. Why one couldn't be interrupted is only among the presses. */
-export async function stopEachNoted(of, all) {
+/** The same for several that run for `of`, such as the watches of a space's repos, all at once. It gives back why each that it couldn't interrupt couldn't be, by pid. */
+export function stopEachNoted(of, all) {
   forgetStart(of);
-  await stopEach(all);
+  return stopEach(all);
 }
 
 /** Has `of` no longer count as told to start. */
