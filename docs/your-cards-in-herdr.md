@@ -396,7 +396,7 @@ An icon is green while its service runs, yellow while it starts, and grey while 
 
 In the folder of a space with several repos, the button is for the watches of all of them. They count as on when every repo has a watch, and as off when none or only some have:
 
-- **Start** runs [`hive watch` in the space's folder](watching-the-cards.md#watching-a-whole-space), in one tab, which starts a watch for each repo. When only some of the repos have a watch, hive starts none and says so in that tab. Stop those first, each where it runs or from a terminal in its repo.
+- **Start** runs [`hive watch` in the space's folder](watching-the-cards.md#watching-a-whole-space), in one tab, which starts a watch for each repo. When only some of the repos have a watch, hive starts none and says so in that tab. The button has no Stop for those then, so stop them first, each where it runs or with Stop in a Herdr space whose folder is its repo's.
 - **Stop** interrupts the watch of each repo once. If one can't be interrupted, only that one is tried again by the next Stop.
 
 The button goes by a press in the Watch row of the **Services** tab there too. When the watch of one of the repos can't be read, it leaves all of them alone.
