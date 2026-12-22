@@ -18,6 +18,7 @@ import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } fr
 import { samples as runsSamples } from "./runs.js";
 import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTabSamples } from "./services-tab.js";
+import { samples as spaceSamples } from "./space.js";
 import { samples as testsSamples } from "./tests.js";
 import { samples as viewsSamples } from "./views.js";
 import { samples as workSamples } from "./work.js";
@@ -38,6 +39,7 @@ export const GROUPS = {
   chat: chatSamples,
   pixel: () => pixelSamples(),
   dashboard: dashboardSamples,
+  space: spaceSamples,
   "all-spaces": allSpacesSamples,
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,

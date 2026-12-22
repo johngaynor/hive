@@ -1,0 +1,4 @@
+source: johngaynor/hive-factories@2431b934bddaedb9a8a2234792069a9610a19a65
+path: factories/docs
+blueprints: { include: [docs] }
+workers: { include: [writer, editor] }

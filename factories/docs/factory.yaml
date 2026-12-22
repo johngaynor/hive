@@ -4,36 +4,4 @@ repositories: []                # none, since it works in any repo
 workerDefaults:
   harness: { type: claude-code, model: "" }
 blueprint:
-  worker: writer                # the main agent
-  start:
-    to: draft
-  stages:
-    draft:
-      worker: writer
-      x-model: sonnet
-      x-may: change             # it may change files, commit, push and open a pull request
-      x-services: none
-      prompt: { file: stages/draft.md }
-      outputs: What changed, and how each Done when item is met.
-      to: proofread
-    proofread:
-      worker: editor            # a separate agent
-      x-model: opus
-      x-may: read               # the only one that a worker other than the blueprint's can have
-      x-services: none
-      prompt: { file: stages/proofread.md }
-      inputs: The card, what the steps before handed off and the change, not the chat.
-      outputs: Each Done when item, met or not, and what must be fixed.
-      to:
-        - { stage: publish, when: Nothing must be fixed. }
-        - { stage: draft, when: Something must be fixed. }
-    publish:
-      worker: writer
-      x-model: sonnet
-      x-may: change
-      x-services: none
-      prompt: { file: stages/publish.md }
-      outputs: The link to the pull request, or a fix for the editor to check.
-      to:
-        - { stage: end, when: The pull request is open and has all of the work. }
-        - { stage: proofread, when: "You settled a conflict or fixed a failed check, and have not pushed it." }
+  extends: base/docs            # its steps, workers and prompts are in hive-factories, at the commit in imports/base.yaml
