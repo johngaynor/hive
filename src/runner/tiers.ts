@@ -17,9 +17,14 @@ export interface TierLine {
   name: string;
 }
 
-/** The file as it is now, or empty when there is none. */
+/** The file as it is now, or empty when there is none. It throws a HiveError when it can't be read. */
 export function tiersText(): string {
-  return read(dispatcherFile("tiers")) ?? "";
+  const file = dispatcherFile("tiers");
+  try {
+    return read(file) ?? "";
+  } catch (error) {
+    throw new HiveError(`The tiers of the machines can't be read from ${file}: ${(error as Error).message}`);
+  }
 }
 
 /** The tier that `text` stands for, or null when it isn't a whole number from 1 up, written as such. */
@@ -90,14 +95,18 @@ export function nameOf(given: string, lines: { name: string }[], others: string[
   return given;
 }
 
-/** Puts the machine that the user named in that tier for test runs, and says what it did. It throws a HiveError when the tier or the name can't be one. */
+/** Puts the machine that the user named in that tier for test runs, and says what it did. It throws a HiveError when the tier or the name can't be one, and when the file can't be read or saved. */
 export async function setTier(given: string, tier: string): Promise<string> {
   const stands = await standsHere();
   const before = tiersText();
   const { text, said } = tiered(before, stands === null ? null : stands.machines.slice(1).map(({ name }) => name), given, tier, ownName());
-  if (text !== before) {
+  if (text === before) return said;
+  const file = dispatcherFile("tiers");
+  try {
     hiveFolder("dispatcher");
-    save(dispatcherFile("tiers"), text);
+    save(file, text);
+  } catch (error) {
+    throw new HiveError(`The tiers of the machines can't be saved to ${file}: ${(error as Error).message}`);
   }
   return said;
 }

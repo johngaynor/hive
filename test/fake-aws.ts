@@ -43,8 +43,8 @@ export interface Launching {
   prints?: string;
   /** What aws says on stderr when it is to list the machines after a try to launch one, or `never` for no answer. Without it, it lists them. */
   listing?: string;
-  /** Whether each try to launch a machine leaves the dispatcher's prices so that they can't be read. */
-  breaksPrices?: boolean;
+  /** The dispatcher's file that is a folder from the first try to launch a machine on, so that it can't be read or written. With `prices.new`, the prices can be read but not saved. */
+  breaks?: "tiers" | "prices" | "prices.new";
 }
 
 /** A try to launch a machine: the arguments of aws, and the dispatcher's tiers and prices as they were then. */
@@ -55,7 +55,7 @@ export interface Launch {
 }
 
 /** Puts an aws first on the PATH that launches a machine from each template but those in `refuses`, and lists the machines that it launched. Gives back each try to launch one so far. */
-export function launchingAws(t: TestContext, { rented = [], refuses = {}, lag = 0, prints = '{"Instances":[{}]}', listing, breaksPrices = false }: Launching): () => Launch[] {
+export function launchingAws(t: TestContext, { rented = [], refuses = {}, lag = 0, prints = '{"Instances":[{}]}', listing, breaks }: Launching): () => Launch[] {
   const script = `[ -z "\${AWS_PAGER-unset}" ] || { echo "aws may page" >&2; exit 1; }
 fails() {
   [ "$(cat "$1")" != never ] || exec sleep 60
@@ -80,7 +80,7 @@ case "$1 $2" in
     ;;
   "ec2 run-instances")
     printf '%s\\t%s\\t%s\\n' "$*" "$(kept tiers)" "$(kept prices)" >> "$0-launches"
-    ${breaksPrices ? 'rm "$HOME/.hive/dispatcher/prices" && mkdir "$HOME/.hive/dispatcher/prices"' : ":"}
+    ${breaks === undefined ? ":" : `rm -rf "$HOME/.hive/dispatcher/${breaks}" && mkdir "$HOME/.hive/dispatcher/${breaks}"`}
     refusal="$0-\${4#LaunchTemplateName=}"
     [ ! -e "$refusal" ] || fails "$refusal"
     name=\${6#*Key=Name,Value=}

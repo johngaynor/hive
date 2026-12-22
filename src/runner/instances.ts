@@ -95,7 +95,6 @@ const WAITS = {
  */
 export async function rentMachines(count: string, says: (line: string) => void, waits = WAITS): Promise<void> {
   if (!/^[1-9][0-9]*$/.test(count)) throw new HiveError(`hive rent up takes a whole number from 1 up, such as 2, and ${count} is none.`);
-  hiveFolder("dispatcher");
   const free = await lockRenting(says, waits.look);
   const launched = new Set<string>();
   try {
@@ -110,9 +109,18 @@ export async function rentMachines(count: string, says: (line: string) => void, 
   }
 }
 
-/** Takes the lock of rentMachines, once no other hive has it, and gives back what frees it. */
+/** Takes the lock of rentMachines, once no other hive has it, and gives back what frees it. It throws a HiveError when the lock can't be read or written. */
 async function lockRenting(says: (line: string) => void, look: number): Promise<() => void> {
-  const take = () => lock(dispatcherFile("renting"), RENTING);
+  const file = dispatcherFile("renting");
+  const take = () => {
+    try {
+      hiveFolder("dispatcher"); // No dispatcher may have run here yet.
+      return lock(file, RENTING);
+    } catch (error) {
+      if (error instanceof HiveError) throw error;
+      throw new HiveError(`hive can't take the lock ${file}, which has one hive rent at a time: ${(error as Error).message}`);
+    }
+  };
   const free = take();
   if (free !== null) return free;
   says("Another hive is renting machines, so this one waits until it is done.");
@@ -134,6 +142,7 @@ async function freeNames(count: number): Promise<string[]> {
 async function rentAs(name: string, missing: Map<string, string>, launched: Set<string>, says: (line: string) => void, limit: number): Promise<void> {
   const worker = `ubuntu@${name}`;
   const refused: string[] = [];
+  let hasPrice = false; // Whether this hive gave it one, and not one from before.
   for (const template of TEMPLATES) {
     const gone = missing.get(template.name);
     if (gone !== undefined) {
@@ -143,6 +152,7 @@ async function rentAs(name: string, missing: Map<string, string>, launched: Set<
     try {
       await setTier(worker, TIER);
       await setPrice(worker, template.price);
+      hasPrice = true;
       await launch(name, template, limit);
     } catch (error) {
       const unsure = error instanceof UnreadableAnswer ? `${error.message} So` : error instanceof AwsError && error.isUnanswered ? `${error.said}, so` : null;
@@ -150,8 +160,7 @@ async function rentAs(name: string, missing: Map<string, string>, launched: Set<
         launched.add(name); // There may be a machine, which then costs what its price says.
         throw new HiveError(`${unsure} hive can't tell whether ${name} was launched from ${template.name}. See whether hive rent lists it before you rent again.`);
       }
-      if (!(error instanceof HiveError)) throw error;
-      if (!(error instanceof AwsError) || error.code === null) throw notRented(name, worker, refused, error.message);
+      if (!(error instanceof AwsError) || error.code === null) throw notRented(name, hasPrice ? worker : null, refused, (error as Error).message);
       refused.push(`${template.name}: ${error.said}`);
       if (error.code === NO_TEMPLATE) {
         missing.set(template.name, error.said);
@@ -166,14 +175,15 @@ async function rentAs(name: string, missing: Map<string, string>, launched: Set<
   throw notRented(name, worker, refused);
 }
 
-/** Takes the price of a machine that wasn't launched away, and gives the error to end with: what AWS said to each template that it `refused`, then `why` when something else ended it, and that the price may still be there when it can't be taken away. */
-function notRented(name: string, worker: string, refused: string[], why?: string): HiveError {
+/** Takes the price of the `worker` of a machine that wasn't launched away, which is null when this hive gave it none, and gives the error to end with: what AWS said to each template that it `refused`, then `why` when something else ended it, and that the price may still be there when it can't be taken away. */
+function notRented(name: string, worker: string | null, refused: string[], why?: string): HiveError {
   const lines = refused.length === 0 ? [] : [`No machine was rented as ${name}. AWS said:`, ...refused.map((one) => `  ${one}`)];
   if (why !== undefined) lines.push(why);
   try {
-    removePrice(worker);
+    if (worker !== null) removePrice(worker);
   } catch (error) {
-    lines.push(`Its price may still be there. ${(error as Error).message}`); // What AWS said is still to be read.
+    const { message } = error as Error;
+    lines.push(`Its price may still be there.${message === why ? "" : ` ${message}`}`); // What AWS said is still to be read.
   }
   return new HiveError(lines.join("\n"));
 }

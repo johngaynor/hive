@@ -203,7 +203,7 @@ It launches from the first of these launch templates that AWS has room for. [Mak
 - **It goes on to the next template only when AWS has no room for the machine or the spot quota is used up.** A template that isn't there is skipped, and hive says so. When AWS refuses for any other reason, hive tries no other template.
 - **When no template gives a machine,** it ends with 1, says what AWS said to each that it tried, and takes the machine's price away again. It then rents no more, and those that it rented before stay.
 - **hive rents 32 machines at most.** With more in all, it rents none and ends with 1.
-- **When something else goes wrong before the launch,** such as a dispatcher that runs but can't answer, it ends with 1 and takes the price away too. It says what went wrong, after what AWS said to any template before.
+- **When something else goes wrong before the launch,** such as a dispatcher that runs but can't answer or a file in `~/.hive/dispatcher` that can't be read, it ends with 1 and takes away a price that it gave the machine. It says what went wrong, after what AWS said to any template before, and says so when the price may still be there.
 - **When `aws` gives no answer to a launch in 2 minutes, or one that hive can't read,** the machine may be there or not. hive then ends with 1 and leaves the price, so look with `hive rent` before you rent again.
 - **One hive rents at a time,** and another waits for it. AWS may list a new machine only some time after its launch, so the command goes on until it does, for about a minute at most.
 

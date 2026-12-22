@@ -83,8 +83,8 @@ const skipped = (template: string) => `There is no launch template called ${temp
 /** What hive says of a dispatcher that answers with an error. */
 const NO_STANDS = "The dispatcher didn't say how its machines stand. It answered with 500.\n";
 
-/** Each row is what AWS answers for a template that doesn't launch, the arguments, the launches tried, each with the template, the name and the price at that moment, how the command ends, and the prices then. Last come the question from which on a dispatcher that runs answers with an error, and what aws prints for a launch, where the row needs them. */
-const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried: [template: string, name: string, price: string][], ends: { status: number; stdout: string; stderr: string }, prices: string, more?: { fails?: number; prints?: string }][] = [
+/** Each row is what AWS answers for a template that doesn't launch, the arguments, the launches tried, each with the template, the name and the price at that moment, how the command ends, and the prices then. Last come the question from which on a dispatcher that runs answers with an error, what aws prints for a launch, and the dispatcher's file that can't be used from the first launch on, where the row needs them. The test's home folder is ~ in what the command says. */
+const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried: [template: string, name: string, price: string][], ends: { status: number; stdout: string; stderr: string }, prices: string, more?: { fails?: number } & Pick<Launching, "prints" | "breaks">][] = [
   [
     "goes on when there is no room for the first template and the second isn't there",
     { [ARM]: NO_ROOM, [X86]: NOT_THERE },
@@ -151,6 +151,24 @@ const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried
     { fails },
   ]),
   [
+    "says what AWS said, and leaves no price, when the tiers can't be read as the second template is set",
+    { [ARM]: NO_ROOM },
+    [],
+    [[ARM, "rent-1", "0.16"]],
+    { status: 1, stdout: "", stderr: `No machine was rented as rent-1. AWS said:\n  ${ARM}: ${NO_ROOM}\nThe tiers of the machines can't be read from ~/.hive/dispatcher/tiers: EISDIR: illegal operation on a directory, read\n` },
+    "",
+    { breaks: "tiers" },
+  ],
+  [
+    "says what AWS said, and that the price may still be there, when the prices can't be saved as the second template is set",
+    { [ARM]: NO_ROOM },
+    [],
+    [[ARM, "rent-1", "0.16"]],
+    { status: 1, stdout: "", stderr: `No machine was rented as rent-1. AWS said:\n  ${ARM}: ${NO_ROOM}\nThe prices of the rented machines can't be saved to ~/.hive/dispatcher/prices: EISDIR: illegal operation on a directory, open '~/.hive/dispatcher/prices.new'\nIts price may still be there.\n` },
+    "0.16 ubuntu@rent-1\n",
+    { breaks: "prices.new" },
+  ],
+  [
     "tries no other template and keeps the price when aws launches a machine but its answer can't be read",
     {},
     [],
@@ -161,13 +179,14 @@ const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried
   ],
 ];
 
-for (const [what, refuses, args, tried, ends, prices, { fails, prints } = {}] of TRIES) {
+for (const [what, refuses, args, tried, ends, prices, { fails, ...more } = {}] of TRIES) {
   test(`hive rent up ${what}`, async (t) => {
     let asked = 0;
     if (fails === undefined) ownHome(t, "exit 0");
     else await fakeDispatcher(t, (to) => to.writeHead(++asked < fails ? 200 : 500).end(JSON.stringify({ workers: [], waiting: [] })));
-    const launches = launchingAws(t, { refuses, ...(prints === undefined ? {} : { prints }) });
-    assert.deepEqual(await rentUp(...args), ends);
+    const launches = launchingAws(t, { refuses, ...more });
+    const ended = await rentUp(...args);
+    assert.deepEqual({ ...ended, stderr: ended.stderr.replaceAll(process.env.HOME!, "~") }, ends);
     const calls = launches();
     assert.deepEqual(calls.map((call) => call.args), tried.map(([template, name]) => launch(template, name)));
     for (const [i, [, name, price]] of tried.entries()) {
@@ -192,13 +211,37 @@ test("a launch that aws never answers may have worked, so hive tries nothing els
 
 test("hive rent up still says what AWS said when the price can't be taken away, and that it may still be there", async (t) => {
   const home = ownHome(t, "exit 0");
-  launchingAws(t, { refuses: { [ARM]: NOT_ALLOWED }, breaksPrices: true });
+  launchingAws(t, { refuses: { [ARM]: NOT_ALLOWED }, breaks: "prices" });
   const { status, stdout, stderr } = await rentUp();
   assert.deepEqual([status, stdout], [1, ""]);
   const [first, second, third] = stderr.split("\n");
   assert.deepEqual([first, second], ["No machine was rented as rent-1. AWS said:", `  ${ARM}: ${NOT_ALLOWED}`]);
   assert.ok(third!.startsWith(`Its price may still be there. The prices of the rented machines can't be read from ${home}/.hive/dispatcher/prices: EISDIR`), third);
 });
+
+const IS_FOLDER = "EISDIR: illegal operation on a directory, read\n";
+
+/** Each row is a file of the dispatcher that is a folder from the start, so that it can't be read, and what the command says, with the test's home folder as ~. */
+const UNREAD: [file: string, stderr: string][] = [
+  ["renting", `hive can't take the lock ~/.hive/dispatcher/renting, which has one hive rent at a time: ${IS_FOLDER}`],
+  ["own-token", `The dispatcher can't be reached, since one of its files in ~/.hive/dispatcher can't be read: ${IS_FOLDER}`],
+  ["tiers", `The tiers of the machines can't be read from ~/.hive/dispatcher/tiers: ${IS_FOLDER}`],
+  ["prices", `The prices of the rented machines can't be read from ~/.hive/dispatcher/prices: ${IS_FOLDER}`],
+];
+
+for (const [file, stderr] of UNREAD) {
+  test(`hive rent up says why and launches nothing when ~/.hive/dispatcher/${file} can't be read, with exit 1, and leaves a price that it didn't set`, async (t) => {
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] })));
+    const folder = path.join(process.env.HOME!, ".hive/dispatcher");
+    if (file !== "prices") writeFileSync(path.join(folder, "prices"), "0.5 ubuntu@rent-1\n");
+    mkdirSync(path.join(folder, file));
+    const launches = launchingAws(t, {});
+    const ended = await rentUp();
+    assert.deepEqual({ ...ended, stderr: ended.stderr.replaceAll(process.env.HOME!, "~") }, { status: 1, stdout: "", stderr });
+    assert.deepEqual(launches(), []);
+    if (file !== "prices") assert.equal(kept("prices"), "0.5 ubuntu@rent-1\n");
+  });
+}
 
 /** Each row is how aws fails to list the machines after a launch. */
 for (const [what, listing] of [["fails", "Unable to locate credentials"], ["never answers", "never"]] as const) {
