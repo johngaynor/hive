@@ -17,8 +17,33 @@ const MOST_SECONDS = 20;
 
 /** Sends SIGINT to the process group that `pid` is in, so that the sessions it runs hear it too. It throws when there is no such process. */
 export function interrupt(pid: number): void {
-  const group = parseInt(execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
-  process.kill(-group, "SIGINT");
+  process.kill(-groupOf(pid), "SIGINT");
+}
+
+/** Interrupts each of `pids` as `interrupt` does, but a process group that several of them are in only once, since a second interrupt ends a watch without waiting for its sessions. Gives why, in one line, for each that it couldn't. */
+export function interruptEach(pids: number[]): Map<number, string> {
+  const groups = new Map<number, number[]>();
+  const failed = new Map<number, string>();
+  const attempt = (these: number[], work: () => void) => {
+    try {
+      work();
+    } catch (error) {
+      for (const pid of these) failed.set(pid, (error as Error).message.split("\n")[0]!);
+    }
+  };
+  for (const pid of new Set(pids)) {
+    attempt([pid], () => {
+      const group = groupOf(pid);
+      groups.set(group, [...(groups.get(group) ?? []), pid]);
+    });
+  }
+  for (const [group, these] of groups) attempt(these, () => process.kill(-group, "SIGINT"));
+  return failed;
+}
+
+/** The process group that `pid` is in. It throws when there is no such process. */
+function groupOf(pid: number): number {
+  return parseInt(execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
 }
 
 /**
