@@ -1,18 +1,19 @@
 // The Rented tab, over the side that your terminals are on: one line with how many
 // rented machines are up, what they cost together for an hour, and what all rented
-// machines cost today and in the last 7 days. Below it is a card for each one that
-// is up, with what it is doing, its price, since when it is up and what it has
-// cost since then. The cards are made of the pieces of the Machines tab's, which
-// machines.js draws, and readings.js has the words for what a machine is doing.
+// machines cost today and in the last 7 days. Below it is a table with a row for
+// each one that is up, with what it is doing, its price, since when it is up and
+// what it has cost since then. A narrow tab leaves out the price and since when.
+// The light, the name and what it is doing are drawn as on the Machines tab's
+// cards, by machines.js, and readings.js has the words for what a machine is doing.
 //
 // rented.ts reads that from the dispatcher, as the tab is opened and every 15
 // seconds while it shows. It isn't in what the Tests section shares, since the
 // costs go up all the time, and each change there has all of Herdr drawn again.
 // It only shows: nothing in it can be clicked.
 import { div } from "gpui-kit";
-import { v_flex } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
-import { about, box, head, rowsOf } from "./machines.js";
+import { about, head } from "./machines.js";
 import { otherMac } from "./readings.js";
 import { closedHere } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
@@ -21,23 +22,34 @@ const READ_MS = 15_000;
 const MINUTE = 60_000;
 const CANT_SAY = "The dispatcher doesn't say what rented machines cost. Start it, or start it again.";
 const NONE_UP = "No rented machine is up.";
+/** From this wide the table has all its columns, and below it not those that are `wide`. */
+const ALL_COLUMNS = 600;
+/** The table's columns, each with its key in a row and its width. Doing takes what is left, but no less than `least`. */
+const COLUMNS = [
+  { head: "Machine", key: "name", width: 100 },
+  { head: "Doing", key: "about", least: 60 },
+  { head: "An hour", key: "price", width: 56, wide: true },
+  { head: "Up since", key: "since", width: 160, wide: true },
+  { head: "Cost", key: "cost", width: 104 },
+];
+const GAP = 12;
 
 const COST = { today: 4.2, week: 11.05 };
 /** The moment at which the samples are drawn. */
 const SAMPLED = 130 * MINUTE;
 const SINCE = SAMPLED - 9 * MINUTE;
-/** A machine in each state. */
+/** A machine in each state, the last with more to say of what it does than fits. */
 const SEVERAL = [
-  { name: "mini-1", state: "idle", text: "idle", more: null, since: SINCE, rented: { price: 0.357, since: 0, cost: 0.77 } },
-  { name: "mini-2", state: "off", text: "off", more: "switched off for test runs", since: SINCE, rented: { price: 2, since: SAMPLED - 10 * MINUTE, cost: 0.33 } },
-  { name: "mini-3", state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: SINCE, rented: { price: 0.0125, since: SAMPLED - 3005 * MINUTE, cost: 0.63 } },
-  { name: "you@mini-4", state: "busy", text: "add-a-json-flag · build", more: "add-a-json-flag · build, in /code/add-a-json-flag", since: SINCE, rented: { price: 0.357, since: 0, cost: 0.77 } },
+  { name: "rent-1", state: "idle", text: "idle", more: null, since: SINCE, rented: { price: 0.357, since: 0, cost: 0.77 } },
+  { name: "rent-2", state: "off", text: "off", more: "switched off for test runs", since: SINCE, rented: { price: 2, since: SAMPLED - 10 * MINUTE, cost: 0.33 } },
+  { name: "rent-11", state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: SINCE, rented: { price: 0.0125, since: SAMPLED - 3005 * MINUTE, cost: 0.63 } },
+  { name: "you@a-rented-mini", state: "busy", text: "export-the-orders-on-screen-as-a-csv-file-that-opens-in-any-spreadsheet-with-its-filters · build", more: "export-the-orders · build, in /code/export-the-orders", since: SINCE, rented: { price: 0.16, since: 0, cost: 1234.5 } },
 ];
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it, each with its width and height: before the first read, with several machines up, with one, with none, and a dispatcher that doesn't say, without a reason and with one. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it, each with its width and height: before the first read, with several machines up in a wide tab and in a narrow one, with none, and a dispatcher that doesn't say, without a reason and with one. */
 const SAMPLES = [
   [null, 1000, 80],
-  [{ machines: SEVERAL, cost: COST }, 1000, 440],
-  [{ machines: SEVERAL.slice(-1), cost: COST }, 420, 260],
+  [{ machines: SEVERAL, cost: COST }, 1000, 220],
+  [{ machines: SEVERAL, cost: COST }, 420, 240],
   [{ machines: [], cost: COST }, 1000, 80],
   [{ machines: [], cost: null }, 1000, 80],
   [{ problem: "The dispatcher gave no answer in 5 seconds." }, 1000, 80],
@@ -105,21 +117,40 @@ function page(t, id, data, width, now) {
     .children(data === null ? [line("Looking…")]
       : data.problem !== undefined ? [line(CANT_SAY).tooltip(data.problem)]
       : data.cost === null ? [line(CANT_SAY)]
-      : [line(totals(data)), ...(data.machines.length === 0 ? [div().child(NONE_UP)] : rowsOf(data.machines, width, (machine) => card(t, `${id}-${machine.name}`, machine, now)))]);
+      : [line(totals(data)), ...(data.machines.length === 0 ? [div().child(NONE_UP)] : [table(t, id, data.machines, width, now)])]);
 }
 
-/** One rented machine, as rented.ts has it: its light, its name and what it is doing, as the Machines tab has them, and under a line its price, since when it is up and its cost since then, which is the least it could be. */
-function card(t, id, machine, now) {
+/** The rented machines in the order that they come in, under the heads of the columns that a tab of this width has room for. In a tab too narrow even for those, it scrolls sideways. */
+function table(t, id, machines, width, now) {
+  const columns = COLUMNS.filter(({ wide }) => !wide || width >= ALL_COLUMNS);
+  const least = columns.reduce((sum, column) => sum + (column.least ?? column.width), GAP * (columns.length - 1));
+  const line = () => h_flex().flex_none().w_full().gap(GAP).items_center();
+  /** Gives a cell its column's width. */
+  const sized = (el, { width }) => (width === undefined ? el.flex_1().min_w(0) : el.flex_none().w(width));
+  return div().id(`${id}-table`).flex_none().w_full().overflow_x_scroll()
+    .child(v_flex().w_full().min_w(least)
+      .child(line().h(24).text_size(11).text_color(t.dim).border_b(1).border_color(t.border).children(columns.map((column) => sized(div(), column).child(column.head))))
+      .children(machines.map((machine, i) => {
+        const cells = cellsOf(t, `${id}-${machine.name}`, machine, now);
+        return line().id(`${id}-${machine.name}`).h(29).when(i < machines.length - 1, (el) => el.border_b(1).border_color(t.border))
+          .children(columns.map((column) => sized(cells[column.key], column)));
+      })));
+}
+
+/** The cells of a rented machine, as rented.ts has it, by the keys of their columns: its light and its name, and what it is doing, as the Machines tab has them, its price, since when it is up and its cost since then, which is the least it could be. */
+function cellsOf(t, id, machine, now) {
   const { price, since, cost } = machine.rented;
   const stands = otherMac(machine, undefined, now); // The tab asks no machine for its readings.
-  const figure = (which, text) => div().id(`${id}-${which}`).truncate().child(text);
-  return box(t, id)
-    .child(head(t, id, stands))
-    .child(about(t, id, stands))
-    .child(v_flex().gap(6).pt(10).border_t(1).border_color(t.border)
-      .child(figure("price", `$${price} an hour`))
-      .child(figure("since", `since ${new Date(since).toTimeString().slice(0, 5)}, ${lasted(now - since)}`))
-      .child(figure("cost", `at least ${dollars(cost)}`).text_color(t.foreground)));
+  // The line can be cut off here, so its tooltip starts with all of it.
+  const tip = stands.tip === stands.about ? stands.about : `${stands.about}. ${stands.tip}`;
+  const figure = (key, text) => div().id(`${id}-${key}`).truncate().child(text);
+  return {
+    name: head(t, id, stands),
+    about: about(t, id, { ...stands, tip }),
+    price: figure("price", `$${price}`),
+    since: figure("since", `since ${new Date(since).toTimeString().slice(0, 5)}, ${lasted(now - since)}`),
+    cost: figure("cost", `at least ${dollars(cost)}`).text_color(t.foreground),
+  };
 }
 
 /** 10 min, 2 h 10 min, 50 h 5 min. The dispatcher's clock is this computer's, but one that was set back gives 0 min. */

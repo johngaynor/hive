@@ -33,6 +33,7 @@ const DISPATCHERS: [what: string, status: number, state: object, gives: object |
     ],
     cost: COST,
   }],
+  ["has rented machines with numbers in their names, one of them with a user in front", 200, { workers: [worker(OWN), worker("rent-11", { rented: RENTED }), worker("you@rent-2", { rented: RENTED })], waiting: [], rentedCost: COST }, { machines: [row("you@rent-2"), row("rent-11")], cost: COST }],
   ["has no rented machine", 200, { workers: [worker(OWN), worker("mini-1")], waiting: [], rentedCost: COST }, { machines: [], cost: COST }],
   ["is of an older hive, which doesn't say what they cost", 200, { workers: [worker(OWN)], waiting: [] }, { machines: [], cost: null }],
   ["is of an older hive, which says what one costs, and not what all do", 200, { workers: [worker(OWN), worker("rented-1", { rented: RENTED })], waiting: [] }, { machines: [row("rented-1")], cost: null }],
@@ -82,8 +83,9 @@ async function tab(t: TestContext) {
 
 /** What rented.ts gives of a machine that is up since 17:25 and idle for 9 minutes at NOW, with what `rented` and `more` change. */
 const up = (name: string, rented: object = {}, more: object = {}) => row(name, { since: NOW - 9 * MINUTE, ...more, rented: { ...RENTED, since: NOW - 130 * MINUTE, ...rented } });
-/** What the card of that machine says. */
-const card = (name: string, price = "$0.357 an hour") => [name, "idle · 9m", price, "since 17:25, 2 h 10 min", "at least $0.77"];
+const HEADS = ["Machine", "Doing", "An hour", "Up since", "Cost"];
+/** What the table's row of that machine says. */
+const cells = (name: string, price = "$0.357") => [name, "idle · 9m", price, "since 17:25, 2 h 10 min", "at least $0.77"];
 
 const GOOD = says({ machines: [up("mini-1"), up("mini-2")], cost: COST });
 const CANT = "The dispatcher doesn't say what rented machines cost. Start it, or start it again.";
@@ -99,8 +101,8 @@ const NOT_JSON = (() => {
 
 /** Each row is how rented.ts ended, all that the tab says then, and the tooltip of its first line, if any. */
 const DRAWN: [what: string, said: object, texts: string[], tip?: string][] = [
-  ["two machines at 0.357 are up", GOOD, ["2 up · $0.71 an hour · today at least $4.20 · 7 days at least $11.05", ...card("mini-1"), ...card("mini-2")]],
-  ["one is up", says({ machines: [up("mini-1", { price: 2 })], cost: { today: 0, week: 1234.5 } }), ["1 up · $2.00 an hour · today at least $0.00 · 7 days at least $1234.50", ...card("mini-1", "$2 an hour")]],
+  ["two machines at 0.357 are up", GOOD, ["2 up · $0.71 an hour · today at least $4.20 · 7 days at least $11.05", ...HEADS, ...cells("mini-1"), ...cells("mini-2")]],
+  ["one is up", says({ machines: [up("mini-1", { price: 2 })], cost: { today: 0, week: 1234.5 } }), ["1 up · $2.00 an hour · today at least $0.00 · 7 days at least $1234.50", ...HEADS, ...cells("mini-1", "$2")]],
   ["none is up", says({ machines: [], cost: COST }), ["0 up · $0.00 an hour · today at least $4.20 · 7 days at least $11.05", "No rented machine is up."]],
   ["the dispatcher doesn't say", says({ machines: [], cost: null }), [CANT]],
   ["the dispatcher says what one costs, and not what all do", says({ machines: [up("mini-1")], cost: null }), [CANT]],
@@ -145,15 +147,15 @@ const LIGHTS = {
   alert: (light: any) => assert.equal(light.kids[0].painted, "ansi1"),
 };
 
-/** Each row is a machine's name and how it stands, and the name, the line of what it does, its tooltip and the light that its card has. */
+/** Each row is a machine's name and how it stands, and the name, the line of what it does, its tooltip and the light that its row of the table has. */
 const STATES: [what: string, name: string, stands: object, short: string, about: string, tip: string, light: keyof typeof LIGHTS][] = [
-  ["runs a card's tests", "you@mini-1", { state: "busy", text: "a-card · build", more: "a-card · build, in /code/a-card", since: NOW - 4 * MINUTE }, "mini-1", "a-card · build · 4m", "a-card · build, in /code/a-card", "filled"],
+  ["runs a card's tests", "you@mini-1", { state: "busy", text: "a-card · build", more: "a-card · build, in /code/a-card", since: NOW - 4 * MINUTE }, "mini-1", "a-card · build · 4m", "a-card · build · 4m. a-card · build, in /code/a-card", "filled"],
   ["is idle", "mini-1", {}, "mini-1", "idle · 9m", "idle · 9m", "hollow"],
-  ["is switched off", "mini-1", { state: "off", text: "off", more: "switched off for test runs", isOff: true }, "mini-1", "off · 9m", "switched off for test runs", "hollow"],
-  ["can't take runs", "mini-1", { state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed" }, "mini-1", "unreachable · 9m", "can't run the tests: just isn't installed", "alert"],
+  ["is switched off", "mini-1", { state: "off", text: "off", more: "switched off for test runs", isOff: true }, "mini-1", "off · 9m", "off · 9m. switched off for test runs", "hollow"],
+  ["can't take runs", "mini-1", { state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed" }, "mini-1", "unreachable · 9m", "unreachable · 9m. can't run the tests: just isn't installed", "alert"],
 ];
 for (const [what, name, stands, short, about, tip, light] of STATES) {
-  test(`the Rented tab's card of a machine that ${what} has its name, its light and ${about}`, async (t) => {
+  test(`the Rented tab's row of a machine that ${what} has its name, its light and ${about}`, async (t) => {
     const ids = await idsOver(t, [up(name, {}, stands)]);
     const id = `rented-${name}`;
     assert.deepEqual([textsOf(ids.get(`${id}-name`)), textsOf(ids.get(`${id}-about`)), ids.get(`${id}-about`).tip], [[short], [about], tip]);
@@ -162,27 +164,31 @@ for (const [what, name, stands, short, about, tip, light] of STATES) {
   });
 }
 
-/** Each row is a price, since when the machine is up and what it has cost, and what the card says of them. */
+/** Each row is a price, since when the machine is up and what it has cost, and what the row says of them. */
 const FIGURES: [price: number, since: number, cost: number, says: [price: string, since: string, cost: string]][] = [
-  [0.357, NOW - 130 * MINUTE, 0.7735, ["$0.357 an hour", "since 17:25, 2 h 10 min", "at least $0.77"]],
-  [2, NOW - 59_999, 0, ["$2 an hour", "since 19:34, 0 min", "at least $0.00"]],
-  [0.0125, NOW - 10 * MINUTE, 0.0021, ["$0.0125 an hour", "since 19:25, 10 min", "at least $0.00"]],
-  [2, NOW - 60 * MINUTE, 1.996, ["$2 an hour", "since 18:35, 1 h 0 min", "at least $2.00"]],
-  [0.5, new Date(2026, 11, 19, 17, 30).getTime(), 25.04, ["$0.5 an hour", "since 17:30, 50 h 5 min", "at least $25.04"]],
-  [2, NOW + MINUTE, 0, ["$2 an hour", "since 19:36, 0 min", "at least $0.00"]],
+  [0.357, NOW - 130 * MINUTE, 0.7735, ["$0.357", "since 17:25, 2 h 10 min", "at least $0.77"]],
+  [2, NOW - 59_999, 0, ["$2", "since 19:34, 0 min", "at least $0.00"]],
+  [0.0125, NOW - 10 * MINUTE, 0.0021, ["$0.0125", "since 19:25, 10 min", "at least $0.00"]],
+  [2, NOW - 60 * MINUTE, 1.996, ["$2", "since 18:35, 1 h 0 min", "at least $2.00"]],
+  [0.5, new Date(2026, 11, 19, 17, 30).getTime(), 25.04, ["$0.5", "since 17:30, 50 h 5 min", "at least $25.04"]],
+  [2, NOW + MINUTE, 0, ["$2", "since 19:36, 0 min", "at least $0.00"]],
 ];
 for (const [price, since, cost, says] of FIGURES) {
-  test(`the Rented tab's card of a machine says ${says.join(" · ")}`, async (t) => {
+  test(`the Rented tab's row of a machine says ${says.join(" · ")}`, async (t) => {
     const ids = await idsOver(t, [up("mini-1", { price, since, cost })]);
     assert.deepEqual(["price", "since", "cost"].map((which) => textsOf(ids.get(`rented-mini-1-${which}`))), says.map((text) => [text]));
+    assert.equal(ids.get("rented-mini-1-cost").color, "foreground");
   });
 }
 
-for (const [width, rows] of [[640, [["mini-1", "mini-2"], ["mini-3"]]], [639, [["mini-1"], ["mini-2"], ["mini-3"]]]] as const) {
-  test(`the Rented tab's cards are ${rows[0].length} across in the order of rented.ts when it is ${width} wide`, async (t) => {
-    const ids = await idsOver(t, ["mini-1", "mini-2", "mini-3"].map((name) => up(name)), width);
-    const [, ...drawnRows] = ids.get("rented").kids;
-    assert.deepEqual(drawnRows.map((row: any) => row.kids.flatMap((kid: any) => ("elementId" in kid ? [kid.elementId] : []))), rows.map((names) => names.map((name) => `rented-${name}`)));
+/** Each row is a width of the tab, and which of the table's columns show then. */
+const WIDTHS: [width: number, columns: number[]][] = [[600, [0, 1, 2, 3, 4]], [599, [0, 1, 4]]];
+for (const [width, columns] of WIDTHS) {
+  test(`the Rented tab's table has ${columns.length} columns, and its rows in the order of rented.ts, when it is ${width} wide`, async (t) => {
+    const names = ["rent-2", "rent-11", "rent-1"];
+    const ids = await idsOver(t, names.map((name) => up(name)), width);
+    const shown = (texts: string[]) => columns.map((i) => texts[i]);
+    assert.deepEqual(textsOf(ids.get("rented-table")), [HEADS, ...names.map((name) => cells(name))].flatMap(shown));
   });
 }
 
