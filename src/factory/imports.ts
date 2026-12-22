@@ -3,7 +3,8 @@
 // where no agent can write. expand.ts makes a plain factory of what is fetched.
 // What is fetched can be a factory with import files of its own, so here is also
 // what keeps such a chain safe to follow: that it doesn't come back to where it
-// has been, and that no import file in it is a link.
+// has been, and that no import file in it is a link. fetchAll follows one to its
+// end, only to fetch it and say what is in it, and expand.ts to expand it.
 
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -108,10 +109,69 @@ export function leadTo({ file, owner, repo, commit }: Import): string {
 /** A problem for each of `imports`, those of the last factory of `chain`, that leads back to a factory of `chain`, which has the import that led to each factory so far, from the outermost on. */
 export function loopsOf(imports: Import[], chain: Import[]): string[] {
   const been = new Set(chain.map(placeOf));
-  const said = ({ owner, repo, commit, path: at }: Import) => `${owner}/${repo} at ${commit}${at === undefined ? "" : `, its folder ${at}`}`;
   return imports
     .filter((one) => been.has(placeOf(one)))
     .map((one) => `${one.file}: it comes back to a factory that it has already been through: ${[...chain, one].map(said).join(", then ")}`);
+}
+
+/** The repo and commit of an import, and its folder there when it names one, for a person. */
+function said({ owner, repo, commit, path: at }: Import): string {
+  return `${owner}/${repo} at ${commit}${at === undefined ? "" : `, its folder ${at}`}`;
+}
+
+/** What problems call the folder in the repo that `one` is about. */
+export function whereOf(one: Import): string {
+  return folderOf(one) === "." ? "the root" : one.path!;
+}
+
+/** A problem for each of `links`, by its path from the folder that `one` is about. */
+export function linkProblems(one: Import, links: Iterable<string>): string[] {
+  return [...links].map((link) => `${one.file}: ${link} in ${whereOf(one)} is a link, and hive takes only files`);
+}
+
+/** The problem of a factory that `one` leads to and that `error` keeps hive from reading, such as one whose folder was closed since it was fetched. */
+export function unreadable(one: Import, error: Error): string {
+  return `${one.file}: the factory in ${whereOf(one)} of ${one.owner}/${one.repo} at ${one.commit} can't be read: ${error.message}`;
+}
+
+/**
+ * Fetches each import of the factory or routine in `folder` that isn't fetched
+ * yet, and those of the factories that they lead to, at any depth. `lines` says
+ * where each is, with those of an inner factory right after the import that leads
+ * to it, and `problems` is all that is wrong. It fetches none of the imports of a
+ * factory with a problem in its own import files, or with one that comes back to
+ * a factory of `chain`, the imports that led to `folder`, from the outermost on.
+ * It reads nothing but import files.
+ */
+export function fetchAll(folder: string, chain: Import[] = []): { lines: string[]; problems: string[] } {
+  const { imports, problems: ofFiles } = readImports(folder);
+  const problems = [...ofFiles, ...loopsOf(imports, chain)];
+  const lines: string[] = [];
+  if (problems.length > 0) return { lines, problems };
+  for (const one of imports) {
+    const fetched = fetchImport(one);
+    if ("problem" in fetched) {
+      problems.push(fetched.problem);
+      continue;
+    }
+    lines.push(`${one.file}: ${said(one)}, in ${fetched.folder}`);
+    const root = path.join(fetched.folder, folderOf(one));
+    let links: string[];
+    try {
+      links = importLinks(root);
+    } catch (error) {
+      problems.push(unreadable(one, error as Error));
+      continue;
+    }
+    if (links.length > 0) {
+      problems.push(...linkProblems(one, links));
+      continue;
+    }
+    const inner = fetchAll(root, [...chain, one]);
+    lines.push(...inner.lines.map((line) => `${leadTo(one)}${line}`));
+    problems.push(...inner.problems.map((problem) => `${leadTo(one)}${problem}`));
+  }
+  return { lines, problems };
 }
 
 /** The folder in the repo that `one` is about, in one form however it is written, and "." for the whole repo. */

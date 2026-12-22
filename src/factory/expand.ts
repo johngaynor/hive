@@ -17,7 +17,7 @@ import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
 import { FactoryError, LABEL, LEADS, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
 import type { Worker } from "./factory.ts";
-import { fetchImport, folderOf, importLinks, leadTo, linkTo, loopsOf, readImports } from "./imports.ts";
+import { fetchImport, folderOf, importLinks, leadTo, linkProblems, linkTo, loopsOf, readImports, unreadable, whereOf } from "./imports.ts";
 import type { Import } from "./imports.ts";
 import { isThere, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
@@ -317,14 +317,14 @@ function takenTwice(imports: Import[], workers: Worker[], extending: Map<string,
 function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { problems: string[] } {
   const { file, blueprints } = one;
   const at = folderOf(one);
-  const where = at === "." ? "the root" : one.path!;
+  const where = whereOf(one);
   const repo = `${one.owner}/${one.repo} at ${one.commit}`;
   const wrong = (...why: string[]) => ({ problems: why.map((each) => `${file}: ${each}`) });
   if (blueprints.length > 0 && at === ".") return wrong("it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder");
   const fetched = fetchImport(one, fetch);
   if ("problem" in fetched) return { problems: [fetched.problem] };
   const root = path.join(fetched.folder, at);
-  const areLinks = (links: Set<string>) => wrong(...[...links].map((link) => `${link} in ${where} is a link, and hive takes only files`));
+  const areLinks = (links: Set<string>) => ({ problems: linkProblems(one, links) });
   try {
     const specLink = linkTo(root, SPEC);
     if (specLink !== null) return areLinks(new Set([specLink]));
@@ -380,7 +380,7 @@ function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { pr
     return { root: from, blueprint, workers: new Map(workers.map((worker) => [worker.name, worker])), files };
   } catch (error) {
     if (!isOfFiles(error)) throw error;
-    return wrong(`the factory in ${where} of ${repo} can't be read: ${error.message}`); // Such as one whose folder was closed since it was fetched.
+    return { problems: [unreadable(one, error)] };
   }
 }
 

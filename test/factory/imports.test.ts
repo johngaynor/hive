@@ -291,10 +291,92 @@ test("hive imports fetches each import and prints where it is, in the order of t
   const folder = withImports(tempFolder(t), { "base-2.yaml": `source: acme/parts@${tip}\npath: shared\n`, "base.yml": `source: acme/parts@${old}\n` });
   const { status, stdout, stderr } = hive(folder, "imports", folder);
   assert.equal(stderr, "");
-  assert.equal(stdout, `base: acme/parts at ${old}, in ${fetched}/${old}\nbase-2: acme/parts at ${tip}, its folder shared, in ${fetched}/${tip}\n`);
+  assert.equal(stdout, `imports/base.yml: acme/parts at ${old}, in ${fetched}/${old}\nimports/base-2.yaml: acme/parts at ${tip}, its folder shared, in ${fetched}/${tip}\n`);
   assert.equal(status, 0);
   assert.deepEqual(kept(), [old, tip].sort());
 });
+
+test("hive imports follows what an imported factory imports, at any depth, each right after the import whose factory names it", (t) => {
+  const { commit, old, tip, fetched, kept } = fakeGithub(t);
+  // None of these folders has a factory.yaml, which the command doesn't read.
+  const strict = commit((work) => withImports(path.join(work, "strict"), { "more.yaml": `source: acme/parts@${old}\npath: shared/\n` }));
+  const team = commit((work) => withImports(work, { "aside.yaml": `source: acme/parts@${tip}\n`, "a-strict.yml": `source: acme/parts@${strict}\npath: strict\n` }));
+  const folder = withImports(tempFolder(t), { "base.yaml": `source: acme/parts@${team}\n`, "other.yaml": `source: acme/parts@${tip}\npath: shared\n` });
+  const { status, stdout, stderr } = hive(folder, "imports", folder);
+  assert.equal(stderr, "");
+  assert.deepEqual(stdout.split("\n"), [
+    `imports/base.yaml: acme/parts at ${team}, in ${fetched}/${team}`,
+    `imports/base.yaml: acme/parts at ${team}: imports/a-strict.yml: acme/parts at ${strict}, its folder strict, in ${fetched}/${strict}`,
+    `imports/base.yaml: acme/parts at ${team}: imports/a-strict.yml: acme/parts at ${strict}: imports/more.yaml: acme/parts at ${old}, its folder shared/, in ${fetched}/${old}`,
+    `imports/base.yaml: acme/parts at ${team}: imports/aside.yaml: acme/parts at ${tip}, in ${fetched}/${tip}`,
+    `imports/other.yaml: acme/parts at ${tip}, its folder shared, in ${fetched}/${tip}`,
+    "",
+  ]);
+  assert.equal(status, 0);
+  assert.deepEqual(kept(), [old, tip, strict, team].sort());
+});
+
+/** What a row of INNER makes: the outer import file, the commits of acme/parts that are fetched on the way, the problems, and what it closed, by its mode, for the test to open again. */
+interface Inner {
+  base: string;
+  fetched: string[];
+  problems: string[];
+  shut?: string;
+}
+
+const [ZERO, ONE] = ["0", "1"].map((digit) => digit.repeat(40)) as [string, string];
+
+/** Writes the import files of the factory in `at` of acme's `repo` at `commit` right where hive keeps what it fetched, since no real commit can name its own SHA, and gives back the factory's folder. */
+const asFetched = (sources: string, repo: string, commit: string, at: string, files: Record<string, string>) => withImports(path.join(sources, "exact/github.com/acme", repo, commit, at), files);
+
+/** Each row is what is wrong with the import files of a factory that is imported, which also has `aside`, a right import file that hive then must not fetch. */
+const INNER: [what: string, make: (github: ReturnType<typeof fakeGithub>, aside: string) => Inner][] = [
+  [
+    "an import file with a problem",
+    ({ commit }, aside) => {
+      const sha = commit((work) => withImports(path.join(work, "strict"), { "aside.yaml": aside, "more.yaml": "source: acme/parts@main\n" }));
+      return { base: `source: acme/parts@${sha}\npath: strict\n`, fetched: [sha], problems: [`imports/base.yaml: acme/parts at ${sha}: imports/more.yaml: its source names "main", ${ONLY_A_COMMIT}`] };
+    },
+  ],
+  [
+    "an import file that is a link, two factories in",
+    ({ commit }, aside) => {
+      const linked = commit((work) => symlinkSync("../../README.md", path.join(withImports(path.join(work, "strict"), { "aside.yaml": aside }), "imports/more.yaml")));
+      const sha = commit((work) => withImports(work, { "next.yaml": `source: acme/parts@${linked}\npath: strict\n` }));
+      return { base: `source: acme/parts@${sha}\n`, fetched: [linked, sha], problems: [`imports/base.yaml: acme/parts at ${sha}: imports/next.yaml: imports/more.yaml in strict is a link, and hive takes only files`] };
+    },
+  ],
+  [
+    "an import that comes back to a factory of the chain",
+    ({ sources }, aside) => {
+      asFetched(sources, "zero", ZERO, "a", { "next.yaml": `source: acme/one@${ONE}\n` });
+      asFetched(sources, "one", ONE, "", { "aside.yaml": aside, "next.yaml": `source: Acme/Zero@${ZERO}\npath: a/\n` });
+      const chain = `acme/zero at ${ZERO}, its folder a, then acme/one at ${ONE}, then Acme/Zero at ${ZERO}, its folder a/`;
+      return { base: `source: acme/zero@${ZERO}\npath: a\n`, fetched: [], problems: [`imports/base.yaml: acme/zero at ${ZERO}: imports/next.yaml: acme/one at ${ONE}: imports/next.yaml: it comes back to a factory that it has already been through: ${chain}`] };
+    },
+  ],
+  [
+    "an imports that is closed once it is fetched",
+    ({ sources }, aside) => {
+      const shut = closed(path.join(asFetched(sources, "zero", ZERO, "", { "aside.yaml": aside }), "imports"));
+      return { base: `source: acme/zero@${ZERO}\n`, fetched: [], problems: [`imports/base.yaml: the factory in the root of acme/zero at ${ZERO} can't be read: EACCES: permission denied, scandir '${shut}'`], shut };
+    },
+  ],
+];
+for (const [what, make] of INNER) {
+  test(`hive imports refuses an imported factory with ${what}, fetches none of its imports, and goes on with the import beside it`, (t) => {
+    const github = fakeGithub(t);
+    const { base, fetched, problems, shut } = make(github, `source: acme/parts@${github.tip}\n`);
+    try {
+      const folder = withImports(tempFolder(t), { "base.yaml": base, "other.yaml": `source: acme/parts@${github.old}\n` });
+      const { status, stdout, stderr } = hive(folder, "imports", folder);
+      assert.deepEqual([status, stdout, stderr], [1, "", `${folder}'s imports can't be used:\n${problems.map((problem) => `- ${problem}\n`).join("")}`]);
+      assert.deepEqual(github.kept(), [...fetched, github.old].sort());
+    } finally {
+      if (shut !== undefined) chmodSync(shut, 0o700); // So that it can be cleared away.
+    }
+  });
+}
 
 test("hive imports says that a folder with no import files imports nothing, and that one isn't there or can't be read", (t) => {
   const folder = tempFolder(t);
