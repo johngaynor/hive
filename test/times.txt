@@ -133,7 +133,7 @@
 0.3 test/runner/prices.test.ts
 1.0 test/runner/queue.test.ts
 41.5 test/runner/rent-down.test.ts
-107.7 test/runner/rent-level.test.ts
+204.1 test/runner/rent-level.test.ts
 3.6 test/runner/rent-list.test.ts
 16.9 test/runner/rent-up.test.ts
 37.5 test/runner/rented.test.ts

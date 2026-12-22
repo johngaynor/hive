@@ -106,7 +106,8 @@ export const USAGE = `Usage:
                               aggressive rents 10 and gives back after 10, with 1 spare among them while a run waits or a rented machine has one,
                               and off, as it is until you set another, rents none and gives each back as soon as it has no run
   hive rent level <level> --for <time>
-                              The same for a while, such as 30m or 2h, after which the level before holds again
+                              The same for a while, such as 30m or 2h, after which the level before holds again.
+                              max is only ever set so: it rents 32 at once, on spot only, whether runs wait or not, and holds them until then
   hive rent level             Say the level, until when it holds if it was set for a while, how many machines are rented,
                               and why when AWS can't be reached
   hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.

@@ -219,6 +219,20 @@ for (const [level, waiting, rents, idle] of AT_LEVELS) {
   });
 }
 
+const [ARM, X86] = ["hive-rent-arm64", "hive-rent-x86_64"];
+const ALL = sorted(names(32));
+const refusal = (code: string, why: string) => `An error occurred (${code}) when calling the RunInstances operation: ${why}`;
+const NO_ROOM = refusal("InsufficientInstanceCapacity", "There is no Spot capacity available that matches your request");
+const NOT_THERE_AT_AWS = refusal("InvalidLaunchTemplateName.NotFoundException", "The specified launch template does not exist");
+const NOT_ALLOWED = refusal("UnauthorizedOperation", "You are not authorized");
+
+/** Each row is what AWS says to each template at max, and how many machines there are then, what each name was tried with, and how often the dispatcher says that a template isn't there. */
+const TEMPLATES_AT_MAX: [what: string, arm: string, x86: string | null, rents: number, skips: number][] = [
+  ["has no room in the arm64 template, all 32 come from the x86_64 one", NO_ROOM, null, 32, 0],
+  ["has no arm64 template, all 32 come from the x86_64 one, and that is said once", NOT_THERE_AT_AWS, null, 32, 1],
+  ["has no room in either spot template, none is rented, on demand neither, and why is said once", NO_ROOM, NO_ROOM, 0, 0],
+];
+
 /** Each row is how things stand, the level, or null when none was set, and what happens then. */
 const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestContext) => Promise<void>][] = [
   [
@@ -568,7 +582,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await busyMini(scene);
       await handsIn("a");
       const file = dispatcherFile("rent-level");
-      const said = () => here.said().split(`${file} has no level that hive knows. The levels are low, moderate, aggressive and off. Set one with hive rent level <level>.\n`).length - 1;
+      const said = () => here.said().split(`${file} has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.\n`).length - 1;
       await look();
       await look();
       assert.deepEqual([said(), cloud.calls()], [1, 0]);
@@ -762,6 +776,135 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.match(readFileSync(dispatcherFile("prices"), "utf8"), /^0\.16 ubuntu@rent-2$/m, "the machine may be there");
     },
   ],
+  [
+    "at max, 32 machines are rented with no run waiting and held while they are idle, one that AWS takes back is rented again a minute later, and all are given back once the time is over",
+    "off",
+    async ({ cloud, look, works }) => {
+      await setLevel("max", "2h");
+      await look();
+      assert.deepEqual(sorted(cloud.launched()), ALL);
+      assert.deepEqual(sorted(cloud.tries()), sorted(names(32).map((name) => `${ARM} ${name}`)));
+      const machines = new Map<string, Working>();
+      for (const name of names(32)) machines.set(name, await works(`ubuntu@${name}`));
+      for (const ms of [LOOK, 60 * MINUTE]) assert.deepEqual(await look(ms), []);
+      assert.deepEqual([cloud.launched().length, cloud.terminated()], [32, []]);
+      assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null });
+
+      cloud.takesBack("rent-5");
+      await machines.get("rent-5")!.leave();
+      for (const ms of [LOOK, LOOK, MINUTE - LOOK - SECOND]) await look(ms); // The first one notices it.
+      assert.equal(cloud.launched().length, 32, "it isn't a minute yet");
+      await look();
+      assert.deepEqual(cloud.launched().slice(32), ["rent-5"]);
+      await works("ubuntu@rent-5");
+
+      assert.deepEqual([await look(30 * MINUTE), levelNow()], [[], "max"]);
+      const leaving = await look(30 * MINUTE);
+      assert.deepEqual([sorted(leaving), levelNow()], [ALL, "off"]);
+      await until("each machine is terminated", () => cloud.terminated().length >= 32);
+      assert.deepEqual(sorted(cloud.terminated()), ALL);
+    },
+  ],
+  ...TEMPLATES_AT_MAX.map(([what, arm, x86, rents, skips]): (typeof SCENES)[number] => [
+    `at max, when AWS ${what}`,
+    "off",
+    async ({ cloud, here, look }) => {
+      cloud.refuses(ARM, arm);
+      if (x86 !== null) cloud.refuses(X86, x86);
+      await setLevel("max", "2h");
+      await look();
+      assert.equal(cloud.launched().length, rents);
+      const tries = cloud.tries();
+      assert.deepEqual(sorted(tries.filter((one) => one.startsWith(`${X86} `))), sorted(names(32).map((name) => `${X86} ${name}`)));
+      assert.ok(tries.every((one) => [ARM, X86].includes(one.split(" ")[0]!)), "none on demand");
+      assert.equal(here.said().split(`There is no launch template called ${ARM} at AWS, so it is skipped.\n`).length - 1, skips);
+      assert.equal(here.said().split("No machine was rented as ").length - 1, rents === 0 ? 1 : 0);
+    },
+  ]),
+  [
+    "at max, a machine that AWS refuses keeps no other from being rented, is tried again once a minute, and why is said once",
+    "off",
+    async ({ cloud, here, look }) => {
+      const triesOf = (name: string) => cloud.tries().filter((one) => one.endsWith(` ${name}`)).length;
+      const said = () => here.said().split(NOT_ALLOWED).length - 1;
+      for (const name of ["rent-5", "rent-7"]) cloud.refuses(name, `${NOT_ALLOWED} Encoded authorization failure message: ${name}abc`);
+      await setLevel("max", "2h");
+      for (let i = 0; i < 4; i++) await look();
+      assert.deepEqual([cloud.launched().length, triesOf("rent-5"), triesOf("rent-7"), said()], [30, 1, 1, 1]);
+      const { rented, why } = (await standsHere())!.renting!;
+      assert.equal(rented, 30);
+      assert.match(why!, /^No machine was rented as rent-[57]\. AWS said:\n {2}hive-rent-arm64: An error occurred \(UnauthorizedOperation\)/);
+      assert.ok(!/ubuntu@rent-[57]$/m.test(readFileSync(dispatcherFile("prices"), "utf8")), "neither has a price");
+      await look();
+      assert.deepEqual([cloud.launched().length, triesOf("rent-5"), triesOf("rent-7"), said()], [30, 2, 2, 1]);
+      for (const name of ["rent-5", "rent-7"]) cloud.refuses(name, null);
+      await look(MINUTE);
+      assert.deepEqual(sorted(cloud.launched()), ALL);
+      assert.deepEqual((await standsHere())!.renting, { rented: 32, why: null });
+    },
+  ],
+  [
+    "at max, 32 machines are rented at the next look, also after a launch that failed at another level and while a run waits that may not go to rent-1",
+    "low",
+    async (scene) => {
+      const { cloud, here, look, works, handsIn } = scene;
+      await busyMini(scene);
+      await handsIn("a");
+      await look();
+      const first = await works("ubuntu@rent-1");
+      await until("rent-1 has the run", () => first.has() !== null);
+      await look(); // It sees that AWS lists rent-1.
+      cloud.fails(NOT_ALLOWED, "run-instances");
+      first.ends({ unstarted: "just isn't installed" });
+      await until("the run waits again", async () => first.has() === null && (await standsHere())!.waiting === 1);
+      cloud.takesBack("rent-1");
+      await first.leave();
+      await look();
+      assert.ok(here.said().includes("No machine was rented as rent-2."), here.said());
+      cloud.fails(null, "run-instances");
+      await setLevel("max", "2h");
+      await look();
+      assert.deepEqual(sorted(cloud.launched().slice(1)), ALL);
+    },
+  ],
+  [
+    "at max, 8 machines are launched at a time, and runs go on meanwhile",
+    "off",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      const mini = await busyMini(scene);
+      const goesOn = cloud.holdsLaunches();
+      await setLevel("max", "2h");
+      const looked = look();
+      await until("8 are being launched", () => cloud.launched().length >= 8);
+      const run = await handsIn("a");
+      mini.passAll();
+      await allEnded([run]);
+      assert.equal(cloud.launched().length, 8);
+      goesOn();
+      await looked;
+      assert.deepEqual(sorted(cloud.launched()), ALL);
+    },
+  ],
+  ...([
+    ["the time of max ends", async ({ pass }) => pass(30 * MINUTE)],
+    ["the human sets off", async () => void (await setLevel("off"))],
+  ] as [string, (scene: Scene) => Promise<void>][]).map(([what, ends]): (typeof SCENES)[number] => [
+    `when ${what} while machines are being launched, no more are`,
+    "off",
+    async (scene) => {
+      const { cloud, look } = scene;
+      const goesOn = cloud.holdsLaunches();
+      await setLevel("max", "30m");
+      const looked = look();
+      await until("8 are being launched", () => cloud.launched().length >= 8);
+      await ends(scene);
+      goesOn();
+      await looked;
+      await look();
+      assert.equal(cloud.launched().length, 8);
+    },
+  ]),
 ];
 
 for (const [what, level, play] of SCENES) test(what, async (t) => play(await sceneOf(t, level), t));
@@ -799,7 +942,7 @@ const worker = (stands: WorkerFact["stands"], minutes: number): WorkerFact => ({
 const machine = (minutes: number, isLeaving = false): Machine => ({ name: "rent-1", since: NOW - minutes * MINUTE, isLeaving });
 
 /** Each row is a run that waits, the one machine that is rented, how its worker stands, or null when none is connected, whether it gets no runs once it is, and what to do at low, or at the level that the row ends with. */
-const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: WorkerFact | null, getsNone: boolean, does: Partial<Decision>, level?: "off" | "aggressive"][] = [
+const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: WorkerFact | null, getsNone: boolean, does: Partial<Decision>, level?: "off" | "aggressive" | "max"][] = [
   ["rents for a run whose hive test is connected", run(), null, null, false, { rent: 1 }],
   ["rents none for a run whose hive test isn't connected", run({ isWanted: false }), null, null, false, {}],
   ["rents none for a run that a free machine with no price can take", run({ hasFree: true }), null, null, false, {}],
@@ -822,6 +965,8 @@ const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: Wor
   ["rents a run's machine and a spare beside a machine that is switched off, held or can't run tests, and gives that one back once it is idle", run(), machine(60), worker("unable", 10), false, { rent: 2, idle: ["rent-1"] }, "aggressive"],
   ["rents no spare while no run waits and no machine has one", run({ isWanted: false }), null, null, false, {}, "aggressive"],
   ["gives back the machine that was the spare once it is idle and nothing is in use", run({ isWanted: false }), machine(60), worker("free", 10), false, { idle: ["rent-1"] }, "aggressive"],
+  ["keeps a machine that is switched off, held or can't run tests, and rents up to 32 with it", run({ isWanted: false }), machine(600), worker("unable", 600), false, { rent: 31 }, "max"],
+  ["gives back a machine that never connected", run({ isWanted: false }), machine(10), null, false, { rent: 31, silent: ["rent-1"] }, "max"],
 ];
 
 for (const [what, one, its, stands, getsNone, does, level = "low"] of DECIDES) {
@@ -857,6 +1002,7 @@ for (const isFirst of [true, false]) {
 const LOW = "The level is low: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\n";
 const MODERATE = "The level is moderate: the dispatcher rents a machine for each run that waits, 8 at most, and gives each back after 10 minutes with no run.\n";
 const AGGRESSIVE = "The level is aggressive: the dispatcher rents a machine for each run that waits and 1 spare, 10 at most, and gives each back after 10 minutes with no run. The spare stays while a run waits or a rented machine has one.\n";
+const MAX = "The level is max: the dispatcher rents 32 machines at once, on spot only, and gives none back for being idle.\n";
 const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back as soon as it has no run.\n";
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
 const OLDER = "The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n";
@@ -898,7 +1044,7 @@ function rentLevel(t: TestContext, args: string[]): Promise<Ended> {
 /** What hive says of a level that holds until then, from what it says of one with no end. */
 const until1602 = (said: string, next: string) => said.replace(":", ` until 22 Dec 16:02, and then ${next}:`);
 const AT_1602 = "2099-12-22T10:32:00.000Z"; // By the clock of Kolkata.
-const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive and off. Set one with hive rent level <level>.\n";
+const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.\n";
 
 /** Each row is what is there, what the command is given, or null for nothing, how it ends, the file with the level then, and how often it calls aws. The test's home folder is ~ in what it says. */
 const SAYS: [what: string, around: Around, given: string | string[] | null, ends: Ended, file: string | null, calls: number][] = [
@@ -906,10 +1052,10 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
   ["says until when off holds", { file: `off ${AT_1602}\nlow\n` }, null, { status: 0, stdout: `${until1602(OFF, "low")}No machine is rented.\n${NO_DISPATCHER}`, stderr: "" }, `off ${AT_1602}\nlow\n`, 0],
   ["says which level for a while is next", { file: `low ${AT_1602}\nmoderate 2099-12-23T10:32:00.000Z\noff\n`, aws: NONE }, null, { status: 0, stdout: `${until1602(LOW, "moderate")}No machine is rented.\n${NO_DISPATCHER}`, stderr: "" }, `low ${AT_1602}\nmoderate 2099-12-23T10:32:00.000Z\noff\n`, 1],
   ["says no time once that of a level for a while is over", { file: "low 2020-12-22T10:32:00.000Z\noff\n" }, null, { status: 0, stdout: `${OFF}No machine is rented.\n${NO_DISPATCHER}`, stderr: "" }, "low 2020-12-22T10:32:00.000Z\noff\n", 0],
-  ...[`low ${AT_1602}\n`, "low soon\noff\n", "low\noff\n", `fast ${AT_1602}\noff\n`, `low ${AT_1602} more\noff\n`, "low 2099-12-22\noff\n", ""].map((file): (typeof SAYS)[number] => [`says so when the file has ${JSON.stringify(file)}`, { file }, null, { status: 1, stdout: "", stderr: NO_LEVEL }, file, 0]),
+  ...[`low ${AT_1602}\n`, "low soon\noff\n", "low\noff\n", `fast ${AT_1602}\noff\n`, `low ${AT_1602} more\noff\n`, "low 2099-12-22\noff\n", "max\n", ""].map((file): (typeof SAYS)[number] => [`says so when the file has ${JSON.stringify(file)}`, { file }, null, { status: 1, stdout: "", stderr: NO_LEVEL }, file, 0]),
   ["sets a level with no end over one for a while", { file: `low ${AT_1602}\noff\n` }, "moderate", { status: 0, stdout: MODERATE + NO_DISPATCHER, stderr: "" }, "moderate\n", 0],
   ...["0m", "-1h", "1.5h", "2", "2d", "h", "02h", `${"9".repeat(20)}h`].map((time): (typeof SAYS)[number] => [`refuses the time ${time}`, { file: "moderate\n" }, ["low", "--for", time], { status: 1, stdout: "", stderr: `hive rent level can't be set for ${time}. Give a whole number from 1 up with m or h, as in 30m or 2h.\n` }, "moderate\n", 0]),
-  ["refuses a level that is none before its time", { file: "low\n" }, ["fast", "--for", "0m"], { status: 1, stdout: "", stderr: "There is no level called fast. The levels are low, moderate, aggressive and off.\n" }, "low\n", 0],
+  ["refuses a level that is none before its time", { file: "low\n" }, ["fast", "--for", "0m"], { status: 1, stdout: "", stderr: "There is no level called fast. The levels are low, moderate, aggressive, max and off.\n" }, "low\n", 0],
   ["sets no level for a while when the file can't be read, since what holds after it isn't known", { file: "a folder" }, ["low", "--for", "2h"], { status: 1, stdout: "", stderr: "The level at which the dispatcher rents can't be read from ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, read\n" }, "a folder", 0],
   ["sets no level for a while over a word that is none, since what holds after it isn't known", { file: "fast\n" }, ["low", "--for", "2h"], { status: 1, stdout: "", stderr: NO_LEVEL }, "fast\n", 0],
   ...[["--for"], ["low", "--for"], ["low", "--for", ""], ["--for", "2h"], ["--for", "2h", "low"], ["low", "2h"], ["low", "for", "2h"], ["low", "--for", "2h", "more"]].map((args): (typeof SAYS)[number] => [`${args.map((arg) => arg || '""').join(" ")} prints the usage`, { file: "moderate\n" }, args, { status: 2, stdout: "", stderr: `${USAGE}\n` }, "moderate\n", 0]),
@@ -918,7 +1064,9 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
   ["sets aggressive", { file: "low\n", dispatcher: { renting: { rented: 0, why: null } } }, "aggressive", { status: 0, stdout: AGGRESSIVE, stderr: "" }, "aggressive\n", 0],
   ["sets off, also with no dispatcher", { file: "low\n" }, "off", { status: 0, stdout: OFF + NO_DISPATCHER, stderr: "" }, "off\n", 0],
   ["sets a level in place of a word that is none", { file: "fast\n" }, "low", { status: 0, stdout: LOW + NO_DISPATCHER, stderr: "" }, "low\n", 0],
-  ...["fast", "max", "constructor"].map((word): (typeof SAYS)[number] => [`refuses ${word}`, { file: "low\n" }, word, { status: 1, stdout: "", stderr: `There is no level called ${word}. The levels are low, moderate, aggressive and off.\n` }, "low\n", 0]),
+  ["refuses max without a time", { file: "low\n" }, "max", { status: 1, stdout: "", stderr: "Max holds 32 machines, at about $4.20 an hour, so it needs a time, as in hive rent level max --for 2h.\n" }, "low\n", 0],
+  ["says what max does, until when it holds, and which one is next", { file: `max ${AT_1602}\nlow\n`, aws: TWO }, null, { status: 0, stdout: `${until1602(MAX, "low")}2 machines are rented.\n${NO_DISPATCHER}`, stderr: "" }, `max ${AT_1602}\nlow\n`, 1],
+  ...["fast", "constructor"].map((word): (typeof SAYS)[number] => [`refuses ${word}`, { file: "low\n" }, word, { status: 1, stdout: "", stderr: `There is no level called ${word}. The levels are low, moderate, aggressive, max and off.\n` }, "low\n", 0]),
   ["sets a level with a dispatcher of an older hive, and says so", { dispatcher: {} }, "low", { status: 0, stdout: LOW + OLDER, stderr: "" }, "low\n", 0],
   ["asks aws itself with a dispatcher of an older hive, and says so", { file: "low\n", dispatcher: {}, aws: TWO }, null, { status: 0, stdout: `${LOW}2 machines are rented.\n${OLDER}`, stderr: "" }, "low\n", 1],
   ["sets a level with a dispatcher that can't answer, and says so", { dispatcher: 500 }, "low", { status: 0, stdout: LOW + ANSWERED_500, stderr: "" }, "low\n", 0],
@@ -931,7 +1079,7 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
   ["says why the dispatcher can't reach AWS", { file: "low\n", dispatcher: { renting: { rented: null, why: cantReach(NO_SIGN_IN).trimEnd() } } }, null, { status: 0, stdout: LOW + UNKNOWN + cantReach(NO_SIGN_IN), stderr: "" }, "low\n", 0],
   ["asks aws itself when the dispatcher hasn't looked yet", { file: "low\n", dispatcher: { renting: { rented: null, why: null } }, aws: TWO }, null, { status: 0, stdout: `${LOW}2 machines are rented.\n`, stderr: "" }, "low\n", 1],
   ["says why it can't reach AWS itself", { file: "low\n", aws: { says: NO_SIGN_IN } }, null, { status: 0, stdout: LOW + UNKNOWN + cantReach(NO_SIGN_IN) + NO_DISPATCHER, stderr: "" }, "low\n", 1],
-  ["says so when the file has no level", { file: "fast\n" }, null, { status: 1, stdout: "", stderr: "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive and off. Set one with hive rent level <level>.\n" }, "fast\n", 0],
+  ["says so when the file has no level", { file: "fast\n" }, null, { status: 1, stdout: "", stderr: "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.\n" }, "fast\n", 0],
   ["says so when the file can't be read", { file: "a folder" }, null, { status: 1, stdout: "", stderr: "The level at which the dispatcher rents can't be read from ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, read\n" }, "a folder", 0],
   ["says so when the level can't be saved", { file: "a folder" }, "low", { status: 1, stdout: "", stderr: "The level can't be saved to ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, rename '~/.hive/dispatcher/rent-level.new' -> '~/.hive/dispatcher/rent-level'\n" }, "a folder", 0],
 ];
