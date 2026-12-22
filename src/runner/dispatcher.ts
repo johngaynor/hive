@@ -397,13 +397,12 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const there = [...workers].flatMap(([worker, standing]) => (worker !== OWN && isThere(standing) ? [worker] : []));
     times.look(Date.now(), there, pricesNow === null ? () => undefined : pricesIn(pricesNow));
   };
-  /** Notes that a worker that is listed was heard from. When that is the first time, its time goes on at once, with the price that it has by then. */
+  /** Notes that a worker that is listed was heard from, so it is there, also when it had gone. When it wasn't there before, its time goes on at once, with the price that it has by then. */
   const hear = (worker: string) => {
     const standing = workers.get(worker)!;
-    standing.heard = Date.now();
-    if (standing.isHeard) return;
-    standing.isHeard = true;
-    lookPrices();
+    const wasThere = isThere(standing);
+    Object.assign(standing, { heard: Date.now(), isHeard: true, isGone: false });
+    if (!wasThere) lookPrices();
   };
 
   const says = (text: string) => on.says?.(text);

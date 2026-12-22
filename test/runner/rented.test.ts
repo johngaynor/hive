@@ -229,18 +229,43 @@ test("a machine that goes on with its run after the dispatcher was off for 4 min
   assert.equal(await a.ended, 0, a.said());
 });
 
+/** Asks the dispatcher something as mini's worker does, in place of a worker, so that the test knows when. */
+const askAsMini = (home: string, port: number, method: "GET" | "POST", route: string, more: Record<string, string> = {}) =>
+  ask({ host: HOST, port, token: tokenOf(home) }, method, route, { worker: "mini", id: "another process", version: String(PROTOCOL), ...more }).end();
+
+/** Waits until the dispatcher has answered that with nothing to do. */
+async function isTold(request: ReturnType<typeof askAsMini>): Promise<void> {
+  const [answer] = await once(request, "response");
+  assert.equal(answer.statusCode, 204);
+  answer.resume();
+}
+
 test("a price that changes just before a machine that was gone asks for work counts from when it was last heard from", async (t) => {
   const { home, port, worker, began, at } = await rentedMini(t);
   at(3);
   await stopWorker(worker);
   at(7);
   setPrices(home, "120 mini\n"); // The dispatcher has no time to look at it by itself before the worker asks.
-  const request = ask({ host: HOST, port, token: tokenOf(home) }, "GET", "/work", { worker: "mini", id: "another process", version: String(PROTOCOL) }).end();
-  const [answer] = await once(request, "response");
-  assert.equal(answer.statusCode, 204);
-  answer.resume();
+  await isTold(askAsMini(home, port, "GET", "/work"));
   at(8);
   await isUp(began, 0, 3 + 5 * 2);
+});
+
+test("a machine that vanished and is then stopped by hand was last heard from when it was stopped", async (t) => {
+  const { home, port, worker, began, at } = await rentedMini(t);
+  at(3);
+  await stopWorker(worker);
+  const waits = askAsMini(home, port, "GET", "/work", { ready: "yes" });
+  await until("mini waits for a run", async () => (await miniNow())?.isConnected === true);
+  waits.destroy();
+  await until("mini has vanished", async () => (await miniNow())?.isConnected === false);
+  at(7);
+  await isTold(askAsMini(home, port, "POST", "/leave"));
+  assert.equal(savedIn(home)!.heard, began + 7 * MINUTE);
+  at(9); // 6 minutes after it vanished, and 2 after it was stopped.
+  await isTold(askAsMini(home, port, "GET", "/work"));
+  at(10);
+  await isUp(began, 0, 10);
 });
 
 test("a price that is set, changed or taken away counts within 2 seconds, and holds when the worker and the dispatcher start again", async (t) => {
