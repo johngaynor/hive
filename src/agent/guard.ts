@@ -391,6 +391,90 @@ function commandsIn(tokens: Token[]): Token[][] {
   return commands.filter((command) => command.length > 0);
 }
 
+/** The words of the shell that open a group of commands, each with the one that closes it. */
+const CLOSED_BY = new Map([["{", "}"], ["if", "fi"], ["while", "done"], ["until", "done"], ["for", "done"], ["select", "done"], ["case", "esac"]]);
+const CLOSERS = new Set(CLOSED_BY.values());
+
+/** The words of the shell with a command right after them. */
+const SHELL_WORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
+
+/** Whether the redirection gives stdin from a file, and not from a heredoc. */
+const isFromFile = (token: Token) => token.kind === "redir" && token.text.startsWith("<") && !token.text.startsWith("<<");
+
+/**
+ * The commands among the tokens, as `commandsIn` cuts them, each with whether
+ * a group around it, in brackets or braces or as a loop, an `if` or a `case`,
+ * gets its stdin from a file. Where the shell's reading isn't certain, it says
+ * that they do: a file given after a closer that has no opener here counts for
+ * every command before it.
+ */
+function partsIn(tokens: Token[]): { part: Token[]; fed: boolean }[] {
+  const parts: Token[][] = [[]];
+  const open: { closer: string; from: number }[] = []; // The groups open here, each with its first part.
+  const braces: number[] = []; // The first part of each `{` among them.
+  const change: number[] = []; // By how many more groups with a file each part is held than the one before it, so that nested groups cost no more than one pass.
+  let ended: { from: number; to: number } | null = null; // The parts of the group that the next redirection is for.
+  let leads = true; // Whether a word of the shell is read as one here.
+  let target = false; // Whether the next word is the file of a redirection.
+  const push = (closer: string, from: number) => {
+    open.push({ closer, from });
+    if (closer === "}") braces.push(from);
+  };
+  /** Closes the nearest group with this closer, and drops those opened in it. Only `esac` looks past a `case`, since `done)` in one can be a pattern. */
+  const close = (closer: string) => {
+    let from = 0;
+    while (open.length > 0) {
+      const last = open.at(-1)!;
+      if (last.closer !== closer && last.closer === "esac") break;
+      open.pop();
+      if (last.closer === "}") braces.pop();
+      if (last.closer === closer) {
+        from = last.from;
+        break;
+      }
+    }
+    ended = { from, to: parts.length - 1 };
+  };
+  for (const token of tokens) {
+    if (token.kind === "op") {
+      parts.push([]);
+      ended = null;
+      leads = true;
+      target = false;
+      if (token.text === "(") push(")", parts.length - 1);
+      else if (token.text === ")") close(")");
+      continue;
+    }
+    parts.at(-1)!.push(token);
+    if (token.kind === "redir") {
+      target = token.heredoc === undefined;
+      const group = ended as { from: number; to: number } | null; // The functions above change it, which TypeScript doesn't see.
+      if (group !== null && isFromFile(token)) {
+        change[group.from] = (change[group.from] ?? 0) + 1;
+        change[group.to] = (change[group.to] ?? 0) - 1;
+      }
+    } else if (target) {
+      target = false;
+    } else if (leads && CLOSERS.has(token.raw)) {
+      close(token.raw);
+    } else if (token.raw === "}") {
+      ended = { from: braces.at(-1) ?? 0, to: parts.length }; // zsh ends a group at this one too, and bash takes it for a plain word, so the group stays open.
+    } else {
+      ended = null;
+      const closer = leads ? CLOSED_BY.get(token.raw) : undefined;
+      if (closer !== undefined) push(closer, parts.length - 1);
+      leads = leads && (SHELL_WORDS.has(token.raw) || token.raw === "time");
+    }
+  }
+  let held = 0;
+  return parts
+    .map((part, i) => {
+      held += change[i] ?? 0;
+      return { part, fed: held > 0 };
+    })
+    .filter(({ part }) => part.length > 0);
+}
+
 const wordsOf = (tokens: Token[]) => tokens.filter((token): token is Word => token.kind === "word");
 
 /** Programs that run a command that their words name, and words of the shell that come before a command. */
@@ -452,7 +536,7 @@ function kindOf(words: Word[]): Kind | null {
 /** What `isGuarded` said of each command, so that each is judged once. A command that runs another has every run of its words judged, and each of those has its own judged again, which without this grows twice as long with each word, as in `nice nice … nice`, and the guard would answer too late. */
 const judged = new Map<string, boolean>();
 
-/** What `gitReadsOf` said of each command, by whether a command before it may have moved, so that each is read once. */
+/** What `gitReadsOf` said of each command, by whether a command before it may have moved and whether its stdin is a file, so that each is read once. */
 const readsSaid = new Map<string, string | null>();
 
 /** How many characters `isGuarded` and `gitReadsOf` may still be given for the command that `judge()` is given, which it sets. A command can name commands within commands, as a wrapper of quoted words, which the guard reads again at each level, so no shape of its words could take more of the guard's time than this. Past it, `isGuarded` says yes to all, `gitReadsOf` refuses, and `judge()` refuses the command, and says why. A guard that answers too late can't say why, and before Claude Code v2.1.295 it refuses nothing. */
@@ -536,9 +620,9 @@ function outside(word: Word, place: Place, cwd: string): boolean {
   }
 }
 
-/** Why a git command, in its words after `git` and its redirections, could read a file outside the card's folder, or null when it can't. */
-function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, moved: boolean): string | null {
-  if (redirs.some((redir) => redir.text.startsWith("<") && !redir.text.startsWith("<<"))) return "git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
+/** Why a git command, in its words after `git`, could read a file outside the card's folder, or null when it can't. `fed` is whether its stdin is a file. */
+function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed: boolean): string | null {
+  if (fed) return "git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
   let at = 0;
   while (at < rest.length && rest[at]!.text.startsWith("-")) {
     const text = rest[at]!.text;
@@ -625,14 +709,16 @@ const MOVES = new Set(["cd", "pushd", "popd"]);
  * Why the command, or one that it runs, has git read a file outside the
  * card's folder, or could, or null when nothing in it can. `moved` is whether
  * a command before it may have left the folder that the hook was told of, so
- * that a path of git diff can't be judged from there.
+ * that a path of git diff can't be judged from there. `fed` is whether the
+ * command gets its stdin from a file, by a redirection of what is around it.
  */
-function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): string | null {
-  for (const part of commandsIn(tokens)) {
+function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed = false): string | null {
+  for (const { part, fed: held } of partsIn(tokens)) {
+    const around = fed || held;
     const words = wordsOf(part);
     for (const word of words) {
       for (const inner of word.inner) {
-        const why = gitReadsOf(inner, place, cwd, moved);
+        const why = gitReadsOf(inner, place, cwd, moved, around); // The shell runs it before it redirects the command that it is in.
         if (why !== null) return why;
       }
     }
@@ -640,14 +726,18 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): st
     if (first < 0) continue;
     const name = path.basename(words[first]!.text);
     const rest = words.slice(first + 1);
+    // A redirection after words of the shell, as in `do wc -l < a`, is for the program after them.
+    const program = words.find((word) => !isAssignment(word) && !SHELL_WORDS.has(word.raw));
+    const runs = program === undefined ? "" : path.basename(program.text);
+    const stdin = around || ((runs === "git" || RUNS_ANOTHER.has(runs)) && part.some(isFromFile));
     if (name === "git") {
       if (first > 0) return `${PLAIN_GIT}.`;
-      const why = gitReadsIn(rest, part.filter((token): token is Redir => token.kind === "redir"), place, cwd, moved);
+      const why = gitReadsIn(rest, place, cwd, moved, stdin);
       if (why !== null) return why;
     } else if (RUNS_ANOTHER.has(name)) {
       if (WORDS_FROM_ELSEWHERE.has(name) && rest.some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${name}, which gives it words that hive can't see.`;
       for (const text of runBy(rest)) {
-        const why = gitReadsOf(text, place, cwd, moved);
+        const why = gitReadsOf(text, place, cwd, moved, stdin);
         if (why !== null) return why;
       }
     }
@@ -657,14 +747,14 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): st
 }
 
 /** gitReads of a command given as text, as one that a substitution or another program runs. */
-function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean): string | null {
+function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, fed: boolean): string | null {
   budget -= command.length;
   if (budget < 0) return TOO_MANY;
-  const key = `${moved ? "moved" : "here"}\n${command}`;
+  const key = `${moved ? "moved" : "here"} ${fed ? "fed" : "unfed"}\n${command}`;
   if (readsSaid.has(key)) return readsSaid.get(key)!;
   let said: string | null;
   try {
-    said = gitReads(lex(command), place, cwd, moved);
+    said = gitReads(lex(command), place, cwd, moved, fed);
   } catch {
     said = /(^|[^\w.-])git([^\w.-]|$)/.test(command) ? "hive can't read this command. Write it plainly, with each quote closed." : null;
   }
@@ -800,8 +890,9 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * `sh -c`, `env` or a substitution, it refuses a git that could read a file
  * outside the card's folder: by `--pathspec-from-file`, `-F`/`--file`,
  * `-t`/`--template` or `--no-index`, in any spelling but with `-` for stdin; by
- * a `git diff` of a path outside the folder; with stdin from a file; or with
- * `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env`, `--exec-path` or a
+ * a `git diff` of a path outside the folder; with stdin from a file, also
+ * when a group, a loop or a program around it is given that; or with `-C`,
+ * `-c`, `--git-dir`, `--work-tree`, `--config-env`, `--exec-path` or a
  * variable before it. Every other git runs in the sandbox as it is. Then it
  * takes the commands that run outside the sandbox only on their own, in the
  * forms that it knows.
