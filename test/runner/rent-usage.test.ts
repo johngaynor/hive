@@ -1,13 +1,14 @@
 // Starts hive: rent usage
 // hive rent usage sums up what the rented machines did, from the lines that the
-// dispatcher added to ~/.hive/rented.jsonl.
+// dispatcher added to ~/.hive/rented.jsonl, and says what it leaves out, also
+// the machines that were up when it last saved ~/.hive/dispatcher/up.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test as anyTest } from "node:test";
-import { usageAt } from "../../src/runner/rent-usage.ts";
+import { beforeAt, levelsAt, usageAt } from "../../src/runner/rent-usage.ts";
 import type { Stretch } from "../../src/runner/rented.ts";
 import { CLI, LIMIT, ownHome, test } from "../dispatching.ts";
 import { fakeAws } from "../fake-aws.ts";
@@ -36,11 +37,51 @@ With a run      0.00      1.00      6.50
                    -       25%       27%
 Cost           $0.00     $0.53     $3.13
 Idle cost      $0.00     $0.40     $2.28
+
+By level, in the last 30 days
+
+                                 Up (hours)   With a run     Cost   Idle cost
+a level that hive doesn't know        20.00          28%    $2.60       $1.89
+low                                    4.00          25%    $0.53       $0.40
 `;
 
-/** Each row is a line that is left out, beside those that count. */
+/** Lines of several levels, in another order than the one that they are printed in. The one of burst is from before the 30 days. */
+const LEVELS = [
+  line(ago(3), 4, 2, { cost: 1.008 }),
+  line(ago(20), 4, 0, { cost: 2, runs: 0, level: "moderate" }),
+  line(ago(40), 4, 0, { cost: 9, level: "burst" }),
+  line(ago(4), 12, 11, { cost: 6, level: "aggressive" }),
+  line(ago(3), 2, 1, { cost: 1, level: "moderate" }),
+];
+
+/** What it prints for those: moderate has the most idle cost, though aggressive was up for longer, cost more and is first by name. aggressive and low have the same to the cent, so they go by name. */
+const BY_LEVEL = `What the rented machines did
+
+               today    7 days   30 days
+Up (hours)      0.00     18.00     22.00
+With a run      0.00     14.00     14.00
+                   -       78%       64%
+Cost           $0.00     $8.01    $10.01
+Idle cost      $0.00     $1.50     $3.50
+
+By level, in the last 30 days
+
+             Up (hours)   With a run     Cost   Idle cost
+moderate           6.00          17%    $3.00       $2.50
+aggressive        12.00          92%    $6.00       $0.50
+low                4.00          50%    $1.01       $0.50
+`;
+
+/** A line from before hive kept busy, and what the command says of one. */
+const BEFORE = line(ago(3), 4, 0, { ...OLD, cost: 0.32 });
+const ONE_BEFORE = "1 stretch from before hive kept this isn't counted. It cost $0.32.\n";
+
+const STILL_UP = "Machines that are still up count once they have left.\n";
+
+/** Each row is a line that is left out, beside those that count. The command speaks only of the first. */
 const LEFT_OUT: [what: string, line: unknown][] = [
-  ["from before hive kept busy", line(ago(3), 4, 0, OLD)],
+  ["from before hive kept busy", BEFORE],
+  ["from before hive kept busy that ended before the 30 days", line(ago(40), 4, 0, OLD)],
   ["that ended before the 30 days", line(ago(40), 4, 1)],
   ["whose busy is a text", line(ago(3), 4, 0, { busy: "3600" })],
   ["whose busy is null", line(ago(3), 4, 0, { busy: null })],
@@ -64,36 +105,57 @@ function usage(...args: string[]): Promise<{ status: number | null; stdout: stri
 
 const asText = (lines: unknown[]) => lines.map((one) => `${JSON.stringify(one)}\n`).join("");
 
-/** Each row is the text of the file, or null for no file, and what the command prints. */
-const PRINTS: [what: string, text: string | null, stdout: string][] = [
-  ["the table, without the lines that don't count", `{"name":"rent-1"\n${asText([...COUNTED, ...LEFT_OUT.map(([, one]) => one)])}`, TABLE],
+/** The `up` file with a machine for each price, or for null one that isn't rented. */
+const up = (...prices: (number | null)[]) =>
+  JSON.stringify(prices.map((price, i) => ({ name: `up-${i}`, since: ago(1), heard: Date.now(), price, from: ago(1), before: 0 })));
+
+/** Each row is the text of rented.jsonl, or null for no file, what the command prints, and the text of the `up` file when there is one. */
+const PRINTS: [what: string, text: string | null, stdout: string, up?: string][] = [
+  ["both tables, and the one stretch from before, without the other lines that don't count", `{"name":"rent-1"\n${asText([...COUNTED, ...LEFT_OUT.map(([, one]) => one)])}`, `${TABLE}\n${ONE_BEFORE}`],
+  ["the levels by their idle cost and then by name", asText(LEVELS), BY_LEVEL],
+  ["that two stretches are from before", asText([...COUNTED, BEFORE, BEFORE]), `${TABLE}\n2 stretches from before hive kept this aren't counted. They cost $0.64.\n`],
+  ["that a machine is still up right under the stretch from before", asText([...COUNTED, BEFORE]), `${TABLE}\n${ONE_BEFORE}${STILL_UP}`, up(null, 0.357)],
+  ["that a machine is still up after an empty line", asText(COUNTED), `${TABLE}\n${STILL_UP}`, up(0.357)],
+  ["only the tables when no machine that is up has a price", asText(COUNTED), TABLE, up(null)],
   ["that none is counted yet with no file", null, NONE],
-  ["that none is counted yet with only lines that don't count", asText(LEFT_OUT.map(([, one]) => one)), NONE],
+  ["that none is counted yet, and the stretch from before, with only lines that don't count", asText(LEFT_OUT.map(([, one]) => one)), `${NONE}\n${ONE_BEFORE}`, up(0.357)],
+  ["that none is counted yet, and the stretch from before, also when the file of the machines that are up is damaged", asText([BEFORE]), `${NONE}\n${ONE_BEFORE}`, "{"],
 ];
 
-for (const [what, text, stdout] of PRINTS) {
+for (const [what, text, stdout, upText] of PRINTS) {
   test(`hive rent usage prints ${what}, with no dispatcher, and asks AWS nothing`, async (t) => {
     const home = ownHome(t, "exit 0");
     const calls = fakeAws(t, { says: "not to be asked" });
-    mkdirSync(path.join(home, ".hive"));
+    mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
     if (text !== null) writeFileSync(path.join(home, ".hive/rented.jsonl"), text);
+    if (upText !== undefined) writeFileSync(path.join(home, ".hive/dispatcher/up"), upText);
     assert.deepEqual(await usage(), { status: 0, stdout, stderr: "" });
     assert.deepEqual(calls(), []);
   });
 }
 
-test("hive rent usage ends with 1 and says why when the file can't be read", async (t) => {
-  const file = path.join(ownHome(t, "exit 0"), ".hive/rented.jsonl");
-  mkdirSync(file, { recursive: true }); // Which no one can read as a file, not even root.
-  assert.deepEqual(await usage(), { status: 1, stdout: "", stderr: `What the rented machines cost can't be read from ${file}: EISDIR: illegal operation on a directory, read\n` });
-});
+/** Each row is a file that can't be read, what the command says of it, and the text of rented.jsonl when that is another file. */
+const UNREADABLE: [file: string, says: string, text?: string][] = [
+  ["rented.jsonl", "What the rented machines cost can't be read from"],
+  ["dispatcher/up", "Since when the rented machines are up can't be read from", asText(COUNTED)],
+];
+
+for (const [name, says, text] of UNREADABLE) {
+  test(`hive rent usage ends with 1 and says why when ${name} can't be read`, async (t) => {
+    const hive = path.join(ownHome(t, "exit 0"), ".hive");
+    const file = path.join(hive, name);
+    mkdirSync(file, { recursive: true }); // Which no one can read as a file, not even root.
+    if (text !== undefined) writeFileSync(path.join(hive, "rented.jsonl"), text);
+    assert.deepEqual(await usage(), { status: 1, stdout: "", stderr: `${says} ${file}: EISDIR: illegal operation on a directory, read\n` });
+  });
+}
 
 test("hive rent usage with an argument is no command, so it prints the usage", async (t) => {
   ownHome(t, "exit 0");
   const { status, stdout, stderr } = await usage("today");
   assert.deepEqual([status, stdout], [2, ""]);
   assert.match(stderr, /^Usage:\n/);
-  assert.match(stderr, /\n  hive rent usage +\S/);
+  assert.match(stderr, /\n  hive rent usage +\S.*(\n {30}.*)*for each rent level/);
 });
 
 /** It is 09:00 on 14 December, by the local time of wherever the test runs. */
@@ -118,3 +180,12 @@ for (const [what, lines, ...sums] of PERIODS) {
     assert.deepEqual(got, sums);
   });
 }
+
+anyTest("a stretch over the start of the 30 days counts for its level for its part", () => {
+  assert.deepEqual(levelsAt([line(at(30, 21), 4, 2)] as Stretch[], NOW), [["low", { up: 1, busy: 0.5, cost: 1, idle: 0.5 }]]);
+});
+
+anyTest("a stretch from before over the start of the 30 days costs only its part", () => {
+  const { count, cost } = beforeAt([line(at(30, 21), 4, 0, OLD), line(at(3, 1), 2, 0, OLD), line(at(31, 1), 2, 0, OLD), line(at(3, 1), 2, 1)] as Stretch[], NOW);
+  assert.deepEqual([count, Number(cost.toFixed(6))], [2, 3]);
+});

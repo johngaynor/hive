@@ -106,11 +106,13 @@ export const USAGE = `Usage:
                               aggressive rents 10 and gives back after 10, with 1 spare among them while a run waits or a rented machine has one,
                               and off, as it is until you set another, rents none and gives each back as soon as it has no run
   hive rent level <level> --for <time>
-                              The same for a while, such as 30m or 2h, after which the level before holds again
+                              The same for a while, such as 30m or 2h, after which the level before holds again.
+                              max is only ever set so: it rents 32 at once, on spot only, whether runs wait or not, and holds them until then
   hive rent level             Say the level, until when it holds if it was set for a while, how many machines are rented,
                               and why when AWS can't be reached
   hive rent usage             Say for how many hours the rented machines were up and had a run, what they cost, and how much of that
-                              was for the time with no run, today and in the last 7 and 30 days. A machine counts once it has left
+                              was for the time with no run, today and in the last 7 and 30 days. Then say the same for each rent level,
+                              in the last 30 days. A machine counts once it has left
   hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
                               The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
