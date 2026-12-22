@@ -37,6 +37,7 @@ const WRONG: [what: string, spoil: (folder: string, t: TestContext) => void, tex
   ["hive can't tell is running, since ps fails,", (folder, t) => (t.after(lockRun(folder)!), breakPs(t)), /^Couldn't tell whether this card is running, since ps failed: ps: no more processes$/],
   ["has a damaged run", (folder) => writeFileSync(runFile(folder), '{ "factory"'), /^The run in .*hive-run\.json can't be read/],
   ["has a run that hive trips over", (folder) => writeFileSync(runFile(folder), "{}"), /^hive itself went wrong: ./],
+  ["has a worktree whose .git was replaced", (folder) => writeFileSync(path.join(folder, ".git"), `gitdir: ${path.join(folder, "theirs")}\n`), /^hive runs no git in the worktree .*\/a-card, since its \.git leads to .*\/a-card\/theirs, and should lead to .*\/\.git\/worktrees\/a-card\. /],
   ["lost its worktree, but for a folder that something made again", (folder) => (rmSync(folder, { recursive: true }), mkdirSync(`${folder}/node_modules`, { recursive: true })), null],
 ];
 

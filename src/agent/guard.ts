@@ -22,14 +22,11 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { hiveFolder } from "../files.ts";
+import { leadsAstray } from "../git/place.ts";
+import type { GitPlace } from "../git/place.ts";
 
-/** Where a session works, and what it may push. */
-export interface Place {
-  folder: string;
-  /** The git folder of `folder` as the session began. */
-  gitDir: string;
-  /** The git folder that all the repo's worktrees share, where git finds their settings and hooks, as the session began. */
-  commonDir: string;
+/** Where a session works, with its git folders as the session began, and what it may push. */
+export interface Place extends GitPlace {
   /** The card's branch, the one branch that the session may push. */
   push?: string | undefined;
 }
@@ -706,16 +703,10 @@ export function quote(text: string): string {
 }
 
 /** Whether the command runs in the session's own folder, and that still has the git folders that it began with, its own and the shared one. An agent that pointed it at others could have git run the hooks and settings there. */
-function inPlace({ folder, gitDir, commonDir }: Place, cwd: string): boolean {
+function inPlace(place: Place, cwd: string): boolean {
   try {
-    if (realpathSync(cwd) !== realpathSync(folder)) return false;
-    const dotGit = path.join(folder, ".git");
-    const named = statSync(dotGit).isDirectory() ? dotGit : path.resolve(folder, /^gitdir: (.*)$/m.exec(readFileSync(dotGit, "utf8"))![1]!.trim());
-    if (realpathSync(named) !== realpathSync(gitDir)) return false;
-    // A worktree's git folder names the shared one, where git finds the settings and hooks. A repo's own git folder is that.
-    const commondir = path.join(named, "commondir");
-    const common = statSync(commondir, { throwIfNoEntry: false }) === undefined ? named : path.resolve(named, readFileSync(commondir, "utf8").trim());
-    return realpathSync(common) === realpathSync(commonDir);
+    realpathSync(place.gitDir); // One that is gone isn't astray to leadsAstray, but no command is to run without it.
+    return realpathSync(cwd) === realpathSync(place.folder) && leadsAstray(place) === null;
   } catch {
     return false;
   }
@@ -855,7 +846,11 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
     return args.body === null ? null : { gh: ["gh", ...sub.split(" "), ...args.out], body: args.body };
   }
   if (redirs.length > 0 || words.some((word) => word.quoted)) return alone;
-  if (found === "test") return texts.slice(2).join(" ") === "--changed" || texts.slice(2).every((area) => /^\w[\w.-]*(\/\w[\w.-]*)*$/.test(area)) ? null : { deny: `Run the tests as ${TEST_FORM}.` };
+  if (found === "test") {
+    const isForm = texts.slice(2).join(" ") === "--changed" || texts.slice(2).every((area) => /^\w[\w.-]*(\/\w[\w.-]*)*$/.test(area));
+    if (!isForm) return { deny: `Run the tests as ${TEST_FORM}.` };
+    return inPlace(place, cwd) ? null : { deny: `hive test runs only in the card's own folder, not in one below it, and with the git folder that it began with. The folder is ${place.folder}.` };
+  }
   const line = texts.join(" ");
   if (found === "fetch" && line !== "git fetch origin") return { deny: `Fetch only with ${FETCH_FORM}.` };
   const pushes = place.push === undefined ? [] : ["git push origin", "git push -u origin", "git push --set-upstream origin"].map((start) => `${start} ${place.push}`);

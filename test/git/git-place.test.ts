@@ -1,0 +1,203 @@
+// Starts hive: resume, test
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { saveRun } from "../../src/card/run-file.ts";
+import { HiveError } from "../../src/error.ts";
+import { checkoutOf, git, gitAside, gitIndexed, gitRaw, gitUnasked, works } from "../../src/git/git.ts";
+import { readPull } from "../../src/git/pulls.ts";
+import { dropWorktree, makeThrowaway, makeWorktree, removeThrowaway, removeWorktree } from "../../src/git/worktree.ts";
+import { clonedRepo, commands, fakeClaude, fakeGh, newRun } from "../fake-claude.ts";
+import { asks, hive } from "../fake-cli.ts";
+
+const NOTES = path.join(process.env.HOME!, ".hive/git-places");
+
+/** The files of the notes, each with what it has. */
+const notes = () => (existsSync(NOTES) ? readdirSync(NOTES).sort().map((file) => [file, readFileSync(path.join(NOTES, file), "utf8")]) : []);
+
+/** Puts a git first on the PATH that notes the folder that it is started in. Gives back those in `folder`. */
+function notesGit(t: TestContext, folder: string): () => string[] {
+  const log = path.join(path.dirname(folder), "gits");
+  writeFileSync(log, "");
+  commands(t, { git: `pwd -P >> "${log}"\nPATH="${process.env.PATH}" exec git "$@"` });
+  return () => readFileSync(log, "utf8").split("\n").filter((at) => at === folder || at.startsWith(`${folder}/`));
+}
+
+/** A worktree of a card, with its git folders, and the shared git folder of another repo and the git folder of another worktree. */
+function cardWorktree(t: TestContext) {
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  const shared = path.join(checkout, ".git");
+  const otherWorktree = path.join(shared, "worktrees", path.basename(makeWorktree(checkout, "Another card").folder));
+  return { checkout, folder, shared, own: path.join(shared, "worktrees/a-card"), otherRepo: path.join(clonedRepo(t).checkout, ".git"), otherWorktree };
+}
+
+type Made = ReturnType<typeof cardWorktree>;
+
+/** Each row is a way that a worktree comes to lead elsewhere, how it is done, and what hive says of where it leads and where it should. */
+const REPLACED: [what: string, replace: (made: Made) => void, says: (made: Made) => string][] = [
+  [".git names the git folder of another repo", ({ folder, otherRepo }) => writeFileSync(path.join(folder, ".git"), `gitdir: ${otherRepo}\n`), ({ own, otherRepo }) => `its .git leads to ${otherRepo}, and should lead to ${own}.`],
+  [".git names the git folder of another worktree", ({ folder, otherWorktree }) => writeFileSync(path.join(folder, ".git"), `gitdir: ${otherWorktree}\n`), ({ own, otherWorktree }) => `its .git leads to ${otherWorktree}, and should lead to ${own}.`],
+  [
+    ".git names a folder in the worktree that only a space tells from the right one",
+    ({ folder, own, otherRepo }) => {
+      const fake = path.join(folder, ` ${own}`);
+      mkdirSync(path.dirname(fake), { recursive: true });
+      renameSync(otherRepo, fake);
+      writeFileSync(path.join(folder, ".git"), `gitdir:  ${own}\n`);
+    },
+    ({ folder, own }) => `its .git leads to ${path.join(folder, ` ${own}`)}, and should lead to ${own}.`,
+  ],
+  [".git is a git folder", ({ folder, otherRepo }) => (rmSync(path.join(folder, ".git")), renameSync(otherRepo, path.join(folder, ".git"))), ({ own }) => `its .git is a git folder itself, and should lead to ${own}.`],
+  [".git is gone", ({ folder }) => rmSync(path.join(folder, ".git")), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
+  ["commondir names the git folder of another repo", ({ own, otherRepo }) => writeFileSync(path.join(own, "commondir"), `${otherRepo}\n`), ({ shared, otherRepo }) => `the commondir of its git folder leads to ${otherRepo}, and should lead to ${shared}.`],
+];
+
+/** Each way that hive has into git. */
+const WAYS: [name: string, run: (folder: string) => unknown][] = [
+  ["git", (folder) => git(folder, "status")],
+  ["git, for a command that runs no hook", (folder) => git(folder, "rev-parse", "HEAD")],
+  ["gitRaw", (folder) => gitRaw(folder, {}, "status")],
+  ["gitIndexed", (folder) => gitIndexed(folder, path.join(path.dirname(folder), "index"), "write-tree")],
+  ["gitUnasked", (folder) => gitUnasked(folder, 10_000, "status")],
+  ["gitAside", (folder) => gitAside(folder, {}, "status")],
+  ["works", (folder) => works(folder, "rev-parse", "HEAD")],
+  ["checkoutOf", (folder) => checkoutOf(folder)],
+  ["gh, which runs git itself", (folder) => readPull({ folder, branch: "card/a-card" })],
+];
+
+for (const [what, replace, says] of REPLACED) {
+  test(`when ${what}, hive starts no git in the worktree, and says how to put it right`, async (t) => {
+    fakeGh(t).set({});
+    const made = cardWorktree(t);
+    const { folder, own, shared } = made;
+    const below = path.join(folder, "src");
+    mkdirSync(path.join(below, ".git"), { recursive: true }); // Git passes by one that is no git folder.
+    const [dotGit, commondir] = [path.join(folder, ".git"), path.join(own, "commondir")];
+    const before = notes();
+    replace(made);
+    const gits = notesGit(t, folder);
+    let said = "";
+    for (const [name, run] of WAYS) {
+      for (const at of [folder, below]) {
+        await assert.rejects(
+          async () => run(at),
+          (error) => {
+            assert.ok(error instanceof HiveError, `${name} in ${at}: ${String(error)}`);
+            said = error.message;
+            assert.ok(said.startsWith(`hive runs no git in the worktree ${folder}, since ${says(made)} `), said);
+            return true;
+          },
+          `${name} in ${at}`,
+        );
+      }
+    }
+    assert.deepEqual(gits(), []);
+    assert.ok(!said.includes("\n"), "it is one line, as the watch lists it");
+    assert.deepEqual(notes(), before, "the note stays as it was");
+
+    // What it says to do puts it right.
+    const [, file, line] = /make (.*) a file with only this line: "(.*?)"/.exec(said)!;
+    assert.equal(file, what.startsWith("commondir") ? commondir : dotGit);
+    rmSync(file!, { recursive: true, force: true });
+    writeFileSync(file!, `${line}\n`);
+    assert.equal(git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir"), shared);
+    assert.notDeepEqual(gits(), [], "the git that notes where it starts is the one that runs");
+  });
+}
+
+for (const args of [["resume"], ["test"], ["test", "--changed"]]) {
+  test(`hive ${args.join(" ")} fails in a worktree whose .git was replaced, and starts nothing`, (t) => {
+    const claude = fakeClaude(t, [asks]);
+    const made = cardWorktree(t);
+    const { folder, own, otherRepo } = made;
+    saveRun(newRun("A card", folder));
+    writeFileSync(path.join(folder, "justfile"), "test *areas:\n    touch ran\n");
+    writeFileSync(path.join(folder, ".git"), `gitdir: ${otherRepo}\n`);
+    const gits = notesGit(t, folder);
+    const { status, stdout, stderr } = hive(folder, ...args);
+    assert.deepEqual([status, stdout], [1, ""]);
+    assert.ok(stderr.startsWith(`hive runs no git in the worktree ${folder}, since its .git leads to ${otherRepo}, and should lead to ${own}. `), stderr);
+    assert.deepEqual([gits(), claude.calls().length, existsSync(path.join(folder, "ran"))], [[], 0, false]);
+  });
+}
+
+const gitDirIn = (folder: string) => git(folder, "rev-parse", "--path-format=absolute", "--git-dir");
+
+test("a worktree with no note works as before, also when its .git was replaced, and gets none", (t) => {
+  const { checkout } = clonedRepo(t);
+  const other = path.join(clonedRepo(t).checkout, ".git");
+  const before = notes();
+  const byHand = path.join(path.dirname(checkout), "by-hand");
+  git(checkout, "worktree", "add", "--quiet", "--detach", byHand);
+  const { folder } = makeWorktree(checkout, "A card"); // As one that an older hive made, once its note is gone.
+  for (const [file] of notes()) if (!before.some(([had]) => had === file)) rmSync(path.join(NOTES, file!));
+  for (const at of [byHand, folder]) {
+    assert.equal(gitDirIn(at), path.join(checkout, ".git/worktrees", path.basename(at)));
+    writeFileSync(path.join(at, ".git"), `gitdir: ${other}\n`);
+    assert.equal(gitDirIn(at), other);
+  }
+  assert.deepEqual(notes(), before);
+});
+
+/** Each row is how a worktree is made and removed, and whether its note goes with it. */
+const REMOVED: [what: string, make: (checkout: string, folder: string) => unknown, remove: (checkout: string, folder: string) => unknown, goes: boolean][] = [
+  ["removeWorktree", (checkout) => makeWorktree(checkout, "A card"), (_, folder) => removeWorktree({ folder, branch: "card/a-card" }, git(folder, "rev-parse", "HEAD")), true],
+  ["dropWorktree", (checkout) => makeWorktree(checkout, "A card"), (_, folder) => dropWorktree(folder), true],
+  ["removeThrowaway", (checkout, folder) => makeThrowaway(checkout, folder, "HEAD"), (checkout, folder) => removeThrowaway(checkout, folder), true],
+  ["a person's git", (checkout) => makeWorktree(checkout, "A card"), (checkout, folder) => (git(checkout, "worktree", "remove", folder), git(checkout, "branch", "-D", "card/a-card"), null), false],
+];
+
+for (const [what, make, remove, goes] of REMOVED) {
+  for (const again of ["hive", "hand"]) {
+    test(`a worktree that ${what} removed ${goes ? "leaves no note, and " : ""}works when it is made again by ${again}`, (t) => {
+      const { checkout } = clonedRepo(t);
+      const folder = path.join(`${checkout}-worktrees`, "a-card");
+      const before = notes();
+      make(checkout, folder);
+      assert.equal(notes().length, before.length + 1, "it is noted");
+      assert.equal(remove(checkout, folder), null);
+      assert.equal(existsSync(folder), false);
+      if (goes) assert.deepEqual(notes(), before);
+      if (again === "hive") make(checkout, folder);
+      else git(checkout, "worktree", "add", "--quiet", "--detach", folder);
+      assert.equal(gitDirIn(folder), path.join(checkout, ".git/worktrees/a-card"));
+    });
+  }
+}
+
+test("hive notes a worktree over the note of an older one in its place, whose git folder was another", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, "A card");
+  git(checkout, "worktree", "remove", folder);
+  git(checkout, "branch", "-D", "card/a-card");
+  git(checkout, "worktree", "add", "--quiet", "--detach", path.join(path.dirname(checkout), "elsewhere/a-card")); // It takes the name that git gave the first one.
+  makeWorktree(checkout, "A card");
+  assert.equal(gitDirIn(folder), path.join(checkout, ".git/worktrees/a-card1"));
+});
+
+test("a worktree that hive fails to finish leaves no note", (t) => {
+  const { checkout } = clonedRepo(t);
+  const before = notes();
+  let noted = 0;
+  const designs = {
+    get system(): never {
+      noted = notes().length;
+      throw new Error("no design");
+    },
+  };
+  assert.throws(() => makeWorktree(checkout, "A card", () => designs), /no design/);
+  assert.equal(noted, before.length + 1, "it was noted by then");
+  assert.deepEqual(notes(), before);
+});
+
+test("hive runs no git in a worktree whose note can't be read", (t) => {
+  const { checkout } = clonedRepo(t);
+  const before = new Set(notes().map(([file]) => file));
+  const { folder } = makeWorktree(checkout, "A card");
+  const file = path.join(NOTES, notes().find(([name]) => !before.has(name))![0]!);
+  writeFileSync(file, "{");
+  assert.throws(() => works(folder, "status"), (error) => error instanceof HiveError && error.message.startsWith(`hive runs no git in ${folder}, since its note of where the git folder is, ${file}, can't be read: `));
+});

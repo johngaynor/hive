@@ -1,0 +1,149 @@
+// Notes where the git folders of a worktree are as hive makes it, and refuses to
+// go on there once the worktree leads to others. Whoever can write the
+// worktree's .git could otherwise have hive's git, which runs outside every
+// sandbox, obey the settings of a git folder of their own. The notes are in
+// ~/.hive, where nothing in a sandbox can write. This only reads files, and
+// starts no git.
+
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { HiveError, saidBy } from "../error.ts";
+import { hiveFolder, read, save } from "../files.ts";
+
+/** A checkout and its git folders, as they are to be. */
+export interface GitPlace {
+  folder: string;
+  /** Its own git folder. */
+  gitDir: string;
+  /** The one that all the repo's worktrees share, where git finds their settings and hooks. */
+  commonDir: string;
+}
+
+/** The file that leads elsewhere than it is to, and where, or null when it leads nowhere. */
+export interface Astray {
+  file: ".git" | "commondir";
+  to: string | null;
+}
+
+/** The folder of ~/.hive that has the notes. */
+const PLACES = "git-places";
+
+/** Notes where the worktree in `folder`, which hive has just made, has its git folders, over any older note. Only what makes a worktree may call it, since a .git that was replaced later would be noted as the right one. */
+export function notePlace(folder: string): void {
+  const gitDir = gitDirOf(folder);
+  const place: GitPlace = { folder: real(folder), gitDir: real(gitDir), commonDir: real(commonDirOf(gitDir)) };
+  hiveFolder(PLACES);
+  save(noteOf(place.folder), `${JSON.stringify(place, null, 2)}\n`);
+}
+
+/** Removes the note of the worktree that was in `folder`, if there is one. */
+export function forgetPlace(folder: string): void {
+  rmSync(noteOf(realOrGone(folder)), { force: true });
+}
+
+/**
+ * Throws a HiveError when `folder` is in a worktree that hive noted, and that no
+ * longer leads to its git folders. It goes by the nearest folder upwards with a
+ * note, whatever .git is on the way there, since git passes by one that it can't
+ * use. A worktree with no note is let be, and gets none. So is a folder that
+ * can't be entered, where no git can start either.
+ */
+export function checkPlace(folder: string): void {
+  let at: string;
+  try {
+    at = real(folder);
+    lstatSync(path.join(at, ".git"), { throwIfNoEntry: false });
+  } catch {
+    return;
+  }
+  for (; ; at = path.dirname(at)) {
+    const place = notedIn(at);
+    if (place !== null) {
+      const astray = leadsAstray(place);
+      if (astray !== null) throw new HiveError(refusal(place, astray));
+      return;
+    }
+    if (path.dirname(at) === at) return;
+  }
+}
+
+/**
+ * Which file has the checkout lead to other git folders than those of `place`, or
+ * null when none does. One whose .git still names its own git folder, where that
+ * is gone or can't be opened, isn't astray: git can't use it either.
+ */
+export function leadsAstray({ folder, gitDir, commonDir }: GitPlace): Astray | null {
+  const named = tried(() => gitDirOf(folder));
+  if (named === null) return { file: ".git", to: null };
+  const own = tried(() => real(named));
+  if (own === null && named === gitDir) return null;
+  if (own === null || own !== tried(() => real(gitDir))) return { file: ".git", to: named };
+  const common = tried(() => commonDirOf(named));
+  const shared = common === null ? null : tried(() => real(common));
+  return shared !== null && shared === tried(() => real(commonDir)) ? null : { file: "commondir", to: common };
+}
+
+/** What to say of a worktree that leads astray, on one line, since the watch lists it so. */
+function refusal({ folder, gitDir, commonDir }: GitPlace, { file, to }: Astray): string {
+  const { whose, at, should, line } =
+    file === ".git"
+      ? { whose: "its .git", at: path.join(folder, ".git"), should: gitDir, line: `gitdir: ${gitDir}` }
+      : { whose: "the commondir of its git folder", at: path.join(gitDir, "commondir"), should: commonDir, line: commonDir };
+  const leads = to === null ? "leads to no git folder" : to === at ? "is a git folder itself" : `leads to ${to}`;
+  return `hive runs no git in the worktree ${folder}, since ${whose} ${leads}, and should lead to ${should}. Something has changed it since hive made the worktree, and git would obey the settings there. To put it right, make ${at} a file with only this line: "${line}". If you changed it yourself, as with git worktree repair after you moved the repo, remove hive's note of where it led instead: "${noteOf(folder)}".`;
+}
+
+/** The note of the worktree in `folder`, a real path, or null when it has none. */
+function notedIn(folder: string): GitPlace | null {
+  const file = noteOf(folder);
+  try {
+    const text = read(file);
+    return text === null ? null : { ...(JSON.parse(text) as GitPlace), folder };
+  } catch (error) {
+    throw new HiveError(`hive runs no git in ${folder}, since its note of where the git folder is, ${file}, can't be read: ${saidBy(error)}`);
+  }
+}
+
+/** The file with the note of the worktree in `folder`, a real path. */
+function noteOf(folder: string): string {
+  return path.join(homedir(), ".hive", PLACES, `${createHash("sha256").update(folder).digest("hex")}.json`);
+}
+
+/** The git folder that the .git of `folder` is or names. */
+function gitDirOf(folder: string): string {
+  const dotGit = path.join(folder, ".git");
+  if (statSync(dotGit).isDirectory()) return dotGit;
+  return path.resolve(folder, lineOf(dotGit, "gitdir: "));
+}
+
+/** The shared git folder that the git folder `gitDir` names. A repo's own names none, and is that itself. */
+function commonDirOf(gitDir: string): string {
+  const file = path.join(gitDir, "commondir");
+  return statSync(file, { throwIfNoEntry: false }) === undefined ? gitDir : path.resolve(gitDir, lineOf(file, ""));
+}
+
+/** What the file has after `start`, just as git takes it: all of it but the ends of lines at its end. Git keeps a space there, so that it names another folder. */
+function lineOf(file: string, start: string): string {
+  const text = readFileSync(file, "utf8");
+  const rest = text.slice(start.length).replace(/[\r\n]+$/, "");
+  if (!text.startsWith(start) || rest === "") throw new Error(`${file} names no folder`);
+  return rest;
+}
+
+const real = (folder: string) => realpathSync.native(folder);
+
+/** The real path of a folder, or what it was when the folder is gone. */
+function realOrGone(folder: string): string {
+  return tried(() => real(folder)) ?? (path.dirname(folder) === folder ? folder : path.join(realOrGone(path.dirname(folder)), path.basename(folder)));
+}
+
+/** What `find` gives, or null when it fails. */
+function tried(find: () => string): string | null {
+  try {
+    return find();
+  } catch {
+    return null;
+  }
+}

@@ -15,6 +15,7 @@ all:
   - src/card/log.ts
   - src/git/code.ts
   - src/git/git.ts
+  - src/git/place.ts
   - src/git/worktree.ts
 
 # Many tests start src/cli.ts as a process of its own, so their imports don't

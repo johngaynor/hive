@@ -13,6 +13,7 @@ import { HiveError, saidBy } from "../error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { fileOf, git, gitAside, gitRaw, works } from "./git.ts";
+import { forgetPlace, notePlace } from "./place.ts";
 import { isStarting, readRun } from "../card/run-file.ts";
 
 export interface Worktree {
@@ -67,12 +68,13 @@ export function makeWorktree(checkout: string, card: string, designsOf?: (latest
   attempt(`Couldn't make a worktree at ${folder}`, () => {
     try {
       git(checkout, "worktree", "add", "--quiet", folder, branch);
+      notePlace(folder); // Before any git runs there, which an older worktree's note would refuse.
       copyDesigns(folder, designs); // So that the designs are there before the first step looks.
       copyKeptDesign(folder, card); // And those of the card that this one is a part of.
       copyOwnDesign(folder, card); // And those that a chat saved for the card's own issue.
     } catch (error) {
       const clear = [
-        () => git(checkout, "worktree", "remove", "--force", folder),
+        () => (git(checkout, "worktree", "remove", "--force", folder), forgetPlace(folder)),
         () => git(checkout, "branch", "--quiet", "-D", branch),
         () => rmdirSync(path.dirname(folder)), // Unless it holds other cards.
       ];
@@ -237,6 +239,7 @@ export function removeWorktree({ folder, branch }: Worktree, commit: string): st
     // The lease has origin refuse when someone pushes meanwhile. No code is pushed, so the repo's pre-push hook, which hive's git doesn't run, would have nothing to check.
     if (there !== "") git(repo, "push", "--quiet", "--no-verify", `--force-with-lease=refs/heads/${branch}:${commit}`, "origin", `:refs/heads/${branch}`);
     git(repo, "worktree", "remove", folder);
+    forgetPlace(folder);
     git(repo, "branch", "--quiet", "-D", branch); // GitHub has its commits. After a squash, -d would refuse.
     if (ours) git(repo, "update-ref", "-d", `refs/remotes/origin/${branch}`); // Git keeps this one when GitHub deleted the branch.
     return null;
@@ -269,6 +272,7 @@ export function dropWorktree(folder: string): string | null {
   if (held !== null) return held;
   try {
     git(repo, "worktree", "remove", folder);
+    forgetPlace(folder);
     if (tip !== "") git(repo, "branch", "--quiet", "-D", branch);
     return null;
   } catch (error) {
@@ -283,7 +287,10 @@ export function throwawayOf(checkout: string, name: string): string {
 
 /** Makes a worktree in `folder` at `commit`, on no branch. What a failure leaves of it is for removeThrowaway too. */
 export function makeThrowaway(checkout: string, folder: string, commit: string): void {
-  attempt(`Couldn't make a worktree at ${folder}`, () => git(checkout, "worktree", "add", "--quiet", "--detach", folder, commit));
+  attempt(`Couldn't make a worktree at ${folder}`, () => {
+    git(checkout, "worktree", "add", "--quiet", "--detach", folder, commit);
+    notePlace(folder);
+  });
 }
 
 /** How often a git that a signal ended is run again, as by a Ctrl-C while the worktree goes. */
@@ -296,6 +303,7 @@ export function removeThrowaway(checkout: string, folder: string, tries = MOST_R
     const isListed = git(checkout, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${folder}`);
     // Forced twice, as git takes a worktree that it was stopped in the middle of making for a locked one.
     if (isListed) git(checkout, "worktree", "remove", "--force", "--force", folder);
+    forgetPlace(folder);
   } catch (error) {
     if (tries > 1 && (error as { signal?: string | null }).signal) return removeThrowaway(checkout, folder, tries - 1);
     return saidBy(error);
