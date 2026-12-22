@@ -105,7 +105,8 @@ const ANSWERS: [what: string, answer: { status: number; body?: string } | null, 
 for (const [what, answer, says] of ANSWERS) {
   test(`a dispatcher that ${what} is told of, and the watch goes on`, async (t) => {
     await fakeDispatcher(t, (to) => answer !== null && to.writeHead(answer.status).end(answer.body));
-    await assert.rejects(standsHere(500), (error: Error) => says.test(error.message));
+    // Only the case that waits for the limit has a short one. The fake runs in this process, so a stall of it could use up a short limit before the answer comes.
+    await assert.rejects(standsHere(answer === null ? 500 : undefined), (error: Error) => says.test(error.message));
     if (answer === null) return; // The watch would wait for 5 seconds.
     fakeGh(t);
     const stands = await pass(newWatch(clonedRepo(t).checkout));
