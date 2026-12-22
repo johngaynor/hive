@@ -67,7 +67,7 @@ async function guardOutput(args: string[], cwd: string, input: object): Promise<
   let printed = "";
   child.stdout.on("data", (data: Buffer) => (printed += data.toString()));
   child.stderr.on("data", (data: Buffer) => (printed += data.toString()));
-  // Claude Code runs a command that its hook never answers for, so a guard that takes too long lets it through.
+  // Claude Code refuses a command that the guard takes too long to answer for, and before v2.1.295 it runs it. Either way, the guard is to answer in time.
   let late = false;
   const timer = globalThis.setTimeout(() => {
     late = true;
@@ -169,7 +169,7 @@ const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promi
 ];
 
 for (const [what, run, outside] of SANDBOXES) {
-  test(`the commands of ${what} run in the sandbox, which the repo's settings can't loosen, and only those that need a sign-in run outside it`, async (t) => {
+  test(`the commands of ${what} run in the sandbox, which the repo's settings can't loosen, and only those that need a sign-in run outside it, and a guard that fails has its command refused`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
     const loose = {
       enabled: false,
@@ -182,7 +182,9 @@ for (const [what, run, outside] of SANDBOXES) {
     };
     commitToOrigin(".claude/settings.json", JSON.stringify({ sandbox: loose }));
     const { args, cwd } = await run(t, checkout);
-    const { sandbox } = settingsIn(args);
+    const { sandbox, hooks } = settingsIn(args);
+    const guards = (hooks.PreToolUse as { matcher: string; hooks: { onFailure?: string }[] }[]).filter(({ matcher }) => matcher === "Bash|Monitor");
+    assert.deepEqual(guards.map((entry) => entry.hooks.map(({ onFailure }) => onFailure)), [["block"]], "Claude Code refuses the command when the guard fails");
     const shared = path.join(checkout, ".git");
     const { filesystem, ...rest } = sandbox;
     assert.deepEqual(rest, { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, excludedCommands: outside });
