@@ -13,6 +13,7 @@ import { setTimeout } from "node:timers/promises";
 import { HiveError } from "../../src/error.ts";
 import { giveBack } from "../../src/runner/instances.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
+import { standsHere } from "../../src/runner/stands.ts";
 import { CLI, NAMED, hasBegun, letEnd, otherComputer, ownHome, portOf, startDispatcher, startNamed, startWorker, test, tokenOf, until } from "../dispatching.ts";
 import { fakeAws } from "../fake-aws.ts";
 import type { AwsAnswer, AwsCall } from "../fake-aws.ts";
@@ -115,8 +116,10 @@ test("hive rent down waits until the machine's run has ended, terminates its ins
 
   startWorker(machine, portOf(home), "ubuntu@rent-1");
   await until("the new rent-1 takes runs", () => takes() === 2);
+  await until("the dispatcher has read that rent-1 is on again", async () => (await standsHere())!.machines.some(({ name, isOff }) => name === "ubuntu@rent-1" && isOff === false)); // Until then every machine is off, and it would end the run at once.
   const c = startNamed(t, "c");
-  await until("c runs on rent-1", () => hasBegun(machine.home, "c"));
+  await until("c runs on rent-1, or has ended", () => hasBegun(machine.home, "c") || c.process.exitCode !== null);
+  assert.ok(hasBegun(machine.home, "c"), c.said());
   letEnd(machine.home, "c");
   assert.equal(await c.ended, 0, c.said());
   if (runs.length > 1) {
@@ -242,7 +245,9 @@ const UNREADABLE: [what: string, file: string, which: string, workers: () => obj
   ["held can't be read, and AWS refuses", "held", "rent-1", () => [free()], true, [], (file) => `${REFUSED}rent-1 wasn't given back. It is switched on again. ${unheld(file)}\n`, ["i-01"], []],
   ["off can't be read", "off", "rent-1", () => [worker("ubuntu@rent-1", "idle", true, false)], false, [], (file) => `Which machines are switched off can't be told, since ${file} can't be read: EISDIR: illegal operation on a directory, read\nrent-1 wasn't given back.\n`, [], null],
   ["off can't be written", "off.new", "rent-1", () => [worker("ubuntu@rent-1", "idle")], false, [], (file) => `EISDIR: illegal operation on a directory, open '${file}'\nrent-1 wasn't given back.\n`, [], []],
+  ["the dispatcher's token can't be read", "own-token", "rent-1", () => [worker("ubuntu@rent-1", "busy")], false, [], (file) => `${unreached(file)}\nrent-1 wasn't given back.\n`, [], []],
 ];
+const unreached = (file: string) => `The dispatcher can't be reached, since one of its files in ${path.dirname(file)} can't be read: EISDIR: illegal operation on a directory, read`;
 const unheld = (file: string) => `Whether it is held can't be told, since ${file} can't be read: EISDIR: illegal operation on a directory, read`;
 
 for (const [what, file, which, workers, refuses, stdout, stderr, ids, off] of UNREADABLE) {
@@ -255,6 +260,7 @@ for (const [what, file, which, workers, refuses, stdout, stderr, ids, off] of UN
     assert.deepEqual({ ...ended, stdout: ended.stdout.split("\n").filter(Boolean).sort() }, { status: 1, stdout, stderr: stderr(folder) });
     assert.deepEqual(terminated(calls()).sort(), ids);
     if (off !== null) assert.deepEqual(offNow(), off);
+    if (file === "own-token") assert.ok(!existsSync(dispatcherFile("off")), "it was never switched off");
   });
 }
 
@@ -485,6 +491,29 @@ for (const holds of [true, false]) {
     assert.ok(Date.now() - gone >= 450, `it ended after ${Date.now() - gone} ms`);
     assert.deepEqual([failure, said, terminated(calls())], holds ? [`${NOT_BACK}\nrent-1 wasn't given back. It gets test runs again.`, [WAITING], []] : [null, [WAITING, GAVE], ["i-01"]]);
     assert.deepEqual(offNow(), []);
+  });
+}
+
+for (const isBack of [true, false]) {
+  test(`when the dispatcher's token can't be read while hive waits, the machine is ${isBack ? "given back once it can be read again and the run has ended" : "kept once the time for it has passed, and hive says why"}`, async (t) => {
+    let calls = (): AwsCall[] => [];
+    let isOver = false;
+    await answering(t, () => (terminated(calls()).length > 0 ? [] : isOver ? FREE() : HAS()));
+    calls = fakeAws(t, { prints: SOME });
+    const said: string[] = [];
+    const giving = giveBackHere({ patience: isBack ? 60_000 : 500 }, said).then(() => null, (error: Error) => error.message);
+    await until("it waits for the run", () => said.length > 0);
+    const token = dispatcherFile("own-token");
+    mkdirSync(token);
+    if (isBack) {
+      await setTimeout(300);
+      isOver = true;
+      rmSync(token, { recursive: true });
+    }
+    const failure = await giving;
+    const why = unreached(token);
+    assert.deepEqual([failure, said, terminated(calls())], isBack ? [null, [WAITING, GAVE], ["i-01"]] : [`${why}\nrent-1 wasn't given back. It still gets no test runs, and can't be switched on: ${why}. hive machine on ubuntu@rent-1 does that later.`, [WAITING], []]);
+    assert.deepEqual(offNow(), isBack ? [] : ["ubuntu@rent-1"]);
   });
 }
 

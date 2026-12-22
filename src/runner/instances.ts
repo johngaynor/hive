@@ -144,12 +144,21 @@ async function switchedOff(name: string, { stop, every = EVERY, patience = PATIE
       }
       if (stands !== null || !isAround()) return null;
     } catch (error) {
-      if (!(error instanceof HiveError) || dispatcherHere() !== null) throw error; // Otherwise the dispatcher has ended since it was asked, and the next look says whether it is starting again.
+      if (!(error instanceof HiveError) || !hasEnded()) throw error; // Otherwise the dispatcher has ended since it was asked, and the next look says whether it is starting again.
     }
     if (Date.now() >= end) throw notBack(patience);
     await pause(every, stop);
   }
   return null;
+}
+
+/** Whether no dispatcher can be asked now. When one of its files can't be read, that isn't known, and what went wrong before is still what to say. */
+function hasEnded(): boolean {
+  try {
+    return dispatcherHere() === null;
+  } catch {
+    return false;
+  }
 }
 
 /** Whether a dispatcher that couldn't be asked just now is there all the same: it holds its lock, or it did something so short ago that it may only have let go of that to start again. */
