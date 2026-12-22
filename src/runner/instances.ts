@@ -305,6 +305,12 @@ const NAMES = Array.from({ length: 32 }, (_, i) => `rent-${i + 1}`);
 /** The name of the worker on a rented machine, by the machine's name. */
 export const workerOn = (name: string) => `ubuntu@${name}`;
 
+/** The name of the rented machine that the worker is on, by the dispatcher's name for the worker, or null when that is none that hive gives. It goes by the exact text and not by bare(), so that a machine of the user's own never passes for a rented one. */
+export function rentedNameOf(worker: string): string | null {
+  const name = worker.slice(worker.lastIndexOf("@") + 1);
+  return NAMES.includes(name) ? name : null;
+}
+
 /** The codes with which AWS says that it has no room for a machine now, or that the spot quota is used up. */
 const NO_ROOM = ["InsufficientInstanceCapacity", "MaxSpotInstanceCountExceeded"];
 

@@ -2,7 +2,8 @@
 // the level that the user set. At max, it rents them whether runs wait or not, and
 // gives none back for being idle. The dispatcher has it look every second, and says
 // which runs wait and how the workers stand. It goes by the machines that AWS
-// lists, so that a dispatcher that starts again knows those of the one before.
+// lists, so that a dispatcher that starts again knows those of the one before. It
+// tells the dispatcher which those are, which then lists the others no more.
 //
 // Nothing here holds up the dispatcher or ends it: what fails is said once, and
 // tried again later. Neither is so for a launch at max that fails once the level
@@ -162,8 +163,8 @@ export interface Scaler {
   stop: () => Promise<void>;
 }
 
-/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
-export function openScaler(facts: () => Facts | null, says: (text: string) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
+/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
+export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
   /** Since when it has noted which workers are connected, with no sleep between. */
   let began = Date.now();
   const stopping = new AbortController();
@@ -299,6 +300,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     }
     const now = facts();
     if (now === null || signal.aborted) return;
+    listed(instances.map(({ name }) => name));
     const machines = machinesIn(instances);
     const before = rented;
     [rented, isListed] = [machines.map(({ name }) => name), true];

@@ -19,7 +19,8 @@
 //
 // It tells each hive test that waits its place in line, and whoever asks on this
 // computer how the workers stand, and how far the run of each is, as the marks in
-// its output say. One that has gone is told of until it is back.
+// its output say. One that has gone is told of until it is back, or until AWS
+// lists its machine no more when that was a rented one.
 //
 // It also notes what it did, for the Dispatcher tab in Herdr: what became of each
 // run and of each worker. It decides nothing by that.
@@ -53,6 +54,7 @@ import { hasShown, noteShown, readShown, toolsIn } from "./shown.ts";
 import { inTierOrder, isOf, tierIn, tierLines, tiersText } from "./tiers.ts";
 import { pricesIn, pricesText } from "./prices.ts";
 import { costOf, openTimes } from "./rented.ts";
+import { rentedNameOf } from "./instances.ts";
 import { openScaler } from "./scaler.ts";
 import type { Facts, WorkerFact } from "./scaler.ts";
 
@@ -161,7 +163,7 @@ interface Take {
   stop: () => void;
 }
 
-/** A worker, under its name. One that has gone stays until it asks again or the dispatcher ends. */
+/** A worker, under its name. One that has gone stays until it asks again or the dispatcher ends, but for one on a rented machine that was given back. */
 interface Standing {
   /** Tells its process from another one with the same name. */
   id: string;
@@ -850,7 +852,18 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       getsNone: (name) => isOff(name) || held.some((one) => isOf(one, name)),
     };
   };
-  const scaler = openScaler(rentFacts, says, on.looked);
+  /** Takes each worker out that has gone and whose rented machine isn't one of `there`, which AWS lists, since it was given back. Its tier, its price and what it has cost stay. */
+  const dropGivenBack = (there: string[]) => {
+    const dropped = new Set<string>();
+    for (const [worker, { isGone }] of [...workers]) {
+      const name = rentedNameOf(worker);
+      if (!isGone || name === null || there.includes(name)) continue;
+      workers.delete(worker);
+      dropped.add(name); // Two workers can be on one machine.
+    }
+    for (const name of dropped) says(`${name} was given back, so it is listed no more.`);
+  };
+  const scaler = openScaler(rentFacts, says, dropGivenBack, on.looked);
   let rentsNoMore = Promise.resolve();
 
   return {
