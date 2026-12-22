@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { readEnded } from "../../src/routine/ended.ts";
 import { runRoutine } from "../../src/routine/routine.ts";
-import { API_KEY, answered, clonedRepo, commands, fakeClaude, fakeKeychain, inSpace, linkSecondRepo, ownSpaceFolder, setAccount, setBilling, setEnv, swap } from "../fake-claude.ts";
+import { API_KEY, answered, clonedRepo, commands, event, fakeClaude, fakeKeychain, inSpace, linkSecondRepo, ownSpaceFolder, setAccount, setBilling, setEnv, subagentEvent, subagentStarted, swap } from "../fake-claude.ts";
 import { FLAKY, cutShortIn, endedIn, hive, numbered, stateOf, testing } from "./routine-shared.ts";
 
 test("hive do from the folder of a space with one repo does the routine on that repo, as from its main folder", (t) => {
@@ -161,6 +161,15 @@ test("a routine's agent works at the effort that its spec gives", async (t) => {
   assert.equal(report?.problem, null);
   const args = readFileSync(path.join(folder, "args"), "utf8").split("\n");
   assert.deepEqual(args.filter((arg) => arg.startsWith("--effort")), ["--effort=low"]);
+});
+
+test("a line on what a subagent of a routine's agent does starts with its description", async (t) => {
+  const use = { type: "tool_use", name: "Bash", input: { command: "git log" } };
+  fakeClaude(t, [[subagentStarted("one", "Read the docs"), subagentEvent("one", "Read the docs", "assistant", use), event("assistant", use), answered("s1", { report: "Found.", card: null })].join("")]);
+  const seen: string[] = [];
+  const report = await runRoutine(FLAKY, clonedRepo(t).checkout, { doing: (line) => seen.push(line) });
+  assert.equal(report?.problem, null);
+  assert.deepEqual(seen, ["[Read the docs] Bash git log", "Bash git log"]);
 });
 
 test("the agent of a routine with x-pulls is given that many merged pull requests, which hive reads with gh before it starts, a file each that git ignores, and told where they are", async (t) => {

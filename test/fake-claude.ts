@@ -947,6 +947,16 @@ export function event(type: "assistant" | "user", ...content: object[]): string 
   return `${JSON.stringify({ type, message: { content } })}\n`;
 }
 
+/** What claude prints when the call `id` of the Agent tool starts a subagent, or with another `type`, a task of that type. */
+export function subagentStarted(id: string, description: string, type = "local_agent"): string {
+  return `${JSON.stringify({ type: "system", subtype: "task_started", task_id: `task-${id}`, tool_use_id: id, description, task_type: type })}\n`;
+}
+
+/** What claude prints, as event does, for the subagent that the call `id` started, with its description when there is one. */
+export function subagentEvent(id: string, description: string | undefined, type: "assistant" | "user", ...content: object[]): string {
+  return `${JSON.stringify({ type, message: { content }, parent_tool_use_id: id, agent_id: `task-${id}`, task_description: description })}\n`;
+}
+
 /** The test factory, for a test that needs some factory to run a card through, so that a change to one that hive ships doesn't break it. A card that starts through a space's `factory: default` goes through DEFAULT instead. */
 export const FACTORY = path.join(import.meta.dirname, "fixture/factory");
 
