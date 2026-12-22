@@ -1,6 +1,9 @@
 // Reads the import files of a factory, or of a routine, which each name shared
 // parts in a git repo, and fetches the repo of one at its commit into ~/.hive,
 // where no agent can write. expand.ts makes a plain factory of what is fetched.
+// What is fetched can be a factory with import files of its own, so here is also
+// what keeps such a chain safe to follow: that it doesn't come back to where it
+// has been, and that no import file in it is a link.
 
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -56,8 +59,8 @@ export function readImports(folder: string, read: Reader = readFile): { imports:
   }
   const files = names
     .flatMap((name) => {
-      const alias = /^(.+)\.ya?ml$/s.exec(name)?.[1];
-      return alias === undefined ? [] : [{ name, alias }];
+      const alias = aliasOf(name);
+      return alias === null ? [] : [{ name, alias }];
     })
     .sort((one, other) => (one.alias === other.alias ? (one.name < other.name ? -1 : 1) : one.alias < other.alias ? -1 : 1));
   const imports: Import[] = [];
@@ -69,6 +72,56 @@ export function readImports(folder: string, read: Reader = readFile): { imports:
     problems.push(...one.problems);
   }
   return { imports, problems };
+}
+
+/** The alias of the import file called `name` in imports/, or null for a file that is none. */
+function aliasOf(name: string): string | null {
+  return /^(.+)\.ya?ml$/s.exec(name)?.[1] ?? null;
+}
+
+/** The links among the import files of the factory in `root`, or `imports` itself when that is one, by their paths from `root`. It reads none of them, so that a shared repo can't have hive read a file of the user's. */
+export function importLinks(root: string): string[] {
+  const link = linkTo(root, FOLDER);
+  if (link !== null) return [link];
+  const all = path.join(root, FOLDER);
+  if (!isFolder(all)) return [];
+  return readdirSync(all).filter((name) => aliasOf(name) !== null).flatMap((name) => linkTo(root, `${FOLDER}/${name}`) ?? []).sort();
+}
+
+/** The first link on the way from `root` to `file`, or `file` itself when that is one, by its path from `root`, as `file` is, or null when there is none. */
+export function linkTo(root: string, file: string): string | null {
+  const parts = file.split("/");
+  for (let to = 1; to <= parts.length; to++) {
+    const at = parts.slice(0, to).join("/");
+    const found = lstatSync(path.join(root, at), { throwIfNoEntry: false });
+    if (found?.isSymbolicLink()) return at;
+    if (!found?.isDirectory()) return null;
+  }
+  return null;
+}
+
+/** What each problem of the factory that `one` leads to starts with, as a problem of the factory that has `one`, when that inner factory imports or extends something itself. */
+export function leadTo({ file, owner, repo, commit }: Import): string {
+  return `${file}: ${owner}/${repo} at ${commit}: `;
+}
+
+/** A problem for each of `imports`, those of the last factory of `chain`, that leads back to a factory of `chain`, which has the import that led to each factory so far, from the outermost on. */
+export function loopsOf(imports: Import[], chain: Import[]): string[] {
+  const been = new Set(chain.map(placeOf));
+  const said = ({ owner, repo, commit, path: at }: Import) => `${owner}/${repo} at ${commit}${at === undefined ? "" : `, its folder ${at}`}`;
+  return imports
+    .filter((one) => been.has(placeOf(one)))
+    .map((one) => `${one.file}: it comes back to a factory that it has already been through: ${[...chain, one].map(said).join(", then ")}`);
+}
+
+/** The folder in the repo that `one` is about, in one form however it is written, and "." for the whole repo. */
+export function folderOf(one: Import): string {
+  return path.normalize(one.path ?? ".").replace(/\/$/, "");
+}
+
+/** Which factory `one` leads to, the same for two imports of the same one. GitHub takes an owner and a repo in any capitals. */
+function placeOf(one: Import): string {
+  return JSON.stringify([one.host, one.owner.toLowerCase(), one.repo.toLowerCase(), one.commit, folderOf(one)]);
 }
 
 /** What is wrong with a routine for its import files: their problems, and that it can't use any of the others yet. */
