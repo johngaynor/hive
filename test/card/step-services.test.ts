@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -11,9 +11,12 @@ import type { LimitWait } from "../../src/agent/limit-wait.ts";
 import { clock as resetClock } from "../../src/agent/resets.ts";
 import type { StepServices } from "../../src/factory/factory.ts";
 import { cardsShown, runStep } from "../../src/card/step.ts";
+import { HiveError } from "../../src/error.ts";
 import { fileOf, git } from "../../src/git/git.ts";
+import { servicesDown, stackDown } from "../../src/services/services.ts";
 import { SERVICES_YAML, answered, clonedRepo, commands, event, fakeClaude, fakeDocker, newRun, until } from "../fake-claude.ts";
-import { factory, settingsIn, timer } from "./step-shared.ts";
+import { contentOf, describeTarget, factory, linkTo, settingsIn, timer } from "./step-shared.ts";
+import type { Target } from "./step-shared.ts";
 
 /**
  * Each row is the x-services of a step, in a repo with SERVICES_YAML, what
@@ -85,6 +88,110 @@ for (const [wanted, address, names, hosts, file, said, url] of SERVICES_UP) {
     }
     assert.equal(existsSync(fileOf(checkout, "hive-services-app.txt")), url !== null, "the panel's note of the app");
     assert.deepEqual(settingsIn(claude.calls()[0]!.args).sandbox.network, { allowLocalBinding: true }, "nothing of the repo's own, such as the Docker socket");
+  });
+}
+
+/** Each row is what a link at .hive-services.env leads to, and whether it was made before the step, by what runs as the services come up, such as a container's setup, or once they are up, before the next step that needs the same. */
+const FILE_LINKS: [to: Target, when: "before the step" | "as the services come up" | "between two steps that need the same services"][] = [
+  ["Mine", "before the step"],
+  [{ "id": "Mine" }, "before the step"],
+  [null, "before the step"],
+  ["Mine", "as the services come up"],
+  [{ "id": "Mine" }, "as the services come up"],
+  [null, "as the services come up"],
+  ["Mine", "between two steps that need the same services"],
+  [{ "id": "Mine" }, "between two steps that need the same services"],
+  [null, "between two steps that need the same services"],
+];
+
+for (const [to, when] of FILE_LINKS) {
+  test(`a link at .hive-services.env to ${describeTarget(to)}, made ${when}, gives way to hive's own file, and what it led to is as it was`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", SERVICES_YAML);
+    const docker = fakeDocker(t);
+    const done = answered("s1", { status: "done", handoff: "Planned." });
+    fakeClaude(t, [done, done]);
+    const step = () => runStep(factory, { ...factory.steps.plan!, services: "data" }, newRun("A card", checkout));
+    const file = path.join(checkout, ".hive-services.env");
+    if (when === "between two steps that need the same services") {
+      await step();
+      rmSync(file);
+    }
+    const target = linkTo(checkout, ".hive-services.env", to);
+    if (when === "as the services come up") {
+      rmSync(file);
+      commands(t, { docker: `case "$*" in *" up "*) ln -s "${target}" "${file}" ;; esac\nPATH="${process.env.PATH}" exec docker "$@"` });
+    }
+    await step();
+    assert.equal(docker.calls().filter((call) => call.includes(" up ")).length, 1, "services that are up already are left as they are");
+    assert.ok(lstatSync(file).isFile(), "it is a file, not a link");
+    assert.equal(readFileSync(file, "utf8"), "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\n");
+    assert.deepEqual(contentOf(target), to);
+  });
+}
+
+/** Each row is what became of .hive-services.env between two steps that need the same services, what does that, and what the file holds once the second step has run. */
+const FILE_BETWEEN: [what: string, make: (file: string) => void, holds: string][] = [
+  ["is gone is written again", (file) => rmSync(file), "DB_HOST=127.0.0.1\nDB_PORT=55001\nCACHE_HOST=127.0.0.1\nCACHE_PORT=55002\n"],
+  ["is still a plain file is left as it is, also when it was edited", (file) => writeFileSync(file, "DB_HOST=edited\n"), "DB_HOST=edited\n"],
+];
+
+for (const [what, make, holds] of FILE_BETWEEN) {
+  test(`a .hive-services.env that ${what}, as the next step that needs the same services starts`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", SERVICES_YAML);
+    const docker = fakeDocker(t);
+    const done = answered("s1", { status: "done", handoff: "Planned." });
+    fakeClaude(t, [done, done]);
+    const step = () => runStep(factory, { ...factory.steps.plan!, services: "data" }, newRun("A card", checkout));
+    const file = path.join(checkout, ".hive-services.env");
+    await step();
+    make(file);
+    await step();
+    assert.equal(docker.calls().filter((call) => call.includes(" up ")).length, 1, "services that are up already are left as they are");
+    assert.equal(readFileSync(file, "utf8"), holds);
+  });
+}
+
+/** Each row is when a folder was made at .hive-services.env, and how often the services were brought up by the time that the step has failed. */
+const FOLDERS: [when: "before the step" | "as the services come up" | "between two steps that need the same services", ups: number][] = [
+  ["before the step", 0],
+  ["as the services come up", 1],
+  ["between two steps that need the same services", 1],
+];
+
+for (const [when, ups] of FOLDERS) {
+  test(`a folder at .hive-services.env, made ${when}, fails the step with what to remove, and is left as it is when the services go down`, async (t) => {
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("hive.yaml", SERVICES_YAML);
+    const docker = fakeDocker(t);
+    const done = answered("s1", { status: "done", handoff: "Planned." });
+    fakeClaude(t, [done, done]);
+    const step = () => runStep(factory, { ...factory.steps.plan!, services: "data" }, newRun("A card", checkout));
+    const file = path.join(checkout, ".hive-services.env");
+    const mine = path.join(file, "mine.txt");
+    if (when === "between two steps that need the same services") {
+      await step();
+      rmSync(file);
+    }
+    if (when === "as the services come up") commands(t, { docker: `case "$*" in *" up "*) mkdir "${file}" && printf Mine > "${mine}" ;; esac\nPATH="${process.env.PATH}" exec docker "$@"` });
+    else {
+      mkdirSync(file);
+      writeFileSync(mine, "Mine");
+    }
+    await assert.rejects(step(), (error: Error) => {
+      assert.ok(error instanceof HiveError, String(error));
+      assert.equal(error.message, `.hive-services.env in ${checkout} is a folder, and hive writes a file there that says where the services are. Remove the folder.`);
+      return true;
+    });
+    assert.equal(docker.calls().filter((call) => call.includes(" up ")).length, ups);
+    if (when === "as the services come up") assert.match(docker.calls().at(-1)!, / down -v$/, "what came up is brought down");
+    const project = `hive-${path.basename(checkout)}`;
+    const before = docker.calls().length;
+    servicesDown(checkout);
+    assert.equal(stackDown(checkout, { project, worktree: checkout }), null);
+    assert.deepEqual(docker.calls().slice(before), [`compose -p ${project} down -v`, `compose -p ${project} down -v`]);
+    assert.equal(readFileSync(mine, "utf8"), "Mine");
   });
 }
 

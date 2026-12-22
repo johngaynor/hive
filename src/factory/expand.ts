@@ -27,7 +27,7 @@ import { mapping } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "3";
+const RECORDS = "5";
 
 /** What the spec lets a blueprint that extends have beside that, for changes to the one that it extends, and hive refuses. It reads workers and gateOverrides, and staffing but for the `foreman` there. */
 const CHANGES = ["params"];
