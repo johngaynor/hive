@@ -151,6 +151,18 @@ for (const [key, refused] of SUBAGENTS) {
   });
 }
 
+test("a routine's agent works at the effort that its spec gives", async (t) => {
+  const own = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(own, { recursive: true }));
+  cpSync(FLAKY, own, { recursive: true });
+  swap(own, "factory.yaml", 'model: ""', 'model: "", reasoningLevel: low');
+  const folder = commands(t, { claude: `printf '%s\\n' "$@" > "$(dirname "$0")/args"; printf '%s' '${answered("s1", { report: "Found.", card: null })}'` });
+  const report = await runRoutine(own, clonedRepo(t).checkout);
+  assert.equal(report?.problem, null);
+  const args = readFileSync(path.join(folder, "args"), "utf8").split("\n");
+  assert.deepEqual(args.filter((arg) => arg.startsWith("--effort")), ["--effort=low"]);
+});
+
 test("a line on what a subagent of a routine's agent does starts with its description", async (t) => {
   const use = { type: "tool_use", name: "Bash", input: { command: "git log" } };
   fakeClaude(t, [[subagentStarted("one", "Read the docs"), subagentEvent("one", "Read the docs", "assistant", use), event("assistant", use), answered("s1", { report: "Found.", card: null })].join("")]);
