@@ -505,12 +505,14 @@ for (const isBack of [true, false]) {
     await until("it waits for the run", () => said.length > 0);
     const token = dispatcherFile("own-token");
     mkdirSync(token);
+    const broke = Date.now();
     if (isBack) {
       await setTimeout(300);
       isOver = true;
       rmSync(token, { recursive: true });
     }
     const failure = await giving;
+    if (!isBack) assert.ok(Date.now() - broke >= 450, `it ended after ${Date.now() - broke} ms`);
     const why = unreached(token);
     assert.deepEqual([failure, said, terminated(calls())], isBack ? [null, [WAITING, GAVE], ["i-01"]] : [`${why}\nrent-1 wasn't given back. It still gets no test runs, and can't be switched on: ${why}. hive machine on ubuntu@rent-1 does that later.`, [WAITING], []]);
     assert.deepEqual(offNow(), isBack ? [] : ["ubuntu@rent-1"]);
