@@ -24,6 +24,7 @@ const DISPATCHERS: [what: string, status: number, state: object, gives: object |
   ["has rented machines that run tests, are switched off and can't take runs, all connected", 200, { workers: [worker(OWN), worker("mini-1", { state: "busy", checkout: "/code/a", rented: RENTED }), worker("mini-2", { state: "off", isOff: true, rented: RENTED }), worker("mini-3", { state: "unreachable", why: "just isn't installed", rented: RENTED })], waiting: [], rentedCost: COST }, { machines: ["mini-1", "mini-2", "mini-3"].map((name) => ({ name, ...RENTED })), cost: COST }],
   ["has no rented machine", 200, { workers: [worker(OWN), worker("mini-1")], waiting: [], rentedCost: COST }, { machines: [], cost: COST }],
   ["is of an older hive, which doesn't say what they cost", 200, { workers: [worker(OWN)], waiting: [] }, { machines: [], cost: null }],
+  ["is of an older hive, which says what one costs, and not what all do", 200, { workers: [worker(OWN), worker("rented-1", { rented: RENTED })], waiting: [] }, { machines: [{ name: "rented-1", ...RENTED }], cost: null }],
   ["is of a hive so old that it can't say how its machines stand", 404, {}, /^The dispatcher is of an older hive, so it can't say which machines run the tests\./],
   ["refuses the token", 401, {}, /^The dispatcher didn't say how its machines stand\. It answered with 401\.$/],
 ];
@@ -80,11 +81,14 @@ const DRAWN: [what: string, said: object, texts: string[], tip?: string][] = [
   ["one is up", says({ machines: [{ name: "mini-1", ...RENTED, price: 2 }], cost: { today: 0, week: 1234.5 } }), ["1 up · $2.00 an hour · today at least $0.00 · 7 days at least $1234.50"]],
   ["none is up", says({ machines: [], cost: COST }), ["0 up · $0.00 an hour · today at least $4.20 · 7 days at least $11.05", "No rented machine is up."]],
   ["the dispatcher doesn't say", says({ machines: [], cost: null }), [CANT]],
+  ["the dispatcher says what one costs, and not what all do", says({ machines: [{ name: "mini-1", ...RENTED }], cost: null }), [CANT]],
   ["rented.ts fails", { code: 1, stdout: "", stderr: `file:///stands.ts:51\n\nError: ${REASON}\n    at standsHere` }, [CANT], REASON],
   ["rented.ts ends without a word, as when it is killed", { code: 137, stdout: "", stderr: "" }, [CANT], "node ended with 137"],
   ["rented.ts prints no JSON", { code: 0, stdout: "not json", stderr: "" }, [CANT], NOT_JSON],
+  ["node can't be started", Promise.reject(new Error("No such program: node")), [CANT], "No such program: node"],
 ];
 for (const [what, said, texts, tip] of DRAWN) {
+  if (said instanceof Promise) said.catch(() => {}); // It is only awaited once its test runs.
   test(`the Rented tab says only what is so now, after a read with two machines up, when ${what}, and has nothing to click`, async () => {
     const it = await tab();
     world.layout = stack("rented");
