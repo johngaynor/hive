@@ -22,13 +22,14 @@ fakeHerdr();
 const { AgentsSection } = await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
 const { IssuesSection } = await import("../../herdr/mods/hive/issues-section.js");
 const { Settings } = await import("../../herdr/mods/hive/settings.js");
+const { SpaceView }: any = await import("../../herdr/mods/hive/space.js"); // TypeScript takes it for space.ts, which is beside it.
 const { GROUPS } = await import("../../herdr/mods/hive/samples.js");
 
 // Each group is a check of its own in test/herdr/mod-check.test.ts, so a group added to samples.js is counted here too.
 for (const [name, draw] of Object.entries(GROUPS) as [string, (t: object, sections: object) => unknown[]][]) {
   test(`the check of the samples' group ${name} draws at most ${LIMIT} builder calls`, (t) => {
     newWorld();
-    const sections = { agents: new AgentsSection(context()), issues: new IssuesSection(context()), settings: new Settings(context()) };
+    const sections = { agents: new AgentsSection(context()), issues: new IssuesSection(context()), settings: new Settings(context()), spaceTab: new SpaceView(context()) };
     newWorld(); // What the sections made in main.js's init isn't drawn by the check's render.
     draw(THEME, sections);
     const { calls, elements } = world;
