@@ -345,10 +345,29 @@ for (const [api, long, dispatching] of SPACE_RUNS) {
       }
     };
     shows(SPACE_LISTED);
+    assert.equal(draw().ids.has("services-did-unread"), false);
     for (const [choice, listed] of [["watch", SPACE_LISTED.filter(([, repo]) => repo !== null)], ["dispatcher", SPACE_LISTED.filter(([, repo]) => repo === null)], ["both", SPACE_LISTED]] as const) {
       draw().ids.get(`services-show-${choice}`).click({}, context());
       shows(listed);
     }
+  });
+}
+
+/** Each row is what the watches of the space's repos did when that of web can't be read, what the dispatcher did, the choice clicked, if any, and then how many lines the list has, whether there is a toggle, and the line that says there are none, if any. */
+const DID_UNREAD: [what: string, did: object[], dispatched: object[], choice: string | null, lines: number, toggle: boolean, none?: string][] = [
+  ["the other's watch and the dispatcher did something", SPACE_DID, DISPATCHED, null, 6, true],
+  ["only the dispatcher did something, and Watch is chosen", [], DISPATCHED, "watch", 0, true],
+  ["only the other's watch did something, and Dispatcher is chosen", SPACE_DID, [], "dispatcher", 0, true, "Nothing from the dispatcher yet."],
+  ["nothing else did anything", [], [], null, 0, false],
+];
+for (const [what, did, dispatched, choice, lines, toggle, none] of DID_UNREAD) {
+  test(`the Services tab names the repo of a space whose watch's lines can't be read, and says why in red, when ${what}`, async (t) => {
+    const { draw } = await tab(t, { repo: null, watch: null, noRepo: NO_REPO, watches: watchesOf({ api: true, web: true }), did, didUnread: [{ name: "web", why: "EISDIR" }], dispatcher: { ...IDLE, did: dispatched } });
+    if (choice !== null) draw().ids.get(`services-show-${choice}`).click({}, context());
+    const { ids } = draw();
+    assert.deepEqual(read(ids.get("services-did-unread")).texts, [{ text: "Couldn't read what the watch of web did: EISDIR", color: "ansi1" }]);
+    assert.deepEqual([[...ids.keys()].filter((id) => /^services-did-line-\d+$/.test(id)).length, ids.has("services-show")], [lines, toggle]);
+    assert.deepEqual(ids.has("services-did-none") ? read(ids.get("services-did-none")).texts.map(({ text }) => text) : [], none === undefined ? [] : [none]);
   });
 }
 

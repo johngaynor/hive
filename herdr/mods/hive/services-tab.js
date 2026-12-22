@@ -14,6 +14,7 @@
 // section, which services.js draws, has one button for all three services. In the
 // folder of a space with several repos, the list has what the watches of all of
 // them did, each line with its repo's name, and dimmed while that repo has none.
+// Over it is a line in red for each repo whose lines can't be read, with why.
 //
 // Over the list, a toggle shows Both, or only the Watch's lines, or only the
 // Dispatcher's. It is Both each time Herdr starts, and stays as chosen while you
@@ -111,7 +112,7 @@ const SAMPLES = [
   [watched({ running: null }), { starts: { "/code/api": NOW - 1000, dispatcher: NOW - 1000, notifier: NOW - 1000 }, stops: {} }],
   [watched({ did: DID }, { ...IDLE, did: DISPATCHED }), NONE, undefined, "watch"],
   [watched({ did: DID.slice(0, 3) }, { running: RUNS, did: [] }), NONE, undefined, "dispatcher"],
-  [{ repo: null, watch: null, noRepo: NO_REPO, watches: SOME_WATCHED, did: SPACE_DID, dispatcher: { running: RUNS, did: DISPATCHED }, notifier: IDLE }, NONE],
+  [{ repo: null, watch: null, noRepo: NO_REPO, watches: SOME_WATCHED, did: SPACE_DID, didUnread: [{ name: "docs", why: "EISDIR: illegal operation on a directory, read" }], dispatcher: { running: RUNS, did: DISPATCHED }, notifier: IDLE }, NONE],
 ];
 
 export function samples(t) {
@@ -212,13 +213,17 @@ function page(t, at, lines, now, clicks = {}, chosen = "both") {
   const did = didOf(at);
   const { icon } = SHOWS[chosen];
   const kept = icon === undefined ? did : did.filter((line) => line.icon === icon);
+  const unread = at.didUnread ?? []; // Of the repos of a space with several.
+  const unknown = chosen === "watch" && unread.length > 0; // Those watches may have done something.
   return v_flex().id("services").size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(13).text_color(t.foreground)
     .child(statusRow(t, "watches", WATCH, lines.watch, clicks.watch))
     .child(statusRow(t, "dispatchers", DISPATCHER, lines.dispatcher, clicks.dispatcher))
     .child(statusRow(t, "notifiers", NOTIFIER, lines.notifier, clicks.notifier))
+    .when(unread.length > 0, (el) => el.child(div().id("services-did-unread").flex_none().text_size(12).text_color(t.ansi1)
+      .child(unread.map(({ name, why }) => `Couldn't read what the watch of ${name} did: ${why}`).join("\n"))))
     .when(did.length > 0, (el) => el.child(toggle(t, chosen, clicks.show))
-      .child(kept.length > 0 ? didList(t, "services-did", kept, now)
-        : div().id("services-did-none").px(16).text_size(12).text_color(t.dim).child(`Nothing from the ${chosen} yet.`)));
+      .when(kept.length > 0, (el) => el.child(didList(t, "services-did", kept, now)))
+      .when(kept.length === 0 && !unknown, (el) => el.child(div().id("services-did-none").px(16).text_size(12).text_color(t.dim).child(`Nothing from the ${chosen} yet.`))));
 }
 
 /** The choices of which lines the list shows, with the `chosen` one lit. A click on one gives `choose` its name. */
