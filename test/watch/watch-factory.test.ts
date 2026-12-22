@@ -8,8 +8,10 @@ import { lockRun, readRun, saveRun, savedAt } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { pass } from "../../src/watch/watch.ts";
+import { readImports } from "../../src/factory/imports.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
-import { commands, copyOfFactory, newRun } from "../fake-claude.ts";
+import { unfetchShipped } from "../factory/shipped-shared.ts";
+import { DEFAULT, commands, copyOfFactory, newRun } from "../fake-claude.ts";
 import { asks } from "../fake-cli.ts";
 import { handoff, idle, runFile, watched } from "../fake-watch.ts";
 
@@ -110,4 +112,24 @@ test("cards whose factory can't be expanded take no step and stay as they were, 
   await idle(watch);
   assert.deepEqual(calls().map(({ cwd }) => cwd).sort(), [...folders].sort());
   for (const each of folders) wentOn(readRun(each)!, factory);
+});
+
+test("a card that was saved with hive's factory default before that extended an import takes no step and stays as it was while the import can't be fetched, with that in the list, and goes on once it can be", async (t) => {
+  const { folder, calls, watch } = watched(t, PLANNED, [asks]);
+  saveRun({ ...readRun(folder)!, factory: DEFAULT, byWatch: true });
+  const before = readFileSync(runFile(folder), "utf8");
+  const { commit } = readImports(DEFAULT).imports[0]!;
+  const fetchAgain = unfetchShipped(t);
+  const [status, ...others] = await pass(watch);
+  await idle(watch);
+  assert.deepEqual([status!.card, status!.needsYou, others], ["a-card", true, []]);
+  assert.ok(status!.text.startsWith(`${DEFAULT} can't be used:\n- imports/base.yaml: git couldn't fetch ${commit} of johngaynor/hive-factories: `), status!.text);
+  assert.equal(readFileSync(runFile(folder), "utf8"), before);
+  assert.equal(calls().length, 0, "no session starts");
+
+  fetchAgain();
+  assert.match((await pass(watch))[0]!.text, /^build is running, since /);
+  await idle(watch);
+  assert.equal(calls().length, 1);
+  wentOn(readRun(folder)!, DEFAULT);
 });

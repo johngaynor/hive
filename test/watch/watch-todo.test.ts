@@ -191,7 +191,7 @@ for (const [what, todo, cards, starts, held] of ROWS) {
     await idle(watch);
     const folder = folderOf(checkout, cardName("LAB-5 Free card"));
     if (starts) {
-      assert.equal(readRun(folder)!.factory, path.join(HIVE, "factories/default"));
+      assert.equal(readRun(folder)!.from, path.join(HIVE, "factories/default"));
       assert.deepEqual(said, [STARTED(checkout), "LAB-5 is now In Progress."]);
       assert.deepEqual(changes(), [{ issue: "id-5", state: "progress" }]);
       assert.equal(didFor(checkout, "LAB-5")[0], "LAB-5: Started, since it is in Todo");

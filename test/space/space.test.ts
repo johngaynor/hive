@@ -6,7 +6,9 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
+import { readImports } from "../../src/factory/imports.ts";
 import { allReposOfSpace, factoryOf, hasSeveralRepos, otherReposOf, pickRepo, repoInSpace, repoOfIssue, repoOfSpace, reposOfSpaces, spaceGuidance, whyNotHere } from "../../src/space/space.ts";
 import { startCard } from "../../src/card/start.ts";
 import { HiveError } from "../../src/error.ts";
@@ -18,6 +20,7 @@ import { lockWatch } from "../../src/watch/file.ts";
 import { DEFAULT, DOCS, clonedRepo, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { unfetchShipped } from "../factory/shipped-shared.ts";
 import "../leftovers.ts";
 
 const SPACES = path.join(homedir(), ".hive/spaces");
@@ -106,6 +109,14 @@ const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void,
       `\n${SPACES}/acme/factories/default can't be used:\n- factory.yaml: `,
     ],
   ],
+  [
+    "what hive's own factory that it names imports can't be fetched",
+    (t, checkout) => {
+      inSpace(t, checkout);
+      unfetchShipped(t);
+    },
+    () => [`${DEFAULT} can't be used:\n- imports/base.yaml: git couldn't fetch ${readImports(DEFAULT).imports[0]!.commit} of johngaynor/hive-factories: `],
+  ],
 ];
 
 for (const [what, make, says, givenToo] of UNUSABLE) {
@@ -161,7 +172,10 @@ for (const [what, factories, ...named] of LOOKUP) {
       const whose = own ? "the space acme's" : "hive's";
       assert.ok(stdout.startsWith(`The card runs in ${checkout}-worktrees/card-${i}, on the branch card/card-${i}, through ${whose} factory ${name}.\n`), stdout);
       started.push([path.join(`${checkout}-worktrees`, `card-${i}`), factory]);
-      for (const [folder, factory] of started) assert.equal(readRun(folder)!.factory, factory);
+      for (const [folder, factory] of started) {
+        const run = readRun(folder)!;
+        assert.equal(run.from ?? run.factory, factory); // hive's own extend an import, so a run has them in `from`, and the space's here extend nothing.
+      }
     }
   });
 }
@@ -176,7 +190,7 @@ test("hive run from the folder of a space with one repo starts the card in that 
   assert.ok(stdout.includes(`\n  cd "${folder}"\n`), stdout);
   assert.equal(git(folder, "branch", "--show-current"), "card/a-card");
   assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
-  assert.equal(readRun(folder)!.factory, DEFAULT);
+  assert.equal(readRun(folder)!.from, DEFAULT);
 });
 
 for (const [runs, dot] of [[false, false], [true, false], [true, true]] as const) {
@@ -280,7 +294,7 @@ const usable = (folder: string, whose: "space" | "hive", used: boolean, hides = 
   called: whose === "hive" ? `hive's factory ${path.basename(folder)}` : `the space acme's factory ${path.basename(folder)}`,
   used,
   ...(hides ? { hides: true } : {}),
-  graph: graphOf(readFactory(folder)),
+  graph: graphOf(readFactory(expanded(folder))),
 });
 
 /** What it says of the factories that hive ships, when the space uses the one in the folder `used`, if any. */
