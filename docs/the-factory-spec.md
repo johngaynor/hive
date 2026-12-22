@@ -50,7 +50,7 @@ The spec also lets a factory say where its repos are hosted. hive works with Git
 | `workers/<name>/worker.md` | `runner`, unless it is `null` | `workers/<name>: it names a runner, and hive runs every agent on this computer` |
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
 | `factory.yaml`, in a step | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
-| `factory.yaml`, in a `blueprint` that extends | `params` or `staffing.foreman` | `factory.yaml blueprint: it has staffing.foreman, which hive can't read yet`, one for each |
+| `factory.yaml`, in a `blueprint` that extends | `staffing.foreman` | `factory.yaml blueprint: it has staffing.foreman, which hive can't read yet` |
 | `workers/<name>/worker.md`, in a worker that extends | `params` | `workers/<name>: it has params, which hive can't read yet` |
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
 | `factory.yaml` | An entry of `codeForges` other than `github` | `factory.yaml: its codeForges has gitlab, and hive can only work with github`, one for each |
@@ -94,7 +94,7 @@ When hive reads a factory, or a routine, a file of it that is there and can't be
 
 ## Parameters of a prompt
 
-A prompt can declare parameters: places in its text that something else could fill, each with a default. **The way to declare them is Warp's, and not the spec's.** The Open Factory Spec has `params` to fill a parameter, and doesn't say how a prompt declares one. The tags here are those of Warp's public [warpdotdev/factory-components](https://github.com/warpdotdev/factory-components), as its `docs/maintaining.md` gives them:
+A prompt can declare parameters: places in its text that something else can fill, each with a default. **The way to declare them is Warp's, and not the spec's.** The Open Factory Spec has `params` to fill a parameter, and doesn't say how a prompt declares one. The tags here are those of Warp's public [warpdotdev/factory-components](https://github.com/warpdotdev/factory-components), as its `docs/maintaining.md` gives them:
 
 ```
 <slot name="additional_instructions" description="More instructions for this step."/>
@@ -117,13 +117,13 @@ Put `Closes` before it.
 
 They work in the prompt of a step, in a file or in `factory.yaml`, and in the text of a `worker.md`, of a factory and of a routine alike. In a gate's `prompt`, or a step's `inputs` or `outputs`, they are plain text.
 
-**The agent reads the default of each parameter, and never a tag:**
+**The agent reads the default of each parameter that nothing fills, and never a tag:**
 
 - **A slot** gives what is in its `<default>`, or nothing when it has none.
 - **A choice** gives what is in the `<when>` that its `default` names, and nothing of the others.
 - **All other text stays as it is,** but for blank space at the start and the end of the prompt, which hive takes off as ever. A parameter that gives nothing takes its lines out, and leaves one blank line where there was one on each side of it.
 
-hive can't fill a parameter with anything else yet, so it [refuses `params`](#what-hive-refuses-of-020).
+A factory that extends a shared blueprint can fill the parameters of its steps' prompts, [with `params`](#what-a-factory-can-extend). hive can't fill those of a shared worker yet, so it [refuses `params` in a worker](#what-hive-refuses-of-020).
 
 **How the tags are written:**
 
@@ -261,7 +261,7 @@ What a card gets comes from here:
 
 | From the import | From the factory itself |
 | -- | -- |
-| The whole blueprint but for what `staffing` and `workers` change, with hive's own `x-` keys, such as `x-may`, and with its gates as `gateOverrides` changes them | `name`, `repositories`, `workerDefaults` and every other key of `factory.yaml` |
+| The whole blueprint but for what `staffing` and `workers` change, with hive's own `x-` keys, such as `x-may`, with its gates as `gateOverrides` changes them, and with its prompts as `params` fills them | `name`, `repositories`, `workerDefaults` and every other key of `factory.yaml` |
 | Each prompt file that the blueprint's steps name | The workers in its own `workers/` |
 | The workers that it selects | The worker of each step that its `staffing` names, and the one in the place of each worker that its `workers` names |
 
@@ -287,15 +287,41 @@ blueprint:
 
 What isn't written of a gate stays as the import has it. `gateOverrides` can't set an `x-label`, which the spec's schema refuses there.
 
+**A factory can change a sentence of a step's prompt,** with `params`, by the step and then the parameter, where the shared prompt [declares that parameter](#parameters-of-a-prompt):
+
+```yaml
+blueprint:
+  extends: base/default
+  params:
+    plan:
+      more_done_when_rules: "- **Name the customer.** Each item says who it is for."
+      additional_instructions: { text: "Write the Plan in British English." }
+    pr:
+      issue_link: closes
+```
+
+| What is written | What a slot then gives | What a choice then gives |
+| -- | -- | -- |
+| A string | That text | What is in its `<when>` of that value |
+| `{ text: "..." }` | That text | That text, in place of any of its own |
+| `{ text: "" }` | Nothing | Nothing |
+| Nothing | Its default | Its default |
+
+- **Each line of a text gets the indentation of the parameter's tag,** so it fits under a list item, but for a blank one. Blank space at the end of the text is taken off.
+- **A step is filled by itself,** also when another step has the same prompt file. The other one keeps its defaults, or gets what its own `params` say.
+- **The expanded factory has the text in the place of the tags,** in the prompt's file, or in the step's `prompt` in `factory.yaml` when the shared blueprint has it there, or when another step has the same file. No tag is left in any step's prompt. `params` can't leave a prompt in `factory.yaml` with no text at all, which the spec's schema refuses. One that has none by its defaults alone, such as a single slot with no default that nothing fills, is an empty file in the expanded factory, `empty.md`, or `empty-2.md` and so on when a prompt has that name already.
+- **A text can't declare a parameter,** so it can have no line that [is a tag](#parameters-of-a-prompt).
+
 **The factory that is imported can import and extend too,** at any depth. So a team's `strict`, which extends `default` and changes its reviewer, can be extended in turn, with no need to repeat what it changed.
 
 - **hive expands the inner factory first,** as it would for a card of its own, and the outer one extends what that gave. So `staffing`, `workers` and `gateOverrides` go by the steps, workers and gates that the inner factory has once it is expanded.
+- **A factory that extends a blueprint settles the parameters of that one's prompts,** each with its `params` or the default. So when `strict` extends `default`, a factory that extends `strict` can't fill what a prompt of `default` declares, and is told that the prompt doesn't declare it. An inner factory with a blueprint of its own settles nothing for the outer one, also when it imports workers.
 - **A worker that the inner factory imports can be selected too,** as one of the inner factory's own. The blueprint still goes by the last folder of the import's `path`.
 - **An inner import file goes by [the same rules](#imports) as an outer one,** such as a commit by its 40-character SHA. What is wrong with it is a problem of the outer factory, after the chain that leads to it: `imports/base.yaml: acme/parts at <sha>: imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`.
 - **A chain can't come back to a factory that it has already been through,** which is the same repo, commit and `path`, with the owner and the repo in any capitals. hive looks for that before it fetches any import of a factory, and fetches none of them when one comes back.
-- **What hive can't read yet, it refuses in an inner factory too:** a step that extends, `extends` for settings, `params`, and the spec's own parts under `warp/` and `team/`.
+- **What hive can't read yet, it refuses in an inner factory too:** a step that extends, `extends` for settings, `params` in a worker, and the spec's own parts under `warp/` and `team/`.
 
-**hive expands such a factory into a plain one,** with no `extends`, no `staffing`, no `workers` in its blueprint, no `gateOverrides` and no `imports/`, and a card goes through that. It does so for `hive run`, the watch, `hive show`, `hive factories`, `hive space new` and `hive space factory`. A factory that imports and extends nothing is read from its own folder, as ever.
+**hive expands such a factory into a plain one,** with no `extends`, no `staffing`, no `workers` in its blueprint, no `gateOverrides`, no `params` and no `imports/`, and a card goes through that. It does so for `hive run`, the watch, `hive show`, `hive factories`, `hive space new` and `hive space factory`. A factory that imports and extends nothing is read from its own folder, as ever.
 
 - **Each expanded factory has a folder of its own,** `~/.hive/expanded/<hash>/`, where the hash is the SHA-256 of its files. hive writes it into a folder beside that one, which gets its name only once all the files are there and hive has read them as a factory with no problem. The same files always give the same folder, and hive never changes one.
 - **What is expanded once isn't expanded again.** A `.json` file beside the folders keeps which one a factory's own files gave, so hive needs neither the network nor the fetched copy again until one of those files changes. An inner factory that imports or extends something has a folder and such a file of its own, so two factories that extend it have it expanded only once. A newer hive that refuses more, or makes something else of the same files, expands it again.
@@ -331,7 +357,7 @@ These are problems of the factory, beside those of its import files above. `<rep
 | There is no `factory.yaml` in the import's folder, also when it selects only workers | `<file>: <repo> has no factory.yaml in <path>` |
 | The factory there can't be used itself, and imports and extends nothing | `<file>: the factory in <path> of <repo> can't be used:`, and then each of its problems as `<file>: <problem>` |
 | hive can't look into its folder, such as when it was closed after it was fetched | `<file>: the factory in <path> of <repo> can't be read: `, and then why |
-| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it has params, which hive can't read yet`. At each depth, one more `<file>: <repo>: ` comes before it |
+| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it has staffing.foreman, which hive can't read yet`. At each depth, one more `<file>: <repo>: ` comes before it |
 | An import leads back to a factory that the chain has already been through | `<file>: it comes back to a factory that it has already been through: acme/one at <sha>, its folder factories/a, then acme/two at <sha>, its folder factories/b, then acme/one at <sha>, its folder factories/a`, after the `<file>: <repo>: ` of each factory on the way, as above |
 | The import selects a blueprint of another name than its folder's | `<file>: it selects the blueprint strict, and <path> gives only default` |
 | It selects a worker that isn't there | `<file>: it selects the worker auditor, and <path> has no workers/auditor/worker.md` |
@@ -357,6 +383,10 @@ These are problems of the factory, beside those of its import files above. `<rep
 | It has `null` for a gate that the step doesn't have | `factory.yaml blueprint: its gateOverrides removes the gate sign-off of review, which base/default doesn't have` |
 | It adds a gate with no `prompt`, or with no `outputs` | `factory.yaml blueprint: its gateOverrides adds the gate sign-off to review with no prompt`, or `with no outputs`, one for each |
 | It sets an `x-label` | `factory.yaml blueprint.gateOverrides.plan.approve-plan: must NOT have additional properties: x-label` |
+| `params` names a step that the import doesn't have | `factory.yaml blueprint: its params names the stage deploy, which base/default doesn't have` |
+| It names a parameter that the step's prompt doesn't declare | `factory.yaml blueprint: its params names commit_style of build, which stages/build.md of base/default doesn't declare`, or `which the prompt of build in base/default doesn't declare` for a prompt in `factory.yaml` |
+| It gives a choice a string that is none of its values | `factory.yaml blueprint: its params gives issue_link of pr the value shut, and it has only link_only and closes` |
+| It gives a text that has a line which starts with a declaration tag, also one that hive can't read | `factory.yaml blueprint: its params gives more of plan a text with the line <slot name="x"/>, which is a declaration tag` |
 | A prompt file of the blueprint would be in the place of the `factory.yaml`, an import file or a `worker.md`, also in other capitals | `factory.yaml <step>: its prompt <file> is where the expanded factory keeps a file of its own` |
 | hive can't write in `~/.hive/expanded` | `hive can't keep the expanded factory in ~/.hive/expanded: `, and then why |
 
