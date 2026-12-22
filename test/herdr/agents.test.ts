@@ -71,9 +71,79 @@ test("with no repo, the panel says why the space can't be used, when cards.ts sa
   const noRepo = `The space /s has no repo.\nTo add one, link to the repo's main folder:\n  ln -s "<repo's main folder>" "/s/repos/"`;
   world.kept["hive-seen"] = { repo: null, cards: [], noRepo };
   assert.ok(draw().texts.some(({ text }: { text: string }) => text === noRepo));
+  const { Dashboard } = await import("../../herdr/mods/hive/dashboard.js");
+  assert.deepEqual(read((new Dashboard(context()) as any).draw(THEME)).texts.map(({ text }) => text), [noRepo], "the Dashboard says it too");
   assert.equal(unreadNote({ repo: null, noRepo }), noRepo);
   assert.equal(unreadNote({ repo: null, noRepo: null }), "Open a terminal in a repo to see its cards.");
   assert.equal(unreadNote({ repo: null }), "Open a terminal in a repo to see its cards.");
+});
+
+test("in the folder of a space with several repos, each card's row has its repo's name as a Tag before its title, and the reason for no one repo isn't there", async () => {
+  const { draw } = await panel();
+  const noRepo = "The space /s has more than one repo.";
+  const repos = ["api", "web"].map((name) => ({ name, folder: `/code/${name}` }));
+  const cards = [working({ repo: "api" }), other("pull", "On PR", { id: "LAB-2", title: "Round the prices", repo: "web" })];
+  world.kept["hive-seen"] = { repo: null, repos, cards, noRepo };
+  const { ids, texts } = draw();
+  const words = (folder: string) => read(ids.get(`card-${folder}`)).texts.map(({ text }) => text).slice(0, 3);
+  assert.deepEqual([words(FOLDER), words("/code/pull")], [["LAB-1", "api", "Export orders"], ["LAB-2", "web", "Round the prices"]]);
+  const tag = ids.get(`repo-${FOLDER}`);
+  assert.deepEqual([tag.high, tag.fill, tag.edge, tag.color], [18, "surface", "border", "muted"], "as the design system has a Tag");
+  assert.ok(!texts.some(({ text }) => text === noRepo));
+
+  world.kept["hive-seen"] = { repo: null, repos, cards: [], noRepo };
+  assert.ok(draw().texts.some(({ text }) => text === "No cards yet. Start one with hive run."));
+  world.kept["hive-seen"] = { repo: null, repos, cards, noRepo, problem: "node ended with 1" };
+  assert.ok(draw().texts.some(({ text }) => text === "Couldn't read the cards: node ended with 1"));
+
+  world.kept["hive-seen"] = { repo: "/code/api", repos: null, cards: [working({ repo: null })], noRepo: null };
+  assert.ok(!draw().ids.has(`repo-${FOLDER}`), "with one repo there is no Tag");
+});
+
+test("of two cards of the same name in two repos, each goes to its own tab, and only the one whose tab you are in is lit", async () => {
+  const { draw } = await panel();
+  const [api, web] = ["/code/api-worktrees/export", "/code/web-worktrees/export"] as const;
+  const cards = [other("export", "On PR", { folder: api, repo: "api" }), other("export", "On PR", { folder: web, repo: "web" })];
+  world.kept["hive-seen"] = { repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), cards, noRepo: "" };
+  const lit = () => [api, web].filter((folder) => draw().ids.get(`card-${folder}`).fill === "selected");
+  const click = (folder: string) => {
+    world.runs.length = 0;
+    draw().ids.get(`card-${folder}`).click({}, context());
+    return world.runs.filter(([what]: string[]) => what!.startsWith("tab."));
+  };
+  const newTab = (folder: string) => [["tab.new", { name: "hive: export", folder }]];
+  world.tabs = [{ id: "t1", name: "hive: export", active: true }];
+  world.panes = [{ tab: "t1", terminal: "a", cwd: api }];
+  assert.deepEqual([lit(), click(api), click(web)], [[api], [["tab.select", { id: "t1" }]], newTab(web)]);
+  world.tabs.push({ id: "t2", name: "hive: export", active: false });
+  world.panes.push({ tab: "t2", terminal: "b", cwd: web });
+  assert.deepEqual([lit(), click(web)], [[api], [["tab.select", { id: "t2" }]]]);
+
+  // In a terminal of web, only its cards are read.
+  world.kept["hive-seen"] = { repo: "/code/web", repos: null, cards: [other("export", "On PR", { folder: web })] };
+  world.tabs.pop();
+  assert.deepEqual(click(web), newTab(web), "the tab in the worktree of a repo whose cards aren't read isn't its own");
+  world.panes = [{ tab: "t1", terminal: "a", cwd: "/home" }];
+  assert.deepEqual(click(web), [["tab.select", { id: "t1" }]], "one that a cd took elsewhere is");
+});
+
+test("Agents and the Dashboard name each repo whose cards couldn't be read, and why, over the cards of the others", async () => {
+  const { draw } = await panel();
+  const { Dashboard } = await import("../../herdr/mods/hive/dashboard.js");
+  const dashboard: any = new Dashboard(context());
+  const red = () => [draw(), read(dashboard.draw(THEME))].map(({ texts }) => texts.filter(({ color }) => color === "ansi1").map(({ text }) => text));
+  const all = () => [draw(), read(dashboard.draw(THEME))].flatMap(({ texts }) => texts.map(({ text }) => text));
+  const unread = [{ name: "web", why: "fatal: detected dubious ownership" }, { name: "docs", why: "EACCES: permission denied" }];
+  const says = ["Couldn't read the cards of web: fatal: detected dubious ownership", "Couldn't read the cards of docs: EACCES: permission denied"];
+  const at = { repo: null, repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo.", unread };
+  world.kept["hive-seen"] = { ...at, cards: [other("pull", "See PR", { repo: "api" })] };
+  assert.deepEqual(red(), [says, says]);
+  assert.equal(all().filter((text) => text === "LAB-1").length, 2, "the card of the other repo shows in both");
+  world.kept["hive-seen"] = { ...at, cards: [] };
+  assert.deepEqual(red(), [says, says]);
+  for (const none of ["No cards yet. Start one with hive run.", "No card matches the search.", "Nothing needs you."]) assert.ok(!all().includes(none), `it can't tell that: ${none}`);
+  world.kept["hive-seen"] = { repo: "/code/api", repos: null, cards: [], noRepo: null, unread };
+  assert.deepEqual(red(), [says, says], "also where only one repo of the space can be opened");
 });
 
 test("a long number shows whole, in a column as wide as it needs, and a short one lines up with it", async () => {

@@ -1,8 +1,8 @@
 // The tabs of Herdr that cards run in, and how long a card has stood as it does,
 // for the Agents section and the Dashboard.
 import { appHome, exec, panes, run, spaces, terminals } from "herdr";
-import { claim, hiveTabs, replaced, shellOf, tabName, toClose } from "./closing.js";
-import { answerTabs, tabOf, tellAnswerTabs } from "./seen.js";
+import { claim, hiveTabs, isTabOf, replaced, shellOf, tabName, toClose } from "./closing.js";
+import { answerTabs, seen, tabOf, tellAnswerTabs } from "./seen.js";
 import { show } from "./views.js";
 import { age } from "./watching.js";
 
@@ -51,7 +51,7 @@ function unchanged(spaceId, tabs) {
 /**
  * Closes the `hive: ` tabs of the space with `id` that nothing runs in, when
  * their folders are gone, or when they answered a question that has been dealt
- * with. `cards` are those of the space's repo, as read without a problem.
+ * with. `cards` are those that the panel has there, as read without a problem.
  */
 export async function closeIdle(id, cards) {
   if (looking) return;
@@ -60,7 +60,7 @@ export async function closeIdle(id, cards) {
     const space = spaces().find((space) => space.id === id);
     if (space === undefined || space.machine) return;
     const tabs = hiveTabs(space, panes(), terminals());
-    const answers = claim(answerTabs(), { space: id, tabs, now: Date.now(), live: spaces().flatMap((space) => space.tabs.map((tab) => tab.id)), spaces: spaces().map((space) => space.id) });
+    const answers = claim(answerTabs(), { space: id, tabs, now: Date.now(), live: spaces().flatMap((space) => space.tabs.map((tab) => tab.id)), spaces: spaces().map((space) => space.id), cards });
     if (JSON.stringify(answers) !== JSON.stringify(answerTabs())) tellAnswerTabs(answers);
     if (tabs.length === 0) return;
     const { idle, gone } = await probe(tabs);
@@ -82,7 +82,7 @@ export async function openAnswer(card, argv, key, spaceId) {
   if (space !== undefined && !space.machine) {
     const tabs = hiveTabs(space, panes(), terminals());
     const { idle } = await probe(tabs);
-    const old = replaced({ tabs: unchanged(space.id, tabs), card, idle });
+    const old = replaced({ tabs: unchanged(space.id, tabs), card, idle, ...known() });
     await close(old);
     before = before.filter((id) => !old.includes(id));
   }
@@ -118,9 +118,19 @@ export async function openShell(card) {
   else await run("tab.select", { id });
 }
 
-/** The tab that hive runs the card in, or else the one that was opened in its folder, and whether it is the one you are in. Null when there is none. */
-export function tabFor({ name, pid }) {
+/** The tab that hive runs the card in, or else its own in the space you are in, as isTabOf in closing.js has it, and whether it is the one you are in. Null when there is none. */
+export function tabFor(card) {
   const all = spaces().flatMap((space) => space.tabs.map((tab) => ({ ...tab, shows: space.active && tab.active, here: space.active })));
-  const runs = pid === null ? null : tabOf(pid);
-  return all.find(({ id }) => id === runs) ?? all.find((tab) => tab.here && tab.name === tabName(name)) ?? null;
+  const runs = card.pid === null ? null : tabOf(card.pid);
+  const running = all.find(({ id }) => id === runs);
+  if (running !== undefined) return running;
+  const named = all.filter((tab) => tab.here && tab.name === tabName(card.name));
+  if (named.length === 0) return null;
+  const own = hiveTabs({ tabs: named }, panes(), terminals()).find((tab) => isTabOf(tab, card, known()));
+  return named.find(({ id }) => id === own?.id) ?? null;
+}
+
+/** What isTabOf goes by: the cards that were read, and the tabs that answers opened. */
+function known() {
+  return { cards: seen().cards ?? [], answers: answerTabs().tabs };
 }

@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { found, foundIssues, lineOf } from "../../herdr/mods/hive/find.js";
 
 const CARDS = [
-  { id: "LAB-123", title: "Export orders as CSV", status: "Asking", text: "plan asks: Should it have a header line?", model: "fable" },
-  { id: null, title: "Sort the orders", status: "Stuck", text: "build failed: There is no orders table.", model: "" },
+  { id: "LAB-123", title: "Export orders as CSV", status: "Asking", text: "plan asks: Should it have a header line?", model: "fable", repo: "shop-api" },
+  { id: null, title: "Sort the orders", status: "Stuck", text: "build failed: There is no orders table.", model: "", repo: null },
 ];
 
 const SEARCHES: [search: string, titles: string[]][] = [
@@ -15,6 +15,7 @@ const SEARCHES: [search: string, titles: string[]][] = [
   ["header csv", ["Export orders as CSV"]],
   ["stuck", ["Sort the orders"]],
   ["fable", ["Export orders as CSV"]],
+  ["shop-api", ["Export orders as CSV"]],
   ["orders asking table", []],
   ["null", []],
 ];

@@ -137,6 +137,7 @@ const EMPTY: [what: string, at: object, says: string][] = [
   ["none runs or ended", { repo: "/code/api", cards: [], routines: { running: [], ended: [] } }, NONE],
   ["the cards couldn't be read", { repo: "/code/api", cards: [], problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
   ["the folder is in no repo", { repo: null, cards: [], routines: null }, "Open a terminal in a repo to see its cards."],
+  ["the space has several repos, whose cards are read", { repo: null, repos: [{ name: "api", folder: "/code/api" }, { name: "web", folder: "/code/web" }], cards: [{}], routines: { running: [], ended: [], can: [], start: null, issues: null }, noRepo: "The space /s has more than one repo." }, "The space /s has more than one repo."],
   ["nothing is read yet", {}, "Looking for cards."],
 ];
 for (const [what, at, says] of EMPTY) {

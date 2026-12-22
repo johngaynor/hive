@@ -22,7 +22,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
 import { COLORS } from "./agents.js";
 import { panel } from "./dashboard.js";
-import { small } from "./switch.js";
+import { small, tag } from "./switch.js";
 import { age, closedHere } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
 
@@ -41,8 +41,6 @@ const ROW_GAP = 10;
 const ID_WIDTH = 60;
 const WORD_WIDTH = 84;
 const END_WIDTH = 60;
-/** A Tag, as the design system has it: 18px high. */
-const TAG_HEIGHT = 18;
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it. */
 const NOW = new Date(2026, 0, 5, 14, 31).getTime();
@@ -168,9 +166,4 @@ function row(t, id, card, now) {
     .child(div().id(`${id}-word`).flex_none().w(WORD_WIDTH).font_semibold().text_color(t[COLORS[status]] ?? t.muted).child(status))
     .child(h_flex().id(`${id}-end`).flex_none().w(END_WIDTH).justify_end().text_size(11)
       .when(Boolean(link), (el) => el.child(small(t, `${id}-open`, "Open PR", "Open its pull request in the browser", (_event, cx) => cx.open_url(link)))));
-}
-
-/** A Tag, as the design system has it: one fact, `ui-xs` in `fg-2` on `surface`, with a `border` hairline and square corners. It is no control. */
-function tag(t, id, text) {
-  return h_flex().id(id).flex_none().h(TAG_HEIGHT).px(6).items_center().border_1().border_color(t.border).bg(t.surface).text_size(11).text_color(t.muted).child(text);
 }
