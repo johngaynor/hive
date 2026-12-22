@@ -608,6 +608,12 @@
                     {
                       "id": "side-sections",
                       "type": "column",
+                      "divider": {
+                        "width": 8,
+                        "color": "chrome",
+                        "hover": "border",
+                        "active": "border"
+                      },
                       "children": [
                         {
                           "id": "agents",
@@ -631,6 +637,36 @@
                                 "mod": "hive",
                                 "props": {
                                   "part": "agents"
+                                }
+                              }
+                            }
+                          ],
+                          "size": {
+                            "weight": 1
+                          }
+                        },
+                        {
+                          "id": "issues",
+                          "type": "column",
+                          "min": 120,
+                          "background": "background",
+                          "corners": {
+                            "radii": [
+                              11,
+                              11,
+                              11,
+                              11
+                            ],
+                            "outside": "chrome"
+                          },
+                          "children": [
+                            {
+                              "id": "issues-list",
+                              "type": "block",
+                              "content": {
+                                "mod": "hive",
+                                "props": {
+                                  "part": "issues"
                                 }
                               }
                             }
