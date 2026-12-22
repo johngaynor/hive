@@ -1436,6 +1436,18 @@ const TWO_COUNTED: [what: string, second: string, answers: (old: string) => (obj
     },
   ],
   [
+    "name the same team, and one has its files in another folder, by core.worktree",
+    "issues: LAB\n",
+    (old) => [ONE_LEFT(old)],
+    ["LAB"],
+    [SAYS_BOTH],
+    (_, __, repos) => {
+      const files = path.join(path.dirname(repos[1]!), "files");
+      mkdirSync(files);
+      git(repos[1]!, "config", "core.worktree", files);
+    },
+  ],
+  [
     "name the same team, beside a second link to one and a link to a worktree of it",
     "issues: LAB\n",
     (old) => [ONE_LEFT(old)],

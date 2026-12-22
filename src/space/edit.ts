@@ -259,7 +259,7 @@ function reposOf(space: string, refuse: (why: string) => HiveError): string[] {
     if (holds === null) return []; // It is in no checkout.
     try {
       git(main, "rev-parse", "--resolve-git-dir", holds); // Git passes over a .git that it can't open, and may take a repo further up in its place.
-      if (git(main, "rev-parse", "--is-inside-work-tree") !== "true") return []; // It is a bare repo, or a repo's own .git.
+      if (git(main, "rev-parse", "--is-inside-work-tree") !== "true" && checkoutOf(main) === null) return []; // It is a bare repo, or a repo's own .git, and not a repo whose core.worktree is another folder.
       return [real(worktreesOf(main).repo)];
     } catch (error) {
       throw refused(new Error(`git can't open ${holds}: ${saidBy(error)}`));
