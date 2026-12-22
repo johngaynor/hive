@@ -141,7 +141,7 @@ export function tipOf(at) {
   if (at === null) return "";
   if (at.problem) return at.problem;
   if (at.watches) return spaceWatch(at.watches).below ?? "";
-  if (at.repo === null) return at.noRepo ?? "Open a terminal in a repo to watch it."; // That is why the space can't be used, when its folder is that of a space with no repo, or with one that is linked twice.
+  if (at.repo === null) return at.noRepo ?? "Open a terminal in a repo to watch it."; // That is why the space can't be used, when its folder is that of a space that hive can't use, such as one with no repo.
   const name = at.repo.split("/").at(-1);
   if (at.running) return `${name}, since ${startOf(at)}`;
   return `The pull requests of ${name} wait until it runs.`;
