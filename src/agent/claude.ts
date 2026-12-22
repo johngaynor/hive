@@ -341,12 +341,14 @@ function gitFolders(folder: string): GitFolders {
 /**
  * Runs before each of the agent's commands, and refuses those that would run
  * outside the sandbox in a form that isn't safe. It is told where the session
- * works, with its git folders, and the branch that it may push.
+ * works, with its git folders, and the branch that it may push. When it crashes,
+ * can't start or takes too long, `onFailure` has Claude Code refuse the command,
+ * from v2.1.295. An older one runs it.
  */
 function guard({ folder, push }: SessionSpec, { own, shared }: GitFolders): object {
   const args = [path.join(import.meta.dirname, "guard.ts"), `--folder=${folder}`, `--git-dir=${own}`, `--common-dir=${shared}`, ...(push === undefined ? [] : [`--push=${push}`])];
   const command = [process.execPath, ...args].map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`).join(" ");
-  return { matcher: "Bash|Monitor", hooks: [{ type: "command", command }] };
+  return { matcher: "Bash|Monitor", hooks: [{ type: "command", command, onFailure: "block" }] };
 }
 
 /** What runs the tests. It is the one command that a routine's agent can run, exactly as it is here, beside those that only read. */

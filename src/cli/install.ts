@@ -21,7 +21,7 @@ import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHe
 import { setTier } from "../runner/tiers.ts";
 import { keepAwake, sandboxNote, work } from "../runner/worker.ts";
 import { SpacesUnread, allReposOfSpace } from "../space/space.ts";
-import { installWorker, uninstallWorker } from "../systemd.ts";
+import { endWhenRented, installWorker, uninstallWorker } from "../systemd.ts";
 import { HIVE, complain, fail, say } from "./out.ts";
 
 /** hive machine off and hive machine on: switches the machine `name` off or on, and says what came of it. */
@@ -176,6 +176,7 @@ export async function addWorker(address: string, given?: string): Promise<void> 
   const { name } = workerIn(address, given);
   const args = [address, ...(given === undefined ? [] : [given])];
   if (onLinux()) {
+    endWhenRented(THIS_HIVE);
     const { log, atBoot } = installWorker(args);
     const how =
       atBoot ? `The worker ${name} has started, and starts again at each boot and each time that it ends. `

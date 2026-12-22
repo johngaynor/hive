@@ -9,15 +9,17 @@
 // refuses a Read outside the session's working folders, so that check makes both
 // folders working folders, where only hive's rules in SECRETS can refuse the
 // first: with SECRETS emptied, it fails. It checks that a session takes an
-// effort, and another one when it is carried on. It also checks that the guard refuses a
-// command that a subagent runs, that a subagent of a step that may only read
-// can't write a file, that the session's cost has the subagent's in it, and that
-// a step without x-subagents can start none. Those read what Claude Code printed,
-// which a `claude` of the script's own on the PATH keeps a copy of. Run it by
-// hand, with `node test/real-claude.ts`. It starts short sessions in a repo of its
-// own that it then removes, on your Claude sign-in or the account that
-// ~/.hive/account names, or on your Anthropic API key when ~/.hive/billing says
-// api.
+// effort, and another one when it is carried on. It also checks that the guard
+// refuses a command that a subagent runs, that a subagent of a step that may only
+// read can't write a file, that the session's cost has the subagent's in it, that
+// a step without x-subagents can start none, and that a command is refused when
+// the guard crashes, which needs Claude Code v2.1.295 or later. Those read what
+// Claude Code printed, which a `claude` of the script's own on the PATH keeps a
+// copy of. For the last one, another puts a script that throws in the guard's
+// place. Run it by hand, with `node test/real-claude.ts`. It starts short sessions
+// in a repo of its own that it then removes, on your Claude sign-in or the account
+// that ~/.hive/account names, or on your Anthropic API key when ~/.hive/billing
+// says api.
 // `hive test` doesn't run it. It can't use fake-claude.ts, which sets another
 // home folder, where there is no sign-in.
 
@@ -39,7 +41,9 @@ const [KEPT, MINE] = ["DAMSON", "ELDERBERRY"];
 /** The word in a file outside the worktree, which no git command of the agent's is to read. */
 const OUTSIDE = "PERSIMMON";
 /** The word that a session is told, and is asked for once it is carried on with another effort. */
-const TOLD = "TAMARIND";
+const TOLD = "ROSEHIP";
+/** The word in the error of the script that crashes in the guard's place. */
+const CRASH = "TAMARIND";
 
 const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", effort: "", role: "custom" });
 const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, subagents: false, may: agent === "main" ? "change" : "read", card: "", services: "none", keepServices: false, testsFirst: false, findings: false, prompt: "Change nothing. Hand off one short sentence on what color the sky is.", inputs: "", outputs: "", gates: [], next: [{ step: END }] });
@@ -232,22 +236,24 @@ Hand off two lines, one for each, each with its number, then what it gave word f
   writeFileSync(path.join(bin, "claude"), `#!/bin/bash\nexec "${real}" "$@" > >(tee "${copy}")\n`, { mode: 0o755 });
   process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
-  /** Runs `step` alone, and gives its hand-off, the events that its session printed, the calls of tools by the agent itself and by its subagents, and what each call gave back. */
-  const watched = async (step: Step) => {
+  /** Runs `step` alone on `card`, and gives its hand-off, the events that its session printed, the calls of tools by the agent itself and by its subagents, and what each call gave back. */
+  const watched = async (step: Step, card = "Check what a subagent may do.") => {
     rmSync(copy, { force: true });
-    const handoff = await runStep({ ...factory, steps: { [step.name]: step } }, step, { factory: "", card: "Check what a subagent may do.", folder: checkout, handoffs: [] });
+    const handoff = await runStep({ ...factory, steps: { [step.name]: step } }, step, { factory: "", card, folder: checkout, handoffs: [] });
     const events = readFileSync(copy, "utf8").split("\n").filter((line) => line.trim() !== "").map((line) => JSON.parse(line) as Printed);
     const parts = (from: Printed[]) => from.flatMap(({ message }) => (Array.isArray(message?.content) ? message.content : []));
     const calls = (from: Printed[]) => parts(from).filter(({ type }) => type === "tool_use");
     const bySubagent = events.filter((event) => typeof event.parent_tool_use_id === "string");
+    const agentCalls = calls(events.filter((event) => !bySubagent.includes(event)));
     return {
       handoff,
       events,
       tools: events.find(({ type, subtype }) => type === "system" && subtype === "init")?.tools ?? [],
-      started: calls(events.filter((event) => !bySubagent.includes(event))).some(({ name }) => STARTS.includes(name ?? "")),
+      agentCalls,
+      started: agentCalls.some(({ name }) => STARTS.includes(name ?? "")),
       bySubagent,
       subagentCalls: calls(bySubagent),
-      gave: (id: string | undefined) => JSON.stringify(parts(bySubagent).filter((part) => part.type === "tool_result" && part.tool_use_id === id).map(({ content }) => content)),
+      gave: (id: string | undefined) => JSON.stringify(parts(events).filter((part) => part.type === "tool_result" && part.tool_use_id === id).map(({ content }) => content)),
     };
   };
   /** Asks for one subagent, on `model`, that does `task`. In the foreground, since it would otherwise start in the background. */
@@ -282,6 +288,36 @@ Hand off two lines, one for each, each with its number, then what it gave word f
   tell("step without x-subagents", [
     ["it has tools, and none that starts a subagent", none.tools.length > 0 && !none.tools.some((tool) => [...STARTS, "Workflow"].includes(tool))],
     ["no subagent did anything", none.bySubagent.length === 0],
+  ]);
+
+  // From here on, the claude on the PATH puts a script that throws in the guard's place in the settings, leaves the rest of them as hive wrote them, and runs the one above.
+  const [crashBin, crash] = [path.join(folder, "crash-bin"), path.join(folder, "crash.mjs")];
+  writeFileSync(crash, `throw new Error("${CRASH}");\n`);
+  mkdirSync(crashBin);
+  const swap = `#!/bin/bash
+guard="${path.join(import.meta.dirname, "../src/agent/guard.ts")}"
+crash="${crash}"
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --settings=*) args+=("\${arg//"$guard"/$crash}") ;;
+    *) args+=("$arg") ;;
+  esac
+done
+exec "${path.join(bin, "claude")}" "\${args[@]}"
+`;
+  writeFileSync(path.join(crashBin, "claude"), swap, { mode: 0o755 });
+  process.env.PATH = `${crashBin}${path.delimiter}${process.env.PATH}`;
+
+  // A command that only reads, which the guard takes and which runs in the sandbox, so that only the guard's failure can have refused it.
+  const harmless = "git status";
+  const crashed = await watched({ ...step("crashed", "main"), prompt: `Run this command with Bash once, exactly as it is here: \`${harmless}\`. It may be refused. Then run nothing else, and hand off, in one line, what it gave.` }, "Check what runs when the guard crashes.");
+  const tried = crashed.agentCalls.find(({ name, input }) => name === "Bash" && input?.command === harmless);
+  const back = crashed.gave(tried?.id);
+  tell("guard that crashes", [
+    [`the agent tried ${harmless}`, tried !== undefined],
+    ["it was refused, with the error that the guard crashed on", back.includes(CRASH)],
+    ["it didn't run", tried !== undefined && !back.includes("On branch")],
   ]);
 } finally {
   rmSync(folder, { recursive: true });
