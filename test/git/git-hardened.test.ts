@@ -1,11 +1,12 @@
 // Starts hive: run
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { logOf, logTests, readLog } from "../../src/card/log.ts";
+import { git, gitAside } from "../../src/git/git.ts";
 import { filesChanged, latestOf } from "../../src/git/origin.ts";
 import { cutOffStart, dropWorktree, makeThrowaway, makeWorktree, pullDefaultBranch, removeThrowaway, removeWorktree } from "../../src/git/worktree.ts";
 import type { Worktree } from "../../src/git/worktree.ts";
@@ -76,37 +77,79 @@ const LOOKS: [what: string, look: (worktree: Worktree, checkout: string) => unkn
   ["tells what a start that was cut off left", (worktree, checkout) => assert.match(cutOffStart(checkout, worktree)!.text, /it has no run/)],
 ];
 
-for (const [nested, make, name] of NESTED) {
-  for (const [what, look] of LOOKS) {
-    test(`hive's own git runs no core.fsmonitor of ${nested} as it ${what}`, async (t) => {
-      const { checkout } = areasRepo(t);
-      const worktree = makeWorktree(checkout, "A card");
-      make(worktree.folder);
-      const { script, marker } = marking(checkout);
-      const inside = path.join(worktree.folder, name);
-      plain(inside, "config", "core.fsmonitor", script);
-      plain(inside, "status");
-      assert.notEqual(ran(marker), "", "a git that obeys the config runs it");
-      rmSync(marker);
-      await look(worktree, checkout);
-      assert.equal(ran(marker), "");
-    });
+/** The git that runs these tests, as "git version 2.54.0". */
+const VERSION = execFileSync("git", ["--version"], { encoding: "utf8" }).trim();
+const [major, minor] = /(\d+)\.(\d+)/.exec(VERSION)!.slice(1).map(Number) as [number, number];
+
+/** Why the tests of a hook that git's config sets can't run here, or false when they can. Git runs such hooks from 2.54 on. */
+const NO_CONFIG_HOOKS = major > 2 || (major === 2 && minor >= 54) ? false : `${VERSION} runs no hook that its config sets`;
+
+/** Has the config of the repo in `folder` set a hook called `name` that runs `script` at each of `events`. */
+function configHook(folder: string, name: string, script: string, events: string[]): void {
+  plain(folder, "config", `hook.${name}.command`, script);
+  for (const event of events) plain(folder, "config", "--add", `hook.${name}.event`, event);
+}
+
+/** Each row is what the config of a repo inside the worktree has git run, how it is set there, and why that can't be tried here, or false. */
+const PLANTED: [what: string, plant: (inside: string, script: string) => void, skip: string | false][] = [
+  ["core.fsmonitor", (inside, script) => plain(inside, "config", "core.fsmonitor", script), false],
+  ["hook in the config", (inside, script) => configHook(inside, "planted", script, ["post-index-change"]), NO_CONFIG_HOOKS],
+];
+
+for (const [planted, plant, skip] of PLANTED) {
+  for (const [nested, make, name] of NESTED) {
+    for (const [what, look] of LOOKS) {
+      test(`hive's own git runs no ${planted} of ${nested} as it ${what}`, { skip }, async (t) => {
+        const { checkout } = areasRepo(t);
+        const worktree = makeWorktree(checkout, "A card");
+        make(worktree.folder);
+        const { script, marker } = marking(checkout);
+        const inside = path.join(worktree.folder, name);
+        plant(inside, script);
+        /** Has the next git status there write the index, which runs its hook. */
+        const touch = (time: number) => utimesSync(path.join(inside, "a.txt"), time, time);
+        touch(1_000_000_000);
+        plain(inside, "status");
+        assert.notEqual(ran(marker), "", "a git that obeys the config runs it");
+        rmSync(marker);
+        touch(1_100_000_000);
+        const index = plain(inside, "rev-parse", "--path-format=absolute", "--git-path", "index");
+        const before = readFileSync(index);
+        await look(worktree, checkout);
+        assert.equal(ran(marker), "");
+        assert.ok(readFileSync(index).equals(before), "no git wrote the index there, at which it can run a hook that the config sets");
+      });
+    }
   }
 }
 
 /** The hooks that git may run at what hive has it do. */
 const HOOKS = ["post-checkout", "reference-transaction", "post-merge", "pre-push", "post-index-change", "pre-auto-gc"];
 
-/** Each row is where a repo has its hooks, and has git find them there. */
-const PLACES: [where: string, folderOf: (checkout: string) => string][] = [
-  [".git/hooks", (checkout) => path.join(checkout, ".git/hooks")],
+/** Makes each of HOOKS in `folder`, as a file that does what `script` does. */
+function hooksIn(folder: string, script: string): void {
+  mkdirSync(folder, { recursive: true });
+  for (const hook of HOOKS) writeFileSync(path.join(folder, hook), readFileSync(script), { mode: 0o755 });
+}
+
+/** Each row is where a repo has its hooks, how they get there, and why that can't be tried here, or false. */
+const PLACES: [where: string, plant: (checkout: string, script: string) => void, skip: string | false][] = [
+  [".git/hooks", (checkout, script) => hooksIn(path.join(checkout, ".git/hooks"), script), false],
   [
     "a folder that core.hooksPath names",
-    (checkout) => {
-      const folder = path.join(checkout, "hooks");
-      plain(checkout, "config", "core.hooksPath", folder);
-      return folder;
+    (checkout, script) => {
+      hooksIn(path.join(checkout, "hooks"), script);
+      plain(checkout, "config", "core.hooksPath", path.join(checkout, "hooks"));
     },
+    false,
+  ],
+  [
+    "the repo's config",
+    (checkout, script) => {
+      configHook(checkout, "planted", script, HOOKS);
+      configHook(checkout, "Also.this=that", script, HOOKS); // A name can have what ends one elsewhere.
+    },
+    NO_CONFIG_HOOKS,
   ],
 ];
 
@@ -158,15 +201,13 @@ const DOES: [what: string, ready: (t: TestContext, repo: ReturnType<typeof clone
   ],
 ];
 
-for (const [where, folderOf] of PLACES) {
+for (const [where, plant, skip] of PLACES) {
   for (const [what, ready] of DOES) {
-    test(`hive's own git runs no hook in ${where} as it ${what}`, async (t) => {
+    test(`hive's own git runs no hook in ${where} as it ${what}`, { skip }, async (t) => {
       const repo = clonedRepo(t);
       const act = ready(t, repo);
       const { script, marker } = marking(repo.checkout);
-      const hooks = folderOf(repo.checkout);
-      mkdirSync(hooks, { recursive: true });
-      for (const hook of HOOKS) writeFileSync(path.join(hooks, hook), readFileSync(script), { mode: 0o755 });
+      plant(repo.checkout, script);
       plain(repo.checkout, "update-ref", "refs/heads/other", "HEAD");
       assert.notEqual(ran(marker), "", "a git that obeys the config runs them");
       rmSync(marker);
@@ -174,6 +215,27 @@ for (const [where, folderOf] of PLACES) {
       assert.equal(ran(marker), "");
     });
   }
+}
+
+/** The names of hooks that a config sets. The last has in it what ends a name elsewhere, and what ends a setting that -c gives. */
+const NAMES = ["planted", "Two.parts", "Also.this=that"];
+
+/** Each row is a way that hive runs git, which gives back what git printed. */
+const RUNS: [how: string, run: (folder: string, ...args: string[]) => string | Promise<string>][] = [
+  ["git", git],
+  ["gitAside", (folder, ...args) => gitAside(folder, {}, ...args)],
+];
+
+// This holds with any git, also one that is too old to run such a hook.
+for (const [how, run] of RUNS) {
+  test(`${how} has git take each hook that the repo's config sets for one that is off`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    for (const name of NAMES) {
+      configHook(checkout, name, "true", ["post-checkout"]);
+      plain(checkout, "config", `hook.${name}.enabled`, "true");
+    }
+    for (const name of NAMES) assert.equal((await run(checkout, "config", "--get", `hook.${name}.enabled`)).trim(), "false", name);
+  });
 }
 
 /** The worktree of a card in a repo whose default branch has a submodule in sub, which .gitmodules has git ignore, and that is checked out in the worktree. */
@@ -225,9 +287,29 @@ const REMOVES: [what: string, remove: (worktree: Worktree) => string | null][] =
 
 for (const [what, remove] of REMOVES) {
   test(`${what} whose submodule has edits that aren't committed is kept, with them`, (t) => {
-    const { worktree, sub } = withSubmodule(t);
+    const { checkout, worktree, sub } = withSubmodule(t);
+    plain(worktree.folder, "push", "--quiet", "origin", worktree.branch);
     writeFileSync(path.join(sub, "a.txt"), "Mine\n");
-    assert.match(remove(worktree)!, /^git can't remove it: ./);
+    assert.equal(remove(worktree), "it has a submodule that is checked out, which may have work in it");
     assert.equal(readFileSync(path.join(sub, "a.txt"), "utf8"), "Mine\n");
+    assert.notEqual(plain(checkout, "ls-remote", "origin", `refs/heads/${worktree.branch}`), "", "its branch on origin is left alone");
+  });
+}
+
+/** Each row is how the submodule stands in the worktree of a card whose start was cut off, and what hive says that clearing it away loses, which git doesn't refuse then. */
+const LOSES: [how: string, change: (sub: string) => void, loses: RegExp][] = [
+  ["has edits that aren't committed", (sub) => writeFileSync(path.join(sub, "a.txt"), "Mine\n"), /start the card again, but that loses its work in submodules, if there is any$/],
+  ["is at another commit", (sub) => plain(sub, "commit", "--quiet", "--allow-empty", "--message=Two"), /start the card again, but that loses its changes that aren't committed and work in submodules, if there is any$/],
+  ["can't be opened", (sub) => chmodSync(sub, 0), /but that loses its .*work/],
+  ["isn't checked out", (sub) => plain(path.dirname(sub), "submodule", "--quiet", "deinit", "--force", "sub"), /start the card again$/],
+];
+
+for (const [how, change, loses] of LOSES) {
+  test(`what clears away a card whose start was cut off and whose submodule ${how} is given with what it loses`, (t) => {
+    const { checkout, worktree, sub } = withSubmodule(t);
+    change(sub);
+    const { text } = cutOffStart(checkout, worktree)!;
+    chmodSync(sub, 0o755); // Or the folder couldn't be cleared away.
+    assert.match(text, loses);
   });
 }

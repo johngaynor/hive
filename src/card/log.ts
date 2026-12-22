@@ -58,7 +58,7 @@ export interface Entry {
   cpu?: number | undefined;
   /** The full hash of the commit that the checkout was on when the tests started. */
   commit?: string;
-  /** Whether the checkout had changes then that weren't committed, so that the tests ran on other code than the commit's. With none, the line doesn't say. */
+  /** Whether the checkout had changes then that weren't committed, so that the tests ran on other code than the commit's. Edits inside a submodule don't count. With none, the line doesn't say. */
   uncommitted?: true | undefined;
   /** The hash of the git tree of what the checkout had when the tests started, with its changes that weren't committed and its new files, but none that git ignores. Two runs on the same content have the same tree, whether it was committed or not. With none, it couldn't be made, or the line is from before hive kept it. */
   tree?: string | undefined;
@@ -143,7 +143,7 @@ export function endedIn(checkout: string, { tests }: Tested): number | undefined
   return (tests ?? countTests(checkout).ended) || undefined;
 }
 
-/** Which code `checkout` has now: its commit, whether there are changes that aren't committed, and the tree of all that it has. Files that git ignores don't count, and new ones do, whatever the user's own settings for git say. */
+/** Which code `checkout` has now: its commit, whether there are changes that aren't committed, and the tree of all that it has. Files that git ignores and edits inside a submodule don't count, and new files do, whatever the user's own settings for git say. */
 function codeIn(checkout: string): Pick<Entry, "commit" | "uncommitted" | "tree"> {
   const changes = git(checkout, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty");
   return { commit: git(checkout, "rev-parse", "HEAD"), uncommitted: changes !== "" || undefined, tree: treeIn(checkout) };
@@ -155,13 +155,16 @@ function codeIn(checkout: string): Pick<Entry, "commit" | "uncommitted" | "tree"
  * is staged in a copy of the checkout's index, which keeps git from hashing again
  * what hasn't changed, so that the checkout's own index and files are left alone.
  * Each process has its own copy, since a routine's runs can start at once.
+ * This add starts a git status inside each submodule and each repo that is staged.
+ * With --no-optional-locks, that one doesn't write the index there, which could
+ * run a hook that the config there sets, whose name hive doesn't know.
  */
 function treeIn(checkout: string): string | undefined {
   const index = fileOf(checkout, `hive-tree-index-${process.pid}`);
   try {
     const own = fileOf(checkout, "index");
     if (existsSync(own)) copyFileSync(own, index);
-    gitIndexed(checkout, index, "add", "--all", "--", ":/");
+    gitIndexed(checkout, index, "--no-optional-locks", "add", "--all", "--", ":/");
     return gitIndexed(checkout, index, "write-tree");
   } catch {
     return undefined; // The tests run all the same, and the line only says less.
