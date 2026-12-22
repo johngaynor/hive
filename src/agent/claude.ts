@@ -27,6 +27,8 @@ export interface SessionSpec {
   resume?: string | undefined;
   /** Empty leaves the choice to Claude Code. */
   model: string;
+  /** How hard it thinks, as `claude --effort` takes it. Empty leaves the choice to Claude Code. */
+  effort: string;
   /** Who the agent is, added to Claude Code's own system prompt. */
   prompt: string;
   /** What to do. */
@@ -282,6 +284,8 @@ function sessionEnv({ key, folder }: Payer): NodeJS.ProcessEnv {
     // No one is at the keyboard, so at a usage limit, a rate limit or an overload the session waits until it resets and goes on, whatever the shell says. A limit then costs time, not the step.
     CLAUDE_CODE_RETRY_WATCHDOG: "1",
   };
+  // Claude Code would put it before `--effort`, and only the factory says how hard an agent thinks.
+  delete env.CLAUDE_CODE_EFFORT_LEVEL;
   if (key !== null) env[ANTHROPIC_KEY] = key;
   if (folder !== null) {
     env.CLAUDE_CONFIG_DIR = folder;
@@ -482,7 +486,7 @@ const EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"];
 const SUBAGENT_TOOLS = ["Agent", "Workflow"];
 
 function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
-  const { resume, model, prompt, answer, may, web, subagents, commands, settings: repo } = spec;
+  const { resume, model, effort, prompt, answer, may, web, subagents, commands, settings: repo } = spec;
   const settings = sessionSettings(repo, spec, folders);
   const always = { change: rulesFor(ALLOWED), edit: rulesFor(ALLOWED_NO_PUSH), test: [TESTS], read: [] };
   const allowed = [...[...always[may], ...commands].map((command) => `Bash(${command})`), ...(web ? WEB_TOOLS : [])];
@@ -497,6 +501,7 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
     `--json-schema=${JSON.stringify(answer)}`,
     `--append-system-prompt=${prompt}`,
     ...(model === "" ? [] : [`--model=${model}`]),
+    ...(effort === "" ? [] : [`--effort=${effort}`]),
     // Only the factory and the repo steer an agent, never the settings, skills or connectors of whoever runs it.
     // Nor does Claude Code read the repo's settings itself, since it would take them from the worktree, where a card's agent can add a hook.
     "--setting-sources=",
