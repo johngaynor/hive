@@ -1,4 +1,4 @@
-// Starts hive: show, run, answer, resume, design, services
+// Starts hive: show, run, answer, resume, stop, design, services
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -389,6 +389,15 @@ for (const [what, where, args, reads, says] of REPO_REFUSED) {
   });
 }
 
+/** Each row is a command that works only in a card's own worktree. */
+for (const args of [["answer", "x"], ["resume"], ["stop"]]) {
+  test(`hive ${args.join(" ")}, from the folder of a space with two repos, says to go to the card's own worktree`, (t) => {
+    const { from } = acme(t, "the folder of a space with two repos");
+    const { status, stdout, stderr } = hive(from, ...args);
+    assert.deepEqual([status, stdout, stderr], [1, "", "This is the folder of the space acme, and a card's run is in the card's own worktree. Go there first.\n"]);
+  });
+}
+
 /** Each row is the card that hive run is given in the folder of a space with two repos, the name in the Repo label of LAB-12, or null for none, by the name of the repo's first link, and how the read of LAB-12 goes: it is open or closed, or hive has no key for Linear or can't reach it. Then comes the repo that the card starts in, or what hive says when it starts nowhere, by that list of the space's repos. */
 const BY_LABEL: [what: string, card: string, label: (own: string) => string | null, read: "open" | "closed" | "no key" | "unreachable", ends: "own" | "api" | ((list: string) => string)][] = [
   ["the Repo label of one repo", "LAB-12", () => "api", "open", "api"],
@@ -502,10 +511,10 @@ test("two cards started from one checkout are carried on apart", (t) => {
   assert.match(hive(checkout, "answer", "approve").stderr, /This checkout has no run/);
 });
 
-test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do with and without --repo, hive design, hive design saved, hive design card with and without --repo and hive services", () => {
+test("hive with no command lists hive stop, hive run with and without a factory and with --repo, hive do and hive log with and without --repo, hive design, hive design saved, hive design card with and without --repo and hive services", () => {
   const { status, stderr } = hive(import.meta.dirname);
   assert.equal(status, 2);
-  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive design card --repo <name> <issue>\s+\S/,/\n  hive services +\S/]) assert.match(stderr, form);
+  for (const form of [/\n  hive stop +\S/, /\n  hive run <card> +\S/, /\n  hive run <factory> <card> +\S/, /\n  hive run --repo <name> <card>\s+\S/, /\n  hive do <routine> +\S/, /\n  hive do --repo <name> <routine>\s+\S/, /\n  hive log +[^\s-]/, /\n  hive log --repo <name>\s+\S/, /\n  hive design +\S/, /\n  hive design saved <system\|prototypes>\s+\S/, /\n  hive design card <issue> +\S/, /\n  hive design card --repo <name> <issue>\s+\S/, /\n  hive services +\S/]) assert.match(stderr, form);
 });
 
 for (const command of [["web"], ["install", "web"], ["uninstall", "web"]]) {
