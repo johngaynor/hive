@@ -78,6 +78,18 @@ test("from the folder of a space with two repos, the panel has the cards of both
   for (const part of [`The space ${space} has more than one repo`, `\n  api → ${api}\n`, `\n  ${name} → ${own}\n`]) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
 });
 
+test("from the folder of a space with one repo and a link to a worktree whose .git was replaced, the panel has the repo's cards, and says why it can't read the link", (t) => {
+  const { checkout } = clonedRepo(t);
+  cardAt(checkout, "A card", []);
+  const space = ownSpaceFolder(checkout);
+  const { folder } = makeWorktree(clonedRepo(t, { space: false }).checkout, "Another card");
+  writeFileSync(path.join(folder, ".git"), "gitdir: /elsewhere\n");
+  symlinkSync(folder, path.join(space, "repos/web"));
+  const { repo, cards, unread } = cardsOf([space]);
+  assert.deepEqual([repo, cards.map(({ title }) => title), unread.map(({ name }) => name)], [checkout, ["A card"], ["web"]]);
+  assert.match(unread[0]!.why, /^hive runs no git in the worktree .*, since its \.git leads to \/elsewhere, /);
+});
+
 /** Each row is where the nearest terminal is, given a card's worktree, its repo's main folder and a folder in no repo. */
 const NEAREST: [where: string, pick: (worktree: string, main: string, nowhere: string) => string][] = [
   ["a card's worktree", (worktree) => worktree],

@@ -21,10 +21,11 @@ export interface GitPlace {
   commonDir: string;
 }
 
-/** The file that leads elsewhere than it is to, and where, or null when it leads nowhere. */
+/** The file that leads elsewhere than it is to, and where, or null when it leads nowhere. When it can't be read as a path, `unread` says why. */
 export interface Astray {
   file: ".git" | "commondir";
   to: string | null;
+  unread?: string;
 }
 
 /** The folder of ~/.hive that has the notes. */
@@ -75,23 +76,35 @@ export function checkPlace(folder: string): void {
  * is gone or can't be opened, isn't astray: git can't use it either.
  */
 export function leadsAstray({ folder, gitDir, commonDir }: GitPlace): Astray | null {
-  const named = tried(() => gitDirOf(folder));
-  if (named === null) return { file: ".git", to: null };
-  const own = tried(() => real(named));
-  if (own === null && path.normalize(named) === gitDir) return null; // With git's setting for relative paths, it names it with .. in it.
-  if (own === null || own !== tried(() => real(gitDir))) return { file: ".git", to: named };
-  const common = tried(() => commonDirOf(own));
-  const shared = common === null ? null : tried(() => real(common));
-  return shared !== null && shared === tried(() => real(commonDir)) ? null : { file: "commondir", to: common };
+  const named = namedBy(() => gitDirOf(folder));
+  if (named.to === null) return { file: ".git", ...named };
+  const [own, noted] = [realOf(named.to), realOf(gitDir)];
+  if (own === null && noted === null && path.normalize(named.to) === gitDir) return null; // With git's setting for relative paths, it names it with .. in it.
+  if (own === null || own !== noted) return { file: ".git", ...named };
+  const common = namedBy(() => commonDirOf(own));
+  const shared = common.to === null ? null : realOf(common.to);
+  return shared !== null && shared === realOf(commonDir) ? null : { file: "commondir", ...common };
 }
 
+/** What `find` gives as where a file leads, or null when it fails, with why when that is not that the file is gone or names nothing. */
+function namedBy(find: () => string): Omit<Astray, "file"> {
+  try {
+    return { to: find() };
+  } catch (error) {
+    return error instanceof NamesNone || (error as NodeJS.ErrnoException).code === "ENOENT" ? { to: null } : { to: null, unread: saidBy(error) };
+  }
+}
+
+/** That a .git or commondir names no folder. */
+class NamesNone extends Error {}
+
 /** What to say of a worktree that leads astray, on one line, since the watch lists it so. */
-function refusal({ folder, gitDir, commonDir }: GitPlace, { file, to }: Astray): string {
+function refusal({ folder, gitDir, commonDir }: GitPlace, { file, to, unread }: Astray): string {
   const { whose, at, should, line } =
     file === ".git"
       ? { whose: "its .git", at: path.join(folder, ".git"), should: gitDir, line: `gitdir: ${gitDir}` }
       : { whose: "the commondir of its git folder", at: path.join(gitDir, "commondir"), should: commonDir, line: commonDir };
-  const leads = to === null ? "leads to no git folder" : to === at ? "is a git folder itself" : `leads to ${to}`;
+  const leads = unread !== undefined ? `can't be read as a path (${unread})` : to === null ? "leads to no git folder" : to === at ? "is a git folder itself" : `leads to ${to}`;
   return `hive runs no git in the worktree ${folder}, since ${whose} ${leads}, and should lead to ${should}. Something has changed it since hive made the worktree, and git would obey the settings there. To put it right, make ${at} a file with only this line: "${line}". If you changed it yourself, as with git worktree repair after you moved the repo, remove hive's note of where it led instead: "${noteOf(folder)}".`;
 }
 
@@ -136,15 +149,25 @@ function from(folder: string, to: string): string {
   return path.isAbsolute(to) ? to : `${folder}/${to}`;
 }
 
-/** What the file has after `start`, just as git takes it: all of it but the ends of lines at its end. Git keeps a space there, so that it names another folder. Throws when the file isn't UTF-8, since git goes by its bytes, and the text would name another folder. */
+/** What the file has after `start`, just as git takes it: all of it but the ends of lines at its end. Git keeps a space there, so that it names another folder. Throws when the file isn't UTF-8, since git goes by its bytes, and the text would name another folder, and when it has a NUL in it, where git takes the path to end. */
 function lineOf(file: string, start: string): string {
-  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(file));
+  const bytes = readFileSync(file);
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error("it isn't UTF-8");
+  }
+  if (text.includes("\0")) throw new Error("it has a NUL in it");
   const rest = text.slice(start.length).replace(/[\r\n]+$/, "");
-  if (!text.startsWith(start) || rest === "") throw new Error(`${file} names no folder`);
+  if (!text.startsWith(start) || rest === "") throw new NamesNone(`${file} names no folder`);
   return rest;
 }
 
 const real = (folder: string) => realpathSync.native(folder);
+
+/** The real path of a folder, or null when it is gone or can't be reached. */
+const realOf = (folder: string) => tried(() => real(folder));
 
 /** The real path of a folder, or what it was when the folder is gone. */
 function realOrGone(folder: string): string {

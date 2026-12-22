@@ -87,6 +87,7 @@ function refuseOthers(repo: RepoInSpace, card: string, labels: string[]): void {
   const whose = repoOfIssue(labels, repo);
   if (whose.is === "own" || whose.is === "unlabelled") return;
   const has = `${headOf(card).id ?? "The card"} has the label ${whose.label}`;
+  if (whose.is === "unknown" && whose.why !== null) throw new HiveError(`${has}, whose repo hive can't use: ${whose.why}`);
   if (whose.is === "unknown") throw new HiveError(`${has}, and the space ${repo.space} has no repo of that name.`);
   throw new HiveError(`${has}, so it is for the repo ${whose.repo.name} of the space ${repo.space}, and not for this one. Run this from ${whose.repo.folder}.`);
 }

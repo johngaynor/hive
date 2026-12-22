@@ -54,18 +54,21 @@ const REPLACED: [what: string, replace: (made: Made) => void, says: (made: Made)
   [".git is a git folder", ({ folder, otherRepo }) => (rmSync(path.join(folder, ".git")), renameSync(otherRepo, path.join(folder, ".git"))), ({ own }) => `its .git is a git folder itself, and should lead to ${own}.`],
   [".git is gone", ({ folder }) => rmSync(path.join(folder, ".git")), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
   [".git is a link that leads nowhere", ({ folder }) => (rmSync(path.join(folder, ".git")), symlinkSync("gone", path.join(folder, ".git"))), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
-  [".git can't be opened", ({ folder }) => chmodSync(path.join(folder, ".git"), 0o000), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
+  [".git can't be opened", ({ folder }) => chmodSync(path.join(folder, ".git"), 0o000), ({ folder, own }) => `its .git can't be read as a path (EACCES: permission denied, open '${folder}/.git'), and should lead to ${own}.`],
   [".git names nothing", ({ folder }) => writeFileSync(path.join(folder, ".git"), "gitdir: \n"), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
   [".git has only a path", ({ folder, own }) => writeFileSync(path.join(folder, ".git"), `${own}\n`), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
   [".git goes through a link and back up", ({ folder, own, otherRepo }) => writeFileSync(path.join(folder, ".git"), `gitdir: ${throughLink(folder, own, otherRepo)}\n`), ({ folder, own }) => `its .git leads to ${folder}/a/../g, and should lead to ${own}.`],
-  [".git isn't UTF-8, beside a link to the right folder that it is like", ({ folder, own }) => writeFileSync(path.join(folder, ".git"), Buffer.concat([Buffer.from("gitdir: "), notUtf8(folder, own)])), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
+  [".git isn't UTF-8, beside a link to the right folder that it is like", ({ folder, own }) => writeFileSync(path.join(folder, ".git"), Buffer.concat([Buffer.from("gitdir: "), notUtf8(folder, own)])), ({ own }) => `its .git can't be read as a path (it isn't UTF-8), and should lead to ${own}.`],
+  // Git stops at the NUL, and as text the rest takes all before it off again.
+  [".git has a NUL after the git folder of another repo", ({ folder, own, otherRepo }) => writeFileSync(path.join(folder, ".git"), `gitdir: ${otherRepo}\0${"/..".repeat(otherRepo.split("/").length - 1)}${own}\n`), ({ own }) => `its .git can't be read as a path (it has a NUL in it), and should lead to ${own}.`],
   ["commondir names the git folder of another repo", ({ own, otherRepo }) => writeFileSync(path.join(own, "commondir"), `${otherRepo}\n`), ({ shared, otherRepo }) => `the commondir of its git folder leads to ${otherRepo}, and should lead to ${shared}.`],
   ["commondir is gone", ({ own }) => rmSync(path.join(own, "commondir")), ({ own, shared }) => `the commondir of its git folder leads to ${own}, and should lead to ${shared}.`],
-  ["commondir can't be opened", ({ own }) => chmodSync(path.join(own, "commondir"), 0o000), ({ shared }) => `the commondir of its git folder leads to no git folder, and should lead to ${shared}.`],
+  ["commondir can't be opened", ({ own }) => chmodSync(path.join(own, "commondir"), 0o000), ({ own, shared }) => `the commondir of its git folder can't be read as a path (EACCES: permission denied, open '${own}/commondir'), and should lead to ${shared}.`],
   ["commondir names nothing", ({ own }) => writeFileSync(path.join(own, "commondir"), "\n"), ({ shared }) => `the commondir of its git folder leads to no git folder, and should lead to ${shared}.`],
   ["commondir names a folder that isn't there", ({ own, folder }) => writeFileSync(path.join(own, "commondir"), `${folder}/gone\n`), ({ folder, shared }) => `the commondir of its git folder leads to ${folder}/gone, and should lead to ${shared}.`],
   ["commondir goes through a link and back up", ({ own, shared, otherRepo }) => writeFileSync(path.join(own, "commondir"), `${throughLink(own, shared, otherRepo)}\n`), ({ own, shared }) => `the commondir of its git folder leads to ${own}/a/../g, and should lead to ${shared}.`],
-  ["commondir isn't UTF-8, beside a link to the right folder that it is like", ({ own, shared }) => writeFileSync(path.join(own, "commondir"), notUtf8(own, shared)), ({ shared }) => `the commondir of its git folder leads to no git folder, and should lead to ${shared}.`],
+  ["commondir isn't UTF-8, beside a link to the right folder that it is like", ({ own, shared }) => writeFileSync(path.join(own, "commondir"), notUtf8(own, shared)), ({ shared }) => `the commondir of its git folder can't be read as a path (it isn't UTF-8), and should lead to ${shared}.`],
+  ["commondir has a NUL after the git folder of another repo", ({ own, shared, otherRepo }) => writeFileSync(path.join(own, "commondir"), `${otherRepo}\0${"/..".repeat(otherRepo.split("/").length - 1)}${shared}\n`), ({ shared }) => `the commondir of its git folder can't be read as a path (it has a NUL in it), and should lead to ${shared}.`],
 ];
 
 /** Gives a path from `folder` that leads to `right` when its .. is taken off as text, and to `other`, which this moves, when its link is followed first, as git does. */
@@ -167,6 +170,14 @@ for (const args of [["resume"], ["test"], ["test", "--changed"]]) {
 }
 
 const gitDirIn = (folder: string) => git(folder, "rev-parse", "--path-format=absolute", "--git-dir");
+
+test("a worktree whose .git names its own git folder by a relative path works, and once that folder is gone, git says so and not hive", (t) => {
+  const { folder, own } = cardWorktree(t);
+  writeFileSync(path.join(folder, ".git"), `gitdir: ${path.relative(folder, own)}\n`);
+  assert.equal(gitDirIn(folder), own);
+  renameSync(own, `${own}-gone`);
+  assert.throws(() => git(folder, "status"), (error) => !(error instanceof HiveError) && /not a git repository/.test((error as { stderr: string }).stderr));
+});
 
 test("a worktree with no note works as before, also when its .git was replaced, and gets none", (t) => {
   const { checkout } = clonedRepo(t);
