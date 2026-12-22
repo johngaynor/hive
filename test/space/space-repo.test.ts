@@ -244,6 +244,7 @@ for (const add of [false, true]) {
         hiveYaml: { removed: [], added: [] },
         links: { made: [{ link: "repos/repo", to: b }], removed: add ? [] : [{ link: old, to: a }] },
         untouched: add ? [labelsNote(name, [[path.basename(old), a], ["repo", b]])] : [],
+        ...(add ? { repoLabels: [`Repo/${path.basename(old)}`, "Repo/repo"] } : {}),
       });
       if (dry) assert.deepEqual(spacesAndRepos(), before);
       else assert.deepEqual(readdirSync(path.join(space, "repos")).sort(), add ? [path.basename(old), "repo"] : ["repo"]);
