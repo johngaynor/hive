@@ -15,11 +15,13 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import type { ClientRequest, IncomingMessage } from "node:http";
+import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { hasChanged } from "../git/code.ts";
 import type { Code } from "../git/code.ts";
 import { saidBy } from "../error.ts";
+import { hiveFolder, save } from "../files.ts";
 import { KEYS, keylessEnv } from "../agent/keys.ts";
 import { everyTick } from "./lease.ts";
 import { askOrigin } from "../git/origin.ts";
@@ -57,6 +59,15 @@ const RETRY = 1000;
 /** How long the dispatcher has to answer, in milliseconds: a request that it answers at once, and one for a run, which it holds for 25 seconds. */
 const ANSWERS = 10_000;
 const HOLDS = 40_000;
+
+/** The file in ~/.hive that has when the dispatcher last answered this computer's worker, in whole seconds since 1970. rent/end.sh reads it on a rented machine. */
+const ANSWERED = "answered";
+
+/** How long a worker goes on without writing that file again, in milliseconds. */
+const NOTE_AGAIN = 5000;
+
+/** What a dispatcher answers a worker with, beside a run. One that refuses it is there too. */
+const OF_DISPATCHER = [204, 401, 409, 410];
 
 /** Holds the process of a worker whose Mac is kept awake already, in its environment, so that a restart of it doesn't keep it awake twice. Another process that gets it, such as a worker that this one's tests start, isn't that one. */
 const AWAKE = "HIVE_WORKER_AWAKE";
@@ -118,6 +129,7 @@ export async function work({ name, reach, say, stop, hive }: Worker, { again = A
   // The dispatcher is told first, so that it knows why the connection closes.
   const left = once(stop, "abort").then(leave).then(() => drop());
 
+  const onAnswer = name === OWN ? () => {} : noteAnswers(); // The dispatcher's own computer has no use for the note.
   let said = "";
   const tell = (text: string) => {
     if (text !== said) say(text);
@@ -127,7 +139,9 @@ export async function work({ name, reach, say, stop, hive }: Worker, { again = A
   const greet = async (unable: string | null) => {
     const request = ask(reach(), "GET", "/work", { ...self, tools, ...(unable === null ? {} : { unable }) }, AbortSignal.any([stop, AbortSignal.timeout(ANSWERS)]));
     request.end();
-    return refusal(await answerTo(request));
+    const answer = await answerTo(request);
+    onAnswer(answer);
+    return refusal(answer);
   };
   /** Whether it got a run when it last asked for one. */
   let hadRun = false as boolean;
@@ -142,6 +156,7 @@ export async function work({ name, reach, say, stop, hive }: Worker, { again = A
       const request = ask(reach(), "GET", "/work", { ...self, tools, ready: "yes" }, held.signal);
       request.end();
       const answer = await answerTo(request);
+      onAnswer(answer);
       clearTimeout(limit);
       const { "x-take": take, "x-lease": lease, "x-checkout": checkout, [AREAS]: areas = "", [SHARD]: given = "" } = answer.headers as Record<string, string | undefined>;
       const shard = IS_SHARD.test(given) ? given : ""; // The dispatcher sends no other.
@@ -149,7 +164,7 @@ export async function work({ name, reach, say, stop, hive }: Worker, { again = A
       hadRun = true;
       const toTell = openToTell(reach, take, held);
       const onReach = (why: string | null) => tell(why === null ? "The dispatcher is there again." : `The dispatcher can't be reached: ${why}\nThe tests go on, and what they print is kept until it is there again.`);
-      letGo = keepLease({ reach, take, lease: Number(lease), toTell, lost: drop, onReach }); // From now on, since a large checkout can take longer than the lease to get here.
+      letGo = keepLease({ reach, take, lease: Number(lease), toTell, lost: drop, onReach, onAnswer }); // From now on, since a large checkout can take longer than the lease to get here.
       const files = Buffer.concat((await answer.toArray()) as Buffer[]);
       if (stop.aborted) return true; // The run has gone back.
       const run = () => runTests({ name, files, areas: areasIn(decodeURIComponent(areas)), shard, toTell, held, stop });
@@ -261,6 +276,21 @@ async function answerTo(request: ClientRequest): Promise<IncomingMessage> {
   return answer;
 }
 
+/** Gives back what is to be called with each answer. It notes in ANSWERED when a dispatcher last gave one, though not each time when they come one after another. */
+function noteAnswers(): (answer: IncomingMessage) => void {
+  let noted = -Infinity;
+  return ({ statusCode, headers }) => {
+    const now = performance.now(); // The clock may be set back.
+    if (now - noted < NOTE_AGAIN || (headers["x-take"] === undefined && !OF_DISPATCHER.includes(statusCode!))) return;
+    try {
+      save(path.join(hiveFolder(), ANSWERED), `${Math.floor(Date.now() / 1000)}\n`);
+      noted = now;
+    } catch {
+      // Such as on a full disk. The runs go on without the note, and the next answer tries again.
+    }
+  };
+}
+
 interface Refusal {
   why: string;
   /** The reason is that its hive doesn't match the dispatcher's. */
@@ -335,10 +365,12 @@ interface Lease {
   lost: () => void;
   /** Called with why the dispatcher can't be reached, and with null once it can be again. */
   onReach: (why: string | null) => void;
+  /** Called with each answer. */
+  onAnswer: (answer: IncomingMessage) => void;
 }
 
 /** Sends heartbeats for the run until the function it gives back is called. */
-function keepLease({ reach, take, lease, toTell, lost, onReach }: Lease): () => void {
+function keepLease({ reach, take, lease, toTell, lost, onReach, onAnswer }: Lease): () => void {
   let asked = Date.now();
   let isAsking = false;
   let isReached = true;
@@ -359,6 +391,7 @@ function keepLease({ reach, take, lease, toTell, lost, onReach }: Lease): () => 
       request.on("error", (error) => note(whyUnreached(error)));
       request.on("response", (answer) => {
         answer.on("error", () => {}).resume();
+        onAnswer(answer);
         if (answer.statusCode === 410) return lost();
         if (answer.statusCode !== 204) return note(`it answers with ${answer.statusCode}`);
         note(null);
