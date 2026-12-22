@@ -10,9 +10,11 @@ import { PICTURE, PIECES, moodCounts, piecesOf, scaleFor, workingCount } from ".
 const HERDR = path.join(import.meta.dirname, "../../herdr");
 const GIFS = path.join(HERDR, "mods/hive/pixel");
 
-const BEES = ["bee-1", "bee-2", "bee-3", "bee-4", "bee-5", "bee-6", "bee-7", "bee-8"];
-const FURIOUS = ["furious-1", "furious-2", "furious-3", "furious-4", "furious-5", "furious-6", "furious-7", "furious-8"];
-const AGITATED = ["agitated-1", "agitated-2", "agitated-3", "agitated-4", "agitated-5", "agitated-6", "agitated-7", "agitated-8"];
+/** The names of a mood's bees in the sixteen places. */
+const inPlaces = (piece: string) => Array.from({ length: 16 }, (_, i) => `${piece}-${i + 1}`);
+const BEES = inPlaces("bee");
+const FURIOUS = inPlaces("furious");
+const AGITATED = inPlaces("agitated");
 
 // The bees around the hive are furious-N, one for each stuck card, agitated-N, one for each card that asks you, and bee-N, one for each working card, or bee-N-with-M when the card has M subagents open, as `subagents` says of each working card. The bees that fly to a mini are bees-N.
 const STANDS: [what: string, states: string[], furious: number, agitated: number, working: number, pieces: string[], subagents?: number[]][] = [
@@ -25,8 +27,8 @@ const STANDS: [what: string, states: string[], furious: number, agitated: number
   ["is awake for a fourth mini, which it has no place for", ["idle", "idle", "idle", "idle", "busy"], 0, 0, 0, ["awake", "glow"]],
   ["is awake for a working card while no machine runs tests", ["idle", "idle", "idle", "idle"], 0, 0, 1, ["awake", "glow", "bee-1"]],
   ["is awake for a working card before the machines have been asked", [], 0, 0, 3, ["awake", "glow", "bee-1", "bee-2", "bee-3"]],
-  ["has one bee around it for each of eight working cards", ["idle", "idle", "idle", "idle"], 0, 0, 8, ["awake", "glow", ...BEES]],
-  ["has no more than eight bees around it for eleven working cards", ["busy", "idle", "idle", "idle"], 0, 0, 11, ["awake", "glow", ...BEES]],
+  ["has one bee around it for each of sixteen working cards", ["idle", "idle", "idle", "idle"], 0, 0, 16, ["awake", "glow", ...BEES]],
+  ["has no more than sixteen bees around it for nineteen working cards", ["busy", "idle", "idle", "idle"], 0, 0, 19, ["awake", "glow", ...BEES]],
   ["has both kinds of bee for working cards and minis that run tests", ["idle", "busy", "idle", "busy"], 0, 0, 2, ["awake", "glow", "path-1", "path-3", "bee-1", "bee-2", "bees-1", "bees-3"]],
   ["shows a mini that can't be reached for a working card while no machine runs tests", ["idle", "idle", "unreachable", "idle"], 0, 0, 2, ["awake", "glow", "down-2", "bee-1", "bee-2"]],
   ["is awake for a stuck card while no card is working and no machine runs tests", ["idle", "idle", "idle", "idle"], 1, 0, 0, ["awake", "glow", "furious-1"]],
@@ -34,14 +36,15 @@ const STANDS: [what: string, states: string[], furious: number, agitated: number
   ["is awake for a card that asks while no card is working or stuck and no machine runs tests", ["idle", "idle", "idle", "idle"], 0, 1, 0, ["awake", "glow", "agitated-1"]],
   ["is awake for a card that asks before the machines have been asked", [], 0, 1, 0, ["awake", "glow", "agitated-1"]],
   ["has the furious bees first, and the working ones in the places after them", ["idle", "idle", "idle", "idle"], 1, 0, 2, ["awake", "glow", "furious-1", "bee-2", "bee-3"]],
-  ["has working bees in the places that three furious ones leave", ["idle", "idle", "idle", "idle"], 3, 0, 11, ["awake", "glow", ...FURIOUS.slice(0, 3), ...BEES.slice(3)]],
-  ["has no working bee when the stuck cards take every place", ["idle", "idle", "idle", "idle"], 9, 0, 2, ["awake", "glow", ...FURIOUS]],
+  ["has working bees in the places that three furious ones leave", ["idle", "idle", "idle", "idle"], 3, 0, 19, ["awake", "glow", ...FURIOUS.slice(0, 3), ...BEES.slice(3)]],
+  ["has no working bee when the stuck cards take every place", ["idle", "idle", "idle", "idle"], 17, 0, 2, ["awake", "glow", ...FURIOUS]],
   ["has the furious bees first, then the agitated ones, then the working ones", ["idle", "idle", "idle", "idle"], 1, 2, 1, ["awake", "glow", "furious-1", "agitated-2", "agitated-3", "bee-4"]],
-  ["has working bees in the places that the furious and agitated ones leave", ["idle", "idle", "idle", "idle"], 2, 3, 11, ["awake", "glow", ...FURIOUS.slice(0, 2), ...AGITATED.slice(2, 5), ...BEES.slice(5)]],
-  ["has agitated bees in the places that the furious ones leave, and no working bee when that takes every place", ["idle", "idle", "idle", "idle"], 3, 9, 2, ["awake", "glow", ...FURIOUS.slice(0, 3), ...AGITATED.slice(3)]],
+  ["has working bees in the places that the furious and agitated ones leave", ["idle", "idle", "idle", "idle"], 2, 3, 14, ["awake", "glow", ...FURIOUS.slice(0, 2), ...AGITATED.slice(2, 5), ...BEES.slice(5)]],
+  ["has agitated bees in the places that the furious ones leave, and no working bee when that takes every place", ["idle", "idle", "idle", "idle"], 3, 17, 2, ["awake", "glow", ...FURIOUS.slice(0, 3), ...AGITATED.slice(3)]],
   ["has a small bee behind a working card's bee for each open subagent, up to 3", [], 0, 0, 5, ["awake", "glow", "bee-1", "bee-2-with-1", "bee-3-with-2", "bee-4-with-3", "bee-5-with-3"], [0, 1, 2, 3, 5]],
   ["has the small bees behind the working bees alone, in the places after the furious and agitated ones", [], 1, 2, 3, ["awake", "glow", "furious-1", "agitated-2", "agitated-3", "bee-4-with-2", "bee-5", "bee-6-with-1"], [2, 0, 1]],
-  ["has no small bees for the working cards that have no place", [], 6, 0, 4, ["awake", "glow", ...FURIOUS.slice(0, 6), "bee-7", "bee-8-with-1"], [0, 1, 2, 3]],
+  ["has the small bees behind the working bees in the places after the eighth too", [], 0, 0, 12, ["awake", "glow", ...BEES.slice(0, 8), "bee-9-with-1", "bee-10-with-2", "bee-11-with-3", "bee-12-with-3"], [0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 5]],
+  ["has no small bees for the working cards that have no place", [], 14, 0, 4, ["awake", "glow", ...FURIOUS.slice(0, 14), "bee-15", "bee-16-with-1"], [0, 1, 2, 3]],
 ];
 for (const [what, states, furious, agitated, working, pieces, subagents] of STANDS) {
   test(`the pixel hive ${what}`, () => assert.deepEqual(piecesOf(states.map((state) => ({ state })), { furious, agitated, working, subagents }), pieces));
@@ -172,6 +175,13 @@ function framesOf(name: string): Uint8Array[] {
   }
   return frames;
 }
+
+test("the loop of each place has a length that no other has, so that no two bees fly in step, and that the beat of the wings fits in", () => {
+  const lengths = BEES.map((bee) => framesOf(bee).length);
+  assert.deepEqual(lengths, [120, 100, 140, 112, 128, 96, 136, 108, 124, 104, 132, 116, 144, 92, 148, 88]);
+  assert.equal(new Set(lengths).size, lengths.length);
+  assert.ok(lengths.every((length) => length % 4 === 0));
+});
 
 for (const bee of BEES) {
   test(`each small bee behind ${bee} is one whole bee more, which beats its wings and covers no other`, () => {
