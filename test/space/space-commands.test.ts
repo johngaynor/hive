@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { factoryOf } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
-import { DEFAULT, clonedHive, clonedRepo, inSpace } from "../fake-claude.ts";
+import { DEFAULT, clonedHive, clonedRepo, inSpace, linkSecondRepo } from "../fake-claude.ts";
 import { hive } from "../fake-cli.ts";
 import { strict } from "../factory/imports-shared.ts";
 import "../leftovers.ts";
@@ -280,8 +280,125 @@ test("hive space factory --dry-run says what it would write, and writes nothing,
   }
 });
 
-/** Each row is what is wrong, how it comes about for the space acme of the repo in `checkout`, as the space and factory that hive space factory is given, and what hive says of it. */
-const REFUSED_FACTORY: [what: string, ask: (t: TestContext, checkout: string) => [space: string, factory: string], says: string[]][] = [
+/** Makes the space acme, whose hive.yaml says `file`, with a factory small of its own and two repos: `own`, and `api`, which is linked as api, as zz and as 123. */
+function apiInSpace(t: TestContext, file: string) {
+  const { checkout: own } = clonedRepo(t, { space: false });
+  const space = inSpace(t, own, { file, factories: ["small"] });
+  const api = linkSecondRepo(t, space, own)[0]!;
+  for (const link of ["zz", "123"]) symlinkSync(api, path.join(space, "repos", link));
+  return { space, own, api, file: path.join(space, "hive.yaml") };
+}
+
+/** What hive space factory --repo api says of the cards of api, once it has set `factory`, or with null taken its factory out. */
+const apiUnderWay = (factory: string | null) =>
+  `Cards under way keep the factory that they started with. ${factory === null ? "The cards of the repo api that start from now on go through the space's factory again." : `Only the cards of the repo api that start from now on go through ${factory}.`}`;
+
+/** Each row is what repo-factories has before hive space factory sets the factory of api, the space's hive.yaml then and after, and the lines that it prints as gone and come. */
+const SETS_FOR_API: [what: string, before: string, after: string, lines: string[]][] = [
+  [
+    "isn't there",
+    "# our space\nfactory: default # for all\nissues: LAB\n",
+    "# our space\nfactory: default # for all\nissues: LAB\nrepo-factories:\n  api: space:small\n",
+    ["+ repo-factories:", "+   api: space:small"],
+  ],
+  ["has no value", "factory: default\nrepo-factories: # by repo\nissues: LAB\n", "factory: default\nrepo-factories:\n  # by repo\n  api: space:small\nissues: LAB\n", ["- repo-factories: # by repo", "+ repo-factories:", "+   # by repo", "+   api: space:small"]],
+  ["is an empty mapping", "factory: default\nrepo-factories: {}\n", "factory: default\nrepo-factories:\n  api: space:small\n", ["- repo-factories: {}", "+ repo-factories:", "+   api: space:small"]],
+  ["names another repo", "factory: default\nrepo-factories:\n  # not ours\n  shop: docs\n", "factory: default\nrepo-factories:\n  # not ours\n  shop: docs\n  api: space:small\n", ["+   api: space:small"]],
+  ["names the repo", "factory: default\nrepo-factories:\n  api: docs # for now\n", "factory: default\nrepo-factories:\n  api: space:small # for now\n", ["-   api: docs # for now", "+   api: space:small # for now"]],
+  ["names the repo by another of its links", "factory: default\nrepo-factories:\n  zz: docs\n", "factory: default\nrepo-factories:\n  zz: space:small\n", ["-   zz: docs", "+   zz: space:small"]],
+  ["names the repo by two of its links, the first by name a number", "factory: default\nrepo-factories:\n  zz: default\n  123: docs\n", "factory: default\nrepo-factories:\n  zz: default\n  123: space:small\n", ["-   123: docs", "+   123: space:small"]],
+];
+
+for (const [what, before, after, lines] of SETS_FOR_API) {
+  test(`hive space factory --repo sets the factory of only that repo, when repo-factories ${what}`, (t) => {
+    const { space, own, api, file } = apiInSpace(t, before);
+    const { status, stdout, stderr } = hive(own, "space", "factory", "acme", "space:small", "--repo", "api");
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    assert.equal(stdout, `Set the factory of the repo api of the space acme in ${space}:\n  hive.yaml:\n${lines.map((line) => `    ${line}\n`).join("")}Left as it is:\n  ${apiUnderWay("space:small")}\n`);
+    assert.equal(readFileSync(file, "utf8"), after);
+    assert.equal(factoryOf(api), path.join(space, "factories/small"));
+    assert.equal(factoryOf(own), DEFAULT);
+  });
+}
+
+test("hive space factory --repo --remove takes the repo out by all of its links, then repo-factories when it is left empty, and says so of a repo that isn't named, writing nothing", (t) => {
+  const { space, own, api, file } = apiInSpace(t, "# our space\nfactory: default # for all\nrepo-factories:\n  shop: docs\n  api: space:small\n  zz: docs\n");
+  const took = `Took the factory of the repo api of the space acme out in ${space}:\n  hive.yaml:\n`;
+  const left = `Left as it is:\n  ${apiUnderWay(null)}\n`;
+  const none = `Nothing to take out of the space acme in ${space}:\nLeft as it is:\n  The space acme names no factory for the repo api, so nothing was written.\n`;
+  const bare = "# our space\nfactory: default # for all\n";
+  const shop = `${bare}repo-factories:\n  shop: docs\n`;
+  // Each row is what hive.yaml says before, or null for what the row above left, what it says after, and the output.
+  const rows: [before: string | null, after: string, says: string][] = [
+    [null, shop, `${took}    -   api: space:small\n    -   zz: docs\n${left}`],
+    [null, shop, none],
+    [`${bare}repo-factories:\n  api: space:small\n`, bare, `${took}    - repo-factories:\n    -   api: space:small\n${left}`],
+    [null, bare, none],
+    [`${bare}repo-factories:\n`, `${bare}repo-factories:\n`, none],
+  ];
+  for (const [before, after, says] of rows) {
+    if (before !== null) writeFileSync(file, before);
+    const { status, stdout, stderr } = hive(own, "space", "factory", "acme", "--repo", "api", "--remove");
+    assert.equal(stderr, "");
+    assert.equal(status, 0);
+    assert.equal(stdout, says);
+    assert.equal(readFileSync(file, "utf8"), after);
+    assert.equal(factoryOf(api), DEFAULT);
+  }
+});
+
+test("hive space factory --repo --dry-run says what it would write, and writes nothing, and --json gives it for a program, also with --remove", (t) => {
+  const without = "factory: default\n";
+  const named = `${without}repo-factories:\n  api: space:small\n`;
+  const { space, own, file } = apiInSpace(t, without);
+  const lines = ["repo-factories:", "  api: space:small"];
+  for (const set of [true, false]) {
+    const [args, before, after] = set ? [["space:small", "--repo", "api"], without, named] : [["--repo", "api", "--remove"], named, without];
+    const dry = hive(own, "space", "factory", "acme", ...args, "--dry-run");
+    assert.equal(dry.stderr, "");
+    assert.equal(dry.status, 0);
+    const header = `The factory of the repo api of the space acme would be ${set ? "set" : "taken out"} in ${space}, but --dry-run writes nothing:`;
+    assert.ok(dry.stdout.startsWith(`${header}\n  hive.yaml:\n${lines.map((line) => `    ${set ? "+" : "-"} ${line}\n`).join("")}`), dry.stdout);
+    assert.equal(readFileSync(file, "utf8"), before);
+    for (const dryRun of [true, false]) {
+      const { status, stdout, stderr } = hive(own, "space", "factory", "acme", ...args, "--json", ...(dryRun ? ["--dry-run"] : []));
+      assert.equal(stderr, "");
+      assert.equal(status, 0);
+      assert.deepEqual(JSON.parse(stdout), {
+        space: "acme",
+        folder: space,
+        written: !dryRun,
+        hiveYaml: set ? { removed: [], added: lines } : { removed: lines, added: [] },
+        links: { made: [], removed: [] },
+        untouched: [apiUnderWay(set ? "space:small" : null)],
+      });
+      assert.equal(readFileSync(file, "utf8"), dryRun ? before : after);
+    }
+  }
+});
+
+/** What hive says of the name shop, which is none of the repos of the space acme, whose one repo is in `checkout`. */
+const noShop = (checkout: string) => `The space acme has no repo named shop:\n  repos/${path.basename(path.dirname(checkout))} → ${checkout}`;
+
+/** Each row is what is wrong, how it comes about for the space acme of the repo in `checkout`, as the arguments that hive space factory is given after factory, and what hive says of it. */
+const REFUSED_FACTORY: [what: string, ask: (t: TestContext, checkout: string) => string[], says: string[] | ((checkout: string) => string[])][] = [
+  ["the repo is none of the space's", (t, checkout) => (inSpace(t, checkout), ["acme", "default", "--repo", "shop"]), (checkout) => [noShop(checkout)]],
+  ["the repo to take out is none of the space's, though it is named", (t, checkout) => (inSpace(t, checkout, { file: "factory: default\nrepo-factories:\n  shop: docs\n" }), ["acme", "--repo", "shop", "--remove"]), (checkout) => [noShop(checkout)]],
+  [
+    "the space has no repo",
+    (t, checkout) => {
+      rmSync(path.join(inSpace(t, checkout), "repos"), { recursive: true });
+      return ["acme", "default", "--repo", "shop"];
+    },
+    ["The space acme has no repo named shop. It has no repos."],
+  ],
+  ["neither the space nor hive has the factory for the repo", (t, checkout) => (inSpace(t, checkout), ["acme", "nosuch", "--repo", path.basename(path.dirname(checkout))]), ["names the factory nosuch, which neither the space nor hive has", "The space's own factories, in "]],
+  ...(["small", "[small]"] as const).map((value): [string, (t: TestContext, checkout: string) => string[], string[]] => [
+    `repo-factories is ${value}`,
+    (t, checkout) => (inSpace(t, checkout, { file: `factory: default\nrepo-factories: ${value}\n` }), ["acme", "default", "--repo", path.basename(path.dirname(checkout))]),
+    ["repo-factories in ", "isn't a mapping of the space's repos to their factories", "Put it right by hand"],
+  ]),
   ["the space isn't there", (t, checkout) => (inSpace(t, checkout), ["nosuch", "default"]), [`The space nosuch isn't there`, "The spaces there are: acme"]],
   ["the space's name has a /", (t, checkout) => (inSpace(t, checkout), ["acme/repos", "default"]), ["the name of one folder"]],
   ["the space's name starts with a dot", (t, checkout) => (inSpace(t, checkout), [".acme", "default"]), ["whose names start with a dot"]],
@@ -310,18 +427,19 @@ const REFUSED_FACTORY: [what: string, ask: (t: TestContext, checkout: string) =>
   ["hive.yaml is a list", (t, checkout) => (inSpace(t, checkout, { file: "- a list\n" }), ["acme", "default"]), ["hive.yaml isn't a mapping of keys to values", "Put it right by hand"]],
 ];
 
-for (const [what, ask, says] of REFUSED_FACTORY) {
+for (const [what, ask, given] of REFUSED_FACTORY) {
   test(`when ${what}, hive space factory says why, with exit 1, and writes nothing, also with --json`, (t) => {
     const { checkout } = clonedRepo(t, { space: false });
-    const [space, factory] = ask(t, checkout);
+    const asked = ask(t, checkout);
+    const says = typeof given === "function" ? given(checkout) : given;
     const before = spaces();
     const ownBroken = path.join(SPACES, "acme/factories/broken/factory.yaml");
     const brokenBefore = existsSync(ownBroken) ? readFileSync(ownBroken, "utf8") : null;
-    const plain = hive(checkout, "space", "factory", space, factory);
+    const plain = hive(checkout, "space", "factory", ...asked);
     assert.equal(plain.status, 1, plain.stderr);
     assert.equal(plain.stdout, "");
     for (const said of says) assert.ok(plain.stderr.includes(said), `${said} is in ${plain.stderr}`);
-    const json = hive(checkout, "space", "factory", space, factory, "--json");
+    const json = hive(checkout, "space", "factory", ...asked, "--json");
     assert.equal(json.status, 1, json.stderr);
     assert.equal(json.stderr, "");
     const { refused } = JSON.parse(json.stdout) as { refused: string };
@@ -482,6 +600,11 @@ test("hive space with arguments that it can't take gives the usage, with exit 2"
     ["space", "factory", "acme"],
     ["space", "factory", "acme", "default", "more"],
     ["space", "factory", "acme", "default", "--bogus"],
+    ["space", "factory", "acme", "--remove"],
+    ["space", "factory", "acme", "default", "--remove"],
+    ["space", "factory", "acme", "--repo", "web"],
+    ["space", "factory", "acme", "--repo", "web", "--remove", "default"],
+    ["space", "factory", "acme", "default", "--repo"],
     ["space", "design"],
     ["space", "design", "acme"],
     ["space", "design", "acme", "system"],
@@ -504,7 +627,7 @@ test("hive space with arguments that it can't take gives the usage, with exit 2"
     const { status, stderr } = hive(checkout, ...args);
     assert.equal(status, 2, args.join(" "));
     assert.match(stderr, /^Usage:\n/);
-    for (const form of [/\n  hive space design <space> <system\|prototypes> <link> \[--dry-run\] \[--json\]\n/, /\n  hive space design <space> <system\|prototypes> --remove \[--dry-run\] \[--json\]\n/]) assert.match(stderr, form);
+    for (const form of [/\n  hive space factory <space> <factory> \[--repo <name>\] \[--dry-run\] \[--json\]\n/, /\n  hive space factory <space> --repo <name> --remove \[--dry-run\] \[--json\]\n/, /\n  hive space design <space> <system\|prototypes> <link> \[--dry-run\] \[--json\]\n/, /\n  hive space design <space> <system\|prototypes> --remove \[--dry-run\] \[--json\]\n/]) assert.match(stderr, form);
   }
   assert.deepEqual(spaces(), before);
 });

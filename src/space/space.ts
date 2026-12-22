@@ -147,7 +147,19 @@ function refuseOtherName(name: string, space: string, own: LinkedRepo, others: L
   throw new HiveError(`${not} ${noRepoNamed(name, space, [own, ...others])}`);
 }
 
+/** The repo of the space in `space` that has a link called `name`, which needn't be its first. It throws a HiveError that lists the space's repos when none has, and one that says why when hive refuses to run git where that link leads. */
+export function repoCalled(space: string, name: string): LinkedRepo {
+  const links = linksOf(space);
+  const called = path.basename(space);
+  refuseUnusable(name, called, refusedOf(links));
+  const repos = reposOf(links);
+  const named = repos.find(({ links }) => links.includes(name));
+  if (named === undefined) throw new HiveError(noRepoNamed(name, called, repos));
+  return named;
+}
+
 function noRepoNamed(name: string, space: string, repos: LinkedRepo[]): string {
+  if (repos.length === 0) return `The space ${space} has no repo named ${name}. It has no repos.`;
   return `The space ${space} has no repo named ${name}:\n${listOf(repos)}`;
 }
 
