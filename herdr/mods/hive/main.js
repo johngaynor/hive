@@ -12,21 +12,21 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout has this mod twenty times, and Herdr shows it once more as the settings dialog,
+// The layout has this mod twenty-one times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space, how hive's agents
 // are billed, whether the keys for both are set, and the layout: for the word, the Agents section, which agents.js draws, the section of
 // Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Services section, which services.js draws, the
 // Usage section, which limits.js draws, the Work block, which work.js draws in
 // place of those three sections while the layout is
-// Work, and which layout.js has the word's view apply as Herdr starts, the Dashboard, which dashboard.js draws, the All spaces
+// Work, and which layout.js has the word's view apply as Herdr starts, the Dashboard, which dashboard.js draws, the Space tab, which space.js draws, the All spaces
 // tab, which all-spaces.js draws, the Routines tab, which
 // routineview.js draws, the Services tab, which
 // services-tab.js draws, the pixel hive, which
 // pixel.js draws, the Tests view, which runs.js draws, the Machines tab, which
 // machines.js draws, the Rented tab, which rented.js draws, the Factories tab, which
-// factories.js draws, and the row of tabs and icons that switches between those nine and your terminals, which views.js draws.
-// The Dashboard, All spaces, Services and Rented have a word there, and the others an icon.
+// factories.js draws, and the row of tabs and icons that switches between those ten and your terminals, which views.js draws.
+// The Dashboard, Space, All spaces, Services and Rented have a word there, and the others an icon.
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
 //
@@ -57,6 +57,7 @@ import { tell } from "./seen.js";
 import { ServicesSection } from "./services.js";
 import { ServicesView } from "./services-tab.js";
 import { Settings } from "./settings.js";
+import { SpaceView } from "./space.js";
 import { closeIdle } from "./tabs.js";
 import { TestsSection, machines, waiting } from "./tests.js";
 import { ViewsHead } from "./views.js";
@@ -81,6 +82,7 @@ const SECTIONS = {
   chat: (cx) => new ChatHead(cx),
   "no-chat": () => new NoChat(),
   dashboard: (cx) => new Dashboard(cx),
+  space: (cx) => new SpaceView(cx),
   "all-spaces": (cx) => new AllSpacesView(cx),
   routines: () => new RoutinesView(),
   "services-tab": (cx) => new ServicesView(cx),

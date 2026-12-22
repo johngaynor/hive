@@ -57,6 +57,9 @@ const LOOK = 1000;
 /** What is said of a run that the dispatcher has no worker free for. */
 const WAITING = "Waiting for this run's turn.";
 
+/** Into how many shards a run of all the tests goes at most while the dispatcher rents at the level max, in a repo whose test-shards is lower. docs/tests.md names it too. */
+const SHARDS_AT_MAX = 8;
+
 /** The file in git's own folder that has what the tests print while an agent's run goes on. */
 const OUTPUT = "hive-tests-output.txt";
 
@@ -128,10 +131,10 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     if (services?.why !== undefined) console.error(services.why);
     const test = async () => {
       const queue = `${inStep ? "card" : "checkout"} ${checkout}`;
-      const most = dispatcher !== null && areas.length === 0 ? shardsOf(checkout) : null;
-      const shards = most === null ? null : await shardsNow(most);
-      if (dispatcher !== null && most !== null && shards !== null) {
-        const joined = await testInShards(dispatcher, checkout, queue, shards, most, first, { card });
+      const testShards = dispatcher !== null && areas.length === 0 ? shardsOf(checkout) : null;
+      const shards = testShards === null ? null : await shardsNow(testShards);
+      if (dispatcher !== null && shards !== null) {
+        const joined = await testInShards(dispatcher, checkout, queue, shards, first, { card });
         if (joined !== null) return joined; // Each shard was counted by itself.
         sayNone(); // It has just ended.
         return counted(checkout, await testNoted(checkout, {}), { card });
@@ -160,17 +163,24 @@ function shardsOf(checkout: string): number | null {
   }
 }
 
+/** Into how many shards a run goes, and why that many, as hive test says it. */
+interface Split {
+  n: number;
+  why: string;
+}
+
 /**
- * Into how many shards a run of all the tests goes now, when the repo's hive.yaml
- * splits it into at most `most`, or null for one run. It asks the dispatcher how
- * its machines stand, just before the run is handed in. The run goes as one, and
- * it says why, when a run waits for a machine, when fewer than 2 machines are
+ * Into how many shards a run of all the tests goes now, when `testShards` is the
+ * test-shards of the repo's hive.yaml, or null for one run. It asks the dispatcher
+ * how its machines stand, just before the run is handed in. The run goes as one,
+ * and it says why, when a run waits for a machine, when fewer than 2 machines are
  * idle, or when the dispatcher can't say. Otherwise it goes as one shard for each
- * idle machine, and no more than `most`. A machine that the dispatcher keeps as a
- * spare doesn't count as idle. When the dispatcher has just ended, it
+ * idle machine, and no more than `testShards`, or than SHARDS_AT_MAX when that is
+ * higher and the dispatcher rents at the level max. A machine that the dispatcher
+ * keeps as a spare doesn't count as idle. When the dispatcher has just ended, it
  * goes as one, and says nothing, since handing it in says that none runs.
  */
-async function shardsNow(most: number): Promise<number | null> {
+async function shardsNow(testShards: number): Promise<Split | null> {
   let stands: Stands | null;
   try {
     stands = await standsHere();
@@ -188,13 +198,15 @@ async function shardsNow(most: number): Promise<number | null> {
     console.error("The tests run as one, since fewer than 2 machines are free.");
     return null;
   }
-  return Math.min(most, free);
+  const most = stands.level === "max" ? Math.max(testShards, SHARDS_AT_MAX) : testShards;
+  if (free < most) return { n: free, why: "one for each machine that is free" };
+  return { n: most, why: most === testShards ? "as the repo's hive.yaml says" : "the most at the level max" };
 }
 
 /**
  * Runs all the tests of `folder` through the dispatcher as `n` shards, each a run
  * of its own in `queue`, with TEST_SHARD=i/n, so that free workers run them side
- * by side, where the repo's hive.yaml says `most` at most, and gives back how
+ * by side, says `why` there are that many, and gives back how
  * they went as one run: it passed when each shard did, it ran from the start of
  * the first to the end of the last, and its tests are those of all of them.
  * Each shard is counted in hive compute by itself, with what `of` says. What
@@ -205,7 +217,7 @@ async function shardsNow(most: number): Promise<number | null> {
  * hive test stops them all. Gives back null when the dispatcher ended before it
  * had said that it has a shard, and the others are cancelled then.
  */
-async function testInShards(dispatcher: Dispatcher, folder: string, queue: string, n: number, most: number, first: boolean, of: Pick<Use, "card">): Promise<Tested | null> {
+async function testInShards(dispatcher: Dispatcher, folder: string, queue: string, { n, why }: Split, first: boolean, of: Pick<Use, "card">): Promise<Tested | null> {
   const began = Date.now();
   const names = Array.from({ length: n }, (_, i) => `${i + 1}/${n}`);
   const shown = (name: string) => `Shard ${name.replace("/", " of ")}`;
@@ -239,7 +251,7 @@ async function testInShards(dispatcher: Dispatcher, folder: string, queue: strin
       rmSync(output, { force: true }); // A hive that was killed may have left it.
       files.push(openOwn(output, "a"));
     }
-    console.error(`The tests run as ${n} shards, ${n === most ? "as the repo's hive.yaml says" : "one for each machine that is free"}, and what they print shows once all have ended.`);
+    console.error(`The tests run as ${n} shards, ${why}, and what they print shows once all have ended.`);
     note();
     const joint = (i: number): Joint => ({
       files: packedFiles,
