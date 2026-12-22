@@ -501,6 +501,24 @@ const GUARDED: [command: string, says: string][] = [
   ["env GIT_DIR\\=../x git log", "refused"],
   ["timeout 5 xargs git log", "refused"],
   ["timeout 5 cd .. \\; git diff outside.txt card/README.md", "refused"],
+  // git commit without the repo's commit hooks, and commands where an `n` or the option's name is something else.
+  ["git commit --no-verify -m x", "refused"],
+  ["git commit --no-veri -m x", "refused"],
+  ["git commit -n -m x", "refused"],
+  ["git commit -m x -n", "refused"],
+  ["git commit -an", "refused"],
+  ["git commit -nm 'a message'", "refused"],
+  ["git commit -n -", "refused"],
+  ["git add -A && git commit -nm x", "refused"],
+  ["sh -c 'git commit --no-verify -m x'", "refused"],
+  ["env git commit -n -m x", "refused"],
+  ["git commit -m '-n'", "nothing"],
+  ["git commit -mn", "nothing"],
+  ["git commit -uno", "nothing"],
+  ["git commit --no-edit", "nothing"],
+  ["git commit --message --no-verify", "nothing"],
+  ["nice -n 5 git commit -m x", "nothing"],
+  ["git add -n .", "nothing"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
@@ -521,6 +539,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const after of NOT_AREAS) assert.equal(await guardWhy(args, folder, { command: `hive test ${after}` }), `Run the tests as ${TEST_FORM}.`, `hive test ${after} is refused with how to run the tests`);
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
+  assert.match(await guardWhy(args, folder, { command: "git commit -nm x" }), /^Commit without `--no-verify` or `-n`.* fix what a hook names/, "a commit that skips the hooks is refused with what to do instead");
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);

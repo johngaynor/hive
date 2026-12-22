@@ -5,7 +5,8 @@
 // safe, and refuses any other spelling of them. It also refuses what reaches
 // the keychain, and a command that asks to run outside the sandbox. And it
 // refuses a git command, in or out of the sandbox, that could read a file
-// outside the card's folder, such as by `--pathspec-from-file` or `-F`.
+// outside the card's folder, such as by `--pathspec-from-file` or `-F`, and a
+// `git commit` that skips the repo's commit hooks, by `--no-verify` or `-n`.
 //
 // It is given the session's folder, the git folder that the folder had as the
 // session began, and the card's branch when it may push one, as `--folder=`,
@@ -465,15 +466,17 @@ const budgetFor = (length: number) => 1_000_000 + 20 * length;
 const TOO_MANY = "This command names too many commands within others for hive to read in time. Write it plainly, with fewer wrappers and quoted commands.";
 
 /**
- * The options of git that read a file's content, by the commands that take
- * them: the long ones, each with whether it takes a value, which may only be
- * `-` for stdin, and the short ones. Beside them, the options that take a
- * value that isn't a file, so that it isn't taken for an option or a path:
- * the short ones that take the rest of their word or else the next word, the
- * short ones that take only the rest of their word, as in `-Skey`, and the
- * long ones that take the next word when they have no `=`.
+ * The options of git that the guard refuses, by the commands that take them:
+ * those that read a file's content, and the one of `commit` that skips the
+ * repo's commit hooks. They are the long ones, each with whether it takes a
+ * value, which may only be `-` for stdin, the short ones that take such a
+ * value, and in `bare` the short ones that take none. Beside them, the options
+ * that take a value that isn't a file, so that it isn't taken for an option or
+ * a path: the short ones that take the rest of their word or else the next
+ * word, the short ones that take only the rest of their word, as in `-Skey`,
+ * and the long ones that take the next word when they have no `=`.
  */
-const READS: Record<string, { long: [name: string, value: boolean][]; short: string; next: string; attached: string; longValues: string[] }> = {
+const READS: Record<string, { long: [name: string, value: boolean][]; short: string; bare?: string; next: string; attached: string; longValues: string[] }> = {
   add: { long: [["pathspec-from-file", true]], short: "", next: "", attached: "", longValues: [] },
   checkout: { long: [["pathspec-from-file", true]], short: "", next: "bB", attached: "", longValues: [] },
   restore: { long: [["pathspec-from-file", true]], short: "", next: "s", attached: "", longValues: ["source"] },
@@ -483,8 +486,10 @@ const READS: Record<string, { long: [name: string, value: boolean][]; short: str
       ["pathspec-from-file", true],
       ["file", true],
       ["template", true],
+      ["no-verify", false],
     ],
     short: "Ft",
+    bare: "n",
     next: "mcCU",
     attached: "Su",
     longValues: ["message", "author", "date", "reuse-message", "reedit-message", "fixup", "squash", "trailer", "cleanup"],
@@ -504,6 +509,7 @@ const WORDS_FROM_ELSEWHERE = new Set(["xargs", "parallel", "find"]);
 
 const NO_FILE = "git reads no message from a file here: give it with `-m 'a message'`, or on stdin, as in `-F - <<'EOF'`";
 const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
+const NO_SKIPPED_HOOKS = "Commit without `--no-verify` or `-n`, so that the repo's commit hooks run, and fix what a hook names";
 const IN_WORKTREE = "git diff compares only what is in the card's folder: name paths inside it, as in `git diff HEAD~1 -- src`";
 const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
 
@@ -536,7 +542,7 @@ function outside(word: Word, place: Place, cwd: string): boolean {
   }
 }
 
-/** Why a git command, in its words after `git` and its redirections, could read a file outside the card's folder, or null when it can't. */
+/** Why a git command, in its words after `git` and its redirections, could read a file outside the card's folder, or skips the repo's commit hooks, or null when it does neither. */
 function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, moved: boolean): string | null {
   if (redirs.some((redir) => redir.text.startsWith("<") && !redir.text.startsWith("<<"))) return "git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
   let at = 0;
@@ -550,7 +556,12 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
   if (sub.expands) return couldBe(sub.raw, Object.keys(READS)) ? `${PLAIN_GIT}, with its command by its plain name.` : null;
   const reads = READS[sub.text];
   if (reads === undefined) return null;
-  const why = (long: string) => (long === "pathspec-from-file" ? `${NO_PATHSPEC_FILE}.` : long === "no-index" ? `${IN_WORKTREE}, without \`--no-index\`.` : `${NO_FILE}.`);
+  const why = (long: string) => {
+    if (long === "pathspec-from-file") return `${NO_PATHSPEC_FILE}.`;
+    if (long === "no-index") return `${IN_WORKTREE}, without \`--no-index\`.`;
+    if (long === "no-verify") return `${NO_SKIPPED_HOOKS}.`;
+    return `${NO_FILE}.`;
+  };
   const args = rest.slice(at + 1);
   for (let i = 0; i < args.length; i++) {
     const { text, expands } = args[i]!;
@@ -571,6 +582,7 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
     if (/^-[^-]/.test(text)) {
       for (let j = 1; j < text.length; j++) {
         const letter = text[j]!;
+        if (reads.bare?.includes(letter)) return why("no-verify");
         if (reads.short.includes(letter)) {
           const value = text.slice(j + 1) === "" ? args[i + 1]?.text : text.slice(j + 1);
           if (value === "-") break;
@@ -623,9 +635,10 @@ const MOVES = new Set(["cd", "pushd", "popd"]);
 
 /**
  * Why the command, or one that it runs, has git read a file outside the
- * card's folder, or could, or null when nothing in it can. `moved` is whether
- * a command before it may have left the folder that the hook was told of, so
- * that a path of git diff can't be judged from there.
+ * card's folder, or could, or has git skip the repo's commit hooks, or null
+ * when nothing in it does. `moved` is whether a command before it may have left
+ * the folder that the hook was told of, so that a path of git diff can't be
+ * judged from there.
  */
 function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): string | null {
   for (const part of commandsIn(tokens)) {
@@ -802,9 +815,10 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * `-t`/`--template` or `--no-index`, in any spelling but with `-` for stdin; by
  * a `git diff` of a path outside the folder; with stdin from a file; or with
  * `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env`, `--exec-path` or a
- * variable before it. Every other git runs in the sandbox as it is. Then it
- * takes the commands that run outside the sandbox only on their own, in the
- * forms that it knows.
+ * variable before it. There it also refuses a `git commit` that skips the
+ * repo's commit hooks, by `--no-verify` or `-n` in any spelling. Every other
+ * git runs in the sandbox as it is. Then it takes the commands that run
+ * outside the sandbox only on their own, in the forms that it knows.
  */
 export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
