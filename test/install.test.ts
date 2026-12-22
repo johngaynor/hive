@@ -110,8 +110,8 @@ const [ASKS, RELOAD, ENABLE, DISABLE, STOPS_IT] = ["show --property=ActiveState 
  * it is stopped. Its disable, which needs the unit's file, and its stop, which
  * doesn't, send SIGINT to the process that `loaded` names, if any, and return once
  * that is gone, as the real one does for a unit with that KillSignal. With the file
- * `shuts` there, an enable that fails leaves a folder of the unit that can't be
- * written.
+ * `shuts` there, an enable that fails, and a disable or a stop that doesn't, leave a
+ * folder of the unit that can't be written.
  */
 const SYSTEMCTL = `cd "$HOME/systemd" || exit
 echo "$*" >> calls
@@ -127,6 +127,7 @@ case "$*" in
   "--user ${DISABLE}" | "--user ${STOPS_IT}")
     [ "$2" = stop ] || [ -e ../.config/systemd/user/hive.worker.service ] || { echo "Failed to disable unit: Unit file hive.worker.service does not exist." >&2; exit 1; }
     [ ! -e stuck ] || { echo "Failed to stop hive.worker.service: Access denied" >&2; exit 1; }
+    [ ! -e shuts ] || chmod 555 ../.config/systemd/user
     rm -f state
     [ -e loaded ] || exit 0
     pid=$(cat loaded)
@@ -809,6 +810,33 @@ for (const state of ["inactive", "failed"]) {
   });
 }
 
+/** What hive says of a worker on Linux that systemctl can't stop. */
+const STUCK = "systemd couldn't stop the worker that is installed, so that one is still there, though it may not start at login or at boot any more: Failed to stop hive.worker.service: Access denied\n";
+
+/** What hive says on Linux when systemctl can't start a worker, and the one before was stopped for it. */
+const REPLACED = "systemd couldn't start the worker, so it isn't installed: Failed to enable unit: Unit is masked.\nThe one that was installed before was stopped, and doesn't start by itself any more.\n";
+
+/** Each row is what systemctl can't do with a worker that runs though its unit is gone, the file that makes it so, the command, what that says, and what systemctl is called with. */
+const GONE_ON_LINUX: [what: string, fault: "stuck" | "broken", args: string[], says: string, calls: string[]][] = [
+  ["stop it", "stuck", ["uninstall", "worker"], STUCK, [ASKS, STOPS_IT]],
+  ["stop it", "stuck", ["install", "worker", "mac.local", "other"], STUCK, [ASKS, STOPS_IT]],
+  ["start the new one", "broken", ["install", "worker", "mac.local", "other"], REPLACED, [ASKS, STOPS_IT, RELOAD, ENABLE, DISABLE, RELOAD]],
+];
+
+for (const [what, fault, args, says, calls] of GONE_ON_LINUX) {
+  test(`on Linux, with a worker that runs though its unit is gone, hive ${args[0]} worker says what becomes of it when systemctl can't ${what}`, async (t) => {
+    const box = linux(t);
+    assert.equal(box.hive("install", "worker", "mac.local", "box").status, 0);
+    rmSync(box.unit);
+    box.note("loaded");
+    box.note(fault);
+    const before = box.calls().length;
+    const { status, stdout, stderr } = box.hive(...args);
+    assert.deepEqual([status, stdout, stderr], [1, "", says]);
+    assert.deepEqual([leftOn(box), box.calls().slice(before)], [["worker.log"], calls]);
+  });
+}
+
 /**
  * Each row is why a worker that is installed on Linux stays as it is, what makes it
  * so, which gives back what undoes it, the command, what that says, and what
@@ -854,8 +882,25 @@ test("on Linux, a hive install worker that systemd refuses says so also when it 
   const { status, stdout, stderr } = box.hive("install", "worker", "mac.local", "box");
   chmodSync(path.dirname(box.unit), 0o755);
   assert.deepEqual([status, stdout], [1, ""]);
-  assert.ok(stderr.startsWith("systemd couldn't start the worker, so it isn't installed: Failed to enable unit: Unit is masked.\nhive can't remove what it wrote for it: EACCES") && !stderr.includes("    at "), stderr);
+  assert.ok(stderr.startsWith("systemd couldn't start the worker, so it isn't installed: Failed to enable unit: Unit is masked.\nhive can't remove one of its files: EACCES") && !stderr.includes("    at "), stderr);
   assert.deepEqual([leftOn(box), box.calls()], [["hive.worker.service"], [ASKS, RELOAD, ENABLE, DISABLE, RELOAD]]);
+});
+
+test("on Linux, a hive install worker that can't put its unit in place of the one before says that it stopped that one, and which files stay", async (t) => {
+  const box = linux(t);
+  assert.equal(box.hive("install", "worker", "mac.local", "box").status, 0);
+  box.note("shuts");
+  const { status, stdout, stderr } = box.hive("install", "worker", "mac.local", "other");
+  chmodSync(path.dirname(box.unit), 0o755);
+  assert.deepEqual([status, stdout], [1, ""]);
+  const [why, before, ...left] = stderr.trimEnd().split("\n");
+  assert.ok(why!.startsWith("The worker isn't installed, since hive can't write its unit: EACCES: permission denied, rename "), stderr);
+  assert.equal(before, "The one that was installed before was stopped, and doesn't start by itself any more.");
+  assert.equal(left.length, 2, stderr);
+  for (const [i, file] of [box.unit, `${box.unit}.new`].entries()) assert.ok(left[i]!.startsWith("hive can't remove one of its files: EACCES") && left[i]!.includes(`'${file}'`), stderr);
+  assert.deepEqual(leftOn(box), ["hive.worker.service", "hive.worker.service.new", "worker.log"]);
+  assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'mac.local' 'box'"));
+  assert.deepEqual(box.calls().slice(3), [ASKS, DISABLE, DISABLE, RELOAD]);
 });
 
 /** Each row is why hive installs no worker on Linux, what makes it so, which may give back what undoes it, what it is given, what it says, and what systemctl is called with. */
@@ -942,7 +987,7 @@ test("on Linux, a worker that systemctl can't stop stays installed after hive un
   box.note("stuck");
   for (const args of [["uninstall", "worker"], ["install", "worker", "mac.local", "other"]]) {
     const { status, stdout, stderr } = box.hive(...args);
-    assert.deepEqual([status, stdout, stderr], [1, "", "systemd couldn't stop the worker that is installed, so that one is still there, though it may not start at login or at boot any more: Failed to stop hive.worker.service: Access denied\n"]);
+    assert.deepEqual([status, stdout, stderr], [1, "", STUCK]);
     assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'mac.local' 'box'"));
     assert.deepEqual(leftOn(box), ["hive.worker.service", "worker.log"]);
   }

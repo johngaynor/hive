@@ -32,7 +32,8 @@ const PATH_IS_SET = "for bash is set in ~/.profile, or in ~/.bash_profile or ~/.
  * written, so it stays as it was when something fails before that. When systemd can't
  * stop it, it is still there, but may not start at login or at boot any more. When the
  * unit can't be put in place after that, or systemd can't start this one, the one
- * before has been stopped, and its unit is removed too.
+ * before has been stopped, and starts no more. Its unit's file is gone then too, but
+ * for one that hive can't replace or remove, which stays and which the error names.
  */
 export function installWorker(args: string[]): string {
   const shell = loginShell(PATH_IS_SET, BARE_PATH);
@@ -92,8 +93,8 @@ function installed(so: string): Installed {
 function stop({ hasUnit, runs }: Installed): void {
   if (!hasUnit && !runs) return;
   const { failed } = hasUnit ? systemctl("disable", "--now", UNIT) : systemctl("stop", UNIT); // It disables no unit whose file is gone.
-  const later = hasUnit ? ", though it may not start at login or at boot any more" : ""; // disable takes that away before it stops the worker.
-  if (failed !== null) throw new HiveError(`systemd couldn't stop the worker that is installed, so that one is still there${later}: ${failed}`);
+  // disable takes the start at login away before it stops the worker, and a unit whose file is gone has none.
+  if (failed !== null) throw new HiveError(`systemd couldn't stop the worker that is installed, so that one is still there, though it may not start at login or at boot any more: ${failed}`);
 }
 
 /** Whether the file is there. When that can't be told, such as in a folder that the user can't enter, it throws a HiveError that says why after `so`. */
@@ -123,10 +124,10 @@ function remove(files: string[]): string[] {
   });
 }
 
-/** The error that ended an install, which also says `more`, and which of the files that it wrote couldn't be removed, if any. */
+/** The error that ended an install, which also says `more`, and why for each file in `left`, which couldn't be removed. */
 function withLeft(error: unknown, left: string[], more = ""): unknown {
   if (!(error instanceof HiveError)) return error;
-  return new HiveError(`${error.message}${more}${left.map((why) => `\nhive can't remove what it wrote for it: ${why}`).join("")}`);
+  return new HiveError(`${error.message}${more}${left.map((why) => `\nhive can't remove one of its files: ${why}`).join("")}`);
 }
 
 /** Runs systemctl for the user's own systemd, and gives back what it said, and why it failed, or null when it didn't. */

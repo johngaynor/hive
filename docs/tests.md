@@ -311,10 +311,10 @@ On Linux, the worker is a unit of your own systemd, in `~/.config/systemd/user/h
 - **It runs only while you are signed in,** also over SSH. Once you sign out everywhere, systemd stops it. For it to start at boot and run with nobody signed in, run `sudo loginctl enable-linger <user>` once, with the name of your account there. The install tells you that command, and doesn't run it.
 - **Stopping it is as Ctrl-C.** `hive uninstall worker`, a shutdown and `systemctl --user stop hive.worker.service` each give it a SIGINT, so its run goes back at once. What hasn't ended after 30 seconds is killed.
 - **`systemctl --user status hive.worker.service`** says whether it runs.
-- **When the install can't have it start,** it says why, with what `systemctl` said when that failed, and removes the unit that it wrote, and the log when there was none before. What becomes of a worker that you installed before depends on how far the install came:
+- **When the install can't have it start,** it says why, with what `systemctl` said when that failed, and removes the unit that it wrote, and the log when there was none before. It names each of these files that it can't remove. What becomes of a worker that you installed before depends on how far the install came:
   - It stays as it was when `systemctl` isn't there or can't reach your systemd, or when hive can't write the log or the new unit beside the old one.
   - It is still there when systemd can't stop it, but may not start at login or at boot any more. hive says so. That goes for `hive uninstall worker` too.
-  - It has been stopped, and is removed too, when hive then can't put the new unit in place of the old one, or systemd can't start the new worker. hive says that it was stopped.
+  - It has been stopped, and starts no more, when hive then can't put the new unit in place of the old one, or systemd can't start the new worker. hive says so. It removes the old unit too, or names its file when it can't.
 
 What the worker says goes to `~/.hive/worker.log`, which only you can read. To start it again, such as after an update of hive, run the same `hive install worker` again.
 
