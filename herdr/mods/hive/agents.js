@@ -8,6 +8,9 @@
 // open issues of the space's Linear team as cards in columns by how many steps they wait, and the Issues tab after that
 // lists them by status. issues.js reads and draws both.
 //
+// The panel, with its three tabs, is in a column of its own at the far right of
+// the window, which Work and V2 hide, as layout.js says.
+//
 // A card that is running has Stop, which runs `hive stop` in its folder. What
 // that says when it fails is under the card's line.
 //
@@ -17,9 +20,8 @@
 // main.js reads the cards. This only draws them.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
-import { checking, exec, layout, settings, window } from "herdr";
+import { checking, exec, window } from "herdr";
 import { shownAs, stopOf } from "./answers.js";
-import { find } from "./chat.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
 import { ACROSS_SAMPLES, Issues, MONO, READ, SAMPLES, activeSpace, body as issuesBody, dependenciesBody, numberWidth } from "./issues.js";
@@ -230,7 +232,7 @@ function pill(t, name, shows, count, click) {
 
 /** The three tabs, Agents, Dependencies and Issues, and the search box, which is for the list that shows. What is typed in it stays when another one is picked. Dependencies has no count, since it is of the issues that Issues counts. */
 function head(t, box, count, issues, search, clear, { tab, pick }) {
-  return h_flex().h(40).flex_none().pl(besideLights()).pr(12).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
+  return h_flex().h(40).flex_none().pl(12).pr(12).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
     .child(pill(t, "Agents", tab === "agents", count, (cx) => pick("agents", cx)))
     .child(pill(t, "Dependencies", tab === "deps", 0, (cx) => pick("deps", cx)))
     .child(pill(t, "Issues", tab === "issues", issues, (cx) => pick("issues", cx)))
@@ -243,13 +245,6 @@ function head(t, box, count, issues, search, clear, { tab, pick }) {
       .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground))
       .when(search !== "", (el) => el.child(div().id("agents-clear").flex_none().px(5).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
         .tooltip("Clear the search").on_click((_event, cx) => clear(cx)).child("×"))));
-}
-
-/** Where the head can start. With the sidebar hidden, the window's own buttons are over its left end. */
-function besideLights() {
-  const { platform, fullscreen } = window() ?? {};
-  const covered = platform === "macos" && !fullscreen && find(layout(), "sidebar")?.hidden;
-  return covered ? 76 / settings().zoom : 12;
 }
 
 /** `idWidth` is how wide the column of the cards' numbers is, as numberWidth gives it, so that each number shows whole and the titles line up, which give up room to it. It is 0, with no column, when no card has a number. `withSteps` whether there is room for the steps. `presses` has those of Stop, and `stop` is what a click on it does. */
