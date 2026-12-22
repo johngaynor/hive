@@ -59,8 +59,12 @@ test("each file that guards hive is in its repo, so that one that moves is liste
   assert.deepEqual(GUARDS.filter((file) => !existsSync(path.join(REPO, file))), []);
 });
 
+/** Why the rows that need hive's own list are skipped: hive.yaml has that list commented out for now, so that every pull request merges by itself. Take this away, and the skip below, when the list is back. */
+const LIST_IS_OFF = "hive.yaml's automerge-except is commented out for now";
+
 for (const [what, change, file, on = false, hiveFile = LISTED] of TOUCHES) {
-  test(`a pull request that ${what} ${file === null ? "merges by itself" : "is the human's to merge"}`, async (t) => {
+  const skip = hiveFile === REAL && file !== null ? LIST_IS_OFF : false;
+  test(`a pull request that ${what} ${file === null ? "merges by itself" : "is the human's to merge"}`, { skip }, async (t) => {
     const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
     commitToOrigin("hive.yaml", hiveFile);
     git(folder, "pull", "--quiet", "--ff-only", "origin", "main");

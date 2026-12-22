@@ -7,10 +7,11 @@
 import { setTimeout } from "node:timers/promises";
 import { cardsFrom, hasCard, howStand, makeSlices, startFree } from "../card/breakdown.ts";
 import { startCarrying } from "../card/detach.ts";
-import { END, readFactory } from "../factory/factory.ts";
+import { END } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
 import { noteDid } from "../card/log.ts";
 import { isFinished, position, waitsFor } from "../card/position.ts";
+import { factoryFor } from "../card/run-factory.ts";
 import { carriedIn, handRun, holdOf, lockRun, readRun } from "../card/run-file.ts";
 import type { Run, Slice } from "../card/run-types.ts";
 import { isSeenTo } from "../card/step.ts";
@@ -156,7 +157,7 @@ function tellHandoffs(watch: Watch, carried: ReturnType<typeof carriedIn>, going
   const unput = going && (run.handoffs.at(-1)?.cards ?? []).some((card) => !isSeenTo(card));
   const upTo = run.handoffs.length - (unput ? 1 : 0);
   if (upTo <= note.told) return;
-  const factory = readFactory(run.factory);
+  const factory = factoryFor(run);
   for (let told = note.told + 1; told <= upTo; told++) {
     const handoffs = run.handoffs.slice(0, told);
     const text = howEnded(factory, { ...run, handoffs });
@@ -168,7 +169,7 @@ function tellHandoffs(watch: Watch, carried: ReturnType<typeof carriedIn>, going
 
 /** Whether the card has been through its steps, and is to be broken down. */
 function isSliced(run: Run): boolean {
-  const { gate, slices } = position(readFactory(run.factory), run);
+  const { gate, slices } = position(factoryFor(run), run);
   return gate === undefined && slices !== undefined;
 }
 

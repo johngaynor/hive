@@ -10,8 +10,8 @@ import type { FailedTest } from "./log.ts";
 import { linesOf, logOf, readLog } from "./log.ts";
 import { flakyPairs } from "./log-summary.ts";
 import type { Run } from "./run-types.ts";
+import { factoryFor } from "./run-factory.ts";
 import { readRepo } from "../repo/commands.ts";
-import { readFactory } from "../factory/factory.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
 import { HiveError } from "../error.ts";
 import { plain } from "../plain.ts";
@@ -40,7 +40,7 @@ export async function fileFlaky(checkout: string, run: Run): Promise<void> {
     const place = readRepo(checkout).issues;
     if (place === null) return;
     const repo = path.basename(worktreesOf(checkout).repo);
-    const label = Object.values(readFactory(run.factory).steps).find(({ card }) => card !== "")?.card ?? "";
+    const label = Object.values(factoryFor(run).steps).find(({ card }) => card !== "")?.card ?? "";
     const step = last.step.slice(0, -"/tests".length);
     const { id } = headOf(run.card);
     let labels: string[] = [];
