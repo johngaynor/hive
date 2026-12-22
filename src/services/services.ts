@@ -240,7 +240,24 @@ function isAmong(address: string, those: string[]): boolean {
   return list.check(address, family(address));
 }
 
-/** The Compose file that runs the services, with the command services in `checkout`. A command service's port is published on each of `hosts`, and a data service's, such as Postgres with its known password, on `LOOPBACK` alone, so that no other device can reach it. Each host port is left to Docker. */
+/**
+ * The names in capitals and small letters that lead to the .git of `checkout`,
+ * .git first. On a disk that ignores capitals, as a Mac's does by default, that
+ * is every one of them, while the container's Linux takes each for a name of its
+ * own, which a mount over .git alone leaves writable. One that isn't there, or is
+ * another file, is left out, since Docker fails on a mount with no source.
+ */
+function gitNames(checkout: string): string[] {
+  const at = (name: string) => lstatSync(path.join(checkout, name), { bigint: true, throwIfNoEntry: false });
+  const git = at(".git");
+  const others = [".giT", ".gIt", ".gIT", ".Git", ".GiT", ".GIt", ".GIT"].filter((name) => {
+    const other = at(name);
+    return git !== undefined && other !== undefined && other.ino === git.ino && other.dev === git.dev;
+  });
+  return [".git", ...others];
+}
+
+/** The Compose file that runs the services, with the command services in `checkout`, where its .git is mounted read-only under each of its `gitNames`. A command service's port is published on each of `hosts`, and a data service's, such as Postgres with its known password, on `LOOPBACK` alone, so that no other device can reach it. Each host port is left to Docker. */
 export function composeFile(services: Services, checkout: string, hosts: string[]): string {
   // So that hive can tell which checkout a stack is for, also once the run that brought it up is gone.
   const labels = { [WORKTREE_LABEL]: literal(checkout) };
@@ -270,7 +287,11 @@ export function composeFile(services: Services, checkout: string, hosts: string[
         {
           image: CATALOG.command.image,
           working_dir: "/app",
-          volumes: [{ type: "bind", source: literal(checkout), target: "/app" }],
+          volumes: [
+            { type: "bind", source: literal(checkout), target: "/app" },
+            // Else code in the container could have .git lead to a git folder of its own, whose config has hive's git run a program on the host.
+            ...gitNames(checkout).map((git) => ({ type: "bind", source: literal(path.join(checkout, git)), target: `/app/${git}`, read_only: true })),
+          ],
           command: ["sh", "-c", literal(run)],
           ...(Object.keys(service.env).length === 0 ? {} : { environment: literalEnv(service.env) }),
           ports: ports(service.port, hosts),

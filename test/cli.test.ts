@@ -664,7 +664,12 @@ for (const [what, yaml, address, listed, ports, note] of SERVICES) {
     const { services } = parse(stdout); // All of it is the Compose file, with the list as comments.
     assert.deepEqual(Object.fromEntries(Object.entries(services).map(([name, service]) => [name, (service as { ports: unknown }).ports])), ports);
     assert.equal(stderr, "", "this Mac has the address, so nothing is said of it");
-    assert.deepEqual(services.web.volumes, [{ type: "bind", source: checkout, target: "/app" }]);
+    // On a disk that ignores capitals, as a Mac's does, every spelling is there, and on CI's Linux only .git.
+    const spelled = [".git", ".giT", ".gIt", ".gIT", ".Git", ".GiT", ".GIt", ".GIT"].filter((name) => existsSync(path.join(checkout, name)));
+    assert.deepEqual(services.web.volumes, [
+      { type: "bind", source: checkout, target: "/app" },
+      ...spelled.map((name) => ({ type: "bind", source: path.join(checkout, name), target: `/app/${name}`, read_only: true })),
+    ]);
   });
 }
 
