@@ -17,6 +17,7 @@
 4.3 test/card/linear-questions.test.ts
 19.0 test/card/log-summary.test.ts
 0.3 test/card/readers-trial.test.ts
+0.9 test/card/run-factory.test.ts
 44.2 test/card/run.test.ts
 13.4 test/card/step-accounts.test.ts
 8.2 test/card/step-card-design.test.ts
@@ -123,6 +124,7 @@
 0.2 test/runner/prices.test.ts
 3.8 test/runner/queue.test.ts
 4.9 test/runner/rent-list.test.ts
+16.5 test/runner/rent-up.test.ts
 40.2 test/runner/rented.test.ts
 0.7 test/runner/sandbox.test.ts
 0.2 test/runner/shown.test.ts
@@ -159,6 +161,7 @@
 21.9 test/watch/watch-breakdown.test.ts
 39.3 test/watch/watch-canceled.test.ts
 23.9 test/watch/watch-carries-on.test.ts
+3.4 test/watch/watch-factory.test.ts
 22.6 test/watch/watch-fixes.test.ts
 10.3 test/watch/watch-leaves.test.ts
 16.5 test/watch/watch-limit.test.ts
