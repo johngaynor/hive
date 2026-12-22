@@ -1,7 +1,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -563,9 +563,10 @@ const NOT_RUN = "it has hooks, which hive can't run yet";
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
  * factory.yaml and the top of its worker one's worker.md, and the one problem
  * that hive gives for it, since it reads only that version and carries out none
- * of what the version adds.
+ * of what the version adds. The last is a routine's own problem, where it isn't
+ * the same.
  */
-const NOT_YET: [what: string, spec: string, worker: string, problem: string][] = [
+const NOT_YET: [what: string, spec: string, worker: string, problem: string, routines?: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
   ["schemaVersion 0.1, a number", `${SPEC_HEAD.replace('"0.2.0"', "0.1")}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is 0.1, and hive reads only "0.2.0", so change it to "0.2.0"'],
   ...[HOOKS, "[]"].flatMap((hooks): [string, string, string, string][] => [
@@ -575,12 +576,12 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
   ]),
   ["extends and no workerDefaults", `${SPEC_HEAD}extends: shared/base\n${blueprint("to: end")}`, "", "factory.yaml: it extends shared settings, which hive can't read yet"],
   ["agentDefaults and no workerDefaults", `${SPEC_HEAD}agentDefaults: { model: opus }\n${blueprint("to: end")}`, "", "factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults"],
-  ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet"],
+  ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet", "factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet"],
   ["a step that extends", `${SPEC_HEAD}${DEFAULTS}blueprint: { worker: one, start: { to: look }, stages: { look: { extends: shared/flow, to: end } } }`, "", "factory.yaml look: it extends a shared blueprint, which hive can't read yet"],
   ["a worker that extends", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "extends: shared/one\n", "workers/one: it extends a shared worker, which hive can't read yet"],
 ];
 
-for (const [what, spec, worker, problem] of NOT_YET) {
+for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
   test(`a factory or a routine with ${what} is refused`, (t) => {
     const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
     t.after(() => rmSync(folder, { recursive: true }));
@@ -590,7 +591,7 @@ for (const [what, spec, worker, problem] of NOT_YET) {
     for (const read of [readFactory, readRoutine]) {
       assert.throws(() => read(folder), (error) => {
         assert.ok(error instanceof FactoryError, String(error));
-        assert.deepEqual(error.problems, [problem]);
+        assert.deepEqual(error.problems, [read === readFactory ? problem : routines]);
         return true;
       });
     }
@@ -622,6 +623,69 @@ test("schemas/ofs-0.2.0 holds OFS's files byte for byte, as SOURCE.md lists them
   const naming = ["src", "test", "docs"].flatMap((top) => readdirSync(path.join(hive, top), { recursive: true, encoding: "utf8" }).map((file) => path.join(top, file)))
     .filter((file) => statSync(path.join(hive, file)).isFile() && readFileSync(path.join(hive, file), "utf8").includes(old));
   assert.deepEqual(naming, [], `nothing names schemas/${old}`);
+});
+
+/** Puts a folder in the place of `file`. */
+const asFolder = (file: string) => (folder: string) => {
+  rmSync(path.join(folder, file));
+  mkdirSync(path.join(folder, file));
+};
+const IS_FOLDER = "EISDIR: illegal operation on a directory, read";
+
+/** Closes the folder at `at` in a factory, and gives it back, for the test to open again. */
+const closing = (at: string) => (folder: string) => {
+  mkdirSync(path.join(folder, at), { recursive: true });
+  chmodSync(path.join(folder, at), 0o000);
+  return path.join(folder, at);
+};
+/** Puts a link to nothing in the place of `file`. */
+const asLink = (file: string) => (folder: string) => {
+  rmSync(path.join(folder, file), { recursive: true });
+  symlinkSync("nowhere", path.join(folder, file));
+};
+const NO_ENTRY = "ENOENT: no such file or directory";
+
+/** Each row is something of a factory that is there and can't be read, how it is made so in a copy of the default one, which gives the folder that it closed, and the start of each problem it gives. */
+const UNREADABLE: [what: string, make: (folder: string) => string | void, ...starts: string[]][] = [
+  ["its own folder closed", closing("."), "factory.yaml: it can't be read: EACCES", "workers: it can't be read: EACCES"],
+  ["a factory.yaml that is a link to nothing", asLink("factory.yaml"), `factory.yaml: it can't be read: ${NO_ENTRY}`],
+  ["a workers that is closed", closing("workers"), "workers: it can't be read: EACCES"],
+  ["a workers that is a link to nothing", asLink("workers"), `workers: it can't be read: ${NO_ENTRY}`],
+  ["a worker whose folder is closed", closing("workers/reviewer"), "workers/reviewer/worker.md: it can't be read: EACCES"],
+  ["a worker whose folder is a link to nothing", asLink("workers/reviewer"), `workers/reviewer/worker.md: it can't be read: ${NO_ENTRY}`],
+  ["a worker.md that is a link to nothing", asLink("workers/reviewer/worker.md"), `workers/reviewer/worker.md: it can't be read: ${NO_ENTRY}`],
+  ["a prompt in a folder that is closed", (folder) => { swap(folder, "factory.yaml", "{ file: stages/pr.md }", "{ file: more/pr.md }"); return closing("more")(folder); }, "factory.yaml pr: its prompt more/pr.md can't be read: EACCES"],
+  ["a prompt two folders below a link to nothing", (folder) => { swap(folder, "factory.yaml", "{ file: stages/pr.md }", "{ file: more/deep/down/pr.md }"); symlinkSync("nowhere", path.join(folder, "more")); }, `factory.yaml pr: its prompt more/deep/down/pr.md can't be read: ${NO_ENTRY}`],
+  ["a prompt that is a link to nothing", asLink("stages/pr.md"), `factory.yaml pr: its prompt stages/pr.md can't be read: ${NO_ENTRY}`],
+  ["a factory.yaml that is a folder", asFolder("factory.yaml"), `factory.yaml: it can't be read: ${IS_FOLDER}`],
+  ["a factory.yaml that is closed", (folder) => chmodSync(path.join(folder, "factory.yaml"), 0o000), "factory.yaml: it can't be read: EACCES"],
+  ["a worker.md that is a folder", asFolder("workers/reviewer/worker.md"), `workers/reviewer/worker.md: it can't be read: ${IS_FOLDER}`],
+  ["a workers that is a file", (folder) => { rmSync(path.join(folder, "workers"), { recursive: true }); writeFileSync(path.join(folder, "workers"), ""); }, "workers: it can't be read: ENOTDIR"],
+  ["a prompt that is a folder", asFolder("stages/pr.md"), `factory.yaml pr: its prompt stages/pr.md can't be read: ${IS_FOLDER}`],
+  ["a prompt that is closed", (folder) => chmodSync(path.join(folder, "stages/pr.md"), 0o000), "factory.yaml pr: its prompt stages/pr.md can't be read: EACCES"],
+];
+for (const [what, make, ...starts] of UNREADABLE) {
+  test(`a factory with ${what} is refused, with why`, (t) => {
+    const folder = copyOfDefault(t);
+    const shut = make(folder);
+    try {
+      assert.throws(() => readFactory(folder), (error) => {
+        assert.ok(error instanceof FactoryError, String(error));
+        assert.deepEqual(error.problems.map((problem, index) => problem.slice(0, starts[index]?.length)), starts);
+        return true;
+      });
+    } finally {
+      if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
+    }
+  });
+}
+
+test("what is in workers/ with no worker.md, such as a stray file or a link to a folder, is no worker", (t) => {
+  const folder = copyOfDefault(t);
+  writeFileSync(path.join(folder, "workers/notes.md"), "Notes.");
+  mkdirSync(path.join(folder, "workers/empty"));
+  symlinkSync("../stages", path.join(folder, "workers/linked"));
+  assert.deepEqual(readFactory(folder), readFactory(DEFAULT));
 });
 
 for (const [what, file, from, to, problem] of BROKEN) {

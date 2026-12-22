@@ -8,7 +8,7 @@
 import { hasCard } from "../card/breakdown.ts";
 import type { Closed, Dependent } from "../card/card.ts";
 import { noteDid } from "../card/log.ts";
-import type { Merged } from "../card/run-types.ts";
+import type { Run } from "../card/run-types.ts";
 import { factoryOf, repoInSpace, repoOfIssue, spaceLabel, whyNotHere } from "../space/space.ts";
 import type { RepoInSpace } from "../space/space.ts";
 import type { Todo } from "../trackers/tracker.ts";
@@ -46,7 +46,7 @@ const asParent = ({ closing: { name } }: Closed): Part => ({ name, since: "is cl
  * false when the watch was stopped meanwhile, so that the next watch does the
  * rest: it goes on from what has a card by then.
  */
-async function startNext(watch: Watch, merged: Pick<Merged, "factory">, issue: Closed, parents: Closed[], stop?: AbortSignal): Promise<boolean> {
+async function startNext(watch: Watch, merged: Pick<Run, "factory" | "from">, issue: Closed, parents: Closed[], stop?: AbortSignal): Promise<boolean> {
   const seen = new Set<string>();
   if (!(await startAfter(watch, merged, issue, asMerged(issue), seen, stop))) return false;
   for (const parent of parents) if (!(await startAfter(watch, merged, parent, asParent(parent), seen, stop))) return false;
@@ -54,7 +54,7 @@ async function startNext(watch: Watch, merged: Pick<Merged, "factory">, issue: C
 }
 
 /** Does what startNext says for what one issue blocked, other than the issues whose ids are in `seen`, and puts the rest there. `part` is how its lines name that one. */
-async function startAfter(watch: Watch, merged: Pick<Merged, "factory">, { closing, dependents }: Closed, part: Part, seen: Set<string>, stop?: AbortSignal): Promise<boolean> {
+async function startAfter(watch: Watch, merged: Pick<Run, "factory" | "from">, { closing, dependents }: Closed, part: Part, seen: Set<string>, stop?: AbortSignal): Promise<boolean> {
   const { name } = part;
   const cause = { since: `${name} ${part.since}`, after: `after ${name} ${part.after}`, free: "nothing blocks it any more" };
   const stopped = async () => stop !== undefined && (await isStopped(stop));
@@ -78,7 +78,7 @@ async function startAfter(watch: Watch, merged: Pick<Merged, "factory">, { closi
     if (seen.has(issue.id)) continue;
     seen.add(issue.id);
     if (issue.elsewhere !== null) leaveIssue(watch, issue, cause, `it is in another ${issue.elsewhere}`);
-    else if ((await startIssue(watch, merged.factory, issue, cause, stopped, stop)) === "halted") return false;
+    else if ((await startIssue(watch, merged, issue, cause, stopped, stop)) === "halted") return false;
   }
   return true;
 }
@@ -184,6 +184,6 @@ async function startTodo(watch: Watch, asks: () => Asks, stop?: AbortSignal): Pr
       leaveIssue(watch, issue, FROM_TODO, reason);
       continue;
     }
-    if ((await startIssue(watch, factory, issue, FROM_TODO, halted, stop)) === "halted") return;
+    if ((await startIssue(watch, { factory }, issue, FROM_TODO, halted, stop)) === "halted") return;
   }
 }
