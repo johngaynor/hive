@@ -16,8 +16,9 @@ const STEPS = 4;
  * reads them, or null when none of them is of that time. The bars go by the
  * clock's quarter hours, and the last one is the quarter hour that goes on. Each
  * has the most of its own machines and the most of its rented ones, in percent of
- * the chart's height, and `tip`, which says these figures and the most runs that
- * there were at once. It is null when it has no line.
+ * the chart's height, and `tip`, which says these figures and the most runs in one
+ * line, where each shard that a machine has is a run, as load.ts says. It is null
+ * when it has no line.
  *
  * @param {{ time: string, own: number, rented: number, running: number, waiting: number }[]} lines
  * @param {number} now
