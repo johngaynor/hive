@@ -186,7 +186,7 @@ interface Word {
   quoted: boolean;
   /** Whether the shell would change it: a variable, a substitution, `$'…'`, a glob, a brace or a tilde. */
   expands: boolean;
-  /** Whether it is the file of a redirection, as the `x` of `2>x`, and so no word of the command. The text after a `<<<` isn't one, since a shell runs it as a command. */
+  /** Whether it is the file of a redirection, as the `x` of `2>x`, and so no word of the command. The text after a `<<<` isn't one, since a shell runs it as a command. Nor is a `!`, since zsh reads `>!` as `>|`, and the file is the word after it. */
   target: boolean;
   /** The commands that its substitutions run. */
   inner: string[];
@@ -240,7 +240,7 @@ export function lex(command: string): Token[] {
   const end = () => {
     if (word !== null) {
       const before = tokens.at(-1);
-      word.target = before?.kind === "redir" && before.heredoc === undefined && before.text !== "<<<";
+      word.target = before?.kind === "redir" && before.heredoc === undefined && before.text !== "<<<" && word.raw !== "!";
       tokens.push(word);
     }
     word = null;
@@ -852,12 +852,13 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env`, `--exec-path` or a
  * variable before it. It also refuses a `git log`, `git show` or `git diff` that
  * writes what it prints to a file, by `--output` in any spelling, with `-` too,
- * or by an option whose name the shell makes up. It sees all that only in a
- * command that is written plainly: an option that a variable, a substitution or
- * an odd form of the shell hides isn't seen, and there the sandbox is what keeps
- * hive's own files in git's folders. Every other git runs in the sandbox as it
- * is. Then it takes the commands that run outside the sandbox only on their own,
- * in the forms that it knows.
+ * or by an option whose name the shell makes up. It doesn't see all that: not an
+ * option that a variable, a substitution or an odd form of the shell hides, nor
+ * a git that is run by a program or a word of the shell that isn't in
+ * RUNS_ANOTHER, such as `flock`, `trap` or a `for x do` with no `;`. There, the
+ * sandbox is what keeps hive's own files in git's folders. Every other git runs
+ * in the sandbox as it is. Then it takes the commands that run outside the
+ * sandbox only on their own, in the forms that it knows.
  */
 export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };

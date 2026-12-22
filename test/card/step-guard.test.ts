@@ -1,7 +1,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -240,7 +240,7 @@ const WORKTREES: [what: string, make: (worktrees: string) => void][] = [
       const elsewhere = path.join(worktrees, "../../../elsewhere");
       renameSync(worktrees, elsewhere);
       symlinkSync(elsewhere, worktrees);
-      for (const name of ["card", "another"]) writeFileSync(path.join(elsewhere, name, "commondir"), `${path.dirname(worktrees)}\n`);
+      for (const name of ["card", "another", "car"]) writeFileSync(path.join(elsewhere, name, "commondir"), `${path.dirname(worktrees)}\n`);
     },
   ],
   ["has a link to the card's own git folder", (worktrees) => symlinkSync(path.join(worktrees, "card"), path.join(worktrees, "same"))],
@@ -248,19 +248,40 @@ const WORKTREES: [what: string, make: (worktrees: string) => void][] = [
 ];
 
 for (const [what, make] of WORKTREES) {
-  test(`when the shared git folder's worktrees ${what}, a command can't write the other worktree's git folder, and still can its own`, async (t) => {
+  test(`when the shared git folder's worktrees ${what}, a command can't write the other worktrees' git folders, and still can its own`, async (t) => {
     const { checkout } = clonedRepo(t);
     const folder = path.join(path.dirname(checkout), "card");
     git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
-    git(checkout, "worktree", "add", "--quiet", "--detach", path.join(path.dirname(checkout), "another"));
+    // The name of one is the start of the card's.
+    for (const name of ["another", "car"]) git(checkout, "worktree", "add", "--quiet", "--detach", path.join(path.dirname(checkout), name));
     const worktrees = path.join(checkout, ".git/worktrees");
     make(worktrees);
     const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
     await runSession({ folder, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {} });
     const { denyWrite } = settingsIn(claude.calls()[0]!.args).sandbox.filesystem as { denyWrite: string[] };
-    assert.deepEqual(denyWrite.filter((file) => path.dirname(file) === worktrees), [path.join(worktrees, "another")], "the other is named, and no link to its own is");
+    assert.deepEqual(denyWrite.filter((file) => path.dirname(file) === worktrees), [path.join(worktrees, "another"), path.join(worktrees, "car")], "the others are named, and no link to its own is");
     const own = realpathSync(path.join(worktrees, "card"));
     assert.deepEqual(denyWrite.filter((file) => existsSync(file) && `${own}/`.startsWith(`${realpathSync(file)}/`)), [], "nor is its own, or a folder that holds it, by any path");
+  });
+}
+
+for (const [what, place] of [["the card's own git folder", "worktrees/card"], ["the shared git folder", "."]] as const) {
+  test(`a session doesn't start when hive can't list the files in ${what}, since the sandbox would leave hive's own out`, { skip: process.getuid?.() === 0 && "root can list every folder" }, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(path.dirname(checkout), "card");
+    git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+    const unlisted = path.join(checkout, ".git", place);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    chmodSync(unlisted, 0o300); // git still finds each file in it by its name.
+    try {
+      await assert.rejects(runSession({ folder, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {} }), (error: Error) => {
+        assert.ok(error.message.includes(`the session can't start, since hive can't read which files are in ${unlisted}: EACCES`), error.message);
+        return true;
+      });
+    } finally {
+      chmodSync(unlisted, 0o700); // So that the repo can be removed.
+    }
+    assert.equal(claude.calls().length, 0);
   });
 }
 
@@ -660,6 +681,8 @@ const GUARDED: [command: string, says: string][] = [
   ["git show --out\"$put\"=x", "refused"],
   ["git --attr-source HEAD log --output=x", "refused"],
   ["git --shallow-file x log --output=x", "refused"],
+  ["git --attr-source HEAD fetch origin", "refused"],
+  ["git --shallow-file x push origin main", "refused"],
   ["git show $sha", "refused"],
   ["{ git log --output=x; }", "refused"],
   ["for f in a b; do git log --output=x; done", "refused"],
@@ -671,7 +694,13 @@ const GUARDED: [command: string, says: string][] = [
   ["git 2>/dev/null log --output=x", "refused"],
   ["git commit -F 2>- ../outside.txt", "refused"],
   ["2>&1 git push origin main", "refused"],
+  ["sh -c '2>&1 git push origin main'", "refused"],
   ["cat 2>$(git log --output=x)", "refused"],
+  // But the word after a heredoc's delimiter is one, and so is a `!`, since zsh reads `>!` as `>|`, with the file after it.
+  ["git commit -F - <<'EOF' -F ../outside.txt\nA message\nEOF", "refused"],
+  [">! x git push origin main", "refused"],
+  [">>! x git commit -F ../outside.txt", "refused"],
+  ["&>! x security find-generic-password -s hive", "refused"],
   ["git log --oneline 2>/dev/null", "nothing"],
   ["git log --oneline > log.txt", "nothing"],
   // A quote in quotes, behind a program that doesn't read its words once more.
