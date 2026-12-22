@@ -150,7 +150,7 @@ function machine(t: TestContext, missing: string[] = []) {
       env: { BOX: box, HOME: at("home"), XDG_RUNTIME_DIR: at("run"), TMPDIR: at("run"), PATH: at("bin"), KEY, TOKEN, NAME: "rent-7", KILLS: "", FAILS: "", TIMES: "1000", SAYS: "", ANSWERS: "", ANSWER: "", STATUS: "", USER_ID: "1000", PROCESSOR: "aarch64", ...env },
     });
     const all = existsSync(at("calls")) ? readFileSync(at("calls"), "utf8") : "";
-    for (const secret of [KEY, TOKEN]) assert.ok(!`${stdout}${stderr}${all}`.includes(secret), `a secret is shown, or given to a command: ${stdout}${stderr}${all}`);
+    for (const secret of [KEY, TOKEN]) assert.ok(!`${stdout}${stderr}${all}`.includes(secret), plain(`a secret is shown, or given to a command: ${stdout}${stderr}${all}`));
     assert.equal(`${stdout}${stderr}`, plain(`${stdout}${stderr}`), "each control character is shown as a sign");
     assert.deepEqual(readdirSync(at("run")), [], "the script leaves no file of its own");
     const calls = all.replaceAll(box, "").replace(/hive-boot\.\w+/g, "hive-boot.X").split("\n").slice(0, -1);
@@ -199,7 +199,7 @@ const NO_TAG = "This machine has no Name tag that it can read, so it starts no w
 const CONTROLS = "\u001b[2J\u0007\b\u000b\r\u001f\u007f\u0080\u009f é\t☕";
 // A carriage return at the end is a sign too, and only one before a line break is a part of that.
 for (const name of ["web-1", "rent-0", "rent-01", "rent-7x", "my-rent-7", "rent-", `rent-7${CONTROLS}`, "rent-7\r", "rent-7\r\nrent-8", ""]) {
-  test(`rent/boot.sh starts no worker and reads no parameter with ${name === "" ? "no Name tag" : `the Name tag ${JSON.stringify(name)}`}`, (t) => {
+  test(`rent/boot.sh starts no worker and reads no parameter with ${name === "" ? "no Name tag" : `the Name tag ${plain(JSON.stringify(name))}`}`, (t) => {
     const { status, stdout, stderr, calls, sleeps } = machine(t).run("boot.sh", { NAME: name });
     const why = name === "" ? NO_TAG : `This machine's Name tag is "${plain(name)}", and not rent-<number>, so it starts no worker.`;
     assert.deepEqual([status, stdout, stderr, calls, sleeps], [1, "", `${why}\n`, NAMED, 0]);
