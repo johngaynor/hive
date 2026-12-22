@@ -176,8 +176,11 @@ export async function addWorker(address: string, given?: string): Promise<void> 
   const { name } = workerIn(address, given);
   const args = [address, ...(given === undefined ? [] : [given])];
   if (onLinux()) {
-    const log = installWorker(args);
-    say(`The worker ${name} has started, and starts again each time that it ends, but only while you are signed in. For it to start at boot, run: sudo loginctl enable-linger ${userInfo().username}\n${afterInstall("worker", log)}`);
+    const { log, atBoot } = installWorker(args);
+    const how =
+      atBoot ? `The worker ${name} has started, and starts again at each boot and each time that it ends. `
+      : `The worker ${name} has started, and starts again each time that it ends, but only while you are signed in. For it to start at boot, run: sudo loginctl enable-linger ${userInfo().username}\n`;
+    say(`${how}${afterInstall("worker", log)}`);
     return;
   }
   const { starts, log } = await installKind("worker", args, "always");

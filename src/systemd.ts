@@ -1,14 +1,15 @@
 // Has systemd, which starts what runs by itself on most Linux systems, run the
-// worker for the user who is signed in, and takes that away again. It is a unit of
-// the user's own, for which no root is needed, so it runs only while that user's
-// systemd does. launchd.ts does the same on a Mac.
+// worker for the user, and takes that away again. It is a unit of the user's own, for
+// which no root is needed, so it runs only while that user's systemd does. That is
+// from boot on with lingering, which the install turns on, and otherwise only while
+// the user is signed in. launchd.ts does the same on a Mac.
 //
-// systemctl is always called by its name alone, so that the tests can put a
-// stand-in for it on the PATH.
+// systemctl and loginctl are always called by their names alone, so that the tests
+// can put stand-ins for them on the PATH.
 
 import { spawnSync } from "node:child_process";
 import { mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { HiveError } from "./error.ts";
 import { hiveFolder, writeOwn } from "./files.ts";
@@ -27,15 +28,15 @@ const PATH_IS_SET = "for bash is set in ~/.profile, or in ~/.bash_profile or ~/.
 
 /**
  * Installs the worker, with `args` after its command, in place of the one before, if
- * any, and starts it. Gives back the file that gets its output. When it throws, this
- * one isn't installed. The one before is stopped only once the log and `.new` are
+ * any, and starts it. Gives back the file that gets its output, and whether it also
+ * starts at boot, with nobody signed in. When it throws, this one isn't installed. The one before is stopped only once the log and `.new` are
  * written, so it stays as it was when something fails before that. When systemd can't
  * stop it, it is still there, but may not start at login or at boot any more. When the
  * unit can't be put in place after that, or systemd can't start this one, the one
  * before has been stopped, and starts no more. Its unit's file is gone then too, but
  * for one that hive can't replace or remove, which stays and which the error names.
  */
-export function installWorker(args: string[]): string {
+export function installWorker(args: string[]): { log: string; atBoot: boolean } {
   const shell = loginShell(PATH_IS_SET, BARE_PATH);
   const before = installed("Nothing is installed");
   const unit = unitFile();
@@ -63,7 +64,12 @@ export function installWorker(args: string[]): string {
     systemctl("daemon-reload");
     throw withLeft(error, left, before.hasUnit || before.runs ? "\nThe one that was installed before was stopped, and doesn't start by itself any more." : "");
   }
-  return log;
+  return { log, atBoot: linger() };
+}
+
+/** Has the user's systemd run from boot on, also with nobody signed in, and gives back whether that worked. It asks for no password, so it fails where one is needed, as it does where there is no loginctl. */
+function linger(): boolean {
+  return spawnSync("loginctl", ["--no-ask-password", "enable-linger", userInfo().username]).status === 0;
 }
 
 /** Stops the worker that is installed, and removes it. */
