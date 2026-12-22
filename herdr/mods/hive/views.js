@@ -10,6 +10,10 @@
 // count of what needs doing on all the machines, as machines.js works it out. The Routines icon
 // has no count, since no routine needs anything from you.
 //
+// The right side is narrow in Vibe, between Chat and the Agents panel. When the row
+// doesn't fit, the words scroll sideways in the room that the buttons and the icons
+// leave, so that those always show.
+//
 // The layout has it above the stack with the ten, so it is there in all of
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
@@ -72,7 +76,8 @@ function workHead(t, on) {
 /** `waiting` is how many questions, other cards, machines and main folders need you, less the cards whose answer or resume is on its way, which the Dashboard's tab says. `machines` is how all the machines stand, whose count stands right after the Machines icon. `on` is the layout on, whose button is lit. */
 function head(t, view, waiting, machines, on) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
-    .children(Object.keys(VIEWS).map((each) => tab(t, each, each === view, { count: each === "dashboard" ? waiting : 0, color: t.blocked })))
+    .child(h_flex().id("view-tabs").min_w(0).h_full().gap(16).items_center().overflow_x_scroll()
+      .children(Object.keys(VIEWS).map((each) => tab(t, each, each === view, { count: each === "dashboard" ? waiting : 0, color: t.blocked }))))
     .child(div().flex_1())
     .child(h_flex().flex_none().gap(4)
       .child(layoutButtons(t, on))
