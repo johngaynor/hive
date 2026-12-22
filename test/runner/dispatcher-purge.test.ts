@@ -124,7 +124,8 @@ const ANSWERS: [what: string, answer: ((to: ServerResponse) => void) | null, say
 for (const [what, answer, says] of ANSWERS) {
   test(`when the dispatcher ${what}, hive dispatcher purge says so`, async (t) => {
     await fakeDispatcher(t, (to) => answer?.(to));
-    await assert.rejects(purgeRuns(false, 500), (error: Error) => error instanceof HiveError && error.message === says);
+    // Only the case that waits for the limit has a short one. The fake runs in this process, so a stall of it could use up a short limit before the answer comes.
+    await assert.rejects(purgeRuns(false, answer === null ? 500 : undefined), (error: Error) => error instanceof HiveError && error.message === says);
   });
 }
 
