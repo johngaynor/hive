@@ -376,14 +376,21 @@ The cards of the other machines have the same parts as this Mac's, with the same
 
 hive takes all the readings of a machine over one SSH connection, by the machine's name, with only what macOS ships, so nothing of hive is needed there for that. A machine that gives no answer in 12 seconds counts as one that can't be read until it does.
 
-The **Rented** tab, right after Machines, says what the machines that you rent for test runs [cost](tests.md#what-rented-machines-cost), so that one you forgot shows up before the bill does. A machine counts as rented once you gave it a price with `hive machine price`. The tab has one line, such as `2 up · $0.71 an hour · today at least $4.20 · 7 days at least $11.05`:
+The **Rented** tab, right after Machines, says what the machines that you rent for test runs [cost](tests.md#what-rented-machines-cost), so that one you forgot shows up before the bill does. A machine counts as rented once you gave it a price with `hive machine price`. At its top is a line of totals, such as `2 up · $0.71 an hour · today at least $4.20 · 7 days at least $11.05`:
 
 - **`2 up`** is how many rented machines are connected to the dispatcher now, also one that is switched off or can't take runs, and **`$0.71 an hour`** is what those cost together.
 - **`today` and `7 days`** count every rented machine, also one that has left. They are the least it could be, since a machine also costs before its worker connects.
 - **With none connected,** the line starts with `0 up · $0.00 an hour` and still gives today and 7 days, and below it is `No rented machine is up.`
-- **While no dispatcher runs, or it can't say,** such as one that still runs an older hive after an update, the tab says only `The dispatcher doesn't say what rented machines cost. Start it, or start it again.` Point at that to see why, where there is a reason. A read that fails says this too, and drops the last figures.
+- **While no dispatcher runs, or it can't say,** such as one that still runs an older hive after an update, the tab says only `The dispatcher doesn't say what rented machines cost. Start it, or start it again.` Point at that to see why, where there is a reason. A read that fails says this too, and drops the last figures and the cards.
 
-It reads this as you open it, and every 15 seconds while it shows, but not while Herdr's window can't be seen. Until a read ends, the tab still shows what the last one found, also when you open it again or the window was hidden, so those figures can be old. It has no buttons, and going to another of Herdr's tabs shows your terminals again.
+Below that line is a card for each rented machine that is connected, by name, also one that is switched off or can't take runs, so that you can tell which one to give back:
+
+- **The light, the name and the line under it** are those of the machine's card in the Machines tab: what it is doing and for how long, such as `add-a-json-flag · build · 4m`, `idle · 9m`, `off · 9m`, or `unreachable · 9m` in red. Point at that line for more, such as why it can't take runs.
+- **`$0.357 an hour`** is its price, with as many places as you set.
+- **`since 17:25, 2 h 10 min`** is since when it is up, by the local time, and how long that is. The time has no date, also when it is of an earlier day, as in `since 17:30, 50 h 5 min`.
+- **`at least $0.77`** is what it has cost since then, which is the least it could be, as with the totals.
+
+The tab reads this as you open it, and every 15 seconds while it shows, but not while Herdr's window can't be seen. Until a read ends, the tab still shows what the last one found, also when you open it again or the window was hidden, so those figures can be old. It has no buttons, and going to another of Herdr's tabs shows your terminals again.
 
 The **Factories** tab, after Rented, shows what [`hive factories`](spaces.md#spaces) says: a group for each space in `~/.hive/spaces`, the space of the repo you are in first and the rest by name. Each group has the space's name and folder, then the factory that its cards go through in hive's words, such as `Uses hive's factory default`, or, in red, why no card of the space starts. Below that are the space's own factories and then hive's, each marked as the space's or hive's. The one in use has a dot and says `in use`, and one of hive's that a factory of the space's own of the same name hides says so. A factory that can't be used says so in red, with each of its problems below it, and the rest of the tab still shows. With no spaces it says `There are no spaces in ~/.hive/spaces.`, and when the list can't be read it says why.
 

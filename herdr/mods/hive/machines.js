@@ -12,6 +12,9 @@
 // machine on and off do. The card shows the new state once the Tests section
 // has read it again. Its first tag then is the machine's tier, such as tier 2,
 // which hive machine tier sets.
+//
+// The Rented tab's cards are drawn with the same pieces: rowsOf, box, head and
+// about.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
@@ -182,29 +185,48 @@ export function samples(t) {
   return views.map(([cards, width], i) => div().id(`machines-sample-${i}`).h(440).flex_none().child(page(t, `machines-sample-${i}-view`, cards, width, () => {})));
 }
 
-/** The cards side by side in twos, each as high as the one beside it, or all in one column. `turn` switches a machine off or on, by its name in the Tests section. */
-function page(t, id, cards, width, turn) {
+/** The cards side by side in twos, each as high as the one beside it, or all in one column, as the rows of them. `draw` draws a card. */
+export function rowsOf(cards, width, draw) {
   const across = width >= HALF ? 2 : 1;
   const rows = Array.from({ length: Math.ceil(cards.length / across) }, (_, i) => cards.slice(i * across, (i + 1) * across));
+  return rows.map((row) => div().flex().flex_row().items_stretch().flex_none().w_full().gap(12)
+    .children(row.map(draw))
+    .when(row.length < across, (el) => el.child(div().flex_1().min_w(0))));
+}
+
+/** The box of a card, with nothing in it yet. */
+export const box = (t, id) => v_flex().id(id).flex_1().min_w(0).p(16).gap(12).rounded(4).border_1().border_color(t.border).bg(t.chrome).text_size(12).text_color(t.muted);
+
+/** The first row of a card: the machine's light and its name. What a tab adds goes at its right end. */
+export function head(t, id, { name, full, state }) {
+  return h_flex().gap(8).items_center()
+    .child(light(t, { state }))
+    .child(div().id(`${id}-name`).flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).when(full !== name, (el) => el.tooltip(full)).child(name));
+}
+
+/** The line of what a machine is doing, in red for one that is unreachable. */
+export function about(t, id, { state, about, tip }) {
+  return div().id(`${id}-about`).truncate().when(state === "unreachable", (el) => el.text_color(t.ansi1)).when(tip !== "", (el) => el.tooltip(tip)).child(about);
+}
+
+/** All the cards. `turn` switches a machine off or on, by its name in the Tests section. */
+function page(t, id, cards, width, turn) {
   return v_flex().id(id).size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12)
-    .children(rows.map((row) => div().flex().flex_row().items_stretch().flex_none().w_full().gap(12)
-      .children(row.map((each) => card(t, `${id}-${each.full}`, each, turn)))
-      .when(row.length < across, (el) => el.child(div().flex_1().min_w(0)))));
+    .children(rowsOf(cards, width, (each) => card(t, `${id}-${each.full}`, each, turn)));
 }
 
 /** One machine, as readings.js has it, with its switch and its tier, the first of its tags, while a dispatcher runs, and why the last click on that switch failed, in red. */
-function card(t, id, { name, full, state, about, tip, verdict, tags, rows, last, isOff, tier, stand, turning }, turn) {
+function card(t, id, machine, turn) {
+  const { verdict, tags, rows, last, isOff, tier, stand, turning } = machine;
   // Herdr has no name of its own for a warning. The colour of what needs you is the same orange.
   const ink = { ok: t.foreground, warning: t.blocked, critical: t.ansi1 };
   const why = turning?.why ?? null;
-  return v_flex().id(id).flex_1().min_w(0).p(16).gap(12).rounded(4).border_1().border_color(t.border).bg(t.chrome).text_size(12).text_color(t.muted)
-    .child(h_flex().gap(8).items_center()
-      .child(light(t, { state }))
-      .child(div().id(`${id}-name`).flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).when(full !== name, (el) => el.tooltip(full)).child(name))
+  return box(t, id)
+    .child(head(t, id, machine)
       .child(div().flex_none().font_semibold().text_color(verdict.level === "ok" ? t.dim : ink[verdict.level] ?? t.dim).child(verdict.text))
       .when(typeof isOff === "boolean" && stand !== undefined, (el) => el.child(pair(t, id, isOff, turning?.busy === true, (off, cx) => turn(stand, off, cx)))))
     .child(v_flex().gap(6)
-      .child(div().id(`${id}-about`).truncate().when(state === "unreachable", (el) => el.text_color(t.ansi1)).when(tip !== "", (el) => el.tooltip(tip)).child(about))
+      .child(about(t, id, machine))
       .when(why !== null, (el) => el.child(div().id(`${id}-why`).truncate().text_color(t.ansi1).tooltip(why).child(why)))
       .child(h_flex().id(`${id}-tags`).flex_wrap().gap(6)
         .when(typeof tier === "number", (el) => el.child(tagOf(t, `tier ${tier}`).id(`${id}-tier`)))
