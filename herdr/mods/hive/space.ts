@@ -16,8 +16,8 @@ import { HiveError } from "../../../src/error.ts";
 import { checkoutOf } from "../../../src/git/git.ts";
 import { worktreesOf } from "../../../src/git/worktree.ts";
 import { DESIGN_KINDS, savedDesign, spaceNamed, whenSaved } from "../../../src/repo/design.ts";
-import type { DesignKind } from "../../../src/repo/design.ts";
-import { listSpaces, spaceAt, spaceDesigns, spaceOf, spacesWith } from "../../../src/space/space.ts";
+import type { DesignKind, NamedDesign } from "../../../src/repo/design.ts";
+import { SpacesUnread, listSpaces, spaceAt, spaceDesigns, spaceOf, spacesWith } from "../../../src/space/space.ts";
 import type { FactoryListing, SpaceListing } from "../../../src/space/space.ts";
 
 /** A space as the tab shows it. */
@@ -33,9 +33,9 @@ export interface ShownSpace {
   problem?: string;
   /** Its own factories, then hive's, each with what is wrong with it when it can't be used. */
   factories: Pick<FactoryListing, "name" | "whose" | "used" | "problems">[];
-  /** Each kind of design, with the link that its hive.yaml names, if any, and when it was saved from that link, such as "2026-12-19 16:46 UTC", if it was. */
-  designs?: { kind: DesignKind; link?: string; saved?: string }[];
-  /** Why there are no `designs`, when the `design` of its hive.yaml can't be used. */
+  /** Each kind of design, with the link that its hive.yaml names, if any, and when it was saved from that link, such as "2026-12-19 16:46 UTC", if it was, or as `problem` why its files can't be read. */
+  designs?: { kind: DesignKind; link?: string; saved?: string; problem?: string }[];
+  /** Why there are no `designs`, when its hive.yaml can't be read or the `design` in it can't be used. */
   designsProblem?: string;
 }
 
@@ -80,13 +80,25 @@ function shownDesigns(folder: string): Pick<ShownSpace, "designs" | "designsProb
     const designs = DESIGN_KINDS.map((kind) => {
       const one = named[kind];
       if (one === undefined) return { kind };
-      const saved = savedDesign(kind, one);
-      return { kind, link: one.link, ...(saved === null ? {} : { saved: whenSaved(saved.at) }) };
+      return { kind, link: one.link, ...whetherSaved(kind, one) };
     });
     return { designs };
   } catch (error) {
+    if (error instanceof SpacesUnread) return { designsProblem: `${path.join(folder, "hive.yaml")} can't be read, so hive can't tell which designs it names: ${error.why}` }; // Its message is about the factory.
     if (!(error instanceof HiveError)) throw error;
     return { designsProblem: error.message };
+  }
+}
+
+/** When the design `one` was saved, if it was, or why the file system didn't let hive look at its files. */
+function whetherSaved(kind: DesignKind, one: NamedDesign): { saved?: string; problem?: string } {
+  try {
+    const saved = savedDesign(kind, one);
+    return saved === null ? {} : { saved: whenSaved(saved.at) };
+  } catch (error) {
+    const { code, message } = error as NodeJS.ErrnoException;
+    if (code === undefined) throw error;
+    return { problem: message };
   }
 }
 

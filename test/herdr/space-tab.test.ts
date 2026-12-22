@@ -61,6 +61,21 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     const { when } = saveSystem(space, LINK);
     return ["acme", "/", { space: { ...plain(space).space, designs: [{ kind: "system", link: LINK, saved: when }, { kind: "prototypes" }] } }];
   }],
+  ["why the files of a design can't be read, with the rest of the space and the other design, which was saved a while ago", (t) => {
+    const space = inSpace(t, clonedRepo(t, { space: false }).checkout, { file: `${naming(LINK)}  prototypes: ${EARLIER}\n` });
+    mkdirSync(path.join(space, "design/prototypes"), { recursive: true });
+    writeFileSync(path.join(space, "design/prototypes/README.md"), "# The prototypes\n");
+    const system = path.join(space, "design/system");
+    writeFileSync(system, "Not a folder.\n"); // Refused on every machine, also for a user that may read every folder.
+    writeFileSync(path.join(space, "design/saved.json"), JSON.stringify({ system: { link: LINK, at: "2026-12-18T09:05:59.000Z" }, prototypes: { link: EARLIER, at: "2026-12-19T16:46:30.000Z" } }));
+    return ["acme", "/", { space: { ...plain(space).space, designs: [{ kind: "system", link: LINK, problem: `ENOTDIR: not a directory, scandir '${system}'` }, { kind: "prototypes", link: EARLIER, saved: "2026-12-19 16:46 UTC" }] } }];
+  }],
+  ["that the hive.yaml can't be read, under the designs in words of their own", (t) => {
+    const space = inSpace(t, clonedRepo(t, { space: false }).checkout, { file: null });
+    const file = path.join(space, "hive.yaml");
+    loop(file);
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, ...unread("open", file), factories: HIVES(null), designsProblem: `${file} can't be read, so hive can't tell which designs it names: ELOOP: too many symbolic links encountered, open '${file}'` } }];
+  }],
   ["the space of the name, with one repo and no CLAUDE.md, and not the one that the folder is in", (t) => {
     const space = inSpace(t, clonedRepo(t, { space: false }).checkout);
     return ["acme", clonedRepo(t).checkout, plain(space)];
@@ -154,7 +169,8 @@ const FACTORIES = [
 ];
 const ACME = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: true, uses: "hive's factory default", factories: FACTORIES, designs: [{ kind: "system", link: LINK, saved: "2026-12-19 16:46 UTC" }, { kind: "prototypes", link: EARLIER }] } };
 const BROKEN = { space: { name: "acme", folder: "/spaces/acme", label: "Space/acme", claudeMd: false, problem: REASON, factories: [{ name: "default", whose: "hive", used: false }], designs: UNNAMED } };
-const ACME_SAYS = ["Space", "Change…", "acme", "Space/acme", "/spaces/acme", "Has a CLAUDE.md, which each step of its cards is given", "Factory", "hive's factory default", "small", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", "Designs", "system", LINK, "Saved 2026-12-19 16:46 UTC", "prototypes", EARLIER, "Not saved"];
+const UNREADABLE = { space: { ...BROKEN.space, designs: [{ kind: "system", link: LINK, problem: "EACCES: permission denied, scandir '/spaces/acme/design/system'" }, { kind: "prototypes" }] } };
+const ACME_SAYS =["Space", "Change…", "acme", "Space/acme", "/spaces/acme", "Has a CLAUDE.md, which each step of its cards is given", "Factory", "hive's factory default", "small", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", "Designs", "system", LINK, "Saved 2026-12-19 16:46 UTC", "prototypes", EARLIER, "Not saved"];
 const ACME_RED = ["can't be used", "- factory.yaml: isn't YAML", "- steps: has none"];
 
 const herdrSpace = (id: string, more: object = {}) => ({ id, name: id, active: true, folder: `/code/${id}`, tabs: [{ id: `${id}-t`, active: true }], ...more });
@@ -190,6 +206,7 @@ async function tab(more: object = {}) {
 const DRAWS: [what: string, more: object, reads: object[], texts: string[], red: string[]][] = [
   ["a space whose cards start", {}, [says(ACME)], ACME_SAYS, ACME_RED],
   ["a space that starts no card", {}, [says(BROKEN)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Designs", "system", "None named", "prototypes", "None named"], [REASON]],
+  ["a design whose files can't be read", {}, [says(UNREADABLE)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Designs", "system", LINK, "Can't be read", "- EACCES: permission denied, scandir '/spaces/acme/design/system'", "prototypes", "None named"], [REASON, "Can't be read", "- EACCES: permission denied, scandir '/spaces/acme/design/system'"]],
   ["a folder in no space", { kept: told("s1", null) }, [says({ space: null })], ["This folder is in no hive space.", "New space…"], []],
   ["a read that hasn't ended", {}, [], ["Looking…"], []],
   ["a failed read with nothing shown before", {}, [FAILS], [FAILED], [FAILED]],
@@ -219,6 +236,12 @@ const NOT_SAVED: [what: string, file: string, save: (space: string) => void, tex
   ["named and never saved", naming(LINK), () => {}, ["system", LINK, "Not saved"]],
   ["saved from an earlier link, with its files still there", naming(LINK), (space) => saveSystem(space, EARLIER), ["system", LINK, "Not saved"]],
   ["recorded as saved from its link, with its files gone", naming(LINK), (space) => rmSync(saveSystem(space, LINK).folder, { recursive: true }), ["system", LINK, "Not saved"]],
+  ["saved, with a record that can't be read", naming(LINK), (space) => {
+    saveSystem(space, LINK);
+    const record = path.join(space, "design/saved.json");
+    rmSync(record);
+    loop(record);
+  }, ["system", LINK, "Not saved"]],
   ["not named, while the other kind is", `factory: default\ndesign:\n  prototypes: ${LINK}\n`, () => {}, ["system", "None named"]],
 ];
 for (const [what, file, save, texts] of NOT_SAVED) {
