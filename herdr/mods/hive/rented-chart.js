@@ -1,0 +1,41 @@
+// What the chart in the Rented tab shows of the last 24 hours: a bar for each 15
+// minutes, of the human's own machines and the rented ones, and its scale. It
+// imports nothing of Herdr's, so that the tests can run it. rented.ts reads the
+// lines that the dispatcher keeps, and rented.js draws.
+
+/** How long a bar is, in milliseconds. */
+const PERIOD = 15 * 60_000;
+const BARS = 96;
+/** The scale has this many steps above 0. */
+const STEPS = 4;
+
+/**
+ * The chart of the 24 hours up to `now`, from the lines as src/runner/load.ts
+ * reads them, or null when none of them is of that time. The bars go by the
+ * clock's quarter hours, and the last one is the quarter hour that goes on. Each
+ * has the most of its own machines and the most of its rented ones, in percent of
+ * the chart's height, and is null when it has no line.
+ *
+ * @param {{ time: string, own: number, rented: number }[]} lines
+ * @param {number} now
+ * @returns {{ bars: ({ own: number, rented: number } | null)[], scale: number[] } | null}
+ */
+export function machinesChart(lines, now) {
+  const first = Math.floor(now / PERIOD) - BARS + 1;
+  /** @type {({ own: number, rented: number } | null)[]} */
+  const most = Array.from({ length: BARS }, () => null);
+  for (const { time, own, rented } of lines) {
+    const i = Math.floor(Date.parse(time) / PERIOD) - first;
+    if (i < 0 || i >= BARS) continue; // A line can be of later when the clock was set back.
+    const before = most[i] ?? { own: 0, rented: 0 };
+    most[i] = { own: Math.max(before.own, own), rented: Math.max(before.rented, rented) };
+  }
+  if (most.every((each) => each === null)) return null;
+  const highest = Math.max(...most.map((each) => (each === null ? 0 : each.own + each.rented)));
+  const step = Math.max(1, Math.ceil(highest / STEPS));
+  const share = (/** @type {number} */ count) => (100 * count) / (STEPS * step);
+  return {
+    bars: most.map((each) => (each === null ? null : { own: share(each.own), rented: share(each.rented) })),
+    scale: Array.from({ length: STEPS + 1 }, (_, i) => i * step),
+  };
+}
