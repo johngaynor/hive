@@ -519,6 +519,17 @@ const GUARDED: [command: string, says: string][] = [
   ["git commit --message --no-verify", "nothing"],
   ["nice -n 5 git commit -m x", "nothing"],
   ["git add -n .", "nothing"],
+  // git behind another program or a word of the shell, with a quoted word that would be read as something else without its quotes.
+  ["env git commit -m 'feat: x (LAB-1)' --no-verify", "refused"],
+  ["if git diff --cached --quiet; then :; else git commit -m 'feat: x (LAB-1)' --no-verify; fi", "refused"],
+  ["env git commit -m 'a; b' -n", "refused"],
+  ["env git commit -m 'fix #12' -n", "refused"],
+  ["env git commit --allow-empty-message -m '' -n", "refused"],
+  ["env git commit -m 'a; b' -F ../outside.txt", "refused"],
+  ["env git commit -F - < ../outside.txt", "refused"],
+  ["env 'GIT_DIR=../a b' git log", "refused"],
+  ["env git --namespace 'a;b' push origin main", "refused"],
+  ["env git commit -m 'feat: x (LAB-1)'", "nothing"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {

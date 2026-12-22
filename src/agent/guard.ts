@@ -435,7 +435,7 @@ function kindOf(words: Word[]): Kind | null {
   const rest = words.slice(first + 1);
   if (RUNS_ANOTHER.has(name)) {
     for (const text of runBy(rest)) if (isGuarded(text)) return "hidden";
-    return null;
+    return gitsIn(rest).some((at) => kindOf(rest.slice(at)) !== null) ? "hidden" : null;
   }
   if (name === "security") return "security";
   if (name === "gh") return "gh";
@@ -630,6 +630,16 @@ function* runBy(words: Word[]): Generator<string> {
   yield* texts;
 }
 
+/**
+ * Where git is named among the words after a program in RUNS_ANOTHER. runBy
+ * gives a command as text without its quotes, which a program that hands its
+ * words on as they are, such as `env`, doesn't read again. In that text, a
+ * message with a `;`, a `(` or a `#`, or an empty one, hides the options after
+ * it. So git is judged from its words themselves too, once every text of runBy
+ * has been, since those spend the budget, which bounds this work as well.
+ */
+const gitsIn = (words: Word[]) => words.flatMap((word, at) => (path.basename(word.text) === "git" ? [at] : []));
+
 /** The programs that change the folder that the commands after them run in. */
 const MOVES = new Set(["cd", "pushd", "popd"]);
 
@@ -653,14 +663,20 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): st
     if (first < 0) continue;
     const name = path.basename(words[first]!.text);
     const rest = words.slice(first + 1);
+    const redirs = part.filter((token): token is Redir => token.kind === "redir");
     if (name === "git") {
       if (first > 0) return `${PLAIN_GIT}.`;
-      const why = gitReadsIn(rest, part.filter((token): token is Redir => token.kind === "redir"), place, cwd, moved);
+      const why = gitReadsIn(rest, redirs, place, cwd, moved);
       if (why !== null) return why;
     } else if (RUNS_ANOTHER.has(name)) {
       if (WORDS_FROM_ELSEWHERE.has(name) && rest.some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${name}, which gives it words that hive can't see.`;
       for (const text of runBy(rest)) {
         const why = gitReadsOf(text, place, cwd, moved);
+        if (why !== null) return why;
+      }
+      for (const at of gitsIn(rest)) {
+        if (at > 0 && /^[A-Za-z_]\w*\+?=/.test(rest[at - 1]!.text)) return `${PLAIN_GIT}.`; // A variable set before it, as by env.
+        const why = gitReadsIn(rest.slice(at + 1), redirs, place, cwd, moved);
         if (why !== null) return why;
       }
     }
