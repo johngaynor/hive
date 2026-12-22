@@ -1,7 +1,7 @@
 // Starts hive: expand, show
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import fs, { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -10,9 +10,12 @@ import type { TestContext } from "node:test";
 import { parse, stringify } from "yaml";
 import { expanded } from "../../src/factory/expand.ts";
 import { FactoryError, readFactory } from "../../src/factory/factory.ts";
-import { copyOfFactory, setEnv, swap } from "../fake-claude.ts";
+import type { Factory } from "../../src/factory/factory.ts";
+import { fetchImport, readImports } from "../../src/factory/imports.ts";
+import { readParameters } from "../../src/factory/parameters.ts";
+import { DEFAULT, DOCS, copyOfFactory, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
-import { extending, importing, sharedDefault, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
+import { extending, importing, sharedDefault, sharedRepo, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
 
 /** The folders in ~/.hive/expanded, those that a factory is being written into too. */
 function kept(): string[] {
@@ -28,6 +31,10 @@ function strictOf(t: TestContext, change?: (factory: string) => void) {
   const shared = sharedDefault(t, change);
   return { ...shared, folder: strict(path.join(tempFolder(t), "strict"), shared.sha) };
 }
+
+const SLOT = '<slot name="additional_instructions"/>';
+/** Has the worker called `name` of a factory declare the slot that the text of one that extends it fills, after its own text. */
+const slotted = (name: string) => (factory: string) => appendFileSync(path.join(factory, "workers", name, "worker.md"), `\n${SLOT}\n`);
 
 test("a factory that takes its blueprint and workers from an import expands to a plain one, which reads as the imported one does, with its own name", (t) => {
   const { folder } = strictOf(t);
@@ -65,10 +72,17 @@ test("a factory can take its blueprint and its workers from two imports", (t) =>
   assert.deepEqual([agents.foreman, agents.reviewer!.prompt], [theirs.agents.foreman, "Another."]);
 });
 
-test("a link among the shared workers that leads to no worker is nothing that hive reads, so it is let be", (t) => {
-  const { folder } = strictOf(t, (factory) => symlinkSync("../stages", path.join(factory, "workers/notes")));
-  assert.deepEqual(filesIn(expanded(folder)), filesIn(FACTORY));
-});
+/** Each row is something in the shared factory that hive doesn't read. */
+const UNUSED: [what: string, change: (factory: string) => void][] = [
+  ["a link among the shared workers that leads to no worker", (factory) => symlinkSync("../stages", path.join(factory, "workers/notes"))],
+  ["an imports of the shared factory with no import file in it", (factory) => void withImports(factory, { "notes.md": "" })],
+];
+for (const [what, change] of UNUSED) {
+  test(`${what} is nothing that hive reads, so it is let be`, (t) => {
+    const { folder } = strictOf(t, change);
+    assert.deepEqual(filesIn(expanded(folder)), filesIn(FACTORY));
+  });
+}
 
 /** Each row is what became of the record of what a factory expanded to. */
 const DAMAGED: [what: string, damage: (record: string) => void][] = [
@@ -91,25 +105,41 @@ for (const [what, damage] of DAMAGED) {
   });
 }
 
-test("a factory that an older hive expanded, whose import names a runner in workerDefaults, is refused all the same", (t) => {
-  const { folder, commit } = strictOf(t);
-  const plain = expanded(folder); // The import's workerDefaults don't go into it, so an older hive made the same one of an import with a runner.
-  const sha = commit((work) => swap(path.join(work, "factories/default"), "factory.yaml", 'model: "" }', 'model: "" }\n  runner: big'));
-  strict(folder, sha);
-  // The record is named as the first hive that kept any named it, by "1" and the factory's own files.
+/** The record of the factory in `folder`, beside the expanded `plain`, as an older hive named it: by what its records went by and the factory's own files. */
+function olderRecord(folder: string, records: string, plain: string): string {
   const files = createHash("sha256");
-  for (const name of ["factory.yaml", "imports/base.yaml"]) {
+  for (const name of filesIn(folder)) {
     const bytes = readFileSync(path.join(folder, name));
     files.update(`${name}\0${bytes.length}\0`).update(bytes);
   }
-  const record = createHash("sha256").update(`1\0${files.digest("hex")}`).digest("hex");
-  writeFileSync(path.join(path.dirname(plain), `${record}.json`), JSON.stringify(path.basename(plain)));
-  assert.throws(() => expanded(folder), (error) => {
-    assert.ok(error instanceof FactoryError, String(error));
-    assert.deepEqual(error.problems, [`imports/base.yaml: the factory in factories/default of acme/parts at ${sha} can't be used:`, "imports/base.yaml: factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer"]);
-    return true;
+  return path.join(path.dirname(plain), `${createHash("sha256").update(`${records}\0${files.digest("hex")}`).digest("hex")}.json`);
+}
+
+/** Gives the harness of an import's workerDefaults another end. */
+const harnessEnd = (end: string) => (factory: string) => swap(factory, "factory.yaml", 'model: "" }', end);
+
+/** Each row is something in an import that an older hive let through and that doesn't go into the expanded factory, so that hive made the same one of an import without it: what the records of that hive went by, how the import gets it, and the problem. */
+const LET_THROUGH: [what: string, records: string, change: (factory: string) => void, problem: string][] = [
+  ["names a runner in workerDefaults", "1", harnessEnd('model: "" }\n  runner: big'), "factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer"],
+  ["has harness.auth in workerDefaults", "3", harnessEnd('model: "", auth: { source: environment } }'), "factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet"],
+  ["has a wrong declaration in a worker that isn't selected", "4", (factory) => writeWorker(factory, "other", "description: Theirs.", "<slot/>"), "workers/other/worker.md: its tag <slot/> has no name"],
+  ["has secrets in workerDefaults", "5", harnessEnd('model: "" }\n  secrets: [NPM_TOKEN]'), "factory.yaml workerDefaults: it has secrets, which hive can't give an agent yet"],
+];
+
+for (const [what, records, change, problem] of LET_THROUGH) {
+  test(`a factory that an older hive expanded, whose import ${what}, is refused all the same`, (t) => {
+    const { folder, commit } = strictOf(t);
+    const plain = expanded(folder); // What the row adds doesn't go into it, so an older hive made the same one of an import with it.
+    const sha = commit((work) => change(path.join(work, "factories/default")));
+    strict(folder, sha);
+    writeFileSync(olderRecord(folder, records, plain), JSON.stringify(path.basename(plain)));
+    assert.throws(() => expanded(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, [`imports/base.yaml: the factory in factories/default of acme/parts at ${sha} can't be used:`, `imports/base.yaml: ${problem}`]);
+      return true;
+    });
   });
-});
+}
 
 test("a factory expands to the same folder again with neither the repo nor its fetched copy there, and to another when a prompt differs", (t) => {
   const { folder, repo, sources, commit, sha } = strictOf(t);
@@ -198,8 +228,11 @@ const MERGED: [what: string, local: string, shared: string | null, gives: object
   ["a harness, over the shared one's model", "harness: { model: haiku }", "description: Theirs.\nworkerRole: review\nmodel: opus", { description: "Theirs.", model: "haiku" }],
 ];
 for (const [what, local, shared, gives] of MERGED) {
-  test(`a local worker that extends the shared one of its name and has ${what} of its own keeps the rest, with its prompt after the shared one`, (t) => {
-    const { folder } = strictOf(t, (factory) => shared !== null && writeWorker(factory, "reviewer", shared, "Theirs."));
+  test(`a local worker that extends the shared one of its name and has ${what} of its own keeps the rest, with its text in the shared one's slot`, (t) => {
+    const { folder } = strictOf(t, (factory) => {
+      if (shared !== null) writeWorker(factory, "reviewer", shared, "Theirs.");
+      slotted("reviewer")(factory);
+    });
     writeWorker(folder, "reviewer", `extends: base/reviewer\n${local}`, "Be strict.");
     const { agents, steps } = readFactory(expanded(folder));
     const before = shared === null ? readFactory(FACTORY).agents.reviewer! : { name: "reviewer", role: "review", prompt: "Theirs.", effort: "" };
@@ -209,7 +242,7 @@ for (const [what, local, shared, gives] of MERGED) {
 }
 
 test("a local worker that extends a shared one under another name is a worker by itself, and one that extends nothing comes as it is", (t) => {
-  const { folder, sha } = strictOf(t);
+  const { folder, sha } = strictOf(t, slotted("reviewer"));
   writeWorker(folder, "auditor", "extends: base/reviewer", "Audit it.");
   writeWorker(folder, "helper", "description: Helps.", "Help.");
   withImports(folder, { "base.yaml": importing(sha, "default", "foreman, reviewer, reviewer") });
@@ -351,6 +384,194 @@ for (const [what, gateOverrides, gates, shared] of GATES) {
   });
 }
 
+const EXTRA = '<slot name="extra" description="More."/>';
+const HOW = '<slot name="how">\n<default>\nWrite it well.\n</default>\n</slot>';
+const LINK = '<choice name="link" default="alone">\n<when value="alone">\nPut nothing before it.\n</when>\n<when value="closes">\nPut `Closes` before it.\n</when>\n</choice>';
+
+/** Puts `text` in the place of a stage's prompt file in a factory, for each of `texts`. */
+const prompted = (texts: Record<string, string>) => (factory: string) => {
+  for (const [stage, text] of Object.entries(texts)) writeFileSync(path.join(factory, `stages/${stage}.md`), text);
+};
+/** Gives plan the prompt that `yaml` is in a factory.yaml. */
+const planPrompt = (yaml: string) => (factory: string) => swap(factory, "factory.yaml", "prompt: { file: stages/plan.md }", `prompt: ${yaml}`);
+/** Finds a line that starts with a tag that declares a parameter. */
+const TAGGED = /^\s*<\/?(slot|choice|when|default)\b/m;
+/** The files of the expanded factory in `folder`, and each prompt in its factory.yaml, that still have a tag. */
+function tagged(folder: string): string[] {
+  const { stages } = parse(readFileSync(path.join(folder, "factory.yaml"), "utf8")).blueprint;
+  const inline = Object.entries<{ prompt?: unknown }>(stages).filter(([, { prompt }]) => typeof prompt === "string" && TAGGED.test(prompt)).map(([stage]) => stage);
+  return [...filesIn(folder).filter((file) => TAGGED.test(readFileSync(path.join(folder, file), "utf8"))), ...inline];
+}
+
+/** Each row is what is in the shared factory, the params of the one that extends it, and the prompts of the steps that differ from the test factory's then. */
+const FILLED: [what: string, shared: (factory: string) => void, params: object | undefined, prompts: Record<string, string>][] = [
+  ["a string for a slot with a default", prompted({ plan: `One.\n${HOW}\nTwo.` }), { plan: { how: "Write it in British English." } }, { plan: "One.\nWrite it in British English.\nTwo." }],
+  ["a text for a slot with none", prompted({ plan: `One.\n\n${EXTRA}\n\nTwo.` }), { plan: { extra: { text: "More." } } }, { plan: "One.\n\nMore.\n\nTwo." }],
+  ["a value for a choice", prompted({ pr: `One.\n${LINK}\nTwo.` }), { pr: { link: "closes" } }, { pr: "One.\nPut `Closes` before it.\nTwo." }],
+  ["a text for a choice, also one that is a value of it", prompted({ pr: `One.\n${LINK}\nTwo.` }), { pr: { link: { text: "closes" } } }, { pr: "One.\ncloses\nTwo." }],
+  ["an empty text for a slot and for a choice", prompted({ plan: `One.\n\n${HOW}\n\nTwo.\n\n${LINK}\n\nThree.` }), { plan: { how: { text: "" }, link: { text: "" } } }, { plan: "One.\n\nTwo.\n\nThree." }],
+  ["nothing at all", prompted({ plan: `One.\n${HOW}\n${LINK}\n${EXTRA}\nTwo.` }), undefined, { plan: "One.\nWrite it well.\nPut nothing before it.\nTwo." }],
+  ["one parameter of three", prompted({ plan: `One.\n${HOW}\n${LINK}\n${EXTRA}\nTwo.`, pr: HOW }), { plan: { extra: "More." } }, { plan: "One.\nWrite it well.\nPut nothing before it.\nMore.\nTwo.", pr: "Write it well." }],
+  ["a text of several lines for an indented tag", prompted({ plan: `- One.\n${HOW.replace(/^/gm, "  ")}\n- Two.` }), { plan: { how: "First.\n\n  - Second.\n\n" } }, { plan: "- One.\n  First.\n\n    - Second.\n- Two." }],
+  ["a text of several lines for a prompt with line ends of Windows", prompted({ plan: `One.\n${HOW}\nTwo.`.replaceAll("\n", "\r\n") }), { plan: { how: "First.\nSecond." } }, { plan: "One.\r\nFirst.\r\nSecond.\r\nTwo." }],
+  ["a slot of a prompt in factory.yaml", planPrompt(JSON.stringify(`One.\n${HOW}`)), { plan: { how: "Ours." } }, { plan: "One.\nOurs." }],
+  ["nothing for a prompt in factory.yaml", planPrompt(JSON.stringify(`One.\n${HOW}`)), undefined, { plan: "One.\nWrite it well." }],
+  ["nothing for a prompt in factory.yaml that is only a slot with no default", planPrompt(JSON.stringify(EXTRA)), undefined, { plan: "" }],
+  [
+    "nothing for such a prompt, beside steps whose prompts are where hive would put the empty one",
+    (factory) => {
+      planPrompt(JSON.stringify(EXTRA))(factory);
+      for (const [stage, file] of [["build", "Empty.md"], ["qa", "empty-2.md/qa.md"]] as const) {
+        swap(factory, "factory.yaml", `prompt: { file: stages/${stage}.md }`, `prompt: { file: ${file} }`);
+        mkdirSync(path.dirname(path.join(factory, file)), { recursive: true });
+        writeFileSync(path.join(factory, file), `Do ${stage}.`);
+      }
+    },
+    undefined,
+    { plan: "", build: "Do build.", qa: "Do qa." },
+  ],
+  [
+    "a slot of one of two steps that share a file",
+    (factory) => { planPrompt("{ file: ./stages/pr.md }")(factory); prompted({ pr: `One.\n${HOW}` })(factory); },
+    { plan: { how: "Ours." } },
+    { plan: "One.\nOurs.", pr: "One.\nWrite it well." },
+  ],
+  [
+    "a slot of each of two steps that share a file",
+    (factory) => { planPrompt("{ file: stages/pr.md }")(factory); prompted({ pr: `One.\n${HOW}` })(factory); },
+    { plan: { how: "Ours." }, pr: { how: "Theirs." } },
+    { plan: "One.\nOurs.", pr: "One.\nTheirs." },
+  ],
+];
+for (const [what, shared, params, prompts] of FILLED) {
+  test(`a factory whose params give ${what} expands to one with its prompts so filled, and no tag in them`, (t) => {
+    const { folder } = strictOf(t, shared);
+    writeFileSync(path.join(folder, "factory.yaml"), stringify({ ...parse(extending()), blueprint: { extends: "base/default", ...(params && { params }) } }));
+    const plain = expanded(folder);
+    const { steps } = readFactory(FACTORY);
+    for (const [stage, prompt] of Object.entries(prompts)) steps[stage]!.prompt = prompt;
+    assert.deepEqual(readFactory(plain).steps, steps);
+    assert.deepEqual(tagged(plain), []);
+    assert.doesNotMatch(readFileSync(path.join(plain, "factory.yaml"), "utf8"), /\bparams:/);
+  });
+}
+
+test("a factory with a blueprint of its own that imports only workers expands to one with no tag in its prompts", (t) => {
+  const { folder, sha } = strictOf(t);
+  ownBlueprint((own) => {
+    prompted({ plan: `One.\n${HOW}` })(own);
+    swapped("prompt: { file: stages/pr.md }", `prompt: ${JSON.stringify(`Two.\n${LINK}`)}`)(own);
+    swapped("prompt: { file: stages/qa.md }", `prompt: ${JSON.stringify(EXTRA)}`)(own);
+  })(folder, sha);
+  const plain = expanded(folder);
+  assert.deepEqual(tagged(plain), []);
+  const { plan, pr, qa } = readFactory(plain).steps;
+  assert.deepEqual([plan!.prompt, pr!.prompt, qa!.prompt], ["One.\nWrite it well.", "Two.\nPut nothing before it.", ""]);
+});
+
+/** Has the reviewer of a factory be one with `text`. */
+const reviewing = (text: string) => (factory: string) => writeWorker(factory, "reviewer", "workerRole: review", text);
+
+/** Each row is what is in the shared reviewer, the params and the text of the one that extends it, and the prompt that this one then has. */
+const WORKER_FILLED: [what: string, shared: string, params: object | undefined, text: string, prompt: string][] = [
+  ["a string for a slot", `One.\n${HOW}\nTwo.`, { how: "Write it in British English." }, "", "One.\nWrite it in British English.\nTwo."],
+  ["a text for a slot", `One.\n\n${EXTRA}\n\nTwo.`, { extra: { text: "More." } }, "", "One.\n\nMore.\n\nTwo."],
+  ["a value for a choice", `One.\n${LINK}\nTwo.`, { link: "closes" }, "", "One.\nPut `Closes` before it.\nTwo."],
+  ["a text for a choice", `One.\n${LINK}\nTwo.`, { link: { text: "closes" } }, "", "One.\ncloses\nTwo."],
+  ["nothing at all", `One.\n${HOW}\n${LINK}\n${SLOT}\nTwo.`, undefined, "", "One.\nWrite it well.\nPut nothing before it.\nTwo."],
+  ["nothing for additional_instructions, which has a default", `One.\n\n${HOW.replace("how", "additional_instructions")}`, undefined, "", "One.\n\nWrite it well."],
+  ["additional_instructions, with no text of its own", `One.\n\n${SLOT}\n\nTwo.`, { additional_instructions: "Be kind." }, "", "One.\n\nBe kind.\n\nTwo."],
+  ["nothing, and has a text of its own", `One.\n\n${SLOT}\n\nTwo.`, undefined, "Be strict.\n\nBe quick.", "One.\n\nBe strict.\n\nBe quick.\n\nTwo."],
+  ["additional_instructions and a slot, and has a text of its own", `One.\n${HOW}\n\n${SLOT}\n\nTwo.`, { how: "Ours.", additional_instructions: "Be kind." }, "Be strict.", "One.\nOurs.\n\nBe strict.\n\nTwo."],
+  ["nothing for a choice additional_instructions, and has a text of its own", `One.\n${LINK.replace("link", "additional_instructions")}\nTwo.`, undefined, "Be strict.", "One.\nBe strict.\nTwo."],
+];
+for (const [what, shared, params, text, prompt] of WORKER_FILLED) {
+  test(`a worker that extends a shared one and whose params give ${what} has its prompt so filled, and no tag or params`, (t) => {
+    const { folder } = strictOf(t, reviewing(shared));
+    writeWorker(folder, "reviewer", stringify({ extends: "base/reviewer", ...(params && { params }) }).trimEnd(), text);
+    const plain = expanded(folder);
+    assert.equal(readFactory(plain).agents.reviewer!.prompt, prompt);
+    assert.equal(readFileSync(path.join(plain, "workers/reviewer/worker.md"), "utf8"), `---\nworkerRole: review\n---\n${prompt}\n`);
+  });
+}
+
+/** A parameter of a factory that hive ships: the step or worker that has it, its name, what it is given, and the words before it, by default, once it is given that, and after it, which is null at the end of the prompt. */
+type Shipped = [at: string, name: string, given: string | { text: string }, before: string, byDefault: string, filled: string, after: string | null];
+const BRITISH = "Write the Plan in British English.";
+/** Each row is a parameter that is not additional_instructions at the end of a prompt, which every step and worker has but plan. */
+const SHIPPED: [factory: string, folder: string, rows: Shipped[]][] = [
+  ["default", DEFAULT, [
+    ["build", "commit_message", "Start it with the ticket.", "by the repo's own rules for commits: your work before the merge in section 3, the merge itself, and each fix after a failed run.", "Where the repo has none, write a Conventional Commits message whose type is the card's type, such as `feat: export orders as CSV`.", "Start it with the ticket.", "- Leave nothing behind:"],
+    ["fast", "commit_message", "Name the ticket.", "Commit on the card's branch by the repo's own rules for commits.", "Where the repo has none, write a Conventional Commits message whose type is the card's, such as `fix: keep the timer from firing twice`.", "Name the ticket.", "Don't skip the repo's commit hooks:"],
+    ["pr", "pr_title", "Where it has none, use the card's title.", "Write the title by the repo's rules.", "Where it has none, write it as the build step's commits are written, such as `feat: export orders as CSV`.", "Where it has none, use the card's title.", "3. Write the description,"],
+    ["pr", "issue_link", "closes", "give that link on the next line.", "Put no word such as `Closes` or `Fixes` before it, since that would close the issue when the pull request merges.", "Put `Closes` before it, so that the issue closes when the pull request merges.", "- **Try it:**"],
+    ["plan", "more_done_when_rules", "- **Name the customer.** Each item says who it is for.", "A card that stops at the API can't be checked by anyone using the product.", "", "- **Name the customer.** Each item says who it is for.", "If you end up with more than seven items,"],
+    ["plan", "additional_instructions", { text: BRITISH }, "what you already tried. Don't work around it.", "", BRITISH, "## Example"],
+    ["review", "review_leave_out", "Leave out only style.", "Put the most severe first.", "Leave out style, preferences and anything you could not tie to a failure, but for a repeated test case.", "Leave out only style.", "## 4. Check the commits"],
+  ]],
+  ["docs", DOCS, []],
+];
+for (const [factory, from, rows] of SHIPPED) {
+  test(`each parameter that the ${factory} factory declares reads as before with nothing given, and can be filled by a factory that extends it`, (t) => {
+    const shipped = readFactory(from);
+    const workers = Object.keys(shipped.agents);
+    const all = [...rows];
+    for (const at of [...Object.keys(shipped.steps), ...workers]) {
+      if (at !== "plan") all.push([at, "additional_instructions", `More for ${at}.`, "", "", `More for ${at}.`, null]);
+    }
+    const declared = filesIn(from).filter((file) => file.endsWith(".md")).flatMap((file) => {
+      const at = path.basename(file) === "worker.md" ? path.basename(path.dirname(file)) : path.basename(file, ".md");
+      return readParameters(readFileSync(path.join(from, file), "utf8")).pieces.flatMap((piece) => (typeof piece === "string" ? [] : [`${at} ${piece.name}`]));
+    });
+    assert.deepEqual(declared.sort(), all.map(([at, name]) => `${at} ${name}`).sort());
+
+    const sha = sharedRepo(t).commit((work) => cpSync(from, path.join(work, "factories", factory), { recursive: true }));
+    const folder = withImports(path.join(tempFolder(t), "ours"), { "base.yaml": importing(sha, factory, workers.join(", "), `factories/${factory}`) });
+    const params: Record<string, Record<string, unknown>> = {};
+    for (const [at, name, given] of all) {
+      if (workers.includes(at)) writeWorker(folder, at, `extends: base/${at}`, String(given));
+      else (params[at] ??= {})[name] = given;
+    }
+    writeFileSync(path.join(folder, "factory.yaml"), stringify({ ...parse(extending()), blueprint: { extends: `base/${factory}`, params } }));
+    const ours = readFactory(expanded(folder));
+
+    const reads = ({ steps, agents }: Factory, at: string) => (steps[at] ?? agents[at])!.prompt;
+    const inOneLine = (...texts: string[]) => texts.filter((text) => text !== "").join(" ").replace(/\s+/g, " ");
+    for (const [at, name, , before, byDefault, filled, after] of all) {
+      const [plain, given] = [reads(shipped, at), reads(ours, at)];
+      for (const prompt of [plain, given]) assert.doesNotMatch(prompt, TAGGED, `${at} has no tag`);
+      if (after === null) {
+        assert.ok(given.endsWith(`\n\n${filled}`), `${name} of ${at} is at its end`);
+        assert.equal(plain.includes(filled), false, `${name} of ${at} gives nothing by default`);
+        continue;
+      }
+      assert.ok(inOneLine(plain).includes(inOneLine(before, byDefault, after)), `${name} of ${at} reads as before with nothing given`);
+      assert.ok(inOneLine(given).includes(inOneLine(before, filled, after)), `${name} of ${at} can be filled`);
+    }
+  });
+}
+
+/** Each row is something that an older hive made otherwise of the same files: what its records went by, the shared factory, the change to the one that extends it, the file that differs, and what that hive had in it. */
+const OLDER: [what: string, records: string, shared: (factory: string) => void, local: (folder: string) => void, file: string, old: string][] = [
+  ["the tags left in its prompts", "6", prompted({ plan: HOW }), () => {}, "stages/plan.md", HOW],
+  ["a worker's own text after the shared one's", "7", reviewing(`One.\n\n${SLOT}\n\nTwo.`), (folder) => writeWorker(folder, "reviewer", "extends: base/reviewer", "Be strict."), "workers/reviewer/worker.md", `---\nworkerRole: review\n---\nOne.\n\n${SLOT}\n\nTwo.\n\nBe strict.\n`],
+];
+for (const [what, records, shared, local, file, was] of OLDER) {
+  test(`a factory that an older hive expanded with ${what} is expanded anew`, (t) => {
+    const { folder } = strictOf(t, shared);
+    local(folder);
+    const plain = expanded(folder);
+    const old = path.join(path.dirname(plain), "0".repeat(64));
+    cpSync(plain, old, { recursive: true });
+    writeFileSync(path.join(old, file), was);
+    for (const name of readdirSync(path.dirname(plain))) if (name.endsWith(".json")) rmSync(path.join(path.dirname(plain), name));
+    writeFileSync(olderRecord(folder, records, plain), JSON.stringify(path.basename(old)));
+    assert.deepEqual(tagged(old), [file]);
+    assert.equal(expanded(folder), plain);
+    assert.deepEqual(tagged(plain), []);
+  });
+}
+
 /** What is wrong with a factory: `shared` changes the folder that it imports, and `local` its own, given the commit. `local` gives back a folder that it closed, for the test to open again. */
 interface Wrong {
   shared?: (factory: string) => void;
@@ -360,7 +581,8 @@ interface Wrong {
 
 const BASE = "imports/base.yaml";
 const IN = "factories/default";
-const ITSELF = [`${BASE}: the factory in ${IN} imports something itself, which hive can't follow yet`];
+/** The problems of the factory that the import of `sha` is of, when that one imports or extends something itself. */
+const inner = (sha: string, ...problems: string[]) => problems.map((problem) => `${BASE}: acme/parts at ${sha}: ${problem}`);
 const isLink = (file: string) => [`${BASE}: ${file} in ${IN} is a link, and hive takes only files`];
 
 /** Puts a link in the place of `file` of the factory in `folder`, to the same thing outside it. */
@@ -407,6 +629,13 @@ const NOT_A_FOLDER = "workers: it can't be read: ENOTDIR: not a directory, scand
 const UNREAD = "workers/reviewer/worker.md: it can't be read:";
 /** The folder that the import of `sha` is fetched into. */
 const importedAt = (sha: string) => path.join(homedir(), ".hive/sources/exact/github.com/acme/parts", sha, IN);
+/** Fetches what the factory imports, and then closes `file` of the shared factory there. */
+const closedOnceFetched = (file: string) => (folder: string, sha: string) => {
+  fetchImport(readImports(folder).imports[0]!);
+  const shut = path.join(importedAt(sha), file);
+  chmodSync(shut, 0o000);
+  return shut;
+};
 const inPlace = (prompt: string) => [`factory.yaml plan: its prompt ${prompt} is where the expanded factory keeps a file of its own`];
 const planIs = (prompt: string) => swapped("prompt: { file: stages/plan.md }", `prompt: { file: ${prompt} }`);
 
@@ -423,11 +652,45 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: factory.yaml plan: it goes to nowhere, which isn't a step`, `${BASE}: factory.yaml plan: its x-web must be true or false`],
     },
   ],
-  ["imports a factory that has imports", { shared: (factory) => void withImports(factory, { "notes.md": "" }), problems: () => ITSELF }],
-  ["imports a factory whose blueprint extends", { shared: write("factory.yaml", extending("more/default")), problems: () => ITSELF }],
-  ["imports a factory that extends settings", { shared: swapped("name: Default\n", "name: Default\nextends: more/settings\n"), problems: () => ITSELF }],
-  ["imports a factory with a step that extends", { shared: swapped("    research:\n      worker: foreman\n", "    research:\n      extends: more/default\n"), problems: () => ITSELF }],
-  ["imports a factory with a worker that extends", { shared: reviewer("extends: more/reviewer"), problems: () => ITSELF }],
+  ["imports a factory with a wrong declaration in a prompt", { shared: write("stages/plan.md", "<slot/>"), problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: stages/plan.md: its tag <slot/> has no name`] }],
+  [
+    "has hooks and imports a factory with an import file with a problem",
+    {
+      shared: (factory) => void withImports(factory, { "more.yaml": importing("main") }),
+      local: write("factory.yaml", `${extending()}hooks: []\n`),
+      problems: (sha) => ["factory.yaml: it has hooks, which hive can't run yet", ...inner(sha, 'imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>')],
+    },
+  ],
+  ...["imports/more.yaml", "imports"].map((file): [string, Wrong] => [`imports a factory whose ${file} is a link`, { shared: (factory) => { withImports(factory, { "more.yaml": importing("main") }); linked(factory, file); }, problems: () => isLink(file) }]),
+  ["imports a factory with a file in the place of imports", { shared: write("imports", ""), problems: (sha) => inner(sha, `imports: it can't be read: ENOTDIR: not a directory, scandir '${importedAt(sha)}/imports'`) }],
+  ["imports a factory with a folder in the place of an import file", { shared: (factory) => { withImports(factory, { "more.yaml": "" }); asFolder("imports/more.yaml")(factory); }, problems: (sha) => inner(sha, `imports/more.yaml: it ${IS_FOLDER}`) }],
+  [
+    "imports a factory whose imports is closed once it is fetched",
+    {
+      shared: (factory) => void withImports(factory, { "more.yaml": importing("main") }),
+      local: closedOnceFetched("imports"),
+      problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be read: EACCES: permission denied, scandir '${importedAt(sha)}/imports'`],
+    },
+  ],
+  [
+    "imports a factory with an import file that is closed once it is fetched",
+    {
+      shared: (factory) => void withImports(factory, { "more.yaml": importing("main") }),
+      local: closedOnceFetched("imports/more.yaml"),
+      problems: (sha) => inner(sha, `imports/more.yaml: it can't be read: EACCES: permission denied, open '${importedAt(sha)}/imports/more.yaml'`),
+    },
+  ],
+  ["imports a factory whose blueprint extends what isn't there", { shared: blueprint("more/default"), problems: (sha) => inner(sha, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml") }],
+  [
+    "imports a factory with staffing.foreman in its blueprint",
+    {
+      shared: blueprint("more/default", ", staffing: { foreman: strict }"),
+      problems: (sha) => inner(sha, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml", "factory.yaml blueprint: it has staffing.foreman, which hive can't read yet"),
+    },
+  ],
+  ["imports a factory that extends settings", { shared: swapped("name: Default\n", "name: Default\nextends: more/settings\n"), problems: (sha) => inner(sha, "factory.yaml: it extends shared settings, which hive can't read yet") }],
+  ["imports a factory with a step that extends", { shared: (factory) => { swapped("    research:\n      worker: foreman\n", "    research:\n      extends: more/default\n")(factory); swapped("      prompt: { file: stages/research.md }\n", "")(factory); }, problems: (sha) => inner(sha, "factory.yaml research: it extends a shared blueprint, which hive can't read yet") }],
+  ["imports a factory with a worker that extends one that isn't there", { shared: reviewer("extends: more/reviewer"), problems: (sha) => inner(sha, "workers/reviewer: it extends more/reviewer, and there is no imports/more.yaml") }],
   ["selects a blueprint of another name", { local: imports("default, strict"), problems: () => [`${BASE}: it selects the blueprint strict, and ${IN} gives only default`] }],
   ["selects a worker that isn't there", { local: imports("default", "foreman, reviewer, auditor"), problems: () => [`${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`] }],
   ...["factory.yaml", "stages/plan.md", "stages", "workers/reviewer/worker.md", "workers/reviewer", "workers"].map((file): [string, Wrong] => [`imports a factory whose ${file} is a link`, { shared: (factory) => linked(factory, file), problems: () => isLink(file) }]),
@@ -474,9 +737,9 @@ const WRONG: [what: string, wrong: Wrong][] = [
     `has a worker ${name} beside a selected one of that name but for its letters' case`,
     { local: (folder, sha) => { if (name.endsWith("\u{17F}")) imports("default", "foreman, reviewer, reviewers")(folder, sha); writeWorker(folder, name, "description: Ours.", "Ours."); }, problems: () => [`workers/${name}: ${BASE} selects a worker of that name too`, ...(name.endsWith("\u{17F}") ? [`${BASE}: it selects the worker reviewers, and ${IN} has no workers/reviewers/worker.md`] : [])] },
   ]),
-  ["has a worker of a selected one's name in other capitals that extends it", { local: (folder) => writeWorker(folder, "Reviewer", "extends: base/reviewer", "Ours."), problems: () => [`workers/Reviewer: ${BASE} selects a worker of that name too`] }],
+  ["has a worker of a selected one's name in other capitals that extends it", { shared: slotted("reviewer"), local: (folder) => writeWorker(folder, "Reviewer", "extends: base/reviewer", "Ours."), problems: () => [`workers/Reviewer: ${BASE} selects a worker of that name too`] }],
   ["has a worker of a selected one's name", { local: reviewer("description: Ours."), problems: () => [`workers/reviewer: ${BASE} selects a worker of that name too`] }],
-  ["has a worker of a selected one's name that extends another", { local: reviewer("extends: base/foreman"), problems: () => [`workers/reviewer: ${BASE} selects a worker of that name too`] }],
+  ["has a worker of a selected one's name that extends another", { shared: slotted("foreman"), local: reviewer("extends: base/foreman"), problems: () => [`workers/reviewer: ${BASE} selects a worker of that name too`] }],
   // What it extends.
   ["extends a blueprint of no import", { local: blueprint("default"), problems: () => ['factory.yaml blueprint: it extends "default", which must be as in <import>/<blueprint>'] }],
   ["extends a blueprint by its source", { local: blueprint("{ source: acme/parts, name: default }"), problems: () => ['factory.yaml blueprint: it extends {"source":"acme/parts","name":"default"}, which must be as in <import>/<blueprint>'] }],
@@ -560,7 +823,28 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ...["warp/default", "warp/default@1", "team/default"].map((from): [string, Wrong] => [`extends ${from}`, { local: blueprint(from), problems: () => [`factory.yaml blueprint: it extends ${from}, and hive has none of the spec's own parts`] }]),
   ["has a worker that extends one of the spec's own", { local: reviewer("extends: warp/roster/reviewer@1"), problems: () => ["workers/reviewer: it extends warp/roster/reviewer@1, and hive has none of the spec's own parts"] }],
   ["has staffing.foreman in its blueprint", { local: staffing("foreman: strict"), problems: () => ["factory.yaml blueprint: it has staffing.foreman, which hive can't read yet"] }],
-  ["has params in its blueprint", { local: blueprint("base/default", ", params: { plan: { depth: deep } }"), problems: () => ["factory.yaml blueprint: it has params, which hive can't read yet"] }],
+  // What its params can't fill, in a shared factory whose plan declares `how`, whose pr has a prompt in factory.yaml that declares `link`, and whose build declares nothing.
+  ...([
+    ["name a stage that the import doesn't have", "{ deploy: { how: Ours. } }", ["blueprint: its params names the stage deploy, which base/default doesn't have"]],
+    ["name what a prompt file doesn't declare", "{ build: { commit_style: Ours. } }", ["blueprint: its params names commit_style of build, which stages/build.md of base/default doesn't declare"]],
+    ["name what a prompt in factory.yaml doesn't declare", "{ pr: { commit_style: Ours. } }", ["blueprint: its params names commit_style of pr, which the prompt of pr in base/default doesn't declare"]],
+    ["give a choice a value that it doesn't have", "{ pr: { link: shut } }", ["blueprint: its params gives link of pr the value shut, and it has only alone and closes"]],
+    ["give a slot a string with a tag", String.raw`{ plan: { how: "Ours.\n  <slot name='more'/>" } }`, ["blueprint: its params gives how of plan a text with the line <slot name='more'/>, which is a declaration tag"]],
+    ["give a choice a text with a tag that isn't whole", '{ pr: { link: { text: "<slot" } } }', ["blueprint: its params gives link of pr a text with the line <slot, which is a declaration tag"]],
+    ["give a number", "{ plan: { how: 1 } }", ["blueprint.params.plan.how: must be string", "blueprint.params.plan.how: must be object", "blueprint.params.plan.how: must match exactly one schema in oneOf", "blueprint.params.plan.how: must be equal to constant"]],
+    ["leave no text in a prompt in factory.yaml", '{ pr: { link: { text: "" } } }', ["must NOT have fewer than 1 characters", String.raw`must match pattern "\S"`, "must be object", "must match exactly one schema in oneOf"].map((why) => `blueprint.stages.pr.prompt: ${why}`)],
+    ["have two problems, beside one of gateOverrides", "{ deploy: {}, plan: { constructor: Ours. } }, gateOverrides: { audit: {} }", ["blueprint: its gateOverrides names the stage audit, which base/default doesn't have", "blueprint: its params names the stage deploy, which base/default doesn't have", "blueprint: its params names constructor of plan, which stages/plan.md of base/default doesn't declare"]],
+  ] as const).map(([what, params, problems]): [string, Wrong] => [
+    `has params that ${what}`,
+    {
+      shared: (factory) => {
+        prompted({ plan: HOW })(factory);
+        swapped("prompt: { file: stages/pr.md }", `prompt: ${JSON.stringify(LINK)}`)(factory);
+      },
+      local: blueprint("base/default", `, params: ${params}`),
+      problems: () => problems.map((problem) => `factory.yaml ${problem}`),
+    },
+  ]),
   // What its gateOverrides can't change. Every object of JavaScript seems to have a constructor.
   ...([
     ["name a stage that the import doesn't have", "{ audit: { sign-off: null } }", ["blueprint: its gateOverrides names the stage audit, which base/default doesn't have"]],
@@ -573,7 +857,58 @@ const WRONG: [what: string, wrong: Wrong][] = [
     ["set an x-label", "{ plan: { approve-plan: { x-label: Flow/ask } } }", ["blueprint.gateOverrides.plan.approve-plan: must NOT have additional properties: x-label"]],
     ["give a gate as text", "{ review: { sign-off: Sign it off. } }", ["blueprint.gateOverrides.review.sign-off: must be object,null"]],
   ] as const).map(([what, overrides, problems]): [string, Wrong] => [`has gateOverrides that ${what}`, { local: blueprint("base/default", `, gateOverrides: ${overrides}`), problems: () => problems.map((problem) => `factory.yaml ${problem}`) }]),
-  ["has a worker with params", { local: reviewer("extends: base/reviewer\nparams: { depth: deep }"), problems: () => ["workers/reviewer: it has params, which hive can't read yet"] }],
+  // What a worker that extends can't fill, in a shared reviewer that declares `how` and `link`, and in the last two rows additional_instructions too.
+  ...([
+    ["has a text and no slot to fill with it", "strict-reviewer", "", "Be strict.", ["it has text of its own, and base/reviewer declares no additional_instructions for it to fill"]],
+    ["has params that name what the shared one doesn't declare", "reviewer", "{ tone: Kind. }", "", ["its params names tone, which base/reviewer doesn't declare"]],
+    ["has params that give a choice a value that it doesn't have", "reviewer", "{ link: shut }", "", ["its params gives link the value shut, and it has only alone and closes"]],
+    ["has params that give a slot a text with a tag", "reviewer", String.raw`{ how: "Ours.\n<slot name='x'/>" }`, "", ["its params gives how a text with the line <slot name='x'/>, which is a declaration tag"]],
+    ["has two problems", "reviewer", "{ tone: Kind. }", "Be strict.", ["its params names tone, which base/reviewer doesn't declare", "it has text of its own, and base/reviewer declares no additional_instructions for it to fill"]],
+    ["has a text with a tag", "reviewer", "", 'Be strict.\n\n  <slot name="x"/>', ['its own text has the line <slot name="x"/>, which is a declaration tag'], SLOT],
+    ["has params that give a tag to what its own text fills", "reviewer", '{ additional_instructions: "<slot" }', "Be strict.", ["its params gives additional_instructions a text with the line <slot, which is a declaration tag"], SLOT],
+  ] as [string, string, string, string, string[], string?][]).map(([what, name, params, text, problems, more = ""]): [string, Wrong] => [
+    `has a worker that extends a shared one and ${what}`,
+    {
+      shared: reviewing(`${HOW}\n${LINK}\n${more}`),
+      local: (folder) => writeWorker(folder, name, `extends: base/reviewer${params && `\nparams: ${params}`}`, text),
+      problems: () => problems.map((problem) => `workers/${name}: ${problem}`),
+    },
+  ]),
+  [
+    "has a worker whose params give a slot an empty text",
+    {
+      shared: reviewing(HOW),
+      local: (folder) => writeWorker(folder, "reviewer", 'extends: base/reviewer\nparams: { how: { text: "" } }', ""),
+      problems: () => [": must be string", ".text: must NOT have fewer than 1 characters", String.raw`.text: must match pattern "\S"`, ": must match exactly one schema in oneOf"].map((why) => `workers/reviewer/worker.md params.how${why}`),
+    },
+  ],
+  // With no shared worker to read, only what is wrong with the import is said.
+  [
+    "has a worker that extends one of an import file with a problem",
+    {
+      local: (folder) => { withImports(folder, { "base.yaml": importing("main") }); reviewer("extends: base/reviewer")(folder); },
+      problems: () => [`${BASE}: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`],
+    },
+  ],
+  [
+    "has a worker that extends one that may be in an imports that is closed",
+    {
+      local: (folder) => {
+        reviewer("extends: base/reviewer")(folder);
+        chmodSync(path.join(folder, "imports"), 0o000);
+        return path.join(folder, "imports");
+      },
+      problems: (_, folder) => [`imports: it can't be read: EACCES: permission denied, scandir '${folder}/imports'`],
+    },
+  ],
+  [
+    "has a worker that extends one of a factory that can't be used",
+    {
+      shared: write("stages/plan.md", "<slot/>"),
+      local: reviewer("extends: base/reviewer"),
+      problems: (sha) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: stages/plan.md: its tag <slot/> has no name`],
+    },
+  ],
   // The result, which hive's own rules are checked on.
   ["doesn't select a worker that a step needs", { local: imports("default", "foreman"), problems: () => ["factory.yaml review: there is no agent reviewer in workers/"] }],
   ...["workers/reviewer/worker.md", "factory.yaml"].map((file): [string, Wrong] => [`imports a prompt that is ${file}`, { shared: planIs(file), problems: () => inPlace(file) }]),
@@ -616,6 +951,191 @@ for (const [what, { shared, local, problems }] of WRONG) {
   });
 }
 
+// Not a row of WRONG, since what git says at the end can differ from one fetch to the next.
+test("a commit that an imported factory imports and that can't be fetched is the one problem, after the chain that leads to it", (t) => {
+  const missing = "0".repeat(40);
+  const { folder, sha } = strictOf(t, (factory) => void withImports(factory, { "more.yaml": `source: acme/parts@${missing}\n` }));
+  assert.throws(() => expanded(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    const [problem = "", ...more] = error.problems;
+    const [start] = inner(sha, `imports/more.yaml: git couldn't fetch ${missing} of acme/parts: `) as [string];
+    assert.equal(problem.slice(0, start.length), start);
+    assert.match(problem.slice(start.length), /^\S.*$/, "one line of git's");
+    assert.deepEqual(more, []);
+    return true;
+  });
+  assert.deepEqual(kept(), []);
+});
+
+/** Makes a factory in `folder` that extends the blueprint `name` of the repo's factories/<name> at `sha`, and selects `workers` there. */
+function over(folder: string, sha: string, name: string, workers = "foreman, reviewer"): string {
+  strict(folder, sha);
+  blueprint(`base/${name}`)(folder);
+  return withImports(folder, { "base.yaml": importing(sha, name, workers, `factories/${name}`) });
+}
+
+/** A factory `outer` that extends factories/strict of the repo and selects `workers` there, which itself extends the test factory, and which `change` changes. `innermost` changes the test factory. `first` is the commit of the test factory, and `second` that of strict. */
+function chainOf(t: TestContext, change: (factory: string) => void = () => {}, workers?: string, innermost?: (factory: string) => void) {
+  const { sha: first, ...shared } = sharedDefault(t, innermost);
+  const second = shared.commit((work) => change(strict(path.join(work, "factories/strict"), first)));
+  return { ...shared, first, second, folder: over(path.join(tempFolder(t), "outer"), second, "strict", workers) };
+}
+
+/** Each row is what an imported factory uses to change the one that it extends itself, the workers that the outer factory selects, what then differs from the test factory, and what is changed in the innermost factory first. */
+const CHAINS: [what: string, change: (factory: string) => void, workers: string, differs: (theirs: Factory) => void, innermost?: (factory: string) => void][] = [
+  ["blueprint.extends", () => {}, "foreman, reviewer", () => {}],
+  ["a worker that extends", reviewer("extends: base/reviewer"), "foreman, reviewer", ({ agents }) => { agents.reviewer!.prompt += "\n\nBe strict."; }, slotted("reviewer")],
+  [
+    "staffing",
+    (factory) => { writeWorker(factory, "auditor", "workerRole: review", "Audit it."); staffing("review: auditor")(factory); },
+    "foreman, auditor",
+    (theirs) => {
+      delete theirs.agents.reviewer;
+      theirs.agents.auditor = { name: "auditor", description: "", prompt: "Audit it.", model: "", effort: "", role: "review" };
+      theirs.steps.review!.agent = "auditor";
+    },
+  ],
+  [
+    "workers",
+    (factory) => { writeWorker(factory, "lead", "description: Leads.", "Lead."); replacing("foreman: lead")(factory); },
+    "lead, reviewer",
+    (theirs) => {
+      delete theirs.agents.foreman;
+      theirs.agents.lead = { name: "lead", description: "Leads.", prompt: "Lead.", model: "", effort: "", role: "custom" };
+      theirs.mainAgent = "lead";
+      for (const step of Object.values(theirs.steps)) if (step.agent === "foreman") step.agent = "lead";
+    },
+  ],
+  [
+    "gateOverrides",
+    blueprint("base/default", ', gateOverrides: { plan: { approve-plan: { when: "" } } }'),
+    "foreman, reviewer",
+    ({ steps }) => { steps.plan!.gates = [{ name: "approve-plan", prompt: ASKS_ALL.prompt, outputs: ASKS_ALL.outputs }]; },
+  ],
+  ["params", blueprint("base/default", ", params: { plan: { how: Ours. } }"), "foreman, reviewer", ({ steps }) => { steps.plan!.prompt = "Ours."; }, prompted({ plan: HOW })],
+];
+for (const [what, change, workers, differs, innermost] of CHAINS) {
+  test(`a factory can extend an import that itself imports and uses ${what}`, (t) => {
+    const { folder } = chainOf(t, change, workers, innermost);
+    const plain = expanded(folder);
+    const theirs = { ...readFactory(FACTORY), name: "Strict" };
+    differs(theirs);
+    assert.deepEqual(readFactory(plain), theirs);
+    assert.ok(filesIn(plain).every((file) => !file.startsWith("imports")));
+    assert.doesNotMatch(readFileSync(path.join(plain, "factory.yaml"), "utf8"), /\b(extends|staffing|workers|gateOverrides|params):/);
+  });
+}
+
+/** Each row is how the plan of a factory with a blueprint of its own declares a parameter, and the name of that. */
+const OWN_DECLARED: [what: string, change: (factory: string) => void, name: string][] = [
+  ["in a file", prompted({ plan: HOW }), "how"],
+  ["in a prompt in factory.yaml that is only a slot with no default", planPrompt(JSON.stringify(EXTRA)), "extra"],
+];
+for (const [what, change, name] of OWN_DECLARED) {
+  test(`a factory can fill a parameter ${what} of an import with a blueprint of its own that imports its workers`, (t) => {
+    const { sha: first, commit } = sharedDefault(t);
+    const second = commit((work) => {
+      const its = path.join(work, "factories/strict");
+      ownBlueprint(change)(strict(its, first), first);
+    });
+    const folder = over(path.join(tempFolder(t), "outer"), second, "strict");
+    blueprint("base/strict", `, params: { plan: { ${name}: Ours. } }`)(folder);
+    assert.equal(readFactory(expanded(folder)).steps.plan!.prompt, "Ours.");
+  });
+}
+
+/** Each row is a part of the test factory that the import extends, what declares a parameter in it, how the import extends it, how the outer factory would fill it, and the problem. */
+const SETTLED: [what: string, innermost: (factory: string) => void, change: (factory: string) => void, local: (folder: string) => void, problem: string][] = [
+  ["blueprint", prompted({ plan: HOW }), () => {}, blueprint("base/strict", ", params: { plan: { how: Ours. } }"), "factory.yaml blueprint: its params names how of plan, which stages/plan.md of base/strict doesn't declare"],
+  ["worker", slotted("reviewer"), reviewer("extends: base/reviewer"), reviewer("extends: base/reviewer"), "workers/reviewer: it has text of its own, and base/reviewer declares no additional_instructions for it to fill"],
+];
+for (const [what, innermost, change, local, problem] of SETTLED) {
+  test(`a factory can't fill a parameter of a ${what} that its import extends, since that one has settled it`, (t) => {
+    const { folder } = chainOf(t, change, undefined, innermost);
+    local(folder);
+    assert.throws(() => expanded(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, [problem]);
+      return true;
+    });
+  });
+}
+
+test("a factory can fill a parameter of a worker that its import only imports", (t) => {
+  const { folder } = chainOf(t, undefined, undefined, slotted("reviewer"));
+  reviewer("extends: base/reviewer")(folder);
+  assert.equal(readFactory(expanded(folder)).agents.reviewer!.prompt, `${readFactory(FACTORY).agents.reviewer!.prompt}\n\nBe strict.`);
+});
+
+test("a chain can be three deep, with a worker that comes all the way through it, and no workerDefaults of a factory within", (t) => {
+  const { commit, second } = chainOf(t, (factory) => {
+    writeWorker(factory, "reviewer", "extends: base/reviewer", "Be strict.");
+    swap(factory, "factory.yaml", 'model: ""', "model: haiku");
+  }, undefined, slotted("reviewer"));
+  const third = commit((work) => {
+    const team = over(path.join(work, "factories/team"), second, "strict");
+    writeWorker(team, "auditor", "extends: base/reviewer\ndescription: Audits.", "");
+    blueprint("base/strict", ", staffing: { review: auditor }")(team);
+  });
+  const { agents, steps } = readFactory(expanded(over(path.join(tempFolder(t), "outer"), third, "team", "foreman, reviewer, auditor")));
+  const { foreman, reviewer: theirs } = readFactory(FACTORY).agents;
+  const strictest = { ...theirs!, prompt: `${theirs!.prompt}\n\nBe strict.` };
+  assert.deepEqual(agents, { auditor: { ...strictest, name: "auditor", description: "Audits." }, foreman, reviewer: strictest });
+  assert.deepEqual([steps.review!.agent, steps.plan!.agent], ["auditor", "foreman"]);
+});
+
+test("a chain expands with no network once its commits are fetched, an inner factory only once, and the whole again with none of them there", (t) => {
+  const { folder, repo, sources, fetched, first, second } = chainOf(t);
+  const plain = expanded(folder);
+  rmSync(repo, { recursive: true });
+  rmSync(path.dirname(plain), { recursive: true });
+  assert.equal(expanded(folder), plain, "by what is fetched");
+
+  rmSync(path.join(fetched, first), { recursive: true });
+  const other = over(path.join(tempFolder(t), "other"), second, "strict");
+  swap(other, "factory.yaml", "name: Strict", "name: Other");
+  assert.equal(readFactory(expanded(other)).name, "Other", "by the record of the inner factory, whose own import is gone");
+
+  rmSync(sources, { recursive: true });
+  assert.equal(expanded(folder), plain, "by its own record");
+});
+
+test("with fetch false, an import of an import isn't fetched either, and is the problem", (t) => {
+  const { folder, first, second, kept: fetched } = chainOf(t);
+  fetchImport(readImports(folder).imports[0]!);
+  assert.throws(() => expanded(folder, { fetch: false }), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, inner(second, `${BASE}: ${first} of acme/parts isn't fetched yet`));
+    return true;
+  });
+  assert.deepEqual(fetched(), [second]);
+});
+
+test("a chain that comes back to a factory that it has been through names each on the way, and hive fetches nothing more for it", (t) => {
+  const { folder, sha, sources, kept: fetched } = strictOf(t);
+  const [zero, one, two] = ["0", "1", "2"].map((digit) => digit.repeat(40)) as [string, string, string];
+  const from = (source: string, at: string) => `source: ${source}\npath: ${at}\nblueprints: { include: [${path.basename(at)}] }\n`;
+  // Written by hand, since no real commit can name its own SHA.
+  const write = (repo: string, commit: string, at: string, files: Record<string, string>) => {
+    const factory = path.join(sources, "exact/github.com/acme", repo, commit, at);
+    mkdirSync(factory, { recursive: true });
+    writeFileSync(path.join(factory, "factory.yaml"), extending(`next/${path.basename(Object.values(files)[0]!.match(/^path: (.*?)\/?$/m)![1]!)}`));
+    withImports(factory, files);
+  };
+  write("zero", zero, "factories/z", { "next.yaml": from(`acme/one@${one}`, "factories/a") });
+  write("one", one, "factories/a", { "next.yaml": from(`acme/two@${two}`, "factories/b") });
+  write("two", two, "factories/b", { "next.yaml": from(`Acme/One@${one}`, "factories/a/"), "aside.yaml": importing(sha) });
+  withImports(folder, { "base.yaml": from(`acme/zero@${zero}`, "factories/z") });
+  blueprint("base/z")(folder);
+  assert.throws(() => expanded(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    const chain = `acme/zero at ${zero}, its folder factories/z, then acme/one at ${one}, its folder factories/a, then acme/two at ${two}, its folder factories/b, then Acme/One at ${one}, its folder factories/a/`;
+    assert.deepEqual(error.problems, [`${BASE}: acme/zero at ${zero}: imports/next.yaml: acme/one at ${one}: imports/next.yaml: acme/two at ${two}: imports/next.yaml: it comes back to a factory that it has already been through: ${chain}`]);
+    return true;
+  });
+  assert.deepEqual(fetched(), [], "nor the import beside the one that comes back");
+});
+
 test("a ~/.hive/expanded that can't be written, and a fetched folder that can't be read, are problems of the factory", (t) => {
   const { folder, sha, fetched } = strictOf(t);
   const all = path.join(homedir(), ".hive/expanded");
@@ -654,7 +1174,7 @@ const PRINTED: [key: string, name: string, settings: string, change: (folder: st
 ];
 for (const [key, name, settings, change, main, review] of PRINTED) {
   test(`hive expand prints the worker that ${key} names in each of its places, and neither extends nor ${key}`, (t) => {
-    const { folder } = strictOf(t);
+    const { folder } = strictOf(t, slotted("reviewer"));
     writeWorker(folder, name, settings, "Ours.");
     change(folder);
     const { status, stdout, stderr } = hive(folder, "expand", folder);
@@ -675,6 +1195,47 @@ test("hive expand prints a gate as the factory's gateOverrides change it, and ne
   const printed = stdout.slice(stdout.indexOf("\n\n") + 2);
   assert.deepEqual(parse(printed).blueprint.stages.plan.gates, { "approve-plan": ASKS_ALL });
   assert.doesNotMatch(printed, /extends|gateOverrides/);
+});
+
+test("hive expand prints the folder whose prompt has the sentence that params gives a slot, and the problem once the slot has another name", (t) => {
+  const { folder } = strictOf(t, prompted({ plan: `Plan it.\n\n${EXTRA.replace("extra", "additional_instructions")}\n` }));
+  const params = (name: string) => blueprint("base/default", `, params: { plan: { ${name}: { text: Write the Plan in British English. } } }`)(folder);
+  params("additional_instructions");
+  const { status, stdout, stderr } = hive(folder, "expand", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const [, plain] = / expands to (.*), with these files:\n/.exec(stdout)!;
+  assert.equal(readFileSync(path.join(plain!, "stages/plan.md"), "utf8"), "Plan it.\n\nWrite the Plan in British English.\n");
+  assert.doesNotMatch(stdout, /extends:|params:/);
+  params("more_instructions");
+  const wrong = hive(folder, "expand", folder);
+  assert.deepEqual([wrong.status, wrong.stdout, wrong.stderr], [1, "", `${folder} can't be used:\n- factory.yaml blueprint: its params names more_instructions of plan, which stages/plan.md of base/default doesn't declare\n`]);
+});
+
+test("hive expand prints the folder whose worker has its own text between two paragraphs of the shared one, and the problem with the import at the commit before the slot", (t) => {
+  const { folder, sha: before, commitFactory } = strictOf(t, reviewing("One.\n\nTwo."));
+  strict(folder, commitFactory(reviewing(`One.\n\n${SLOT}\n\nTwo.`)));
+  writeWorker(folder, "strict-reviewer", "extends: base/reviewer", "Be strict.");
+  const { status, stdout, stderr } = hive(folder, "expand", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const [, plain] = / expands to (.*), with these files:\n/.exec(stdout)!;
+  assert.equal(readFileSync(path.join(plain!, "workers/strict-reviewer/worker.md"), "utf8"), "---\nworkerRole: review\n---\nOne.\n\nBe strict.\n\nTwo.\n");
+  withImports(folder, { "base.yaml": importing(before) });
+  const wrong = hive(folder, "expand", folder);
+  assert.deepEqual([wrong.status, wrong.stdout, wrong.stderr], [1, "", `${folder} can't be used:\n- workers/strict-reviewer: it has text of its own, and base/reviewer declares no additional_instructions for it to fill\n`]);
+});
+
+test("hive expand prints one plain factory for a chain, with the reviewer that the inner factory gives review to", (t) => {
+  const { folder } = chainOf(t, (factory) => {
+    writeWorker(factory, "strict-reviewer", "extends: base/reviewer", "Be strict.");
+    staffing("review: strict-reviewer")(factory);
+  }, "foreman, strict-reviewer", slotted("reviewer"));
+  const { status, stdout, stderr } = hive(folder, "expand", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const [files, printed] = [stdout.slice(0, stdout.indexOf("\n\n")), stdout.slice(stdout.indexOf("\n\n") + 2)];
+  assert.match(files, /^ {2}workers\/strict-reviewer\/worker\.md$/m);
+  assert.doesNotMatch(files, /^ {2}imports/m);
+  assert.equal(parse(printed).blueprint.stages.review.worker, "strict-reviewer");
+  assert.doesNotMatch(printed, /\b(extends|staffing):/);
 });
 
 test("hive expand says that a factory extends nothing, and prints the problems of one that can't be used, also when it isn't there", (t) => {

@@ -5,18 +5,22 @@
 // folders is a record for each factory that was expanded, by the hash of the
 // factory's own files, of the folder that came of it. Since an import names its
 // commit by its SHA, the same files always give the same folder, so what was
-// expanded once needs neither the repo nor the fetched copy again.
+// expanded once needs neither the repo nor the fetched copy again. An import can
+// be of a factory that imports and extends itself. That one is expanded first, in
+// the same way, into a folder and with a record of its own.
 
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
 import { FactoryError, LABEL, LEADS, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
 import type { Worker } from "./factory.ts";
-import { fetchImport, readImports } from "./imports.ts";
+import { fetchImport, folderOf, importLinks, leadTo, linkProblems, linkTo, loopsOf, readImports, unreadable, whereOf } from "./imports.ts";
 import type { Import } from "./imports.ts";
+import { filledWith, readParameters, tagIn } from "./parameters.ts";
+import type { Given, Piece } from "./parameters.ts";
 import { isThere, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { mapping } from "./schema.ts";
@@ -25,10 +29,12 @@ import { mapping } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "3";
+const RECORDS = "8";
 
-/** What the spec lets a blueprint that extends have beside that, for changes to the one that it extends, and hive refuses. It reads workers and gateOverrides, and staffing but for the `foreman` there. */
-const CHANGES = ["params"];
+/** The parameter of a shared worker that the own text of a worker that extends it fills. */
+const OWN_TEXT = "additional_instructions";
+
+/** The one key of `staffing` that hive refuses. Of a blueprint that extends, it reads all else that the spec lets it have: the rest of staffing, workers, gateOverrides and params. */
 const FOREMAN = "foreman";
 
 /** The files of a factory, by their paths from its folder. */
@@ -43,13 +49,20 @@ interface Own {
   files: Files;
 }
 
-/** What an import's folder holds, once it is checked. */
+/** What an import gives, once it is checked. */
 interface Shared {
+  /** The folder that the blueprint and its prompts are from: the one that the import was expanded into when its blueprint extends another, or else the import's own, where the prompts still declare their parameters. */
   root: string;
   blueprint: Record<string, unknown>;
   workers: Map<string, Worker>;
-  /** Its factory.yaml and each worker.md, as they were read for the rest here. */
+  /** Each worker.md, as it was read for `workers`, from the import's own folder or the one that it was expanded into. */
   files: Files;
+}
+
+/** A blueprint with the files that its prompts are in, by their paths from its factory's folder. */
+interface Prompted {
+  blueprint: Record<string, unknown>;
+  prompts: Files;
 }
 
 /** What an `extends`, or a name as `<alias>/<name>`, names: a part that an import selects, or why it names none. It is null when its import file has a problem, or `imports` can't be read, which is told already. */
@@ -59,10 +72,16 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * The folder to read the factory in `folder` from: `folder` itself for one that
  * imports and extends nothing, or else the one that it was expanded into, once
  * readFactory has read that with no problem. It fetches each import that isn't
- * fetched yet, or with `fetch` false, has that as a problem. It throws a
+ * fetched yet, or with `fetch` false, has that as a problem, and expands each that
+ * imports or extends something itself first, in the same way. It throws a
  * FactoryError for `folder` that lists every problem.
  */
 export function expanded(folder: string, { fetch = true }: { fetch?: boolean } = {}): string {
+  return expandedAfter(folder, [], fetch);
+}
+
+/** Does what `expanded` says for the factory in `folder`, which the imports of `chain` led to, from the outermost on. */
+function expandedAfter(folder: string, chain: Import[], fetch: boolean): string {
   // Each file is read once, and the record goes by what that gave. With a second read for the record, a file that is saved in between would have what the old one expanded to on record as the new one's.
   const files: Files = new Map();
   const reader = keeping(folder, files);
@@ -81,26 +100,21 @@ export function expanded(folder: string, { fetch = true }: { fetch?: boolean } =
   const staffing = extendsBlueprint ? readStaffing(blueprint.staffing, found, read) : { given: new Map<string, string>(), problems: [] };
   const replacing = extendsBlueprint ? readReplacing(blueprint.workers, ofSpec, found, read) : { given: new Map<string, string>(), problems: [] };
   const extending = new Map(workers.filter(extendsWorker).map((worker) => [worker.name, follow((worker.settings as { extends?: unknown }).extends, "worker", read)]));
+  const loops = loopsOf(read.imports, chain);
   const problems = [
     ...without(ofSpec, `${SPEC} blueprint.extends`, taken),
     ...[...extending].reduce((left, [name, extended]) => without(left, `workers/${name}/worker.md extends`, extended), ofWorkers),
     ...notYet(data, workers, true),
     ...prompts.problems,
     ...(taken !== null && "problem" in taken ? [`${SPEC} blueprint: ${taken.problem}`] : []),
-    ...(extendsBlueprint ? CHANGES.filter((key) => Object.hasOwn(blueprint, key)).map((key) => `${SPEC} blueprint: it has ${key}, which hive can't read yet`) : []),
     ...staffing.problems,
     ...replacing.problems,
-    ...workers.flatMap(({ name, settings }) => {
-      const extended = extending.get(name) ?? null;
-      return [
-        ...(extended !== null && "problem" in extended ? [`workers/${name}: ${extended.problem}`] : []),
-        // They fill in the shared prompt, so one that went unread would leave it wrong.
-        ...(Object.hasOwn(mapping(settings) ?? {}, "params") ? [`workers/${name}: it has params, which hive can't read yet`] : []),
-      ];
-    }),
+    ...[...extending].flatMap(([name, extended]) => (extended !== null && "problem" in extended ? [`workers/${name}: ${extended.problem}`] : [])),
     ...read.problems,
+    ...loops,
     ...takenTwice(read.imports, workers, extending),
   ];
+  if (loops.length > 0) throw new FactoryError(folder, problems); // Before anything more is fetched for a chain that has no end.
 
   const own: Own = { folder, spec, workers, files };
   const record = problems.length > 0 ? null : recordOf(files);
@@ -109,25 +123,38 @@ export function expanded(folder: string, { fetch = true }: { fetch?: boolean } =
 
   const shared = new Map<Import, Shared>();
   for (const one of read.imports) {
-    const found = readShared(one, fetch);
+    const found = readShared(one, chain, fetch);
     if ("problems" in found) problems.push(...found.problems);
     else shared.set(one, found);
   }
   const part = taken !== null && "from" in taken ? taken : null;
   const theirs = part === null ? undefined : shared.get(part.from);
-  let changed: Pick<Shared, "root" | "blueprint"> | null = null;
+  let changed: Prompted | null = null;
+  if (!extendsBlueprint && blueprint !== null) changed = withParams(folder, { blueprint, prompts: prompts.files }, undefined, "");
   if (part !== null && theirs !== undefined) {
     const name = `${part.from.alias}/${part.name}`;
     const staffed = withStaffing(theirs.blueprint, staffing.given, name);
     const replaced = withReplaced(staffed.blueprint, replacing.given, name);
     const gated = withGates(replaced.blueprint, blueprint?.gateOverrides, name);
-    problems.push(...staffed.problems, ...replaced.problems, ...gated.problems);
-    changed = { root: theirs.root, blueprint: gated.blueprint };
+    const its = readPrompts(theirs.root, gated.blueprint);
+    const filled = withParams(theirs.root, { blueprint: gated.blueprint, prompts: its.files }, blueprint?.params, name);
+    problems.push(...staffed.problems, ...replaced.problems, ...gated.problems, ...its.problems, ...filled.problems);
+    changed = filled;
+  }
+  const merging = new Map<string, Buffer>();
+  for (const worker of workers) {
+    const extended = extending.get(worker.name);
+    if (extended == null || "problem" in extended) continue;
+    const its = shared.get(extended.from)?.workers.get(extended.name);
+    if (its === undefined) continue; // What is wrong with the import is told already.
+    const filled = withOwn(its, worker, `${extended.from.alias}/${extended.name}`);
+    problems.push(...filled.problems);
+    merging.set(worker.name, merged(its, worker, filled.prompt));
   }
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
-  // With no problem, each `extends` names what an import selects, each import is read, and `staffing` and `workers` name only stages and workers that are there.
-  const plain = result(own, changed, extending as Map<string, Part>, shared);
+  // With no problem, each `extends` names what an import selects, each import is read, and `staffing`, `workers` and `params` name only what is there.
+  const plain = result(own, changed, merging, shared);
   try {
     return keep(plain, folder, record!);
   } catch (error) {
@@ -295,31 +322,32 @@ function takenTwice(imports: Import[], workers: Worker[], extending: Map<string,
 
 /**
  * Fetches the import, unless `fetch` is false, and reads the factory in its
- * folder, or gives all that is wrong with that. No file is read before it is seen to be no link, since one in
- * a shared repo could lead to a file of the user's. That goes for all that
- * readFactory reads there, also what the import doesn't select.
+ * folder, or gives all that is wrong with that. One that imports or extends
+ * something itself is expanded first, with `one` added to `chain`, the imports
+ * that led to the factory that has `one`, and what is read is what that gave. No
+ * file is read before it is seen to be no link, since one in a shared repo could
+ * lead to a file of the user's. That goes for all that readFactory and the
+ * expanding read there, also what the import doesn't select.
  */
-function readShared(one: Import, fetch: boolean): Shared | { problems: string[] } {
+function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { problems: string[] } {
   const { file, blueprints } = one;
-  const at = path.normalize(one.path ?? ".").replace(/\/$/, "");
-  const where = at === "." ? "the root" : one.path!;
+  const at = folderOf(one);
+  const where = whereOf(one);
   const repo = `${one.owner}/${one.repo} at ${one.commit}`;
   const wrong = (...why: string[]) => ({ problems: why.map((each) => `${file}: ${each}`) });
   if (blueprints.length > 0 && at === ".") return wrong("it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder");
   const fetched = fetchImport(one, fetch);
   if ("problem" in fetched) return { problems: [fetched.problem] };
   const root = path.join(fetched.folder, at);
-  const areLinks = (links: Set<string>) => wrong(...[...links].map((link) => `${link} in ${where} is a link, and hive takes only files`));
+  const areLinks = (links: Set<string>) => ({ problems: linkProblems(one, links) });
   try {
     const specLink = linkTo(root, SPEC);
     if (specLink !== null) return areLinks(new Set([specLink]));
     if (!isThere(path.join(root, SPEC))) return wrong(`${repo} has no ${SPEC} in ${where}`);
-    const files: Files = new Map();
-    const reader = keeping(root, files);
-    const spec = mapping(readSpec(root, reader).data) ?? {}; // What is wrong with it, readFactory says below.
-    const blueprint = mapping(spec.blueprint) ?? {};
+    const written = mapping(readSpec(root).data) ?? {}; // What is wrong with it, readFactory says below.
+    const itsBlueprint = mapping(written.blueprint) ?? {};
 
-    const links = new Set<string>();
+    const links = new Set(importLinks(root));
     const workersLink = linkTo(root, "workers");
     if (workersLink !== null) links.add(workersLink);
     else {
@@ -330,52 +358,46 @@ function readShared(one: Import, fetch: boolean): Shared | { problems: string[] 
         if (link !== null) links.add(link);
       }
     }
-    for (const { file: prompt } of promptsOf(root, blueprint)) {
+    for (const { file: prompt } of promptsOf(root, itsBlueprint)) {
       const link = linkTo(root, prompt);
       if (link !== null) links.add(link);
     }
     if (links.size > 0) return areLinks(links);
 
-    const { workers: found } = readWorkers(root, reader);
-    const workers = found ?? [];
-    if (lstatSync(path.join(root, "imports"), { throwIfNoEntry: false }) !== undefined || [spec, blueprint, ...stagesOf(blueprint), ...workers.map(({ settings }) => mapping(settings) ?? {})].some((part) => Object.hasOwn(part, "extends"))) {
-      return wrong(`the factory in ${where} imports something itself, which hive can't follow yet`);
+    const its = readImports(root);
+    const parts = [written, itsBlueprint, ...stagesOf(itsBlueprint), ...(readWorkers(root).workers ?? []).map(({ settings }) => mapping(settings) ?? {})];
+    const isPlain = its.imports.length === 0 && its.problems.length === 0 && !parts.some((part) => Object.hasOwn(part, "extends"));
+    let from = root;
+    let unusable: string[] = [];
+    try {
+      if (!isPlain) from = expandedAfter(root, [...chain, one], fetch);
+      readFactory(from); // Also for one that isn't plain, since one that only extends settings, or in a step, comes back as it is.
+    } catch (error) {
+      if (!(error instanceof FactoryError)) throw error;
+      unusable = isPlain ? wrong(`the factory in ${where} of ${repo} ${LEADS}`, ...error.problems).problems : error.problems.map((problem) => `${leadTo(one)}${problem}`);
     }
 
+    const files: Files = new Map();
+    const reader = keeping(from, files);
+    const { workers: found } = readWorkers(from, reader);
+    const workers = found ?? [];
+    const areKnown = found !== null && (isPlain || unusable.length === 0); // Those that a factory imports itself are there only once it is expanded.
     const named = path.basename(at);
-    const why = [
-      ...problemsOf(root, `the factory in ${where} of ${repo} ${LEADS}`),
-      ...blueprints.filter((name) => name !== named).map((name) => `it selects the blueprint ${name}, and ${where} gives only ${named}`),
-      ...one.workers.filter((name) => found !== null && !workers.some((worker) => worker.name === name)).map((name) => `it selects the worker ${name}, and ${where} has no workers/${name}/worker.md`),
+    const problems = [
+      ...unusable,
+      ...wrong(
+        ...blueprints.filter((name) => name !== named).map((name) => `it selects the blueprint ${name}, and ${where} gives only ${named}`),
+        ...one.workers.filter((name) => areKnown && !workers.some((worker) => worker.name === name)).map((name) => `it selects the worker ${name}, and ${where} has no workers/${name}/worker.md`),
+      ).problems,
     ];
-    if (why.length > 0) return wrong(...why);
-    return { root, blueprint, workers: new Map(workers.map((worker) => [worker.name, worker])), files };
+    if (problems.length > 0) return { problems };
+    // A blueprint of its own is the same once expanded, but for the parameters of its prompts, which are then settled, and which the factory that extends it may fill.
+    const extendsOne = Object.hasOwn(itsBlueprint, "extends");
+    const blueprint = extendsOne ? (mapping(mapping(readSpec(from).data)?.blueprint) ?? {}) : itsBlueprint;
+    return { root: extendsOne ? from : root, blueprint, workers: new Map(workers.map((worker) => [worker.name, worker])), files };
   } catch (error) {
     if (!isOfFiles(error)) throw error;
-    return wrong(`the factory in ${where} of ${repo} can't be read: ${error.message}`); // Such as one whose folder was closed since it was fetched.
-  }
-}
-
-/** The first link on the way from `root` to `file`, or `file` itself when that is one, by its path from `root`, as `file` is, or null when there is none. */
-function linkTo(root: string, file: string): string | null {
-  const parts = file.split("/");
-  for (let to = 1; to <= parts.length; to++) {
-    const at = parts.slice(0, to).join("/");
-    const found = lstatSync(path.join(root, at), { throwIfNoEntry: false });
-    if (found?.isSymbolicLink()) return at;
-    if (!found?.isDirectory()) return null;
-  }
-  return null;
-}
-
-/** What readFactory finds wrong with the factory in `folder`, after `first`, or nothing. */
-function problemsOf(folder: string, first: string): string[] {
-  try {
-    readFactory(folder);
-    return [];
-  } catch (error) {
-    if (!(error instanceof FactoryError)) throw error;
-    return [first, ...error.problems];
+    return { problems: [unreadable(one, error)] };
   }
 }
 
@@ -496,38 +518,165 @@ function withGates(blueprint: Record<string, unknown>, overrides: unknown, name:
   return { blueprint: { ...blueprint, stages: Object.fromEntries(stages) }, problems };
 }
 
-/** The files of the plain factory that `own` expands to, with `taken` as the blueprint that it gets from an import, if it does, and the folder that its prompts are in, and `extending` the shared worker of each of its own that extends one. */
-function result(own: Own, taken: Pick<Shared, "root" | "blueprint"> | null, extending: Map<string, Part>, shared: Map<Import, Shared>): Files {
+/** A name for an empty prompt file that is none of `files`, and no folder that one of them is in, also on a Mac. */
+function freeName(files: string[]): string {
+  const taken = new Set(files.map((file) => folded(file.split("/")[0]!)));
+  let name = "empty.md";
+  for (let next = 2; taken.has(folded(name)); next++) name = `empty-${next}.md`;
+  return name;
+}
+
+/** What `written`, in the `params` of a blueprint or a worker, gives a parameter, or null for what is no text or a blank string, which the schema refuses. */
+function givenBy(written: unknown): Given | null {
+  if (typeof written === "string") return written.trim() === "" ? null : written;
+  const text = mapping(written)?.text;
+  return typeof text === "string" ? { text } : null;
+}
+
+/** What `written`, the `params` of a worker or those of one stage, gives each parameter, by its name, without what givenBy has as null. */
+function valuesOf(written: unknown): Map<string, Given> {
+  return new Map(Object.entries(mapping(written) ?? {}).flatMap(([parameter, value]): [string, Given][] => {
+    const gives = givenBy(value);
+    return gives === null ? [] : [[parameter, gives]];
+  }));
+}
+
+/** What is wrong with `values`, given to the prompt that `pieces` make, each as the end of a problem that starts with `its params`. `of` comes after the name of a parameter, and `undeclared` says why there is none of that name. */
+function misgiven(pieces: Piece[], values: Map<string, Given>, of: string, undeclared: string): string[] {
+  return [...values].flatMap(([parameter, value]) => {
+    const piece = pieces.find((one) => typeof one !== "string" && one.name === parameter) as Exclude<Piece, string> | undefined;
+    if (piece === undefined) return [`names ${parameter}${of}, ${undeclared}`];
+    if (piece.kind === "choice" && typeof value === "string") {
+      const has = [...piece.arms.keys()];
+      const all = has.length === 1 ? has[0] : `${has.slice(0, -1).join(", ")} and ${has.at(-1)}`;
+      return piece.arms.has(value) ? [] : [`gives ${parameter}${of} the value ${value}, and it has only ${all}`];
+    }
+    const tag = tagIn(typeof value === "string" ? value : value.text);
+    return tag === undefined ? [] : [`gives ${parameter}${of} a text with the line ${tag}, which is a declaration tag`]; // readFactory would read it as one.
+  });
+}
+
+/**
+ * The blueprint of `from`, an import's once its gates are changed, and its
+ * prompts, whose paths go from `root`, with each parameter that these declare
+ * filled as `params`, those of the factory that extends it as `name`, says, or
+ * else with its default. So no prompt declares any after that. It gives what is
+ * wrong with `params` too, and with a problem, nothing is filled.
+ *
+ * - A value that the schema refuses is passed over, since that is told already.
+ * - So is a prompt file that `from` doesn't have, and a prompt with a wrong
+ *   declaration, which stays as it is, for readFactory to refuse.
+ * - A prompt in a file stays in that file. When another stage has the same file, a
+ *   stage that `params` fills gets its prompt in the blueprint itself, so that the
+ *   other one keeps its own.
+ * - A prompt in the blueprint that has no text by its defaults alone goes to an
+ *   empty file, since the schema refuses an empty one there. One that `params`
+ *   leaves with no text stays there, for the schema to refuse.
+ * - `from` stays as it is, as withStaffing has it. Its blueprint is given back
+ *   itself when nothing in it changes.
+ */
+function withParams(root: string, from: Prompted, params: unknown, name: string): Prompted & { problems: string[] } {
+  const problems: string[] = [];
+  const wrong = (why: string) => problems.push(`${SPEC} blueprint: its params ${why}`);
+  const stages = new Map(Object.entries(mapping(from.blueprint.stages) ?? {}));
+  const files = new Map(promptsOf(root, from.blueprint).map(({ stage, file }) => [stage, file]));
+  /** The parts of the stage's prompt, or null when it can't be read, or has a wrong declaration. */
+  const piecesOf = (stage: string): Piece[] | null => {
+    const prompt = mapping(stages.get(stage))?.prompt;
+    const text = typeof prompt === "string" ? prompt : from.prompts.get(files.get(stage) ?? "")?.toString();
+    if (text === undefined) return null;
+    const read = readParameters(text);
+    return read.problems.length > 0 ? null : read.pieces;
+  };
+
+  const given = new Map<string, Map<string, Given>>();
+  for (const [stage, written] of Object.entries(mapping(params) ?? {})) {
+    if (!stages.has(stage)) {
+      wrong(`names the stage ${stage}, which ${name} doesn't have`);
+      continue;
+    }
+    const values = valuesOf(written);
+    given.set(stage, values);
+    const file = files.get(stage);
+    const hasNone = mapping(stages.get(stage))?.prompt === undefined;
+    const pieces = hasNone ? [] : piecesOf(stage);
+    if (pieces === null) continue;
+    const undeclared = hasNone ? `and ${stage} of ${name} has no prompt` : `which ${file === undefined ? `the prompt of ${stage} in` : `${file} of`} ${name} doesn't declare`;
+    misgiven(pieces, values, ` of ${stage}`, undeclared).forEach(wrong);
+  }
+  if (problems.length > 0) return { ...from, problems };
+
+  const prompts: Files = new Map();
+  const empty = freeName([...files.values()]);
+  let isChanged = false;
+  for (const [stage, read] of [...stages]) {
+    const file = files.get(stage);
+    const pieces = piecesOf(stage);
+    const values = given.get(stage) ?? new Map<string, Given>();
+    const filled = pieces?.some((piece) => typeof piece !== "string") ? filledWith(pieces, values) : null;
+    const isShared = file !== undefined && [...files].some(([other, its]) => other !== stage && folded(its) === folded(file));
+    if (filled !== null && (file === undefined || (isShared && values.size > 0))) {
+      const isEmpty = filled.trim() === "" && values.size === 0;
+      if (isEmpty) prompts.set(empty, Buffer.from(""));
+      stages.set(stage, { ...mapping(read), prompt: isEmpty ? { file: empty } : filled });
+      isChanged = true;
+    } else if (file !== undefined) {
+      const bytes = filled === null ? from.prompts.get(file) : Buffer.from(filled);
+      if (bytes !== undefined) prompts.set(file, bytes);
+    }
+  }
+  return { blueprint: isChanged ? { ...from.blueprint, stages: Object.fromEntries(stages) } : from.blueprint, prompts, problems };
+}
+
+/**
+ * The prompt of `shared`, a worker that an import gives as `name`, with each
+ * parameter that it declares filled as `local`, the worker that extends it, says,
+ * or else with its default. The own text of `local` fills additional_instructions,
+ * also when `params` does. So the prompt declares none after that. It gives what is
+ * wrong with `params` and that text too, and with a problem, the prompt is empty.
+ * The declarations of `shared` are right, since readFactory has read its factory.
+ */
+function withOwn(shared: Worker, local: Worker, name: string): { prompt: string; problems: string[] } {
+  const { pieces } = readParameters(shared.prompt);
+  const values = valuesOf(mapping(local.settings)?.params);
+  const problems = misgiven(pieces, values, "", `which ${name} doesn't declare`).map((why) => `its params ${why}`);
+  if (local.prompt !== "") {
+    const tag = tagIn(local.prompt);
+    if (!pieces.some((piece) => typeof piece !== "string" && piece.name === OWN_TEXT)) problems.push(`it has text of its own, and ${name} declares no ${OWN_TEXT} for it to fill`);
+    else if (tag !== undefined) problems.push(`its own text has the line ${tag}, which is a declaration tag`);
+    values.set(OWN_TEXT, { text: local.prompt });
+  }
+  if (problems.length > 0) return { prompt: "", problems: problems.map((problem) => `workers/${local.name}: ${problem}`) };
+  return { prompt: filledWith(pieces, values).trim(), problems };
+}
+
+/** The files of the plain factory that `own` expands to, with `changed` as its blueprint and prompts, whether they are its own or an import's, or null when it has no blueprint, and `merging` the worker.md of each of its own workers that extends a shared one, by its name. */
+function result(own: Own, changed: Prompted | null, merging: Map<string, Buffer>, shared: Map<Import, Shared>): Files {
   const files: Files = new Map([...own.files].filter(([name]) => !/^imports\//i.test(name)));
-  if (taken !== null) {
-    const { root, blueprint } = taken;
-    files.set(SPEC, Buffer.from(stringify({ ...own.spec, blueprint }, { lineWidth: 0, aliasDuplicateObjects: false })));
-    const prompts = readPrompts(root, blueprint);
-    if (prompts.problems.length > 0) throw new FactoryError(own.folder, prompts.problems);
-    for (const [name, bytes] of prompts.files) files.set(name, bytes);
+  if (changed !== null) {
+    const { blueprint, prompts } = changed;
+    // Its own factory.yaml stays as it is written when nothing in it changes.
+    if (blueprint !== own.spec.blueprint) files.set(SPEC, Buffer.from(stringify({ ...own.spec, blueprint }, { lineWidth: 0, aliasDuplicateObjects: false })));
+    for (const [name, bytes] of prompts) files.set(name, bytes);
   }
 
   const local = new Set(own.workers.map(({ name }) => name));
   for (const [{ workers }, { files: theirs }] of shared) {
     for (const file of workers.filter((name) => !local.has(name)).map((name) => `workers/${name}/worker.md`)) files.set(file, theirs.get(file)!);
   }
-  for (const worker of own.workers) {
-    const extended = extending.get(worker.name);
-    if (extended !== undefined) files.set(`workers/${worker.name}/worker.md`, merged(shared.get(extended.from)!.workers.get(extended.name)!, worker));
-  }
+  for (const [name, bytes] of merging) files.set(`workers/${name}/worker.md`, bytes);
   return files;
 }
 
-/** The worker.md of `local`, which extends `shared`: each setting of its own in place of the shared one's, and its prompt after the shared one. */
-function merged(shared: Worker, local: Worker): Buffer {
-  const { extends: _, ...own } = local.settings as Record<string, unknown>;
+/** The worker.md of `local`, which extends `shared`: each setting of its own in place of the shared one's, and `prompt`, which withOwn gives for the two. */
+function merged(shared: Worker, local: Worker, prompt: string): Buffer {
+  const { extends: _, params: _params, ...own } = local.settings as Record<string, unknown>;
   const theirs = { ...(shared.settings as Record<string, unknown>) };
   // A worker can have only one of the two, which both say what it runs on, so either takes the place of both.
   if (Object.hasOwn(own, "model") || Object.hasOwn(own, "harness")) {
     delete theirs.model;
     delete theirs.harness;
   }
-  const prompt = [shared.prompt, local.prompt].filter((text) => text !== "").join("\n\n");
   return Buffer.from(`---\n${stringify({ ...theirs, ...own }, { lineWidth: 0, aliasDuplicateObjects: false })}---\n${prompt}\n`);
 }
 

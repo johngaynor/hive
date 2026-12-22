@@ -168,6 +168,9 @@ const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promi
   ],
 ];
 
+/** The files in the git folder `folder` that say where git finds a worktree's settings and hooks. */
+const pointersIn = (folder: string) => ["commondir", "gitdir", "config.worktree"].map((file) => path.join(folder, file));
+
 for (const [what, run, outside] of SANDBOXES) {
   test(`the commands of ${what} run in the sandbox, which the repo's settings can't loosen, and only those that need a sign-in run outside it, and a guard that fails has its command refused`, async (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t);
@@ -181,11 +184,20 @@ for (const [what, run, outside] of SANDBOXES) {
       filesystem: { allowRead: ["~/.hive"], allowWrite: ["~"], denyRead: ["~/secrets"], denyWrite: ["./build"] },
     };
     commitToOrigin(".claude/settings.json", JSON.stringify({ sandbox: loose }));
+    git(checkout, "worktree", "add", "--quiet", "-b", "another", path.join(path.dirname(checkout), "another"));
+    const shared = path.join(checkout, ".git");
+    git(checkout, "config", "maintenance.auto", "false"); // A newer git would prune what is no worktree of its own, as the ones below, after the fetch before the session.
+    const elsewhere = path.join(shared, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, path.join(shared, "worktrees", "linked"));
+    // No worktrees, so nothing in them is named.
+    writeFileSync(path.join(shared, "worktrees", ".DS_Store"), "");
+    symlinkSync(path.join(shared, "HEAD"), path.join(shared, "worktrees", "linked-to-a-file"));
+    symlinkSync(path.join(shared, "gone"), path.join(shared, "worktrees", "linked-to-nothing"));
     const { args, cwd } = await run(t, checkout);
     const { sandbox, hooks } = settingsIn(args);
     const guards = (hooks.PreToolUse as { matcher: string; hooks: { onFailure?: string }[] }[]).filter(({ matcher }) => matcher === "Bash|Monitor");
     assert.deepEqual(guards.map((entry) => entry.hooks.map(({ onFailure }) => onFailure)), [["block"]], "Claude Code refuses the command when the guard fails");
-    const shared = path.join(checkout, ".git");
     const { filesystem, ...rest } = sandbox;
     assert.deepEqual(rest, { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false, excludedCommands: outside });
     const { denyWrite, ...files } = filesystem;
@@ -193,9 +205,35 @@ for (const [what, run, outside] of SANDBOXES) {
     // A worktree's git folder is named after it. A routine's is gone by now, so git can't be asked.
     const own = cwd === checkout ? shared : path.join(shared, "worktrees", path.basename(cwd));
     const settings = [path.join(shared, "config"), path.join(shared, "hooks")];
-    const pointers = ["commondir", "gitdir", "config.worktree"];
-    const where = [...pointers.map((file) => path.join(shared, "worktrees", "*", file)), ...pointers.map((file) => path.join(own, file)), ...(own === shared ? [] : [path.join(cwd, ".git")])];
-    assert.deepEqual(denyWrite, [...settings, ...where, "./build"], "nor git's settings and hooks, nor what says where git finds them, in any worktree");
+    const where = [...["*", "another", "linked"].flatMap((name) => pointersIn(path.join(shared, "worktrees", name))), ...pointersIn(elsewhere), ...pointersIn(own), ...(own === shared ? [] : [path.join(cwd, ".git")])];
+    assert.deepEqual(denyWrite, [...settings, ...where, "./build"], "nor git's settings and hooks, nor what says where git finds them, in any worktree, with another card's by its full name, and a linked one's also where the link leads");
+  });
+}
+
+/** What hive can't read, also as root, whom no rights would stop, with how it is made at `worktrees` and what the system says. */
+const UNREADABLE: [what: string, make: (worktrees: string) => void, says: string][] = [
+  ["a file is in the place of their folder", (worktrees) => writeFileSync(worktrees, ""), "ENOTDIR"],
+  [
+    "one is a link that leads to itself",
+    (worktrees) => {
+      mkdirSync(worktrees);
+      symlinkSync("loop", path.join(worktrees, "loop"));
+    },
+    "ELOOP",
+  ],
+];
+
+for (const [what, make, says] of UNREADABLE) {
+  test(`a session doesn't start when hive can't read which worktrees the repo has, as when ${what}, since the sandbox would leave their files out`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const worktrees = path.join(checkout, ".git", "worktrees");
+    make(worktrees);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", checkout)), (error: Error) => {
+      assert.ok(error.message.includes(`the session can't start, since hive can't read which worktrees are in ${worktrees}: ${says}`), error.message);
+      return true;
+    });
+    assert.equal(claude.calls().length, 0);
   });
 }
 
@@ -221,7 +259,9 @@ for (const step of ["build", "research", "review"]) {
     const shielded = SHIELDED_IN(web);
     assert.deepEqual(permissions, { deny: ["Read(secrets)", ...SECRETS, `Edit(/${web}/**)`, ...shielded.map((glob) => `Read(/${glob})`)], additionalDirectories: [web] }, "the file tools may read it, but for its keys, and change nothing in it");
     assert.deepEqual(sandbox.filesystem.denyRead, [...HIDDEN, "~/secrets", ...shielded], "commands can't read its keys");
-    assert.deepEqual(sandbox.filesystem.denyWrite.slice(-2), ["./build", web], "commands can write nothing in it");
+    const shared = path.join(checkout, ".git");
+    const kept = [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersIn(path.join(shared, "worktrees", "*")), ...pointersIn(shared)];
+    assert.deepEqual(sandbox.filesystem.denyWrite, [...kept, "./build", web], "commands can write nothing in it, and a repo with no worktrees has none to name");
 
     const prompt = toldAsAllowed(args);
     assert.ok(prompt.includes(`- \`web\`: \`${web}\``), "it is told the repo's name and folder");
@@ -476,6 +516,12 @@ const GUARDED: [command: string, says: string][] = [
   [`git commit -m "$(cat <<'EOF'\nA message\nEOF\n)"`, "nothing"],
   ["git commit -m '-F ../outside.txt'", "nothing"],
   ["git restore --pathspec-from-file=- <<'EOF'\nREADME.md\nEOF", "nothing"],
+  // A heredoc ends where the shell ends it: at its delimiter with nothing before it, or, for <<-, with tabs before it, but no spaces.
+  ["cat <<-'EOF'\nx\n\tEOF\ngit restore --pathspec-from-file=../outside.txt\ncat <<'EOF'\nEOF", "refused"],
+  ["cat <<-'EOF'\nx\n\tEOF\ngit push origin main\ncat <<'EOF'\nEOF", "refused"],
+  ["git commit -F - <<-'EOF'\n\tA message\n\tEOF", "nothing"],
+  ["git commit -F - <<'EOF'\nA message\n\tEOF\ngit push origin main\nEOF", "nothing"],
+  ["cat <<-'EOF'\nx\n EOF\ngit push origin main\nEOF", "nothing"],
   ["git add src/*.ts", "nothing"],
   ["git diff HEAD~1 -- src", "nothing"],
   ["git --no-pager log", "nothing"],
@@ -533,6 +579,7 @@ const GUARDED: [command: string, says: string][] = [
   ["env 'GIT_WORK_TREE=/' git diff x", "refused"],
   ["env GIT_DIR\\=../x git log", "refused"],
   ["timeout 5 xargs git log", "refused"],
+  ["parallel git log ::: README.md", "refused"],
   ["timeout 5 cd .. \\; git diff outside.txt card/README.md", "refused"],
 ];
 

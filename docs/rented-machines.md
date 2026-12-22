@@ -207,7 +207,7 @@ rent-1   c8g.2xlarge   spot        since 21 Dec 14:02   connected
 rent-2   c7i.2xlarge   on demand   since 22 Dec 09:30   not connected
 ```
 
-Each line has the machine's name, its kind, whether it is spot or on demand, since when it is up by the local time, and whether its worker is connected to the dispatcher. With none, it says `No machine is rented.` You [terminate](#give-it-back) a machine with `aws` yourself.
+Each line has the machine's name, its kind, whether it is spot or on demand, since when it is up by the local time, and whether its worker is connected to the dispatcher. With none, it says `No machine is rented.`
 
 - **It asks AWS, not the dispatcher, which machines there are.** So it also lists one whose worker never connected, which `hive machine price` doesn't show as up. With no dispatcher running it works too, and each machine is `not connected`.
 - **It lists each instance with the tag `hive-rent=yes`** that is pending or running. An instance without that tag isn't in the list, though it costs money too. One with the tag, but with no `Name` tag or an empty one, is listed by its instance ID.
@@ -230,14 +230,29 @@ It launches from the first of these launch templates that AWS has room for. [Mak
 - **hive rents 32 machines at most.** With more in all, it rents none and ends with 1.
 - **When something else goes wrong before the launch,** such as a dispatcher that runs but can't answer or a file in `~/.hive/dispatcher` that can't be read, it ends with 1 and takes away a price that it gave the machine. It says what went wrong, after what AWS said to any template before, and says so when the price may still be there.
 - **When `aws` gives no answer to a launch in 2 minutes, or one that hive can't read,** the machine may be there or not. hive then ends with 1 and leaves the price, so look with `hive rent` before you rent again.
+- **At the level `off`, the dispatcher gives the machine back as soon as it has no run,** as [below](#let-hive-rent-by-itself), and the command says so after the last machine. To keep machines for longer, set another level first.
 - **One hive rents at a time,** and another waits for it. AWS may list a new machine only some time after its launch, so the command goes on until it does, for about a minute at most.
 
-**hive uses this computer's own sign-in at AWS.** It runs the `aws` command, and gives it no profile, key or region, so `aws` uses what the computer has. Both `hive rent` and `hive rent up` start by asking AWS which machines are rented. When that fails, they end with 1 and say why:
+**`hive rent down` gives a machine back,** by the name that `hive rent` lists, and `hive rent down --all` gives back every one:
+
+```sh
+hive rent down rent-1
+```
+
+It breaks off no run. The dispatcher gives the machine no new runs, as with [`hive machine off`](tests.md#running-the-tests-on-other-machines). Once the machine has no run, hive terminates its instance, and says `Gave rent-1 back.` when its worker has gone. The machine is then switched on again, so that a new one can have its name. Its tier and its price stay.
+
+- **While the machine has a run,** the command says `Waiting for the run on rent-1 to end.` and waits for as long as that takes. A machine whose worker isn't connected is terminated at once, and so is each one when no dispatcher runs. When the dispatcher is only starting again, the command waits up to a minute for it, since a run goes on meanwhile. A dispatcher that stopped less than 10 seconds ago counts as one that may be starting again.
+- **Ctrl-C while it waits keeps the machine.** It then stands as it did before, so it gets runs again unless it was switched off or [held](tests.md#running-the-tests-on-other-machines), and the command ends with 1. The same goes for when AWS refuses to terminate it. Once the instance is terminated, Ctrl-C only ends the wait for its worker to go, which takes 2 minutes at most.
+- **`hive machine on` while it waits keeps the machine too,** and it gets runs again. The command then ends with 1 and says `rent-1 was switched on for test runs while it was being given back, so it stays.`
+- **With `--all`, all of them are given back at the same time.** Each is terminated as soon as it has no run. One that can't be given back doesn't keep the others, and the command then ends with 1.
+- **It terminates only what `hive rent` lists.** For any other name it ends with 1 and says `No rented machine is called <name>.` When two instances have the same name, it terminates both.
+
+**hive uses this computer's own sign-in at AWS.** It runs the `aws` command, and gives it no profile, key or region, so `aws` uses what the computer has. `hive rent`, `hive rent up` and `hive rent down` start by asking AWS which machines are rented. When that fails, they end with 1 and say why, and `hive rent down` changes nothing:
 
 - With no `aws` command: `hive rents machines with the aws command, and there is none here. Install the AWS CLI and sign in.`
 - When `aws` fails, such as with no sign-in or one that has ended, or gives no answer in 30 seconds: `hive can't reach AWS with this computer's sign-in: <what aws said, in one line>. Sign in, such as with aws sso login or aws configure, and run this again.` A region that is missing is said there too, and so is the permission `ec2:DescribeInstances`.
 
-A launch that AWS refuses, such as for want of one of the other permissions below, is said as `No machine was rented as rent-1. AWS said:`, with a line for each template that was tried.
+A launch that AWS refuses, such as for want of `ec2:RunInstances`, `ec2:CreateTags` or `iam:PassRole`, is said as `No machine was rented as rent-1. AWS said:`, with a line for each template that was tried. A termination that AWS refuses, such as for want of `ec2:TerminateInstances`, is said in the words for no sign-in above, and then `rent-1 wasn't given back.`
 
 The sign-in needs these permissions, as a policy. The last lets it give the machines [their role](#make-an-image), `hive-rent`, and no other:
 
@@ -245,15 +260,73 @@ The sign-in needs these permissions, as a policy. The last lets it give the mach
 {
   "Version": "2012-10-17",
   "Statement": [
-    {"Effect": "Allow", "Action": ["ec2:DescribeInstances", "ec2:RunInstances", "ec2:CreateTags"], "Resource": "*"},
+    {"Effect": "Allow", "Action": ["ec2:DescribeInstances", "ec2:RunInstances", "ec2:CreateTags", "ec2:TerminateInstances"], "Resource": "*"},
     {"Effect": "Allow", "Action": "iam:PassRole", "Resource": "arn:aws:iam::*:role/hive-rent"}
   ]
 }
 ```
 
+## Let hive rent by itself
+
+`hive rent level low` has the dispatcher rent a machine for each run that waits, as `hive rent up` does, and give each one back once it is idle, as `hive rent down` does:
+
+| Level | A machine is rented for | Most machines | No run before it is given back |
+|---|---|---|---|
+| `moderate` | each waiting run | 8 | 10 minutes |
+| `low` | each waiting run | 5 | 3 minutes |
+| `off` | nothing | 0 | none: it is given back at once |
+
+**It is `off` until you set another level,** and the dispatcher then rents nothing. The level is kept in `~/.hive/dispatcher/rent-level`, so it holds when the dispatcher starts again. When that file can't be read or has no level in it, the dispatcher says so and stays at the level that it had, which is `off` when it has just started.
+
+**`--for` sets a level for a while,** after which the level before holds again, so you can't forget to turn renting off:
+
+```sh
+hive rent level low --for 2h
+```
+
+The time is a whole number from 1 up with `m` for minutes or `h` for hours, such as `30m`. Any other time is refused, and the level stays as it was.
+
+- **When the time is over,** the machines are given back by the rules of the level that holds then. This goes by the clock, so it is the same when the dispatcher was stopped meanwhile or started again. A level that the dispatcher has read also ends on time when the file can't be read any more by then.
+- **A level that you set without `--for`** holds from then on, whatever was set for a while.
+- **A level that you set for a while over another one for a while** goes back to that one when its time isn't over yet, and otherwise to the one before it.
+- **When the file can't be read or has no level in it,** `--for` is refused, since the level to go back to isn't known. Set one without `--for` first.
+
+`hive rent level` alone says the level, until when it holds and which one is next if it was set for a while, how many machines are rented, and why when AWS can't be reached or when no machine could be rented.
+
+The dispatcher looks every 15 seconds which runs wait and which machines AWS lists. At `off`, it asks AWS only when one of `rent-1` to `rent-32` has [a price](tests.md#what-rented-machines-cost), which each keeps that hive has rented. So on a computer where hive has never rented, it doesn't call `aws` at all.
+
+**A run counts as waiting** when no machine has it and its `hive test` is still there, but for these:
+
+- **A run that one of your own machines is free to take** doesn't count. A machine is your own when it has no price.
+- **A run in [shards](tests.md#taking-turns-with-the-tests) counts as one,** and only while no machine has any of its shards.
+- **A run for which a rented machine is free or on its way** has no other one rented. A machine is on its way from its launch until its worker has connected. A machine isn't free for a run that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. While such a run waits, the dispatcher gives that machine's name to no new one.
+
+The cap counts every machine with the tag `hive-rent=yes` that is pending or running, also one that is still starting, is switched off, is [held](tests.md#running-the-tests-on-other-machines) or can't run tests. Those last three take no waiting run.
+
+**These rules hold for machines that you rented by hand too,** but only for those with the tag `hive-rent=yes`:
+
+- **A machine is given back once it has been connected with no run for the level's time.** At `off`, that is as soon as it has no run. One that is still starting is waited for.
+- **A machine with no worker connected for 10 minutes is terminated,** counted from its launch, from when the dispatcher started, from when its computer last woke up or from when the machine's worker was last there, whichever is latest. The dispatcher then says `No worker on rent-1 was connected for 10 minutes, so its machine was terminated.`
+
+**When AWS can't be reached,** such as with no `aws` command, with no sign-in or with one that has ended, the dispatcher rents nothing and gives nothing back. It says why once, in [the words that `hive rent` has for it](#rent-and-give-back-with-hive), and asks AWS again every 5 minutes. Runs go to the machines that are there, as ever.
+
+- **When AWS refuses a launch,** such as when no template has room, the dispatcher says why once too, and tries to rent again after 5 minutes. It goes on giving machines back meanwhile.
+- **When AWS refuses to terminate a machine,** the dispatcher says so, and tries that machine again after 5 minutes.
+- **When you switch a machine on with `hive machine on`** while the dispatcher waits for its run to end, the machine stays, and the dispatcher says so. It is given back later by the rules above.
+
+**A dispatcher that [starts by itself](tests.md#a-dispatcher-that-starts-by-itself) has the `PATH` of your login shell,** so `aws` has to be on that.
+
 ## Give it back
 
-A machine [from an image](#make-an-image) only has to be terminated. Its worker stops as the machine shuts down, so its run goes back at once, and Tailscale removes the machine by itself some time later, since it joined as an ephemeral one:
+A machine [from an image](#make-an-image) only has to be terminated. On the dispatcher's computer, [`hive rent down`](#rent-and-give-back-with-hive) does that once the machine has no run:
+
+```sh
+hive rent down <name>
+```
+
+Tailscale removes the machine by itself some time later, since it joined as an ephemeral one.
+
+`hive rent down` doesn't find a machine that was launched without the tag `hive-rent=yes`, so terminate that one by its instance ID. This breaks off a run that it has: the worker stops as the machine shuts down, so the run goes back in its queue at once.
 
 ```sh
 aws ec2 terminate-instances --instance-ids <instance>
