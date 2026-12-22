@@ -21,7 +21,7 @@ import { fileOf } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { CardStart, CaseCard, Handoff, Run } from "../../src/card/run-types.ts";
 import type { Factory, StepServices } from "../../src/factory/factory.ts";
-import { FACTORY, KEY, SERVICES_YAML, STATES, answered, clonedRepo, fakeClaude, fakeDocker, fakeGhIssues, fakeLinear, ghLink, linearIssue, modeOf, newRun } from "../fake-claude.ts";
+import { FACTORY, KEY, SERVICES_YAML, STATES, answered, clonedRepo, fakeClaude, fakeDocker, fakeGhIssues, fakeLinear, ghLink, inSpace, linearIssue, linkSecondRepo, modeOf, newRun } from "../fake-claude.ts";
 
 const factory = readFactory(FACTORY);
 
@@ -471,8 +471,9 @@ type Change = [name: string, variables: Record<string, string>];
 
 /**
  * Stands in for Linear as the team LAB, with `open` as its open issues and the
- * label Flow/fast, and with LAB-12 as the card's own issue, whose question
- * goes to it as a comment. Each issue it makes gets the next number from 21, and
+ * label Flow/fast and that of any space, `label-<name>`, and of any repo,
+ * `repo-<name>`, and with LAB-12 as the card's own issue, whose question goes to
+ * it as a comment. Each issue it makes gets the next number from 21, and
  * is open from then on. A `key` of null is none. With `refusesBlocks`, it
  * refuses to mark an issue as blocked. Gives back the changes it was asked for.
  */
@@ -492,7 +493,11 @@ function trackerLinear(t: TestContext, open: Open[] = [], key: string | null = K
       if (/issues\(/.test(query)) return { data: { issues: { nodes: issues.map(({ number, text }) => ({ ...linearIssue({ number, title: TIMER.title, text }), createdAt: `2026-01-01T10:${number}:00.000Z` })) } } };
       if (/teams\(/.test(query)) return { data: { teams: { nodes: [{ id: "home", key: "LAB", name: "Lab" }] } } };
       if (/team\(/.test(query)) return { data: { team: { states: { nodes: STATES[variables.type!] ?? [] } } } };
-      if (/issueLabels\(/.test(query)) return { data: { issueLabels: { nodes: [{ id: "fast", name: "fast", parent: { name: "Flow" }, team: { id: "home" } }] } } };
+      if (/issueLabels\(/.test(query)) {
+        const { name } = variables;
+        const nodes = [["fast", "Flow", "fast"], [`label-${name}`, "Space", name], [`repo-${name}`, "Repo", name]].map(([id, group, name]) => ({ id, name, parent: { name: group }, team: { id: "home" } }));
+        return { data: { issueLabels: { nodes } } };
+      }
       return { data: { issue: linearIssue({ number: 12, title: "Fix a typo in the README" }) } };
     },
     200,
@@ -736,6 +741,37 @@ for (const [what, file, open, key, runs, changed, said] of FLAKY) {
     const lines = errors.mock.calls.map(({ arguments: [line] }) => String(line));
     assert.equal(lines.length, said.length, lines.join("\n"));
     for (const [i, line] of lines.entries()) assert.match(line, said[i]!);
+  });
+}
+
+/** Each row is the spaces that a card's repo is put in, the open issues of LAB, and the one change that LAB is asked for once a test of the card is flaky, with the ids of the labels that it gives, if any. `link` is the name of the repo's link in its space. */
+const FLAKY_SPACED: [what: string, put: (t: TestContext, checkout: string) => void, open: Open[], changed: (link: string) => [name: string, labels: string[] | undefined], said: RegExp][] = [
+  ["a space of one repo", (t, checkout) => void inSpace(t, checkout), [], () => ["issueCreate", ["fast", "label-acme"]], MADE(21)],
+  ["a space of two repos", (t, checkout) => void linkSecondRepo(t, inSpace(t, checkout), checkout), [], (link) => ["issueCreate", ["fast", "label-acme", `repo-${link}`]], MADE(21)],
+  ["no space", () => {}, [], () => ["issueCreate", ["fast"]], MADE(21)],
+  ["two spaces", (t, checkout) => ["acme", "other"].forEach((name) => inSpace(t, checkout, { name })), [], () => ["issueCreate", ["fast"]], MADE(21)],
+  [
+    "a space of one repo, where the test has an open issue that hive made",
+    (t, checkout) => void inSpace(t, checkout),
+    [{ number: 7, text: `It failed before.\n\n${fromOfCase("repo", "test/a.test.ts > a test")}` }],
+    () => ["commentCreate", undefined],
+    /is flaky, and hive added it as a comment to the open issue for its case: LAB-7 /,
+  ],
+];
+
+for (const [what, put, open, changed, said] of FLAKY_SPACED) {
+  test(`with the repo in ${what}, only a new issue of a flaky test gets the labels that the repo's watch starts it by, where hive can tell them`, async (t) => {
+    const checkout = repoWith(t, "issues: LAB\n");
+    put(t, checkout);
+    const changes = trackerLinear(t, open);
+    const run = newRun(LINEAR_CARD, checkout);
+    const errors = t.mock.method(console, "error", () => {});
+    for (const code of [1, 0]) await logTests(checkout, run, "build", async () => ({ code, stopped: false, seconds: 1, tests: 1, report: FAILED_A }));
+    await fileFlaky(checkout, run);
+    assert.deepEqual(changes().map(([name, { labels }]) => [name, labels]), [changed(path.basename(path.dirname(checkout)))]);
+    const lines = errors.mock.calls.map(({ arguments: [line] }) => String(line));
+    assert.equal(lines.length, 1, lines.join("\n"));
+    assert.match(lines[0]!, said);
   });
 }
 
