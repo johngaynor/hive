@@ -244,7 +244,7 @@ for (const [what, env, config] of ASKS) {
 
 /** Each row is a way that a checkout changes the bytes of a file: what the repo's .gitattributes says of the file, the user's settings, and the file as the commit has it, with how it is in the worktree that it is committed from when that differs. */
 const CHANGED: [what: string, attributes: string, config: Record<string, string>, text: string, work?: Buffer][] = [
-  ["a filter of the user's, such as git-lfs, which can ask another host", "filter=lfs", { "filter.lfs.smudge": "echo Filtered", "filter.lfs.required": "true" }, "As it is.\n"],
+  ["a filter of the user's, such as git-lfs, which can ask another host", "filter=mine", { "filter.mine.smudge": "echo Filtered", "filter.mine.required": "true" }, "As it is.\n"], // Not filter=lfs: a git-lfs that is installed, as in CI, would then act on the commit that the test makes.
   ["core.autocrlf", "", { "core.autocrlf": "true" }, "As it is.\n"],
   ["eol", "text eol=crlf", {}, "As it is.\n"],
   ["the old crlf", "crlf", { "core.eol": "crlf" }, "As it is.\n"],
