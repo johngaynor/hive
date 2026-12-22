@@ -118,7 +118,7 @@ const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried
     {},
     [],
     [[ARM, "rent-1", "0.16"]],
-    { status: 0, stdout: `${rented("rent-1")}When the dispatcher gives it back can't be told. ~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate and off. Set one with hive rent level <level>.\n`, stderr: "" },
+    { status: 0, stdout: `${rented("rent-1")}When the dispatcher gives it back can't be told. ~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive and off. Set one with hive rent level <level>.\n`, stderr: "" },
     "0.16 ubuntu@rent-1\n",
     { level: "fast" },
   ],

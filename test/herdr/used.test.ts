@@ -82,7 +82,7 @@ test("the row has the tabs Dashboard with its count, All spaces, Services and Re
   const { texts, ids } = draw();
   assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "All spaces", "Services", "Rented", "Vibe", "Work", "V2", "3"]);
   const icons = ["view-routines", "view-machines", "view-factories", "view-runs", "view-work", "view-pixel", "view-settings"];
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-dashboard", "view-all-spaces", "view-services-tab", "view-rented", "view-layout-vibe", "view-layout-work", "view-layout-v2", ...icons]);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-tabs", "view-dashboard","view-all-spaces", "view-services-tab", "view-rented", "view-layout-vibe", "view-layout-work", "view-layout-v2", ...icons]);
   assert.deepEqual(icons.map((id) => ids.get(id).tip), ["Routines", "Machines", "Factories", "Tests", "Terminals", "Hive", "Settings"]);
   for (const [id, file] of [["view-routines", "cycle"], ["view-machines", "machine"], ["view-factories", "factory"], ["view-runs", "report"]]) {
     const [picture] = ids.get(id!).kids;
