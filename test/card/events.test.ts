@@ -1,6 +1,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -18,7 +19,7 @@ import { startCard } from "../../src/card/start.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { FACTORY, answered, clonedRepo, commands, fakeClaude, ghPull, newRun } from "../fake-claude.ts";
+import { FACTORY, answered, clonedRepo, commands, fakeClaude, ghPull, newRun, setEnv } from "../fake-claude.ts";
 import { BRANCH, URL, commitFiles, opened, reviewAt, watched } from "../fake-watch.ts";
 
 const FLAKY = path.join(import.meta.dirname, "../../routines/flaky-tests");
@@ -176,9 +177,14 @@ test("a routine writes one routine-ended event when it ends with its report, and
   assert.deepEqual(lines.map(({ summary }) => summary), ["flaky-tests ended: 0 of 0 runs of the tests passed, and 0 failed", "flaky-tests failed: A routine works on the default branch of the repo's origin, and this repo has no remote called origin."]);
 });
 
-test("a card goes on as ever when the events file can't be written, and hive says why once", async (t) => {
+test("a card goes on as ever when the events file can't be written, and hive says why once, with nothing that can act on the terminal", async (t) => {
   fresh(t);
   mkdirSync(FILE, { recursive: true });
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const home = path.join(folder, "home\u001b[2K"); // The tests' own home by another name, since the repo's space is in that one.
+  symlinkSync(process.env.HOME!, home);
+  setEnv(t, "HOME", home);
   const said = t.mock.method(console, "error", () => {});
   fakeClaude(t, [asks({ recommends: true })]);
   const { checkout } = clonedRepo(t);
@@ -192,7 +198,10 @@ test("a card goes on as ever when the events file can't be written, and hive say
   assert.deepEqual(kept.handoffs.map(({ step, needsHuman, recommends }) => ({ step, needsHuman, recommends })), [{ step: "plan", needsHuman: true, recommends: true }]);
   const lines = said.mock.calls.map(({ arguments: [line] }) => String(line));
   assert.equal(lines.length, 1);
-  assert.match(lines[0]!, new RegExp(`^hive couldn't write to ${FILE}, so it notes no events for now: .*EISDIR`));
+  const file = path.join(folder, "home␛[2K/.hive/events.jsonl");
+  assert.ok(lines[0]!.startsWith(`hive couldn't write to ${file}, so it notes no events for now: `), JSON.stringify(lines[0]));
+  assert.match(lines[0]!, /EISDIR/);
+  assert.doesNotMatch(lines[0]!, /\p{Cc}/u);
 });
 
 test("lines older than a week are dropped once the oldest is more than 8 days old", (t) => {

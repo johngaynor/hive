@@ -97,6 +97,9 @@ export const USAGE = `Usage:
                               and whether its worker is connected. It asks the aws command, with this computer's own sign-in
   hive rent up [<n>]          Rent 1 machine at AWS, or <n>, from the launch templates that docs/rented-machines.md names.
                               It gives each its name, tier 4 and its price, and each takes runs a minute or two later
+  hive rent down <name>       Give that rented machine back: it gets no new runs, and its instance at AWS is terminated once it has no run.
+                              The name is the one that hive rent lists. With Ctrl-C before that, the machine is kept
+  hive rent down --all        The same for every rented machine
   hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
                               The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
