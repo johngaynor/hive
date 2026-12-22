@@ -66,14 +66,14 @@ export type PickedFor = keyof typeof NAMING | { called: string; naming: string }
 /**
  * The checkout or main folder of the repo to start a card in, do a routine on,
  * or do what else `what` says, from `folder`, or null when `folder` is in no
- * checkout and is no space's folder. In a checkout, and in the folder of a space with one repo, it is that
- * repo, and in the folder of a space with several, the one that `name` is a link
- * to, or with no `name`, the one that the card's issue is for by its `Repo/`
- * label. `readIssue` gives that issue, or null when the card is none whose labels
- * hive reads, and is called only there. A routine has none. It throws a HiveError
- * that says what to do when `name` is another repo's or none's, when neither
- * `name` nor a label says which of several repos is meant, and as repoOfSpace
- * does for any other space.
+ * checkout and is no space's folder. In a checkout, and in the folder of a space
+ * with one repo, it is that repo, and in the folder of a space with several, the
+ * one that `name` is a link to, or with no `name`, the one that the card's issue
+ * is for by its `Repo/` label. `readIssue` gives that issue, or null when the
+ * card is none whose labels hive reads, and is called only there. A routine has
+ * none. It throws a HiveError that says what to do when `name` is another repo's
+ * or none's, when neither `name` nor a label says which of several repos is
+ * meant, and as repoOfSpace does for any other space.
  */
 export async function pickRepo(folder: string, what: PickedFor, name?: string, readIssue: () => Promise<LabelledIssue | null> = async () => null): Promise<string | null> {
   const checkout = checkoutOf(folder);
