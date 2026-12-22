@@ -103,7 +103,7 @@ for (const [what, damage] of DAMAGED) {
 /** Each row is something in an import's workerDefaults that an older hive let through: what the records of that hive went by, what takes the place of the end of its harness, and the problem. */
 const LET_THROUGH: [what: string, records: string, end: string, problem: string][] = [
   ["names a runner", "1", 'model: "" }\n  runner: big', "it names a runner, and hive runs every agent on this computer"],
-  ["has harness.auth", "2", 'model: "", auth: { source: environment } }', "its harness has auth, which hive can't carry out yet"],
+  ["has harness.auth", "3",'model: "", auth: { source: environment } }', "its harness has auth, which hive can't carry out yet"],
 ];
 
 for (const [what, records, end, problem] of LET_THROUGH) {
