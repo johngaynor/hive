@@ -2,6 +2,7 @@
 // hive's: the notes of what was pressed, the interrupt that Stop sends, the icon
 // of the watch, the dispatcher and the notifier, which services.js has in the sidebar, and
 // the small button, and the choice in its form that the Services tab's toggle has.
+// Also the Tag, for a card's repo and the watch of a space.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { appHome, exec } from "herdr";
@@ -70,6 +71,11 @@ export function choice(t, id, label, lit, click) {
   const button = pill(t, id, label).cursor_pointer().on_click(click);
   if (lit) return button.bg(t.selected).text_color(t.foreground);
   return button.bg(t.raised).text_color(t.muted).hover((s) => s.text_color(t.foreground).bg(t.hover));
+}
+
+/** A Tag, as the design system has it: one fact, `ui-xs` in `fg-2` on `surface`, 18px high, with a `border` hairline and square corners. It is no control. */
+export function tag(t, id, text) {
+  return h_flex().id(id).flex_none().h(18).px(6).items_center().border_1().border_color(t.border).bg(t.surface).text_size(11).text_color(t.muted).child(text);
 }
 
 /** What the small button and a choice share. */

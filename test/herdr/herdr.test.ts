@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, cpSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -652,7 +652,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, repos: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, repos: null, unread: [], routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
 test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
@@ -662,6 +662,8 @@ test("from the folder of a space with one repo, the panel has all that it has fr
   const space = ownSpaceFolder(checkout);
   assert.deepEqual(cardsOf([space]), { ...cardsOf([checkout]), space });
   assert.equal(cardsOf([checkout]).space, null);
+  const { repos, cards } = cardsOf([space]);
+  assert.deepEqual([repos, cards.map(({ repo }) => repo)], [null, [null]], "it names no repo, as there is only one");
   const routines = printed<{ routines: Routines }>(space).routines;
   assert.equal(routines.running.length, 1);
   assert.deepEqual(routines, printed<{ routines: Routines }>(checkout).routines);
@@ -670,17 +672,53 @@ test("from the folder of a space with one repo, the panel has all that it has fr
   assert.deepEqual([cardsOf([other, space]).repo, cardsOf([space, other]).repo], [other, checkout]);
 });
 
-/** Each row is a space that the panel can't use from its folder, how it comes to that, which gives the main folder of each of its repos when it has several, and the parts of what the panel then says, given the space's folder and its repo's main folder. They are those of the same rows in space.test.ts. */
-const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => string[] | void, says: (space: string, checkout: string) => string[]][] = [
-  [
-    "two repos",
-    (t, space, checkout) => linkSecondRepo(t, space, checkout),
-    (space, checkout) => [`The space ${space} has more than one repo`, "\n  api → ", `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`],
-  ],
+test("from the folder of a space with two repos, the panel has the cards of both, each with its repo's name, by status and then age, and still no one repo", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+  const name = path.basename(path.dirname(checkout));
+  /** A card that began `minutes` ago. */
+  const began = (repo: string, title: string, handoffs: Handoff[], minutes: number) => {
+    const { folder } = cardAt(repo, title, handoffs);
+    const time = new Date(Date.now() - minutes * 60_000);
+    utimesSync(fileOf(folder), time, time);
+  };
+  const asks = [handoff("plan", null, { needsHuman: true })];
+  began(own, "Stuck long", [], 40);
+  began(own, "Asks since now", asks, 10);
+  began(api, "Stuck since now", [], 20);
+  began(api, "Asks long", asks, 30);
+  const { cards, repos, noRepo, ...rest } = printed<ReturnType<typeof cardsOf>>(space);
+  assert.deepEqual(cards.map(({ title, status, repo }) => [title, status, repo]), [
+    ["Stuck since now", "Stuck", "api"],
+    ["Stuck long", "Stuck", name],
+    ["Asks since now", "Asking", name],
+    ["Asks long", "Asking", "api"],
+  ]);
+  assert.deepEqual(repos, [{ name: "api", folder: api }, { name, folder: own }]);
+  assert.deepEqual([rest.repo, rest.label, rest.watch, rest.start, rest.space], [null, null, null, null, space]);
+  for (const part of [`The space ${space} has more than one repo`, `\n  api → ${api}\n`, `\n  ${name} → ${own}\n`]) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
+
+  const inRepo = cardsOf([own, space]);
+  assert.deepEqual([inRepo.repo, inRepo.repos, inRepo.cards.map(({ title, repo }) => [title, repo])], [own, null, [["Stuck long", null], ["Asks since now", null]]], "a terminal in one of them has that one's cards");
+});
+
+/** Each row is a space that the panel can't use from its folder, how it comes to that, the parts of what the panel then says, given the space's folder and its repo's main folder, and the repos that it names as unread, if any. They are those of the same rows in space.test.ts, and one with a repo that git can't open. */
+const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[], unread?: string[]][] = [
   [
     "one repo that is linked twice",
     (_, space, checkout) => symlinkSync(checkout, path.join(space, "repos/api")),
-    (space, checkout) => [`The space ${space} has more than one repo`, `\n  api → ${checkout}\n`],
+    (space, checkout) => [`The space ${space} has more than one repo`, `\n  api → ${checkout}\n`, `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`],
+  ],
+  [
+    "one repo that is linked twice, beside one that git can't open",
+    (t, space, checkout) => {
+      const [api] = linkSecondRepo(t, space, checkout) as [string, string];
+      rmSync(path.join(api, ".git/HEAD"));
+      symlinkSync(checkout, path.join(space, "repos/again"));
+    },
+    (space, checkout) => [`The space ${space} has more than one repo`, `\n  again → ${checkout}\n`, `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`],
+    ["api"],
   ],
   [
     "a link that can't be followed, since it leads to itself",
@@ -702,18 +740,88 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
     (space, checkout) => [`The space ${space} has no repo`, `\n  ${path.join(space, "repos", path.basename(path.dirname(checkout)))}\n`, `\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`],
   ],
 ];
-for (const [what, make, says] of NO_ONE_REPO) {
+for (const [what, make, says, unread = []] of NO_ONE_REPO) {
   test(`from the folder of a space with ${what}, the panel has no repo, and says why`, (t) => {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "A card", []);
     const space = ownSpaceFolder(checkout);
-    const several = make(t, space, checkout);
+    make(t, space, checkout);
     const { noRepo, ...rest } = printed<ReturnType<typeof cardsOf>>(space);
-    assert.deepEqual([rest.repo, rest.label, rest.cards, rest.watch, rest.start, rest.space], [null, null, [], null, null, space]);
-    assert.deepEqual(rest.repos?.map(({ folder }) => folder) ?? null, several ?? null);
+    assert.deepEqual([rest.repo, rest.repos, rest.unread.map(({ name }) => name), rest.label, rest.cards, rest.watch, rest.start, rest.space], [null, null, unread, null, [], null, null, space]);
     for (const part of says(space, checkout)) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
   });
 }
+
+/** Has git fail with `says` in the main folder `checkout`, for the arguments that start with `args`. */
+function failGit(t: TestContext, checkout: string, args: string, says: string): void {
+  const { PATH } = process.env;
+  commands(t, { git: `case "$(pwd -P) $*" in "${checkout} --no-replace-objects ${args}"*) echo '${says}' >&2; exit 128 ;; esac\nPATH="${PATH}" exec git "$@"` });
+}
+
+/** Each row is why the cards of the repo api can't be read, how it comes to that, given its main folder, why the panel says that is, and whether git opens the repo. Without it, the space has one repo that opens. */
+const UNREAD: [what: string, make: (t: TestContext, api: string) => void, why: RegExp, opens: boolean][] = [
+  ["whose watch's lock can't be read", (_, api) => mkdirSync(path.join(api, ".git/hive-watch.lock")), /^EISDIR: /, true], // No file, so it can't be read.
+  [
+    "whose watch ps can't look for",
+    (t, api) => {
+      t.after(lockWatch(api)!); // hive asks ps only about the process that a lock names.
+      commands(t, { ps: "echo 'It is broken.' >&2; exit 1" });
+    },
+    /ps failed: It is broken\.$/,
+    true,
+  ],
+  ["whose worktrees git can't list", (t, api) => failGit(t, api, "worktree", "fatal: It is broken."), /^fatal: It is broken\.$/, true],
+  ["whose .git is damaged", (_, api) => rmSync(path.join(api, ".git/HEAD")), /^fatal: not a git repository/, false],
+  ["that git refuses to open, as for its owner", (t, api) => failGit(t, api, "", "fatal: detected dubious ownership"), /^fatal: detected dubious ownership$/, false],
+];
+for (const [what, make, why, opens] of UNREAD) {
+  test(`from the folder of a space with two repos, one ${what} leaves the cards of the other, and the panel names it and says why`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const space = ownSpaceFolder(checkout);
+    const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+    cardAt(own, "A card", []);
+    cardAt(api, "Another card", []);
+    make(t, api);
+    const { repo, repos, label, watch, start, cards, unread } = printed<ReturnType<typeof cardsOf>>(space);
+    assert.deepEqual(cards.map(({ title }) => title), ["A card"]);
+    assert.deepEqual(unread.map(({ name }) => name), ["api"]);
+    assert.match(unread[0]!.why, why);
+    if (opens) return assert.deepEqual([repo, repos?.map(({ name }) => name), label, watch, start], [null, ["api", path.basename(path.dirname(checkout))], null, null, null]);
+    const alone = cardsOf([own]);
+    assert.deepEqual([repo, repos, label, watch, start], [own, null, alone.label, alone.watch, alone.start], "the rest is as with that one repo");
+  });
+}
+
+test("from the folder of a space with three repos, of which git can't open one and the cards of another can't be read, the panel has the cards of the third, and names both and says why", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+  const name = path.basename(path.dirname(checkout));
+  const jobs = clonedRepo(t, { space: false }).checkout;
+  symlinkSync(jobs, path.join(space, "repos/jobs"));
+  cardAt(own, "A card", []);
+  rmSync(path.join(jobs, ".git/HEAD"));
+  const read = () => {
+    const { repo, repos, cards, unread } = printed<ReturnType<typeof cardsOf>>(space);
+    return { repo, repos, cards: cards.map(({ title, repo }) => [title, repo]), unread: unread.map(({ name, why }) => [name, why.split(":")[0]]) };
+  };
+  const two = { repo: null, repos: [{ name: "api", folder: api }, { name, folder: own }], cards: [["A card", name]] };
+  assert.deepEqual(read(), { ...two, unread: [["jobs", "fatal"]] }, "only one that git can't open");
+  mkdirSync(path.join(api, ".git/hive-watch.lock")); // No file, so it can't be read.
+  assert.deepEqual(read(), { ...two, unread: [["jobs", "fatal"], ["api", "EISDIR"]] });
+});
+
+test("from the folder of a space whose repos can't be opened, the panel says why for each", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+  for (const repo of [api, own]) rmSync(path.join(repo, ".git/HEAD"));
+  symlinkSync(path.join(space, "gone"), path.join(space, "repos/zz-gone")); // A link that leads nowhere is no repo that can't be opened.
+  const { repo, repos, cards, unread, noRepo } = printed<ReturnType<typeof cardsOf>>(space);
+  assert.deepEqual([repo, repos, cards], [null, null, []]);
+  assert.deepEqual(unread.map(({ name }) => name), ["api", path.basename(path.dirname(checkout))]);
+  assert.ok(noRepo?.startsWith(`The space ${space} has no repo`), noRepo ?? "");
+});
 
 test("a chat in the folder of a space with two repos is told of the space and of each repo, from what the panel's reader prints", (t) => {
   const { checkout } = clonedRepo(t);

@@ -164,6 +164,31 @@ export interface RepoOrClosed {
 export function severalOrClosed(folder: string): { space: string; repos: RepoOrClosed[] } | null {
   const space = spaceAt(folder);
   if (space === null) return null;
+  const repos = reposOrClosed(space);
+  return repos.length < 2 ? null : { space, repos };
+}
+
+/** What severalOrClosed gives, for a watch of all the repos. It throws a HiveError that names each repo that can't be opened and says why. */
+export function reposToWatch(folder: string): SpaceOfRepos | null {
+  const several = severalOrClosed(folder);
+  if (several === null) return null;
+  const { space, repos } = several;
+  const closed = repos.flatMap(({ name, closed }) => (closed === null ? [] : [`  ${name}: ${closed}`]));
+  if (closed.length > 0) throw new HiveError(`hive can't open these repos of the space ${path.basename(space)}, so it starts a watch for none:\n${closed.join("\n")}`);
+  return { space, repos: repos.map(({ name, main }) => ({ name, main })) };
+}
+
+/** The repos of the space in `space`, in two lists, each in the order of their links: those that git opens, as `repos`, and those that are there but can't be opened, as `closed`, each with why. It throws as reposOrClosed does. */
+export function openedRepos(space: string): { repos: SpaceOfRepos["repos"]; closed: { name: string; why: string }[] } {
+  const all = reposOrClosed(space);
+  return {
+    repos: all.flatMap(({ name, main, closed }) => (closed === null ? [{ name, main }] : [])),
+    closed: all.flatMap(({ name, closed }) => (closed === null ? [] : [{ name, why: closed }])),
+  };
+}
+
+/** The repos of the space in `space`, each once, by the first of its links, in order, also one that can't be opened. A link with no repo behind it is left out. It throws a SpacesUnread when it can't read the links. */
+function reposOrClosed(space: string): RepoOrClosed[] {
   const seen = new Set<string>();
   const repos: RepoOrClosed[] = [];
   // Not linksOf, which leaves out a repo that can't be opened when its link's name starts with a dot.
@@ -179,17 +204,7 @@ export function severalOrClosed(folder: string): { space: string; repos: RepoOrC
       if (closed !== null) repos.push({ name: link, main, closed });
     }
   }
-  return repos.length < 2 ? null : { space, repos };
-}
-
-/** What severalOrClosed gives, for a watch of all the repos. It throws a HiveError that names each repo that can't be opened and says why. */
-export function reposToWatch(folder: string): SpaceOfRepos | null {
-  const several = severalOrClosed(folder);
-  if (several === null) return null;
-  const { space, repos } = several;
-  const closed = repos.flatMap(({ name, closed }) => (closed === null ? [] : [`  ${name}: ${closed}`]));
-  if (closed.length > 0) throw new HiveError(`hive can't open these repos of the space ${path.basename(space)}, so it starts a watch for none:\n${closed.join("\n")}`);
-  return { space, repos: repos.map(({ name, main }) => ({ name, main })) };
+  return repos;
 }
 
 /** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo there. */

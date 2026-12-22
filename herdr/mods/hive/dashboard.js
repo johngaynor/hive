@@ -5,7 +5,8 @@
 // opens it to all that it asks, which Show less takes back to the brief. One with
 // no brief opens straight to all of it. A click on its title closes it again.
 // How far each is open stays while the Dashboard redraws and while another
-// repo's questions show.
+// repo's questions show. In the folder of a space with several repos, it has the
+// cards of all of them, each with its repo's name.
 //
 // Below them, Also needs you has the cards that wait for you with no question:
 // See PR, No PR and Stuck. A card whose line names a pull request has Open PR,
@@ -34,13 +35,14 @@
 import { div } from "gpui-kit";
 import { Input, InputState, TextView, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces } from "herdr";
-import { COLORS, unreadNote } from "./agents.js";
+import { COLORS, noCardsNote, unreadRepos } from "./agents.js";
 import { maySend, mayResume, mayTell, needing, whyNot, whyNotResumed, whyNotResumedYet, whyNotTaken, withFirst } from "./answers.js";
 import { lineOf } from "./find.js";
 import { seen, sent, tellSent } from "./seen.js";
-import { small } from "./switch.js";
+import { small, tag } from "./switch.js";
 import { age, closedHere, goTo, openAnswer, openShell } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
+import { NO_REPO } from "./watching.js";
 
 /** How long hive has to take an answer, before the card can be answered again. */
 const TAKES_MS = 20_000;
@@ -90,8 +92,10 @@ const STUCK = [
   },
 ].map((card) => ({ ...CARDS[2], ...card, folder: `/code/${card.name}` }));
 const API = { repo: "/code/api", cards: CARDS };
-const FAILED = { repo: "/code/api", title: "Export orders as CSV", text: "Name the columns", why: "The card is gone." };
-const NOT_RESUMED = { repo: "/code/api", title: "Sort the orders", text: null, why: "hive hasn't resumed the card. Its tab, hive: sort, says why." };
+/** The folder of a space with two repos. */
+const SEVERAL = { repo: null, repos: [{ name: "api", folder: "/code/api" }, { name: "web", folder: "/code/web" }], noRepo: NO_REPO };
+const FAILED = { place: "/code/api", title: "Export orders as CSV", text: "Name the columns", why: "The card is gone." };
+const NOT_RESUMED = { place: "/code/api", title: "Sort the orders", text: null, why: "hive hasn't resumed the card. Its tab, hive: sort, says why." };
 const NOT_TOLD = { ...NOT_RESUMED, text: "Sort by date", why: "hive hasn't taken the answer. Its tab, hive: sort, says why." };
 const NEEDS = [
   { kind: "repo", name: "api", text: "main isn't up to date, since the checkout is on mine" },
@@ -109,6 +113,9 @@ const SAMPLES = [
   [{ ...API, cards: CARDS.slice(1) }, { failures: new Map([["q2", FAILED], ["gone", FAILED]]), opened: new Map([["q2", "all"]]), first: "/code/sort" }],
   [{ ...API, cards: [], problem: "node ended with 1" }, {}],
   [{ repo: null, cards: [] }, {}],
+  [{ ...SEVERAL, cards: [{ ...CARDS[0], repo: "api" }, { ...CARDS[2], repo: "web" }] }, {}],
+  [{ ...SEVERAL, cards: [] }, {}],
+  [{ ...SEVERAL, cards: [], unread: [{ name: "web", why: "fatal: detected dubious ownership in repository at '/code/web'" }] }, {}],
   [{}, {}],
   [{ ...API, cards: CARDS.slice(2) }, { sent: { r1: null } }],
   [{ ...API, cards: CARDS.slice(2) }, { sent: { r1: "Sort by date" } }],
@@ -161,7 +168,7 @@ export class Dashboard {
   send(card, text, cx) {
     if (!maySend(card, new Set(Object.keys(sent())), text)) return;
     const { key, command } = card.asks;
-    const { repo } = seen();
+    const place = placeOf(seen());
     const space = spaces().find((space) => space.active)?.id; // The tab opens there, whichever space you are in by then.
     tellSent({ ...sent(), [key]: text });
     this.failures.delete(key);
@@ -173,8 +180,8 @@ export class Dashboard {
       } catch (error) {
         why = `Couldn't open a tab: ${error.message}`;
       }
-      if (why !== null) this.fail(card, card.asks.key, { repo, text, why }, cx);
-      else this.cx.timer.after(TAKES_MS, (cx) => this.check(card, { repo, text }, cx));
+      if (why !== null) this.fail(card, card.asks.key, { place, text, why }, cx);
+      else this.cx.timer.after(TAKES_MS, (cx) => this.check(card, { place, text }, cx));
     });
   }
 
@@ -192,7 +199,7 @@ export class Dashboard {
     if (text === null ? !mayResume(card, keys) : !mayTell(card, keys, text)) return;
     const of = text === null ? "resume" : "answer";
     const { key, command } = card[of];
-    const { repo } = seen();
+    const place = placeOf(seen());
     const space = spaces().find((space) => space.active)?.id; // The tab opens there, whichever space you are in by then.
     tellSent({ ...sent(), [key]: text });
     this.failures.delete(key);
@@ -204,8 +211,8 @@ export class Dashboard {
       } catch (error) {
         why = `Couldn't open a tab: ${error.message}`;
       }
-      if (why !== null) this.fail(card, key, { repo, text, why }, cx);
-      else this.cx.timer.after(TAKES_MS, (cx) => this.checkCarriedOn(card, of, { repo, text }, cx));
+      if (why !== null) this.fail(card, key, { place, text, why }, cx);
+      else this.cx.timer.after(TAKES_MS, (cx) => this.checkCarriedOn(card, of, { place, text }, cx));
     });
   }
 
@@ -267,17 +274,22 @@ async function look(folder) {
   }
 }
 
+/** Whose cards were read as `at`: the repo, or with no one repo, as in the folder of a space with several, the id of the Herdr space. An answer that wasn't sent shows only there. */
+const placeOf = ({ repo, space }) => repo ?? space;
+
 /** `on` has how answering stands, the folder of the card that shows first, the time, and what a click does. */
 function page(t, at, on) {
   const found = needing(at.cards ?? [], new Set(Object.keys(on.sent)), at.watch?.needs);
   const { first, questions, also, needs } = withFirst(found, on.first);
   const all = [...found.questions, ...found.also];
-  const note = unreadNote(at) ?? (all.length + needs.length === 0 ? "Nothing needs you." : null);
+  const unread = unreadRepos(at);
+  const note = noCardsNote(at) ?? (all.length + needs.length + unread.length === 0 ? "Nothing needs you." : null); // A card that couldn't be read may need you.
   // An answer or a resume that isn't asked for any more has no place of its own below.
   const listed = (key) => all.some(({ asks, resume }) => asks?.key === key || resume?.key === key);
-  const lost = [...on.failures].filter(([key, { repo }]) => repo === at.repo && !listed(key));
+  const lost = [...on.failures].filter(([key, { place }]) => place === placeOf(at) && !listed(key));
   return v_flex().id("dashboard").size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(13).text_color(t.foreground)
     .when(note !== null, (el) => el.child(div().flex_none().text_color(at.problem ? t.ansi1 : t.muted).child(note)))
+    .children(unread.map((line) => div().flex_none().text_color(t.ansi1).child(line)))
     .children(lost.map((each) => unsent(t, each, on)))
     .when(first !== null, (el) => el.child(first.asks ? question(t, first, on) : other(t, first, on)))
     .children(questions.map((card) => question(t, card, on)))
@@ -311,7 +323,7 @@ function unsent(t, [key, { title, text, why }], on) {
 
 /** A card that needs you with no question, how it stands, and what you can do about it. One of an older panel has no `answer`, `said` or `clear`. */
 function other(t, card, on) {
-  const { id, title, status, steps, at, since, folder, link, resume, answer, said, clear } = card;
+  const { id, title, status, steps, at, since, folder, link, resume, answer, said, clear, repo } = card;
   const failure = resume && on.failures.get(resume.key);
   const way = resume ? on.sent[resume.key] : undefined;
   const waits = way === undefined; // For you, since nothing is on its way.
@@ -324,6 +336,7 @@ function other(t, card, on) {
   return panel(t, `other-${folder}`)
     .child(h_flex().gap(8).items_center().text_size(12)
       .when(id !== null, (el) => el.child(div().flex_none().text_color(t.dim).child(id)))
+      .when(Boolean(repo), (el) => el.child(tag(t, `other-repo-${folder}`, repo)))
       .child(div().id(`other-title-${folder}`).flex_1().min_w(0).truncate().text_size(14).font_semibold().tooltip(title).child(title))
       .child(div().flex_none().text_color(t.dim).child(`${steps[at] ?? ""} · ${age(since)}`))
       .child(div().flex_none().font_semibold().text_color(t[COLORS[status]]).child(status)))
@@ -358,7 +371,7 @@ const firstLine = (text) => text.split("\n").map((line) => line.trim()).find((li
 
 /** A card, what it asks, and what you can answer. It starts closed, on its title and the first line of what it asks. A click opens it to its step's brief, and Show all to all that it asks, which Show less takes back to the brief. A question with no brief opens straight to all of it. A click on its title closes it again. */
 function question(t, card, on) {
-  const { id, title, status, steps, at, since, asks } = card;
+  const { id, title, status, steps, at, since, asks, repo } = card;
   const { key, brief } = asks;
   const answer = on.sent[key];
   const failure = on.failures.get(key);
@@ -371,6 +384,7 @@ function question(t, card, on) {
     .child(h_flex().gap(8).items_center().text_size(12)
       .when(open, (el) => el.id(`question-head-${key}`).cursor_pointer().tooltip("Close it").on_click((_event, cx) => on.open(key, null, cx)))
       .when(id !== null, (el) => el.child(div().flex_none().text_color(t.dim).child(id)))
+      .when(Boolean(repo), (el) => el.child(tag(t, `question-repo-${key}`, repo)))
       .child(div().id(`question-title-${key}`).flex_1().min_w(0).truncate().text_size(14).font_semibold().tooltip(title).child(title))
       .child(div().flex_none().text_color(t.dim).child(`${steps[at] ?? ""} · ${age(since)}`))
       .child(div().flex_none().font_semibold().text_color(t[COLORS[status]]).child(status)))
