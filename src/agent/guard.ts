@@ -208,7 +208,7 @@ interface Op {
 interface Redir {
   kind: "redir";
   text: string;
-  /** Whether bash and zsh read it differently, so that a word after it may be its target or not. Only `lex` that is told to guess gives one. */
+  /** Whether bash and zsh take different words after it for its target, so that a word after it may be its target or not. Only `lex` that is told to guess gives one. */
   unsure: boolean;
   heredoc?: { delimiter: string; body: string; quoted: boolean };
 }
@@ -244,18 +244,21 @@ const LISTS = /^\$(?:@|\w+\[\s*[@(]|[=^~]+[\w@*{]|\{[=^~(!])/;
 /** A `&` and a `>` with only the ends of lines that go on between them: a `&>` in bash, and in zsh the end of a command and a `>`. */
 const JOINED = /&(?:\\\n)+>/y;
 
+/** The end of a line that goes on, and a character that could still be one of the redirection's own just before it: `>\⏎&` is a `>&` in bash. */
+const GOES_ON = /^(?:\\\n)+[<>&|!(-]/;
+
 /** Whether the target at `i` of a `>&` or a `<&` starts with a `-` that has more after it, as in `2>&--f`. bash takes the `-` alone, as in `2>&-`, and the rest as a word of the command, and zsh takes all of it as the target. */
 function closesEarly(command: string, i: number): boolean {
   while (command[i] === " " || command[i] === "\t" || command.startsWith("\\\n", i)) i += command[i] === "\\" ? 2 : 1;
   return command[i] === "-" && i + 1 < command.length && !" \t\n;&|()<>".includes(command[i + 1]!);
 }
 
-/** The command in words, operators and redirections, as bash reads it, and where zsh reads one in a way that lets git take more options, as zsh does. It throws Ambiguous for a redirection that they read differently, unless it is told to `guess`. It then marks that redirection as unsure, and `couldStart` gives the words after it that could be the program. */
+/** The command in words, operators and redirections, as bash reads it, and where zsh reads one in a way that lets git take more options, as zsh does. It throws Ambiguous for a redirection that they read differently, unless it is told to `guess`. It then reads on, and marks the redirection as unsure when they take different words for its target: `couldStart` gives the words after it that could be the program. For the few that split the rest of the command differently, which nobody writes, it throws even then. */
 export function lex(command: string, guess = false): Token[] {
-  let doubted = false; // Whether the redirection that is being read is unsure.
-  const unsure = () => {
+  let doubted = false; // Whether the shells take different words for the target of the redirection that is being read.
+  const unsure = (targets: "same target" | "other target") => {
     if (!guess) throw new Ambiguous();
-    doubted = true;
+    if (targets === "other target") doubted = true;
   };
   const tokens: Token[] = [];
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
@@ -303,18 +306,19 @@ export function lex(command: string, guess = false): Token[] {
     doubted = false;
     if (before !== null && /^\d+$/.test(before.raw)) {
       // The number of a file descriptor. zsh takes only one digit, right before the `<` or `>`, and before a `&>` too, where bash takes none.
-      if (before.raw.length > 1 || command[i - 1] !== before.raw || text.startsWith("&")) unsure();
-      if (!text.startsWith("&")) word = null;
+      if (before.raw.length > 1 || command[i - 1] !== before.raw || text.startsWith("&")) unsure("same target");
+      word = null;
     }
-    if (before !== null && /^\{[^{},]+\}$/.test(before.raw)) unsure(); // `{fd}>x`, whose `{fd}` is a part of the redirection, but not in the bash of a Mac.
+    if (before !== null && /^\{[^{},]+\}$/.test(before.raw)) unsure("same target"); // `{fd}>x`, whose `{fd}` is a part of the redirection, but not in the bash of a Mac.
     end();
     i += text.length;
+    if (GOES_ON.test(command.slice(i))) throw new Ambiguous();
     const after = command.slice(i, i + 3);
-    // A line that goes on inside the redirection's characters, which bash joins first: `>\⏎&` is a `>&`. And `>! file`, which writes to `file` in zsh and to `!` in bash.
-    if (/^!?\\\n/.test(after) || (text.includes(">") && /^!(\s|$)/.test(after))) unsure();
-    if (text.startsWith(">>&")) unsure(); // Only zsh has it, with a `|` or a `!` after it too.
+    if (after.startsWith("\\\n")) unsure("same target");
+    if (/^!\\\n/.test(after) || (text.includes(">") && /^!(\s|$)/.test(after))) unsure("other target"); // `>! file`, which writes to `file` in zsh and to `!` in bash.
+    if (text.startsWith(">>&")) unsure("same target"); // Only zsh has it, with a `|` or a `!` after it too. bash runs no command with it.
     const early = /^[<>]&$/.test(text) && closesEarly(command, i);
-    if (early) unsure();
+    if (early) unsure("other target");
     aimed = text === "<<<" ? "text" : "file";
     const redir: Redir = { kind: "redir", text, unsure: doubted };
     tokens.push(redir);
@@ -324,6 +328,7 @@ export function lex(command: string, guess = false): Token[] {
       dash.text = dash.raw = "-";
       end();
       i = command.indexOf("-", i) + 1;
+      if (/^(?:\\\n)*#/.test(command.slice(i))) throw new Ambiguous(); // bash takes the rest of the line for a comment, and zsh runs it.
     }
     return redir;
   };
@@ -396,7 +401,7 @@ export function lex(command: string, guess = false): Token[] {
       redirect(["&>>|", "&>>", "&>|"].find((known) => command.startsWith(known, i)) ?? "&>");
     } else if (";&|()".includes(char)) {
       JOINED.lastIndex = i;
-      if (JOINED.test(command)) unsure();
+      if (JOINED.test(command)) throw new Ambiguous();
       end();
       const text = [";;&", "&&", "||", ";;", ";&", "|&"].find((known) => command.startsWith(known, i)) ?? char;
       op(text);
@@ -585,12 +590,14 @@ function kindOf(written: Word[]): Kind | null {
  * The words after an unsure redirection that comes before the command's
  * program, any of which could be that program, as the `x` and the `$GIT` of
  * `>! x $GIT push`. None when the program comes first, as in `echo >! x "$HOME"`,
- * since the words after it are its arguments in each shell.
+ * since the words after it are its arguments in each shell. None either after a
+ * redirection such as `12>x`, whose target is the same in each: the program is
+ * the first word after it, which `kindOf` looks at.
  */
 function couldStart(command: Token[]): Word[] {
   const at = command.findIndex((token) => token.kind === "redir" && token.unsure);
   if (at < 0) return [];
-  const starts = (word: Word) => SHELL_WORDS.has(word.raw) || isAssignment(word) || /^\d+$/.test(word.raw); // A number can be the redirection's own, as the `1` of zsh's `1&>x`.
+  const starts = (word: Word) => SHELL_WORDS.has(word.raw) || isAssignment(word);
   return givenIn(command.slice(0, at)).every(starts) ? givenIn(command.slice(at + 1)) : [];
 }
 
@@ -1036,13 +1043,11 @@ function guards(command: string): boolean {
   } catch (error) {
     if (names(command, GUARDED)) return true;
     if (!(error instanceof Ambiguous)) return false;
-    // The shell runs it, and a variable could name one of the programs, as in `$GIT push origin main 12>x`. bash joins the lines that go on first, and zsh not everywhere, so it is read in both ways.
-    const joined = command.replaceAll("\\\n", "");
-    if (joined !== command && isGuarded(joined)) return true;
+    // The shell runs it, and a variable could name one of the programs, as in `$GIT push origin main 12>x`, so it is read once more with a guess. One that can't be guessed at is refused. One with a quote that isn't closed is no command that a shell runs, but may be text that `runBy` took out of its quotes.
     try {
       tokens = lex(command, true);
-    } catch {
-      return false;
+    } catch (again) {
+      return again instanceof Ambiguous;
     }
     for (const part of commandsIn(tokens)) for (const text of runBy(couldStart(part))) if (isGuarded(text)) return true;
   }
