@@ -405,19 +405,33 @@ function heredocSeen(text: string, inner: string[]): string {
   return seen;
 }
 
-/** The text of a heredoc that starts at `start`, and where the command goes on after it. In a substitution, its last line may end with the `)` that closes that. */
+/** Whether what `lex` read has a heredoc with no line that ends it, which it sets. */
+let endless = false;
+
+/**
+ * The text of a heredoc that starts at `start`, and where the command goes on
+ * after it. In a substitution, its last line may end with the `)` that closes
+ * that. With an empty word, some shells end it there at the first line with any
+ * `)` in it, so one with a `)` in its text is Unreadable. Outside of one, a
+ * heredoc with no end goes on to the end of the command.
+ */
 function heredocAt(command: string, start: number, { text, heredoc }: Redir, inSubstitution: boolean): { body: string; next: number } {
   const { delimiter, quoted } = heredoc!;
   const lines = command.slice(start).split("\n");
   const strip = (line: string) => (text === "<<-" ? line.replace(/^\t+/, "") : line); // The shell takes the tabs, and only tabs, off each line of a `<<-`, its last one too.
   const last = lines.findIndex((line) => strip(line) === delimiter);
   const closed = inSubstitution ? lines.findIndex((line) => strip(line).startsWith(`${delimiter})`)) : -1;
+  if (inSubstitution && delimiter === "" && lines.slice(0, Math.max(last, closed)).some((line) => line.includes(")"))) throw new Unreadable();
   if (closed >= 0 && (last < 0 || closed < last)) {
     if (last >= 0) throw new Unreadable();
     const line = lines[closed]!;
     return { body: lines.slice(0, closed).map(strip).join("\n"), next: start + lines.slice(0, closed + 1).join("\n").length - line.length + line.indexOf(")", line.indexOf(delimiter) + delimiter.length) };
   }
-  if (last < 0) throw new Unreadable();
+  if (last < 0) {
+    if (inSubstitution) throw new Unreadable();
+    endless = true;
+    return { body: lines.map(strip).join("\n"), next: command.length };
+  }
   const whole = lines.slice(0, last + 1);
   if (!quoted && whole.some((line) => line.endsWith("\\"))) {
     // The shell joins a line that ends with a backslash to the next one, before it looks for the end.
@@ -430,25 +444,26 @@ function heredocAt(command: string, start: number, { text, heredoc }: Redir, inS
 /** The command in words, operators and redirections, as the shell reads it. */
 function lex(command: string, reader: Shell): Token[] {
   shell = reader;
+  endless = false;
   return read(command, 0, false).tokens;
 }
 
 /** Those of the shells that could each read the command in a way of its own: one stands for them all when it has no redirection. */
 const shellsFor = (command: string) => (/[<>]/.test(command) ? READERS : READERS.slice(0, 1));
 
-/** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. Shells that read it alike count once. */
+/** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. A heredoc with no end gives null beside its reading: the shell runs what is beside it, but the guard may have missed its end. Shells that read it alike count once. */
 function readingsOf(command: string): (Token[] | null)[] {
   const shells = shellsFor(command);
   const readings = new Map<string, Token[] | null>();
   for (const reader of shells) {
-    let tokens: Token[] | null = null;
     try {
-      tokens = lex(command, reader);
+      const tokens = lex(command, reader);
+      if (shells.length === 1) return [tokens];
+      readings.set(JSON.stringify(tokens), tokens);
+      if (endless) readings.set("", null);
     } catch {
-      // Unreadable, or nested too deep to read.
+      readings.set("", null); // Unreadable, or nested too deep to read.
     }
-    if (shells.length === 1) return [tokens];
-    readings.set(JSON.stringify(tokens), tokens);
   }
   return [...readings.values()];
 }
@@ -703,7 +718,8 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
     }
   }
   end();
-  if (waiting.length > 0 || inSubstitution) throw new Unreadable();
+  if (inSubstitution) throw new Unreadable();
+  if (waiting.length > 0) endless = true;
   while (tokens.length > 0 && tokens.at(-1)!.kind === "op" && (tokens.at(-1) as Op).text === "\n") tokens.pop();
   return { tokens, end: i };
 }
@@ -831,8 +847,12 @@ function couldBe(raw: string, names: string[]): boolean {
   return names.some((name) => new RegExp(`^${pattern}$`, "i").test(name));
 }
 
-/** What the command in the words is, or null when it is none that the guard has a word on. `own` is whether it is of the agent's own command, and not one within it. */
-function kindOf(words: Word[], own = false): Kind | null {
+/** The texts that a `<<<` gives a command on stdin. A program in RUNS_ANOTHER may hand them on to one that runs them, as `osascript` or a shell behind another program does. */
+const stringsOf = (part: Token[]) => part.flatMap((token) => (token.kind === "redir" && token.text === "<<<" && token.target !== undefined ? [token.target] : []));
+
+/** What the command in the tokens is, or null when it is none that the guard has a word on. `own` is whether it is of the agent's own command, and not one within it. */
+function kindOf(part: Token[], own = false): Kind | null {
+  const words = wordsOf(part);
   // A `{` of its own opens a group, whose first command is the words after it, as after a `(`. It isn't left to `RUNS_ANOTHER`, which would take each argument for a command too, and so refuse `{ echo "$HOME"; }`.
   let start = 0;
   while (words[start]?.raw === "{") start++;
@@ -846,6 +866,7 @@ function kindOf(words: Word[], own = false): Kind | null {
   if (RUNS_ANOTHER.has(name)) {
     const run = withSplit(words.slice(first));
     for (const text of runBy(run)) if (isGuarded(text)) return "hidden";
+    if (stringsOf(part).some(({ text }) => isGuarded(text))) return "hidden";
     return gitsIn(run).some((at) => kindOf(run.slice(at)) !== null) ? "hidden" : null;
   }
   const rest = words.slice(first + 1);
@@ -1305,17 +1326,17 @@ function shellAt(words: Word[], at: number): { command?: Word | undefined; stdin
 }
 
 /**
- * The commands after `xargs`, each as text, that run the words that they are
- * given last as a command, as `env` and `timeout` do, or a shell that has no
- * script or command yet. `find` is among them, which does with an `-exec`. An
- * option could have its value attached or in the next word, as `-Eend` and
- * `-0n 4` do, so both readings count. Each spends the budget.
+ * The commands of an `xargs` whose words start at `from`, each as text, that run
+ * the words that they are given last as a command, as `env` and `timeout` do, or
+ * a shell that has no script or command yet. `find` is among them, which does
+ * with an `-exec`. An option could have its value attached or in the next word,
+ * as `-Eend` and `-0n 4` do, so both readings count. Each spends the budget.
  */
-function xargsRuns(words: Word[]): string[] {
+function xargsRuns(words: Word[], from: number): string[] {
   const found: string[] = [];
-  const starts = new Set([0]); // Where a word is that `xargs` could read as an option or as the command.
-  for (let i = 0; i < words.length; i++) {
-    if (!starts.has(i)) continue;
+  const starts = new Set([from]); // Where a word is that `xargs` could read as an option or as the command, in no order but never before the one that adds it.
+  for (const i of starts) {
+    if (i >= words.length) continue;
     const { text } = words[i]!;
     if (text.startsWith("-")) {
       const takesNext = /^-[a-zA-Z0-9]*[EIJLRSPadns]$/.test(text);
@@ -1385,8 +1406,9 @@ interface Reader {
 /** The program in the words of a command that takes commands from its stdin, or null when none does. */
 function readerOfStdin(run: Word[]): Reader | null {
   const split = withSplit(run);
-  const xargs = programsIn(split, (name) => name === "xargs")[0];
-  const words = xargs === undefined ? [] : xargsRuns(split.slice(xargs + 1));
+  // Each `xargs` but one among the words of another, which is only an argument, or is in the command that the other one gives.
+  const each = programsIn(split, (name) => name === "xargs").filter((at, i, all) => i === 0 || split.slice(all[i - 1], at).some(({ text }) => text === ";" || text === "+"));
+  const words = each.flatMap((at) => (budget < 0 ? [] : xargsRuns(split, at + 1)));
   const reader = readerIn(split);
   const set = words.length > 0 && setIn(split)(split.length); // Anywhere, as `env` can set one after `xargs`.
   if (reader !== null) return { ...reader, set: reader.set || set, words };
@@ -1528,9 +1550,10 @@ function givenIn(run: Word[]): Given[] {
   // The text of the first `eval` holds that of any other, so that the work stays in the budget.
   const again = programsIn(run, (name) => name === "eval")[0];
   if (again !== undefined) add(again, run.slice(again + 1).map((word) => word.text).join(" "));
-  const script = programsIn(run, (name) => name === "script")[0];
-  const command = script === undefined ? undefined : scriptAt(run, script).command;
-  if (command !== undefined) add(script!, command);
+  for (const at of programsIn(run, (name) => name === "script")) {
+    const { command } = scriptAt(run, at);
+    if (command !== undefined) add(at, command);
+  }
   return found;
 }
 
@@ -1564,7 +1587,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, set
     const run = RUNS_ANOTHER.has(name) ? withSplit(words.slice(first)) : words.slice(first);
     const rest = run.slice(1);
     const redirs = part.filter((token): token is Redir => token.kind === "redir");
-    const strings = redirs.flatMap(({ text, target }) => (text === "<<<" && target !== undefined ? [target] : [])); // A shell or xargs runs those as it does its words.
+    const strings = stringsOf(part);
     // Any word with the name counts, and a heredoc only when it is surely the program, since it can be the data of another.
     const other = isOtherShell(name) || RUNS_ANOTHER.has(name) ? run.findIndex((word) => isOtherShell(path.basename(word.text))) : -1;
     const given = other < 0 ? [] : [...[...run.slice(other + 1), ...strings].map((word) => word.text), ...(programsIn(run, isOtherShell).length > 0 ? textsOf(part) : [])];
@@ -1580,9 +1603,13 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, set
       if (why !== null) return why;
     } else if (RUNS_ANOTHER.has(name)) {
       const giver = programsIn(run, (one) => WORDS_FROM_ELSEWHERE.has(one))[0];
-      if (giver !== undefined && run.slice(giver + 1).some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${path.basename(run[giver]!.text)}, which gives it words that hive can't see.`;
+      if (giver !== undefined && [...run.slice(giver + 1), ...strings].some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${path.basename(run[giver]!.text)}, which gives it words that hive can't see.`;
       if (bracesBehind([...words.slice(first), ...strings])) return `${NO_BRACES}.`;
       for (const text of runBy(run)) {
+        const why = gitReadsOf(text, place, cwd, moved);
+        if (why !== null) return why;
+      }
+      for (const { text } of strings) {
         const why = gitReadsOf(text, place, cwd, moved);
         if (why !== null) return why;
       }
@@ -1596,10 +1623,12 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, set
         if (why !== null) return why;
       }
       // The words of a program that reads them again were judged above, but for a variable that it hands on.
-      const again = run.findIndex((word) => READS_AGAIN.has(path.basename(word.text)));
-      if (again >= 0 && setBefore(again)) {
+      const [setForAll, setInRun] = [setBefore(0), setIn(run)];
+      const again = run.findIndex((word, at) => (setForAll || setInRun(at)) && READS_AGAIN.has(path.basename(word.text)));
+      if (again >= 0) {
         // The language of osascript isn't the shell's, so there any mention of git counts.
-        if (path.basename(run[again]!.text) === "osascript" && run.slice(again + 1).some((word) => NAMES_GIT.test(word.text))) return `${PLAIN_GIT}.`;
+        const apple = run.findIndex((word, at) => at >= again && path.basename(word.text) === "osascript");
+        if (apple >= 0 && [...run.slice(apple + 1), ...strings].some((word) => NAMES_GIT.test(word.text))) return `${PLAIN_GIT}.`;
         for (const text of [...attachedIn(run), ...run.slice(again + 1).map((word) => word.text)].filter((text) => /\s/.test(text))) {
           const why = gitReadsOf(text, place, cwd, moved, true);
           if (why !== null) return why;
@@ -1664,7 +1693,7 @@ function guards(command: string): boolean {
   return readingsOf(command).some((tokens) => {
     if (tokens === null) return NAMES_GUARDED.test(command); // gitReads has refused it already when a shell runs it as it is.
     if ([...innerOf(tokens), ...onStdin(tokens).map(({ text }) => text)].some(isGuarded)) return true;
-    return commandsIn(tokens).some((part) => kindOf(wordsOf(part)) !== null);
+    return commandsIn(tokens).some((part) => kindOf(part) !== null);
   });
 }
 
@@ -1807,7 +1836,7 @@ function judgeReading(tokens: Token[], place: Place, cwd: string): Verdict {
   if (reads !== null) return { deny: reads };
   const parts = commandsIn(tokens);
   const nested = [...innerOf(tokens), ...onStdin(tokens).map(({ text }) => text)].some(isGuarded);
-  const found = parts.map((part) => kindOf(wordsOf(part), true)).find((kind) => kind !== null);
+  const found = parts.map((part) => kindOf(part, true)).find((kind) => kind !== null);
   if (budget < 0) return { deny: TOO_MANY };
   if (found === undefined && !nested) return null;
   if (found === "security") return { deny: "The keychain is out of an agent's reach." };

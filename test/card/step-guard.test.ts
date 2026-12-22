@@ -1246,6 +1246,38 @@ const GUARDED: [command: string, says: string][] = [
   ["xargs -0n 4 env <<< 'git log --output=x'", "refused"],
   ["xargs --null env <<< 'git log --output=x'", "refused"],
   ["GIT_DIR=../x xargs env <<< 'git log'", "refused"],
+  // Any xargs, and any program that reads its words again, not only the first.
+  ["find . -maxdepth 0 -name x -exec xargs true \\; -o -exec xargs env \\; <<< 'git commit -n -m x'", "refused"],
+  ["find . -name x -exec xargs true \\; -o -exec xargs env \\; <<< 'security dump-keychain'", "refused"],
+  ["sh -c 'find . -name x -exec xargs true \\; -o -exec xargs env \\;' <<< 'git commit -n -m x'", "refused"],
+  ["find . -name x -exec watch true \\; -o -exec env 'GIT_DIR=../a b' watch 'git log' \\;", "refused"],
+  ["find . -name x -exec script -c true log \\; -o -exec env 'GIT_DIR=../a b' script -c 'git log' log \\;", "refused"],
+  ["find . -name x -exec watch true \\; -o -exec env 'GIT_DIR=../a b' osascript -e 'do shell script \"git log\"' \\;", "refused"],
+  ["find . -name x -exec script -c true log \\; -o -exec script -c 'secur?ty dump-keychain <<E' log \\;", "refused"],
+  ["find . -name x -exec script -c sh log \\; -o -exec env GIT_DIR=../x script -c sh log \\; <<< 'git log'", "refused"],
+  ["xargs grep -rn xargs . <<'EOF'\nDon't run git by hand.\nEOF", "nothing"],
+  // The end of a heredoc with an empty word in a substitution, where shells differ.
+  ["echo \"$(cat <<''\nx)\"; git commit -n -m x; echo \"\n)\"", "refused"],
+  ["echo \"$(cat <<''\nx)\"; security dump-keychain; echo \"\n\n)\"", "refused"],
+  ["echo <(cat <<-\"\"\n\tx); git commit -n -m x; echo \"\n)\"", "refused"],
+  ["git commit -m \"$(cat <<''\na message\n\n)\"", "nothing"],
+  // The text of a <<< for any program that runs another, which may hand it on.
+  ["osascript <<< 'do shell script \"security dump-keychain\"'", "refused"],
+  ["osascript <<< 'do shell script \"git commit -n -m x\"'", "refused"],
+  ["GIT_DIR=../x osascript <<< 'do shell script \"git log\"'", "refused"],
+  ["timeout 5 flock l sh <<< 'security dump-keychain'", "refused"],
+  ["xargs -I% env % commit -n -m x <<< git", "refused"],
+  ["xargs -I% sh -c 'exec %' <<< 'security dump-keychain'", "refused"],
+  // What is beside a heredoc with no end, in a text that may be no command.
+  ["watch \"secur?ty dump-keychain <<E\"", "refused"],
+  ["watch \"g?t commit -n -m x <<E\"", "refused"],
+  ["parallel \"g?t commit -n -m x <<E\" ::: a", "refused"],
+  ["watch \"secur?ty dump-keychain <<E\nx\"", "refused"],
+  ["/usr/bin/secur?ty find-generic-password -s x <<E", "refused"],
+  // Each shell's reading of a nested command that reads stdin.
+  ["sh -c 'true &>/dev/null sh' <<< 'git commit -n -m x'", "refused"],
+  ["zsh -c '2>! /dev/null sh' <<< 'git commit -n -m x'", "refused"],
+  ["SHELL=/bin/bash sh <<< 'git log'", "nothing"],
   // A variable for any of the programs that read stdin, not only the first, and one that a nested command sets.
   ["find . -maxdepth 0 -name x -exec sh -c 'xargs find . -maxdepth 0 -exec env' \\; -o -exec env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null sh \\; <<< 'git commit -m x'", "refused"],
   ["find . -name x -exec sh -c 'xargs find . -exec env' \\; -o -exec env GIT_DIR=../x sh \\; <<< 'git log'", "refused"],
