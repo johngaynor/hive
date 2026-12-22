@@ -385,12 +385,20 @@ At its top, the tab says [the level at which hive rents by itself](rented-machin
 - **It also shows while no dispatcher runs, or it can't say.** The tab then asks AWS itself how many machines are rented, but at `off` only when hive has rented here before. When AWS gives no answer, that read takes over 30 seconds, and the tab shows what it had until then.
 - **When the level can't be read,** such as from a file with no level that hive knows, it says why in place of the level, and the rest of the tab still shows.
 
+**To set the level,** pick one in the first dropdown under it, pick for how long in the second, and click **Set**:
+
+- **The first dropdown** has `off`, `low`, `moderate`, `aggressive` and `max`, and shows the level that holds now until you pick another. When the level can't be read, it shows `–`, and Set is dimmed until you pick one.
+- **The second** has `until I change it`, which it shows at first, `30 minutes`, `1 hour`, `2 hours` and `4 hours`.
+- **Set does what [`hive rent level`](rented-machines.md#let-hive-rent-by-itself) does,** with `--for` when you picked a time. It says `Setting…` meanwhile, and nothing there takes a click.
+- **Then the tab reads again at once,** and shows the new level once that read ends. What you picked is forgotten, so until then it still shows the old level.
+- **When hive refuses it,** the tab says why in red below the dropdowns, until your next Set or until you go to another tab, and the level stays as it was. So `max` with `until I change it` gives `Max holds 32 machines, at about $4.20 an hour, so it needs a time.`
+
 Below that is a line of totals, such as `2 up · $0.71 an hour · today at least $4.20 · 7 days at least $11.05`:
 
 - **`2 up`** is how many rented machines are connected to the dispatcher now, also one that is switched off or can't take runs, and **`$0.71 an hour`** is what those cost together.
 - **`today` and `7 days`** count every rented machine, also one that has left. They are the least it could be, since a machine also costs before its worker connects.
 - **With none connected,** the line starts with `0 up · $0.00 an hour` and still gives today and 7 days, and below it is `No rented machine is up.`
-- **While no dispatcher runs, or it can't say,** such as one that still runs an older hive after an update, the tab says `The dispatcher doesn't say what rented machines cost. Start it, or start it again.` in place of the totals and the table. Point at that to see why, where there is a reason. A read that fails altogether, such as when `node` can't be started, says only this, with no level, and drops the last figures and the table.
+- **While no dispatcher runs, or it can't say,** such as one that still runs an older hive after an update, the tab says `The dispatcher doesn't say what rented machines cost. Start it, or start it again.` in place of the totals and the table. Point at that to see why, where there is a reason. A read that fails altogether, such as when `node` can't be started, says only this, with no level, under why your last Set was refused if it was, and drops the last figures and the table.
 
 Below the totals is a table with a row for each rented machine that is connected, also one that is switched off or can't take runs, so that you can compare them and tell which one to give back. The rows are by name, with `rent-2` before `rent-11`. These are its columns:
 
@@ -402,7 +410,7 @@ Below the totals is a table with a row for each rented machine that is connected
 
 In a tab narrower than 600, the columns An hour and Up since are left out.
 
-The tab reads this as you open it, and every 15 seconds while it shows, but not while Herdr's window can't be seen. Until a read ends, the tab still shows what the last one found, also when you open it again or the window was hidden, so those figures can be old. It has no buttons, and going to another of Herdr's tabs shows your terminals again.
+The tab reads this as you open it, and every 15 seconds while it shows, but not while Herdr's window can't be seen. Until a read ends, the tab still shows what the last one found, also when you open it again or the window was hidden, so those figures can be old. Going to another of Herdr's tabs shows your terminals again.
 
 The **Factories** tab, which the factory at the right end of the row of tabs opens, between the Machines and the Tests icon, shows what [`hive factories`](spaces.md#spaces) says: a group for each space in `~/.hive/spaces`, the space of the repo you are in first and the rest by name. Each group has the space's name and folder, then the factory that its cards go through in hive's words, such as `Uses hive's factory default`, or, in red, why no card of the space starts. Below that are the space's own factories and then hive's, each marked as the space's or hive's. The one in use has a dot and says `in use`, and one of hive's that a factory of the space's own of the same name hides says so. A factory that can't be used says so in red, with each of its problems below it, and the rest of the tab still shows. With no spaces it says `There are no spaces in ~/.hive/spaces.`, and when the list can't be read it says why.
 
