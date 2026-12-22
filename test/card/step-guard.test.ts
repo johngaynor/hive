@@ -185,6 +185,7 @@ for (const [what, run, outside] of SANDBOXES) {
     };
     commitToOrigin(".claude/settings.json", JSON.stringify({ sandbox: loose }));
     git(checkout, "worktree", "add", "--quiet", "-b", "another", path.join(path.dirname(checkout), "another"));
+    writeFileSync(path.join(checkout, ".git", "worktrees", ".DS_Store"), ""); // No worktree, so nothing in it is named.
     const { args, cwd } = await run(t, checkout);
     const { sandbox, hooks } = settingsIn(args);
     const guards = (hooks.PreToolUse as { matcher: string; hooks: { onFailure?: string }[] }[]).filter(({ matcher }) => matcher === "Bash|Monitor");
@@ -201,6 +202,18 @@ for (const [what, run, outside] of SANDBOXES) {
     assert.deepEqual(denyWrite, [...settings, ...where, "./build"], "nor git's settings and hooks, nor what says where git finds them, in any worktree, with another card's by its full name");
   });
 }
+
+test("a session doesn't start when hive can't read which worktrees the repo has, since the sandbox would leave their files out", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const worktrees = path.join(checkout, ".git", "worktrees");
+  writeFileSync(worktrees, ""); // A file in its place can't be read as a folder, also by root, whom no rights would stop.
+  const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+  await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", checkout)), (error: Error) => {
+    assert.ok(error.message.includes(`the session can't start, since hive can't read which worktrees are in ${worktrees}: ENOTDIR`), error.message);
+    return true;
+  });
+  assert.equal(claude.calls().length, 0);
+});
 
 /** Links the repo whose main folder is `other` into the space of the clonedRepo in `checkout`, as `name`. */
 const linkInto = (checkout: string, other: string, name = "web") => symlinkSync(other, path.join(ownSpaceFolder(checkout), "repos", name));
