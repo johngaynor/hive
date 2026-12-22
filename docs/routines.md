@@ -13,6 +13,7 @@ hive do guard
 hive do lessons
 hive do test-analysis
 hive do doc-promises
+hive do dead-code
 ```
 
 In the folder of a space with several repos, name the one that the routine is for, by [its link in the space](spaces.md#spaces):
@@ -100,6 +101,16 @@ The agent of `doc-promises` maps every promise in the repo's docs to the test th
 - **Each promise that a test shows in part,** a line each, with what is missing.
 
 The promises that a test shows in full are only counted. Last comes one card, with the commit that was read, the counts, each place where the doc says more than the code and each promise that no test shows. It says that the findings come from reading and that no test was run, so one can be wrong. Its run starts at research, which checks them and asks you which to fix. There is no card when a test shows at least part of every promise and no doc says more than the code, or when the repo has no such docs.
+
+The agent of `dead-code` finds what the repo no longer uses, in any language: files that nothing reaches, names that nothing uses, tests that are skipped, never picked up or of code that is gone, code that can't run, and what is left around the code, such as dependencies, scripts and CSS classes. It leaves out generated files, vendored code and what `.gitignore` ignores. It first learns where the repo's code starts and what is reached by name and not by import, and searches the whole repo for each thing before it counts it as unused. In a repo of more than about 20,000 lines, it is told to have [subagents](step-keys.md#letting-a-step-start-subagents) read a part each, up to 8 at once, and to check what they find itself. There is no limit on how many a run starts in all, so on a big repo it can use much of your usage limit. Each finding has one of three levels:
+
+- **Sure:** nothing uses it anywhere, and nothing reaches it by name.
+- **Likely:** its only uses are themselves findings, or in its own tests.
+- **Unsure:** something could reach it by name at runtime, or it could be for users outside the repo, such as an export of a published package. The report says what would settle it.
+
+It runs no tests, so its report starts with `No runs of the tests on abc1234.` Below that is how many findings there are of each level, as `12 sure, 5 likely, 3 unsure.`, or `Nothing unused found.` Then come the findings by kind, the sure ones first in each, each with its place, about how many lines would go, its level, and what was searched for and what turned up. Last is what was looked at and found in use, and what wasn't checked. The agent only reads, so it misses a use that only shows at runtime, and a finding can be wrong.
+
+After the report comes one card, with the commit that was read, every sure finding, at most 30 of the likely ones, those with the most lines first, with how many more the report has, and how many unsure ones it has. It doesn't say which to remove. Its run starts at research, which checks the findings and asks you which to remove. With no sure or likely finding, there is no card.
 
 ## Where a routine's card goes
 
@@ -230,7 +241,7 @@ blueprint:
 - **`workers/judge/worker.md`** says who the agent is, as in a factory.
 - **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change each 10 there, also in the command that waits for the last run. Runs in the background can go on at once, and those in the foreground go one after another. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
 - **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. A step of a factory can have it too, as the default factory's [pr step](../README.md#the-default-factory) does. Its agent can then give up to 20 cards beside what it asks you, each for a test that failed, and hive puts each [in an issue](#where-the-pr-steps-cards-go) where `issues` in `hive.yaml` says, or else adds them to the end of the hand-off with the label to give them.
-- **`x-subagents: true`** on the step lets the agent start [subagents](step-keys.md#letting-a-step-start-subagents), as it does on a factory's step, and as [`doc-promises`](#routines) has it. They can do no more than the agent: only read, and run `hive test`. With `false`, or without the key, the agent can start none, and hive refuses a routine where it is anything else.
+- **`x-subagents: true`** on the step lets the agent start [subagents](step-keys.md#letting-a-step-start-subagents), as it does on a factory's step, and as [`doc-promises`](#routines) and `dead-code` have it. They can do no more than the agent: only read, and run `hive test`. With `false`, or without the key, the agent can start none, and hive refuses a routine where it is anything else.
 - **`x-pulls`** is hive's own key too, at the top of `factory.yaml`, beside `name`, as in `x-pulls: 100`. hive then gives the agent the descriptions of that many of the repo's last merged pull requests, as files, as [`lessons`](#routines) has them, and tells it where they are. It is a whole number from 1 to 1000. Leave it out for a routine that reads none.
 - **`x-uses`** is hive's own key too, beside `x-pulls`, as in `x-uses: 30`. hive then gives the agent the repo's runs of the tests that ended in that many days, as [`test-analysis`](#routines) has them, and tells it where they are. It is a whole number of days from 1 to 365. Leave it out for a routine that reads none.
 

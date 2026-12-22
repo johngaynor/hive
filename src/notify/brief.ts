@@ -1,13 +1,17 @@
 // The brief that the paired chat gets when it sends /brief or /executive_brief:
 // how many cards of every space work, wait for the human, or are stuck, how much
-// of each Claude account's weekly limit is used, and a line for each card that
-// needs the human. The cards are read as the Dashboard reads them, the accounts
-// as Herdr's Usage widget reads them, and no Claude is behind it: each account's
-// claude is only asked how much is used, as for /usage. It is plain lines, to read
-// at a glance on a phone.
+// of each Claude account's weekly limit is used, how the machines that run the
+// tests stand, and a line for each card that needs the human. The cards are read
+// as the Dashboard reads them, the accounts as Herdr's Usage widget reads them,
+// the machines as this computer's dispatcher has them, and no Claude is behind it:
+// each account's claude is only asked how much is used, as for /usage. It is plain
+// lines, to read at a glance on a phone.
 
 import type { Card } from "../../herdr/mods/hive/cards.ts";
 import type { Account } from "../../herdr/mods/hive/limits.ts";
+import { useNow } from "../runner/in-use.ts";
+import { standsHere } from "../runner/stands.ts";
+import type { Stands } from "../runner/stands.ts";
 
 /** The most cards that the brief has a line for. The rest are counted in one line after them. */
 export const MOST_LINES = 10;
@@ -88,12 +92,38 @@ export function usageLine({ name, limits, problem }: Pick<Account, "name" | "lim
   return `${name ?? UNNAMED}: Weekly ${figure}`;
 }
 
-/** The text of the brief of `cards` and `usage`: the counts of Agents, then the line of each account, or why they can't be read, then the line of each card that needs the human, by status as the Dashboard puts them and then the newest first, at most MOST_LINES of them. */
-export function briefOf(cards: Pick<Card, "id" | "name" | "title" | "status" | "since">[], usage: Account[] | string, now = Date.now()): string {
+/**
+ * How the machines of this computer's dispatcher stand, as `read` gives them, which is standsHere by default, null when
+ * none runs, or why the dispatcher can't say. As in Herdr's Tests section, by `stateIn` in herdr/mods/hive/tests.ts,
+ * this computer is busy too with the tests of a routine that began before the dispatcher did, which it doesn't know of.
+ */
+export async function testsOf(read: () => Promise<Stands | null> = () => standsHere()): Promise<Stands | string | null> {
+  try {
+    const stands = await read();
+    if (stands === null) return null;
+    return { ...stands, machines: stands.machines.map((stand) => (stand.isOwn && stand.state === "idle" && useNow().taken ? { ...stand, state: "busy" } : stand)) };
+  } catch (error) {
+    // Any error: the dispatcher that can't say leaves the rest of the brief as it is.
+    return error instanceof Error ? error.message.trim() : String(error);
+  }
+}
+
+/** The line of Tests, of what testsOf gives: how many of the machines are busy, but for those that are switched off and have no run, how many runs wait, and how many rented machines are connected, as Herdr's Tests section and Rented tab count them. */
+function testsLine(tests: Stands | string | null): string {
+  if (tests === null) return "Tests: no dispatcher runs.";
+  if (typeof tests === "string") return `Tests: ${tests}`;
+  const on = tests.machines.filter(({ state }) => state !== "off");
+  const busy = on.filter(({ state }) => state === "busy").length;
+  const rented = tests.machines.filter((stand) => stand.rented !== undefined).length;
+  return `Tests: ${busy} of ${on.length} busy, ${tests.waiting} in queue, ${rented} rented up`;
+}
+
+/** The text of the brief of `cards`, `usage` and `tests`: the counts of Agents, then the line of each account, or why they can't be read, then the line of Tests, then the line of each card that needs the human, by status as the Dashboard puts them and then the newest first, at most MOST_LINES of them. */
+export function briefOf(cards: Pick<Card, "id" | "name" | "title" | "status" | "since">[], usage: Account[] | string, tests: Stands | string | null, now = Date.now()): string {
   const agents = agentsLine(cards);
   const accounts = typeof usage === "string" ? [usage] : usage.map((account) => usageLine(account, now));
   const needs = needsOf(cards);
   const lines = neededOf(cards).map((card) => `${card.id ?? card.name}: ${card.title}, ${NEEDS[card.status]}`);
   if (needs.length > MOST_LINES) lines.push(`and ${needs.length - MOST_LINES} more`);
-  return [agents, "", "Usage:", ...accounts, "", "Needs you:", ...(lines.length > 0 ? lines : ["Nothing needs you."])].join("\n");
+  return [agents, "", "Usage:", ...accounts, "", testsLine(tests), "", "Needs you:", ...(lines.length > 0 ? lines : ["Nothing needs you."])].join("\n");
 }

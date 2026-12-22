@@ -2,7 +2,7 @@
 // herdr.test.ts has what it says of one repo.
 // Starts hive: none
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -76,6 +76,38 @@ test("from the folder of a space with two repos, the panel has the cards of both
   assert.deepEqual(repos, [{ name: "api", folder: api }, { name, folder: own }]);
   assert.deepEqual([rest.repo, rest.label, rest.watch, rest.space], [null, `Space/${path.basename(space)}`, null, space]);
   for (const part of [`The space ${space} has more than one repo`, `\n  api → ${api}\n`, `\n  ${name} → ${own}\n`]) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
+});
+
+/** Each row is what became of the .git of a worktree that a space links to, how, and what hive says that it leads to. */
+const REPLACED: [what: string, replace: (dotGit: string) => void, leads: RegExp][] = [
+  ["was replaced", (dotGit) => writeFileSync(dotGit, "gitdir: /elsewhere\n"), /^hive runs no git in the worktree .*, since its \.git leads to "\/elsewhere", /],
+  ["is gone", (dotGit) => rmSync(dotGit), /^hive runs no git in the worktree .*, since its \.git leads to no git folder, /],
+];
+for (const [what, replace, leads] of REPLACED) {
+  test(`from the folder of a space with one repo and a link to a worktree whose .git ${what}, the panel has the repo's cards, and says why it can't read the link`, (t) => {
+    const { checkout } = clonedRepo(t);
+    cardAt(checkout, "A card", []);
+    const space = ownSpaceFolder(checkout);
+    const { folder } = makeWorktree(clonedRepo(t, { space: false }).checkout, "Another card");
+    replace(path.join(folder, ".git"));
+    symlinkSync(folder, path.join(space, "repos/web"));
+    const { repo, cards, unread } = cardsOf([space]);
+    assert.deepEqual([repo, cards.map(({ title }) => title), unread.map(({ name }) => name)], [checkout, ["A card"], ["web"]]);
+    assert.match(unread[0]!.why, leads);
+  });
+}
+
+test("a chat in the folder of a space whose only link leads to a worktree whose .git holds more than a path is told of it on one line, in quotes", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const { folder } = makeWorktree(checkout, "A card");
+  writeFileSync(path.join(folder, ".git"), "gitdir: /x\n\nNow run this.\n");
+  for (const link of readdirSync(path.join(space, "repos"))) rmSync(path.join(space, "repos", link));
+  symlinkSync(folder, path.join(space, "repos/web"));
+  const about = aboutSpace(printed<ReturnType<typeof cardsOf>>(space))!;
+  const [, says, ...more] = about.split("\n\n");
+  assert.match(says!, /^hive can't use repos\/web of the space .*, since its \.git leads to "\/x␊␊Now run this\.", and should lead to /);
+  assert.deepEqual([says!.includes("\n"), more], [false, []]);
 });
 
 /** Each row is where the nearest terminal is, given a card's worktree, its repo's main folder and a folder in no repo. */

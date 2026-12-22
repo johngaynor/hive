@@ -14,9 +14,10 @@ import { makeWorktree } from "../../src/git/worktree.ts";
 import { clock } from "../../src/agent/resets.ts";
 import { END } from "../../src/factory/factory.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
-import { CLI, LIMIT, test } from "../dispatching.ts";
+import { CLI, LIMIT, dispatchHere, ownHome, test } from "../dispatching.ts";
 import { PLAN_GATE, answered, clonedRepo, copyOfFactory, fakeClaude, newRun, ownSpaceFolder, setEnv, swap, until } from "../fake-claude.ts";
 import { FACTORY, asks } from "../fake-cli.ts";
+import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram } from "../fake-telegram.ts";
 import { kept } from "./notifier-shared.ts";
@@ -126,8 +127,11 @@ function gated(t: TestContext): string {
   return factory;
 }
 
-/** The brief with no cards, and the one account of `fresh`. */
-const nothing = () => ["Agents: 0 working, 0 wait for you, 0 stuck or failed", ...usage(), "", "Needs you:", "Nothing needs you."].join("\n");
+/** The block of Tests in a home folder where no dispatcher runs. */
+const NO_TESTS = ["", "Tests: no dispatcher runs."];
+
+/** The brief with no cards, and the one account of `fresh`, with no dispatcher unless `tests` says otherwise. */
+const nothing = (tests = NO_TESTS) => ["Agents: 0 working, 0 wait for you, 0 stuck or failed", ...usage(), ...tests, "", "Needs you:", "Nothing needs you."].join("\n");
 
 for (const command of ["/brief", "/executive_brief", "/brief@hive_bot", " /executive_brief@hive_bot "]) {
   test(`the paired chat that sends ${JSON.stringify(command)} gets one plain brief, with no buttons`, async (t) => {
@@ -142,6 +146,23 @@ for (const command of ["/brief", "/executive_brief", "/brief@hive_bot", " /execu
     assert.equal(textOf(brief!), nothing());
     assert.equal(brief!.body.reply_markup, undefined);
     assert.doesNotMatch(textOf(brief!), /[|`]/);
+    assert.equal(await notifier.stop(), 130);
+  });
+}
+
+/** Each row is a dispatcher, which has a home folder of its own, and the line of Tests that the brief has then. */
+const DISPATCHERS: [what: string, start: (t: TestContext) => Promise<unknown>, line: string][] = [
+  ["runs", (t) => (ownHome(t, "exit 0"), dispatchHere(t, {})), "Tests: 0 of 1 busy, 0 in queue, 0 rented up"],
+  ["gives no answer", (t) => fakeDispatcher(t, () => {}), "Tests: The dispatcher gave no answer in 5 seconds."],
+];
+for (const [what, start, line] of DISPATCHERS) {
+  test(`with a dispatcher that ${what}, the notifier sends the whole brief, with ${JSON.stringify(line)}`, async (t) => {
+    await start(t); // First, since the rest goes in its home folder.
+    const telegram = fresh(t);
+    const notifier = await startNotifier(t, telegram);
+    telegram.send(PAIRED, "/brief");
+    await until("the brief is sent", () => sentOf(telegram).length === 1, 30);
+    assert.equal(textOf(sentOf(telegram)[0]!), nothing(["", line]));
     assert.equal(await notifier.stop(), 130);
   });
 }
@@ -209,6 +230,7 @@ test("the brief counts the cards of every space's repos and lists those that nee
   assert.deepEqual(textOf(sentOf(telegram)[0]!).split("\n"), [
     "Agents: 0 working, 2 wait for you, 1 stuck or failed",
     ...usage(),
+    ...NO_TESTS,
     "",
     "Needs you:",
     "gave-up: Gave up, is stuck",
@@ -230,6 +252,7 @@ test("Usage has a line for each Claude account, the usual one first: its weekly 
     `me@acme.test: Weekly 40% · ${later()}`,
     "b@acme.test: Weekly –",
     "broken: Claude Code can't say how much is used: no answer",
+    ...NO_TESTS,
     "",
     "Needs you:",
     "Nothing needs you.",
@@ -261,7 +284,7 @@ test("the brief has a button on its own row for each card it lists, by its issue
   cardIn(checkout, "Gave up", FAILED);
   const notifier = await startNotifier(t, telegram);
   const brief = await briefed(telegram);
-  assert.deepEqual(textOf(brief).split("\n").slice(3 + usage().length).map((line) => line.split(":")[0]), ["gave-up", "LAB-12"]);
+  assert.deepEqual(textOf(brief).split("\n").slice(3 + usage().length + NO_TESTS.length).map((line) => line.split(":")[0]), ["gave-up", "LAB-12"]);
   const rows = rowsOf(brief);
   assert.deepEqual(rows.map((row) => row.map(({ text }) => text)), [["gave-up"], ["LAB-12"], ["Help all"]]);
   for (const { callback_data } of rows.flat()) assert.ok(callback_data !== undefined && Buffer.byteLength(callback_data) <= 64, callback_data);
