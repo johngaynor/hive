@@ -1,10 +1,13 @@
-// The hive show, hive factories and hive imports commands. The first two say what
-// a factory, or each space with its factories, holds, for a person. The last
-// fetches what a factory imports, and says where it is.
+// The hive show, hive factories, hive imports and hive expand commands. The first
+// two say what a factory, or each space with its factories, holds, for a person.
+// The third fetches what a factory imports, and says where it is, and the last
+// gives the factory that comes of that.
 
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { expanded, filesIn } from "../factory/expand.ts";
+import { SPEC, readFactory } from "../factory/factory.ts";
 import type { Factory } from "../factory/factory.ts";
 import { fetchImport, readImports } from "../factory/imports.ts";
 import type { SpaceListing } from "../space/space.ts";
@@ -28,6 +31,15 @@ export function fetchImports(folder: string): void {
   }
   if (problems.length > 0) fail(`${folder}'s imports can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
   else say(lines.length === 0 ? `${folder} imports nothing.` : lines.join("\n"));
+}
+
+/** What hive expand says of the factory in `folder`: where it is expanded to, with which files, and its factory.yaml there, or that it extends nothing. It throws a FactoryError when a card couldn't go through it. */
+export function expandedText(folder: string): string {
+  const plain = expanded(folder);
+  readFactory(plain); // One that extends nothing may be broken too, or not be there.
+  if (plain === folder) return `${folder} extends nothing, so a card goes through it as it is.`;
+  const files = filesIn(plain).map((file) => `  ${file}`);
+  return [`${folder} expands to ${plain}, with these files:`, ...files, "", readFileSync(path.join(plain, SPEC), "utf8").trimEnd()].join("\n");
 }
 
 export function show(factory: Factory): string {

@@ -8,10 +8,12 @@ export const USAGE = `Usage:
   hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, its own factories and hive's,
                               and what is wrong with any that can't be used. With --json, for a program, with each usable factory's graph
   hive imports <factory>      Fetch what a factory imports and print where it is
+  hive expand <factory>       Print the factory that a card gets from one that imports
   hive space new <name> --repo <main folder> [--factory <factory>] [--dry-run] [--json]
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
                               the factory, hive:default when none is given. Each check is made first, and a refusal writes nothing.
-                              With --dry-run, say what would be written and write nothing. With --json, for a program
+                              With --dry-run, say what would be written and write nothing of the space, though hive may still fetch
+                              and expand a factory that imports, in ~/.hive/sources and ~/.hive/expanded. With --json, for a program
   hive space factory <space> <factory> [--dry-run] [--json]
                               Set the factory that the space's hive.yaml names: a bare name, hive:<name> or space:<name>.
                               The file's comments and other keys stay as they were, and cards under way keep their factory.
@@ -45,6 +47,9 @@ export const USAGE = `Usage:
                               The same in the repo of that name, from the folder of a space with several repos,
                               for a card with no such label. The name is that of the repo's link in the space's repos
   hive run <factory> <card>   The same through the factory in this folder, whatever the space names, such as to try one out
+  hive run <factory> <card> --from <folder>
+                              The same, for a factory in ~/.hive/expanded, with the folder of the factory that it was expanded from,
+                              which hive then names as the card's. hive prints this for the sub-issues of a card
   hive answer <text>          In a card's worktree, answer what its run asks you,
                               or tell a step that failed or stopped what to do differently
   hive resume                 In a card's worktree, pick up its run, such as at a step that failed
@@ -102,7 +107,8 @@ export const USAGE = `Usage:
   hive compute                Show the vCPU-hours that the tests used, by machine and by repo, and what they would cost to rent
   hive log                    Sum up the log of the repo you are in: for each step its runs, minutes and dollars, then how often
                               a card was sent back from each step to an earlier one, a step asked you and a run of the tests failed,
-                              each with on how many cards
+                              each with on how many cards.
+                              In the folder of a space with several repos, do so for each of them
   hive log --repo <name>      The same for the repo of that name, from the folder of a space with several repos.
                               The name is that of the repo's link in the space's repos
   hive watch                  Watch every card of the repo you are in, and its pull request, until you stop it.

@@ -10,9 +10,9 @@
 // every worktree, so no card's agent has it in its checkout, and it is read
 // again each time. A space's folder is also the place to run hive from: when the
 // space has one repo, hive there acts on that repo, and when it has several, hive
-// watch and hive watching there are for each. A CLAUDE.md in the space's folder says how its
-// repos relate. Every step of its repos' cards is given its text, with the
-// space's name and folder and each repo's, read as each step starts.
+// watch, hive watching and hive log there are for each. A CLAUDE.md in the space's
+// folder says how its repos relate. Every step of its repos' cards is given its
+// text, with the space's name and folder and each repo's, read as each step starts.
 
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -21,6 +21,7 @@ import { parse } from "yaml";
 import { HiveError, saidBy } from "../error.ts";
 import { parseDesigns } from "../repo/design.ts";
 import type { Designs } from "../repo/design.ts";
+import { expanded } from "../factory/expand.ts";
 import { FactoryError, graphOf, readFactory } from "../factory/factory.ts";
 import type { FactoryGraph } from "../factory/factory.ts";
 import { checkoutOf, git } from "../git/git.ts";
@@ -152,13 +153,19 @@ export function spaceOfRepos(folder: string): SpaceOfRepos | null {
   return repos.length > 1 ? { space, repos } : null;
 }
 
-/** The space whose folder is `folder`, with each of its repos once, by the first of its links, for a watch of them all, or null when spaceOfRepos would give null or all the links lead to one repo. A repo that can't be opened is no missing one here: it throws a HiveError that names each such repo and says why, unless it is all that the space has. */
-export function reposToWatch(folder: string): SpaceOfRepos | null {
+/** A repo of a space, by the first of its links and its main folder, with why it can't be opened, as `closed`, or null when it can. */
+export interface RepoOrClosed {
+  name: string;
+  main: string;
+  closed: string | null;
+}
+
+/** The space whose folder is `folder`, with each of its repos once, by name, also one that can't be opened, or null when `folder` is no space's folder or the space has fewer than two such repos. Links that lead to no repo don't count. */
+export function severalOrClosed(folder: string): { space: string; repos: RepoOrClosed[] } | null {
   const space = spaceAt(folder);
   if (space === null) return null;
   const seen = new Set<string>();
-  const repos: SpaceOfRepos["repos"] = [];
-  const closed: string[] = [];
+  const repos: RepoOrClosed[] = [];
   // Not linksOf, which leaves out a repo that can't be opened when its link's name starts with a dot.
   for (const link of linkNames(space)) {
     const main = ifThere(() => realpathSync.native(path.join(space, "repos", link)));
@@ -166,15 +173,23 @@ export function reposToWatch(folder: string): SpaceOfRepos | null {
     seen.add(main);
     try {
       git(main, "rev-parse", "--show-toplevel");
-      repos.push({ name: link, main });
+      repos.push({ name: link, main, closed: null });
     } catch (error) {
-      const why = whyClosed(main, error);
-      if (why !== null) closed.push(`  ${link}: ${why}`);
+      const closed = whyClosed(main, error);
+      if (closed !== null) repos.push({ name: link, main, closed });
     }
   }
-  if (repos.length + closed.length < 2) return null;
+  return repos.length < 2 ? null : { space, repos };
+}
+
+/** What severalOrClosed gives, for a watch of all the repos. It throws a HiveError that names each repo that can't be opened and says why. */
+export function reposToWatch(folder: string): SpaceOfRepos | null {
+  const several = severalOrClosed(folder);
+  if (several === null) return null;
+  const { space, repos } = several;
+  const closed = repos.flatMap(({ name, closed }) => (closed === null ? [] : [`  ${name}: ${closed}`]));
   if (closed.length > 0) throw new HiveError(`hive can't open these repos of the space ${path.basename(space)}, so it starts a watch for none:\n${closed.join("\n")}`);
-  return { space, repos };
+  return { space, repos: repos.map(({ name, main }) => ({ name, main })) };
 }
 
 /** Why the repo in `main`, where git failed with `error`, can't be opened, or null when there is no repo there. */
@@ -406,7 +421,7 @@ export function factoryOf(checkout: string): string {
 export function factoryOfSpace(space: string): string {
   const { name, folder, own } = factoryIn(space);
   try {
-    readFactory(folder);
+    readFactory(expanded(folder));
   } catch (error) {
     if (own && error instanceof FactoryError) throw new HiveError(`The factory ${name} that the space names is the space's own, and hive uses none of its own in its place.\n${error.message}`);
     throw error;
@@ -480,7 +495,7 @@ export function listSpaces(): SpaceListing[] {
       const entry: FactoryListing = { name, whose, folder, called: whoseFactory(folder), used: uses?.folder === folder };
       if (whose === "space" && shipped.includes(name)) entry.hides = true;
       try {
-        entry.graph = graphOf(readFactory(folder));
+        entry.graph = graphOf(readFactory(expanded(folder)));
       } catch (error) {
         if (!(error instanceof FactoryError)) throw error;
         entry.problems = error.problems;
