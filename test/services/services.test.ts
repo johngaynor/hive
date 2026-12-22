@@ -36,7 +36,14 @@ test("the Compose file leaves each host port to Docker, checks each service's he
   assert.equal(web.image, "node:22");
   assert.deepEqual(web.ports, [{ target: 3000, host_ip: "127.0.0.1" }]);
   assert.equal(web.working_dir, "/app");
-  assert.deepEqual(web.volumes, [{ type: "bind", source: "/repos/shop", target: "/app" }]);
+  assert.deepEqual(
+    web.volumes,
+    [
+      { type: "bind", source: "/repos/shop", target: "/app" },
+      { type: "bind", source: "/repos/shop/.git", target: "/app/.git", read_only: true },
+    ],
+    "it can write the checkout, but not its .git",
+  );
   assert.deepEqual(web.command, ["sh", "-c", "npm run dev"]);
   assert.deepEqual(web.depends_on, { db: { condition: "service_healthy" } });
   assert.deepEqual(web.healthcheck.test.slice(0, 3), ["CMD", "node", "-e"]);
@@ -102,7 +109,7 @@ for (const [shape, said] of PS_SHAPES) {
   });
 }
 
-test("the Compose file runs a command's setup first, sets env over a recipe's own, takes a version, and keeps a $ from Compose", () => {
+test("the Compose file runs a command's setup first, sets env over a recipe's own, takes a version, and keeps a $ from Compose, also one in the checkout's path", () => {
   const { services } = parseHiveFile(
     [
       "services:",
@@ -111,7 +118,11 @@ test("the Compose file runs a command's setup first, sets env over a recipe's ow
       "  api: {recipe: command, command: node server.js, port: 8080, health: /health, setup: npm ci && npm run migrate, env: {PORT: 8080, HOME_DIR: $HOME}, depends_on: [db, cache]}",
     ].join("\n"),
   );
-  const { services: compose } = parse(composeFile(services, "/repos/shop", ["127.0.0.1"]));
+  const { services: compose } = parse(composeFile(services, "/repos/$shop", ["127.0.0.1"]));
+  assert.deepEqual(
+    compose.api.volumes.map(({ source }: { source: string }) => source),
+    ["/repos/$$shop", "/repos/$$shop/.git"],
+  );
   assert.equal(compose.db.image, "postgres:16");
   assert.deepEqual(compose.db.environment, { POSTGRES_PASSWORD: "secret", POSTGRES_DB: "shop" });
   assert.equal(compose.cache.image, "redis:7.4");

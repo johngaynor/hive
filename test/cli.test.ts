@@ -619,7 +619,10 @@ for (const [what, yaml, address, listed, ports, note] of SERVICES) {
     const { services } = parse(stdout); // All of it is the Compose file, with the list as comments.
     assert.deepEqual(Object.fromEntries(Object.entries(services).map(([name, service]) => [name, (service as { ports: unknown }).ports])), ports);
     assert.equal(stderr, "", "this Mac has the address, so nothing is said of it");
-    assert.deepEqual(services.web.volumes, [{ type: "bind", source: checkout, target: "/app" }]);
+    assert.deepEqual(services.web.volumes, [
+      { type: "bind", source: checkout, target: "/app" },
+      { type: "bind", source: path.join(checkout, ".git"), target: "/app/.git", read_only: true },
+    ]);
   });
 }
 

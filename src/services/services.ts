@@ -240,7 +240,7 @@ function isAmong(address: string, those: string[]): boolean {
   return list.check(address, family(address));
 }
 
-/** The Compose file that runs the services, with the command services in `checkout`. A command service's port is published on each of `hosts`, and a data service's, such as Postgres with its known password, on `LOOPBACK` alone, so that no other device can reach it. Each host port is left to Docker. */
+/** The Compose file that runs the services, with the command services in `checkout`, all of which they can write but its .git. A command service's port is published on each of `hosts`, and a data service's, such as Postgres with its known password, on `LOOPBACK` alone, so that no other device can reach it. Each host port is left to Docker. */
 export function composeFile(services: Services, checkout: string, hosts: string[]): string {
   // So that hive can tell which checkout a stack is for, also once the run that brought it up is gone.
   const labels = { [WORKTREE_LABEL]: literal(checkout) };
@@ -270,7 +270,11 @@ export function composeFile(services: Services, checkout: string, hosts: string[
         {
           image: CATALOG.command.image,
           working_dir: "/app",
-          volumes: [{ type: "bind", source: literal(checkout), target: "/app" }],
+          volumes: [
+            { type: "bind", source: literal(checkout), target: "/app" },
+            // Else code in the container could have .git lead to a git folder of its own, whose config has hive's git run a program on the host.
+            { type: "bind", source: literal(path.join(checkout, ".git")), target: "/app/.git", read_only: true },
+          ],
           command: ["sh", "-c", literal(run)],
           ...(Object.keys(service.env).length === 0 ? {} : { environment: literalEnv(service.env) }),
           ports: ports(service.port, hosts),
