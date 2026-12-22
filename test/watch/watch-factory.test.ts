@@ -18,11 +18,11 @@ const PLANNED = [handoff("plan", "build")];
 /** A card that a watch started and that stands at build, through a factory that was plain then, and has come to extend an import since. */
 function extendedSince(t: TestContext) {
   const card = watched(t, PLANNED, [asks]);
-  const { repo, sha, commit } = sharedDefault(t, (shared) => writeFileSync(path.join(shared, "made-for"), t.name), { ownHome: false }); // So that no two tests, which share a home, have the same commit.
+  const { repo, sha, commitFactory } = sharedDefault(t, (shared) => writeFileSync(path.join(shared, "made-for"), t.name), { ownHome: false }); // So that no two tests, which share a home, have the same commit.
   const factory = copyOfFactory(t);
   saveRun({ ...readRun(card.folder)!, factory, byWatch: true });
   strict(factory, sha);
-  return { ...card, repo, sha, commit, factory };
+  return { ...card, repo, sha, commitFactory, factory };
 }
 
 /** Checks that the run has gone through build, in what `factory` expanded to, with its hand-offs from before. */
@@ -49,9 +49,11 @@ test("a pass saves a card that waits for you with what its factory has come to e
 });
 
 test("a card whose factory has come to expand to one without its step stays as it was, with that in the list, and goes on once that has the step", async (t) => {
-  const { folder, calls, watch, factory, sha, commit } = extendedSince(t);
-  const spec = "factories/default/factory.yaml";
-  const without = commit((work) => writeFileSync(path.join(work, spec), readFileSync(path.join(work, spec), "utf8").replace(/\bbuild\b(?!\.md)/g, "make")));
+  const { folder, calls, watch, factory, sha, commitFactory } = extendedSince(t);
+  const without = commitFactory((shared) => {
+    const spec = path.join(shared, "factory.yaml");
+    writeFileSync(spec, readFileSync(spec, "utf8").replace(/\bbuild\b(?!\.md)/g, "make"));
+  });
   strict(factory, without);
   const before = readFileSync(runFile(folder), "utf8");
   const [status] = await pass(watch);
