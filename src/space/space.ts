@@ -60,12 +60,13 @@ export function repoOfSpace(folder: string): string | null {
 
 /** What a repo is picked for, with the command that names the repo. */
 const NAMING = { card: 'hive run --repo <name> "<card>"', routine: "hive do --repo <name> <routine>" };
-export type PickedFor = keyof typeof NAMING;
+/** One of those in NAMING, or for any other command, what the repo is picked for in words, such as `LAB-12's card`, and the command that names the repo. */
+export type PickedFor = keyof typeof NAMING | { called: string; naming: string };
 
 /**
- * The checkout or main folder of the repo to start a card in, or do a routine
- * on, from `folder`, or null when `folder` is in no checkout and is no space's
- * folder. In a checkout, and in the folder of a space with one repo, it is that
+ * The checkout or main folder of the repo to start a card in, do a routine on,
+ * or do what else `what` says, from `folder`, or null when `folder` is in no
+ * checkout and is no space's folder. In a checkout, and in the folder of a space with one repo, it is that
  * repo, and in the folder of a space with several, the one that `name` is a link
  * to, or with no `name`, the one that the card's issue is for by its `Repo/`
  * label. `readIssue` gives that issue, or null when the card is none whose labels
@@ -90,7 +91,10 @@ export async function pickRepo(folder: string, what: PickedFor, name?: string, r
   if (repos.length > 1) {
     if (name === undefined) {
       const issue = await readIssue();
-      if (issue === null) throw new HiveError(`The space ${called} has several repos, so hive can't tell which one this ${what} is for:\n${listOf(repos)}\nName the repo: ${NAMING[what]}`);
+      if (issue === null) {
+        const { called: meant, naming } = typeof what === "string" ? { called: `this ${what}`, naming: NAMING[what] } : what;
+        throw new HiveError(`The space ${called} has several repos, so hive can't tell which one ${meant} is for:\n${listOf(repos)}\nName the repo: ${naming}`);
+      }
       return repoByLabel(issue, called, repos).folder;
     }
     const named = repos.find(({ links }) => links.includes(name));
