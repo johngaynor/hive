@@ -5,9 +5,9 @@
 // safe, and refuses any other spelling of them. It also refuses what reaches
 // the keychain, and a command that asks to run outside the sandbox. And it
 // refuses a git command, in or out of the sandbox, that could read a file
-// outside the card's folder, such as by `--pathspec-from-file` or `-F`, or write
-// what it prints to a file, by `--output`, and a `git commit` that skips the
-// repo's commit hooks, by `--no-verify` or `-n`.
+// outside the card's folder, such as by `--pathspec-from-file`, `-F` or `-O`, or
+// write what it prints to a file, by `--output`, and a `git commit` that skips
+// the repo's commit hooks, by `--no-verify` or `-n`.
 //
 // It is given the session's folder, the git folder that the folder had as the
 // session began, and the card's branch when it may push one, as `--folder=`,
@@ -787,8 +787,11 @@ const TOO_MANY = "This command names too many commands within others for hive to
  *
  * `output`, of the commands in WRITES, writes a file rather than reads one. It
  * has no value here, so that not even `-` is let through, which git takes as
- * the name of a file. `log` and `show` name no options that take the next word:
- * one skipped wrongly would let an `--output` through.
+ * the name of a file. Those commands name no options that take the next word:
+ * one skipped wrongly, as the `-S` of `--author -S`, would let an `--output`, an
+ * `-O` or a path through. Those that do are among the ones that take only the
+ * rest of their word, so that an `O` in it isn't taken for `-O`. `-O` itself
+ * isn't here, since its file may be one in the card's folder.
  */
 const READS: Record<string, { long: [name: string, value: boolean][]; short: string; bare?: string; next: string; attached: string; longValues: string[] }> = {
   add: { long: [["pathspec-from-file", true]], short: "", next: "", attached: "", longValues: [] },
@@ -816,14 +819,14 @@ const READS: Record<string, { long: [name: string, value: boolean][]; short: str
     ],
     short: "",
     next: "",
-    attached: "",
+    attached: "SGIUMCBXl",
     longValues: [],
   },
-  log: { long: [["output", false]], short: "", next: "", attached: "", longValues: [] },
-  show: { long: [["output", false]], short: "", next: "", attached: "", longValues: [] },
+  log: { long: [["output", false]], short: "", next: "", attached: "SGIUMCBXlLn", longValues: [] },
+  show: { long: [["output", false]], short: "", next: "", attached: "SGIUMCBXlLn", longValues: [] },
 };
 
-/** The commands of git that write what they print to a file with `--output`. */
+/** The commands of git that write what they print to a file with `--output`, and that read a file for the order of a diff with `-O`. */
 const WRITES = ["diff", "log", "show"];
 
 /** git's options before its command that point it at other folders or settings, or at other programs: each refused as a word of its own, with `=`, or attached. */
@@ -841,6 +844,7 @@ const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as word
 const NO_SKIPPED_HOOKS = "Commit without `--no-verify` or `-n`, so that the repo's commit hooks run, and fix what a hook names";
 const IN_WORKTREE = "git diff compares only what is in the card's folder: name paths inside it, as in `git diff HEAD~1 -- src`";
 const NO_OUTPUT = "git writes its output to no file here: leave out `--output`, and read what git prints";
+const ORDER_IN_WORKTREE = "git reads a file for the order of a diff only in the card's folder: give `-O` a relative path inside it, as in `git diff -Oorder.txt`, with no `cd` before it in the command";
 const WRITTEN_OUT = "Write each word out where git could take it as an option: a path with a folder or a name first, as in `./*.ts` or `src/*.ts`, a commit by its name or hash, and an option by its full name, with no variable or substitution in its place";
 const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
 
@@ -860,7 +864,7 @@ function realPath(from: string, written: string): string | null {
   return at;
 }
 
-/** Whether a word that git diff takes as a path names something outside the card's folder, or could. */
+/** Whether a word that git takes as a path, as git diff does or as the file of `-O`, names something outside the card's folder, or could. */
 function outside(word: Word, place: Place, cwd: string): boolean {
   if (/[$`]/.test(word.raw) || word.inner.length > 0 || /[*?[]/.test(word.raw) || /\{[^}]*(,|\.\.)[^}]*\}/.test(word.raw)) return true;
   if (word.text.startsWith("/") || word.text.startsWith("~")) return true;
@@ -873,10 +877,10 @@ function outside(word: Word, place: Place, cwd: string): boolean {
   }
 }
 
-/** git's commands whose only option in READS writes a file. */
+/** git's commands whose only option in READS writes a file. Their `-O` reads one, but only an option can hold it, and `gitReadsIn` refuses a brace expansion in one. */
 const WRITES_ONLY = new Set(["log", "show"]);
 
-/** Whether git, whose words start at `from`, has a brace expansion that could make an option that reads a file or skips the repo's commit hooks: in any word of a command that READS has such an option for, or else up to git's command, where it could make another word the command. `last` is where the last word with one is. A brace can make `--output` only in a word that starts with one or has one in an option's name, which `gitReadsIn` refuses for `log` and `show`. */
+/** Whether git, whose words start at `from`, has a brace expansion that could make an option that reads a file or skips the repo's commit hooks: in any word of a command that READS has such an option for, or else up to git's command, where it could make another word the command. `last` is where the last word with one is. A brace can make `--output` or `-O` only in a word that starts with one, or in an option, by its name or among its letters, which `gitReadsIn` refuses for `log` and `show`. */
 function bracesFrom(words: Word[], from: number, last: number): boolean {
   let at = from;
   while (at < words.length && words[at]!.text.startsWith("-")) at += TAKES_NEXT.includes(words[at]!.text) ? 2 : 1;
@@ -929,7 +933,7 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
   };
   const args = rest.slice(at + 1);
   for (let i = 0; i < args.length; i++) {
-    const { text, expands } = args[i]!;
+    const { text, expands, braces } = args[i]!;
     // A word that the shell could make into an option, as a glob that a file named `-F…` matches.
     if (expands && /^[*?[{$`<>]/.test(text)) return `${WRITTEN_OUT}.`;
     // An option whose name the shell makes up, which could be `--output`, as `--out{put,}=x` is.
@@ -947,9 +951,16 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
       return why(long);
     }
     if (/^-[^-]/.test(text)) {
+      if (braces) return `${NO_BRACES}.`; // It could make an `-O`, as `-p{S,Ox}` does.
       for (let j = 1; j < text.length; j++) {
         const letter = text[j]!;
         if (reads.bare?.includes(letter)) return why("no-verify");
+        if (letter === "O" && WRITES.includes(sub.text)) {
+          // Its file is the rest of the word, or else the next word, which is still read as any other: this `-O` could be the value of the option before it.
+          const file = j === text.length - 1 ? args[i + 1] : { ...args[i]!, text: text.slice(j + 1) };
+          if (moved || (file !== undefined && outside(file, place, cwd))) return `${ORDER_IN_WORKTREE}.`;
+          break;
+        }
         if (reads.short.includes(letter)) {
           const value = text.slice(j + 1) === "" ? args[i + 1]?.text : text.slice(j + 1);
           if (value === "-") break;
@@ -1338,9 +1349,9 @@ const MOVES = new Set(["cd", "pushd", "popd"]);
  * folder, write what it prints to a file or skip the repo's commit hooks, or
  * could, or null when the guard sees nothing in it that does. `moved` is
  * whether a command before it may have left the folder that the hook was told
- * of, so that a path of git diff can't be judged from there. `set` is whether a
- * variable was set for the shell that runs the command, which hands it on to
- * git.
+ * of, so that a path of git diff, or the file of `-O`, can't be judged from
+ * there. `set` is whether a variable was set for the shell that runs the
+ * command, which hands it on to git.
  */
 function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, set = false): string | null {
   const left = moved || wordsOf(tokens).some((word) => MOVES.has(path.basename(word.text)));
@@ -1562,19 +1573,21 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * `sh -c`, `env` or a substitution, it refuses a git that could read a file
  * outside the card's folder: by `--pathspec-from-file`, `-F`/`--file`,
  * `-t`/`--template` or `--no-index`, in any spelling but with `-` for stdin; by
- * a `git diff` of a path outside the folder; by a brace expansion, which could
- * make any of these; with stdin from a file; or with `-C`, `-c`, `--git-dir`,
- * `--work-tree`, `--config-env`, `--exec-path` or a variable before it. It also
+ * a `git diff` of a path outside the folder; by the `-O` of `git log`, `git show`
+ * or `git diff` with such a path; by a brace expansion, which could make any of
+ * these; with stdin from a file; or with `-C`, `-c`, `--git-dir`, `--work-tree`,
+ * `--config-env`, `--exec-path` or a variable before it. It also
  * refuses a `git log`, `git show` or `git diff` that writes what it prints to a
  * file, by `--output` in any spelling, with `-` too, or by an option whose name
  * the shell makes up, and a `git commit` that skips the repo's commit hooks, by
  * `--no-verify` or `-n` in any spelling. It doesn't see all that: not an option
- * that a variable or a substitution hides, nor a git that is run by a program
- * or a word of the shell that isn't in RUNS_ANOTHER, such as `flock`, `trap` or
- * a `for x do` with no `;`. There, the sandbox is what keeps hive's own files in
- * git's folders. Every other git runs in the sandbox as it is. Then
- * it takes the commands that run outside the sandbox only on their own, in the
- * forms that it knows.
+ * that a variable, a substitution or an odd form of the shell hides, nor a git
+ * that is run by a program or a word of the shell that isn't in RUNS_ANOTHER,
+ * such as `flock`, `trap` or a `for x do` with no `;`, nor a change of folder
+ * but by one of MOVES before the git. There, the sandbox is what keeps hive's
+ * own files in git's folders, but it keeps few other files from being read.
+ * Every other git runs in the sandbox as it is. Then it takes the commands that
+ * run outside the sandbox only on their own, in the forms that it knows.
  */
 export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
