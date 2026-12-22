@@ -188,6 +188,8 @@ interface Word {
   expands: boolean;
   /** Whether it is the file of a redirection, as the `x` of `2>x`, and so no word of the command. The text after a `<<<` isn't one, since a shell runs it as a command. Nor is a `!`, since zsh reads `>!` as `>|`, and the file is the word after it. */
   target: boolean;
+  /** Whether the shell would make several words of it by a brace expansion, as of `src/{a,b}.ts`, or could. */
+  braces: boolean;
   /** The commands that its substitutions run. */
   inner: string[];
 }
@@ -233,9 +235,26 @@ export function lex(command: string): Token[] {
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
   let word: Word | null = null;
   let i = 0;
+  let open: boolean[] = []; // The unquoted braces open in the word, each with whether it has had a `,` or `..`.
+  let dotAt = -1; // How long the word's `raw` was after its last unquoted dot.
   const current = (): Word => {
-    word ??= { kind: "word", text: "", raw: "", quoted: false, expands: false, target: false, inner: [] };
+    if (word === null) {
+      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, target: false, braces: false, inner: [] };
+      open = [];
+      dotAt = -1;
+    }
     return word;
+  };
+  /** Marks the word when an unquoted character, which isn't added to it yet, ends a brace expansion. */
+  const brace = (w: Word, char: string) => {
+    if (char === "{") open.push(false);
+    else if (char === "," || (char === "." && dotAt === w.raw.length)) {
+      if (open.length > 0) open[open.length - 1] = true;
+    } else if (char === "}") {
+      if (open.at(-1) === true) w.braces = true;
+      else if (open.length > 1) open.pop(); // The last one stays open, since bash passes over the first `}` of `{a},b}`.
+    }
+    if (char === ".") dotAt = w.raw.length + 1;
   };
   const end = () => {
     if (word !== null) {
@@ -378,6 +397,7 @@ export function lex(command: string): Token[] {
     } else {
       const w = current();
       if ("*?[{~".includes(char)) w.expands = true;
+      brace(w, char);
       w.text += char;
       w.raw += char;
       i++;
@@ -536,6 +556,7 @@ const TAKES_NEXT = ["--namespace", "--super-prefix", "--attr-source", "--shallow
 const WORDS_FROM_ELSEWHERE = new Set(["xargs", "parallel", "find"]);
 
 const NO_FILE = "git reads no message from a file here: give it with `-m 'a message'`, or on stdin, as in `-F - <<'EOF'`";
+const NO_BRACES = "Write each word out, with no braces for the shell to expand, as in `git add src/a.ts src/b.ts`";
 const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
 const IN_WORKTREE = "git diff compares only what is in the card's folder: name paths inside it, as in `git diff HEAD~1 -- src`";
 const NO_OUTPUT = "git writes its output to no file here: leave out `--output`, and read what git prints";
@@ -571,6 +592,38 @@ function outside(word: Word, place: Place, cwd: string): boolean {
   }
 }
 
+/** git's commands whose only option in READS writes a file. */
+const WRITES_ONLY = new Set(["log", "show"]);
+
+/** Whether git, whose words start at `from`, has a brace expansion that could make an option that reads a file: in any word of a command that READS has such an option for, or else up to git's command, where it could make another word the command. `last` is where the last word with one is. A brace can make `--output` only in a word that starts with one or has one in an option's name, which `gitReadsIn` refuses for `log` and `show`. */
+function bracesFrom(words: Word[], from: number, last: number): boolean {
+  let at = from;
+  while (at < words.length && words[at]!.text.startsWith("-")) at += TAKES_NEXT.includes(words[at]!.text) ? 2 : 1;
+  const sub = words[at];
+  if (sub !== undefined && READS[sub.text] !== undefined && !WRITES_ONLY.has(sub.text)) return last >= from;
+  return words.slice(from, at + 1).some((word) => word.braces);
+}
+
+/** Programs that take a command as text, which can name git in ways that only another reading shows, as in `eval '"git"' …` or `sh -c 'true;git …'`. env does so only with `-S`, but its options aren't told apart, since one can be a value of another or be made by a brace expansion. */
+const TAKES_TEXT = new Set(["eval", "env", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "script", "osascript", "watch", "parallel"]);
+
+/**
+ * Whether a git behind a program in RUNS_ANOTHER, which the words start with,
+ * has such a brace expansion. It goes by the words as they were written, since
+ * `runBy` joins them without their quotes, which can hide one, as in
+ * `--{file=x,date='a b'}`. Behind a program that takes a command as text, any
+ * brace expansion counts once `git` is anywhere in the words, whatever is
+ * around it. That refuses some commands that run no git, since telling them
+ * apart would take reading the text as that program does.
+ */
+function bracesBehind(words: Word[]): boolean {
+  const last = words.findLastIndex((word) => word.braces);
+  if (last < 0) return false;
+  if (words.some((word, at) => path.basename(word.text) === "git" && bracesFrom(words, at + 1, last))) return true;
+  const program = words.findIndex((word) => TAKES_TEXT.has(path.basename(word.text).toLowerCase())); // A Mac's disk usually ignores case.
+  return program >= 0 && last >= program && words.some((word) => /git/i.test(word.text.replace(/\\\n|['"\\]/g, "")));
+}
+
 /** Why a git command, in its words after `git` and its redirections, could read a file outside the card's folder or write what it prints to a file, or null when nothing in it, as it is written, does either. What a variable or a substitution puts later in a word isn't seen. */
 function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, moved: boolean): string | null {
   if (redirs.some((redir) => redir.text.startsWith("<") && !redir.text.startsWith("<<"))) return "git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
@@ -580,6 +633,7 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
     if (ELSEWHERE.some((option) => text.startsWith(option))) return `${PLAIN_GIT}.`;
     at += TAKES_NEXT.includes(text) ? 2 : 1;
   }
+  if (bracesFrom(rest, 0, rest.findLastIndex((word) => word.braces))) return `${NO_BRACES}.`; // Before the loop below, which passes over values.
   const sub = rest[at];
   if (sub === undefined) return null;
   if (sub.expands) return couldBe(sub.raw, Object.keys(READS)) ? `${PLAIN_GIT}, with its command by its plain name.` : null;
@@ -691,6 +745,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): st
       if (why !== null) return why;
     } else if (RUNS_ANOTHER.has(name)) {
       if (WORDS_FROM_ELSEWHERE.has(name) && rest.some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${name}, which gives it words that hive can't see.`;
+      if (bracesBehind(words.slice(first))) return `${NO_BRACES}.`;
       for (const text of runBy(rest)) {
         const why = gitReadsOf(text, place, cwd, moved);
         if (why !== null) return why;
@@ -848,17 +903,18 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * `sh -c`, `env` or a substitution, it refuses a git that could read a file
  * outside the card's folder: by `--pathspec-from-file`, `-F`/`--file`,
  * `-t`/`--template` or `--no-index`, in any spelling but with `-` for stdin; by
- * a `git diff` of a path outside the folder; with stdin from a file; or with
- * `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env`, `--exec-path` or a
- * variable before it. It also refuses a `git log`, `git show` or `git diff` that
- * writes what it prints to a file, by `--output` in any spelling, with `-` too,
- * or by an option whose name the shell makes up. It doesn't see all that: not an
- * option that a variable, a substitution or an odd form of the shell hides, nor
- * a git that is run by a program or a word of the shell that isn't in
- * RUNS_ANOTHER, such as `flock`, `trap` or a `for x do` with no `;`. There, the
- * sandbox is what keeps hive's own files in git's folders. Every other git runs
- * in the sandbox as it is. Then it takes the commands that run outside the
- * sandbox only on their own, in the forms that it knows.
+ * a `git diff` of a path outside the folder; by a brace expansion, which could
+ * make any of these; with stdin from a file; or with `-C`, `-c`, `--git-dir`,
+ * `--work-tree`, `--config-env`, `--exec-path` or a variable before it. It also
+ * refuses a `git log`, `git show` or `git diff` that writes what it prints to a
+ * file, by `--output` in any spelling, with `-` too, or by an option whose name
+ * the shell makes up. It doesn't see all that: not an option that a variable, a
+ * substitution or an odd form of the shell hides, nor a git that is run by a
+ * program or a word of the shell that isn't in RUNS_ANOTHER, such as `flock`,
+ * `trap` or a `for x do` with no `;`. There, the sandbox is what keeps hive's
+ * own files in git's folders. Every other git runs in the sandbox as it is. Then
+ * it takes the commands that run outside the sandbox only on their own, in the
+ * forms that it knows.
  */
 export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
