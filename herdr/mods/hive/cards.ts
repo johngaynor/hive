@@ -28,7 +28,8 @@ import { routines } from "../../../src/routine/routine.ts";
 import { readRuns } from "../../../src/runner/runs.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
 import { HiveError } from "../../../src/error.ts";
-import { repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
+import { linkedRepos, repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
+import type { OtherRepo } from "../../../src/space/space.ts";
 import { checkoutOf } from "../../../src/git/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
@@ -191,20 +192,20 @@ export interface Dispatcher {
 
 /**
  * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, its watch, and the command that starts a card there, once its issue's name is added at the end.
- * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no repo, there is none of these, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
+ * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no repo, there is none of these, and `noRepo` says why when the folder that decided is that of a space with several repos or none. `repos` has the name and main folder of each repo when that space has several, for a chat to be told, and is null otherwise.
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is.
  */
-export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null } {
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null; repos: OtherRepo[] | null } {
   const spaces = folders.map(oneRepoOf);
   const space = folders.find((_, i) => spaces[i] !== null) ?? null;
   const none = { repo: null, label: null, cards: [], watch: null, start: null, space };
   for (const [i, folder] of folders.entries()) {
-    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null };
+    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null, repos: null };
     const found = spaces[i];
-    if (found?.repo) return { ...cardsIn(found.repo), space, noRepo: null };
-    if (found) return { ...none, noRepo: found.noRepo };
+    if (found?.repo) return { ...cardsIn(found.repo), space, noRepo: null, repos: null };
+    if (found) return { ...none, noRepo: found.noRepo, repos: severalReposOf(folder) };
   }
-  return { ...none, noRepo: null };
+  return { ...none, noRepo: null, repos: null };
 }
 
 /** Of a space's folder, its one repo, or why it has none, which hive says as a HiveError. Null when the folder is no space's. */
@@ -214,6 +215,17 @@ function oneRepoOf(folder: string): { repo: string; noRepo: null } | { repo: nul
     return repo === null ? null : { repo, noRepo: null };
   } catch (error) {
     if (error instanceof HiveError) return { repo: null, noRepo: error.message };
+    throw error;
+  }
+}
+
+/** Of a space's folder, its repos, by name, when it has several, a repo that is linked twice counting once. Null when it has one or none, or when they can't be read, which oneRepoOf says. */
+function severalReposOf(space: string): OtherRepo[] | null {
+  try {
+    const repos = linkedRepos(space);
+    return repos.length > 1 ? repos.map(({ name, folder }) => ({ name, folder })) : null;
+  } catch (error) {
+    if (error instanceof HiveError) return null;
     throw error;
   }
 }
