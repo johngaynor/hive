@@ -124,7 +124,7 @@ test("when 13 runs of 11 queues wait and a machine that fails each at once joins
 
   const mini = await joins(t, dispatcher);
   await until("each has gone back", () => didIn(home).filter((line) => line.endsWith(`: Back in the queue: ${WHY}`)).length === 13, 60);
-  await setTimeout(1500); // mini has asked for another.
+  await setTimeout(1500); // mini normally asks for another within that, once it has looked at its tools.
   assert.deepEqual(ranOn(mini.home).sort(), [...cards.map(({ name }) => name), "r", "r", "r"].sort(), "none goes there twice");
   for (const { said } of cards) await until("it says so", () => said().endsWith(BACK));
   assert.equal(didFor(home, "a-card").filter((line) => line === `a-card: Back in the queue: ${WHY}`).length, 10);
@@ -141,7 +141,7 @@ test("a run that went back goes to the same machine again once no other could ta
   const mini = await joins(t, dispatcher);
   const b = startNamed(t, "b");
   await until("b goes back", () => b.said().endsWith(BACK));
-  await setTimeout(1500); // mini has asked for another.
+  await setTimeout(1500); // mini normally asks for another within that, once it has looked at its tools.
   assert.deepEqual(ranOn(mini.home), ["b"], "it waits for this Mac, which is busy");
   switchOff(home);
   assert.equal(await b.ended, 7, b.said());
@@ -196,7 +196,7 @@ for (const [what, comesBack, lease] of KILLED) {
     remember();
     if (!comesBack) setEnv(t, "NODE_OPTIONS", `--require ${path.join(home, "nowhere.cjs")}`); // So that each worker that the dispatcher starts from now on dies at once.
     const killed = Date.now();
-    process.kill(ownWorker(), "SIGKILL"); // mini is free, and waits for a run.
+    process.kill(ownWorker(), "SIGKILL"); // mini is free, and normally waits for a run by now.
     if (comesBack) {
       await until("b runs on this Mac again", () => hasBegun(home, "b"));
       await finish(b, home);
@@ -225,7 +225,7 @@ for (const [why, before, hasTried, after] of UNFIT) {
     const dispatcher = await dispatchHere(t, { lease: 2 * LIMIT }); // Longer than the test waits for anything.
     const mini = await joins(t, { home, said: dispatcher.said });
     mini.put("just", `while [ "$1" = --version ] && [ -e "$HOME/looks" ]; do sleep 0.05; done\n${FAILS}`);
-    put(mini.home, "looks"); // So that mini, which looks at its tools after b, asks for no run before this is gone.
+    put(mini.home, "looks"); // So that mini, which looks at its tools after b, asks for no run while this is there, but for 10 seconds at most, since it gives up looking then.
     const b = startNamed(t, "b");
     await until("b goes back", () => b.said().includes(BACK));
     await until("b has tried this Mac", () => hasTried(home, b.said()));
@@ -233,6 +233,7 @@ for (const [why, before, hasTried, after] of UNFIT) {
     setEnv(t, "NODE_OPTIONS", `--require ${path.join(home, "nowhere.cjs")}`); // So that each worker that the dispatcher starts from now on dies at once.
     process.kill(ownWorker(), "SIGKILL");
     await until("this Mac's worker has gone", () => dispatcher.said().includes("has died"));
+    assert.deepEqual(ranOn(mini.home), ["b"], "mini hasn't got b again while this Mac's worker was there");
     after(home);
     take(mini.home, "looks");
     await until("b ends", () => b.process.exitCode !== null);
