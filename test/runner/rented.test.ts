@@ -4,14 +4,14 @@
 
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test as anyTest } from "node:test";
 import type { TestContext } from "node:test";
 import { HOST, PROTOCOL, ask } from "../../src/runner/reach.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
-import { costOf, openTimes, savedTimes, timesAt } from "../../src/runner/rented.ts";
-import type { UpTime } from "../../src/runner/rented.ts";
+import { costAt, costOf, openTimes, savedAt, savedTimes, timesAt } from "../../src/runner/rented.ts";
+import type { Stretch, Times, UpTime } from "../../src/runner/rented.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { AGAIN, LIMIT, NAMED, dispatchHere, hasBegun, letEnd, otherComputer, ownHome, startNamed, startWorker, tokenOf, until } from "../dispatching.ts";
 import type { Computer, Named, Working } from "../dispatching.ts";
@@ -27,29 +27,155 @@ type Look = [minute: number, isThere: boolean, price: number | null | undefined]
 /** mini is there from one minute to another, a look at each, at that price. */
 const during = (from: number, to: number, price: number | null | undefined): Look[] => Array.from({ length: to - from + 1 }, (_, i) => [from + i, true, price]);
 
-/** Each row is the looks at mini, and then the minute since when it is up with its cost, or null when it has no time. */
-const LOOKS: [what: string, looks: Look[], up: [since: number, cost: number] | null][] = [
-  ["is up since it connected, and costs the hours since then times its price", during(3, 33, 2), [3, 1]],
-  ["that is gone for just under 5 minutes has been up all along", [...during(0, 10, 6), [14.99, false, 6], [14.99, true, 6]], [0, 1.499]],
-  ["that is gone for 5 minutes is up since it is back", [...during(0, 10, 6), [15, true, 6]], [15, 0]],
-  ["that is gone has the cost that it had when it was last heard from", [...during(0, 10, 6), [14, false, 6]], [0, 1]],
-  ["that is still gone after 5 minutes has no time any more", [...during(0, 10, 6), [15, false, 6]], null],
-  ["whose dispatcher's computer slept for an hour is up since that woke", [...during(0, 10, 6), [70, true, 6], [71, true, 6]], [70, 0.1]],
-  ["that gets its first price late costs that from when it connected", [...during(0, 29, null), [30, true, 2]], [0, 1]],
-  ["that gets its first price while it is gone costs that from when it connected", [...during(0, 30, null), [32, false, 2]], [0, 1]],
-  ["whose price changes while it is up costs the sum at both", [...during(0, 30, 2), ...during(30, 60, 4)], [0, 3]],
-  ["whose price changes while it is gone costs the old one until it was last heard from", [...during(0, 30, 2), [32, false, 4], [34, true, 4], ...during(35, 60, 4)], [0, 3]],
-  ["whose price changed while it was gone, and that is seen only once it is back, costs the old one until it was last heard from", [...during(0, 30, 2), [34, true, 4], ...during(35, 60, 4)], [0, 3]],
-  ["whose price was taken away and set again isn't counted for the time between", [...during(0, 30, 2), ...during(30, 60, null), ...during(60, 90, 4)], [0, 3]],
-  ["whose price is taken away keeps what it cost", [...during(0, 30, 2), ...during(30, 60, null)], [0, 1]],
-  ["keeps its price while the prices can't be read", [...during(0, 30, 2), ...during(31, 60, undefined)], [0, 2]],
+/** A line of mini's in ~/.hive/rented.jsonl: from which minute to which, its price for an hour and its cost. */
+type Line = [from: number, to: number, price: number, cost: number];
+
+const lineOf = ({ name, from, to, price, cost }: Stretch, began = 0): Line => {
+  assert.equal(name, "mini");
+  return [(Date.parse(from) - began) / MINUTE, (Date.parse(to) - began) / MINUTE, price, Number(cost.toFixed(6))];
+};
+
+/** Each row is the looks at mini, then the minute since when it is up with its cost, or null when it has no time, and the lines that it got. */
+const LOOKS: [what: string, looks: Look[], up: [since: number, cost: number] | null, lines: Line[]][] = [
+  ["is up since it connected, and costs the hours since then times its price", during(3, 33, 2), [3, 1], []],
+  ["that is gone for just under 5 minutes has been up all along", [...during(0, 10, 6), [14.99, false, 6], [14.99, true, 6]], [0, 1.499], []],
+  ["that is gone for 5 minutes is up since it is back", [...during(0, 10, 6), [15, true, 6]], [15, 0], [[0, 10, 6, 1]]],
+  ["that is gone has the cost that it had when it was last heard from", [...during(0, 10, 6), [14, false, 6]], [0, 1], []],
+  ["that is still gone after 5 minutes has no time any more", [...during(0, 10, 6), [15, false, 6], [16, false, 6]], null, [[0, 10, 6, 1]]],
+  ["with no price that is gone for 5 minutes gets no line", [...during(0, 10, null), [15, false, null]], null, []],
+  ["whose price changed while it was gone for 5 minutes had the old one", [...during(0, 10, 6), [15, false, 12]], null, [[0, 10, 6, 1]]],
+  ["whose dispatcher's computer slept for an hour is up since that woke", [...during(0, 10, 6), [70, true, 6], [71, true, 6]], [70, 0.1], [[0, 10, 6, 1]]],
+  ["that gets its first price late costs that from when it connected", [...during(0, 29, null), [30, true, 2]], [0, 1], []],
+  ["that gets its first price while it is gone costs that from when it connected", [...during(0, 30, null), [32, false, 2]], [0, 1], []],
+  ["whose price changes while it is up costs the sum at both", [...during(0, 30, 2), ...during(30, 60, 4)], [0, 3], [[0, 30, 2, 1]]],
+  ["whose price changes twice at one moment gets no line for the one between", [...during(0, 30, 2), [30, true, 3], ...during(30, 60, 4)], [0, 3], [[0, 30, 2, 1]]],
+  ["whose price changes and that then leaves gets a line for each price", [...during(0, 30, 2), ...during(30, 60, 4), [65, false, 4]], null, [[0, 30, 2, 1], [30, 60, 4, 2]]],
+  ["whose price changes while it is gone costs the old one until it was last heard from", [...during(0, 30, 2), [32, false, 4], [34, true, 4], ...during(35, 60, 4)], [0, 3], [[0, 30, 2, 1]]],
+  ["whose price changed while it was gone, and that is seen only once it is back, costs the old one until it was last heard from", [...during(0, 30, 2), [34, true, 4], ...during(35, 60, 4)], [0, 3], [[0, 30, 2, 1]]],
+  ["whose price was taken away and set again isn't counted for the time between", [...during(0, 30, 2), ...during(30, 60, null), ...during(60, 90, 4)], [0, 3], [[0, 30, 2, 1]]],
+  ["whose price is taken away keeps what it cost", [...during(0, 30, 2), ...during(30, 60, null)], [0, 1], [[0, 30, 2, 1]]],
+  ["keeps its price while the prices can't be read", [...during(0, 30, 2), ...during(31, 60, undefined)], [0, 2], []],
 ];
 
-for (const [what, looks, up] of LOOKS) {
+for (const [what, looks, up, lines] of LOOKS) {
   anyTest(`a machine ${what}`, () => {
-    const times = looks.reduce<UpTime[]>((before, [minute, isThere, price]) => timesAt(before, minute * MINUTE, isThere ? ["mini"] : [], () => price), []);
+    let times: UpTime[] = [];
+    const ended: Stretch[] = [];
+    for (const [minute, isThere, price] of looks) {
+      const at = timesAt(times, minute * MINUTE, isThere ? ["mini"] : [], () => price);
+      times = at.times;
+      ended.push(...at.ended);
+    }
     const got = times.map((time) => [time.since / MINUTE, Number(costOf(time).toFixed(6))]);
     assert.deepEqual(got, up === null ? [] : [up]);
+    assert.deepEqual(ended.map((line) => lineOf(line)), lines);
+  });
+}
+
+/** It is 09:00 on 14 December, by the local time of wherever the test runs. */
+const NOW = new Date(2026, 11, 14, 9, 0).getTime();
+const at = (daysAgo: number, hour: number) => new Date(2026, 11, 14 - daysAgo, hour, 0).getTime();
+
+/** A line from one moment to another, at $1 an hour, with something else in place of some of it. */
+const line = (from: number, to: number, other: Record<string, unknown> = {}) =>
+  JSON.stringify({ name: "mini", from: new Date(from).toISOString(), to: new Date(to).toISOString(), price: 1, cost: (to - from) / (60 * MINUTE), ...other });
+/** A time of mini's that isn't ended yet, at $2 an hour, which cost $100 before at another price, of which there is a line. */
+const time = (from: number, heard: number): UpTime => ({ name: "mini", since: from, heard, price: 2, from, before: 100 });
+
+/** Each row is the lines of the file, the times that aren't ended, and what all cost today and in the last 7 days. */
+const SUMS: [what: string, lines: string[], times: UpTime[], today: number, week: number][] = [
+  ["no time", [], [], 0, 0],
+  ["a time over midnight, which counts on each day for its part", [line(at(1, 22), at(0, 3))], [], 3, 5],
+  ["a time from 6 days ago", [line(at(6, 0), at(6, 2))], [], 0, 2],
+  ["a time from 7 days ago, which doesn't count", [line(at(7, 10), at(7, 12)), line(at(7, 22), at(6, 0))], [], 0, 0],
+  ["a time over the start of the 7 days, which counts from there", [line(at(7, 23), at(6, 2))], [], 0, 2],
+  ["a time that began before the 7 days and isn't ended yet", [], [time(at(8, 9), NOW)], 18, 2 * (6 * 24 + 9)],
+  ["a time that isn't ended yet beside those that are, also of another machine", [line(at(0, 1), at(0, 2)), line(at(0, 1), at(0, 4), { name: "you@mini-2" })], [time(at(0, 8), NOW)], 6, 6],
+  ["a time that ended while no dispatcher ran, and has no line yet", [], [time(at(1, 23), at(0, 1))], 2, 4],
+  ["a time that has its line already", [line(at(0, 1), at(0, 2), { price: 2, cost: 2 })], [time(at(0, 1), at(0, 2) - 5000)], 2, 2],
+  [
+    "damaged lines, which are left out",
+    ["{", "null", "[]", ...[{ name: undefined }, { name: "my mini" }, { from: "then" }, { to: 5 }, { to: new Date(at(0, 1)).toISOString() }, { price: "1" }, { cost: null }].map((other) => line(at(0, 1), at(0, 2), other)), line(at(0, 1), at(0, 2)), '{"name":"mini"'],
+    [],
+    1,
+    1,
+  ],
+];
+
+for (const [what, lines, times, today, week] of SUMS) {
+  anyTest(`what the rented machines cost today and in the last 7 days, from the files, with ${what}`, (t) => {
+    const home = ownHome(t, "exit 0");
+    mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
+    writeFileSync(path.join(home, ".hive/rented.jsonl"), lines.map((text) => `${text}\n`).join(""));
+    writeFileSync(path.join(home, ".hive/dispatcher/up"), JSON.stringify(times));
+    const cost = costAt(savedAt(NOW, () => 2), NOW);
+    assert.deepEqual([cost.today, cost.week].map((sum) => Number(sum.toFixed(6))), [today, week]);
+  });
+}
+
+/** mini's lines as the file in that home folder has them, by the minute since `began`. */
+function linesOf(home: string, began = 0): Line[] {
+  const file = path.join(home, ".hive/rented.jsonl");
+  return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((text) => lineOf(JSON.parse(text) as Stretch, began)) : [];
+}
+
+anyTest("a dispatcher that was killed between adding a line and saving the times adds no second one, and counts that time once", (t) => {
+  const home = ownHome(t, "exit 0");
+  const file = path.join(home, ".hive/dispatcher/up");
+  mkdirSync(path.dirname(file), { recursive: true });
+  const times = openTimes();
+  times.look(0, ["mini"], () => 60);
+  times.look(6000, ["mini"], () => 60);
+  const before = readFileSync(file, "utf8"); // In which mini was last heard from at 0.
+  times.look(6000, ["mini"], () => 120);
+  assert.deepEqual(linesOf(home), [[0, 0.1, 60, 0.1]]);
+
+  writeFileSync(file, before);
+  const again = openTimes();
+  again.look(12_000, ["mini"], () => 120);
+  assert.deepEqual(linesOf(home), [[0, 0.1, 60, 0.1]]);
+  assert.equal(Number(costOf(again.of("mini")!).toFixed(6)), 0.3);
+  assert.equal(Number(again.cost(12_000).week.toFixed(6)), 0.3);
+});
+
+/**
+ * mini costs $60 an hour for a minute, and then $120 for one. Each row is the files that no one can read or write, by
+ * their names in ~/.hive, and whether that is only until the price changes, or from then on until the dispatcher has
+ * stopped. Then come the lines that mini has once the next dispatcher ran, and what that one says that mini cost.
+ */
+const IN_THE_WAY: [when: string, files: string[], isAtStart: boolean, lines: Line[], next: number][] = [
+  ["can't be read when the dispatcher starts", ["rented.jsonl"], true, [[0, 1, 60, 1], [1, 2, 120, 2]], 3],
+  ["can't be written when a time ends", ["rented.jsonl"], false, [[1, 2, 120, 2]], 2],
+  ["can't be written when a time ends, and nor can the times", ["rented.jsonl", "dispatcher/up.new"], false, [[0, 1, 60, 1], [1, 2, 120, 2]], 3],
+];
+
+for (const [when, files, isAtStart, lines, next] of IN_THE_WAY) {
+  anyTest(`a file of what the rented machines cost that ${when} doesn't end the dispatcher, which counts all of mini's time, and the next one counts $${next}`, (t) => {
+    const home = ownHome(t, "exit 0");
+    mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
+    const block = () => files.forEach((name) => mkdirSync(path.join(home, ".hive", name))); // A folder, which no one can read or write as a file, not even root.
+    const free = () => files.forEach((name) => rmSync(path.join(home, ".hive", name), { recursive: true }));
+    const look = (times: Times, minute: number, price: number) => times.look(minute * MINUTE, ["mini"], () => price);
+    const weekOf = (times: Times) => Number(times.cost(2 * MINUTE).week.toFixed(6));
+    look(openTimes(), 0, 60); // By an earlier dispatcher, whose times this one goes on from.
+    if (isAtStart) block();
+    const times = openTimes();
+    look(times, 1, 60);
+    if (isAtStart) free();
+    else block();
+    look(times, 1, 120);
+    look(times, 2, 120);
+    assert.equal(weekOf(times), 3);
+    assert.equal(times.of("mini")!.since, 0);
+    times.keep(); // As it does when it stops.
+    if (!isAtStart) free();
+
+    const after = openTimes();
+    look(after, 2, 120);
+    assert.equal(weekOf(after), next);
+    look(after, 2, 60);
+    assert.deepEqual(linesOf(home), lines);
+    assert.equal(weekOf(after), next);
   });
 }
 
@@ -123,10 +249,9 @@ const rentedNow = async (): Promise<WorkerState["rented"]> => (await miniNow())?
 
 const setPrices = (home: string, text: string) => writeFileSync(path.join(home, ".hive/dispatcher/prices"), text);
 
-/** A dispatcher in this process with mini connected, which costs $60 an hour, so $1 a minute. `at` sets the clock to that many minutes after mini connected. */
-async function rentedMini(t: TestContext): Promise<{ home: string; port: number; mini: Computer; worker: Working; began: number; at: (minute: number) => void; stop: () => Promise<void> }> {
+/** A dispatcher in this process with mini connected, which costs $60 an hour, so $1 a minute. `at` sets the clock to that many minutes after mini connected, which was at `began`. */
+async function rentedMini(t: TestContext, began = Date.now()): Promise<{ home: string; port: number; mini: Computer; worker: Working; began: number; at: (minute: number) => void; stop: () => Promise<void> }> {
   const home = ownHome(t, NAMED);
-  const began = Date.now();
   t.mock.timers.enable({ apis: ["Date"], now: began }); // The dispatcher is in this process, and all else goes by the real time.
   const { port, stop } = await dispatchHere(t, {});
   setPrices(home, "60 mini\n");
@@ -149,16 +274,16 @@ async function stopWorker({ process: worker, ended }: Working): Promise<void> {
   await until("mini has left", async () => (await miniNow()) === undefined);
 }
 
-/** Each row is for how many minutes mini or the dispatcher is gone, once mini was up for 3, and since when mini is up then, with its cost a minute later. */
-const AWAY: [minutes: number, since: number, cost: number][] = [
-  [4, 0, 8],
-  [6, 9, 1],
+/** Each row is for how many minutes mini or the dispatcher is gone, once mini was up for 3, and since when mini is up then, with its cost a minute later and the lines that it has got. */
+const AWAY: [minutes: number, since: number, cost: number, lines: Line[]][] = [
+  [4, 0, 8, []],
+  [6, 9, 1, [[0, 3, 60, 3]]],
 ];
 
-for (const [minutes, since, cost] of AWAY) {
+for (const [minutes, since, cost, lines] of AWAY) {
   const what = since === 0 ? "has been up all along" : "is up since it is back";
   test(`a machine whose worker is stopped and starts again after ${minutes} minutes ${what}`, async (t) => {
-    const { mini, port, worker, began, at } = await rentedMini(t);
+    const { home, mini, port, worker, began, at } = await rentedMini(t);
     at(3);
     await isUp(began, 0, 3);
     await stopWorker(worker);
@@ -167,6 +292,8 @@ for (const [minutes, since, cost] of AWAY) {
     await until("mini is back", async () => (await rentedNow()) !== undefined);
     at(4 + minutes);
     await isUp(began, since, cost);
+    assert.deepEqual(linesOf(home, began), lines);
+    if (lines.length > 0) assert.equal(statSync(path.join(home, ".hive/rented.jsonl")).mode & 0o777, 0o600, "only the user can read it");
   });
 
   test(`a machine whose dispatcher was off for ${minutes} minutes ${what}`, async (t) => {
@@ -179,8 +306,32 @@ for (const [minutes, since, cost] of AWAY) {
     await until("mini is back", async () => (await rentedNow()) !== undefined);
     at(4 + minutes);
     await isUp(began, since, cost);
+    assert.deepEqual(linesOf(home, began), lines);
   });
 }
+
+test("what the rented machines cost counts each price that a machine had, also once it has none, and is the same for the next dispatcher", async (t) => {
+  const { home, port, began, at, stop } = await rentedMini(t, new Date().setHours(12, 0, 0, 0)); // So that no midnight comes in between.
+  /** Asserts that all cost that much, today as in the last 7 days. */
+  const allCost = async (dollars: number) => {
+    const { today, week } = (await standsHere())!.rentedCost!;
+    assert.deepEqual([today, week].map((sum) => Number(sum.toFixed(3))), [dollars, dollars]);
+  };
+  at(3);
+  await allCost(3);
+  setPrices(home, "120 mini\n");
+  await until("the new price counts", async () => (await rentedNow())?.price === 120);
+  at(5);
+  await allCost(7);
+  setPrices(home, "");
+  await until("mini has no price", async () => (await rentedNow()) === undefined);
+  at(6);
+  await allCost(7);
+  assert.deepEqual(linesOf(home, began), [[0, 3, 60, 3], [3, 5, 120, 4]]);
+  await stop();
+  await dispatchHere(t, {}, port);
+  await allCost(7);
+});
 
 /** Has mini run the tests called "a", which this computer can't take. */
 async function keepMiniBusy(t: TestContext, home: string, mini: Computer): Promise<Named> {
@@ -225,6 +376,7 @@ test("a machine that goes on with its run after the dispatcher was off for 4 min
   await until("mini is back", async () => (await rentedNow()) !== undefined);
   at(8);
   await isUp(began, 0, 3 + 5 * 2);
+  assert.deepEqual(linesOf(home, began), [[0, 3, 60, 3]], "the old price ended, though the dispatcher was off for less than 5 minutes");
   letEnd(mini.home, "a");
   assert.equal(await a.ended, 0, a.said());
 });
