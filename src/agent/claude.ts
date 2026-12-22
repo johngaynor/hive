@@ -61,7 +61,7 @@ export interface SessionSpec {
   doing?: ((text: string) => void) | undefined;
   /** Told once at the start of each wait for a usage limit to reset, which retries within that wait don't start again. */
   waiting?: ((wait: LimitWait) => void) | undefined;
-  /** Whether to note which subagents it has open, for the panel to show on the card's line. */
+  /** Whether to note which subagents it has open, for the watch and the panel to show on the card's line. */
   noteSubagents?: boolean | undefined;
   /** Ends the session, for a hive that goes on after a signal to clean up. Its reason is the signal. */
   stop?: AbortSignal | undefined;
@@ -258,11 +258,11 @@ const startsSubagent = (event: Event | null): event is Event & { tool_use_id: st
   event?.type === "system" && event.subtype === "task_started" && event.task_type === "local_agent" && event.tool_use_id !== undefined;
 
 /**
- * Follows which subagents the session has open, and notes them for the panel,
- * when the spec asks for that. One is open from its `task_started` to the
- * `task_notification` of the same call, whatever its status. The note is taken
- * away when none is open, and when the session ends. A line that is read only
- * after that opens none.
+ * Follows which subagents the session has open, and notes them for the watch and
+ * the panel, when the spec asks for that. One is open from its `task_started` to
+ * the `task_notification` of the same call, whatever its status. The note is
+ * taken away when none is open, and when the session ends. A line that is read
+ * only after that opens none.
  */
 function openSubagents({ folder, noteSubagents: notes }: SessionSpec): Follower {
   /** By the call that started each, in the order they started. */
