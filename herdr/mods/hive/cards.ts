@@ -42,6 +42,7 @@ import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file
 import type { Run } from "../../../src/card/run-types.ts";
 import { readServicesWait } from "../../../src/services/wait.ts";
 import { limitWaitText, readLimitWait } from "../../../src/agent/limit-wait.ts";
+import { readSubagents, subagentsCount, subagentsText } from "../../../src/agent/subagents.ts";
 import { readApp } from "../../../src/services/app.ts";
 import type { AppUrl } from "../../../src/services/app.ts";
 import { isTesting, readTests, testersIn } from "../../../src/runner/tests-report.ts";
@@ -599,15 +600,18 @@ function doing(run: Run, step: string, slicing: boolean): string {
   if (slicing) return "its sub-issues are being made";
   const note = sentFor(run);
   const why = note === undefined ? "" : `, as its pull request ${note.problem}`;
+  const subagents = readSubagents(run.folder);
+  const also = subagents === null ? "" : ` · ${subagentsCount(subagents)}`;
   const tests = readTests(run.folder);
   if (tests === null) {
     const wait = readServicesWait(run.folder);
-    if (wait !== null) return `${step}, ${wait.doing}${why}`;
+    if (wait !== null) return `${step}, ${wait.doing}${why}${also}`;
     const limit = readLimitWait(run.folder);
-    return limit === null ? `${step}${why}` : `${step}, waits for ${limitWaitText(limit)}${why}`;
+    if (limit !== null) return `${step}, waits for ${limitWaitText(limit)}${why}${also}`;
+    return subagents === null ? `${step}${why}` : `${step}, ${subagentsText(subagents)}${why}`;
   }
   const progress = progressOf(run.folder);
-  return `${step}, ${tests.doing}${why}${progress === null ? "" : `: ${progress}`}`;
+  return `${step}, ${tests.doing}${why}${progress === null ? "" : `: ${progress}`}${also}`;
 }
 
 /** What a watch last saw of the card, or null when it has run since. `now` says whether the watch that runs now saw it. */
