@@ -236,13 +236,13 @@ function closing(text: string, start: number, open: string, close: string): numb
 }
 
 /** A `$…` that the shell can make several words of inside double quotes too: `$@`, `$X[@]` of zsh, `$=X`, `$^X` and `$~X` of zsh, and a `${…}` with an `@`, with one of zsh's flags or with `!`, which names another variable, maybe a list. */
-const LISTS = /^\$(?:@|\w+\[\s*[@(]|[=^~]+[\w@*{]|\{[=^~(!])/;
+const LISTS = /^(?:@|\w+\[\s*[@(]|[=^~]+[\w@*{]|\{[=^~(!])/;
 
 /** A `&` and a `>` with only the ends of lines that go on between them: a `&>` in bash, and in zsh the end of a command and a `>`. */
 const JOINED = /&(?:\\\n)+>/y;
 
 /** The end of a line that goes on, and a character that could still be one of the redirection's own just before it: `>\⏎&` is a `>&` in bash. */
-const GOES_ON = /^(?:\\\n)+[<>&|!(-]/;
+const GOES_ON = /^(?:\\\n)+[<>&|!(]/;
 
 /** Whether the target at `i` of a `>&` or a `<&` starts with a `-` that has more after it, as in `2>&--f`. bash takes the `-` alone, as in `2>&-`, and the rest as a word of the command, and zsh takes all of it as the target. */
 function closesEarly(command: string, i: number): boolean {
@@ -309,7 +309,7 @@ export function lex(command: string, guess = false): Token[] {
     if (before !== null && /^\{[^{},]+\}$/.test(before.raw)) unsure("same target"); // `{fd}>x`, whose `{fd}` is a part of the redirection, but not in the bash of a Mac.
     end();
     i += text.length;
-    if (GOES_ON.test(command.slice(i))) throw new Ambiguous();
+    if (GOES_ON.test(command.slice(i)) || (text === "<<" && /^(?:\\\n)+-/.test(command.slice(i)))) throw new Ambiguous();
     const after = command.slice(i, i + 3);
     if (after.startsWith("\\\n")) unsure("same target");
     if (/^!\\\n/.test(after) || (text.includes(">") && /^!(\s|$)/.test(after))) unsure("other target"); // `>! file`, which writes to `file` in zsh and to `!` in bash.
@@ -339,30 +339,31 @@ export function lex(command: string, guess = false): Token[] {
   };
   /** Reads a `$…` at `i` into the word, inside double quotes or outside any. */
   const dollar = (w: Word, inQuotes: boolean) => {
-    const next = command[i + 1];
+    i++;
+    while (command.startsWith("\\\n", i)) i += 2; // The shell joins the lines first, so `$\⏎X` is a `$X`.
+    w.text += "$";
+    w.raw += "$";
+    const next = command[i];
     const lists = LISTS.test(command.slice(i));
     if (lists || (!inQuotes && next !== undefined && /[\w@*#?$!({-]/.test(next))) w.splits = true;
     if (next === "(") {
-      const at = closing(command, i + 2, "(", ")");
-      const inside = command.slice(i + 2, at);
+      const at = closing(command, i + 1, "(", ")");
+      const inside = command.slice(i + 1, at);
       return expansion(w, at + 1, inside.startsWith("(") && inside.endsWith(")") ? inside.slice(1, -1) : inside);
     }
     if (next === "{") {
-      const at = closing(command, i + 2, "{", "}");
-      if (/@|\$[=^~]|\$\{[=^~(!]/.test(command.slice(i, at))) w.splits = true;
+      const at = closing(command, i + 1, "{", "}");
+      if (/@|^\{[=^~(!]|\$[=^~]|\$\{[=^~(!]/.test(command.slice(i, at).replaceAll("\\\n", ""))) w.splits = true;
       return expansion(w, at + 1);
     }
     if (next === "'" && !inQuotes) {
-      let at = i + 2;
+      let at = i + 1;
       while (at < command.length && command[at] !== "'") at += command[at] === "\\" ? 2 : 1;
       if (at >= command.length) throw new Unreadable();
       return expansion(w, at + 1);
     }
     // Bash drops the `$` of `$"…"`, so the word isn't what its text says.
     if (lists || (next !== undefined && /[\w@*#?$!-]/.test(next)) || (next === '"' && !inQuotes)) w.expands = true;
-    w.text += "$";
-    w.raw += "$";
-    i++;
   };
   /** Reads a backtick substitution at `i` into the word. */
   const backtick = (w: Word) => {
@@ -370,6 +371,36 @@ export function lex(command: string, guess = false): Token[] {
     while (at < command.length && command[at] !== "`") at += command[at] === "\\" ? 2 : 1;
     if (at >= command.length) throw new Unreadable();
     expansion(w, at + 1, command.slice(i + 1, at));
+  };
+  /** Reads a heredoc's delimiter at `i`, and whether any of it is quoted. A line that goes on, before it or inside it, doesn't quote it. */
+  const delimiterAt = (): { delimiter: string; quoted: boolean } => {
+    let delimiter = "";
+    let quoted = false;
+    let inDouble = false;
+    for (; i < command.length; i++) {
+      const char = command[i]!;
+      const next = command[i + 1];
+      if (char === "\\" && next === "\n") i++;
+      else if (char === '"') {
+        inDouble = !inDouble;
+        quoted = true;
+      } else if (char === "\\" && next !== undefined && (!inDouble || '$`"\\'.includes(next))) {
+        delimiter += next;
+        quoted = true;
+        i++;
+      } else if (inDouble) delimiter += char;
+      else if (char === "'") {
+        const at = command.indexOf("'", i + 1);
+        if (at < 0) throw new Unreadable();
+        delimiter += command.slice(i + 1, at);
+        quoted = true;
+        i = at;
+      } else if (" \t".includes(char) && delimiter === "" && !quoted) continue;
+      else if (" \t\n;&|()<>".includes(char)) break;
+      else delimiter += char;
+    }
+    if (inDouble || (delimiter === "" && !quoted)) throw new Unreadable();
+    return { delimiter, quoted };
   };
   while (i < command.length) {
     const char = command[i]!;
@@ -411,13 +442,7 @@ export function lex(command: string, guess = false): Token[] {
       const redir = redirect(text);
       if (text === "<<" || text === "<<-") {
         aimed = null; // Its delimiter, which is read here and is no word.
-        while (command[i] === " " || command[i] === "\t") i++;
-        const start = i;
-        while (i < command.length && !" \t\n;&|()<>".includes(command[i]!)) i++;
-        const raw = command.slice(start, i);
-        const delimiter = raw.replace(/['"\\]/g, "");
-        if (delimiter === "") throw new Unreadable();
-        redir.heredoc = { delimiter, body: "", quoted: delimiter !== raw };
+        redir.heredoc = { ...delimiterAt(), body: "" };
         waiting.push(redir);
       }
     } else if (char === "'") {
@@ -1051,7 +1076,7 @@ function guards(command: string): boolean {
   } catch (error) {
     if (names(command, GUARDED)) return true;
     if (!(error instanceof Ambiguous)) return false;
-    // The shell runs it, and a variable could name one of the programs, as in `$GIT push origin main 12>x`, so it is read once more with a guess. One that can't be guessed at is refused. One with a quote that isn't closed is no command that a shell runs, but may be text that `runBy` took out of its quotes.
+    // The shell runs it, and a variable could name one of the programs, as in `$GIT push origin main 12>x`, so it is read once more with a guess. One that can't be guessed at is refused. One that can't be read for another reason, such as a quote that isn't closed, isn't: it is mostly no command, but text that `runBy` took out of its quotes.
     try {
       tokens = lex(command, true);
     } catch (again) {
