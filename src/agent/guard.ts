@@ -557,6 +557,30 @@ function outside(word: Word, place: Place, cwd: string): boolean {
   }
 }
 
+/** Whether git, whose words start at `from`, has a brace expansion that could make an option that reads a file: in any word of a command that READS knows, or else up to git's command, where it could make another word the command. `last` is where the last word with one is. */
+function bracesFrom(words: Word[], from: number, last: number): boolean {
+  let at = from;
+  while (at < words.length && words[at]!.text.startsWith("-")) at += TAKES_NEXT.includes(words[at]!.text) ? 2 : 1;
+  const sub = words[at];
+  if (sub !== undefined && READS[sub.text] !== undefined) return last >= from;
+  return words.slice(from, at + 1).some((word) => word.braces);
+}
+
+/** Whether a git among the words after a program in RUNS_ANOTHER has such a brace expansion. It goes by the words as they were written, since `runBy` joins them without their quotes, which can hide one, as in `--{file=x,date='a b'}`. A word with a space in it is read as the words that it holds, as in `eval 'git commit' …`. */
+function bracesBehind(rest: Word[]): boolean {
+  if (!rest.some((word) => word.braces)) return false;
+  const words = rest.flatMap((word) => {
+    if (!/\s/.test(word.text)) return [word];
+    try {
+      return wordsOf(lex(word.text)).map((inside) => ({ ...inside, braces: inside.braces || word.braces }));
+    } catch {
+      return [word];
+    }
+  });
+  const last = words.findLastIndex((word) => word.braces);
+  return words.some((word, at) => path.basename(word.text) === "git" && bracesFrom(words, at + 1, last));
+}
+
 /** Why a git command, in its words after `git` and its redirections, could read a file outside the card's folder, or null when it can't. */
 function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, moved: boolean): string | null {
   if (redirs.some((redir) => redir.text.startsWith("<") && !redir.text.startsWith("<<"))) return "git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
@@ -566,8 +590,7 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
     if (ELSEWHERE.some((option) => text.startsWith(option))) return `${PLAIN_GIT}.`;
     at += TAKES_NEXT.includes(text) ? 2 : 1;
   }
-  // A brace expansion up to git's command could make another word the command than the one found here.
-  if (rest.slice(0, at + 1).some((word) => word.braces)) return `${NO_BRACES}.`;
+  if (bracesFrom(rest, 0, rest.findLastIndex((word) => word.braces))) return `${NO_BRACES}.`; // Before the loop below, which passes over values.
   const sub = rest[at];
   if (sub === undefined) return null;
   if (sub.expands) return couldBe(sub.raw, Object.keys(READS)) ? `${PLAIN_GIT}, with its command by its plain name.` : null;
@@ -575,7 +598,6 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
   if (reads === undefined) return null;
   const why = (long: string) => (long === "pathspec-from-file" ? `${NO_PATHSPEC_FILE}.` : long === "no-index" ? `${IN_WORKTREE}, without \`--no-index\`.` : `${NO_FILE}.`);
   const args = rest.slice(at + 1);
-  if (args.some((word) => word.braces)) return `${NO_BRACES}.`; // Before the loop, which passes over values.
   for (let i = 0; i < args.length; i++) {
     const { text, expands } = args[i]!;
     // A word that the shell could make into an option, as a glob that a file named `-F…` matches.
@@ -670,6 +692,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false): st
       if (why !== null) return why;
     } else if (RUNS_ANOTHER.has(name)) {
       if (WORDS_FROM_ELSEWHERE.has(name) && rest.some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${name}, which gives it words that hive can't see.`;
+      if (bracesBehind(rest)) return `${NO_BRACES}.`;
       for (const text of runBy(rest)) {
         const why = gitReadsOf(text, place, cwd, moved);
         if (why !== null) return why;
