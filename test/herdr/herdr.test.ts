@@ -45,6 +45,13 @@ function cardAt(checkout: string, name: string, handoffs: Handoff[]) {
   return { folder, run };
 }
 
+/** Has the watches of the repo in `checkout` have done what `texts` say, a line for each, the oldest first, and gives the lines. */
+function watchDid(checkout: string, ...texts: string[]) {
+  const did = texts.map((text, i) => ({ time: `2026-01-05T13:4${i}:00.000Z`, name: "repo", text }));
+  writeFileSync(path.join(checkout, ".git/hive-watch.jsonl"), did.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  return did;
+}
+
 /** What cards.ts prints when it is given these folders. */
 const printed = <Read = object>(...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as Read & { dispatcher: Dispatcher; notifier: Notifier };
 
@@ -656,7 +663,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, repos: null, across: null, unread: [], watches: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, repos: null, across: null, unread: [], watches: null, did: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
 test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
@@ -666,8 +673,8 @@ test("from the folder of a space with one repo, the panel has all that it has fr
   const space = ownSpaceFolder(checkout);
   assert.deepEqual(cardsOf([space]), { ...cardsOf([checkout]), space });
   assert.equal(cardsOf([checkout]).space, null);
-  const { repos, cards } = cardsOf([space]);
-  assert.deepEqual([repos, cards.map(({ repo }) => repo)], [null, [null]], "it names no repo, as there is only one");
+  const { repos, cards, did } = cardsOf([space]);
+  assert.deepEqual([repos, cards.map(({ repo }) => repo), did], [null, [null], null], "it names no repo, as there is only one");
   const routines = printed<{ routines: Routines }>(space).routines;
   assert.equal(routines.running.length, 1);
   assert.deepEqual(routines, printed<{ routines: Routines }>(checkout).routines);
@@ -843,8 +850,8 @@ function failGit(t: TestContext, checkout: string, args: string, says: string): 
   commands(t, { git: `case "$(pwd -P) $*" in "${checkout} --no-replace-objects ${args}"*) echo '${says}' >&2; exit 128 ;; esac\nPATH="${PATH}" exec git "$@"` });
 }
 
-/** Each row is why the cards of the repo api can't be read, how it comes to that, given its main folder, why the panel says that is, whether git opens the repo, and whether its watch can still be read, which then runs. When git doesn't open it, the space has one repo that opens. */
-const UNREAD: [what: string, make: (t: TestContext, api: string) => void, why: RegExp, opens: boolean, watched?: true][] = [
+/** Each row is why the cards of the repo api can't be read, how it comes to that, given its main folder, why the panel says that is, whether git opens the repo, whether its watch can still be read, which then runs, and whether what its watches did can't be read either. When git doesn't open it, the space has one repo that opens. */
+const UNREAD: [what: string, make: (t: TestContext, api: string) => void, why: RegExp, opens: boolean, watched?: boolean, lost?: true][] = [
   ["whose watch's lock can't be read", (_, api) => mkdirSync(path.join(api, ".git/hive-watch.lock")), /^EISDIR: /, true], // No file, so it can't be read.
   [
     "whose watch ps can't look for",
@@ -865,28 +872,39 @@ const UNREAD: [what: string, make: (t: TestContext, api: string) => void, why: R
     true,
     true,
   ],
+  [
+    "whose folder for hive's files git can't name",
+    (t, api) => failGit(t, api, "rev-parse --path-format=absolute --git-common-dir", "fatal: It is broken."),
+    /^fatal: It is broken\.$/,
+    true,
+    false,
+    true,
+  ],
   ["whose .git is damaged", (_, api) => rmSync(path.join(api, ".git/HEAD")), /^fatal: not a git repository/, false],
   ["that git refuses to open, as for its owner", (t, api) => failGit(t, api, "", "fatal: detected dubious ownership"), /^fatal: detected dubious ownership$/, false],
 ];
-for (const [what, make, why, opens, watched] of UNREAD) {
-  test(`from the folder of a space with two repos, one ${what} leaves the cards of the other, and the panel names it and says why`, (t) => {
+for (const [what, make, why, opens, watched, lost] of UNREAD) {
+  test(`from the folder of a space with two repos, one ${what} leaves the cards of the other and what its watch did, and the panel names it and says why`, (t) => {
     const { checkout } = clonedRepo(t);
     const space = ownSpaceFolder(checkout);
     const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
     cardAt(own, "A card", []);
     cardAt(api, "Another card", []);
+    const [apiDid, ownDid] = [watchDid(api, "The watch started"), watchDid(own, "The watch started")];
     make(t, api);
-    const { repo, repos, label, watch, watches, start, cards, unread } = printed<ReturnType<typeof cardsOf>>(space);
+    const { repo, repos, label, watch, watches, did, start, cards, unread } = printed<ReturnType<typeof cardsOf>>(space);
     assert.deepEqual(cards.map(({ title }) => title), ["A card"]);
     assert.deepEqual(unread.map(({ name }) => name), ["api"]);
     assert.match(unread[0]!.why, why);
     if (opens) {
       const name = path.basename(path.dirname(checkout));
       assert.deepEqual([repo, repos?.map(({ name }) => name), label, watch, start], [null, ["api", name], `Space/${path.basename(space)}`, null, START]);
+      assert.deepEqual(did, [...(lost ? [] : apiDid.map((line) => ({ ...line, repo: "api" }))), ...ownDid.map((line) => ({ ...line, repo: name }))]);
       return assert.deepEqual(watches, [watched ? { name: "api", running: true, why: null } : { name: "api", running: null, why: unread[0]!.why }, { name, running: false, why: null }]);
     }
     const alone = cardsOf([own]);
     assert.deepEqual([repo, repos, label, watch, watches, start], [own, null, alone.label, alone.watch, null, alone.start], "the rest is as with that one repo");
+    assert.deepEqual([did, watch!.did], [null, ownDid]);
   });
 }
 
@@ -898,6 +916,7 @@ test("from the folder of a space with three repos, of which git can't open one a
   const admin = clonedRepo(t, { space: false }).checkout;
   symlinkSync(admin, path.join(space, "repos/admin"));
   cardAt(own, "A card", []);
+  const [, apiDid, ownDid] = [admin, api, own].map((repo) => watchDid(repo, "The watch started")) as [object[], object[], object[]];
   rmSync(path.join(admin, ".git/HEAD"));
   const read = () => {
     const { repo, repos, cards, unread, across } = printed<ReturnType<typeof cardsOf>>(space);
@@ -909,7 +928,8 @@ test("from the folder of a space with three repos, of which git can't open one a
   assert.deepEqual(read(), { ...two, unread: [["admin", "fatal"]] }, "only one that git can't open");
   mkdirSync(path.join(api, ".git/hive-watch.lock")); // No file, so it can't be read.
   assert.deepEqual(read(), { ...two, unread: [["admin", "fatal"], ["api", "EISDIR"]] });
-  const { watches } = printed<ReturnType<typeof cardsOf>>(space);
+  const { watches, did } = printed<ReturnType<typeof cardsOf>>(space);
+  assert.deepEqual(did, [...apiDid.map((line) => ({ ...line, repo: "api" })), ...ownDid.map((line) => ({ ...line, repo: name }))], "without the one that git can't open");
   assert.deepEqual(watches!.map(({ name, running, why }) => [name, running, why?.split(":")[0]]), [["admin", null, "fatal"], ["api", null, "EISDIR"], [name, false, undefined]], "by name, also the one that git can't open");
 });
 
@@ -1081,6 +1101,19 @@ for (const [what, file, runs, did] of DONE) {
     assert.deepEqual(printed().dispatcher.did, did);
   });
 }
+
+test("from the folder of a space with two repos, the panel has what the watches of both did, each repo's the newest first and with its name, and in one of them only that one's, with no name", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+  const apiDid = watchDid(api, "The watch started", "Has the latest main").toReversed();
+  const ownDid = watchDid(own, "The watch started", "The watch stopped").toReversed();
+  const name = path.basename(path.dirname(checkout));
+  const { did, watch } = printed<ReturnType<typeof cardsOf>>(space);
+  assert.deepEqual([did, watch], [[...apiDid.map((line) => ({ ...line, repo: "api" })), ...ownDid.map((line) => ({ ...line, repo: name }))], null]);
+  const alone = cardsOf([own, space]);
+  assert.deepEqual([alone.did, alone.watch!.did], [null, ownDid]);
+});
 
 /** A line of the record of routines as one ends, and one on what became of its card. */
 const ends = (id: string, more: object = {}) => `${JSON.stringify({ time: "2026-01-05T13:40:00.000Z", id, name: "flaky-tests", passed: 7, failed: 3, problem: null, ...more })}\n`;

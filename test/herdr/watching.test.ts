@@ -304,6 +304,54 @@ for (const [what, did, dispatched, clicks, listed, none] of CHOSEN) {
   });
 }
 
+/** What the watches of a space's two repos did, as cards.ts gives it: by repo, and then the newest first. */
+const LONG = "orders-and-everything-that-goes-with-them";
+const SPACE_DID = [
+  { ...DID[0], repo: "api" },
+  { ...DID[1], repo: "api" },
+  { time: new Date(2026, 0, 5, 14, 25).toISOString(), name: "LAB-7", text: "pr is done", repo: LONG },
+  { time: new Date(2026, 0, 5, 13, 40).toISOString(), name: LONG, text: "The watch started", repo: LONG },
+];
+/** Each line of the list then, the newest first across both and the dispatcher, with the repo whose watch did it. */
+const SPACE_LISTED: [words: string[], repo: string | null][] = [
+  [["14:31", "LAB-2", "api", "Merged, ", "#29", ". Its worktree and branch are gone."], "api"],
+  [["14:25", "LAB-7", LONG, "pr is done"], LONG],
+  [["14:20", "LAB-2", "Started on mini-1"], null],
+  [["14:02", "api", "api", "The watch started"], "api"],
+  [["13:50", "mini-3", "Vanished: the connection to its worker broke"], null],
+  [["13:40", LONG, LONG, "The watch started"], LONG],
+];
+/** Each row is whether each repo has a watch, or why that can't be read, and whether the dispatcher runs. */
+const SPACE_RUNS: [api: boolean | string, long: boolean | string, dispatching: boolean][] = [
+  [true, true, false],
+  [true, false, true],
+  [false, true, false],
+  [false, false, true],
+  ["EISDIR", true, false],
+];
+for (const [api, long, dispatching] of SPACE_RUNS) {
+  test(`in the folder of a space with two repos, the tab lists what the watch of each did, with its repo's name as a tag, and dims a line while its own service is off: ${JSON.stringify({ api, long, dispatching })}`, async (t) => {
+    const watches = watchesOf({ api, [LONG]: long });
+    const { draw } = await tab(t, { repo: null, watch: null, noRepo: NO_REPO, watches, did: SPACE_DID, dispatcher: { ...(dispatching ? DISPATCHES : IDLE), did: DISPATCHED } });
+    const shows = (listed: typeof SPACE_LISTED) => {
+      const { ids } = draw();
+      assert.equal(ids.has(`services-did-line-${listed.length}`), false);
+      for (const [i, [words, repo]] of listed.entries()) {
+        const line = ids.get(`services-did-line-${i}`);
+        assert.deepEqual([read(line).texts.map(({ text }) => text), fileOf(line)], [words, `mods/hive/${repo === null ? "queue" : "eye"}.svg`]);
+        const runs = repo === null ? dispatching : (repo === "api" ? api : long) === true;
+        assert.equal("alpha" in line ? line.alpha : undefined, runs ? undefined : 0.45, words.join(" "));
+        assert.equal(ids.get(`services-did-repo-${i}`)?.tip, repo ?? undefined, "hovering the tag says the repo's whole name");
+      }
+    };
+    shows(SPACE_LISTED);
+    for (const [choice, listed] of [["watch", SPACE_LISTED.filter(([, repo]) => repo !== null)], ["dispatcher", SPACE_LISTED.filter(([, repo]) => repo === null)], ["both", SPACE_LISTED]] as const) {
+      draw().ids.get(`services-show-${choice}`).click({}, context());
+      shows(listed);
+    }
+  });
+}
+
 /** Each row is what the panel read when there is nothing to start or stop, all that the tab says then, and the colours of the row's dot and of what is below it, if anything. */
 const NOTHING: [what: string, at: object, words: string[], dot: string, below?: string][] = [
   ["there is no repo", { repo: null, cards: [], watch: null }, ["no repo", "Open a terminal in a repo to watch it."], "dim", "muted"],
