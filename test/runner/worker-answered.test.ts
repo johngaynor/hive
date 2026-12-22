@@ -53,15 +53,20 @@ test("a worker notes when the dispatcher last answered it, while it waits for a 
 
 test("a worker that can't write the note does a run all the same, and goes on after it", async (t) => {
   const home = ownHome(t, NAMED);
-  const { said } = await dispatchHere(t, { hold: 1000, lease: 3000 });
+  const { said } = await dispatchHere(t, { hold: 1000, lease: 15_000 }); // A heartbeat has a third of the lease to be answered. With a short one, a busy machine that stalls for a second makes the worker say that the dispatcher can't be reached.
   const a = await keepBusy(t, home);
+  let heartbeats = 0;
+  const net = await network(t, portOf(home), (text) => {
+    if (/^POST \/takes\/[^/]+\/heartbeat/.test(text)) heartbeats++;
+    return text;
+  });
   const mini = otherComputer(t, tokenOf(home));
   mkdirSync(noteIn(mini.home)); // No file can take the place of a folder.
-  const worker = startWorker(mini, portOf(home), "mini");
+  const worker = startWorker(mini, net.port, "mini");
   await until("it takes runs", () => said().includes(TAKES));
   const b = startNamed(t, "b");
   await until("b runs there", () => hasBegun(mini.home, "b"));
-  await setTimeout(3000); // Until some heartbeats have been answered.
+  await until("a heartbeat has been answered", () => heartbeats >= 2); // The next one goes out only once the first is dealt with.
   await finish(b, mini.home);
   assert.ok(b.said().endsWith(`${runsOn("mini")}b is done\n`), b.said());
   assert.equal(worker.process.exitCode, null);
