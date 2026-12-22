@@ -1,0 +1,123 @@
+// Starts hive: none
+// The Rented tab: what rented.ts says of each kind of dispatcher, what the tab
+// draws of that, to the character, and when it reads.
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { rentedNow } from "../../herdr/mods/hive/rented.ts";
+import { OWN } from "../../src/runner/reach.ts";
+import type { WorkerState } from "../../src/runner/reach.ts";
+import { setEnv } from "../fake-claude.ts";
+import { fakeDispatcher } from "../fake-dispatcher.ts";
+import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
+
+const worker = (name: string, more: Partial<WorkerState> = {}): WorkerState => ({ name, state: "idle", why: null, since: 5, checkout: null, isConnected: true, ...more });
+const RENTED = { price: 0.357, since: 5, cost: 0.77 };
+const COST = { today: 4.2, week: 11.05 };
+
+/** Each row is the status and the state that the dispatcher answers with, and what rented.ts gives then, or the reason it fails with. */
+const DISPATCHERS: [what: string, status: number, state: object, gives: object | RegExp][] = [
+  ["has a rented machine, one with no price, and a rented one that has gone", 200, { workers: [worker(OWN), worker("mini-2", { rented: RENTED }), worker("mini-1"), worker("mini-3", { state: "unreachable", isConnected: false })], waiting: [], rentedCost: COST }, { machines: [{ name: "mini-2", ...RENTED }], cost: COST }],
+  ["has no rented machine", 200, { workers: [worker(OWN), worker("mini-1")], waiting: [], rentedCost: COST }, { machines: [], cost: COST }],
+  ["is of an older hive, which doesn't say what they cost", 200, { workers: [worker(OWN)], waiting: [] }, { machines: [], cost: null }],
+  ["is of a hive so old that it can't say how its machines stand", 404, {}, /^The dispatcher is of an older hive, so it can't say which machines run the tests\./],
+  ["refuses the token", 401, {}, /^The dispatcher didn't say how its machines stand\. It answered with 401\.$/],
+];
+for (const [what, status, state, gives] of DISPATCHERS) {
+  test(`rented.ts gives ${gives instanceof RegExp ? "the reason" : "what it says of the rented machines"} when the dispatcher ${what}`, async (t) => {
+    await fakeDispatcher(t, (to) => to.writeHead(status).end(JSON.stringify(state)));
+    if (gives instanceof RegExp) await assert.rejects(rentedNow(), (error: Error) => gives.test(error.message));
+    else assert.deepEqual(await rentedNow(), gives);
+  });
+}
+
+test("rented.ts gives no cost while no dispatcher runs", async (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), "hive-home-"));
+  t.after(() => rmSync(home, { recursive: true }));
+  setEnv(t, "HOME", home);
+  assert.deepEqual(await rentedNow(), { machines: [], cost: null });
+});
+
+const stack = (active: string) => ({ id: "right-body", active, children: [] });
+const says = (data: object) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
+
+/** The tab in a world of its own, with the terminals showing. */
+async function tab() {
+  fakeHerdr();
+  newWorld({ layout: stack("work"), tabs: [{ id: "t1", active: true }] });
+  const { RentedView }: any = await import("../../herdr/mods/hive/rented.js"); // TypeScript takes it for rented.ts, which is beside it.
+  const start = context();
+  const view = new RentedView(start);
+  const see = (cx = context()) => drawn(view.draw(THEME, false, 800, 600, cx));
+  const texts = () => see().texts.map(({ text }) => text);
+  /** Ends the read that goes on. */
+  const answer = async (said: object) => {
+    world.reads.shift()(said);
+    await new Promise(setImmediate);
+  };
+  return { see, texts, answer, timer: start.timers[0]!, timers: start.timers.length };
+}
+
+const GOOD = says({ machines: [{ name: "mini-1", ...RENTED }, { name: "mini-2", ...RENTED }], cost: COST });
+const CANT = "The dispatcher doesn't say what rented machines cost. Start it, or start it again.";
+const REASON = "The dispatcher didn't say how its machines stand. It answered with 401.";
+
+/** Each row is how rented.ts ended, all that the tab says then, and the tooltip of its first line, if any. */
+const DRAWN: [what: string, said: object, texts: string[], tip?: string][] = [
+  ["two machines at 0.357 are up", GOOD, ["2 up · $0.71 an hour · today at least $4.20 · 7 days at least $11.05"]],
+  ["one is up", says({ machines: [{ name: "mini-1", ...RENTED, price: 2 }], cost: { today: 0, week: 1234.5 } }), ["1 up · $2.00 an hour · today at least $0.00 · 7 days at least $1234.50"]],
+  ["none is up", says({ machines: [], cost: COST }), ["0 up · $0.00 an hour · today at least $4.20 · 7 days at least $11.05", "No rented machine is up."]],
+  ["the dispatcher doesn't say", says({ machines: [], cost: null }), [CANT]],
+  ["rented.ts fails", { code: 1, stdout: "", stderr: `file:///stands.ts:51\n\nError: ${REASON}\n    at standsHere` }, [CANT], REASON],
+];
+for (const [what, said, texts, tip] of DRAWN) {
+  test(`the Rented tab says only what is so now, after a read with two machines up, when ${what}, and has nothing to click`, async () => {
+    const it = await tab();
+    world.layout = stack("rented");
+    assert.deepEqual(it.texts(), ["Looking…"]);
+    await it.answer(GOOD);
+    it.timer.tick(context());
+    await it.answer(said);
+    assert.deepEqual(it.texts(), texts);
+    const { ids } = it.see();
+    const line = ids.get("rented-line");
+    assert.equal("tip" in line ? line.tip : undefined, tip); // Any name that isn't there reads as a method of the kit's.
+    assert.deepEqual([...ids].filter(([, element]) => "click" in element).map(([id]) => id), []);
+    assert.deepEqual(world.asked, Array.from({ length: 2 }, () => ["node", ["/home/herdr/mods/hive/rented.ts"]]));
+  });
+}
+
+test("the Rented tab reads as it is opened and then every 15 seconds, but not while another shows or the window is hidden", async () => {
+  const { see, answer, timer, timers } = await tab();
+  const tick = () => timer.tick(context());
+  assert.deepEqual([timers, timer.ms], [1, 15_000]);
+  see();
+  tick();
+  assert.equal(world.asked.length, 0, "the terminals show");
+  world.layout = stack("rented");
+  see();
+  see();
+  assert.equal(world.asked.length, 1, "it was opened");
+  tick();
+  assert.equal(world.asked.length, 1, "it waits for the read that goes on");
+  await answer(GOOD);
+  see();
+  assert.equal(world.asked.length, 1, "it only draws again");
+  world.visible = false;
+  tick();
+  assert.equal(world.asked.length, 1, "the window is hidden");
+  world.visible = true;
+  tick();
+  assert.equal(world.asked.length, 2);
+  await answer(GOOD);
+  world.layout = stack("work");
+  see();
+  tick();
+  assert.equal(world.asked.length, 2, "it was closed");
+  world.layout = stack("rented");
+  see();
+  assert.equal(world.asked.length, 3, "it was opened again");
+});
