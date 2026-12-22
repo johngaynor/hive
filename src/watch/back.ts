@@ -11,7 +11,7 @@ import { isBehind, reviewComments, signedInAs, turnOffAutoMerge, updateBranch } 
 import type { Pull, Review, ReviewComment } from "../git/pulls.ts";
 import { noteDid } from "../card/log.ts";
 import { MOST_TIMES, QUESTION, fixedAt, issuesShown, sentBackTo, sentFor } from "../card/position.ts";
-import { readFactory } from "../factory/factory.ts";
+import { factoryFor } from "../card/run-factory.ts";
 import { savedAt, saveRun } from "../card/run-file.ts";
 import type { Note, Run, Updated } from "../card/run-types.ts";
 import type { IssueName } from "../trackers/tracker.ts";
@@ -283,7 +283,7 @@ function sendBack(watch: Watch, card: Worktree, run: Run, stop?: AbortSignal, ba
   if (back !== undefined) {
     run.handoffs.at(-1)!.note = back.note;
     saveRun(run);
-    noteDid(watch.repo, { name: issueOf(run), text: `Sent back to ${sentBackTo(readFactory(run.factory), run)}, since ${whyBack(back.pull, back.note)}${back.also}`, pull: numberOf(back.pull) });
+    noteDid(watch.repo, { name: issueOf(run), text: `Sent back to ${sentBackTo(factoryFor(run), run)}, since ${whyBack(back.pull, back.note)}${back.also}`, pull: numberOf(back.pull) });
   }
   carryOn(watch, run, free, stop);
   return `${running(card)}${back?.also ?? ""}`;
