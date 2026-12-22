@@ -955,10 +955,22 @@ const GUARDED: [command: string, says: string][] = [
   ["g'i't commit --allow-empty -F ../outside.txt 2>&-#'", "refused"],
   ["sh -c \"true >&-#'\n'; g'i't push origin main\"", "refused"],
   ["sh -c \"true >&-#'\n'; g'i't commit --allow-empty -F ../outside.txt\"", "refused"],
-  // Where no shell can read it, as its heredoc has no end, though bash runs it.
+  // With a heredoc that has no end, where the name alone is enough.
   ["git push origin main <<EOF", "refused"],
   ["gh pr merge 1 <<EOF", "refused"],
   ["sh -c 'gh pr merge 1 <<EOF'", "refused"],
+  // As each shell reads a heredoc with no end, which goes on to the end of the text: what is beside it still runs.
+  ["cat <<E; g\\it commit --allow-empty -F ../outside.txt", "refused"],
+  ["env bash -c 'cat <<E; g\\it commit --allow-empty -F ../outside.txt'", "refused"],
+  ["env bash -c 'cat <<E; g\\it push origin main'", "refused"],
+  ["env bash -c 'cat <<E; g\\it commit --allow-empty -F ../outside.txt\nx'", "refused"],
+  ["bash -c 'cat <<E; \"gi\"t push origin main\nx'", "refused"],
+  // A heredoc whose word is cut at its space, so that the guard finds no end, where the shell does.
+  ["cat <<\"a b\"\n\"\na b\ngit push origin main", "refused"],
+  // A heredoc that an empty line ends.
+  ["cat <<\"\"\nx\n\ng\\it push origin main", "refused"],
+  ["bash -c \"cat <<''\nx\n\ng\\it commit --allow-empty -F ../outside.txt\"", "refused"],
+  ["cat <<''\nrun git push\n\nls", "nothing"],
   // As zsh takes a descriptor before `&>`, and bash an element of an array for one.
   ...WRITES.filter((write) => write.startsWith("&")).map((write): [string, string] => [`git 2${write} /dev/null push origin main`, "refused"]),
   ["git {fd}&>/dev/null push origin main", "refused"],
@@ -1027,6 +1039,9 @@ const GUARDED: [command: string, says: string][] = [
   ["sh -c 'echo x > $(git push origin main)'", "refused"],
   ["bash <<< 'git push origin main'", "refused"],
   ["bash <<< 'git commit -F ../outside.txt'", "refused"],
+  ["bash -s <<< 'git push origin main'", "refused"],
+  // A later word of a shell, which its text can hand on.
+  ["bash -c 'flock l sh -c \"$0\"' 'git push origin main'", "refused"],
   ["2>/dev/null git status --short", "nothing"],
   ["{fd}>/dev/null git status", "nothing"],
   ["git log > log.txt", "nothing"],
@@ -1101,6 +1116,7 @@ const GUARDED: [command: string, says: string][] = [
   ["git show -O../outside.txt", "refused"],
   ["git show -O/etc/hosts", "refused"],
   ["git log -Ooutside-link", "refused"],
+  ["x=<->#'\n'; git log -Olink<1-9> #'", "refused"], // As zsh reads it.
   ["git log -O$HOME/x", "refused"],
   ["git log -U -O../outside.txt", "refused"],
   ["git log -p -O 2>&1 ../outside.txt", "refused"],

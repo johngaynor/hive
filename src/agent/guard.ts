@@ -247,13 +247,14 @@ const isOtherShell = (program: Word) => OTHER_SHELLS.includes(path.basename(prog
 /** Those of the shells that could each read the command in a way of its own: one stands for them all when it has no redirection. */
 const shellsFor = (command: string) => (/[<>]/.test(command) ? SHELLS : SHELLS.slice(0, 1));
 
-/** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. */
+/** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. A heredoc with no end gives null beside its reading: the shell runs what is beside it, but the guard may have missed its end, as when its word has a space in quotes, and taken a command after it for its text. */
 const readingsOf = (command: string) =>
-  shellsFor(command).map((shell) => {
+  shellsFor(command).flatMap((shell) => {
     try {
-      return lex(command, shell);
+      const { tokens, endless } = lex(command, shell);
+      return endless ? [tokens, null] : [tokens];
     } catch (error) {
-      if (error instanceof Unreadable) return null;
+      if (error instanceof Unreadable) return [null];
       throw error;
     }
   });
@@ -261,7 +262,7 @@ const readingsOf = (command: string) =>
 /** A command that a shell can't read, as one with a quote that isn't closed. */
 class Unreadable extends Error {}
 
-const CANT_READ = "hive can't read this command. Write it plainly, with each quote closed.";
+const CANT_READ = "hive can't read this command. Write it plainly, with each quote closed and each heredoc ended.";
 
 /** Whether the command has one of the names in it, which is all that can be told of one that can't be read. */
 const hasName = (command: string, names: string[]) => names.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(command));
@@ -283,10 +284,11 @@ function closing(text: string, start: number, open: string, close: string): numb
   throw new Unreadable();
 }
 
-/** The command in words, operators and redirections, as the shell reads it. */
-function lex(command: string, shell: Shell): Token[] {
+/** The command in words, operators and redirections, as the shell reads it, and whether it has a heredoc with no line that ends it, which goes on to the end of the command. */
+function lex(command: string, shell: Shell): { tokens: Token[]; endless: boolean } {
   const tokens: Token[] = [];
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
+  let endless = false;
   let targetless: Redir | null = null; // The redirection that the next word is the target of.
   let word: Word | null = null;
   let i = 0;
@@ -382,8 +384,9 @@ function lex(command: string, shell: Shell): Token[] {
         const written = command.slice(i).split("\n");
         // The shell takes the tabs, and only tabs, off each line of a `<<-`, its last one too.
         const lines = text === "<<-" ? written.map((line) => line.replace(/^\t+/, "")) : written;
-        const last = lines.indexOf(heredoc!.delimiter);
-        if (last < 0) throw new Unreadable();
+        const found = lines.indexOf(heredoc!.delimiter);
+        if (found < 0) endless = true;
+        const last = found < 0 ? lines.length : found;
         heredoc!.body = lines.slice(0, last).join("\n");
         i += written.slice(0, last + 1).join("\n").length + 1;
       }
@@ -430,7 +433,7 @@ function lex(command: string, shell: Shell): Token[] {
         while (i < command.length && !" \t\n;&|()<>".includes(command[i]!)) i++;
         const raw = command.slice(start, i);
         const delimiter = raw.replace(/['"\\]/g, "");
-        if (delimiter === "") throw new Unreadable();
+        if (delimiter === "" && !/^(''|"")+$/.test(raw)) throw new Unreadable(); // An empty word in quotes has the heredoc end at an empty line.
         redir.heredoc = { delimiter, body: "", quoted: delimiter !== raw };
         waiting.push(redir);
       }
@@ -485,9 +488,8 @@ function lex(command: string, shell: Shell): Token[] {
     }
   }
   end();
-  if (waiting.length > 0) throw new Unreadable();
   while (tokens.length > 0 && tokens.at(-1)!.kind === "op" && (tokens.at(-1) as Op).text === "\n") tokens.pop();
-  return tokens;
+  return { tokens, endless: endless || waiting.length > 0 };
 }
 
 /** The commands among the tokens, each with the words and redirections between two operators. */
@@ -1001,12 +1003,13 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * the shell makes up. It doesn't see all that: not an option that a variable, a
  * substitution or an odd form of the shell hides, nor a git that is run by a
  * program or a word of the shell that isn't in RUNS_ANOTHER, such as `flock`,
- * `trap` or a `for x do` with no `;`, nor a change of folder but by one of MOVES
- * before the git. There, the sandbox is what keeps hive's own files in git's
- * folders, but it keeps few other files from being read. Every other git runs in
- * the sandbox as it is. Then it takes the commands that run outside the sandbox
- * only on their own, in the forms that it knows. Where shells read the command in
- * different ways, it is refused when any of those readings is.
+ * `trap` or a `for x do` with no `;`, nor one that a redirection hides in what
+ * one of OTHER_SHELLS is given under another name, nor a change of folder but by
+ * one of MOVES before the git. There, the sandbox is what keeps hive's own files
+ * in git's folders, but it keeps few other files from being read. Every other git
+ * runs in the sandbox as it is. Then it takes the commands that run outside the
+ * sandbox only on their own, in the forms that it knows. Where shells read the
+ * command in different ways, it is refused when any of those readings is.
  */
 export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };
