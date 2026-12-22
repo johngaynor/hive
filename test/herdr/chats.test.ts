@@ -117,7 +117,7 @@ const ONE_REPO = `This chat is in the folder of the hive space acme, ${SPACE}. I
 const ABOUTS: [what: string, read: object, line: string | null][] = [
   ["a space with one repo", { repo: "/Users/jo/projects/api", space: SPACE, noRepo: null }, ONE_REPO],
   ["a space with several repos", { repo: null, space: SPACE, noRepo: SEVERAL, repos: REPOS }, SEVERAL_REPOS],
-  ["a space that can't be used", { repo: null, space: SPACE, noRepo: NO_REPO }, `This chat is in the folder of the hive space acme, ${SPACE}. hive can't work from there, and says why:\n\n${NO_REPO}`],
+  ["a space that can't be used", { repo: null, space: SPACE, noRepo: NO_REPO, repos: null }, `This chat is in the folder of the hive space acme, ${SPACE}. hive can't work from there, and says why:\n\n${NO_REPO}`],
   ["a folder that is no space's", { repo: "/Users/jo/projects/api", space: null, noRepo: null }, null],
   ["a folder that an older cards.ts said nothing of", { repo: "/Users/jo/projects/api" }, null],
 ];
