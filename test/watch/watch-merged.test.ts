@@ -7,7 +7,7 @@ import type { TestContext } from "node:test";
 import type { Closing } from "../../src/card/run-types.ts";
 import { readDid } from "../../src/card/log.ts";
 import { fileOf, git } from "../../src/git/git.ts";
-import { holdOf, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
+import { holdOf, lockRun, readRun, recordOf, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { ownDesignFolder } from "../../src/repo/design.ts";
@@ -26,6 +26,8 @@ test("a card that merged is cleared away, with its branch and the runs of its te
   const kept = fileOf(folder, "hive-test-results/review-2026-12-19T10-15-03");
   mkdirSync(kept, { recursive: true });
   writeFileSync(path.join(kept, "trace.zip"), "trace");
+  const record = recordOf(folder);
+  assert.ok(record.isThere());
   const merged: string[] = [];
   watch.on.merged = (card) => merged.push(card);
   gh.set({ [BRANCH]: ghPull({ state: "MERGED", headRefOid: git(folder, "rev-parse", "HEAD") }) });
@@ -34,6 +36,7 @@ test("a card that merged is cleared away, with its branch and the runs of its te
   assert.deepEqual(didOf(checkout), ["a-card: Merged, #1. Its worktree and branch are gone."]);
   assert.equal(readDid(checkout)[0]!.pull, "#1");
   assert.equal(existsSync(folder), false);
+  assert.equal(record.isThere(), false, "hive's record of its run goes too");
   assert.equal(existsSync(kept), false, "the runs that hive kept go with the worktree");
   assert.equal(git(checkout, "branch", "--list", BRANCH), "");
   assert.ok(existsSync(checkout));

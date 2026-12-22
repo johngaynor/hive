@@ -1,10 +1,11 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { holdOf, readRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { ghPull } from "../fake-claude.ts";
-import { BRANCH, CONFLICT, FAILED, LISTED, MERGES_ITSELF, ON, TURN_OFF, URL, commitFiles, idle, opened, reviewAt, turnOn, watched } from "../fake-watch.ts";
+import { BRANCH, CONFLICT, FAILED, LISTED, MERGES_ITSELF, ON, TURN_OFF, URL, commitFiles, detach, idle, opened, reviewAt, runFile, turnOn, watched } from "../fake-watch.ts";
 
 test("auto-merge is turned off for a card that the human stopped, and on again once the stop is lifted", async (t) => {
   const { folder, gh, watch, commitToOrigin } = watched(t, [opened]);
@@ -26,6 +27,23 @@ test("auto-merge is turned off for a card that the human stopped, and on again o
   assert.deepEqual(await stands(), [[MERGES_ITSELF, false]]);
   assert.deepEqual(asked().slice(2), [turnOn(commit)]);
 });
+
+/** Each row is what keeps auto-merge from being turned off for a card whose run something other than hive changed, and what the watch says of it. */
+const STAYS_ON: [what: string, spoil: (folder: string) => object, why: string][] = [
+  ["GitHub refuses", () => ({ refuses: "HTTP 502" }), "auto-merge couldn't be turned off: HTTP 502"],
+  ["its worktree is on no branch", (folder) => (detach(folder), {}), "its worktree is on no branch, and needs to go back to card/a-card"],
+];
+
+for (const [what, spoil, why] of STAYS_ON) {
+  test(`the watch says that GitHub may still merge a card whose run was changed when ${what}`, async (t) => {
+    const { folder, gh, watch } = watched(t, [opened]);
+    writeFileSync(runFile(folder), "{}");
+    gh.set({ [BRANCH]: ghPull({ ...ON, ...spoil(folder) }) });
+    const [status] = await pass(watch);
+    assert.match(status!.text, /was changed by something other than hive/);
+    assert.ok(status!.text.endsWith(` GitHub may still merge its pull request, since ${why}.`), status!.text);
+  });
+}
 
 /** Each row is what a card with auto-merge on is sent back for, and a file that its fix changes. */
 const FIXES: [what: string, problem: object, file: string, merges: boolean][] = [
