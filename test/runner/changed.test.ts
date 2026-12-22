@@ -180,10 +180,11 @@ for (const [file, areas, says] of CLI_FILES) {
 }
 
 /**
- * Each row is a file of hive's own, and the areas that a change to it is to pick among others. They are the areas that
- * CLAUDE.md once gave for it in a table, which hive test --changed took the place of, so these rows keep that check.
- * The table also gave cli and herdr/chats for src/notify/run.ts, though neither runs it: test/cli.test.ts starts no
- * command of hive notifier, and herdr/chats neither imports nor starts it.
+ * Each row is a file of hive's own, and the areas that a change to it must pick, among others. Only for
+ * src/card/events.ts, src/services/wait.ts and src/notify/run.ts are they the areas that CLAUDE.md once gave in a table,
+ * which hive test --changed took the place of, so those three rows keep that check. The table also gave cli and
+ * herdr/chats for src/notify/run.ts, though neither runs it: test/cli.test.ts starts no command of hive notifier, and
+ * herdr/chats neither imports nor starts it.
  */
 const HIVES_OWN: [file: string, areas: string[]][] = [
   ["src/card/events.ts", ["card", "cli", "herdr/ended", "herdr/herdr", "herdr/settings", "log", "routine", "runner/stands", "runner/tests", "runner/tests-panel", "services/services-cap", "space/space", "watch"]],
@@ -200,7 +201,7 @@ const HIVE = path.join(import.meta.dirname, "../..");
 const hivesList = () => readChanged(HIVE) as Listed;
 
 for (const [file, areas] of HIVES_OWN) {
-  test(`hive test --changed picks the areas that CLAUDE.md's table gave for a change to hive's own ${file}`, () => {
+  test(`hive test --changed picks the areas that a change to hive's own ${file} must run`, () => {
     const { areas: picked, says } = pickedFor(HIVE, [{ file, deleted: false }], hivesList());
     assert.deepEqual(areas.filter((area) => !runsAmong(picked, area)), [], says);
   });
