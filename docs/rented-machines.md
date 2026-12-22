@@ -341,7 +341,10 @@ hive rent down <name>
 
 Tailscale removes the machine by itself some time later, since it joined as an ephemeral one.
 
-A machine called `rent-1` to `rent-32` also leaves the dispatcher's list by itself, [at its next look at AWS](#let-hive-rent-by-itself) once the worker has gone, however it was terminated. Its tier, its price and what it has cost stay. A machine with any other name stays listed as unreachable until you start the dispatcher again, unless you stop its worker with Ctrl-C first.
+The machine also leaves the dispatcher's list, and its tier, its price and what it has cost stay. When its worker tells the dispatcher that it stops, as one does that is stopped while it can reach the dispatcher, that is at once, whatever the machine is called. When its worker vanishes without that:
+
+- **A machine called `rent-1` to `rent-32`** shows as unreachable until [the dispatcher's next look](#let-hive-rent-by-itself) at which AWS lists it no more, however it was terminated.
+- **A machine with any other name** stays listed as unreachable until a worker of that name asks for runs again or you start the dispatcher again.
 
 `hive rent down` doesn't find a machine that was launched without the tag `hive-rent=yes`, so terminate that one by its instance ID. This breaks off a run that it has: the worker stops as the machine shuts down, so the run goes back in its queue at once.
 
