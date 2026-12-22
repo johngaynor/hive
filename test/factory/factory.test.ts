@@ -468,6 +468,8 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ]),
   ["an agent hive can't run", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nharness: { type: codex }", "workers/reviewer: it runs on codex, and hive can only run claude-code"],
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
+  ["nothing for a repo", "factory.yaml", "repositories: []", "repositories: [null]", "factory.yaml repositories.0: must be object"],
+  ["text for its codeForges", "factory.yaml", "repositories: []", "codeForges: gitlab\nrepositories: []", "factory.yaml codeForges: must be array"],
 ];
 
 /** Each row is a routine that hive has, with its one step, the agent of that, what the step's prompt says of running the tests, what no prompt of it may name, how many merged pull requests hive gives its agent, over how many days it gives the repo's runs of the tests, and whether its agent may start subagents. */
@@ -571,10 +573,10 @@ const NO_POLICY = "it has a networkPolicy, which hive can't carry out yet";
 
 /**
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
- * factory.yaml and the top of its worker one's worker.md, and the one problem
- * that hive gives for it, since it reads only that version and carries out none
- * of what the version adds. The last is a routine's own problem, where it isn't
- * the same.
+ * factory.yaml and the top of its worker one's worker.md, and the problems that
+ * hive gives for it, one on each line, since it reads only that version, carries
+ * out none of what the version adds, and works with no forge but GitHub. The last
+ * is a routine's own problems, where they aren't the same.
  */
 const NOT_YET: [what: string, spec: string, worker: string, problem: string, routines?: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
@@ -593,10 +595,29 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
   ["a blueprint that extends, with no worker, start or stages", `${SPEC_HEAD}${DEFAULTS}blueprint: { extends: shared/flow }`, "", "factory.yaml blueprint: it extends a shared blueprint, which hive can't read yet", "factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet"],
   ["a step that extends", `${SPEC_HEAD}${DEFAULTS}blueprint: { worker: one, start: { to: look }, stages: { look: { extends: shared/flow, to: end } } }`, "", "factory.yaml look: it extends a shared blueprint, which hive can't read yet"],
   ["a worker that extends", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "extends: shared/one\n", "workers/one: it extends a shared worker, which hive can't read yet"],
+  ["a repo on gitlab", `${withRepos("{ owner: acme, name: api, codeForge: gitlab }")}${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: its repository acme/api is on gitlab, and hive can only work with github"],
+  [
+    "repos on github, gitlab and bitbucket",
+    `${withRepos("{ owner: acme, name: web, codeForge: github }, { owner: acme, name: api, codeForge: gitlab }, { owner: acme, name: app, codeForge: bitbucket }")}${DEFAULTS}${blueprint("to: end")}`,
+    "",
+    "factory.yaml: its repository acme/api is on gitlab, and hive can only work with github\nfactory.yaml: its repository acme/app is on bitbucket, and hive can only work with github",
+  ],
+  ["codeForges: [gitlab]", `${SPEC_HEAD}codeForges: [gitlab]\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: its codeForges has gitlab, and hive can only work with github"],
+  [
+    "codeForges: [github, gitlab, bitbucket]",
+    `${SPEC_HEAD}codeForges: [github, gitlab, bitbucket]\n${DEFAULTS}${blueprint("to: end")}`,
+    "",
+    "factory.yaml: its codeForges has gitlab, and hive can only work with github\nfactory.yaml: its codeForges has bitbucket, and hive can only work with github",
+  ],
 ];
 
-/** A new folder with `spec` as its factory.yaml, and a worker one with `worker` at the top of its worker.md. */
-function oneStep(t: TestContext, spec: string, worker: string): string {
+/** SPEC_HEAD with `repos`, in YAML, as its repositories. */
+function withRepos(repos: string): string {
+  return SPEC_HEAD.replace("repositories: []", `repositories: [${repos}]`);
+}
+
+/** A folder with `spec` as its factory.yaml, and a worker one with `worker` as the top of its worker.md. */
+function oneStep(t: TestContext, spec: string, worker = ""): string {
   const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(folder, { recursive: true }));
   writeFileSync(path.join(folder, "factory.yaml"), `${spec}\n`);
@@ -605,29 +626,32 @@ function oneStep(t: TestContext, spec: string, worker: string): string {
   return folder;
 }
 
-/** Each row is a value that sets nothing, of a key that hive refuses otherwise, in a one-step factory as in NOT_YET. */
-const SETS_NOTHING: [what: string, spec: string, worker: string][] = [
-  ["networkPolicy: null", `${SPEC_HEAD}networkPolicy: null\n${DEFAULTS}${blueprint("to: end")}`, ""],
-  ["networkPolicy: null in a worker", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "networkPolicy: null\n"],
-];
-
-for (const [what, spec, worker] of SETS_NOTHING) {
-  test(`a factory or a routine with ${what} can be used`, (t) => {
-    const folder = oneStep(t, spec, worker);
-    for (const read of [readFactory, readRoutine]) assert.doesNotThrow(() => read(folder));
-  });
-}
-
 for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
   test(`a factory or a routine with ${what} is refused`, (t) => {
     const folder = oneStep(t, spec, worker);
     for (const read of [readFactory, readRoutine]) {
       assert.throws(() => read(folder), (error) => {
         assert.ok(error instanceof FactoryError, String(error));
-        assert.deepEqual(error.problems, [read === readFactory ? problem : routines]);
+        assert.deepEqual(error.problems, (read === readFactory ? problem : routines).split("\n"));
         return true;
       });
     }
+  });
+}
+
+/** Each row is the top of a factory.yaml, and that of its worker one's worker.md where it isn't empty. One of them has a key whose other values hive refuses, with a value that it takes. */
+const TAKEN: [what: string, head: string, worker?: string][] = [
+  ["a repo on github", withRepos("{ owner: acme, name: api, codeForge: github }")],
+  ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n`],
+  ["codeForges: []", `${SPEC_HEAD}codeForges: []\n`],
+  ["networkPolicy: null", `${SPEC_HEAD}networkPolicy: null\n`],
+  ["networkPolicy: null in a worker", SPEC_HEAD, "networkPolicy: null\n"],
+];
+
+for (const [what, head, worker] of TAKEN) {
+  test(`a factory or a routine with ${what} can be used`, (t) => {
+    const folder = oneStep(t, `${head}${DEFAULTS}${blueprint("to: end")}`, worker);
+    for (const read of [readFactory, readRoutine]) assert.doesNotThrow(() => read(folder));
   });
 }
 

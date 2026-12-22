@@ -504,6 +504,9 @@ interface OfsStage {
   stages?: unknown;
 }
 
+/** The one code forge that hive works with, as OFS names it. */
+const FORGE = "github";
+
 /** The one value that `x-tests` can be. */
 const TESTS_FIRST = "first";
 
@@ -539,8 +542,10 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * could be one that was meant to refuse something, and a factory with a
  * `networkPolicy` reads as one with limits that hive doesn't hold it to. One that
  * is null sets nothing, so it passes. `agentDefaults` is refused too, since hive
- * reads only `workerDefaults`. With `follows`, the `extends` of the blueprint and
- * of the workers are left out, for the one that follows them.
+ * reads only `workerDefaults`. So is a forge other than GitHub, for a repo or in
+ * `codeForges`, since hive works with GitHub alone, and a card would find that out
+ * only partway. With `follows`, the `extends` of the blueprint and of the workers
+ * are left out, for the one that follows them.
  */
 export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], follows = false): string[] {
   const problems: string[] = [];
@@ -552,6 +557,17 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   if (has(factory, "hooks")) problems.push(`${SPEC}: ${hooks}`);
   if (has(mapping(factory?.workerDefaults), "hooks")) problems.push(`${SPEC} workerDefaults: ${hooks}`);
   if (hasPolicy(factory)) problems.push(`${SPEC}: ${policy}`);
+  // What isn't as OFS shapes it has a problem from the schema already.
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+  const isOther = (forge: unknown): forge is string => isText(forge) && forge !== FORGE;
+  for (const forge of list(factory?.codeForges)) {
+    if (isOther(forge)) problems.push(`${SPEC}: its codeForges has ${forge}, and hive can only work with ${FORGE}`);
+  }
+  for (const repo of list(factory?.repositories)) {
+    const { owner, name, codeForge } = mapping(repo) ?? {};
+    if (isText(owner) && isText(name) && isOther(codeForge)) problems.push(`${SPEC}: its repository ${owner}/${name} is on ${codeForge}, and hive can only work with ${FORGE}`);
+  }
   if (has(factory, "extends")) problems.push(`${SPEC}: it extends shared settings, which hive can't read yet`);
   if (has(factory, "agentDefaults")) problems.push(`${SPEC}: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults`);
   const blueprint = mapping(factory?.blueprint);
