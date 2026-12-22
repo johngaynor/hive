@@ -17,6 +17,8 @@ The panel is for one repo: that of the terminal you are in, or else of another t
 - **The space's folder is itself in a git checkout,** as when you keep `~/.hive` in git. That checkout is then the repo of the folder.
 - **hive can't use the space,** since it can't follow one of its links or read its `repos/`, as said below. With no terminal in a repo, the panel says why.
 
+A terminal in a worktree in which [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do), since its `.git` leads elsewhere than hive noted, is passed over, and the panel goes by the next of these. With no other, it has no cards, and says why.
+
 **In the folder of a space with several repos, Agents and the Dashboard have the cards of all of them,** wherever the Herdr space's terminals are, but for the two cases above. They are in the same order as one repo's, by status and then the newest first, whichever repo each is in, and each has a tag with its repo's name before its title. That is the name of the repo's link in the space's `repos/`, and Search in Agents finds it too. Whatever else here goes by the cards of the repo you are in, such as the count of the Dashboard's tab, how many agents are working, the bees and the cards in the Factories chart, goes by the cards of all of them there. The Factories tab has that space first, as it has the space of the repo you are in.
 
 **Dependencies and Issues have the issues of every repo there,** those with the label `Space/<space>` and those with no `Space` label, as in a repo:

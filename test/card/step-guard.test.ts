@@ -1,7 +1,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -628,6 +628,10 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   writeFileSync(commondir, `${path.join(folder, "settings")}\n`);
   for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the shared git folder that the session began with`);
   writeFileSync(commondir, shared);
+  const gitDir = path.dirname(commondir);
+  renameSync(gitDir, `${gitDir}-moved`);
+  for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} doesn't run once the git folder is gone`);
+  renameSync(`${gitDir}-moved`, gitDir);
   for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "nothing", `${command} runs again once it has that`);
 });
 

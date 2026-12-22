@@ -32,8 +32,8 @@ const PLACES = "git-places";
 
 /** Notes where the worktree in `folder`, which hive has just made, has its git folders, over any older note. Only what makes a worktree may call it, since a .git that was replaced later would be noted as the right one. */
 export function notePlace(folder: string): void {
-  const gitDir = gitDirOf(folder);
-  const place: GitPlace = { folder: real(folder), gitDir: real(gitDir), commonDir: real(commonDirOf(gitDir)) };
+  const gitDir = real(gitDirOf(folder));
+  const place: GitPlace = { folder: real(folder), gitDir, commonDir: real(commonDirOf(gitDir)) };
   hiveFolder(PLACES);
   save(noteOf(place.folder), `${JSON.stringify(place, null, 2)}\n`);
 }
@@ -78,9 +78,9 @@ export function leadsAstray({ folder, gitDir, commonDir }: GitPlace): Astray | n
   const named = tried(() => gitDirOf(folder));
   if (named === null) return { file: ".git", to: null };
   const own = tried(() => real(named));
-  if (own === null && named === gitDir) return null;
+  if (own === null && path.normalize(named) === gitDir) return null; // With git's setting for relative paths, it names it with .. in it.
   if (own === null || own !== tried(() => real(gitDir))) return { file: ".git", to: named };
-  const common = tried(() => commonDirOf(named));
+  const common = tried(() => commonDirOf(own));
   const shared = common === null ? null : tried(() => real(common));
   return shared !== null && shared === tried(() => real(commonDir)) ? null : { file: "commondir", to: common };
 }
@@ -122,18 +122,23 @@ function noteOf(folder: string): string {
 function gitDirOf(folder: string): string {
   const dotGit = path.join(folder, ".git");
   if (statSync(dotGit).isDirectory()) return dotGit;
-  return path.resolve(folder, lineOf(dotGit, "gitdir: "));
+  return from(folder, lineOf(dotGit, "gitdir: "));
 }
 
-/** The shared git folder that the git folder `gitDir` names. A repo's own names none, and is that itself. */
+/** The shared git folder that the git folder `gitDir`, a real path, names. A repo's own names none, and is that itself. */
 function commonDirOf(gitDir: string): string {
   const file = path.join(gitDir, "commondir");
-  return statSync(file, { throwIfNoEntry: false }) === undefined ? gitDir : path.resolve(gitDir, lineOf(file, ""));
+  return statSync(file, { throwIfNoEntry: false }) === undefined ? gitDir : from(gitDir, lineOf(file, ""));
 }
 
-/** What the file has after `start`, just as git takes it: all of it but the ends of lines at its end. Git keeps a space there, so that it names another folder. */
+/** The path `to`, as a file in `folder` names it. Each .. stays in it, which path.resolve would take off as text: after a link, the system goes up from where the link leads, and git goes by that. */
+function from(folder: string, to: string): string {
+  return path.isAbsolute(to) ? to : `${folder}/${to}`;
+}
+
+/** What the file has after `start`, just as git takes it: all of it but the ends of lines at its end. Git keeps a space there, so that it names another folder. Throws when the file isn't UTF-8, since git goes by its bytes, and the text would name another folder. */
 function lineOf(file: string, start: string): string {
-  const text = readFileSync(file, "utf8");
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(file));
   const rest = text.slice(start.length).replace(/[\r\n]+$/, "");
   if (!text.startsWith(start) || rest === "") throw new Error(`${file} names no folder`);
   return rest;

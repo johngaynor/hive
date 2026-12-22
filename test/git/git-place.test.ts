@@ -1,6 +1,6 @@
 // Starts hive: resume, test
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -9,6 +9,7 @@ import { HiveError } from "../../src/error.ts";
 import { checkoutOf, git, gitAside, gitIndexed, gitRaw, gitUnasked, works } from "../../src/git/git.ts";
 import { readPull } from "../../src/git/pulls.ts";
 import { dropWorktree, makeThrowaway, makeWorktree, removeThrowaway, removeWorktree } from "../../src/git/worktree.ts";
+import { github } from "../../src/trackers/github.ts";
 import { clonedRepo, commands, fakeClaude, fakeGh, newRun } from "../fake-claude.ts";
 import { asks, hive } from "../fake-cli.ts";
 
@@ -52,8 +53,35 @@ const REPLACED: [what: string, replace: (made: Made) => void, says: (made: Made)
   ],
   [".git is a git folder", ({ folder, otherRepo }) => (rmSync(path.join(folder, ".git")), renameSync(otherRepo, path.join(folder, ".git"))), ({ own }) => `its .git is a git folder itself, and should lead to ${own}.`],
   [".git is gone", ({ folder }) => rmSync(path.join(folder, ".git")), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
+  [".git is a link that leads nowhere", ({ folder }) => (rmSync(path.join(folder, ".git")), symlinkSync("gone", path.join(folder, ".git"))), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
+  [".git can't be opened", ({ folder }) => chmodSync(path.join(folder, ".git"), 0o000), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
+  [".git names nothing", ({ folder }) => writeFileSync(path.join(folder, ".git"), "gitdir: \n"), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
+  [".git has only a path", ({ folder, own }) => writeFileSync(path.join(folder, ".git"), `${own}\n`), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
+  [".git goes through a link and back up", ({ folder, own, otherRepo }) => writeFileSync(path.join(folder, ".git"), `gitdir: ${throughLink(folder, own, otherRepo)}\n`), ({ folder, own }) => `its .git leads to ${folder}/a/../g, and should lead to ${own}.`],
+  [".git isn't UTF-8, beside a link to the right folder that it is like", ({ folder, own }) => writeFileSync(path.join(folder, ".git"), Buffer.concat([Buffer.from("gitdir: "), notUtf8(folder, own)])), ({ own }) => `its .git leads to no git folder, and should lead to ${own}.`],
   ["commondir names the git folder of another repo", ({ own, otherRepo }) => writeFileSync(path.join(own, "commondir"), `${otherRepo}\n`), ({ shared, otherRepo }) => `the commondir of its git folder leads to ${otherRepo}, and should lead to ${shared}.`],
+  ["commondir is gone", ({ own }) => rmSync(path.join(own, "commondir")), ({ own, shared }) => `the commondir of its git folder leads to ${own}, and should lead to ${shared}.`],
+  ["commondir can't be opened", ({ own }) => chmodSync(path.join(own, "commondir"), 0o000), ({ shared }) => `the commondir of its git folder leads to no git folder, and should lead to ${shared}.`],
+  ["commondir names nothing", ({ own }) => writeFileSync(path.join(own, "commondir"), "\n"), ({ shared }) => `the commondir of its git folder leads to no git folder, and should lead to ${shared}.`],
+  ["commondir names a folder that isn't there", ({ own, folder }) => writeFileSync(path.join(own, "commondir"), `${folder}/gone\n`), ({ folder, shared }) => `the commondir of its git folder leads to ${folder}/gone, and should lead to ${shared}.`],
+  ["commondir goes through a link and back up", ({ own, shared, otherRepo }) => writeFileSync(path.join(own, "commondir"), `${throughLink(own, shared, otherRepo)}\n`), ({ own, shared }) => `the commondir of its git folder leads to ${own}/a/../g, and should lead to ${shared}.`],
+  ["commondir isn't UTF-8, beside a link to the right folder that it is like", ({ own, shared }) => writeFileSync(path.join(own, "commondir"), notUtf8(own, shared)), ({ shared }) => `the commondir of its git folder leads to no git folder, and should lead to ${shared}.`],
 ];
+
+/** Gives a path from `folder` that leads to `right` when its .. is taken off as text, and to `other`, which this moves, when its link is followed first, as git does. */
+function throughLink(folder: string, right: string, other: string): string {
+  mkdirSync(path.join(folder, "evil/sub"), { recursive: true });
+  symlinkSync("evil/sub", path.join(folder, "a"));
+  symlinkSync(right, path.join(folder, "g"));
+  renameSync(other, path.join(folder, "evil/g"));
+  return "a/../g";
+}
+
+/** Gives a path from `folder` with a byte that isn't UTF-8, which is that of a link to `right` once the byte is read as U+FFFD. */
+function notUtf8(folder: string, right: string): Buffer {
+  symlinkSync(right, path.join(folder, "g\uFFFD"));
+  return Buffer.from([0x67, 0xff, 0x0a]);
+}
 
 /** Each way that hive has into git. */
 const WAYS: [name: string, run: (folder: string) => unknown][] = [
@@ -66,6 +94,18 @@ const WAYS: [name: string, run: (folder: string) => unknown][] = [
   ["works", (folder) => works(folder, "rev-parse", "HEAD")],
   ["checkoutOf", (folder) => checkoutOf(folder)],
   ["gh, which runs git itself", (folder) => readPull({ folder, branch: "card/a-card" })],
+  [
+    "gh, for an issue of the repo that hive is run in",
+    (folder) => {
+      const before = process.cwd();
+      process.chdir(folder);
+      try {
+        return github.readNamed("#12");
+      } finally {
+        process.chdir(before);
+      }
+    },
+  ],
 ];
 
 for (const [what, replace, says] of REPLACED) {
@@ -76,12 +116,14 @@ for (const [what, replace, says] of REPLACED) {
     const below = path.join(folder, "src");
     mkdirSync(path.join(below, ".git"), { recursive: true }); // Git passes by one that is no git folder.
     const [dotGit, commondir] = [path.join(folder, ".git"), path.join(own, "commondir")];
+    const linked = path.join(path.dirname(folder), "linked");
+    symlinkSync(folder, linked);
     const before = notes();
     replace(made);
     const gits = notesGit(t, folder);
     let said = "";
     for (const [name, run] of WAYS) {
-      for (const at of [folder, below]) {
+      for (const at of [folder, below, linked]) {
         await assert.rejects(
           async () => run(at),
           (error) => {

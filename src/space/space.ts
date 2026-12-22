@@ -228,7 +228,7 @@ export function hasSeveralRepos(space: string): boolean {
     } catch {
       continue;
     }
-    if (checkoutOf(main) !== null) mains.add(main);
+    if (isInCheckout(main)) mains.add(main);
   }
   return mains.size > 1;
 }
@@ -262,7 +262,17 @@ export function reposOfSpaces(): string[] {
 
 /** Those of `links` that lead to a git checkout. */
 function checkoutsOf(links: { link: string; main: string | null }[]): { link: string; main: string | null }[] {
-  return links.filter(({ main }) => main !== null && checkoutOf(main) !== null);
+  return links.filter(({ main }) => main !== null && isInCheckout(main));
+}
+
+/** Whether what a link of a space leads to, `main`, is in a git checkout. A worktree in which hive runs no git, since its .git was replaced, counts as none, so that it doesn't keep the space's other repos from their cards. */
+function isInCheckout(main: string): boolean {
+  try {
+    return checkoutOf(main) !== null;
+  } catch (error) {
+    if (error instanceof HiveError) return false;
+    throw error;
+  }
 }
 
 /** Another repo of a card's space, by the name of its link in the space's repos/, and its main folder. */
@@ -282,7 +292,7 @@ export function otherReposOf(checkout: string): OtherRepo[] {
   try {
     const space = spaceOf(checkout);
     const own = realpathSync.native(worktreesOf(checkout).repo);
-    return linksOf(space).flatMap(({ link, main }) => (main !== null && main !== own && checkoutOf(main) !== null ? [{ name: link, folder: main }] : []));
+    return linksOf(space).flatMap(({ link, main }) => (main !== null && main !== own && isInCheckout(main) ? [{ name: link, folder: main }] : []));
   } catch (error) {
     if (error instanceof HiveError) return [];
     throw error;
@@ -292,7 +302,7 @@ export function otherReposOf(checkout: string): OtherRepo[] {
 /** Each link in the `repos` of the space in `space`, by name, with the main folder that it leads to, or null when it leads nowhere. One whose name starts with a dot is left out unless it leads to a git checkout, as .dotfiles may, so that a stray .DS_Store counts for nothing. */
 function linksOf(space: string): { link: string; main: string | null }[] {
   const links = linkNames(space).map((link) => ({ link, main: ifThere(() => realpathSync.native(path.join(space, "repos", link))) }));
-  return links.filter(({ link, main }) => !link.startsWith(".") || (main !== null && checkoutOf(main) !== null));
+  return links.filter(({ link, main }) => !link.startsWith(".") || (main !== null && isInCheckout(main)));
 }
 
 /** The name of everything in the `repos` of the space in `space`, in order. */
@@ -325,7 +335,7 @@ export function spaceGuidance(checkout: string): SpaceGuidance | null {
   try {
     const own = realpathSync.native(worktreesOf(checkout).repo);
     repos = linksOf(folder)
-      .filter((found): found is { link: string; main: string } => found.main !== null && checkoutOf(found.main) !== null)
+      .filter((found): found is { link: string; main: string } => found.main !== null && isInCheckout(found.main))
       .map(({ link, main }) => ({ name: link, main, own: main === own }));
   } catch (error) {
     if (error instanceof HiveError) return null;

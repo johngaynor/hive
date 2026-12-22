@@ -9,6 +9,7 @@ import type { TestContext } from "node:test";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { factoryOf, hasSeveralRepos, reposOfSpaces } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
+import { makeWorktree } from "../../src/git/worktree.ts";
 import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
@@ -458,8 +459,17 @@ test("a space's other keys, a second link to the repo, and what else is among th
   assert.equal(factoryOf(checkout), DEFAULT);
 });
 
-/** Each row is how many repos a space links to, what else is in its repos/, by name, and whether the space has several repos. `loop` is a link that leads to itself, which the file system refuses to follow, and `again` a second link to the first repo. Loops come both first and last by name, so that one is met whatever the order. */
-const SEVERAL: [what: string, repos: number, others: Record<string, "loop" | "again">, several: boolean][] = [
+/** A card's worktree, of a repo in no space, whose .git was replaced. */
+function replacedWorktree(t: TestContext): string {
+  const { folder } = makeWorktree(clonedRepo(t, { space: false }).checkout, "A card");
+  writeFileSync(path.join(folder, ".git"), "gitdir: /elsewhere\n");
+  return folder;
+}
+
+/** Each row is how many repos a space links to, what else is in its repos/, by name, and whether the space has several repos. `loop` is a link that leads to itself, which the file system refuses to follow, `again` a second link to the first repo, and `replaced` one to a worktree whose .git was replaced. Loops come both first and last by name, so that one is met whatever the order. */
+const SEVERAL: [what: string, repos: number, others: Record<string, "loop" | "again" | "replaced">, several: boolean][] = [
+  ["two repos and a worktree whose .git was replaced", 2, { "0": "replaced" }, true],
+  ["one repo and a worktree whose .git was replaced", 1, { "0": "replaced" }, false],
   ["one repo, among links that can't be followed", 1, { "0": "loop", zz: "loop" }, false],
   ["two repos, among links that can't be followed", 2, { "0": "loop", zz: "loop" }, true],
   ["one repo that is linked twice", 1, { again: "again" }, false],
@@ -472,7 +482,7 @@ for (const [what, count, others, several] of SEVERAL) {
     if (count === 2) linkSecondRepo(t, space, checkout);
     for (const [name, leads] of Object.entries(others)) {
       const link = path.join(space, "repos", name);
-      symlinkSync(leads === "loop" ? link : checkout, link);
+      symlinkSync(leads === "loop" ? link : leads === "again" ? checkout : replacedWorktree(t), link);
     }
     assert.equal(hasSeveralRepos(space), several);
   });
@@ -484,6 +494,7 @@ test("reposOfSpaces gives the main folder of each repo that any space links to, 
   const shared = inSpace(t, first, { name: "shared" });
   symlinkSync(second, path.join(shared, "repos/second"));
   symlinkSync(path.join(first, "gone"), path.join(shared, "repos/gone"));
+  symlinkSync(replacedWorktree(t), path.join(shared, "repos/replaced"));
   const stray = path.join(SPACES, ".DS_Store");
   t.after(() => rmSync(stray, { force: true }));
   writeFileSync(stray, "");
