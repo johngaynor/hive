@@ -774,7 +774,7 @@ const innerOf = (tokens: Token[]) => tokens.flatMap((token) => (token.kind === "
 const hereStrings = (tokens: Token[]) => redirsOf(tokens).flatMap(({ text, target }) => (text === "<<<" && target !== undefined ? [target] : []));
 
 /** Programs that run a command that their words name, and words of the shell that come before a command. zsh's `-` isn't one of them, since `kindOf` reads the lines of a message too, where it starts an item of a list. */
-const RUNS_ANOTHER = new Set(["noglob", "nocorrect", "env", "command", "exec", "builtin", "eval", "source", ".", "xargs", "sudo", "doas", "nohup", "nice", "time", "timeout", "gtimeout", "stdbuf", "caffeinate", "script", "watch", "parallel", "find", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "osascript", "if", "then", "else", "elif", "do", "while", "until", "!", "{", "coproc", "select", "function", "trap"]);
+const RUNS_ANOTHER = new Set(["noglob", "nocorrect", "env", "command", "exec", "builtin", "eval", "source", ".", "xargs", "sudo", "doas", "nohup", "nice", "time", "timeout", "gtimeout", "stdbuf", "caffeinate", "script", "watch", "parallel", "find", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "osascript", "if", "then", "else", "elif", "do", "while", "until", "!", "{", "coproc", "select", "function"]);
 
 /** Those of them that read a word after `-c` as a command. */
 const TAKES_C = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "script"]);
@@ -804,7 +804,7 @@ function runsStdin(words: Word[]): boolean {
   });
 }
 
-/** The command that `env` splits out of the value of its `-S`, with the words after that, or null when none of its own options is one. */
+/** The command that `env` splits out of the value of its `-S`, with the words after that as they are written, since the shell can change them first, or null when none of its own options is one. */
 function splitByEnv(rest: Word[]): string | null {
   for (let i = 0; i < rest.length; i++) {
     const { text } = rest[i]!;
@@ -827,7 +827,7 @@ function splitByEnv(rest: Word[]): string | null {
       if (text[at] !== "S") continue;
       value = given;
     }
-    return value === undefined ? null : ["env", value, ...rest.slice(i + 1).map((word) => quote(word.text))].join(" ");
+    return value === undefined ? null : ["env", value, ...rest.slice(i + 1).map((word) => word.raw)].join(" ");
   }
   return null;
 }
@@ -1204,6 +1204,9 @@ function* runBy(words: Word[]): Generator<string> {
 /** The programs that change the folder that the commands after them run in. */
 const MOVES = new Set(["cd", "pushd", "popd"]);
 
+/** Whether a text that a shell could read as commands has one of MOVES in it. */
+const couldMove = ({ text }: Word) => /\b(cd|pushd|popd)\b/.test(text);
+
 /**
  * What gitReads says of words of which each could start a command that a word
  * of the shell or a program before it runs, as after `then` or `timeout 10`,
@@ -1216,7 +1219,8 @@ const MOVES = new Set(["cd", "pushd", "popd"]);
  * osascript, whose every word can be a script. A piece isn't taken for given
  * the file that `stdin` is about, since most are only arguments, as in
  * `grep 'git log' < x`. `here` is the text of a `<<<` that they are given, which
- * is read elsewhere, but for a `<` or a `>` in it for one of OTHER_SHELLS.
+ * is read elsewhere, but for a `<` or a `>` in it for one of OTHER_SHELLS, and
+ * for a git in it that xargs or the like could give to another program.
  */
 function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place, cwd: string, start: boolean, stdin: boolean): { why: string | null; moved: boolean } {
   let moved = start;
@@ -1225,8 +1229,9 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
   const gits = words.map((word) => path.basename(word.text) === "git");
   const lastGit = gits.lastIndexOf(true);
   if (pieces) {
-    const all = !gits.includes(true) || words.some((word) => path.basename(word.text) === "osascript");
-    for (const { text } of words.slice(1, all ? words.length : gits.indexOf(true))) {
+    const git = words.findIndex(({ text }, at) => gits[at] && !/\s/.test(text)); // A text such as `git log -- src/git` only ends as git's path does.
+    const all = git < 0 || words.some((word) => path.basename(word.text) === "osascript");
+    for (const { text } of words.slice(1, all ? words.length : git)) {
       const why = gitReadsOf(text, place, cwd, moved, false, true);
       if (why !== null) return { why, moved };
     }
@@ -1240,7 +1245,7 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
       budget -= words.length - at; // So that many of them cost no more than the budget.
       return words.slice(at + 1);
     };
-    if (WORDS_FROM_ELSEWHERE.has(program) && lastGit > at) return { why: `Run git on its own, not through ${program}, which gives it words that hive can't see.`, moved };
+    if (WORDS_FROM_ELSEWHERE.has(program) && (lastGit > at || here.some(({ text }) => mentions(text, ["git"])))) return { why: `Run git on its own, not through ${program}, which gives it words that hive can't see.`, moved };
     if (program === "git") {
       if (at > 0 && /^[A-Za-z_]\w*\+?=/.test(unbraced(words[at - 1]!).text)) return { why: `${PLAIN_GIT}.`, moved };
       const why = gitReadsIn(after(), place, cwd, moved, stdin);
@@ -1261,7 +1266,7 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
         }
         isRead = true;
       }
-      if (program === "eval" && rest.some(({ text }) => /\b(cd|pushd|popd)\b/.test(text))) moved = true;
+      if (program === "eval" && rest.some(couldMove)) moved = true;
     }
     if (budget < 0) return { why: TOO_MANY, moved };
     if (MOVES.has(program)) moved = true;
@@ -1321,7 +1326,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed
         }
         const behind = readsBehind(words.slice(from), here, pieces, place, cwd, moved, stdin);
         if (behind.why !== null) return behind.why;
-        moved = behind.moved;
+        moved = behind.moved || texts.some(couldMove); // As `. /dev/stdin <<< 'cd ..'` does.
       }
       if (MOVES.has(name)) moved = true;
     }
@@ -1485,7 +1490,7 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * file, by `--output` in any spelling, with `-` too, or by an option whose name
  * the shell makes up. It doesn't see all that: not an option that a variable, a
  * substitution or an odd form of the shell hides, nor a git that is run by a
- * program that isn't in RUNS_ANOTHER, such as `flock`, nor one that a
+ * program that isn't in RUNS_ANOTHER, such as `flock` or `trap`, nor one that a
  * redirection hides in what one of OTHER_SHELLS is given under another name, nor
  * a change of folder but by one of MOVES before the git. There, the sandbox is what keeps hive's own files
  * in git's folders, but it keeps few other files from being read. Every other git
