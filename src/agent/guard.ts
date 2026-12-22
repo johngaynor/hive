@@ -427,7 +427,10 @@ function couldBe(raw: string, names: string[]): boolean {
 
 /** What the command in the words is, or null when it is none that the guard has a word on. */
 function kindOf(words: Word[]): Kind | null {
-  const first = words.findIndex((word) => !isAssignment(word));
+  // A `{` of its own opens a group, whose first command is the words after it, as after a `(`. It isn't left to `RUNS_ANOTHER`, which would take each argument for a command too, and so refuse `{ echo "$HOME"; }`.
+  let start = 0;
+  while (words[start]?.raw === "{") start++;
+  const first = words.findIndex((word, at) => at >= start && !isAssignment(word));
   if (first < 0) return null;
   const program = words[first]!;
   if (program.expands) return couldBe(program.raw, GUARDED) ? "hidden" : null;
