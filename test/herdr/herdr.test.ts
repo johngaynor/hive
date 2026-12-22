@@ -10,6 +10,7 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { cardsOf, routinesOf } from "../../herdr/mods/hive/cards.ts";
 import type { Dispatcher, Notifier, Routines } from "../../herdr/mods/hive/cards.ts";
+import { aboutSpace } from "../../herdr/mods/hive/chats.js";
 import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
 import { SessionError } from "../../src/agent/claude.ts";
 import { clearLimitWait, limitWaitOf, noteLimitWait } from "../../src/agent/limit-wait.ts";
@@ -30,7 +31,7 @@ import { lockRoutine, noteRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { makeThrowaway, makeWorktree, throwawayOf } from "../../src/git/worktree.ts";
-import { PLAN_GATE, all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { PLAN_GATE, all, clonedRepo, commands, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, linkSecondRepo, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.\nMore.`, next, session: "main", answers: [], ...more });
@@ -651,7 +652,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, repos: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
 test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
@@ -669,12 +670,22 @@ test("from the folder of a space with one repo, the panel has all that it has fr
   assert.deepEqual([cardsOf([other, space]).repo, cardsOf([space, other]).repo], [other, checkout]);
 });
 
-/** Each row is a space that the panel can't use from its folder, how it comes to that, and the parts of what the panel then says, given the space's folder and its repo's main folder. They are those of the same rows in space.test.ts. */
-const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[]][] = [
+/** Each row is a space that the panel can't use from its folder, how it comes to that, which gives the main folder of each of its repos when it has several, and the parts of what the panel then says, given the space's folder and its repo's main folder. They are those of the same rows in space.test.ts. */
+const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => string[] | void, says: (space: string, checkout: string) => string[]][] = [
   [
     "two repos",
-    (t, space) => symlinkSync(clonedRepo(t, { space: false }).checkout, path.join(space, "repos/api")),
+    (t, space, checkout) => linkSecondRepo(t, space, checkout),
     (space, checkout) => [`The space ${space} has more than one repo`, "\n  api → ", `\n  ${path.basename(path.dirname(checkout))} → ${checkout}\n`],
+  ],
+  [
+    "one repo that is linked twice",
+    (_, space, checkout) => symlinkSync(checkout, path.join(space, "repos/api")),
+    (space, checkout) => [`The space ${space} has more than one repo`, `\n  api → ${checkout}\n`],
+  ],
+  [
+    "a link that can't be followed, since it leads to itself",
+    (_, space) => symlinkSync("api", path.join(space, "repos/api")),
+    () => ["hive can't read your spaces", "ELOOP"],
   ],
   [
     "no links",
@@ -696,12 +707,24 @@ for (const [what, make, says] of NO_ONE_REPO) {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "A card", []);
     const space = ownSpaceFolder(checkout);
-    make(t, space, checkout);
+    const several = make(t, space, checkout);
     const { noRepo, ...rest } = printed<ReturnType<typeof cardsOf>>(space);
     assert.deepEqual([rest.repo, rest.label, rest.cards, rest.watch, rest.start, rest.space], [null, null, [], null, null, space]);
+    assert.deepEqual(rest.repos?.map(({ folder }) => folder) ?? null, several ?? null);
     for (const part of says(space, checkout)) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
   });
 }
+
+test("a chat in the folder of a space with two repos is told of the space and of each repo, from what the panel's reader prints", (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const [api] = linkSecondRepo(t, space, checkout);
+  const name = path.basename(space); // Also that of the link to its first repo.
+  assert.equal(
+    aboutSpace(printed<ReturnType<typeof cardsOf>>(space)),
+    `This chat is in the folder of the hive space ${name}, ${space}. It has several repos, each here with its name and its main folder, where its code is:\n\n- api: ${api}\n- ${name}: ${checkout}`,
+  );
+});
 
 test("the panel has the label of the repo's space, from a card's worktree too, and none when the repo is in no space or in several", (t) => {
   const { checkout } = clonedRepo(t);
