@@ -66,7 +66,8 @@ export const USAGE = `Usage:
                               The name is what ssh knows this computer by, when that isn't its hostname
   hive install worker <address> [<name>]
                               On a Mac or on Linux, have that worker start now, at each login and again each time that it ends,
-                              in place of the one that was installed before. On Linux it needs systemd, and says how to have it start at boot too
+                              in place of the one that was installed before. On Linux it needs systemd, and has the worker start at boot too,
+                              or says how to when it can't
   hive uninstall worker       Stop the worker that was installed, and have it start no more
   hive install dispatcher     On a Mac, have the dispatcher start now, at each login and again when it crashes or ends with an error.
                               One that runs already goes on, and once you stop it, it stays off until the next login
