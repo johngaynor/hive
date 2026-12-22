@@ -26,7 +26,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
 import { COLORS, unreadRepos } from "./agents.js";
 import { panel } from "./dashboard.js";
-import { small, tag } from "./switch.js";
+import { repoTag, small, tag } from "./switch.js";
 import { age, closedHere } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
 import { SOME_WATCHED, spaceWatch } from "./watching.js";
@@ -39,8 +39,6 @@ const NO_SPACES = "No spaces yet.";
 const NO_CARDS = "No cards.";
 /** The words for a watch that name no repo, which are short enough for a Tag. */
 const WATCH_TAGS = ["watch on", "watch off"];
-/** How wide the Tag with a card's repo is at most, so that a long name leaves room for the title. Hovering it says the whole name. */
-const REPO_WIDTH = 160;
 // A card's row, as the design system's CardRow has it: `row-height` high at least, with `radius-control` corners and
 // `space-2_5` between its parts, its ID in a column `id-width` wide, its word in one `word-width` wide, so that the words of
 // a list line up, and its end, here Open PR or nothing, in one `end-width` wide.
@@ -187,7 +185,7 @@ function row(t, id, card, now) {
     .child(div().id(`${id}-id`).flex_none().w(ID_WIDTH).truncate().text_color(t.dim).tooltip(shown).child(shown))
     .child(v_flex().flex_1().min_w(0)
       .when(ran || Boolean(repo), (el) => el.child(h_flex().w_full().gap(6).items_center()
-        .when(Boolean(repo), (el) => el.child(tag(t, `${id}-repo`, repo).max_w(REPO_WIDTH).truncate().tooltip(repo)))
+        .when(Boolean(repo), (el) => el.child(repoTag(t, `${id}-repo`, repo)))
         .when(ran, (el) => el.child(div().id(`${id}-title`).flex_1().min_w(0).truncate().text_size(13).text_color(t.muted).tooltip(title).child(title)))))
       .when(under !== null, (el) => el.child(div().id(`${id}-under`).truncate().text_size(11).text_color(t.dim).child(under))))
     .child(div().id(`${id}-word`).flex_none().w(WORD_WIDTH).font_semibold().text_color(t[COLORS[status]] ?? t.muted).child(status))
