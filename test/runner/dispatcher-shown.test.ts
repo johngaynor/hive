@@ -210,6 +210,37 @@ for (const [what, comesBack, lease] of KILLED) {
   });
 }
 
+/** Each row is why this Mac couldn't take b once its worker is back, what is so before b starts, how b has tried this Mac then, and what is done once this Mac's worker is gone. */
+const UNFIT: [why: string, before: (home: string) => void, hasTried: (home: string, said: string) => boolean, after: (home: string) => void][] = [
+  ["is switched off", () => {}, (home) => hasBegun(home, "b"), switchOff],
+  ["couldn't start it", (home) => put(home, "hive-tests"), (_, said) => said.includes("The tests couldn't be run "), () => {}], // A file where its folder goes.
+];
+
+for (const [why, before, hasTried, after] of UNFIT) {
+  test(`a run that went back goes to that machine again at once when this Mac's worker has gone and this Mac ${why}`, async (t) => {
+    const home = ownHome(t, NAMED);
+    hiveFolder("dispatcher");
+    save(path.join(home, ".hive/dispatcher/tiers"), `2 ${OWN}\n`); // So that b goes to mini first.
+    before(home);
+    const dispatcher = await dispatchHere(t, { lease: 2 * LIMIT }); // Longer than the test waits for anything.
+    const mini = await joins(t, { home, said: dispatcher.said });
+    mini.put("just", `while [ "$1" = --version ] && [ -e "$HOME/looks" ]; do sleep 0.05; done\n${FAILS}`);
+    put(mini.home, "looks"); // So that mini, which looks at its tools after b, asks for no run before this is gone.
+    const b = startNamed(t, "b");
+    await until("b goes back", () => b.said().includes(BACK));
+    await until("b has tried this Mac", () => hasTried(home, b.said()));
+    remember();
+    setEnv(t, "NODE_OPTIONS", `--require ${path.join(home, "nowhere.cjs")}`); // So that each worker that the dispatcher starts from now on dies at once.
+    process.kill(ownWorker(), "SIGKILL");
+    await until("this Mac's worker has gone", () => dispatcher.said().includes("has died"));
+    after(home);
+    take(mini.home, "looks");
+    await until("b ends", () => b.process.exitCode !== null);
+    assert.equal(await b.ended, 7, b.said());
+    assert.deepEqual(ranOn(mini.home), ["b", "b"]);
+  });
+}
+
 test("after a restart, a run that went back isn't given to that machine again while another that could take it isn't back yet", async (t) => {
   const home = ownHome(t, NAMED);
   hiveFolder("dispatcher");
