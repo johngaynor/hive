@@ -7,7 +7,7 @@ export const USAGE = `Usage:
                               Print its steps, ways in and edges as a Mermaid flowchart, for a README, a pull request or an issue
   hive factories [--json]     List each space in ~/.hive/spaces with the factory that it uses, its own factories and hive's,
                               and what is wrong with any that can't be used. With --json, for a program, with each usable factory's graph
-  hive imports <factory>      Fetch what a factory imports and print where it is
+  hive imports <factory>      Fetch all that a factory imports, at any depth, and print where each import is
   hive expand <factory>       Print the factory that a card gets from one that imports
   hive space new <name> --repo <main folder>... [--factory <factory>] [--dry-run] [--json]
                               Make the space ~/.hive/spaces/<name> for the repo whose main folder that is, with a hive.yaml that names
@@ -96,10 +96,18 @@ export const USAGE = `Usage:
   hive rent                   List the machines that are rented at AWS now, each with its kind, spot or on demand, since when it is up
                               and whether its worker is connected. It asks the aws command, with this computer's own sign-in
   hive rent up [<n>]          Rent 1 machine at AWS, or <n>, from the launch templates that docs/rented-machines.md names.
-                              It gives each its name, tier 4 and its price, and each takes runs a minute or two later
+                              It gives each its name, tier 4 and its price, and each takes runs a minute or two later.
+                              At the level off, the dispatcher gives each back as soon as it has no run
   hive rent down <name>       Give that rented machine back: it gets no new runs, and its instance at AWS is terminated once it has no run.
                               The name is the one that hive rent lists. With Ctrl-C before that, the machine is kept
   hive rent down --all        The same for every rented machine
+  hive rent level <level>     Have the dispatcher rent a machine at AWS for each run that waits, and give each back once it is idle:
+                              low rents 5 at most and gives each back after 3 minutes with no run, moderate rents 8 and gives back after 10,
+                              and off, as it is until you set another, rents none and gives each back as soon as it has no run
+  hive rent level <level> --for <time>
+                              The same for a while, such as 30m or 2h, after which the level before holds again
+  hive rent level             Say the level, until when it holds if it was set for a while, how many machines are rented,
+                              and why when AWS can't be reached
   hive notifier               Read what is sent to hive's Telegram bot, until you stop it. One runs on a computer at most.
                               The bot's token is in HIVE_TELEGRAM_TOKEN, or else in the keychain item hive-telegram
   hive notifier pair          Print a code that pairs the chat that sends it to the bot first. Only one chat is paired
