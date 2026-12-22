@@ -26,9 +26,11 @@ hive reads no older version beside it. A factory of 0.1 needs only that first li
 
 ## What hive refuses of 0.2.0
 
-The spec 0.2.0 has hooks, and shared settings, blueprints and workers that a factory takes in with `extends`. Of these, hive carries out only a factory's blueprint and workers that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, so hive doesn't pass over the rest: each is a problem of the factory, listed with all its other problems, and the factory, or routine, can't be used.
+The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a factory's blueprint and workers that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, listed with all its other problems, and the factory, or routine, can't be used.
 
 hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes of its own, which hive doesn't have, so an agent that was meant to run in one would run on your own computer. `runner: null` names none, and passes.
+
+`mcpServers`, `secrets` and `cloudProviders` promise a worker MCP servers, secrets or a sign-in to a cloud, and hive can't give an agent any of them yet. The worker would run, and be paid for, without the tool or the credential that it was promised, so hive refuses these too. An empty one, such as `secrets: []`, promises nothing, and passes.
 
 The spec also lets a factory say where its repos are hosted. hive works with GitHub alone, so it refuses any other forge in the same way, rather than let a card find that out only partway. `github` passes, and so does an empty `codeForges`.
 
@@ -37,12 +39,18 @@ The spec also lets a factory say where its repos are hosted. hive works with Git
 | `factory.yaml` | `hooks`, also an empty list | `factory.yaml: it has hooks, which hive can't run yet` |
 | `factory.yaml`, in `workerDefaults` | `hooks`, also an empty list | `factory.yaml workerDefaults: it has hooks, which hive can't run yet` |
 | `workers/<name>/worker.md` | `hooks`, also an empty list | `workers/<name>: it has hooks, which hive can't run yet` |
+| `factory.yaml` | `mcpServers`, `secrets` or `cloudProviders`, unless it is empty | `factory.yaml: it has mcpServers, which hive can't give an agent yet`, one for each |
+| `factory.yaml`, in `workerDefaults` | `mcpServers` or `secrets`, unless it is empty | `factory.yaml workerDefaults: it has mcpServers, which hive can't give an agent yet`, one for each |
+| `workers/<name>/worker.md` | `mcpServers` or `secrets`, unless it is empty | `workers/<name>: it has secrets, which hive can't give an agent yet`, one for each |
+| `factory.yaml`, in `workerDefaults` | `harness.auth`, but not `null` | `factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet` |
+| `workers/<name>/worker.md` | `harness.auth`, but not `null` | `workers/<name>: its harness has auth, which hive can't carry out yet` |
+| `factory.yaml` | `networkPolicy`, also an empty `{}`, but not `null` | `factory.yaml: it has a networkPolicy, which hive can't carry out yet` |
+| `workers/<name>/worker.md` | `networkPolicy`, also an empty `{}`, but not `null` | `workers/<name>: it has a networkPolicy, which hive can't carry out yet` |
 | `factory.yaml`, in `workerDefaults` | `runner`, unless it is `null` | `factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer` |
 | `workers/<name>/worker.md` | `runner`, unless it is `null` | `workers/<name>: it names a runner, and hive runs every agent on this computer` |
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
 | `factory.yaml`, in a step | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
-| `factory.yaml`, in a `blueprint` that extends | `params` or `staffing.foreman` | `factory.yaml blueprint: it has staffing.foreman, which hive can't read yet`, one for each |
-| `workers/<name>/worker.md`, in a worker that extends | `params` | `workers/<name>: it has params, which hive can't read yet` |
+| `factory.yaml`, in a `blueprint` that extends | `staffing.foreman` | `factory.yaml blueprint: it has staffing.foreman, which hive can't read yet` |
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
 | `factory.yaml` | An entry of `codeForges` other than `github` | `factory.yaml: its codeForges has gitlab, and hive can only work with github`, one for each |
 | `factory.yaml`, in an entry of `repositories` | A `codeForge` other than `github` | `factory.yaml: its repository acme/api is on gitlab, and hive can only work with github`, one for each |
@@ -60,11 +68,15 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 - **hive's guard,** `src/agent/guard.ts`, which checks the commands of every agent. A new rule there is a change to hive.
 - **The repo's own `.claude/settings.json`,** from the default branch on GitHub. Its hooks run outside the sandbox too, so one that runs a script in the worktree can run what the agent made of it, as [What an agent can do](what-an-agent-can-do.md#what-an-agent-can-do) says.
 
+**A factory can't say who pays for a run.** Which account or API key hive's agents are billed to is yours to set, as [the README](../README.md#hive) says, and a factory's author may not pick it for you. So hive refuses `harness.auth` with `source: environment` and with `source: secret` alike. `auth: null` sets nothing, so it passes.
+
+**A `networkPolicy` is refused since it would say what isn't so.** In the spec, a factory with no policy may reach the network, while in hive [a command in the sandbox](what-an-agent-can-do.md) reaches no host, but for `localhost` at a step whose services are up. So `deniedHosts` alone would ask hive to open the network to those commands. And `{}`, which in the spec denies all egress but the platform's, would be false in hive, since not all that an agent does is in that sandbox. The tests that `hive test` runs can reach any host, the `git` and `gh` commands that need your sign-in reach GitHub, and the web tools of a step with [`x-web: true`](step-keys.md#letting-a-step-use-the-web) reach the web. Taking the key out changes none of this. `networkPolicy: null` sets nothing, so it passes.
+
 **A routine can't extend anything yet.** Its problems are `factory.yaml blueprint: it extends a shared blueprint, which a routine can't do yet`, `workers/<name>: it extends a shared worker, which hive can't read yet`, and `imports/base.yaml: a routine can't use what it imports yet` for each import file with nothing else wrong.
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
-Every other key of the spec that hive doesn't read, such as `mcpServers` or `networkPolicy`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. `scorerDefaults` is left alone too, also with a `runner` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers` or a `secrets` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
 ## Files that can't be read
 
@@ -78,6 +90,80 @@ When hive reads a factory, or a routine, a file of it that is there and can't be
 | The prompt file of a step | `factory.yaml <step>: its prompt <file> can't be read: ` |
 
 **Which factories and routines there are is settled before that.** Of those that hive ships, in `factories/` and `routines/` of its own checkout, hive knows only the ones whose `factory.yaml` it can find. So one in a closed folder, or whose `factory.yaml` is a link that leads nowhere, is left out with no problem told. A space's own are the folders in its `factories/`, so a link there that leads nowhere is none.
+
+## Parameters of a prompt
+
+A prompt can declare parameters: places in its text that something else can fill, each with a default. **The way to declare them is Warp's, and not the spec's.** The Open Factory Spec has `params` to fill a parameter, and doesn't say how a prompt declares one. The tags here are those of Warp's public [warpdotdev/factory-components](https://github.com/warpdotdev/factory-components), as its `docs/maintaining.md` gives them:
+
+```
+<slot name="additional_instructions" description="More instructions for this step."/>
+
+<slot name="commit_message" description="How a commit message is written.">
+<default>
+Write a Conventional Commits message.
+</default>
+</slot>
+
+<choice name="issue_link" default="link_only" description="Whether the pull request closes the issue.">
+<when value="link_only" description="Give the link alone.">
+Put no word such as `Closes` before it.
+</when>
+<when value="closes" description="Close the issue on merge.">
+Put `Closes` before it.
+</when>
+</choice>
+```
+
+They work in the prompt of a step, in a file or in `factory.yaml`, and in the text of a `worker.md`, of a factory and of a routine alike. In a gate's `prompt`, or a step's `inputs` or `outputs`, they are plain text.
+
+**The agent reads the default of each parameter that nothing fills, and never a tag:**
+
+- **A slot** gives what is in its `<default>`, or nothing when it has none.
+- **A choice** gives what is in the `<when>` that its `default` names, and nothing of the others.
+- **All other text stays as it is,** but for blank space at the start and the end of the prompt, which hive takes off as ever. A parameter that gives nothing takes its lines out, and leaves one blank line where there was one on each side of it.
+
+A factory that extends a shared blueprint can fill the parameters of its steps' prompts, [with `params`](#what-a-factory-can-extend), and a worker that extends a shared one can fill those of that worker's text, with `params` and with its own text.
+
+**How the tags are written:**
+
+- **Each tag is on a line of its own,** whole, and can be indented, as under a list item. After other text, a list marker or a backtick, it is plain text.
+- **A placeholder is plain text too,** such as a line that starts with `<default branch>` or `<when it fails>`: one of the four names in lowercase, then only other words up to its `>`. With a `=` after one of the words, a `/>` at its end, or no `>` on the line, hive takes it for a tag, and says so when it can't read it.
+- **A slot needs a `name`,** a choice a `name` and a `default`, and each `<when>` a `value`, in quotes. A `description` can be left out. hive passes over any other attribute.
+- **A `<default>` or a `<when>` can be empty,** also as `<default/>` or `<when value="none"/>`. Nothing can be nested in one.
+- **A tag in a code block is a tag there too.** Nothing public says how Warp reads one, so this is hive's own choice. To show a tag as text, put something before it on its line.
+
+A wrong declaration is a problem of the factory, listed with those of its steps and workers, so no card starts with it. Before each comes where it is: the prompt's file, such as `stages/pr.md`, `workers/<name>/worker.md`, or `factory.yaml <step>` for a prompt written there. A file that two steps share has each problem once.
+
+| When | Problem |
+| -- | -- |
+| A choice's `default` names none of its values | `stages/pr.md: its choice issue_link has the default open, which is none of its values` |
+| Two parameters of one prompt have the same name, also a slot and a choice | `stages/pr.md: it declares issue_link twice` |
+| Two `<when>` of a choice have the same value | `stages/pr.md: its choice issue_link has the value closes twice` |
+| A slot or a choice has no `name`, a choice no `default`, or a `<when>` no `value`, also when it is empty | `stages/pr.md: its tag <slot description="More."/> has no name`, or `has no default` or `has no value` |
+| A tag is never closed | `stages/pr.md: its tag <slot name="commit_message"> is never closed` |
+| A closing tag has no opening one | `stages/pr.md: its tag </slot> has no opening one` |
+| A tag is inside a `<default>` or a `<when>` | `stages/pr.md: its tag <slot name="more"/> is inside <default>, which can only have text in it` |
+| Another tag than `<default>` is right inside a slot, or than `<when>` inside a choice | `stages/pr.md: its tag <slot name="more"/> is inside <slot name="commit_message">, which can only have <default> in it` |
+| A `<default>` is in no slot, or a `<when>` in no choice | `stages/pr.md: its tag <default> is in no <slot>` |
+| A slot has two `<default>` | `stages/pr.md: its slot commit_message has more than one <default>` |
+| There is text in a slot outside its `<default>`, or in a choice outside its `<when>`, which no agent would read | `stages/pr.md: its slot commit_message has text outside its <default>: `, and then the first line of it |
+| A line that starts with a tag has other text or another tag on it, or the tag isn't whole, such as one over two lines, a value with no quotes or a word with no value, as in `<slot required name="more"/>` | `stages/pr.md: a tag must be whole and alone on its line, which this isn't: `, and then the line |
+
+### The parameters of the default factory
+
+[`factories/default`](../factories/default/factory.yaml) declares these. A step's are filled [with `params`](#what-a-factory-can-extend), and a worker's by [a worker that extends it](#filling-a-shared-workers-parameters). [The docs factory has its own](the-docs-factory.md#its-parameters).
+
+| Parameter | In | By default | What it changes |
+| -- | -- | -- | -- |
+| `additional_instructions` | Every step: `research`, `fast`, `plan`, `build`, `review`, `qa` and `pr` | Nothing | Adds instructions at the end of the step's prompt, and in `plan` just before its example |
+| `additional_instructions` | Both workers, `foreman` and `reviewer` | Nothing | Adds instructions at the end of the worker's text, which it reads at each of its steps |
+| `commit_message` | `build` and `fast`, each by itself | Where the repo has no rules, a Conventional Commits message of the card's type | What that step says of a commit message, after the repo's own rules |
+| `pr_title` | `pr` | Where the repo has no rules, a title like the build step's commits | What the step says of the pull request's title, after the repo's own rules |
+| `issue_link`, a choice | `pr` | `link_only`: no word such as `Closes` goes before the card's link | What goes before the card's link in the pull request's description. With `closes`, that is `Closes` |
+| `more_done_when_rules` | `plan` | Nothing | Adds rules to those for the Done when list. Write each as a list item, which starts with `- ` |
+| `review_leave_out` | `review` | Style, preferences and what can't be tied to a failure, but for a repeated test case | The sentence on what to leave out when findings are written, and no other. The prompt still says that a repeated test case is a finding, and that a reader reports only what it can tie to a failure, or a test case that is missing, too weak or repeated |
+
+**A text takes the place of the whole default sentence,** its "Where the repo has none" too. So a `commit_message` or a `pr_title` that is to hold only where the repo has no rules has to say so itself, as in `Where the repo has none, start the message with the ticket's number.`
 
 ## Imports
 
@@ -114,11 +200,14 @@ workers: { include: [foreman, reviewer] }
 
 ### Fetching them
 
-`hive imports <folder>` fetches what the factory or routine in that folder imports, and prints where each import is, in the order of their aliases:
+`hive imports <folder>` fetches what the factory or routine in that folder imports, and what those factories import in turn, at any depth. It prints a line for each import, with the import file that names it and where it is:
 
 ```
-base: johngaynor/hive-factories at 131a6e04ef01c287967a0470a55a9cf48b05b907, its folder factories/default, in /Users/you/.hive/sources/exact/github.com/johngaynor/hive-factories/131a6e04ef01c287967a0470a55a9cf48b05b907
+imports/base.yaml: acme/parts at 5f0c3e1d2b4a69788796a5b4c3d2e1f00f1e2d3c, its folder factories/strict, in /Users/you/.hive/sources/exact/github.com/acme/parts/5f0c3e1d2b4a69788796a5b4c3d2e1f00f1e2d3c
+imports/base.yaml: acme/parts at 5f0c3e1d2b4a69788796a5b4c3d2e1f00f1e2d3c: imports/more.yaml: johngaynor/hive-factories at 131a6e04ef01c287967a0470a55a9cf48b05b907, its folder factories/default, in /Users/you/.hive/sources/exact/github.com/johngaynor/hive-factories/131a6e04ef01c287967a0470a55a9cf48b05b907
 ```
+
+Here `factories/strict` of `acme/parts` has an `imports/more.yaml` of its own. The line of an import in it comes right after that of the import that leads to it, and starts with the chain to it: each import file on the way, with its repo and commit. The imports of one factory are in the order of their aliases.
 
 - **Each commit has a folder of its own,** `~/.hive/sources/exact/github.com/<owner>/<repo>/<sha>/`, with the files of that commit and no `.git`. git fetches it from `https://github.com/<owner>/<repo>.git`, without its submodules, into a folder beside that one, which gets its name only once all the files are there. Each file has the bytes that the commit has, whatever your git settings and the repo's `.gitattributes` say of filters, line ends, `$Id$` and encodings. So a file in Git LFS comes as its pointer. An older hive kept its commits in `~/.hive/sources/github.com/`, where those settings could change the files. hive no longer uses that folder, so you can delete it.
 - **What is fetched once isn't fetched again.** hive uses the folder that is there, with no git and no network.
@@ -126,10 +215,12 @@ base: johngaynor/hive-factories at 131a6e04ef01c287967a0470a55a9cf48b05b907, its
 - **An import with a `path`** has it in its line, as above, and one without has only the commit's folder. When the commit has no such folder, that is a problem: `<file>: <owner>/<repo> at <sha> has no folder <path>`. A link in the repo doesn't count as a folder, since it can lead out of the commit.
 - **When git can't fetch a commit,** the problem ends with the last line that git printed: `<file>: git couldn't fetch <sha> of <owner>/<repo>: `.
 - **When GitHub gives no answer or can't be reached,** hive tries up to 3 times in all: 15 seconds each for the first two and 60 for the last, with a pause of 2 seconds between them. The problem then ends with `it gave no answer in 60 seconds, the last of 3 tries`, or with what git printed and `, the last of 3 tries`. A refusal isn't tried again.
-- **Such a stall adds up.** Each import that isn't fetched yet can take about a minute and a half, one after the other, each time that hive expands the factory. So two of them can hold a pass of the watch for about three minutes. `hive factories` and Herdr's Factories tab expand every space's own factories, and the one that a space uses twice.
+- **Such a stall adds up.** Each import that isn't fetched yet can take about a minute and a half, one after the other, each time that hive expands the factory. So two of them can hold a pass of the watch for about three minutes. The imports of an import count too, and hive knows of them only once that one is fetched. So with GitHub down, a chain stops at its first commit that isn't fetched yet, after about a minute and a half. When each is answered only on its last try, a chain of three holds a pass for about four and a half minutes. What was fetched is kept, so the next pass asks only for the rest. `hive factories` and Herdr's Factories and All spaces tabs expand every space's own factories, and the one that a space uses twice. For cards under way, a pass tries each factory that it can't expand only once, however many cards go through it.
+- **To show a card under way, or the tests that it runs, Herdr never fetches what the card's factory imports,** since it reads them again and again. While such an import isn't fetched, the card is stuck there, and its text is the first problem of its factory, such as `<folder> can't be used: <file>: <sha> of <owner>/<repo> isn't fetched yet`. That stays so until something else has fetched it, such as a pass of the watch or `hive resume`. What the tabs expand of each space's own factories, as said above, does fetch.
 - **When hive can't make, read or write its folders there,** such as with a file in the place of one, the problem is `<file>: hive can't keep <owner>/<repo> in ~/.hive/sources: `, and then why.
-- **With a problem, it says `<folder>'s imports can't be used:`,** lists each one, and exits with 1. It fetches nothing while any import file has a problem.
+- **With a problem, it says `<folder>'s imports can't be used:`,** lists each one, and exits with 1. A problem of an inner import file comes after the chain that leads to it, in the words that `hive expand` has for it. The command fetches none of the imports of a factory while any of that factory's own import files has a problem, but goes on with the other factories.
 - **With no import files,** it says `<folder> imports nothing.`
+- **It follows each chain to its end,** which is a factory with no import files. It goes no further, with a problem, at an imported factory where an import file, or `imports` itself, is a link, and at one with an import that [comes back to a factory that the chain has already been through](#what-a-factory-can-extend). In `<folder>` itself, it follows such a link, since the files there are your own.
 - **It doesn't read `factory.yaml`,** so it also works on a factory that `hive show` refuses.
 - **It isn't needed before a card starts,** since hive fetches what isn't there yet whenever it expands a factory, as the next part says.
 - **git asks for no name or password,** neither in the terminal nor through an askpass program. For a repo that needs a sign-in, it takes one that your credential helper has saved, and with none the fetch fails.
@@ -150,7 +241,7 @@ blueprint:
 - **`base/default`** is the import's alias, and the name of a blueprint that its import file selects.
 - **A blueprint goes by the name of its folder in the shared repo.** With `path: factories/default`, the import gives the blueprint `default`, the one in `factories/default/factory.yaml`, and no other. So an import that selects a blueprint needs a `path`. One that selects only workers can go without, and takes them from the `workers/` at the repo's root.
 - **Each worker that an import selects is a worker of the factory,** with nothing more to write. A factory with a blueprint of its own can import workers too.
-- **A worker of the factory's own can extend a shared one,** with `extends: base/reviewer` at the top of its `worker.md`. Each setting that it has takes the place of the shared one's, and a `model` or a `harness` of its own takes the place of both. So a `harness` with only a `reasoningLevel` loses the shared worker's model, and has to name the model too to keep it. Its prompt comes after the shared one's, with an empty line between. It takes the shared worker's place only when it has the same name. Under any other name, it is one more worker.
+- **A worker of the factory's own can extend a shared one,** with `extends: base/reviewer` at the top of its `worker.md`. Each setting that it has takes the place of the shared one's, and a `model` or a `harness` of its own takes the place of both. So a `harness` with only a `reasoningLevel` loses the shared worker's model, and has to name the model too to keep it. Its prompt is the shared one's, which its `params` and its own text can fill, as [said below](#filling-a-shared-workers-parameters). It takes the shared worker's place only when it has the same name. Under any other name, it is one more worker.
 
 **A factory can give steps of the shared blueprint to other workers,** with `staffing`, and take the rest as it is:
 
@@ -185,7 +276,7 @@ What a card gets comes from here:
 
 | From the import | From the factory itself |
 | -- | -- |
-| The whole blueprint but for what `staffing` and `workers` change, with hive's own `x-` keys, such as `x-may`, and with its gates as `gateOverrides` changes them | `name`, `repositories`, `workerDefaults` and every other key of `factory.yaml` |
+| The whole blueprint but for what `staffing` and `workers` change, with hive's own `x-` keys, such as `x-may`, with its gates as `gateOverrides` changes them, and with its prompts as `params` fills them | `name`, `repositories`, `workerDefaults` and every other key of `factory.yaml` |
 | Each prompt file that the blueprint's steps name | The workers in its own `workers/` |
 | The workers that it selects | The worker of each step that its `staffing` names, and the one in the place of each worker that its `workers` names |
 
@@ -211,11 +302,72 @@ blueprint:
 
 What isn't written of a gate stays as the import has it. `gateOverrides` can't set an `x-label`, which the spec's schema refuses there.
 
-**hive expands such a factory into a plain one,** with no `extends`, no `staffing`, no `workers` in its blueprint, no `gateOverrides` and no `imports/`, and a card goes through that. It does so for `hive run`, the watch, `hive show`, `hive factories`, `hive space new` and `hive space factory`. A factory that imports and extends nothing is read from its own folder, as ever.
+**A factory can change a sentence of a step's prompt,** with `params`, by the step and then the parameter, where the shared prompt [declares that parameter](#parameters-of-a-prompt):
+
+```yaml
+blueprint:
+  extends: base/default
+  params:
+    plan:
+      more_done_when_rules: "- **Name the customer.** Each item says who it is for."
+      additional_instructions: { text: "Write the Plan in British English." }
+    pr:
+      issue_link: closes
+```
+
+| What is written | What a slot then gives | What a choice then gives |
+| -- | -- | -- |
+| A string | That text | What is in its `<when>` of that value |
+| `{ text: "..." }` | That text | That text, in place of any of its own |
+| `{ text: "" }` | Nothing | Nothing |
+| Nothing | Its default | Its default |
+
+- **Each line of a text gets the indentation of the parameter's tag,** so it fits under a list item, but for a blank one. Blank space at the end of the text is taken off.
+- **A step is filled by itself,** also when another step has the same prompt file. The other one keeps its defaults, or gets what its own `params` say.
+- **The expanded factory has the text in the place of the tags,** in the prompt's file, or in the step's `prompt` in `factory.yaml` when the shared blueprint has it there, or when another step has the same file. No tag is left in any step's prompt. `params` can't leave a prompt in `factory.yaml` with no text at all, which the spec's schema refuses. One that has none by its defaults alone, such as a single slot with no default that nothing fills, is an empty file in the expanded factory, `empty.md`, or `empty-2.md` and so on when a prompt has that name already.
+- **A text can't declare a parameter,** so it can have no line that [is a tag](#parameters-of-a-prompt).
+
+#### Filling a shared worker's parameters
+
+**A worker that extends a shared one can change a sentence of its text,** with `params`, by the parameter, and add text of its own, where the shared `worker.md` [declares a parameter](#parameters-of-a-prompt) for it. When the shared reviewer has the slots `tone` and `additional_instructions`, this one fills both:
+
+```markdown
+---
+extends: base/reviewer
+params:
+  tone: Write each finding as a question.
+---
+Send back any change that has no test.
+```
+
+- **`params` go by the rules of a blueprint's,** as in the table above, but for `{ text: "" }`, which the spec's schema refuses in a worker.
+- **The worker's own text fills `additional_instructions`,** wherever the shared text has that. When `params` gives it a text too, the worker's own wins. With neither, the slot gives its default.
+- **A shared worker with no `additional_instructions` takes no text.** A worker that extends it with text of its own is a problem of the factory: `workers/strict-reviewer: it has text of its own, and base/reviewer declares no additional_instructions for it to fill`. To mend that, put the line `<slot name="additional_instructions"/>` in the shared `worker.md`, where the text is to go, and move the import to the commit that has it. Without text of its own, the worker needs no such slot.
+- **The expanded `worker.md` has the text in the place of the tags,** and no `params`. Neither a text in `params` nor the worker's own can have a line that is a tag.
+
+#### Extending a factory that extends
+
+**The factory that is imported can import and extend too,** at any depth. So a team's `strict`, which extends `default` and changes its reviewer, can be extended in turn, with no need to repeat what it changed.
+
+- **hive expands the inner factory first,** as it would for a card of its own, and the outer one extends what that gave. So `staffing`, `workers` and `gateOverrides` go by the steps, workers and gates that the inner factory has once it is expanded.
+- **A factory that extends a blueprint settles the parameters of that one's prompts,** each with its `params` or the default. So when `strict` extends `default`, a factory that extends `strict` can't fill what a prompt of `default` declares, and is told that the prompt doesn't declare it. An inner factory with a blueprint of its own settles nothing for the outer one, also when it imports workers.
+- **A worker that extends settles the parameters of the shared one in the same way.** So when the reviewer of `strict` extends that of `default`, a worker that extends the one of `strict` can fill nothing in it, and can have no text of its own. A worker that `strict` only imports keeps its parameters, for the outer factory to fill.
+- **A worker that the inner factory imports can be selected too,** as one of the inner factory's own. The blueprint still goes by the last folder of the import's `path`.
+- **An inner import file goes by [the same rules](#imports) as an outer one,** such as a commit by its 40-character SHA. What is wrong with it is a problem of the outer factory, after the chain that leads to it: `imports/base.yaml: acme/parts at <sha>: imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`.
+- **A chain can't come back to a factory that it has already been through,** which is the same repo, commit and `path`, with the owner and the repo in any capitals. hive looks for that before it fetches any import of a factory, and fetches none of them when one comes back.
+- **What hive can't read yet, it refuses in an inner factory too:** a step that extends, `extends` for settings, and the spec's own parts under `warp/` and `team/`.
+
+#### The expanded factory
+
+**hive expands such a factory into a plain one,** with no `extends`, no `staffing`, no `workers` in its blueprint, no `gateOverrides`, no `params` and no `imports/`, and a card goes through that. It does so for `hive run`, the watch, `hive show`, `hive factories`, `hive space new` and `hive space factory`. A factory that imports and extends nothing is read from its own folder, as ever.
 
 - **Each expanded factory has a folder of its own,** `~/.hive/expanded/<hash>/`, where the hash is the SHA-256 of its files. hive writes it into a folder beside that one, which gets its name only once all the files are there and hive has read them as a factory with no problem. The same files always give the same folder, and hive never changes one.
-- **What is expanded once isn't expanded again.** A `.json` file beside the folders keeps which one a factory's own files gave, so hive needs neither the network nor the fetched copy again until one of those files changes. A newer hive that refuses more, or makes something else of the same files, expands it again.
+- **What is expanded once isn't expanded again.** A `.json` file beside the folders keeps which one a factory's own files gave, so hive needs neither the network nor the fetched copy again until one of those files changes. An inner factory that imports or extends something has a folder and such a file of its own, so two factories that extend it have it expanded only once. A newer hive that refuses more, or makes something else of the same files, expands it again.
 - **A card stays with the folder that it started with,** and so do its sub-issues and what its merge starts, as [Spaces](spaces.md#spaces) says. A change to the factory, such as a newer commit in its import file, counts for the next card.
+- **A card under way goes on when its factory comes to extend an import.** A card that started through a factory that extends nothing is saved with that factory's own folder. The hive that runs a card's steps reads the factory once, as it starts, and runs them all with that. So a card whose hive is running goes on with the old steps until that hive ends. When the folder has become one that extends, the next pass of the watch, `hive resume` or `hive answer` expands it, saves the card with the expanded folder, and has it go on from where it is. A pass does so for each card that no hive runs, also one that waits for you, is stopped or is at its pull request, unless its worktree is on no branch, its pull request has merged or can't be read. From then on the card stays with that folder, as any other card does, and hive still says whose factory it is.
+- **What looks at a card while its hive runs reads the factory anew each time,** though the steps don't. So `hive test` in a step takes the step's `x-services` and `x-tests`, and the `x-card` label for a flaky test, from what the folder expands to by then. While that can't be used, or lacks a step that the card has been at or goes to, `hive test` ends with that problem before any test runs, and the watch's list and Herdr show the problem in place of the step that runs.
+- **When hive can't expand it as the card is to go on,** such as while GitHub can't be reached, the card takes no step and is left as it was. `hive resume` and the watch's list say `<folder> can't be used:` and each problem. The next pass, or the next `hive resume`, tries again.
+- **When what it expands to lacks a step that the card has been at or goes to,** the card is left as it was too, and they say `<name> has no step <step> any more, so this run can't go on. Start it again.` It also goes on once the factory's own folder gives one that has the step.
 - **Nothing removes these folders.** When you delete one by hand, a card under way through it can't go on: `factory.yaml: there isn't one in <folder>`.
 - **No agent can write there,** or read it, as with what is fetched.
 
@@ -241,12 +393,13 @@ These are problems of the factory, beside those of its import files above. `<rep
 | -- | -- |
 | An import selects a blueprint and has no `path` | `<file>: it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder` |
 | There is no `factory.yaml` in the import's folder, also when it selects only workers | `<file>: <repo> has no factory.yaml in <path>` |
-| The factory there can't be used itself | `<file>: the factory in <path> of <repo> can't be used:`, and then each of its problems as `<file>: <problem>` |
+| The factory there can't be used itself, and imports and extends nothing | `<file>: the factory in <path> of <repo> can't be used:`, and then each of its problems as `<file>: <problem>` |
 | hive can't look into its folder, such as when it was closed after it was fetched | `<file>: the factory in <path> of <repo> can't be read: `, and then why |
-| It has an `imports`, or an `extends` anywhere | `<file>: the factory in <path> imports something itself, which hive can't follow yet` |
+| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it has staffing.foreman, which hive can't read yet`. At each depth, one more `<file>: <repo>: ` comes before it |
+| An import leads back to a factory that the chain has already been through | `<file>: it comes back to a factory that it has already been through: acme/one at <sha>, its folder factories/a, then acme/two at <sha>, its folder factories/b, then acme/one at <sha>, its folder factories/a`, after the `<file>: <repo>: ` of each factory on the way, as above |
 | The import selects a blueprint of another name than its folder's | `<file>: it selects the blueprint strict, and <path> gives only default` |
 | It selects a worker that isn't there | `<file>: it selects the worker auditor, and <path> has no workers/auditor/worker.md` |
-| A file that hive would read there, or a folder on the way to it, is a link, also of a worker that isn't selected | `<file>: stages/plan.md in <path> is a link, and hive takes only files` |
+| A file that hive would read there, or a folder on the way to it, is a link, also an import file, or the `worker.md` of a worker that isn't selected | `<file>: stages/plan.md in <path> is a link, and hive takes only files` |
 | One import selects two workers whose names are the same on a Mac, such as in other capitals | `<file>: it selects the workers reviewer and Reviewer, which are one on a Mac` |
 | Two imports select a worker of the same name, also in other capitals | `imports/other.yaml: it selects the worker reviewer, which imports/base.yaml selects too` |
 | A worker of the factory's own has the name of one that an import selects, also in other capitals, and doesn't extend the one of exactly that name | `workers/reviewer: imports/base.yaml selects a worker of that name too` |
@@ -268,6 +421,15 @@ These are problems of the factory, beside those of its import files above. `<rep
 | It has `null` for a gate that the step doesn't have | `factory.yaml blueprint: its gateOverrides removes the gate sign-off of review, which base/default doesn't have` |
 | It adds a gate with no `prompt`, or with no `outputs` | `factory.yaml blueprint: its gateOverrides adds the gate sign-off to review with no prompt`, or `with no outputs`, one for each |
 | It sets an `x-label` | `factory.yaml blueprint.gateOverrides.plan.approve-plan: must NOT have additional properties: x-label` |
+| `params` names a step that the import doesn't have | `factory.yaml blueprint: its params names the stage deploy, which base/default doesn't have` |
+| It names a parameter that the step's prompt doesn't declare | `factory.yaml blueprint: its params names commit_style of build, which stages/build.md of base/default doesn't declare`, or `which the prompt of build in base/default doesn't declare` for a prompt in `factory.yaml` |
+| It gives a choice a string that is none of its values | `factory.yaml blueprint: its params gives issue_link of pr the value shut, and it has only link_only and closes` |
+| It gives a text that has a line which starts with a declaration tag, also one that hive can't read | `factory.yaml blueprint: its params gives more of plan a text with the line <slot name="x"/>, which is a declaration tag` |
+| A worker that extends has text of its own, and the shared one doesn't declare `additional_instructions` | `workers/strict-reviewer: it has text of its own, and base/reviewer declares no additional_instructions for it to fill`. [What to do about it](#filling-a-shared-workers-parameters) |
+| Its own text has a line which starts with a declaration tag, also one that hive can't read | `workers/reviewer: its own text has the line <slot name="x"/>, which is a declaration tag` |
+| Its `params` names a parameter that the shared worker doesn't declare | `workers/reviewer: its params names tone, which base/reviewer doesn't declare` |
+| It gives a choice a string that is none of its values | `workers/reviewer: its params gives link the value shut, and it has only alone and closes` |
+| It gives a text that has such a line | `workers/reviewer: its params gives how a text with the line <slot name="x"/>, which is a declaration tag` |
 | A prompt file of the blueprint would be in the place of the `factory.yaml`, an import file or a `worker.md`, also in other capitals | `factory.yaml <step>: its prompt <file> is where the expanded factory keeps a file of its own` |
 | hive can't write in `~/.hive/expanded` | `hive can't keep the expanded factory in ~/.hive/expanded: `, and then why |
 

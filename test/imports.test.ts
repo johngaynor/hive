@@ -1,5 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { importersIn } from "../src/runner/changed.ts";
@@ -26,6 +27,15 @@ test("no import cycle is left between the files of src/", () => {
   const { importers } = importersIn(path.join(import.meta.dirname, ".."));
   const cycles = cyclesIn(importers).map((cycle) => cycle.join(" → "));
   assert.deepEqual(cycles, [], `Each file of src/ imports only what doesn't import it back, directly or through other files, but:\n${cycles.join("\n")}`);
+});
+
+/** A start of git, as in execFileSync("git", …) and promisify(execFile)("git", …). */
+const STARTS_GIT = /\b(?:execFile|execFileSync|spawn|spawnSync)\)?\(\s*["'`]git["'`]/;
+
+test("only src/git/git.ts starts git in src/, since it keeps git from running the repo's hooks and commands", () => {
+  const src = path.join(import.meta.dirname, "..", "src");
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts"));
+  assert.deepEqual(files.filter((file) => STARTS_GIT.test(readFileSync(path.join(src, file), "utf8"))), [path.join("git", "git.ts")]);
 });
 
 /**

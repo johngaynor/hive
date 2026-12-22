@@ -3,7 +3,9 @@
 // agent was given. It calls no test(), since test/count.ts loads it only once.
 
 import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { HiveError } from "../../src/error.ts";
 import { readFactory } from "../../src/factory/factory.ts";
 
 export const factory = readFactory(path.join(import.meta.dirname, "../fixture/factory"));
@@ -40,6 +42,60 @@ export function toldAsAllowed(args: string[]): string {
   assert.equal(prompt.includes("You may read and change files in this folder"), mayEdit);
   assert.equal(/\b(Edit|Write)\b/.test(prompt), mayEdit, "only an agent that has the edit tools is told to use them");
   return prompt;
+}
+
+/** What a link leads to: a folder with these files, by their paths, a file with this text, or nothing. */
+export type Target = Record<string, string> | string | null;
+
+/** A link's target, as a test's name says it. */
+export function describeTarget(to: Target): string {
+  if (to === null) return "nothing";
+  if (typeof to === "string") return "a file";
+  return Object.keys(to).length === 0 ? "an empty folder" : "a folder with files";
+}
+
+/** Makes `link` in the worktree at `folder` a link to a target beside the worktree that holds `to`, and gives the target's path. */
+export function linkTo(folder: string, link: string, to: Target): string {
+  const target = path.join(path.dirname(folder), "elsewhere");
+  if (typeof to === "string") writeFileSync(target, to);
+  else if (to !== null) {
+    mkdirSync(target);
+    for (const [file, text] of Object.entries(to)) {
+      mkdirSync(path.dirname(path.join(target, file)), { recursive: true });
+      writeFileSync(path.join(target, file), text);
+    }
+  }
+  mkdirSync(path.dirname(path.join(folder, link)), { recursive: true });
+  symlinkSync(target, path.join(folder, link));
+  return target;
+}
+
+/** What is at `target` now, as linkTo takes it. An empty folder in it counts as a file with no text, by its path and a `/`. */
+export function contentOf(target: string): Target {
+  const found = statSync(target, { throwIfNoEntry: false });
+  if (found === undefined) return null;
+  if (found.isFile()) return readFileSync(target, "utf8");
+  const entries = readdirSync(target, { recursive: true, withFileTypes: true }).map((entry) => ({ at: path.join(entry.parentPath, entry.name), isFolder: entry.isDirectory() }));
+  const kept = entries.filter(({ at, isFolder }) => !isFolder || readdirSync(at).length === 0);
+  return Object.fromEntries(kept.map(({ at, isFolder }) => [`${path.relative(target, at)}${isFolder ? "/" : ""}`, isFolder ? "" : readFileSync(at, "utf8")]));
+}
+
+/** Whether an error is the one that names `link` as a link and says to remove it. */
+export function refuses(link: string): (error: unknown) => boolean {
+  return (error) => {
+    assert.ok(error instanceof HiveError, String(error));
+    assert.ok(error.message.includes(`${link} in `) && /is a link/.test(error.message) && /Remove it/.test(error.message), error.message);
+    return true;
+  };
+}
+
+/** Whether an error is the one that says that `folder` can't be opened, and to put that right. */
+export function unreadable(folder: string): (error: unknown) => boolean {
+  return (error) => {
+    assert.ok(error instanceof HiveError, String(error));
+    assert.ok(error.message.includes(`${folder} in `) && /can't be read.*EACCES.*Let your user open it, or remove it\./.test(error.message), error.message);
+    return true;
+  };
 }
 
 /** The branch of the card in `cardSession`. */

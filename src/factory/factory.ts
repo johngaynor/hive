@@ -6,6 +6,7 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
 import { routineImportProblems } from "./imports.ts";
+import { filledWith, readParameters } from "./parameters.ts";
 import { isMissing, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { SCHEMA_VERSION, mapping, readYaml } from "./schema.ts";
@@ -116,13 +117,20 @@ export const END = "end";
 /** OFS's `workerRole` of a worker that reviews, which is how hive tells a reviewer, whatever the factory names its steps and workers. */
 export const REVIEW_ROLE = "review";
 
+/** How a problem ends that only leads to those after it, which are what is wrong with a factory that this one imports. */
+export const LEADS = "can't be used:";
+
 /** A factory that can't be used, with everything found wrong with it. */
 export class FactoryError extends HiveError {
   readonly problems: string[];
+  /** The folder and the first problem that says what is wrong, for where there is room for one line, since the first line of the message names no problem. */
+  readonly inOneLine: string;
 
   constructor(folder: string, problems: string[]) {
     super(`${folder} can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
     this.problems = problems;
+    const first = problems.find((problem) => !problem.endsWith(LEADS)) ?? "";
+    this.inOneLine = `${folder} can't be used: ${first.replace(/:$/, "")}`; // What is wrong with a file's YAML ends in a colon, as readYaml gives it.
   }
 }
 
@@ -156,7 +164,7 @@ export function readFactory(folder: string): Factory {
     if (harness !== HARNESS) problems.push(`workers/${worker}: it runs on ${harness}, and hive can only run ${HARNESS}`);
     const model = settings.harness?.model ?? settings.model ?? workerDefaults.harness?.model ?? workerDefaults.model ?? "";
     const effort = effortOf(settings.harness, `workers/${worker}`, defaultEffort);
-    agents[worker] = { name: worker, description: settings.description ?? "", prompt, model, effort, role: settings.workerRole ?? "custom" };
+    agents[worker] = { name: worker, description: settings.description ?? "", prompt: filled(prompt, `workers/${worker}/worker.md`, problems), model, effort, role: settings.workerRole ?? "custom" };
   }
   const checkAgent = (worker: string, where: string) => {
     if (!Object.hasOwn(agents, worker)) problems.push(`${where}: there is no agent ${worker} in workers/`);
@@ -450,10 +458,17 @@ export function readWorkers(folder: string, reader: Reader = readFile): { worker
   return { workers, problems: workers.flatMap(({ problems }) => problems) };
 }
 
+/** `text`, a prompt, with the default of each parameter that it declares in its place. What is wrong with its declarations is added to `problems`, as of `where`, but for what is there already, since two steps can share a file. */
+function filled(text: string, where: string, problems: string[]): string {
+  const { pieces, problems: found } = readParameters(text);
+  for (const problem of found.map((one) => `${where}: ${one}`)) if (!problems.includes(problem)) problems.push(problem);
+  return filledWith(pieces).trim();
+}
+
 /** A step's prompt is either written in the spec or in a file of the factory's. */
 function readPrompt(folder: string, prompt: OfsStage["prompt"], where: string, problems: string[]): string {
   if (prompt === undefined) return "";
-  if (typeof prompt === "string") return prompt.trim();
+  if (typeof prompt === "string") return filled(prompt, where, problems);
   const root = path.resolve(folder);
   const file = path.resolve(root, prompt.file);
   if (!file.startsWith(root + path.sep)) problems.push(`${where}: its prompt ${prompt.file} is outside the factory`);
@@ -461,7 +476,7 @@ function readPrompt(folder: string, prompt: OfsStage["prompt"], where: string, p
     const bytes = readFile(file);
     if (bytes === null) problems.push(`${where}: its prompt ${prompt.file} doesn't exist`);
     else if ("why" in bytes) problems.push(`${where}: its prompt ${prompt.file} can't be read: ${bytes.why}`);
-    else return bytes.toString().trim();
+    else return filled(bytes.toString(), path.relative(root, file), problems);
   }
   return "";
 }
@@ -552,27 +567,51 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
 }
 
 /**
- * What OFS lets a factory have and hive can't carry out yet: hooks, and the
- * shared settings, blueprints and workers that `extends` names. Each is refused
- * rather than passed over, since a hook that went unread could be one that was
- * meant to refuse something. So is a `runner` that isn't null, since an agent
- * that was meant for a sandbox elsewhere would run on this computer.
- * `agentDefaults` is refused too, since hive reads only `workerDefaults`. So is a
- * forge other than GitHub, for a repo or in `codeForges`, since hive works with
- * GitHub alone, and a card would find that out only partway. With `follows`, the
- * `extends` of the blueprint and of the workers are left out, for the one that
- * follows them.
+ * What OFS lets a factory have and hive can't carry out yet: hooks, a
+ * `networkPolicy`, `harness.auth`, and the shared settings, blueprints and workers
+ * that `extends` names. Each is refused rather than passed over, since a hook that
+ * went unread could be one that was meant to refuse something, and a factory with
+ * a `networkPolicy` reads as one with limits that hive doesn't hold it to. As for
+ * `harness.auth`, who pays for a run is the human's to set, and a factory's author
+ * may not pick which of the human's accounts or keys does. So is a `runner`
+ * refused, since an agent that was meant for a sandbox elsewhere would run on this
+ * computer. A `networkPolicy`, `harness.auth` or `runner` that is null sets
+ * nothing, so it passes. `mcpServers`, `secrets` and `cloudProviders` are refused
+ * too, since a worker would run without the tool or the credential that they
+ * promise it, but not when they are empty, which promises nothing. `agentDefaults`
+ * is refused too, since hive reads only `workerDefaults`. So is a forge other than
+ * GitHub, for a repo or in `codeForges`, since hive works with GitHub alone, and a
+ * card would find that out only partway. With `follows`, the `extends` of the
+ * blueprint and of the workers are left out, for the one that follows them.
  */
 export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], follows = false): string[] {
   const problems: string[] = [];
   const has = (from: Record<string, unknown> | null, key: string) => from !== null && Object.hasOwn(from, key);
   const hooks = "it has hooks, which hive can't run yet";
+  // The schema may have refused the file, so a value that is no list or mapping is left to its problem.
+  const promised = (from: Record<string, unknown> | null, where: string, ...keys: string[]) => {
+    for (const key of keys) {
+      const value = from?.[key];
+      if (Object.keys(Array.isArray(value) ? value : (mapping(value) ?? {})).length > 0) problems.push(`${where}: it has ${key}, which hive can't give an agent yet`);
+    }
+  };
+  const auth = "its harness has auth, which hive can't carry out yet";
+  const hasAuth = (from: Record<string, unknown> | null) => {
+    const harness = mapping(from?.harness);
+    return has(harness, "auth") && harness?.auth !== null;
+  };
+  const hasPolicy = (from: Record<string, unknown> | null) => has(from, "networkPolicy") && from?.networkPolicy !== null;
+  const policy = "it has a networkPolicy, which hive can't carry out yet";
   const runner = "it names a runner, and hive runs every agent on this computer";
   const factory = mapping(spec);
   const defaults = mapping(factory?.workerDefaults);
   if (has(factory, "hooks")) problems.push(`${SPEC}: ${hooks}`);
   if (has(defaults, "hooks")) problems.push(`${SPEC} workerDefaults: ${hooks}`);
+  if (hasAuth(defaults)) problems.push(`${SPEC} workerDefaults: ${auth}`);
   if (defaults?.runner != null) problems.push(`${SPEC} workerDefaults: ${runner}`);
+  if (hasPolicy(factory)) problems.push(`${SPEC}: ${policy}`);
+  promised(factory, SPEC, "mcpServers", "secrets", "cloudProviders");
+  promised(defaults, `${SPEC} workerDefaults`, "mcpServers", "secrets");
   // What isn't as OFS shapes it has a problem from the schema already.
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
   const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
@@ -593,7 +632,10 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   }
   for (const { name, settings } of workers) {
     if (has(mapping(settings), "hooks")) problems.push(`workers/${name}: ${hooks}`);
+    if (hasAuth(mapping(settings))) problems.push(`workers/${name}: ${auth}`);
+    if (hasPolicy(mapping(settings))) problems.push(`workers/${name}: ${policy}`);
     if (mapping(settings)?.runner != null) problems.push(`workers/${name}: ${runner}`);
+    promised(mapping(settings), `workers/${name}`, "mcpServers", "secrets");
     if (!follows && has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
   }
   return problems;

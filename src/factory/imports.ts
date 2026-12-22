@@ -1,6 +1,10 @@
 // Reads the import files of a factory, or of a routine, which each name shared
 // parts in a git repo, and fetches the repo of one at its commit into ~/.hive,
 // where no agent can write. expand.ts makes a plain factory of what is fetched.
+// What is fetched can be a factory with import files of its own, so here is also
+// what keeps such a chain safe to follow: that it doesn't come back to where it
+// has been, and that no import file in it is a link. fetchAll follows one to its
+// end, only to fetch it and say what is in it, and expand.ts to expand it.
 
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -56,8 +60,8 @@ export function readImports(folder: string, read: Reader = readFile): { imports:
   }
   const files = names
     .flatMap((name) => {
-      const alias = /^(.+)\.ya?ml$/s.exec(name)?.[1];
-      return alias === undefined ? [] : [{ name, alias }];
+      const alias = aliasOf(name);
+      return alias === null ? [] : [{ name, alias }];
     })
     .sort((one, other) => (one.alias === other.alias ? (one.name < other.name ? -1 : 1) : one.alias < other.alias ? -1 : 1));
   const imports: Import[] = [];
@@ -69,6 +73,115 @@ export function readImports(folder: string, read: Reader = readFile): { imports:
     problems.push(...one.problems);
   }
   return { imports, problems };
+}
+
+/** The alias of the import file called `name` in imports/, or null for a file that is none. */
+function aliasOf(name: string): string | null {
+  return /^(.+)\.ya?ml$/s.exec(name)?.[1] ?? null;
+}
+
+/** The links among the import files of the factory in `root`, or `imports` itself when that is one, by their paths from `root`. It reads none of them, so that a shared repo can't have hive read a file of the user's. */
+export function importLinks(root: string): string[] {
+  const link = linkTo(root, FOLDER);
+  if (link !== null) return [link];
+  const all = path.join(root, FOLDER);
+  if (!isFolder(all)) return [];
+  return readdirSync(all).filter((name) => aliasOf(name) !== null).flatMap((name) => linkTo(root, `${FOLDER}/${name}`) ?? []).sort();
+}
+
+/** The first link on the way from `root` to `file`, or `file` itself when that is one, by its path from `root`, as `file` is, or null when there is none. */
+export function linkTo(root: string, file: string): string | null {
+  const parts = file.split("/");
+  for (let to = 1; to <= parts.length; to++) {
+    const at = parts.slice(0, to).join("/");
+    const found = lstatSync(path.join(root, at), { throwIfNoEntry: false });
+    if (found?.isSymbolicLink()) return at;
+    if (!found?.isDirectory()) return null;
+  }
+  return null;
+}
+
+/** What each problem of the factory that `one` leads to starts with, as a problem of the factory that has `one`, when that inner factory imports or extends something itself. */
+export function leadTo({ file, owner, repo, commit }: Import): string {
+  return `${file}: ${owner}/${repo} at ${commit}: `;
+}
+
+/** A problem for each of `imports`, those of the last factory of `chain`, that leads back to a factory of `chain`, which has the import that led to each factory so far, from the outermost on. */
+export function loopsOf(imports: Import[], chain: Import[]): string[] {
+  const been = new Set(chain.map(placeOf));
+  return imports
+    .filter((one) => been.has(placeOf(one)))
+    .map((one) => `${one.file}: it comes back to a factory that it has already been through: ${[...chain, one].map(said).join(", then ")}`);
+}
+
+/** The repo and commit of an import, and its folder there when it names one, for a person. */
+function said({ owner, repo, commit, path: at }: Import): string {
+  return `${owner}/${repo} at ${commit}${at === undefined ? "" : `, its folder ${at}`}`;
+}
+
+/** What problems call the folder in the repo that `one` is about. */
+export function whereOf(one: Import): string {
+  return folderOf(one) === "." ? "the root" : one.path!;
+}
+
+/** A problem for each of `links`, by its path from the folder that `one` is about. */
+export function linkProblems(one: Import, links: Iterable<string>): string[] {
+  return [...links].map((link) => `${one.file}: ${link} in ${whereOf(one)} is a link, and hive takes only files`);
+}
+
+/** The problem of a factory that `one` leads to and that `error` keeps hive from reading, such as one whose folder was closed since it was fetched. */
+export function unreadable(one: Import, error: Error): string {
+  return `${one.file}: the factory in ${whereOf(one)} of ${one.owner}/${one.repo} at ${one.commit} can't be read: ${error.message}`;
+}
+
+/**
+ * Fetches each import of the factory or routine in `folder` that isn't fetched
+ * yet, and those of the factories that they lead to, at any depth. `lines` says
+ * where each is, with those of an inner factory right after the import that leads
+ * to it, and `problems` is all that is wrong. It fetches none of the imports of a
+ * factory with a problem in its own import files, or with one that comes back to
+ * a factory of `chain`, the imports that led to `folder`, from the outermost on.
+ * It reads nothing but import files.
+ */
+export function fetchAll(folder: string, chain: Import[] = []): { lines: string[]; problems: string[] } {
+  const { imports, problems: ofFiles } = readImports(folder);
+  const problems = [...ofFiles, ...loopsOf(imports, chain)];
+  const lines: string[] = [];
+  if (problems.length > 0) return { lines, problems };
+  for (const one of imports) {
+    const fetched = fetchImport(one);
+    if ("problem" in fetched) {
+      problems.push(fetched.problem);
+      continue;
+    }
+    lines.push(`${one.file}: ${said(one)}, in ${fetched.folder}`);
+    const root = path.join(fetched.folder, folderOf(one));
+    let links: string[];
+    try {
+      links = importLinks(root);
+    } catch (error) {
+      problems.push(unreadable(one, error as Error));
+      continue;
+    }
+    if (links.length > 0) {
+      problems.push(...linkProblems(one, links));
+      continue;
+    }
+    const inner = fetchAll(root, [...chain, one]);
+    lines.push(...inner.lines.map((line) => `${leadTo(one)}${line}`));
+    problems.push(...inner.problems.map((problem) => `${leadTo(one)}${problem}`));
+  }
+  return { lines, problems };
+}
+
+/** The folder in the repo that `one` is about, in one form however it is written, and "." for the whole repo. */
+export function folderOf(one: Import): string {
+  return path.normalize(one.path ?? ".").replace(/\/$/, "");
+}
+
+/** Which factory `one` leads to, the same for two imports of the same one. GitHub takes an owner and a repo in any capitals. */
+function placeOf(one: Import): string {
+  return JSON.stringify([one.host, one.owner.toLowerCase(), one.repo.toLowerCase(), one.commit, folderOf(one)]);
 }
 
 /** What is wrong with a routine for its import files: their problems, and that it can't use any of the others yet. */
@@ -135,12 +248,13 @@ function sourceOf(source: OfsSource): { host: string; owner: string; repo: strin
   };
 }
 
-/** Gives the folder with the files of the import's commit, which it fetches when it isn't there yet, or the problem that keeps it from that. */
-export function fetchImport({ file, host, owner, repo, commit, path: wanted }: Import): { folder: string } | { problem: string } {
+/** Gives the folder with the files of the import's commit, which it fetches when it isn't there yet, unless `fetch` is false, or the problem that keeps it from that. */
+export function fetchImport({ file, host, owner, repo, commit, path: wanted }: Import, fetch = true): { folder: string } | { problem: string } {
   try {
     const all = hiveFolder("sources", EXACT, host, owner, repo);
     const folder = path.join(all, commit);
     if (!isFolder(folder)) {
+      if (!fetch) return { problem: `${file}: ${commit} of ${owner}/${repo} isn't fetched yet` };
       const why = fetchInto(all, commit, `https://${host}/${owner}/${repo}.git`);
       if (why !== null) return { problem: `${file}: git couldn't fetch ${commit} of ${owner}/${repo}: ${why}` };
     }
@@ -155,16 +269,15 @@ export function fetchImport({ file, host, owner, repo, commit, path: wanted }: I
 /** Puts the files of `commit` in the folder of that name in `all`, whole or not at all. Gives the last line that git said when it failed, or that GitHub gave no answer, or else null. */
 function fetchInto(all: string, commit: string, url: string): string | null {
   const partial = mkdtempSync(path.join(all, `${commit}.`));
-  const noHooks = ["-c", "core.hooksPath=/dev/null"]; // The user's own git settings may name some.
   try {
     try {
       git(partial, "init", "--quiet", "--template=");
-      const fetched = patiently((timeout) => gitUnasked(partial, timeout, ...noHooks, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", url, commit));
+      const fetched = patiently((timeout) => gitUnasked(partial, timeout, "fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance", url, commit));
       if ("why" in fetched) return lastLine(fetched.why);
       // The repo's .gitattributes can name a filter that the user has, such as git-lfs, which then asks whatever host the repo names. They and the user's settings can also have the checkout change line ends, $Id$ and the encoding. This file counts before those. git takes no "-" for the last, only that it is unset.
       mkdirSync(path.join(partial, ".git/info"), { recursive: true });
       writeFileSync(path.join(partial, ".git/info/attributes"), "* -filter -text -ident !working-tree-encoding\n");
-      git(partial, ...noHooks, "checkout", "--quiet", "--detach", "--no-recurse-submodules", "FETCH_HEAD");
+      git(partial, "checkout", "--quiet", "--detach", "--no-recurse-submodules", "FETCH_HEAD");
     } catch (error) {
       return lastLine(saidBy(error));
     }

@@ -79,8 +79,8 @@ export const NOT_RUN = 255;
 /** What is so while the dispatcher's lock is held. */
 export const DISPATCHING = "a dispatcher is running on this computer";
 
-/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs, `held` those that get none since runs failed there before any test, `tiers` gives the tier of each machine that isn't in tier 1, `shown` names those that have shown that they can run tests, each with what it ran them with, `prices` gives what each rented machine costs for an hour, and `up` since when each worker is up. */
-export function dispatcherFile(name: "lock" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off" | "held" | "tiers" | "shown" | "prices" | "up"): string {
+/** One of the dispatcher's files, which are in a folder of their own, where `runs` is a folder too. A worker's computer has only `token`, which is the workers'. `off` names the machines that are switched off for test runs, `held` those that get none since runs failed there before any test, `tiers` gives the tier of each machine that isn't in tier 1, `shown` names those that have shown that they can run tests, each with what it ran them with, `prices` gives what each rented machine costs for an hour, and `up` since when each worker is up. `renting` is the lock of the hive that rents machines at AWS, and `rent-level` the level at which the dispatcher does so by itself. */
+export function dispatcherFile(name: "lock" | "renting" | "rent-level" | "token" | "own-token" | "port" | "runs.db" | "runs" | "did.jsonl" | "off" | "held" | "tiers" | "shown" | "prices" | "up"): string {
   return path.join(homedir(), ".hive", "dispatcher", name);
 }
 
@@ -253,6 +253,16 @@ export interface State {
   waiting: string[];
   /** What all rented machines cost, also those that have left or have no price any more. A dispatcher of an older hive leaves it out. */
   rentedCost?: RentedCost | undefined;
+  /** How it rents machines at AWS by itself. A dispatcher of an older hive leaves it out. */
+  renting?: RentingState | undefined;
+}
+
+/** How the dispatcher rents machines at AWS by itself. */
+export interface RentingState {
+  /** How many machines are rented, or null when it hasn't looked yet or AWS couldn't say. */
+  rented: number | null;
+  /** Why AWS couldn't say, or why no machine could be rented, or null when nothing failed. */
+  why: string | null;
 }
 
 /** What all rented machines cost, in dollars, with the time that isn't ended yet. A day begins at the local midnight. */

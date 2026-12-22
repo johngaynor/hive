@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { expanded } from "../../src/factory/expand.ts";
 import { readFactory } from "../../src/factory/factory.ts";
 import type { Factory } from "../../src/factory/factory.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
@@ -10,6 +12,7 @@ import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
 import { KEY, answered, clonedRepo, commitAll, copyOfFactory, fakeClaude, leaveSpace, newRun, ownSpaceFolder, setEnv, swap } from "../fake-claude.ts";
+import { sharedDefault, strict, tempFolder, writeWorker } from "../factory/imports-shared.ts";
 import { SECRETS, allows, factory, rulesIn, toldAsAllowed } from "./step-shared.ts";
 
 /** What Claude Code is told that the main agent may run, in a repo that names no commands. */
@@ -54,7 +57,7 @@ test("any other agent may only read, and a step with more than one way on choose
   assert.ok(message.includes("- build: Something must be fixed."));
   assert.ok(message.indexOf("- build: Something must be fixed.") < message.indexOf("\n- **brief:** "), "the brief comes after where the card goes next");
   assert.ok(args.includes("--permission-mode=manual"));
-  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup"));
+  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,WebSearch,WebFetch"));
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")));
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
   assert.deepEqual(Object.keys(settings).sort(), ["hooks", "permissions", "sandbox"], "it has only the sandbox, the guard and the rules that keep the keys from the file tools");
@@ -113,7 +116,7 @@ test("a step of the main agent with x-may: read may only read, as any other agen
   const { args } = claude.calls()[0]!;
   assert.ok(args.includes("--resume=main"), "it carries on the main agent's session");
   assert.ok(args.includes("--permission-mode=manual"));
-  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"));
+  assert.ok(args.includes("--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"));
   assert.ok(!args.some((arg) => arg.startsWith("--allowedTools")), "it may run no command beside those that only read");
   const prompt = args.find((arg) => arg.startsWith("--append-system-prompt="))!;
   assert.ok(prompt.includes("Find nothing wrong."), "it is given the worktree's CLAUDE.md");
@@ -132,7 +135,7 @@ test("a routine's agent may only read and run the tests, is told so, and gets th
   const { args, message, hadKey } = claude.calls()[0]!;
   const prompt = toldAsAllowed(args);
   assert.deepEqual(args.filter((arg) => arg.startsWith("--allowedTools")), ["--allowedTools=Bash(hive test)"]);
-  for (const flag of ["--permission-mode=manual", "--permission-prompts=none", "--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"]) assert.ok(args.includes(flag), flag);
+  for (const flag of ["--permission-mode=manual", "--permission-prompts=none", "--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"]) assert.ok(args.includes(flag), flag);
   const settings = JSON.parse(args.find((arg) => arg.startsWith("--settings="))!.slice("--settings=".length));
   assert.deepEqual(settings.hooks.PreToolUse.map((entry: { hooks: { if?: string }[] }) => entry.hooks[0]!.if), ["Bash(hive test)", undefined], "the tests have no time limit, and the guard sees every command");
   assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /no-limit\.ts" background$/, "it can start several runs at once");
@@ -142,6 +145,66 @@ test("a routine's agent may only read and run the tests, is told so, and gets th
   for (const text of [HOUR, /When tests failed in a run, wherever it ran, those come last in what it printed, [^.]*\. Only a run that was ended after 1 hour doesn't list them\./]) assert.match(prompt, text);
   assert.doesNotMatch(prompt + message, /just lint|hive\.yaml|has no time limit/);
 });
+
+/** A prompt that declares a slot with no default, one with a default and a choice, and what its agent is to read. `where` is in each line of its text. */
+const declaring = (where: string) =>
+  `${where} begins.\n\n<slot name="extra"/>\n\n<slot name="how">\n<default>\n${where} by default.\n</default>\n</slot>\n\n<choice name="link" default="alone">\n<when value="alone">\n${where} alone.\n</when>\n<when value="closes">\n${where} closes.\n</when>\n</choice>\n\n${where} ends.`;
+const declared = (where: string) => `${where} begins.\n\n${where} by default.\n\n${where} alone.\n\n${where} ends.`;
+
+/** Has the plan step's file, the build step's prompt in factory.yaml and the foreman's text declare parameters. */
+function declare(folder: string): void {
+  writeFileSync(path.join(folder, "stages/plan.md"), declaring("The file"));
+  swap(folder, "factory.yaml", "{ file: stages/build.md }", JSON.stringify(declaring("The spec")));
+  writeWorker(folder, "foreman", "description: Does it.", declaring("The worker"));
+}
+
+/** Runs a routine of one step with `prompt`, in YAML, in a file or not, and a worker that declares parameters. */
+async function runDeclaring(t: TestContext, prompt: string): Promise<void> {
+  const folder = tempFolder(t);
+  writeFileSync(path.join(folder, "look.md"), declaring("The file"));
+  writeWorker(folder, "one", "description: Looks.", declaring("The worker"));
+  writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: Look\nrepositories: []\nworkerDefaults: { model: opus }\nblueprint: { worker: one, start: { to: look }, stages: { look: { worker: one, prompt: ${prompt}, to: end } } }\n`);
+  await runRoutine(folder, clonedRepo(t).checkout);
+}
+
+/** Runs the plan and the build step of the factory in `folder`. */
+async function runBoth(t: TestContext, folder: string): Promise<void> {
+  const read = readFactory(folder);
+  const { checkout } = clonedRepo(t);
+  for (const step of ["plan", "build"]) await runStep(read, read.steps[step]!, newRun("A card", checkout));
+}
+
+/** Each row is a kind of factory, and how its agents are run: first with a prompt in a file, and then with one in factory.yaml. */
+const DECLARING: [what: string, run: (t: TestContext) => Promise<void>][] = [
+  ["a factory that extends nothing", async (t) => {
+    const folder = copyOfFactory(t);
+    declare(folder);
+    await runBoth(t, folder);
+  }],
+  ["a factory that extends a shared blueprint", (t) => {
+    const { sha } = sharedDefault(t, declare, { ownHome: false });
+    return runBoth(t, expanded(strict(path.join(tempFolder(t), "strict"), sha)));
+  }],
+  ["a routine", async (t) => {
+    await runDeclaring(t, "{ file: look.md }");
+    await runDeclaring(t, JSON.stringify(declaring("The spec")));
+  }],
+];
+
+for (const [what, run] of DECLARING) {
+  test(`the agent of ${what} reads the default of each parameter that a prompt declares, and no tag`, async (t) => {
+    const claude = fakeClaude(t, ["s1", "s2"].map((session) => answered(session, { status: "done", handoff: "Done.", report: "Done." })));
+    await run(t);
+    const calls = claude.calls();
+    assert.equal(calls.length, 2);
+    calls.forEach(({ args, message }, index) => {
+      const prompt = args.find((arg) => arg.startsWith("--append-system-prompt="))!;
+      assert.ok(prompt.includes(declared("The worker")), prompt);
+      assert.ok(message.includes(declared(["The file", "The spec"][index]!)), message);
+      assert.doesNotMatch(prompt + message, /<\/?(slot|choice|when|default)[ >]| closes\./);
+    });
+  });
+}
 
 /** Each row is a git or gh command that changes more than the card's own work, or gives away a secret. */
 const NOT_ALLOWED: [what: string, command: string][] = [
@@ -165,17 +228,17 @@ for (const [what, command] of NOT_ALLOWED) {
   });
 }
 
-/** No agent may schedule a wakeup, which would keep its session open after it hands off. Only one at a step with x-subagents may start subagents. */
+/** No agent may schedule a wakeup, which would keep its session open after it hands off. Only one at a step with x-subagents may start subagents, and only one at a step with x-web, as research is, may use the web. */
 const NO_WAKEUP = ["--disallowedTools=ScheduleWakeup"];
-const NO_SUBAGENTS = ["--disallowedTools=ScheduleWakeup,Agent,Workflow"];
-const READ_ONLY = ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"];
+const NO_SUBAGENTS = ["--disallowedTools=ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"];
+const READ_ONLY = ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"];
 
 /** Each row is a step, what its agent may run in a repo that names the commands `just lint` and `gh api user`, and the tools that it can't use. A row may name the factory that the step is of, which is otherwise the test factory. */
 const ALLOWED: [step: string, tools: string, disallowed: string[], from?: Factory][] = [
   ["research", `${NO_PUSH_TOOLS},Bash(just lint),Bash(gh api user),WebSearch,WebFetch`, NO_WAKEUP],
   ["plan", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`, NO_SUBAGENTS],
   ["build", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`, NO_SUBAGENTS],
-  ["review", "Bash(just lint),Bash(gh api user)", ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup"]],
+  ["review", "Bash(just lint),Bash(gh api user)", ["--disallowedTools=Edit,Write,NotebookEdit,ScheduleWakeup,WebSearch,WebFetch"]],
   ["pr", `${MAIN_TOOLS},Bash(just lint),Bash(gh api user)`, NO_SUBAGENTS],
   ["plan", "Bash(just lint),Bash(gh api user)", READ_ONLY, readPlan],
 ];
@@ -190,7 +253,7 @@ for (const [step, tools, disallowed, from = factory] of ALLOWED) {
     assert.deepEqual(args.filter((arg) => arg.startsWith("--allowedTools")), [`--allowedTools=${tools}`]);
     const blocked = args.filter((arg) => arg.startsWith("--disallowedTools"));
     assert.ok(!blocked.some((arg) => arg.includes("Bash")), "no command is blocked, as that would go before what the repo allows");
-    assert.deepEqual(blocked, disallowed, "no agent may schedule a wakeup, and only one at a step with x-subagents may start subagents");
+    assert.deepEqual(blocked, disallowed, "no agent may schedule a wakeup, only one at a step with x-subagents may start subagents, and only one at a step with x-web may use the web");
     const prompt = args.find((arg) => arg.startsWith("--append-system-prompt="))!;
     assert.ok(prompt.includes("`just lint`, `gh api user`"));
     assert.equal(prompt.includes("You may search the web"), tools.includes("WebSearch"), "only an agent that can search the web is told so");

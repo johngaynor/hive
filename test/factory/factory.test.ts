@@ -430,9 +430,57 @@ for (const [what, swaps, lines] of UNSAFE) {
   });
 }
 
+const WHENS = '<when value="yes">\nYes.\n</when>\n<when value="no">\nNo.\n</when>';
+const NOT_ALONE = "a tag must be whole and alone on its line, which this isn't:";
+
+/** Each row is a wrong declaration of a parameter, as lines of a prompt, and the problem it gives, after the place it is in. Each is one mistake, and gives one problem. */
+const MISDECLARED: [what: string, lines: string, problem: string][] = [
+  ["a choice whose default is none of its values", `<choice name="link" default="open">\n${WHENS}\n</choice>`, "its choice link has the default open, which is none of its values"],
+  ["a parameter that is declared twice", `<slot name="link"/>\n<choice name="link" default="yes">\n${WHENS}\n</choice>`, "it declares link twice"],
+  ["a value twice in one choice", `<choice name="link" default="yes">\n${WHENS}\n<when value="no"/>\n</choice>`, "its choice link has the value no twice"],
+  ["a slot with no name", '<slot description="More."/>', 'its tag <slot description="More."/> has no name'],
+  ["a choice with no name", `<choice default="yes">\n${WHENS}\n</choice>`, 'its tag <choice default="yes"> has no name'],
+  ["a choice with an empty default", `<choice name="link" default="">\n${WHENS}\n</choice>`, 'its tag <choice name="link" default=""> has no default'],
+  ["a choice with no default", `<choice name="link">\n${WHENS}\n</choice>`, 'its tag <choice name="link"> has no default'],
+  ["a when with no value", `<choice name="link" default="on">\n${WHENS}\n<when description="On.">\nOn.\n</when>\n</choice>`, 'its tag <when description="On."> has no value'],
+  ["a slot that is never closed", '<slot name="one">\n\nText.\n\n<slot name="two"/>', 'its tag <slot name="one"> is never closed'],
+  ["a choice that is never closed", `<choice name="link" default="yes">\n${WHENS}\n<slot name="two">\n<default>\nTwo.\n</default>\n</slot>`, 'its tag <choice name="link" default="yes"> is never closed'],
+  ["a when that is never closed", `<choice name="link" default="no">\n${WHENS.replace("</when>\n", "")}\n</choice>`, 'its tag <when value="yes"> is never closed'],
+  ["a default that is never closed", '<slot name="one">\n<default>\nOne.\n</slot>', "its tag <default> is never closed"],
+  ["a slot that is never opened", "<default>\nOne.\n</default>\n</slot>", "its tag </slot> has no opening one"],
+  ["a choice that is never opened", `${WHENS}\n</choice>`, "its tag </choice> has no opening one"],
+  ["a when that is never opened", `<choice name="link" default="yes">\n${WHENS.replace('<when value="yes">\n', "")}\n</choice>`, "its tag </when> has no opening one"],
+  ["a default in no slot", "<default>\nOne.\n</default>", "its tag <default> is in no <slot>"],
+  ["a when in no choice", '<when value="yes"/>', 'its tag <when value="yes"/> is in no <choice>'],
+  ["a slot inside a default", '<slot name="one">\n<default>\n<slot name="two">\n<default>\nTwo.\n</default>\n</slot>\n</default>\n</slot>', 'its tag <slot name="two"> is inside <default>, which can only have text in it'],
+  ["a slot inside a when", '<choice name="link" default="yes">\n<when value="yes">\n<slot name="two"/>\n</when>\n</choice>', 'its tag <slot name="two"/> is inside <when value="yes">, which can only have text in it'],
+  ["a slot inside a slot", '<slot name="one">\n<slot name="two"/>\n</slot>', 'its tag <slot name="two"/> is inside <slot name="one">, which can only have <default> in it'],
+  ["a default inside a choice", '<choice name="link" default="yes">\n<default>\nYes.\n</default>\n</choice>', 'its tag <default> is inside <choice name="link" default="yes">, which can only have <when> in it'],
+  ["two defaults in a slot", '<slot name="one">\n<default>\nOne.\n</default>\n<default>\nTwo.\n</default>\n</slot>', "its slot one has more than one <default>"],
+  ["text in a slot outside its default", '<slot name="one">\nOne.\n</slot>', "its slot one has text outside its <default>: One."],
+  ["text in a choice outside its arms", `<choice name="link" default="yes">\nPick.\n${WHENS}\n</choice>`, "its choice link has text outside its <when>: Pick."],
+  ["text after a tag", '<slot name="one"/> More.', `${NOT_ALONE} <slot name="one"/> More.`],
+  ["text after a closing tag", '<slot name="one">\n</slot> More.', `${NOT_ALONE} </slot> More.`],
+  ["a whole slot on one line", '<slot name="one"><default>One.</default></slot>', `${NOT_ALONE} <slot name="one"><default>One.</default></slot>`],
+  ["a tag over several lines", '<slot\n  name="one"\n/>', `${NOT_ALONE} <slot`],
+  ["a slot whose name has no value", "<slot name/>", `${NOT_ALONE} <slot name/>`],
+  ["a word before a slot's name", '<slot required name="one"/>', `${NOT_ALONE} <slot required name="one"/>`],
+  ["a word after a slot's name", '<slot name="one" required/>', `${NOT_ALONE} <slot name="one" required/>`],
+  ["a word before a choice's name", `<choice required name="link" default="yes">\n${WHENS}\n</choice>`, `${NOT_ALONE} <choice required name="link" default="yes">`],
+  ["a word before a when's value", `<choice name="link" default="yes">\n${WHENS.replace("<when value", "<when first value")}\n</choice>`, `${NOT_ALONE} <when first value="yes">`],
+  ["a default with a word in it", '<slot name="one">\n<default text/>\n</slot>', `${NOT_ALONE} <default text/>`],
+  ["a slot that is cut short", "<slot/", `${NOT_ALONE} <slot/`],
+  ["a slot that is cut short after a word", '<slot required\n  name="one"/>', `${NOT_ALONE} <slot required`],
+  ["a space before a slot's tag name", '< slot name="one"/>', `${NOT_ALONE} < slot name="one"/>`],
+  ["a closing tag with a word in it", '<slot name="one">\n</slot one>', `${NOT_ALONE} </slot one>`],
+  ["a closing tag with a space in it", '<slot name="one">\n</ slot>', `${NOT_ALONE} </ slot>`],
+  ["a value with no quotes", `<choice name=link default="yes">\n${WHENS}\n</choice>`, `${NOT_ALONE} <choice name=link default="yes">`],
+];
+
 /** Each row breaks a copy of the test factory one way: the file, what to swap for what, and the problem it gives. */
 const BROKEN: [what: string, file: string, from: string, to: string, problem: string][] = [
   ["a key OFS doesn't have", "factory.yaml", "outputs: The plan, on one page.", "output: The plan.", "factory.yaml blueprint.stages.plan: must NOT have additional properties: output"],
+  ["nothing for its secrets", "factory.yaml", "\nblueprint:\n", "\nsecrets: null\nblueprint:\n", "factory.yaml secrets: must be array"],
   ["an agent that isn't there", "factory.yaml", "worker: reviewer", "worker: critic", "factory.yaml review: there is no agent critic in workers/"],
   ["a step that isn't there", "factory.yaml", "stage: pr,", "stage: ship,", "factory.yaml qa: it goes to ship, which isn't a step"],
   ["a first step that isn't there", "factory.yaml", "stage: plan, when: Any other", "stage: end, when: Any other", "factory.yaml start: it goes to end, which isn't a step"],
@@ -500,6 +548,9 @@ const BROKEN: [what: string, file: string, from: string, to: string, problem: st
   ["an agent setting OFS doesn't have", "workers/reviewer/worker.md", "workerRole:", "role:", "workers/reviewer/worker.md: must NOT have additional properties: role"],
   ["nothing for a repo", "factory.yaml", "repositories: []", "repositories: [null]", "factory.yaml repositories.0: must be object"],
   ["text for its codeForges", "factory.yaml", "repositories: []", "codeForges: gitlab\nrepositories: []", "factory.yaml codeForges: must be array"],
+  ...MISDECLARED.map(([what, lines, problem]): [string, string, string, string, string] => [`${what} in a prompt file`, "stages/pr.md", "This is the pr step", `${lines}\nThis is the pr step`, `stages/pr.md: ${problem}`]),
+  ["a slot with no name in a worker's text", "workers/reviewer/worker.md", "You are", "<slot/>\nYou are", "workers/reviewer/worker.md: its tag <slot/> has no name"],
+  ["a slot with no name in a prompt that it holds itself", "factory.yaml", "prompt: { file: stages/pr.md }", 'prompt: "<slot/>"', "factory.yaml pr: its tag <slot/> has no name"],
 ];
 
 /** Each row is a routine that hive has, with its one step, the agent of that, what the step's prompt says of running the tests, what no prompt of it may name, how many merged pull requests hive gives its agent, over how many days it gives the repo's runs of the tests, and whether its agent may start subagents. */
@@ -595,11 +646,38 @@ for (const [what, end, problem] of NO_ROUTINE) {
   });
 }
 
+/** Each row is the problems of a factory, and the one that it is told by in one line. */
+const IN_ONE_LINE: [what: string, problems: string[], told: string][] = [
+  ["two problems", ["factory.yaml: it has hooks", "workers/one: it has params"], "factory.yaml: it has hooks"],
+  ["a file that isn't YAML, whose problem ends in a colon, and another problem", ["workers/one/worker.md: Missing closing 'quote at line 2, column 1:", "workers/two: it has params"], "workers/one/worker.md: Missing closing 'quote at line 2, column 1"],
+  ["a line that leads to the problems of the factory that it imports", ["base.yaml: the factory in it can't be used:", "base.yaml: plan goes to nowhere", "base.yaml: it has hooks"], "base.yaml: plan goes to nowhere"],
+  ["such a line before a file that isn't YAML", ["base.yaml: the factory in it can't be used:", "base.yaml: workers/one/worker.md: Missing closing 'quote at line 2, column 1:", "base.yaml: it has hooks"], "base.yaml: workers/one/worker.md: Missing closing 'quote at line 2, column 1"],
+];
+for (const [what, problems, told] of IN_ONE_LINE) {
+  test(`in one line, a factory with ${what} is told by the first that says what is wrong`, () => {
+    assert.equal(new FactoryError("/a/factory", problems).inOneLine, `/a/factory can't be used: ${told}`);
+  });
+}
+
 const SPEC_HEAD = 'schemaVersion: "0.2.0"\nname: A factory\nrepositories: []\n';
 const DEFAULTS = "workerDefaults: { model: opus }\n";
 const HOOKS = "[{ format: cursor, path: /hooks }]";
 const NOT_RUN = "it has hooks, which hive can't run yet";
+const NO_AUTH = "its harness has auth, which hive can't carry out yet";
+const NO_POLICY = "it has a networkPolicy, which hive can't carry out yet";
 const NOT_ELSEWHERE = "it names a runner, and hive runs every agent on this computer";
+const MCP_SERVERS = "{ tickets: { command: tickets-mcp } }";
+const SECRETS = "[NPM_TOKEN]";
+
+/** A factory.yaml down to its blueprint, whose workerDefaults have a harness with `auth`. */
+function headWithAuth(auth: string): string {
+  return `${SPEC_HEAD}workerDefaults: { harness: { type: claude-code, model: opus, auth: ${auth} } }\n`;
+}
+
+/** The top of a worker.md whose harness has `auth`. */
+function workerWithAuth(auth: string): string {
+  return `harness: { type: claude-code, model: opus, auth: ${auth} }\n`;
+}
 
 /**
  * Each row is a one-step factory that the schemas of OFS 0.2.0 pass, by its
@@ -615,6 +693,20 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string, rou
     [`hooks: ${hooks}`, `${SPEC_HEAD}hooks: ${hooks}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: ${NOT_RUN}`],
     [`hooks: ${hooks} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, hooks: ${hooks} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_RUN}`],
     [`hooks: ${hooks} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `hooks: ${hooks}\n`, `workers/one: ${NOT_RUN}`],
+  ]),
+  ...[["mcpServers", MCP_SERVERS], ["secrets", SECRETS]].flatMap(([key, value]): [string, string, string, string][] => [
+    [key!, `${SPEC_HEAD}${key}: ${value}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: it has ${key}, which hive can't give an agent yet`],
+    [`${key} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, ${key}: ${value} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: it has ${key}, which hive can't give an agent yet`],
+    [`${key} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `${key}: ${value}\n`, `workers/one: it has ${key}, which hive can't give an agent yet`],
+  ]),
+  ["cloudProviders", `${SPEC_HEAD}cloudProviders: { aws: { roleArn: "arn:aws:iam::123456789012:role/worker" } }\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has cloudProviders, which hive can't give an agent yet"],
+  ...["{ source: environment }", "{ source: secret, secretName: CLAUDE_KEY }"].flatMap((auth): [string, string, string, string][] => [
+    [`harness.auth: ${auth} in workerDefaults`, `${headWithAuth(auth)}${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NO_AUTH}`],
+    [`harness.auth: ${auth} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, workerWithAuth(auth), `workers/one: ${NO_AUTH}`],
+  ]),
+  ...["{}", "{ deniedHosts: [example.com] }"].flatMap((policy): [string, string, string, string][] => [
+    [`networkPolicy: ${policy}`, `${SPEC_HEAD}networkPolicy: ${policy}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: ${NO_POLICY}`],
+    [`networkPolicy: ${policy} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `networkPolicy: ${policy}\n`, `workers/one: ${NO_POLICY}`],
   ]),
   ["a runner in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: big }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_ELSEWHERE}`],
   ["a runner in a worker", `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, "runner: big\n", `workers/one: ${NOT_ELSEWHERE}`],
@@ -667,7 +759,7 @@ for (const [what, spec, worker, problem, routines = problem] of NOT_YET) {
   });
 }
 
-/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass. */
+/** Each row is a factory.yaml down to its blueprint, and the top of worker one's worker.md where it has one, with something that hive lets pass, and runs on opus. */
 const TAKEN: [what: string, head: string, worker?: string][] = [
   ["a repo on github", `${withRepos("{ owner: acme, name: api, codeForge: github }")}${DEFAULTS}`],
   ["codeForges: [github]", `${SPEC_HEAD}codeForges: [github]\n${DEFAULTS}`],
@@ -675,12 +767,25 @@ const TAKEN: [what: string, head: string, worker?: string][] = [
   ["runner: null in workerDefaults", `${SPEC_HEAD}workerDefaults: { model: opus, runner: null }\n`],
   ["runner: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "runner: null\n"],
   ["a runner in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { runner: big }\n`],
+  ["harness.auth: null in workerDefaults", headWithAuth("null")],
+  ["harness.auth: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, workerWithAuth("null")],
+  ["networkPolicy: null", `${SPEC_HEAD}networkPolicy: null\n${DEFAULTS}`],
+  ["networkPolicy: null in a worker", `${SPEC_HEAD}${DEFAULTS}`, "networkPolicy: null\n"],
+  ...[["mcpServers", "{}"], ["secrets", "[]"]].flatMap(([key, empty]): [string, string, string][] => [
+    [`${key}: ${empty}`, `${SPEC_HEAD}${key}: ${empty}\n${DEFAULTS}`, ""],
+    [`${key}: ${empty} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, ${key}: ${empty} }\n`, ""],
+    [`${key}: ${empty} in a worker`, `${SPEC_HEAD}${DEFAULTS}`, `${key}: ${empty}\n`],
+  ]),
+  ["cloudProviders: {}", `${SPEC_HEAD}cloudProviders: {}\n${DEFAULTS}`],
+  ["mcpServers in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { mcpServers: ${MCP_SERVERS} }\n`],
+  ["secrets in scorerDefaults", `${SPEC_HEAD}${DEFAULTS}scorerDefaults: { secrets: ${SECRETS} }\n`],
 ];
 
 for (const [what, head, worker] of TAKEN) {
   test(`a factory or a routine with ${what} can be used`, (t) => {
     const folder = oneStep(t, `${head}${blueprint("to: end")}`, worker);
-    for (const read of [readFactory, readRoutine]) assert.doesNotThrow(() => read(folder));
+    assert.equal(readFactory(folder).agents.one!.model, "opus");
+    assert.equal(readRoutine(folder).agent.model, "opus");
   });
 }
 
@@ -772,6 +877,23 @@ test("what is in workers/ with no worker.md, such as a stray file or a link to a
   mkdirSync(path.join(folder, "workers/empty"));
   symlinkSync("../stages", path.join(folder, "workers/linked"));
   assert.deepEqual(readFactory(folder), readFactory(FACTORY));
+});
+
+test("wrong declarations are listed with the factory's other problems, in their order, and once for a file that two steps share", (t) => {
+  const folder = copyOfFactory(t);
+  swap(folder, "factory.yaml", "{ file: stages/plan.md }", "{ file: ./stages/pr.md }");
+  swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-web: maybe\n");
+  swap(folder, "stages/pr.md", "This is", '<slot/>\n<slot name="one">\n<choice name="two"/>\nThis is');
+  assert.throws(() => readFactory(folder), (error) => {
+    assert.ok(error instanceof FactoryError);
+    assert.deepEqual(error.problems, [
+      "factory.yaml plan: its x-web must be true or false",
+      "stages/pr.md: its tag <slot/> has no name",
+      'stages/pr.md: its tag <slot name="one"> is never closed',
+      'stages/pr.md: its tag <choice name="two"/> has no default',
+    ]);
+    return true;
+  });
 });
 
 for (const [what, file, from, to, problem] of BROKEN) {

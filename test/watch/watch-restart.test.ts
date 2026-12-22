@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { appendLine } from "../../src/card/log.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
@@ -143,20 +144,23 @@ test("a saved merge that can't be read needs you, and doesn't keep the watch fro
   assert.ok(saved!.text.includes(file), saved!.text);
 });
 
-/** Each row is a card that an earlier watch left partway: where it has got to, and whether a watch started it. */
-const LEFT_PARTWAY: [what: string, handoffs: Handoff[], byWatch: boolean][] = [
-  ["partway through a fix", [...sentBack(1), handoff("pr", "review")], false],
-  ["that a watch started and left partway", [handoff("plan", "build")], true],
+/** Each row is a card that an earlier watch left partway: where it has got to, the step that it is at, whether a watch started it, and whether the log says that its hive was killed during that step. */
+const LEFT_PARTWAY: [what: string, handoffs: Handoff[], step: string, byWatch: boolean, killed: boolean][] = [
+  ["partway through a fix", [...sentBack(1), handoff("pr", "review")], "review", false, false],
+  ["that a watch started and left partway", [handoff("plan", "build")], "build", true, false],
+  ["that a watch sent back and whose hive was killed", [...sentBack(1), handoff("pr", "review")], "review", false, true],
+  ["that a watch started and whose hive was killed", [handoff("plan", "build")], "build", true, true],
 ];
 
-for (const [what, handoffs, byWatch] of LEFT_PARTWAY) {
+for (const [what, handoffs, step, byWatch, killed] of LEFT_PARTWAY) {
   test(`a card ${what} is carried on by the next watch`, async (t) => {
-    const { folder, gh, calls, watch } = watched(t, handoffs, [asks]);
+    const { checkout, folder, gh, calls, watch } = watched(t, handoffs, [asks]);
     if (byWatch) saveRun({ ...readRun(folder)!, byWatch });
+    if (killed) appendLine(path.join(checkout, ".git/hive-log.jsonl"), { time: new Date().toISOString(), card: "a-card", run: readRun(folder)!.started, step, event: "killed" });
     gh.set({ [BRANCH]: ghPull(CONFLICT) });
     const [status] = await pass(watch);
     await idle(watch);
-    assert.match(status!.text, byWatch ? /^build is running/ : /^review is running/);
+    assert.ok(status!.text.startsWith(`${step} is running`), status!.text);
     assert.deepEqual(calls().map(({ cwd }) => cwd), [folder]);
   });
 }
