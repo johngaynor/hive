@@ -868,8 +868,8 @@ for (const [what, watchesApi, watchesOwn, words] of WATCHED) {
   });
 }
 
-/** Each row is a space that the panel can't use from its folder, how it comes to that, the parts of what the panel then says, given the space's folder and its repo's main folder, and the repos that it names as unread, if any. They are those of the same rows in space.test.ts, and one with a repo that git can't open. */
-const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void, says: (space: string, checkout: string) => string[], unread?: string[]][] = [
+/** Each row is a space that the panel can't use from its folder, how it comes to that, the parts of what the panel then says, given the space's folder and its repo's main folder, and the repos that it names as unread, if any. They are those of the same rows in space.test.ts, one with a repo that git can't open, and two with a folder that hive may not read, whose rights the function given back restores, so that the space can be cleared away. */
+const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout: string) => void | (() => void), says: (space: string, checkout: string) => string[], unread?: string[]][] = [
   [
     "one repo that is linked twice",
     (_, space, checkout) => symlinkSync(checkout, path.join(space, "repos/api")),
@@ -891,6 +891,26 @@ const NO_ONE_REPO: [what: string, make: (t: TestContext, space: string, checkout
     () => ["hive can't read your spaces", "ELOOP"],
   ],
   [
+    "a link that can't be followed, since it leads into a folder that may not be searched",
+    (_, space) => {
+      const shut = path.join(space, "shut");
+      mkdirSync(shut);
+      symlinkSync(path.join(shut, "api"), path.join(space, "repos/api"));
+      chmodSync(shut, 0o000);
+      return () => chmodSync(shut, 0o755);
+    },
+    () => ["hive can't read your spaces", "EACCES"],
+  ],
+  [
+    "a repos/ that can't be read",
+    (_, space) => {
+      const repos = path.join(space, "repos");
+      chmodSync(repos, 0o000);
+      return () => chmodSync(repos, 0o755);
+    },
+    () => ["hive can't read your spaces", "EACCES"],
+  ],
+  [
     "no links",
     (_, space) => rmSync(path.join(space, "repos"), { recursive: true }),
     (space) => [`The space ${space} has no repo`, `\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`],
@@ -910,13 +930,17 @@ for (const [what, make, says, unread = []] of NO_ONE_REPO) {
     const { checkout } = clonedRepo(t);
     cardAt(checkout, "A card", []);
     const space = ownSpaceFolder(checkout);
-    make(t, space, checkout);
-    const { noRepo, ...rest } = printed<ReturnType<typeof cardsOf>>(space);
-    assert.deepEqual([rest.repo, rest.repos, rest.unread.map(({ name }) => name), rest.label, rest.cards, rest.watch, rest.watches, rest.did, rest.didUnread, rest.space], [null, null, unread, null, [], null, null, null, null, space]);
-    for (const part of says(space, checkout)) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
     const other = clonedRepo(t, { space: false }).checkout;
     cardAt(other, "Another card", []);
-    assert.deepEqual(cardsOf([other, space]), { ...cardsOf([other]), space }, "with a terminal in a repo, that repo decides");
+    const restore = make(t, space, checkout);
+    try {
+      const { noRepo, ...rest } = printed<ReturnType<typeof cardsOf>>(space);
+      assert.deepEqual([rest.repo, rest.repos, rest.unread.map(({ name }) => name), rest.label, rest.cards, rest.watch, rest.watches, rest.did, rest.didUnread, rest.space], [null, null, unread, null, [], null, null, null, null, space]);
+      for (const part of says(space, checkout)) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
+      assert.deepEqual(cardsOf([other, space]), { ...cardsOf([other]), space }, "with a terminal in a repo, that repo decides");
+    } finally {
+      restore?.();
+    }
   });
 }
 
@@ -983,7 +1007,8 @@ for (const [what, make, why, opens, watched, lost] of UNREAD) {
     assert.deepEqual([repo, repos, label, watch, watches], [own, null, alone.label, alone.watch, null], "the rest is as with that one repo");
     assert.deepEqual([did, didUnread, watch!.did], [null, null, ownDid]);
     const third = clonedRepo(t, { space: false }).checkout;
-    assert.equal(cardsOf([third, space]).repo, third, "the nearest terminal's repo decides, as with one repo");
+    cardAt(third, "A third card", []);
+    assert.deepEqual(cardsOf([third, space]), { ...cardsOf([third]), space }, "the nearest terminal's repo decides, as with one repo, with no word on the one that git can't open");
   });
 }
 
