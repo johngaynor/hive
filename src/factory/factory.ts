@@ -6,7 +6,7 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import { HiveError } from "../error.ts";
 import { routineImportProblems } from "./imports.ts";
-import { readParameters, withDefaults } from "./parameters.ts";
+import { filledWith, readParameters } from "./parameters.ts";
 import { isMissing, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { SCHEMA_VERSION, mapping, readYaml } from "./schema.ts";
@@ -462,7 +462,7 @@ export function readWorkers(folder: string, reader: Reader = readFile): { worker
 function filled(text: string, where: string, problems: string[]): string {
   const { pieces, problems: found } = readParameters(text);
   for (const problem of found.map((one) => `${where}: ${one}`)) if (!problems.includes(problem)) problems.push(problem);
-  return withDefaults(pieces).trim();
+  return filledWith(pieces).trim();
 }
 
 /** A step's prompt is either written in the spec or in a file of the factory's. */
