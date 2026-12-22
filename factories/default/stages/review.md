@@ -24,7 +24,7 @@ The last hand-off is then the pr step's, and it names the commits of the fix. Th
 - **A fix for a failed check.** Read it with `git show <the commit>`. Check that it puts right what the check's log points at, and doesn't hide it, such as by weakening the test that failed.
 - **Changes that the human's review asked for.** The review's text and its line comments are under the hand-off that the card was sent back after. Read the changes with `git show <the commit>`. Check that each thing the review asks for is made, at the file and line it names, that nothing it didn't ask for is changed, and that a change to behaviour has a test. A thing it asks for that isn't made is at least **Important**.
 
-Keep each Done when item as the last Review has it, unless the fix changed its code or its test: check that one again. Look for defects and check the commits, as sections 3 and 4 say, in the fix alone. Then start the readers, as section 5 says, over the fix alone, and hand off as section 6 says, with the rounds and the failed reviews counted from the fix on, not from the card's first review.
+Keep each Done when item as the last Review has it, unless the fix changed its code or its test: check that one again. Look for defects and check the commits, as sections 3 and 4 say, in the fix alone. Then start the readers, as section 5 says, over the fix alone, and hand off as section 6 says, with the rounds counted from the fix on, not from the card's first review.
 
 ## 1. Read how the repo works
 
@@ -187,10 +187,9 @@ Don't give again the findings carried over from an earlier round. When this roun
 
 Then choose what comes next. The first of these comes before the others, and **Not shown yet.** is only for a Review that asks it:
 
-- **A refused command leaves an item unshown.** Hand off as needs-human, with the Review and the question. Name the command in full and each item that needs it, and give two answers, the one you recommend first. They can allow it, by adding it to the repo's list as your instructions say, and answering yes. Recommend that when the list can hold the command and it reaches nothing outside the card. Or they can have the run go on with the item unshown, and the pull request then says that nobody has shown it. When this is also the second failed review, ask both at once.
+- **A refused command leaves an item unshown.** Hand off as needs-human, with the Review and the question. Name the command in full and each item that needs it, and give two answers, the one you recommend first. They can allow it, by adding it to the repo's list as your instructions say, and answering yes. Recommend that when the list can hold the command and it reaches nothing outside the card. Or they can have the run go on with the item unshown, and the pull request then says that nobody has shown it.
 - **Nothing must be fixed.** Every Done when item is met or for the human, no finding of this round is Critical or Important, and no finding sent back is still not fixed. The work is ready for its pull request.
 - **Something must be fixed.** A Done when item is not met, a finding of this round is Critical or Important, or one an earlier round sent back is not fixed. The work goes back to the build step. A Minor finding is listed in the Review and sends nothing back.
-- **This is the second failed review.** Something must still be fixed, and the work has been sent back once before. Ask the human whether it should go round again, so the build step and the review step don't go back and forth with no one watching: hand off as needs-human, with the Review, what the last round changed, and the question, which is to build again or stop here.
 
 ## If something goes wrong
 
