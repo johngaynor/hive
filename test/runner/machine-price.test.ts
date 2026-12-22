@@ -188,19 +188,25 @@ test("hive machine price sums up what all rented machines cost, also the time th
 
 const TIMES = "Since when the rented machines are up can't be read from";
 
-/** Each row is a file, what is in place of it, its text or null for a folder, and what the command says of it with why. */
-const UNREADABLE: [file: string, what: string, text: string | null, says: string, why: string][] = [
+/** Each row is a file, what is in place of it, its text or null for a folder, what the command says of it with why, and whether a dispatcher runs, which started with the file so. */
+const UNREADABLE: [file: string, what: string, text: string | null, says: string, why: string, runs?: true][] = [
   ["dispatcher/up", "is a folder", null, TIMES, "EISDIR: illegal operation on a directory, read"],
   ["dispatcher/up", "has no list", "{}", TIMES, "it isn't a list of times"],
   ["dispatcher/up", "has a list of something else", "[null]", TIMES, "it isn't a list of times"],
   ["rented.jsonl", "is a folder", null, "What the rented machines cost can't be read from", "EISDIR: illegal operation on a directory, read"],
+  ["rented.jsonl", "is a folder and a dispatcher runs", null, "What the rented machines cost can't be read from", "EISDIR: illegal operation on a directory, read", true],
 ];
 
-for (const [name, what, text, says, why] of UNREADABLE) {
+for (const [name, what, text, says, why, runs] of UNREADABLE) {
   test(`hive machine price says why when ~/.hive/${name} ${what}, with exit 1`, async (t) => {
-    const file = path.join(ownHome(t, "exit 0"), ".hive", name);
+    const home = ownHome(t, "exit 0");
+    const file = path.join(home, ".hive", name);
     mkdirSync(text === null ? file : path.dirname(file), { recursive: true });
     if (text !== null) writeFileSync(file, text);
+    if (runs) {
+      await dispatcherIn(home);
+      assert.notEqual(await standsHere(), null, "the dispatcher runs");
+    }
     assert.deepEqual(await machine("price"), { status: 1, stdout: "", stderr: `${says} ${file}: ${why}\n` });
   });
 }

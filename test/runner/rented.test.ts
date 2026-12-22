@@ -138,6 +138,34 @@ anyTest("a dispatcher that was killed between adding a line and saving the times
   assert.equal(Number(again.cost(12_000).week.toFixed(6)), 0.3);
 });
 
+/** Each row is since when no one can read or write the file of what the machines cost, which is until a minute after mini connected or from then on, and the lines that mini has once the file can be written again. */
+const IN_THE_WAY: [when: string, isAtStart: boolean, lines: Line[]][] = [
+  ["can't be read when the dispatcher starts", true, [[0, 1, 60, 1], [1, 2, 120, 2]]],
+  ["can't be written when a time ends", false, [[1, 2, 120, 2]]],
+];
+
+for (const [when, isAtStart, lines] of IN_THE_WAY) {
+  anyTest(`a file of what the rented machines cost that ${when} doesn't end the dispatcher, which counts what ends from then on`, (t) => {
+    const home = ownHome(t, "exit 0");
+    mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
+    const file = path.join(home, ".hive/rented.jsonl");
+    if (isAtStart) mkdirSync(file); // Which no one can read or write as a file, not even root.
+    const times = openTimes();
+    const look = (minute: number, price: number) => times.look(minute * MINUTE, ["mini"], () => price);
+    look(0, 60);
+    look(1, 60);
+    if (isAtStart) rmSync(file, { recursive: true });
+    else mkdirSync(file);
+    look(1, 120);
+    look(2, 120);
+    assert.equal(Number(times.cost(2 * MINUTE).week.toFixed(6)), 3);
+    if (!isAtStart) rmSync(file, { recursive: true });
+    look(2, 60);
+    assert.deepEqual(linesOf(home), lines);
+    assert.equal(Number(times.cost(2 * MINUTE).week.toFixed(6)), 3);
+  });
+}
+
 /** mini's time as the file in that home folder has it. */
 const savedIn = (home: string) => (JSON.parse(readFileSync(path.join(home, ".hive/dispatcher/up"), "utf8")) as UpTime[]).find(({ name }) => name === "mini");
 
@@ -335,6 +363,7 @@ test("a machine that goes on with its run after the dispatcher was off for 4 min
   await until("mini is back", async () => (await rentedNow()) !== undefined);
   at(8);
   await isUp(began, 0, 3 + 5 * 2);
+  assert.deepEqual(linesOf(home, began), [[0, 3, 60, 3]], "the old price ended, though the dispatcher was off for less than 5 minutes");
   letEnd(mini.home, "a");
   assert.equal(await a.ended, 0, a.said());
 });
