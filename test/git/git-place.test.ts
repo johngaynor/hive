@@ -195,7 +195,8 @@ test("a worktree whose .git names its own git folder by a relative path works, a
   writeFileSync(path.join(folder, ".git"), `gitdir: ${path.relative(folder, own)}\n`);
   assert.equal(gitDirIn(folder), own);
   renameSync(own, `${own}-gone`);
-  assert.throws(() => git(folder, "status"), (error) => !(error instanceof HiveError) && /not a git repository/.test((error as { stderr: string }).stderr));
+  // git words this by its version: 2.56 says that the gitfile doesn't point to one.
+  assert.throws(() => git(folder, "status"), (error) => !(error instanceof HiveError) && /not a git repository|gitfile does not point to a valid repository/.test((error as { stderr: string }).stderr));
 });
 
 /** Puts a link in place of the file at `at`, to that file elsewhere. */
