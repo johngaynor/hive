@@ -680,7 +680,6 @@ const GUARDED: [command: string, says: string][] = [
   ["git log $\\\nmore", "refused"],
   ["git commit $\\\nmore", "refused"],
   // zsh's parentheses in a word or before one, which make a pattern of it.
-  ["git log README.md(P:--output=x:)", "refused"],
   ["git show R*(e:'reply=(--output=x)':)", "refused"],
   ["git diff (-)-output=*", "refused"],
   ["nice git log (-)-output=*", "refused"],
@@ -716,6 +715,76 @@ const GUARDED: [command: string, says: string][] = [
   ["git log --out\"`echo put`\"=x", "refused"],
   ["git --attr-source HEAD fetch origin", "refused"],
   [`git --shallow-file x push origin ${CARD}`, "refused"],
+  // A command that hive can't be sure to read, whatever way it writes the name of git, or of another program that the guard has a word on.
+  ...["gi\\t", "g\"i\"t", "gi?", "$g", "/usr/bin/(g|x)it", "GIT"].map((name): [string, string] => [`${name} log --output=x; echo "\${a:-'b'}"`, "refused"]),
+  ["h\\ive test --all; echo \"${a:-'b'}\"", "refused"],
+  ["g\\h api user; echo \"${a:-'b'}\"", "refused"],
+  ["gi\\t log --output=x; echo $(case a in a) ;; esac)", "refused"],
+  ["dir=${1:-\"$HOME/x\"}; git status", "refused"],
+  ["dir=${1:-\"$HOME/x\"}; ls \"$dir\"", "nothing"],
+  ["[ -f x ] && echo \"${a:-'b'}\"", "nothing"],
+  ["echo ${a:-<(git log --output=x)}", "refused"],
+  ["echo \"${ git log --output=x; }\"", "refused"],
+  ["git log \"HEAD${a:-${!b}}\"", "refused"],
+  ["git log \"HEAD${a:-${=b}}\"", "refused"],
+  ["git log --grep=\"$card[0-9]\" -n\"${#commits[@]}\"", "nothing"],
+  ["git log \"HEAD$*[@]\"", "refused"],
+  ["git diff -U\"$n\"", "nothing"],
+  ["echo \"`git log \\\"--output=x\\\"`\"", "refused"],
+  ["echo \"$( (true); git log --output=x)\"", "refused"],
+  ["n=$(grep -c case src/a.ts); git status", "nothing"],
+  // A sum, which runs nothing by itself.
+  ["cat <<EOF\ntotal: $(($a + $b))\nEOF", "nothing"],
+  ["echo $(($a + $b)); echo $((1 << 2)); git status", "nothing"],
+  ["echo \"${s:$(($n + 1))}\"", "nothing"],
+  ["echo $(( # $(git log --output=x) ))", "refused"],
+  ["[[ a =~ (#|a) ]]; git log --output=x", "refused"],
+  // Where a heredoc ends, and what the shell runs in one.
+  ["cat <<-EOF\n\tEOF\ngit log --output=x\nEOF", "refused"],
+  ["cat <<EOF\na\\\nEOF\n'\nEOF\ngit log --output=x #'", "refused"],
+  ["cat <<EOF\n\"$(git log --output=x)\"\nEOF", "refused"],
+  ["cat <<EOF\n$(gh api user)\nEOF", "refused"],
+  ["cat <<-'EOF'\n\tgit log --output=x\n\tEOF", "nothing"],
+  // The target of a redirection, which is no word of the command.
+  ["2>&1 git log --output=x", "refused"],
+  ["</dev/null git log --output=x", "refused"],
+  ["git 2>/dev/null log --output=x", "refused"],
+  ["git commit -F 2>- ../outside.txt", "refused"],
+  ["2>&1 git push origin main", "refused"],
+  ["git log --oneline 2>&1 | head -5", "nothing"],
+  ["diff <(git show HEAD:a) <(git show HEAD~1:a)", "nothing"],
+  ["diff <(git show --output=x) a", "refused"],
+  // Every word that comes before a command, and every program that runs one.
+  ...["{", "}", "if", "then", "else", "elif", "do", "while", "until", "!", "time", "time -p", "command", "exec", "builtin", "noglob", "nocorrect", "nohup", "nice", "timeout 5", "gtimeout 5", "stdbuf -oL", "caffeinate", "sudo", "env", "repeat 1", "-", "eval", "watch"].map((before): [string, string] => [`${before} git push origin main`, "refused"]),
+  ["if [[ -n a ]] { true; } else { git log --output=x; }", "refused"],
+  ["{ true; } always { git log --output=x; }", "refused"],
+  ["if { true } { git log --output=x }", "refused"],
+  ["if [[ -n \"$a\" ]]; then git status; fi", "nothing"],
+  ["trap 'git log --output=x' EXIT", "refused"],
+  ["flock l -c 'git log --output=x'", "refused"],
+  ["timeout 5 flock l -c 'git log --output=x'", "refused"],
+  ["/bin/[s]h -c 'git log --output=x'", "refused"],
+  ["nice /bin/[s]h -c 'git log --output=x'", "refused"],
+  ["nice /bin/[s]h -c 'git push origin main'", "refused"],
+  ["exec -a git /usr/bin/git log --output=x", "refused"],
+  ["env '-Sgit log --output=x'", "refused"],
+  ["env -iS'git log --output=x'", "refused"],
+  ["env -u A '--split-string=git log --output=x'", "refused"],
+  ["=git log --output=x", "refused"],
+  ["=gh api user", "refused"],
+  ["=security dump-keychain", "refused"],
+  ["GIT log --output=x", "refused"],
+  ["g() { git log --oneline; }", "nothing"],
+  // Text that names git and runs none.
+  ["git ls-files src | xargs grep -n \"git(\"", "nothing"],
+  ["git ls-files src | xargs -0 grep \"g(\"", "nothing"],
+  ["env A=1 grep -n \"h(\" src/a.ts", "nothing"],
+  ["env git log --since=\"$day\"", "nothing"],
+  ["eval git log --since=\"$day\"", "refused"],
+  ["find . -name '*.ts' -exec grep -n 'git(' {} \\;", "nothing"],
+  ["find . -exec sh -c 'git log --output=x' \\;", "refused"],
+  ["echo \"git log --output=x\"", "nothing"],
+  ["grep -rn 'git log --output=x' docs", "nothing"],
   ["git log --oneline", "nothing"],
   ["git log --output-indicator-new=x", "nothing"],
   ["git diff --output-indicator-new=x", "nothing"],
@@ -746,7 +815,14 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
   for (const command of ["git show $sha", "git log --out{put,}=x", "git log --since=$day"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word out .* a commit by its name or hash, .* in double quotes/, `and so does that of ${command}`);
   for (const command of ["git diff HEAD~$n -- src", "git diff \"HEAD~$n\" -- src", "git diff main...$branch", "git diff -- src/$dir", "git diff $sha"]) assert.match(await guardWhy(args, folder, { command }), /^Write each commit and path of `git diff` out, .* not in double quotes either/, `${command} is refused with no advice that would be refused too`);
-  assert.match(await guardWhy(args, folder, { command: "git log README.md(P:--output=x:)" }), /with no `\(` outside quotes/, "a pattern of zsh's is refused with why");
+  // A command that hive can't be sure to read is refused with the part of it that is why.
+  for (const [command, part] of [
+    ["git log README.md(P:--output=x:)", "a `(` after a word"],
+    ["dir=${1:-\"$HOME/x\"}; git status", "a `${…}` with more in it than a name and plain text"],
+    ["n=$(case a in a) echo b;; esac); git status", "a `case` in a `$(…)`"],
+    ["echo `date`; git status", "a backtick"],
+    ["git log 'a", "a quote that isn't closed"],
+  ] as const) assert.ok((await guardWhy(args, folder, { command })).startsWith(`hive can't be sure how the shell reads ${part}`), `${command} is refused for its part`);
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);
