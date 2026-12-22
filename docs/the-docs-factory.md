@@ -34,3 +34,14 @@ hive run factories/docs "Say in the README how to export orders"
 hive reads that path from the folder you are in, so it is this short only in hive's own checkout. From another repo, give the whole path of `factories/docs` in hive's checkout. The repo has to be in a space all the same.
 
 To see its steps, run `hive show factories/docs` in hive's checkout, or add `--mermaid` for its flowchart.
+
+## Its parameters
+
+A factory that [extends this one](the-factory-spec.md#what-a-factory-can-extend) can add instructions to any of its steps and workers. Each declares one [parameter](the-factory-spec.md#parameters-of-a-prompt), the slot `additional_instructions`, which gives nothing by default:
+
+| In | What it changes | How to fill it |
+| -- | -- | -- |
+| The steps `draft`, `proofread` and `publish` | Adds instructions at the end of that step's prompt | [With `params`](the-factory-spec.md#what-a-factory-can-extend) in the blueprint |
+| The workers `writer` and `editor` | Adds instructions at the end of that worker's text, which it reads at each of its steps | With the text or the `params` of [a worker that extends it](the-factory-spec.md#filling-a-shared-workers-parameters) |
+
+[The default factory](the-factory-spec.md#the-parameters-of-the-default-factory) declares more.

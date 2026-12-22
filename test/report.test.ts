@@ -9,8 +9,8 @@ import { test } from "node:test";
 import { until } from "./fake-claude.ts";
 import { remember } from "./leftovers.ts";
 
-// With NODE_TEST_CONTEXT, node takes what is run here for a test file of the run that it is in. CI sets TEST_SHARD, which would have run.sh run only some of the tests here. Only the tests of the limit set TEST_TIMEOUT.
-const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, ...env } = process.env;
+// With NODE_TEST_CONTEXT, node takes what is run here for a test file of the run that it is in. CI sets TEST_SHARD, which would have run.sh run only some of the tests here, and TEST_TIMES, which would have it print more. Only the tests of the limit set TEST_TIMEOUT.
+const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, TEST_TIMES: ____, ...env } = process.env;
 
 /** The tests in each file of a folder where run.sh runs them. */
 const AREAS: Record<string, string[]> = { "test/one.test.ts": ["a", "b"], "test/two.test.ts": ["c"], "test/more/three.test.ts": ["d"], "test/more.test.ts": ["e"], "test/only/four.test.ts": ["f"] };

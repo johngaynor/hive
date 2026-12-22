@@ -1,6 +1,7 @@
 // The hive rent commands, for the machines that are rented at AWS.
 
 import { giveBack, rentMachines, rentedText } from "../runner/instances.ts";
+import { levelText, rentedByHand, setLevel } from "../runner/level.ts";
 import { say } from "./out.ts";
 
 /** hive rent: lists the machines that are rented now. */
@@ -8,9 +9,15 @@ export async function rent(): Promise<void> {
   say(await rentedText());
 }
 
-/** hive rent up: rents as many machines as `count` says, and says so of each as soon as it is launched. */
+/** hive rent up: rents as many machines as `count` says, and says so of each as soon as it is launched. After the last it says when the dispatcher gives them back at once. */
 export async function rentUp(count = "1"): Promise<void> {
-  await rentMachines(count, say);
+  let hasRented = false;
+  try {
+    await rentMachines(count, say, undefined, () => (hasRented = true));
+  } finally {
+    const note = hasRented ? rentedByHand() : null;
+    if (note !== null) say(note);
+  }
 }
 
 /** hive rent down: gives the machine called `which` back, or every one for --all. A machine that still has its instance when hive is stopped is kept, and a second stop doesn't wait for that. */
@@ -18,4 +25,9 @@ export async function rentDown(which: string): Promise<void> {
   const stop = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => stop.abort());
   await giveBack(which === "--all" ? null : which, { say, stop: stop.signal });
+}
+
+/** hive rent level: sets the level at which the dispatcher rents by itself, for that `time` when there is one, or with no `level` says which it is, until when, and how many machines are rented. */
+export async function rentLevel(level?: string, time?: string): Promise<void> {
+  say(level === undefined ? await levelText() : await setLevel(level, time));
 }
