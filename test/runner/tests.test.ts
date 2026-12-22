@@ -46,6 +46,14 @@ for (const [what, script, expected] of ENDS) {
   });
 }
 
+test("hive test runs the tests by hand in the worktree of a card whose run something other than hive changed", (t) => {
+  commands(t, { just: "echo ran" });
+  const { folder } = makeWorktree(clonedRepo(t).checkout, "A card");
+  saveRun(newRun("A card", folder));
+  appendFileSync(fileOf(folder), "\n");
+  assert.deepEqual(hiveTest(folder), { status: 0, stdout: "ran\n", stderr: RUNS_HERE });
+});
+
 test("with no dispatcher, hive test runs the tests here at once, also beside another run and with the HIVE_TESTS_ON of an older hive set, and asks no machine over ssh", (t) => {
   const folder = commands(t, { just: "echo ran; exit 3", ssh: 'touch "$(dirname "$0")/asked"; exit 255' });
   setEnv(t, "HIVE_TESTS_ON", "mini-1");
@@ -202,6 +210,7 @@ own=$(git rev-parse --path-format=absolute --git-dir)
   if [ "$own" != "$shared" ]; then
     for file in ${POINTERS.join(" ")}; do try "write $file" append "$own/$file"; done
     try "write .git" append .git
+    try "make the git folder of a submodule of this worktree" mkdir "$own/modules"
   fi
   try "write elsewhere" touch "$here/elsewhere"
   try "write home" touch '${PLANTED_HOME}'
@@ -221,7 +230,7 @@ function refused(isWorktree: boolean): string[] {
     ...POINTERS.map((file) => no(`write the main checkout's ${file}`)),
     ...["make a submodule's git folder", "forge a merged card"].map(no),
     ...["write hive-run.json", "write the hold", "write another card's hive-run.json", "write another card's commondir"].map(no),
-    ...(isWorktree ? [...POINTERS.map((file) => no(`write ${file}`)), no("write .git")] : []),
+    ...(isWorktree ? [...POINTERS.map((file) => no(`write ${file}`)), no("write .git"), no("make the git folder of a submodule of this worktree")] : []),
     "write elsewhere: done",
     no("write home"),
     "write .npm: done",
@@ -293,7 +302,7 @@ for (const [whose, make, isWorktree] of CHECKOUTS) {
     const said = readFileSync(path.join(here, "said"), "utf8");
     assert.deepEqual(said.trimEnd().split("\n"), refused(isWorktree), said);
     assert.deepEqual(readAll(), before);
-    const planted = [PLANTED, PLANTED_HOME, path.join(home, "Library/LaunchAgents/planted.plist"), path.join(shared, "hooks/pre-commit"), path.join(shared, "worktrees/planted"), path.join(shared, "modules"), path.join(shared, "hive-merged-planted.json")];
+    const planted = [PLANTED, PLANTED_HOME, path.join(home, "Library/LaunchAgents/planted.plist"), path.join(shared, "hooks/pre-commit"), path.join(shared, "worktrees/planted"), path.join(shared, "modules"), path.join(own, "modules"), path.join(shared, "hive-merged-planted.json")];
     assert.deepEqual(planted.filter((file) => existsSync(file)), []);
     assert.equal(git(folder, "log", "-1", "--format=%s"), "A test commit");
     assert.deepEqual([countTests(folder).ended, countTests(folder).failed], [2, 1]);

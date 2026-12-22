@@ -15,7 +15,7 @@ import type { Pull } from "../git/pulls.ts";
 import { noteDid } from "../card/log.ts";
 import { filesChanged, onlyMergedSince } from "../git/origin.ts";
 import type { Latest } from "../git/origin.ts";
-import { holdOf } from "../card/run-file.ts";
+import { holdOf, recordOf } from "../card/run-file.ts";
 import type { Run } from "../card/run-types.ts";
 import type { Status, Watch } from "./types.ts";
 import { CHECKS_START, JUST_STOPPED, MINUTE, firstLine, isStopped, issueOf, nameOf, numberOf, standsOf } from "./common.ts";
@@ -186,9 +186,11 @@ function whyYours(repo: string, run: Run, { base, commit }: Pull, latest: Latest
  * worker has OFS's `workerRole: review`, and what the last of them to be done had
  * before it is what was seen. Clean merges of the default branch since then
  * change nothing of the card's. In a factory with no such worker, nothing is
- * ever reviewed, so there this keeps nothing from merging.
+ * ever reviewed, so there this keeps nothing from merging. All of that is what
+ * the run says, so one that hive has no record of saving comes first.
  */
 function whyUnreviewed(repo: string, run: Run, commit: string, latest: Latest): string {
+  if (!recordOf(run.folder).isThere()) return "hive has no record that it saved this run, so it waits for you to merge it";
   const { steps, agents } = factoryFor(run);
   const isReview = (step: string) => agents[steps[step]!.agent]!.role === REVIEW_ROLE;
   if (!Object.keys(steps).some(isReview)) return "";
