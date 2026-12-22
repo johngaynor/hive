@@ -1,12 +1,13 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
+import { SessionError, runSession } from "../../src/agent/claude.ts";
 import { git } from "../../src/git/git.ts";
 import { KEY, answered, clonedRepo, fakeClaude, inSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { CARD, SECRETS, allows, factory, rulesIn, settingsIn, toldAsAllowed } from "./step-shared.ts";
@@ -201,8 +202,8 @@ for (const [what, run, outside] of SANDBOXES) {
     const settings = [path.join(shared, "config"), path.join(shared, "hooks")];
     const pointers = ["commondir", "gitdir", "config.worktree"];
     const where = [...pointers.map((file) => path.join(shared, "worktrees", "*", file)), ...pointers.map((file) => path.join(own, file)), ...(own === shared ? [] : [path.join(cwd, ".git")])];
-    const kept = ["modules", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"].map((name) => path.join(shared, name));
-    const fixed = [...settings, ...where, ...kept];
+    const kept = ["modules", "worktrees/*/modules", "worktrees/*/modules/**", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"].map((name) => path.join(shared, name));
+    const fixed = [...settings, ...where, ...kept, ...(own === shared ? [] : [path.join(own, "modules")])];
     assert.deepEqual(denyWrite.slice(0, fixed.length), fixed, "nor git's settings and hooks, nor what says where git finds them, in any worktree, nor the submodules' git folders, nor hive's own files");
     assert.equal(denyWrite.at(-1), "./build");
     // By name, for a sandbox that takes no wildcard. hive has files of its own there too, so only what each entry may be is checked beside those that must be there.
@@ -211,8 +212,54 @@ for (const [what, run, outside] of SANDBOXES) {
     for (const file of [another, path.join(shared, SHARED_FILE), ...(path.basename(cwd) === "card" ? [path.join(own, OWN_FILE)] : [])]) assert.ok(named.includes(file), `${file} is named`);
     const isHives = (file: string) => [own, shared].includes(path.dirname(file)) && path.basename(file).startsWith("hive-");
     assert.deepEqual(named.filter((file) => file !== another && !isHives(file)), [], "nothing else is, such as all worktrees or the session's own git folder, which commits need");
-    assert.ok(!named.some((file) => path.basename(file) === "hive-stopped"), "a file that isn't there isn't named, since the sandbox could make it, and this one is a hold");
+    // Those of hive's that aren't there now were there as the session started: its own locks and notes, which it takes away as it ends, and all in the folder of a routine's worktree, which goes then.
+    const PASSING = ["hive-agent.lock", "hive-run.lock", "hive-routine.lock", "hive-limit-wait.txt"];
+    const missing = named.filter((file) => !existsSync(file) && existsSync(path.dirname(file)) && !PASSING.includes(path.basename(file)));
+    assert.deepEqual(missing, [], "a file that isn't there isn't named, since the sandbox could make it, and an empty hive-stopped is a hold");
     assert.equal(new Set(named).size, named.length, "each is named once");
+  });
+}
+
+/** Each row is a state of the shared git folder's `worktrees`, as hive reads it for a card in a worktree of its own beside another, what makes it so, and what the session says when it can't start, or null when it starts with the other worktree's git folder named and not its own. */
+const WORKTREES: [what: string, make: (worktrees: string) => void, says: RegExp | null][] = [
+  [
+    "is a link to elsewhere",
+    (worktrees) => {
+      const elsewhere = path.join(worktrees, "../../../elsewhere");
+      renameSync(worktrees, elsewhere);
+      symlinkSync(elsewhere, worktrees);
+      for (const name of ["card", "another"]) writeFileSync(path.join(elsewhere, name, "commondir"), `${path.dirname(worktrees)}\n`);
+    },
+    null,
+  ],
+  ["has a worktree that is gone, as by a link to nothing", (worktrees) => symlinkSync(path.join(worktrees, "nothing"), path.join(worktrees, "gone")), null],
+  [
+    "can't be listed",
+    (worktrees) => chmodSync(worktrees, 0o100), // git still finds the card's own folder in it.
+    /^the session can't start, since hive can't read .*\/worktrees, which it keeps from the agent's commands: EACCES/,
+  ],
+];
+
+for (const [what, make, says] of WORKTREES) {
+  test(`when the shared git folder's worktrees ${what}, the session ${says === null ? "names the other worktrees there, and not its own" : "doesn't start, and says why"}`, async (t) => {
+    const { checkout } = clonedRepo(t);
+    const folder = path.join(path.dirname(checkout), "card");
+    git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+    git(checkout, "worktree", "add", "--quiet", "--detach", path.join(path.dirname(checkout), "another"));
+    const worktrees = path.join(checkout, ".git/worktrees");
+    make(worktrees);
+    const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
+    const session = runSession({ folder, model: "", effort: "", prompt: "", message: "Do it.", answer: {}, may: "change", web: false, subagents: false, commands: [], settings: {} });
+    if (says !== null) {
+      const error: unknown = await session.catch((error: unknown) => error);
+      chmodSync(worktrees, 0o700); // So that the repo can be removed.
+      assert.ok(error instanceof SessionError, String(error));
+      assert.match(error.message, says);
+      return assert.equal(claude.calls().length, 0);
+    }
+    await session;
+    const { denyWrite } = settingsIn(claude.calls()[0]!.args).sandbox.filesystem;
+    assert.deepEqual(denyWrite.filter((file: string) => path.dirname(file) === worktrees), [path.join(worktrees, "another")]);
   });
 }
 
@@ -535,11 +582,44 @@ const GUARDED: [command: string, says: string][] = [
   ["git log --out{put,}=x", "refused"],
   ["git log --out$(echo put)=x", "refused"],
   ["git log -{-output=x,p}", "refused"],
+  ["git show --out{put,}=x", "refused"],
+  ["git diff --out{put,}=x", "refused"],
+  ["git log --outpu?=x", "refused"],
+  ["git show --out*", "refused"],
+  ["git diff --outpu[t]=x", "refused"],
+  ["git log --out`echo put`=x", "refused"],
+  ["git show --out\"$put\"=x", "refused"],
+  ["git --attr-source HEAD log --output=x", "refused"],
+  ["git --shallow-file x log --output=x", "refused"],
   ["git show $sha", "refused"],
+  // What the shell puts in a word outside quotes, which it then splits into more words.
+  ["git log HEAD$(printf ' --output=x')", "refused"],
+  ["git show HEAD$(printf ' --output=x')", "refused"],
+  ["git log HEAD`printf ' --output=x'`", "refused"],
+  ["git log --since=$(echo 1 --output=x)", "refused"],
+  ["git diff --stat=80$(printf ' --output=x')", "refused"],
+  ["git log HEAD$IFS--output=x", "refused"],
+  ["git log HEAD${IFS}--output=x", "refused"],
+  ["git log HEAD$=more", "refused"],
+  ["git log --since=$day", "refused"],
+  ["git log -n$count", "refused"],
+  // In quotes, these still give more than one word.
+  ["git log \"HEAD$@\"", "refused"],
+  ["git log \"HEAD${more[@]}\"", "refused"],
+  ["git log \"HEAD${!more}\"", "refused"],
+  ["git log --since=\"$day\" -n\"$count\"", "nothing"],
+  ["git log --since=\"$(date +%F)\" \"HEAD~${count}\"", "nothing"],
+  ["git log --grep='$HOME'", "nothing"],
+  // bash's $"…", which is plain text, and a $ before a quote inside quotes.
+  ["git log $\"--output=x\"", "refused"],
+  ["git show $\"--output=x\"", "refused"],
+  ["git log --out$\"put\"=x", "refused"],
+  ["git commit $\"-F\" ../outside.txt", "refused"],
+  ["$\"git\" fetch origin", "refused"],
+  ["git log --grep=\"a$'\" --output=x \"'\"", "refused"],
   ["git log --oneline", "nothing"],
   ["git log --output-indicator-new=x", "nothing"],
   ["git diff --output-indicator-new=x", "nothing"],
-  ["git log --since=$day -n$count", "nothing"],
   ["git commit -m '--output=x'", "nothing"],
   ["git show HEAD:README.md", "nothing"],
 ];
@@ -563,6 +643,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
   assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
+  for (const command of ["git show $sha", "git log --out{put,}=x", "git log --since=$day"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word out .* a commit by its name or hash, .* in double quotes/, `and so does that of ${command}`);
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);

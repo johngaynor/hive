@@ -2,7 +2,7 @@
 // keyboard, says what its agent does on the way, and gives back its answer.
 
 import { execFile } from "node:child_process";
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -449,26 +449,43 @@ function pointersTo(folder: string, own: string, shared: string): string[] {
  * What git's folders hold that no commit of the card needs to write: the git
  * folders of submodules, whose settings can run a program as the repo's can,
  * those of the other worktrees, and hive's own files, which all start with
- * `hive-`, such as a card's run or its hold. gitRules in src/runner/tests.ts
- * keeps the same from the tests. The wildcards count only on macOS, so what is
- * there as the session starts is given by name too. The folder of all worktrees
- * is never given, since this one's is in it, and commits need that. Nor is a
- * file of hive's that isn't there: a sandbox on Linux may make an empty one in
- * its place, and an empty `hive-stopped` is a hold.
+ * `hive-`, such as a card's run or its hold. git keeps those of the submodules
+ * in `modules` of the git folder of the worktree that they were set up in, which
+ * is the shared one for the main checkout. The wildcards count only on macOS, so
+ * what is there as the session starts is given by name too. No wildcard is given
+ * for the whole git folder of another worktree, since it would be of this one's
+ * too, which commits need: in one that is made later, only its pointers, its
+ * `modules` and hive's files are kept, and only on macOS. For the same reason,
+ * the folder of all worktrees is never given. Nor is a file of hive's that isn't
+ * there: a sandbox on Linux may make an empty one in its place, and an empty
+ * `hive-stopped` is a hold.
  */
 function notOfTheCard(own: string, shared: string): string[] {
-  const wildcards = ["hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"];
+  const wildcards = ["worktrees/*/modules", "worktrees/*/modules/**", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"];
+  const always = [...["modules", ...wildcards].map((name) => path.join(shared, name)), ...(own === shared ? [] : [path.join(own, "modules")])];
   const worktrees = path.join(shared, "worktrees");
-  const others = namesIn(worktrees).map((name) => path.join(worktrees, name)).filter((folder) => isAnother(folder, own));
+  // By their real paths, since a link in one of them would make this one's look like another.
+  const real = realOf(own);
+  const others = namesIn(worktrees).map((name) => path.join(worktrees, name)).filter((folder) => ![real, null].includes(realOf(folder)));
   const hives = [...new Set([own, shared])].flatMap((folder) => namesIn(folder).filter((name) => name.startsWith("hive-")).map((name) => path.join(folder, name)));
-  return [...["modules", ...wildcards].map((name) => path.join(shared, name)), ...others, ...hives];
+  return [...always, ...others, ...hives];
 }
 
 /** The names of what is in the folder, or none when it isn't there. */
-const namesIn = (folder: string) => (existsSync(folder) ? readdirSync(folder) : []);
+const namesIn = (folder: string) => ifThere(folder, () => readdirSync(folder)) ?? [];
 
-/** Whether `folder` is there and is another one than `own`, by their real paths, since a link in one of them would make the two look different. One that isn't there is that of a worktree that has just been removed. */
-const isAnother = (folder: string, own: string) => existsSync(folder) && realpathSync(folder) !== realpathSync(own);
+/** The real path of the folder, or null when it isn't there, as that of a worktree that has just been removed. */
+const realOf = (folder: string) => ifThere(folder, () => realpathSync(folder));
+
+/** What `look` finds of `place` in git's folders, or null when it isn't there. The session can't start when hive can't look, since it couldn't say what to keep from the agent's commands. */
+function ifThere<Found>(place: string, look: () => Found): Found | null {
+  try {
+    return look();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new SessionError(`the session can't start, since hive can't read ${place}, which it keeps from the agent's commands: ${saidBy(error)}`);
+  }
+}
 
 /**
  * What an agent that may change files can run, beside commands that only read.

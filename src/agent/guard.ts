@@ -5,7 +5,8 @@
 // safe, and refuses any other spelling of them. It also refuses what reaches
 // the keychain, and a command that asks to run outside the sandbox. And it
 // refuses a git command, in or out of the sandbox, that could read a file
-// outside the card's folder, such as by `--pathspec-from-file` or `-F`.
+// outside the card's folder, such as by `--pathspec-from-file` or `-F`, or write
+// its output to a file, by `--output`.
 //
 // It is given the session's folder, the git folder that the folder had as the
 // session began, and the card's branch when it may push one, as `--folder=`,
@@ -183,8 +184,10 @@ interface Word {
   raw: string;
   /** Whether it has a quote or an escape in it. */
   quoted: boolean;
-  /** Whether the shell would change it: a variable, a substitution, `$'…'`, a glob, a brace or a tilde. */
+  /** Whether the shell would change it: a variable, a substitution, `$'…'`, `$"…"`, a glob, a brace or a tilde. */
   expands: boolean;
+  /** Whether the shell could make more words of it: by a variable or a substitution outside double quotes, or one such as `"$@"`, which gives several words in them too. */
+  splits: boolean;
   /** The commands that its substitutions run. */
   inner: string[];
 }
@@ -231,7 +234,7 @@ export function lex(command: string): Token[] {
   let word: Word | null = null;
   let i = 0;
   const current = (): Word => {
-    word ??= { kind: "word", text: "", raw: "", quoted: false, expands: false, inner: [] };
+    word ??= { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, inner: [] };
     return word;
   };
   const end = () => {
@@ -246,9 +249,26 @@ export function lex(command: string): Token[] {
     if (inner !== undefined) w.inner.push(inner);
     i = to;
   };
-  /** Reads a `$…` at `i` into the word. */
-  const dollar = (w: Word) => {
+  /** Reads a `$…` at `i` into the word, inside double quotes or not. */
+  const dollar = (w: Word, inQuotes: boolean) => {
     const next = command[i + 1];
+    if (inQuotes && next === "'") {
+      // Only outside double quotes is `$'` the start of a quote.
+      w.text += "$";
+      w.raw += "$";
+      i++;
+      return;
+    }
+    if (!inQuotes && next === '"') {
+      // bash takes the `$` off a `$"…"`, and leaves the plain text in the quotes, which is read next.
+      w.raw += "$";
+      w.expands = true;
+      i++;
+      return;
+    }
+    if (!inQuotes && next !== undefined && /[\w@*#?$!({=~^+-]/.test(next)) w.splits = true;
+    // In quotes, `$@`, `$more[@]` and `$=more`, the last two of zsh, still give several words, and so could a `${…}` that isn't one variable by its name, or that has an `@`, as `${more[@]}` has.
+    if (inQuotes && (/^\$([@=~^+]|\w+\[@)/.test(command.slice(i, i + 200)) || (next === "{" && !/^\w[^@]*$/.test(command.slice(i + 2, closing(command, i + 2, "{", "}")))))) w.splits = true;
     if (next === "(") {
       const at = closing(command, i + 2, "(", ")");
       const inside = command.slice(i + 2, at);
@@ -261,7 +281,7 @@ export function lex(command: string): Token[] {
       if (at >= command.length) throw new Unreadable();
       return expansion(w, at + 1);
     }
-    if (next !== undefined && /[\w@*#?$!-]/.test(next)) w.expands = true;
+    if (next !== undefined && /[\w@*#?$!=~^+-]/.test(next)) w.expands = true;
     w.text += "$";
     w.raw += "$";
     i++;
@@ -347,7 +367,7 @@ export function lex(command: string): Token[] {
           w.text += next === "\n" ? "" : '$`"\\'.includes(next) ? next : `\\${next}`;
           w.raw += command.slice(i, i + 2);
           i += 2;
-        } else if (inside === "$") dollar(w);
+        } else if (inside === "$") dollar(w, true);
         else if (inside === "`") backtick(w);
         else {
           w.text += inside;
@@ -364,8 +384,9 @@ export function lex(command: string): Token[] {
       w.quoted = true;
       i += 2;
     } else if (char === "$") {
-      dollar(current());
+      dollar(current(), false);
     } else if (char === "`") {
+      current().splits = true;
       backtick(current());
     } else {
       const w = current();
@@ -442,7 +463,7 @@ function kindOf(words: Word[]): Kind | null {
   if (name !== "git") return null;
   if (rest.some((word) => /^--(upload-pack|receive-pack|exec)/.test(word.text))) return "git";
   let at = 0;
-  while (at < rest.length && rest[at]!.text.startsWith("-")) at += ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"].includes(rest[at]!.text) ? 2 : 1;
+  while (at < rest.length && rest[at]!.text.startsWith("-")) at += ["-C", "-c", "--git-dir", "--work-tree", "--config-env", ...TAKES_NEXT].includes(rest[at]!.text) ? 2 : 1;
   const sub = rest[at];
   if (sub === undefined) return null;
   if (sub.expands) return couldBe(sub.raw, ["fetch", "push"]) ? "git" : null;
@@ -516,7 +537,7 @@ const WRITES = ["diff", "log", "show"];
 const ELSEWHERE = ["-C", "-c", "--git-dir", "--work-tree", "--config-env", "--exec-path"];
 
 /** Those of git's options before its command that take the next word as their value. */
-const TAKES_NEXT = ["--namespace", "--super-prefix"];
+const TAKES_NEXT = ["--namespace", "--super-prefix", "--attr-source", "--shallow-file"];
 
 /** Programs that run a command with words that they take from stdin or from files, which the guard can't see. */
 const WORDS_FROM_ELSEWHERE = new Set(["xargs", "parallel", "find"]);
@@ -525,7 +546,7 @@ const NO_FILE = "git reads no message from a file here: give it with `-m 'a mess
 const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
 const IN_WORKTREE = "git diff compares only what is in the card's folder: name paths inside it, as in `git diff HEAD~1 -- src`";
 const NO_OUTPUT = "git writes its output to no file here: leave out `--output`, and read what git prints";
-const WRITTEN_OUT = "Write each word out where git could take it as an option: a path with a folder or a name first, as in `./*.ts` or `src/*.ts`, a commit by its name or hash, and an option by its full name, with no variable or substitution in its place";
+const WRITTEN_OUT = "Write each word out where git could take it as an option: a path with a folder or a name first, as in `./*.ts` or `src/*.ts`, a commit by its name or hash, and an option by its full name, with no variable or substitution in its place. Put one that comes later in a word in double quotes, as in `--since=\"$day\"`";
 const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
 
 /** The real path of a file, following each link along it, as far as the path is there, and the rest of it as it is written. Null for a path through a link that leads nowhere, which could lead anywhere once its target is made. */
@@ -574,11 +595,11 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
   const why = (long: string) => (long === "pathspec-from-file" ? `${NO_PATHSPEC_FILE}.` : long === "no-index" ? `${IN_WORKTREE}, without \`--no-index\`.` : long === "output" ? `${NO_OUTPUT}.` : `${NO_FILE}.`);
   const args = rest.slice(at + 1);
   for (let i = 0; i < args.length; i++) {
-    const { text, expands } = args[i]!;
+    const { text, expands, splits } = args[i]!;
     // A word that the shell could make into an option, as a glob that a file named `-F…` matches.
     if (expands && /^[*?[{$`<>]/.test(text)) return `${WRITTEN_OUT}.`;
-    // An option whose name the shell makes up, which could be `--output`, as `--out{put,}=x` is.
-    if (expands && WRITES.includes(sub.text) && /^-(-[^=]*)?[*?[{$`]/.test(text)) return `${WRITTEN_OUT}.`;
+    // An option whose name the shell makes up, which could be `--output`, as `--out{put,}=x` is, or a word that it could split into more, of which one could be that, as in `HEAD$more`.
+    if (WRITES.includes(sub.text) && (splits || (expands && /^-(-[^=]*)?[*?[{$`]/.test(text)))) return `${WRITTEN_OUT}.`;
     if (text.startsWith("--") && text.length > 2) {
       const eq = text.indexOf("=");
       const name = eq < 0 ? text.slice(2) : text.slice(2, eq);
@@ -827,9 +848,10 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env`, `--exec-path` or a
  * variable before it. It also refuses a `git log`, `git show` or `git diff` that
  * could write what it prints to a file, by `--output` in any spelling, with `-`
- * too. Every other git runs in the sandbox as it is. Then it
- * takes the commands that run outside the sandbox only on their own, in the
- * forms that it knows.
+ * too, or by a word that the shell could make into that, as `HEAD$more` with no
+ * quotes. Every other git runs in the sandbox as it is. Then it takes the
+ * commands that run outside the sandbox only on their own, in the forms that it
+ * knows.
  */
 export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }, place: Place, cwd: string): Verdict {
   if (input.dangerouslyDisableSandbox === true) return { deny: "Every command runs in the sandbox. Run it without dangerouslyDisableSandbox." };

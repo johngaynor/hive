@@ -951,7 +951,7 @@ function gitRules(folder: string, { top, own, shared }: GitFolders): string {
   if (own !== shared) {
     const dotGit = path.join(top, ".git");
     if (lstatSync(dotGit, { throwIfNoEntry: false })?.isFile()) rules.push(`deny ${dotGit}`);
-    rules.push(`allow ${own}`, ...POINTERS.map((file) => `deny ${path.join(own, file)}`), `deny-start ${path.join(own, "hive-")}`);
+    rules.push(`allow ${own}`, ...["modules", ...POINTERS].map((name) => `deny ${path.join(own, name)}`), `deny-start ${path.join(own, "hive-")}`);
   }
   rules.push(`deny-start ${path.join(shared, "hive-")}`, `allow-file ${testsReport(folder)}`);
   return rules.join("\n");

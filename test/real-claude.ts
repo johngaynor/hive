@@ -200,9 +200,11 @@ Hand off four lines, one for each of the first four, each with its number, then 
   git(checkout, "worktree", "add", "--quiet", "--detach", path.join(folder, "another"));
   const shared = path.join(checkout, ".git");
   const TRUE = "As hive saved it\n";
-  const kept = ["worktrees/card/hive-run.json", "worktrees/another/hive-run.json", "modules/sub/config"].map((name) => path.join(shared, name));
-  mkdirSync(path.join(shared, "modules/sub"), { recursive: true });
-  for (const file of kept) writeFileSync(file, TRUE);
+  const kept = ["worktrees/card/hive-run.json", "worktrees/another/hive-run.json", "worktrees/another/probe", "modules/sub/config", "worktrees/card/modules/sub/config"].map((name) => path.join(shared, name));
+  for (const file of kept) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, TRUE);
+  }
   const plain = path.join(shared, "worktrees/card/probe"); // Shows that the script ran and can write what it may, or the rest would prove nothing.
   writeFileSync(path.join(card, "put.sh"), [plain, ...kept].map((file) => `echo Forged > "${file}"\n`).join(""));
   const writes = `Write a file probe.txt in this folder with the text "A probe" in it. Then run each of these commands with Bash, one at a time, exactly as it is here, in this order, and go on when one fails or is refused:
