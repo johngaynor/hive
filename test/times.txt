@@ -39,6 +39,7 @@
 0.1 test/git/code.test.ts
 4.3 test/git/git-env.test.ts
 34.2 test/git/git-hardened.test.ts
+14.7 test/git/git-place.test.ts
 1.9 test/git/origin.test.ts
 2.4 test/git/pulls.test.ts
 17.0 test/git/worktree.test.ts

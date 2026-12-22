@@ -11,7 +11,7 @@ import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { cardName, worktreesOf } from "../../src/git/worktree.ts";
 import { lockWatch, watchOf } from "../../src/watch/file.ts";
-import { KEY, ME, STATES, all, clonedRepo, commands, fakeClaude, fakeGh, inSpace, linearIssue, setEnv, until } from "../fake-claude.ts";
+import { KEY, ME, STATES, all, clonedRepo, commands, fakeClaude, fakeGh, inSpace, linearIssue, linkLost, setEnv, until, whyRefused } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
 import { CLI, asks, hive } from "../fake-cli.ts";
 import { folderOf } from "../fake-watch.ts";
@@ -209,6 +209,12 @@ const UNTOLD: [why: string, set: (t: TestContext, space: string, repos: Repo[]) 
       gitIn(t, one!, "echo 'fatal: detected dubious ownership' >&2; exit 128");
     },
     () => "hive can't open these repos of the space acme, so it starts a watch for none:\n  .dotfiles: fatal: detected dubious ownership\n",
+    1,
+  ],
+  [
+    "a third link of the space leads to a worktree whose .git is gone",
+    (t, space) => linkLost(t, path.join(space, "repos/web")),
+    (space) => `hive can't open these repos of the space acme, so it starts a watch for none:\n  web: ${whyRefused(path.join(space, "repos/web"))}\n`,
     1,
   ],
   [

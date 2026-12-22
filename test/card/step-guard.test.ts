@@ -1079,6 +1079,9 @@ const GUARDED: [command: string, says: string][] = [
   ["git diff HEAD@{1}..HEAD@{2}", "nothing"],
 ];
 
+/** Commands that run only in the card's own folder, with the git folders that the session began with. */
+const PLACED = ["git fetch origin", "gh pr view 1", "hive test", "hive test watch", "hive test --changed"];
+
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
   const { args, folder, checkout } = await cardSession(t);
   const outsideFile = path.join(path.dirname(folder), "outside.txt");
@@ -1110,20 +1113,27 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   await runStep(factory, factory.steps.research!, newRun("A card", edits));
   assert.equal(await guardSays(research.calls()[0]!.args, edits, { command: "git restore --pathspec-from-file=../outside.txt" }), "refused", "research's session reads no file outside its folder through git");
   assert.equal(await guardSays(args, folder, { command: "cat ~/.hive/name", dangerouslyDisableSandbox: true }), "refused", "no command runs outside the sandbox when it asks to");
-  for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, checkout, { command }), "refused", `${command} runs only in the card's folder`);
+  for (const command of PLACED) assert.equal(await guardSays(args, checkout, { command }), "refused", `${command} runs only in the card's folder`);
+  const below = path.join(folder, "below");
+  mkdirSync(below);
+  assert.match(await guardWhy(args, below, { command: "hive test" }), /^hive test runs only in the card's own folder, not in one below it, /);
   const dotGit = path.join(folder, ".git");
   const own = readFileSync(dotGit, "utf8");
   writeFileSync(dotGit, `gitdir: ${path.join(checkout, ".git")}\n`); // As an agent could, to have git run the hooks and settings of another git folder.
-  for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the git folder that the session began with`);
+  for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the git folder that the session began with`);
   writeFileSync(dotGit, own);
   // As an agent could, to have git take its settings and hooks from a folder of its own, if the sandbox let it write there.
   const commondir = path.join(git(folder, "rev-parse", "--path-format=absolute", "--git-dir"), "commondir");
   const shared = readFileSync(commondir, "utf8");
   mkdirSync(path.join(folder, "settings"));
   writeFileSync(commondir, `${path.join(folder, "settings")}\n`);
-  for (const command of ["git fetch origin", "gh pr view 1"]) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the shared git folder that the session began with`);
+  for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} runs only with the shared git folder that the session began with`);
   writeFileSync(commondir, shared);
-  assert.equal(await guardSays(args, folder, { command: "git fetch origin" }), "nothing", "and runs again once it has that");
+  const gitDir = path.dirname(commondir);
+  renameSync(gitDir, `${gitDir}-moved`);
+  for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "refused", `${command} doesn't run once the git folder is gone`);
+  renameSync(`${gitDir}-moved`, gitDir);
+  for (const command of PLACED) assert.equal(await guardSays(args, folder, { command }), "nothing", `${command} runs again once it has that`);
 });
 
 /** Each row is a gh command with a body of many lines, what the guard hands Claude Code in its place before the path of the file with the body, and the body that the file holds. */
