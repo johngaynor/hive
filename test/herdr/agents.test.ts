@@ -65,6 +65,15 @@ test("only a card that a hive runs can be stopped, and one click on Stop runs it
   assert.deepEqual(world.runs, []);
 });
 
+test("the head starts 12 px in, also with the sidebar hidden and the window not in full screen, since the window's buttons are over the Chat head", async () => {
+  newWorld({ fullscreen: false, layout: { id: "root", children: [{ id: "sidebar", hidden: true, children: [] }] } });
+  fakeHerdr();
+  const { AgentsSection }: any = await import("../../herdr/mods/hive/agents.js");
+  const [head] = new AgentsSection(context()).draw(THEME, false, 600, 400, context()).kids;
+  assert.ok(read(head).ids.has("tab-Agents"), "it is the head");
+  assert.equal(head.padLeft, 12);
+});
+
 test("with no repo, the panel says why the space can't be used, when cards.ts says so, and else to open a terminal in a repo", async () => {
   const { draw } = await panel();
   const unreadNote: (at: any) => string | null = (await import("../../herdr/mods/hive/agents.js")).unreadNote;
