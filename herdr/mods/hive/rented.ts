@@ -1,9 +1,9 @@
 // Prints the level at which the dispatcher rents machines by itself, as hive rent
 // level says it, the rented machines that are connected, with what each does and
 // costs, and what all rented machines cost, as JSON, as this computer's dispatcher
-// says it, for the Rented tab to draw. With it is the chart of the machines of the
-// last 24 hours, from the lines that the dispatcher keeps, also while none runs.
-// rented.js draws it.
+// says it, for the Rented tab to draw. With it is the chart of the machines and the
+// runs of the last 24 hours, from the lines that the dispatcher keeps, also while
+// none runs. rented.js draws it.
 
 import { HiveError } from "../../../src/error.ts";
 import { plain } from "../../../src/plain.ts";
@@ -30,7 +30,7 @@ export interface Rented {
 /** What the Rented tab draws: the level, or null with why it can't be read as the text, beside the machines, or beside why the dispatcher can't say how they stand, and the chart. */
 export type RentedTab = { level: LevelSaid | { level: null; text: string }; chart: Chart } & (Rented | { problem: string });
 
-/** The machines of the last 24 hours as rented-chart.js has them, or null when nothing is kept of those, or why what is kept can't be read. */
+/** The machines and the runs of the last 24 hours as rented-chart.js has them, or null when nothing is kept of those, or why what is kept can't be read. */
 type Chart = ReturnType<typeof machinesChart> | { problem: string };
 
 function chartNow(): Chart {
