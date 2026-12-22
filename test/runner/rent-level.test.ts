@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -55,6 +55,8 @@ interface Working {
 interface Connected {
   /** Has it ask for runs from now on. */
   asks: () => Promise<Working>;
+  /** Has it say once more what it said as it connected, as one that can't run the tests does every few seconds. */
+  repeats: () => Promise<void>;
 }
 
 /** A run that was handed in. Its shards are runs of their own. */
@@ -109,8 +111,9 @@ async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
   const newSelf = (name: string) => ({ worker: name, id: randomUUID(), version: String(PROTOCOL) });
   const connects = async (name: string, unable?: string): Promise<Connected> => {
     const self = newSelf(name);
-    (await answered("GET", "token", "/work", { ...self, ...(unable === undefined ? {} : { unable }) })).resume();
-    return { asks: () => works(name, self) };
+    const repeats = async () => void (await answered("GET", "token", "/work", { ...self, ...(unable === undefined ? {} : { unable }) })).resume();
+    await repeats();
+    return { asks: () => works(name, self), repeats };
   };
   const works = async (name: string, self = newSelf(name)): Promise<Working> => {
     let [has, passes, hasLeft] = [null as string | null, false, false];
@@ -667,6 +670,56 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ]),
   [
+    "at off, a machine that goes on saying that it can't run the tests is given back a minute after it first said so, though a run waits",
+    "off",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      cloud.add("rent-1");
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n");
+      await busyMini(scene);
+      await handsIn("a");
+      const connected = await connects("ubuntu@rent-1", "just isn't installed");
+      for (let i = 0; i < 3; i++) {
+        assert.deepEqual(await look(), []);
+        await connected.repeats();
+      }
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
+  ...([["switched off", "off"], ["held", "held"]] as const).map(([what, file]): (typeof SCENES)[number] => [
+    `at off, a machine that is ${what} and says that it can't run the tests is given back at the first look, though a run waits`,
+    "off",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      cloud.add("rent-1");
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n");
+      appendFileSync(dispatcherFile(file), "ubuntu@rent-1\n");
+      await busyMini(scene);
+      await handsIn("a");
+      await connects("ubuntu@rent-1", "just isn't installed");
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ]),
+  [
+    "a machine whose waiting run another one took while AWS couldn't be reached is given back 3 minutes after that, and not at the first look that works",
+    "low",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      cloud.add("rent-1");
+      const mini = await busyMini(scene);
+      await connects("ubuntu@rent-1");
+      await handsIn("a");
+      cloud.fails("Unable to locate credentials");
+      for (const ms of [LOOK, 4 * MINUTE]) assert.deepEqual(await look(ms), []);
+      mini.ends({ code: 0 });
+      await until("mini has the run", () => mini.has() === "/a");
+      cloud.fails(null);
+      assert.deepEqual(await look(MINUTE), [], "the first look that AWS answers");
+      assert.deepEqual(await look(2 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
+  [
     "a machine that a run waited for is given back 3 minutes after another one took that run",
     "low",
     async (scene) => {
@@ -1142,7 +1195,7 @@ const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: Wor
   ["rents beside a machine that is on its way and that the run may not go to", run(NOT_THERE), machine(1), null, false, { rent: 1 }],
   ["rents beside a machine that is being given back", run(), machine(60, true), worker("free", 9), false, { rent: 1 }],
   ["gives back a machine that is switched off or held once it is idle, and rents another", run(), machine(60), worker("unable", 3), false, { rent: 1, idle: ["rent-1"] }],
-  ["gives back no machine that is still to ask for a run at off", run(), machine(60), worker("starting", 0), false, {}, "off"],
+  ["gives back no machine that is still to ask for a run at off, though none waits", run({ isWanted: false }), machine(60), worker("starting", 0), false, {}, "off"],
   ["keeps a machine that hasn't asked for a run after a minute at off while one waits that it could take", run(), machine(60), worker("starting", 1), false, {}, "off"],
   ["gives back a machine that never asked for a run at off after a minute while none waits", run({ isWanted: false }), machine(60), worker("starting", 1), false, { idle: ["rent-1"] }, "off"],
   ["gives back a free machine at off while the one run that waits may not go to it", run(NOT_THERE), machine(60), worker("free", 0), false, { idle: ["rent-1"] }, "off"],
