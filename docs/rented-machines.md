@@ -230,6 +230,7 @@ It launches from the first of these launch templates that AWS has room for. [Mak
 - **hive rents 32 machines at most.** With more in all, it rents none and ends with 1.
 - **When something else goes wrong before the launch,** such as a dispatcher that runs but can't answer or a file in `~/.hive/dispatcher` that can't be read, it ends with 1 and takes away a price that it gave the machine. It says what went wrong, after what AWS said to any template before, and says so when the price may still be there.
 - **When `aws` gives no answer to a launch in 2 minutes, or one that hive can't read,** the machine may be there or not. hive then ends with 1 and leaves the price, so look with `hive rent` before you rent again.
+- **At the level `off`, the dispatcher gives the machine back as soon as it has no run,** as [below](#let-hive-rent-by-itself), and the command says so after the last machine. To keep machines for longer, set another level first.
 - **One hive rents at a time,** and another waits for it. AWS may list a new machine only some time after its launch, so the command goes on until it does, for about a minute at most.
 
 **`hive rent down` gives a machine back,** by the name that `hive rent` lists, and `hive rent down --all` gives back every one:
@@ -263,6 +264,42 @@ The sign-in needs these permissions, as a policy. The last lets it give the mach
   ]
 }
 ```
+
+## Let hive rent by itself
+
+`hive rent level low` has the dispatcher rent a machine for each run that waits, as `hive rent up` does, and give each one back once it is idle, as `hive rent down` does:
+
+| Level | A machine is rented for | Most machines | No run before it is given back |
+|---|---|---|---|
+| `moderate` | each waiting run | 8 | 10 minutes |
+| `low` | each waiting run | 5 | 3 minutes |
+| `off` | nothing | 0 | none: it is given back at once |
+
+**It is `off` until you set another level,** and the dispatcher then rents nothing. The level is kept in `~/.hive/dispatcher/rent-level`, so it holds when the dispatcher starts again. When that file can't be read or has no level in it, the dispatcher says so and stays at the level that it had, which is `off` when it has just started.
+
+`hive rent level` alone says the level, how many machines are rented, and why when AWS can't be reached or when no machine could be rented.
+
+The dispatcher looks every 15 seconds which runs wait and which machines AWS lists. At `off`, it asks AWS only when one of `rent-1` to `rent-32` has [a price](tests.md#what-rented-machines-cost), which each keeps that hive has rented. So on a computer where hive has never rented, it doesn't call `aws` at all.
+
+**A run counts as waiting** when no machine has it and its `hive test` is still there, but for these:
+
+- **A run that one of your own machines is free to take** doesn't count. A machine is your own when it has no price.
+- **A run in [shards](tests.md#taking-turns-with-the-tests) counts as one,** and only while no machine has any of its shards.
+- **A run for which a rented machine is free or on its way** has no other one rented. A machine is on its way from its launch until its worker has connected.
+
+The cap counts every machine with the tag `hive-rent=yes` that is pending or running, also one that is still starting, is switched off, is [held](tests.md#running-the-tests-on-other-machines) or can't run tests. Those last three take no waiting run.
+
+**These rules hold for machines that you rented by hand too,** but only for those with the tag `hive-rent=yes`:
+
+- **A machine is given back once it has been connected with no run for the level's time.** At `off`, that is as soon as it has no run. One that is still starting is waited for.
+- **A machine with no worker connected for 10 minutes is terminated,** counted from its launch, from when the dispatcher started or from when its worker was last there, whichever is latest. The dispatcher then says `No worker on rent-1 was connected for 10 minutes, so its machine was terminated.`
+
+**When AWS can't be reached,** such as with no `aws` command, with no sign-in or with one that has ended, the dispatcher rents nothing and gives nothing back. It says why once, in [the words that `hive rent` has for it](#rent-and-give-back-with-hive), and asks AWS again every 5 minutes. Runs go to the machines that are there, as ever.
+
+- **When AWS refuses a launch,** such as when no template has room, the dispatcher says why once too, and tries to rent again after 5 minutes. It goes on giving machines back meanwhile.
+- **When AWS refuses to terminate a machine,** the dispatcher says so, and tries that machine again after 5 minutes.
+
+**A dispatcher that [starts by itself](tests.md#a-dispatcher-that-starts-by-itself) has the `PATH` of your login shell,** so `aws` has to be on that.
 
 ## Give it back
 

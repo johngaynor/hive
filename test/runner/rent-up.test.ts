@@ -31,6 +31,9 @@ const launch = (template: string, name: string) => `ec2 run-instances --launch-t
 
 const rented = (name: string, what = "c8g.2xlarge on spot at $0.16") => `Rented ${name}, a ${what} an hour. It takes runs in a minute or two.\n`;
 
+/** What hive says after the last machine when no level is set, at which the dispatcher keeps none. */
+const AT_OFF = "The level is off, so the dispatcher gives each machine back as soon as it has no run. To have it keep them for longer, set another with hive rent level.\n";
+
 /** One of the dispatcher's files in the test's home folder, or null when there is none. */
 function kept(name: "tiers" | "prices"): string | null {
   const file = path.join(process.env.HOME!, ".hive/dispatcher", name);
@@ -55,7 +58,7 @@ test("hive rent up 2 gives each machine the lowest name that no instance and no 
   ];
   await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers, waiting: [] })));
   const launches = launchingAws(t, { rented: ["rent-1"] });
-  assert.deepEqual(await rentUp("2"), { status: 0, stdout: rented("rent-3") + rented("rent-4"), stderr: "" });
+  assert.deepEqual(await rentUp("2"), { status: 0, stdout: rented("rent-3") + rented("rent-4") + AT_OFF, stderr: "" });
   assert.deepEqual(launches(), [
     { args: launch(ARM, "rent-3"), tiers: "4 ubuntu@rent-3\n", prices: "0.16 ubuntu@rent-3\n" },
     { args: launch(ARM, "rent-4"), tiers: "4 ubuntu@rent-3\n4 ubuntu@rent-4\n", prices: "0.16 ubuntu@rent-3\n0.16 ubuntu@rent-4\n" },
@@ -68,7 +71,7 @@ test("two hives that rent at once choose two names, also when AWS lists a machin
   const ended = await Promise.all([rentUp(), rentUp()]);
   assert.deepEqual(ended.map(({ status, stderr }) => [status, stderr]), [[0, ""], [0, ""]]);
   const said = ended.map(({ stdout }) => stdout.replace("Another hive is renting machines, so this one waits until it is done.\n", ""));
-  assert.deepEqual(said.sort(), [rented("rent-1"), rented("rent-2")]);
+  assert.deepEqual(said.sort(), [rented("rent-1") + AT_OFF, rented("rent-2") + AT_OFF]);
   assert.deepEqual(launches().map(({ args }) => args), [launch(ARM, "rent-1"), launch(ARM, "rent-2")]);
 });
 
@@ -83,14 +86,14 @@ const skipped = (template: string) => `There is no launch template called ${temp
 /** What hive says of a dispatcher that answers with an error. */
 const NO_STANDS = "The dispatcher didn't say how its machines stand. It answered with 500.\n";
 
-/** Each row is what AWS answers for a template that doesn't launch, the arguments, the launches tried, each with the template, the name and the price at that moment, how the command ends, and the prices then. Last come the question from which on a dispatcher that runs answers with an error, what aws prints for a launch, and the dispatcher's file that can't be used from the first launch on, where the row needs them. The test's home folder is ~ in what the command says. */
-const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried: [template: string, name: string, price: string][], ends: { status: number; stdout: string; stderr: string }, prices: string, more?: { fails?: number } & Pick<Launching, "prints" | "breaks">][] = [
+/** Each row is what AWS answers for a template that doesn't launch, the arguments, the launches tried, each with the template, the name and the price at that moment, how the command ends, and the prices then. Last come the question from which on a dispatcher that runs answers with an error, what aws prints for a launch, the dispatcher's file that can't be used from the first launch on, and the word in the file with the level at which the dispatcher rents, where the row needs them. The test's home folder is ~ in what the command says. */
+const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried: [template: string, name: string, price: string][], ends: { status: number; stdout: string; stderr: string }, prices: string, more?: { fails?: number; level?: string } & Pick<Launching, "prints" | "breaks">][] = [
   [
     "goes on when there is no room for the first template and the second isn't there",
     { [ARM]: NO_ROOM, [X86]: NOT_THERE },
     [],
     [[ARM, "rent-1", "0.16"], [X86, "rent-1", "0.19"], [ON_DEMAND, "rent-1", "0.357"]],
-    { status: 0, stdout: skipped(X86) + rented("rent-1", "c7i.2xlarge on demand at $0.357"), stderr: "" },
+    { status: 0, stdout: skipped(X86) + rented("rent-1", "c7i.2xlarge on demand at $0.357") + AT_OFF, stderr: "" },
     "0.357 ubuntu@rent-1\n",
   ],
   [
@@ -98,15 +101,33 @@ const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried
     { [ARM]: NO_QUOTA },
     [],
     [[ARM, "rent-1", "0.16"], [X86, "rent-1", "0.19"]],
-    { status: 0, stdout: rented("rent-1", "c7i.2xlarge on spot at $0.19"), stderr: "" },
+    { status: 0, stdout: rented("rent-1", "c7i.2xlarge on spot at $0.19") + AT_OFF, stderr: "" },
     "0.19 ubuntu@rent-1\n",
+  ],
+  [
+    "doesn't say that the machine is given back at once when the level is low",
+    {},
+    [],
+    [[ARM, "rent-1", "0.16"]],
+    { status: 0, stdout: rented("rent-1"), stderr: "" },
+    "0.16 ubuntu@rent-1\n",
+    { level: "low" },
+  ],
+  [
+    "says that it can't tell when the machine is given back when the file with the level has none",
+    {},
+    [],
+    [[ARM, "rent-1", "0.16"]],
+    { status: 0, stdout: `${rented("rent-1")}When the dispatcher gives it back can't be told. ~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate and off. Set one with hive rent level <level>.\n`, stderr: "" },
+    "0.16 ubuntu@rent-1\n",
+    { level: "fast" },
   ],
   [
     "tries a template that isn't there only for the first machine",
     { [ARM]: NOT_THERE },
     ["2"],
     [[ARM, "rent-1", "0.16"], [X86, "rent-1", "0.19"], [X86, "rent-2", "0.19"]],
-    { status: 0, stdout: skipped(ARM) + rented("rent-1", "c7i.2xlarge on spot at $0.19") + rented("rent-2", "c7i.2xlarge on spot at $0.19"), stderr: "" },
+    { status: 0, stdout: skipped(ARM) + rented("rent-1", "c7i.2xlarge on spot at $0.19") + rented("rent-2", "c7i.2xlarge on spot at $0.19") + AT_OFF, stderr: "" },
     "0.19 ubuntu@rent-1\n0.19 ubuntu@rent-2\n",
   ],
   [
@@ -179,14 +200,20 @@ const TRIES: [what: string, answers: Launching["refuses"], args: string[], tried
   ],
 ];
 
-for (const [what, refuses, args, tried, ends, prices, { fails, ...more } = {}] of TRIES) {
+for (const [what, refuses, args, tried, ends, prices, { fails, level, ...more } = {}] of TRIES) {
   test(`hive rent up ${what}`, async (t) => {
     let asked = 0;
     if (fails === undefined) ownHome(t, "exit 0");
     else await fakeDispatcher(t, (to) => to.writeHead(++asked < fails ? 200 : 500).end(JSON.stringify({ workers: [], waiting: [] })));
+    if (level !== undefined) {
+      const folder = path.join(process.env.HOME!, ".hive/dispatcher");
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(path.join(folder, "rent-level"), `${level}\n`);
+    }
     const launches = launchingAws(t, { refuses, ...more });
-    const ended = await rentUp(...args);
-    assert.deepEqual({ ...ended, stderr: ended.stderr.replaceAll(process.env.HOME!, "~") }, ends);
+    const { status, ...said } = await rentUp(...args);
+    const [stdout, stderr] = [said.stdout, said.stderr].map((text) => text.replaceAll(process.env.HOME!, "~"));
+    assert.deepEqual({ status, stdout, stderr }, ends);
     const calls = launches();
     assert.deepEqual(calls.map((call) => call.args), tried.map(([template, name]) => launch(template, name)));
     for (const [i, [, name, price]] of tried.entries()) {

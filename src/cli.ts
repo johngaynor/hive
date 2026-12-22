@@ -16,7 +16,7 @@ import { design, designCard, designSaved } from "./cli/design.ts";
 import { expandedText, factoriesText, fetchImports, show } from "./cli/factories.ts";
 import { cardCheckout, checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
 import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherPurge, machinePrice, machinePrices, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, unpaired, worker } from "./cli/install.ts";
-import { rent, rentDown, rentUp } from "./cli/rent.ts";
+import { rent, rentDown, rentLevel, rentUp } from "./cli/rent.ts";
 import { services } from "./cli/services.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
 import { compute, runTests, testChanged } from "./cli/tests.ts";
@@ -70,6 +70,7 @@ try {
   else if (command === "rent" && args.length === 0) await rent();
   else if (command === "rent" && args[0] === "up" && args.length <= 2) await rentUp(args[1]);
   else if (command === "rent" && args[0] === "down" && args.length === 2) await rentDown(args[1]!);
+  else if (command === "rent" && args[0] === "level" && args.length <= 2) await rentLevel(args[1]);
   else if (command === "notifier" && args.length === 0) await runNotifier();
   else if (command === "notifier" && args.length === 1 && args[0] === "pair") say(paired(await pair()));
   else if (command === "notifier" && args.length === 1 && args[0] === "unpair") say(unpaired(await unpair()));

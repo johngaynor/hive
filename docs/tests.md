@@ -188,6 +188,7 @@ The file `held` there names the machines that [get no more runs](#running-the-te
 The file `tiers` there gives the [tier](#running-the-tests-on-other-machines) of each machine that isn't in tier 1, which `hive machine tier` writes. The dispatcher reads it every second too.
 The file `shown` there names the machines that have [shown that they can run tests](#running-the-tests-on-other-machines), each with what it ran them with. The dispatcher writes it, and reads it when it starts.
 The file `prices` there gives [what each rented machine costs](#what-rented-machines-cost) for an hour, which `hive machine price` writes. The dispatcher reads it every second, as it does `off` and `tiers`.
+The file `rent-level` there has the level at which the dispatcher [rents machines by itself](rented-machines.md#let-hive-rent-by-itself), which `hive rent level` writes. The dispatcher reads it each time that it looks whether to rent, every 15 seconds.
 The file `up` there has [since when each other machine is up](#what-rented-machines-cost), which the dispatcher writes.
 It also makes two tokens there on its first start, which only you can read, and refuses every request without the one that it takes. hive reads them from there by itself, and never prints them:
 

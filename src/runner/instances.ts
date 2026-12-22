@@ -11,7 +11,7 @@ import { hiveFolder } from "../files.ts";
 import { isHeld, lock } from "../lock.ts";
 import { AwsError, LIMIT, UnreadableAnswer, aws } from "./aws.ts";
 import { asArgument, heldText, isOffIn, keepHeld, namesIn, offText, switchMachine } from "./off.ts";
-import { connectedFirst, isThere, momentOf, othersIn, removePrice, setPrice, table } from "./prices.ts";
+import { connectedFirst, isThere, momentOf, othersIn, pricesIn, pricesText, removePrice, setPrice, table } from "./prices.ts";
 import { DISPATCHING, OWN, dispatcherFile, dispatcherHere, isOwnName } from "./reach.ts";
 import { whenFree } from "./runs.ts";
 import { standsHere } from "./stands.ts";
@@ -47,9 +47,9 @@ interface Described {
   Reservations: { Instances: { InstanceId: string; InstanceType: string; LaunchTime: string; InstanceLifecycle?: string; Tags?: { Key: string; Value: string }[] }[] }[];
 }
 
-/** The machines that are rented now, by name, with rent-2 before rent-10. It throws a HiveError as aws does, which has `limit` milliseconds to answer. */
-export async function rentedInstances(limit = LIMIT): Promise<Instance[]> {
-  const { Reservations } = (await aws(["ec2", "describe-instances", "--filters", "Name=tag:hive-rent,Values=yes", "Name=instance-state-name,Values=pending,running"], limit)) as Described;
+/** The machines that are rented now, by name, with rent-2 before rent-10. It throws a HiveError as aws does, which has `limit` milliseconds to answer and is ended by `stop`. */
+export async function rentedInstances(limit = LIMIT, stop?: AbortSignal): Promise<Instance[]> {
+  const { Reservations } = (await aws(["ec2", "describe-instances", "--filters", "Name=tag:hive-rent,Values=yes", "Name=instance-state-name,Values=pending,running"], limit, stop)) as Described;
   return Reservations.flatMap(({ Instances }) => Instances)
     .map((one) => ({
       id: one.InstanceId,
@@ -67,6 +67,8 @@ export interface GivingBack {
   say: (text: string) => void;
   /** Ends each wait. A machine whose instance isn't terminated by then is kept. */
   stop: AbortSignal;
+  /** Ends aws too while it runs, for the dispatcher, which has little time to end. A machine that aws was just then terminating may be gone all the same. */
+  breaks?: AbortSignal;
   /** How long until the dispatcher is asked again. */
   every?: number;
   /** How long a dispatcher that was there may give no answer, as while it starts again. */
@@ -84,7 +86,7 @@ export interface GivingBack {
 export async function giveBack(only: string | null, how: GivingBack): Promise<void> {
   let instances: Instance[];
   try {
-    instances = await rentedInstances();
+    instances = await rentedInstances(LIMIT, how.breaks);
   } catch (error) {
     throw how.stop.aborted ? new HiveError(STOPPED) : error; // A Ctrl-C reaches aws too, and is all that went wrong then.
   }
@@ -112,7 +114,7 @@ async function giveOneBack(name: string, ids: string[], how: GivingBack): Promis
     worker = await switchedOff(name, how);
     if (worker !== null) await untilFree(name, how);
     if (how.stop.aborted) throw new HiveError(STOPPED);
-    await aws(["ec2", "terminate-instances", "--instance-ids", ...ids]);
+    await aws(["ec2", "terminate-instances", "--instance-ids", ...ids], LIMIT, how.breaks);
   } catch (error) {
     if (!isSaid(error)) throw error;
     const stands = wasOff ? "It is still switched off for test runs." : worker === null ? "" : await onAgain(worker, true);
@@ -312,54 +314,104 @@ const WAITS = {
  * there would be more machines than names, and as rentedInstances and standsHere
  * do. It also throws one at the first machine that can't be launched, and then
  * those before it stay. One hive rents at a time, and another waits for it.
+ * `onRented` is told of each machine that was launched.
  */
-export async function rentMachines(count: string, says: (line: string) => void, waits = WAITS): Promise<void> {
+export async function rentMachines(count: string, says: (line: string) => void, waits = WAITS, onRented: (name: string) => void = () => {}): Promise<void> {
   if (!/^[1-9][0-9]*$/.test(count)) throw new HiveError(`hive rent up takes a whole number from 1 up, such as 2, and ${count} is none.`);
   const free = await lockRenting(says, waits.look);
+  await rentLocked(free, () => Number(count), { says, waits, onLaunch: (name, isSure) => isSure && onRented(name) });
+}
+
+/**
+ * Rents for the dispatcher, as rentMachines does: as many machines as `count`
+ * says for those that are rented by then. While another hive rents, it rents
+ * none. None gets a name of `taken`, which are those that AWS may not list yet.
+ * `onLaunch` is told of each machine that is or may be launched, and `stop` ends
+ * it with those that were launched by then. It throws as rentMachines does.
+ */
+export async function rentUpTo(count: (rented: Instance[]) => number, how: Pick<Renting, "says" | "taken" | "onLaunch" | "stop">): Promise<void> {
+  const free = takeRenting();
+  if (free !== null) await rentLocked(free, count, { ...how, waits: WAITS });
+}
+
+/** How rentLocked rents. */
+interface Renting {
+  says: (line: string) => void;
+  waits: typeof WAITS;
+  /** The names that no machine is to get, beside those that AWS and the dispatcher list. */
+  taken?: () => string[];
+  /** Told of each machine that is launched, or for false may be. */
+  onLaunch: (name: string, isSure: boolean) => void;
+  stop?: AbortSignal;
+}
+
+/** Rents as rentMachines says, and frees the lock that it holds with `free` once AWS lists the machines. */
+async function rentLocked(free: () => void, count: (rented: Instance[]) => number, how: Renting): Promise<void> {
   const launched = new Set<string>();
+  const onLaunch = (name: string, isSure: boolean) => {
+    launched.add(name);
+    how.onLaunch(name, isSure);
+  };
   try {
     const missing = new Map<string, string>();
-    for (const name of await freeNames(Number(count))) await rentAs(name, missing, launched, says, waits.launch);
+    for (const name of await freeNames(count, how)) {
+      if (how.stop?.aborted) break;
+      await rentAs(name, missing, { ...how, onLaunch });
+    }
   } finally {
     try {
-      await untilListed(launched, waits);
+      await untilListed(launched, how.waits, how.stop);
     } finally {
       free();
     }
   }
 }
 
-/** Takes the lock of rentMachines, once no other hive has it, and gives back what frees it. It throws a HiveError when the lock can't be read or written. */
+/** Takes the lock of rentMachines, once no other hive has it, and gives back what frees it. It throws as takeRenting does. */
 async function lockRenting(says: (line: string) => void, look: number): Promise<() => void> {
-  const file = dispatcherFile("renting");
-  const take = () => {
-    try {
-      hiveFolder("dispatcher"); // No dispatcher may have run here yet.
-      return lock(file, RENTING);
-    } catch (error) {
-      if (error instanceof HiveError) throw error;
-      throw new HiveError(`hive can't take the lock ${file}, which has one hive rent at a time: ${(error as Error).message}`);
-    }
-  };
-  const free = take();
+  const free = takeRenting();
   if (free !== null) return free;
   says("Another hive is renting machines, so this one waits until it is done.");
-  return whenFree(take, look);
+  return whenFree(takeRenting, look);
 }
 
-/** The lowest `count` names that no rented machine and no connected worker has. It throws a HiveError when there would be more than 32 machines. */
-async function freeNames(count: number): Promise<string[]> {
-  const instances = await rentedInstances();
+/** Takes the lock of rentMachines and gives back what frees it, or null when another hive has it. It throws a HiveError when the lock can't be read or written. */
+function takeRenting(): (() => void) | null {
+  const file = dispatcherFile("renting");
+  try {
+    hiveFolder("dispatcher"); // No dispatcher may have run here yet.
+    return lock(file, RENTING);
+  } catch (error) {
+    if (error instanceof HiveError) throw error;
+    throw new HiveError(`hive can't take the lock ${file}, which has one hive rent at a time: ${(error as Error).message}`);
+  }
+}
+
+/** Whether a machine of a name that hive gives has a price, as each keeps that hive has rented. When the prices can't be read, one may have. */
+export function mayHaveRented(): boolean {
+  try {
+    const priceOf = pricesIn(pricesText());
+    return NAMES.some((name) => priceOf(`ubuntu@${name}`) !== null);
+  } catch {
+    return true;
+  }
+}
+
+/** The lowest names that no rented machine and no connected worker has, nor one of `taken`, as many as `counted` says for the machines that are rented now. It throws a HiveError when there would be more than 32 machines. */
+async function freeNames(counted: (rented: Instance[]) => number, { taken = () => [], stop }: Renting): Promise<string[]> {
+  const instances = await rentedInstances(LIMIT, stop);
+  const count = counted(instances);
+  if (count === 0) return [];
   const known = connectedFirst(othersIn(await standsHere()));
   const rented = new Set(instances.map(({ name }) => name));
-  const others = NAMES.filter((name) => !rented.has(name) && isThere(known, name)); // Such as one whose instance has no tag.
+  const others = NAMES.filter((name) => !rented.has(name) && (taken().includes(name) || isThere(known, name))); // Such as one whose instance has no tag.
   const all = instances.length + others.length;
   if (all + count > NAMES.length) throw new HiveError(`hive rents ${NAMES.length} machines at most, ${NAMES[0]} to ${NAMES.at(-1)}, and ${all} are rented now.`);
   return NAMES.filter((name) => !rented.has(name) && !others.includes(name)).slice(0, count);
 }
 
-/** Launches the machine `name` from the first template that AWS has room for, with its tier and price set before. `missing` has what AWS said of each template that isn't there, which isn't tried again, and gets those found here. `launched` gets the name once the machine is or may be launched. It throws a HiveError when it isn't launched, as notRented gives it, or when that can't be told, and then the price stays. */
-async function rentAs(name: string, missing: Map<string, string>, launched: Set<string>, says: (line: string) => void, limit: number): Promise<void> {
+/** Launches the machine `name` from the first template that AWS has room for, with its tier and price set before. `missing` has what AWS said of each template that isn't there, which isn't tried again, and gets those found here. `onLaunch` is told once the machine is or may be launched. It throws a HiveError when it isn't launched, as notRented gives it, or when that can't be told, and then the price stays. */
+async function rentAs(name: string, missing: Map<string, string>, { says, waits, onLaunch, stop }: Renting): Promise<void> {
   const worker = `ubuntu@${name}`;
   const refused: string[] = [];
   let hasPrice = false; // Whether this hive gave it one, and not one from before.
@@ -373,11 +425,12 @@ async function rentAs(name: string, missing: Map<string, string>, launched: Set<
       await setTier(worker, TIER);
       await setPrice(worker, template.price);
       hasPrice = true;
-      await launch(name, template, limit);
+      if (stop?.aborted) throw new HiveError(STOPPED); // So that its price goes again.
+      await launch(name, template, waits.launch, stop);
     } catch (error) {
       const unsure = error instanceof UnreadableAnswer ? `${error.message} So` : error instanceof AwsError && error.isUnanswered ? `${error.said}, so` : null;
       if (unsure !== null) {
-        launched.add(name); // There may be a machine, which then costs what its price says.
+        onLaunch(name, false); // There may be a machine, which then costs what its price says.
         throw new HiveError(`${unsure} hive can't tell whether ${name} was launched from ${template.name}. See whether hive rent lists it before you rent again.`);
       }
       if (!(error instanceof AwsError) || error.code === null) throw notRented(name, hasPrice ? worker : null, refused, (error as Error).message);
@@ -388,7 +441,7 @@ async function rentAs(name: string, missing: Map<string, string>, launched: Set<
       } else if (!NO_ROOM.includes(error.code)) break;
       continue;
     }
-    launched.add(name);
+    onLaunch(name, true);
     says(`Rented ${name}, a ${template.kind} ${template.isSpot ? "on spot" : "on demand"} at $${template.price} an hour. It takes runs in a minute or two.`);
     return;
   }
@@ -409,22 +462,22 @@ function notRented(name: string, worker: string | null, refused: string[], why?:
 }
 
 /** Launches a machine from the template, with the name by which it joins and the tag by which rentedInstances finds it. It throws as aws does. */
-async function launch(name: string, template: Template, limit: number): Promise<void> {
+async function launch(name: string, template: Template, limit: number, stop?: AbortSignal): Promise<void> {
   const tags = `ResourceType=instance,Tags=[{Key=Name,Value=${name}},{Key=hive-rent,Value=yes}]`;
-  await aws(["ec2", "run-instances", "--launch-template", `LaunchTemplateName=${template.name}`, "--tag-specifications", tags], limit);
+  await aws(["ec2", "run-instances", "--launch-template", `LaunchTemplateName=${template.name}`, "--tag-specifications", tags], limit, stop);
 }
 
-/** Waits until AWS lists each of those machines, or for `listed` at most. It may do so only some time after a launch, and the next hive that rents would give their names again before that. */
-async function untilListed(names: Set<string>, { listed, look }: typeof WAITS): Promise<void> {
+/** Waits until AWS lists each of those machines, or for `listed` at most, or until `stop`. It may do so only some time after a launch, and the next hive that rents would give their names again before that. */
+async function untilListed(names: Set<string>, { listed, look }: typeof WAITS, stop?: AbortSignal): Promise<void> {
   const left = new Set(names);
   const end = Date.now() + listed;
-  for (let rest = listed; left.size > 0 && rest > 0; rest = end - Date.now()) {
+  for (let rest = listed; left.size > 0 && rest > 0 && !stop?.aborted; rest = end - Date.now()) {
     try {
-      for (const { name } of await rentedInstances(Math.min(rest, LIMIT))) left.delete(name);
+      for (const { name } of await rentedInstances(Math.min(rest, LIMIT), stop)) left.delete(name);
     } catch (error) {
       if (!(error instanceof HiveError)) throw error; // One that aws gives changes nothing about what was launched.
     }
-    if (left.size > 0) await setTimeout(Math.max(0, Math.min(look, end - Date.now())));
+    if (left.size > 0) await setTimeout(Math.max(0, Math.min(look, end - Date.now())), undefined, { signal: stop }).catch(() => {}); // It is only ever stopped.
   }
 }
 
