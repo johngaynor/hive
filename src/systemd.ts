@@ -8,7 +8,7 @@
 // can put stand-ins for them on the PATH.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { HiveError } from "./error.ts";
@@ -17,8 +17,11 @@ import { ENDS, loginShell, shellLine } from "./launchd.ts";
 
 const UNIT = "hive.worker.service";
 
+/** The unit that runs rent/boot.sh at each boot. Only rent/image.sh writes it, so it tells a rented machine that was made from an image. */
+const RENTED = "hive.rent-boot.service";
+
 /** Where systemd looks for the user's own units. */
-const unitFile = () => path.join(homedir(), ".config/systemd/user", UNIT);
+const unitFile = (unit = UNIT) => path.join(homedir(), ".config/systemd/user", unit);
 
 /** The PATH that a login shell starts with here, as systemd has it. A Mac's has no /usr/local/bin, where node may be. */
 const BARE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
@@ -65,6 +68,21 @@ export function installWorker(args: string[]): { log: string; atBoot: boolean } 
     throw withLeft(error, left, before.hasUnit || before.runs ? "\nThe one that was installed before was stopped, and doesn't start by itself any more." : "");
   }
   return { log, atBoot: linger() };
+}
+
+/**
+ * Has a timer shut this computer down in the end, when it is a rented machine that
+ * was made from an image, with rent/end.sh of the checkout of hive in `hive`. On any
+ * other computer it does nothing. rent/boot.sh does the same, but at the first boot
+ * of a machine it is as old as the image, which may be older than rent/end.sh. When
+ * this fails, it throws a HiveError, so that no machine takes runs and never ends.
+ */
+export function endWhenRented(hive: string): void {
+  if (!existsSync(unitFile(RENTED))) return; // Also when the folder can't be entered. installWorker refuses then, and says why.
+  const { error, status, stderr } = spawnSync(path.join(hive, "rent/end.sh"), ["install"], { encoding: "utf8" });
+  if (status === 0) return;
+  const why = error?.message ?? (stderr.trim() || `rent/end.sh ended with ${status}`);
+  throw new HiveError(`Nothing is installed, since this rented machine can't be set up to end itself: ${why}`);
 }
 
 /** Has the user's systemd run from boot on, also with nobody signed in, and gives back whether that worked. It asks for no password, so it fails where one is needed, as it does where there is no loginctl. */
