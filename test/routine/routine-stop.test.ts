@@ -2,12 +2,12 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { routinesOf } from "../../herdr/mods/hive/cards.ts";
 import { isGoing, rowsIn, startDispatcher } from "../dispatching.ts";
-import { answered, clonedRepo, commands, setEnv, until } from "../fake-claude.ts";
+import { answered, clonedRepo, commands, holdWorktrees, setEnv, until } from "../fake-claude.ts";
 import { STOP } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 import { CLI, cutShortIn, doneApart, hive, logOf, numbered, stateOf, uses } from "./routine-shared.ts";
@@ -121,13 +121,12 @@ test("a routine whose hive was killed with kill -9 is listed as killed, with whe
 
 test("Ctrl-C while git makes the routine's checkout leaves nothing of it but that it was stopped", async (t) => {
   const { checkout } = clonedRepo(t);
-  const [hook, began] = [path.join(checkout, ".git/hooks/post-checkout"), path.join(checkout, ".git/began")];
-  mkdirSync(path.dirname(hook), { recursive: true });
-  writeFileSync(hook, `#!/bin/sh\ntouch "${began}"\nexec sleep 1000\n`, { mode: 0o755 });
+  const began = path.join(checkout, ".git/began");
+  holdWorktrees(t, began);
   const before = stateOf(checkout);
   const from = Date.now();
   const running = spawn(process.execPath, [CLI, "do", "flaky-tests"], { cwd: checkout, stdio: "ignore", detached: true });
-  await until("git runs the hook", () => existsSync(began));
+  await until("git has made the checkout", () => existsSync(began));
   remember();
   process.kill(-running.pid!, "SIGINT");
   const [code] = await once(running, "exit");

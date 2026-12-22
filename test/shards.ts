@@ -17,7 +17,7 @@ export function ownShard(files: string[]): string[] {
  * The seconds of each test file that `file` lists, by its path. There are none
  * when there is no such file. One that can't be read, or has a line that isn't as
  * above, throws an Error that says why, since a file whose line was passed over
- * would count as the median with no word of it. An empty line is passed over.
+ * would count as unlisted with no word of it. An empty line is passed over.
  */
 export function readTimes(file: string): Map<string, number> {
   const times = new Map<string, number>();
@@ -29,6 +29,11 @@ export function readTimes(file: string): Map<string, number> {
     times.set(name, Number(seconds));
   }
   return times;
+}
+
+/** Those of `files` that `times` has no time of. */
+export function unlisted(files: string[], times: Map<string, number>): string[] {
+  return files.filter((file) => !times.has(file));
 }
 
 /** What `file` holds, or nothing when there is no such file. */
@@ -47,28 +52,22 @@ function textOf(file: string): string {
  * with the longest first, and those with the same time in the order of their
  * paths. In that order, each file goes to the shard whose files so far take the
  * least time, the first of them when several do. A file that `times` doesn't
- * have counts as the median of those that it has.
+ * have comes before all that it has, and counts as the longest of those, since
+ * a long one that started late would run by itself at the end.
  */
 export function dealt(files: string[], times: Map<string, number>, shard: string | undefined): string[] {
   const [index, total] = (shard || "1/1").split("/").map(Number);
   if (!Number.isInteger(total) || !Number.isInteger(index) || index! < 1 || index! > total!) throw new Error(`TEST_SHARD has to be a shard such as 1/4, not ${shard}`);
   // In whole hundredths of a second, since sums of decimals can differ when the times are the same.
   const hundredths = new Map([...times].map(([file, seconds]) => [file, Math.round(seconds * 100)]));
-  const unlisted = medianOf([...hundredths.values()]);
-  const timeOf = (file: string) => hundredths.get(file) ?? unlisted;
-  const longestFirst = files.toSorted().sort((one, other) => timeOf(other) - timeOf(one));
+  const longest = Math.max(1, ...hundredths.values()); // At least 1, since files that all took no time would all go to the first shard.
+  const timeOf = (file: string) => hundredths.get(file) ?? longest;
+  const listed = files.filter((file) => times.has(file)).sort();
+  const longestFirst = [...unlisted(files, times).sort(), ...listed.sort((one, other) => timeOf(other) - timeOf(one))];
   const sums = Array.from({ length: total! }, () => 0);
   return longestFirst.filter((file) => {
     const to = sums.indexOf(Math.min(...sums));
     sums[to]! += timeOf(file);
     return to === index! - 1;
   });
-}
-
-/** The median of the numbers, or 1 when there are none, since files that all took no time would all go to the first shard. */
-function medianOf(numbers: number[]): number {
-  if (numbers.length === 0) return 1;
-  const sorted = numbers.toSorted((one, other) => one - other);
-  const half = sorted.length / 2;
-  return (sorted[Math.ceil(half) - 1]! + sorted[Math.floor(half)]!) / 2;
 }
