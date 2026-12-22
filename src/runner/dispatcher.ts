@@ -8,7 +8,8 @@
 // borrows a run. When it isn't heard from for as long as the lease, or its
 // connection breaks, the run goes back in its queue. A run that fails before any
 // test goes back too, once at most, when its machine hasn't shown yet that it can
-// run tests and another one could take the run.
+// run tests and another one could take the run. Once 2 such runs of 2 queues have
+// gone back from a machine, it is held: it gets no more runs until hive machine on.
 //
 // The dispatcher can stop at any moment, also by being killed, and the next one
 // goes on with its runs, from the queue and from what is kept of each. Each hive
@@ -42,12 +43,12 @@ import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, linesFrom, ownAddress, ownName, shownName, tokenHere, workerKey } from "./reach.ts";
 import type { Line, Purged, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
 import { readRun } from "../card/run-file.ts";
-import { asArgument, isOffIn, namesIn, offText } from "./off.ts";
+import { asArgument, heldText, isHeldIn, isOffIn, keepHeld, namesIn, offText } from "./off.ts";
 import { hasShown, noteShown, readShown, toolsIn } from "./shown.ts";
 import { inTierOrder, tierIn, tierLines, tiersText } from "./tiers.ts";
 import { pricesIn, pricesText } from "./prices.ts";
@@ -79,6 +80,12 @@ const NO_MATCH = "its hive doesn't match the dispatcher's. Update hive on both c
 /** Why a worker gets no runs that has the name of this computer. */
 const NAME_TAKEN = "the dispatcher's own computer has this name, in its ~/.hive/name. Give this worker another, after the address.";
 
+/** Why a worker gets no runs that is held. */
+const HELD = "2 runs failed on it before any test started";
+
+/** Of how many queues a run has to go back from a machine, since it failed there before any test, until the machine is held. HELD says it too. */
+const MOST_BACK = 2;
+
 /** Why a run starts from the beginning after a start, when the dispatcher's own worker had it, and when another one did whose hive can't go on with it. */
 const RESTARTED = "The dispatcher was started again, and its own worker had stopped with it, so the run starts from the beginning.";
 const UPDATED = "The dispatcher was started again with another version of hive, so the run starts from the beginning.";
@@ -108,6 +115,8 @@ type Recorder = (name: string, text: string) => void;
 
 /** A run that waits or runs, or that has ended while its hive test hasn't read all of it. */
 interface Run {
+  /** The queue that it is in. */
+  agent: string;
   checkout: string;
   /** What the run is called in those notes, once there is one. It is kept, since the checkout may be gone by the end. */
   name?: string;
@@ -214,6 +223,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
         looking = setInterval(() => {
           desk.endLong();
           desk.lookOff();
+          desk.lookHeld();
           desk.lookTiers();
           desk.lookPrices();
         }, LOOK);
@@ -300,6 +310,8 @@ interface Desk {
   endLong: () => void;
   /** Reads again which machines are switched off, and gives out or gives up runs when that has changed. */
   lookOff: () => void;
+  /** Reads again which machines are held, and gives out runs when that has changed. */
+  lookHeld: () => void;
   /** Reads again the tier of each machine, and gives out runs when that has changed. */
   lookTiers: () => void;
   /** Reads again the price of each rented machine, and brings the times that the workers are up to now. */
@@ -387,20 +399,45 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   const refusals = new Map<string, string>();
   let closed = false;
   /** The file of the machines that are switched off, as it was last read, and the names in it. One that can't be read counts as none. */
-  let offNow = offIfRead() ?? "";
+  let offNow = ifRead(offText) ?? "";
   let off = namesIn(offNow);
   const isOff = (worker: string) => isOffIn(off, worker);
+  const says = (text: string) => on.says?.(text);
+  /** Why the file of the machines that are held couldn't be read last, so that it is said once and not each second, or null when it could. */
+  let unread: string | null = null;
+  /** That file, or null when it can't be read, which leaves things as they were. */
+  const readHeld = () => {
+    try {
+      const text = heldText();
+      unread = null;
+      return text;
+    } catch (error) {
+      const why = (error as Error).message;
+      if (why !== unread) says(`Which machines are held can't be read from ${dispatcherFile("held")}: ${why}. Until it can, only those that this dispatcher knows of already get no runs.`);
+      unread = why;
+      return null;
+    }
+  };
+  /** That file, as it was last read or written, the machines whose hold couldn't be kept there, and the names of both. */
+  let heldNow = readHeld() ?? "";
+  let unkept: string[] = [];
+  let held = namesIn(heldNow);
+  const isHeld = (worker: string) => isHeldIn(held, worker);
+  /** Why the worker can't do any runs, or null when it can, where `why` is what its Standing has. */
+  const whyOf = (worker: string, why: string | null) => (isHeld(worker) ? HELD : why);
+  /** The queues whose runs went back from each machine since they failed there before any test, with none shown there since, by workerKey(). Another dispatcher begins anew. */
+  const wentBack = new Map<string, Set<string>>();
   /** The file of the tiers, as it was last read, and the tiers in it. One that can't be read counts as none, so that every machine is in tier 1. */
-  let tiersNow = tiersIfRead() ?? "";
+  let tiersNow = ifRead(tiersText) ?? "";
   let tiers = tierLines(tiersNow);
   const tierOf = (worker: string) => tierIn(tiers, worker);
   /** The file of the prices, as it was last read, or null when it couldn't be read yet, which leaves each worker the price that it had. */
-  let pricesNow = pricesIfRead();
+  let pricesNow = ifRead(pricesText);
   const times = openTimes();
   const isThere = ({ isGone, isHeard }: Standing) => !isGone && isHeard;
   const lookPrices = () => {
     if (closed) return;
-    pricesNow = pricesIfRead() ?? pricesNow;
+    pricesNow = ifRead(pricesText) ?? pricesNow;
     const there = [...workers].flatMap(([worker, standing]) => (worker !== OWN && isThere(standing) ? [worker] : []));
     times.look(Date.now(), there, pricesNow === null ? () => undefined : pricesIn(pricesNow));
   };
@@ -414,7 +451,6 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   /** When this dispatcher started, in milliseconds since 1970. */
   const began = Date.now();
 
-  const says = (text: string) => on.says?.(text);
   /** The machines that have shown that they can run tests. */
   const shown = readShown(says);
   const recordRun = (run: Run, text: string) => record((run.name ??= nameOf(run.checkout)), text);
@@ -429,7 +465,46 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     takes.delete(number);
   };
 
-  const newRun = (checkout: string, areas: string[], shard: string, kept: Kept, backFrom: string | null = null): Run => ({ checkout, areas, shard, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), backFrom, place: null });
+  /** Goes by that text of the file of those that are held. A machine that is held no more, and is there and can take runs, is said to. */
+  const setHeld = (text: string) => {
+    const before = [...workers].filter(([name]) => isHeld(name));
+    heldNow = text;
+    held = [...namesIn(text), ...unkept];
+    for (const [name, { why }] of before) {
+      if (isHeld(name)) continue;
+      wentBack.delete(workerKey(name));
+      if (why === null) saysTakes(name);
+    }
+  };
+  const saysTakes = (worker: string) => {
+    says(`${shownName(worker)}: takes runs.`);
+    record(shownName(worker), "Takes runs");
+  };
+  /** Gives the worker no more runs, until its name is taken out of the file. */
+  const holdBack = (worker: string) => {
+    const name = shownName(worker);
+    wentBack.delete(workerKey(worker));
+    unkept.push(worker);
+    let text = heldNow;
+    let failed: string | null = null;
+    try {
+      text = keepHeld(unkept);
+      unkept = [];
+    } catch (error) { // Such as with a full disk. The next one that is held writes them all.
+      failed = (error as Error).message;
+    }
+    says(`${name}: gets no more runs: ${HELD}, and none has shown that it can run tests. Once it is put right, run hive machine on ${asArgument(name)}.`); // Once the file has it, so that the command finds it there.
+    if (failed !== null) says(`That ${name} gets no more runs can't be kept in ${dispatcherFile("held")}: ${failed}. It counts until the dispatcher stops.`);
+    recordUnable(worker, HELD);
+    setHeld(text);
+  };
+  /** Notes that a run on the worker has passed or reported a test. */
+  const hasRunTests = (worker: string) => {
+    wentBack.delete(workerKey(worker));
+    noteShown(shown, worker, workers.get(worker)!.tools, says);
+  };
+
+  const newRun = (agent: string, checkout: string, areas: string[], shard: string, kept: Kept, backFrom: string | null = null): Run => ({ agent, checkout, areas, shard, kept, to: null, sent: 0, alone: Date.now(), news: new EventEmitter(), notBy: new Map(), backFrom, place: null });
 
   /** Ends the run. Its hive test is told the last line, when there is one, and is gone otherwise. */
   const end = (id: number, how: End, last?: Line) => {
@@ -490,23 +565,27 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     follow(id, run, to, from).catch(() => to.destroy()); // Such as when someone removed the log.
   };
 
+  /** Whether both are names of one worker, which may start again with another form of its name. */
+  const isOneWorker = (one: string, other: string) => workerKey(one) === workerKey(other);
+  /** Whether the worker has said that it couldn't start the run. */
+  const couldNotStart = ({ notBy }: Run, worker: string) => [...notBy.keys()].some((name) => isOneWorker(name, worker));
   /** Whether a machine that could take the run may only not be back yet: any soon after a start, and the dispatcher's own worker for a lease after it has gone, since it starts again when it has died. One that dies at each start, or hangs, isn't waited for longer. */
-  const mayComeBack = ({ notBy }: Run) => {
+  const mayComeBack = (run: Run) => {
     if (Date.now() < patientUntil) return true;
     const own = workers.get(OWN);
     const goneSince = own === undefined ? began : own.isGone ? own.since : null;
-    return goneSince !== null && Date.now() - goneSince < lease && !isOff(OWN) && !notBy.has(OWN);
+    return goneSince !== null && Date.now() - goneSince < lease && !isOff(OWN) && !isHeld(OWN) && !couldNotStart(run, OWN);
   };
   /** Whether a machine other than `worker` is there that could take the run, also one that is busy now. One that has gone has a `why` too. */
-  const couldGoElsewhere = ({ notBy }: Run, worker: string) => [...workers].some(([name, { why }]) => name !== worker && why === null && !isOff(name) && !notBy.has(name));
+  const couldGoElsewhere = (run: Run, worker: string) => [...workers].some(([name, { why }]) => !isOneWorker(name, worker) && whyOf(name, why) === null && !isOff(name) && !couldNotStart(run, name));
   /** Whether the worker isn't to get the run now. */
-  const isRuledOut = (run: Run, worker: string) => run.notBy.has(worker) || (run.backFrom === worker && (mayComeBack(run) || couldGoElsewhere(run, worker)));
+  const isRuledOut = (run: Run, worker: string) => couldNotStart(run, worker) || (run.backFrom !== null && isOneWorker(run.backFrom, worker) && (mayComeBack(run) || couldGoElsewhere(run, worker)));
 
-  /** Gives out runs for as long as one waits that a free worker can have, to those of the lowest tier first, and within a tier to the one that asked first. One whose hive test isn't connected keeps its place. A worker that is switched off gets none. */
+  /** Gives out runs for as long as one waits that a free worker can have, to those of the lowest tier first, and within a tier to the one that asked first. One whose hive test isn't connected keeps its place. A worker that is switched off or held gets none. */
   const giveOut = () => {
     if (missing.size > 0) return;
     for (const { worker, to, done } of inTierOrder(free, tierOf)) {
-      if (isOff(worker)) continue;
+      if (isOff(worker) || isHeld(worker)) continue;
       const number = randomUUID();
       const not = [...runs].flatMap(([id, run]) => (run.to === null || isRuledOut(run, worker) ? [id] : []));
       const { id: process, tools } = workers.get(worker)!;
@@ -534,16 +613,21 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     }
   };
 
-  /** Ends the runs that wait and that no worker can do, since whoever waits for one would wait for good. A worker that is switched off can't do any. */
+  /** Ends the runs that wait and that no worker can do, since whoever waits for one would wait for good. A worker that is switched off or held can't do any. */
   const giveUp = () => {
     const own = workers.get(OWN);
     if (own === undefined || own.isGone) return; // It is about to start.
     if (Date.now() < patientUntil) return;
-    const there = [...workers].filter(([, { isGone }]) => !isGone).map(([name, { why }]): [string, string | null] => [name, isOff(name) ? `it is switched off. hive machine on ${asArgument(shownName(name))} switches it on.` : why]);
-    for (const [id, { to, notBy }] of [...runs]) {
-      if (to === null || !isWaiting(id) || !there.every(([name, why]) => why !== null || notBy.has(name))) continue;
-      const unable = there.flatMap(([name, why]) => (why === null || notBy.has(name) ? [] : [`${shownName(name)}: ${why}`]));
-      const tried = [...notBy].map(([name, why]) => `${shownName(name)}: ${why}`); // They have said so in the run's output already.
+    const cant = (name: string, why: string | null) => {
+      const on = `hive machine on ${asArgument(shownName(name))}`;
+      if (isOff(name)) return `it is switched off. ${on} switches it on.`;
+      return isHeld(name) ? `${HELD}. Once it is put right, run ${on}.` : why;
+    };
+    const there = [...workers].filter(([, { isGone }]) => !isGone).map(([name, { why }]): [string, string | null] => [name, cant(name, why)]);
+    for (const [id, run] of [...runs]) {
+      if (run.to === null || !isWaiting(id) || !there.every(([name, why]) => why !== null || couldNotStart(run, name))) continue;
+      const unable = there.flatMap(([name, why]) => (why === null || couldNotStart(run, name) ? [] : [`${shownName(name)}: ${why}`]));
+      const tried = [...run.notBy].map(([name, why]) => `${shownName(name)}: ${why}`); // They have said so in the run's output already.
       end(id, "failed", { failed: ["The tests couldn't be run.", ...unable].join("\n"), why: [...tried, ...unable] });
     }
   };
@@ -633,9 +717,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     lookPrices();
     if (isSame) return;
     refusals.delete(name);
-    says(`${shownName(name)}: ${why === null ? "takes runs." : `can't run the tests: ${why}`}`);
-    if (why === null) record(shownName(name), "Takes runs");
-    else recordUnable(name, why);
+    const cant = whyOf(name, why);
+    if (cant === null) return saysTakes(name);
+    says(`${shownName(name)}: can't run the tests: ${cant}`);
+    recordUnable(name, cant);
   };
 
   const stopTicking = everyTick(lease, (slept) => {
@@ -666,14 +751,14 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
 
   // What an earlier dispatcher left.
   const isOther = queue.protocol() !== PROTOCOL;
-  for (const { id, checkout, areas, shard, backFrom, by } of queue.left()) {
+  for (const { id, agent, checkout, areas, shard, backFrom, by } of queue.left()) {
     const kept = keptOf(id);
     if (kept === null || checkout === null) {
       queue.end(id, "cancelled");
       if (checkout !== null) record(nameOf(checkout), howEnded("cancelled"));
       continue;
     }
-    const run = newRun(checkout, areas, shard, kept, backFrom);
+    const run = newRun(agent, checkout, areas, shard, kept, backFrom);
     runs.set(id, run);
     const last = kept.ended();
     if (last !== null) { // It was killed before it could note that in the queue.
@@ -700,7 +785,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     if (runs.has(id) || over.has(id)) continue;
     const kept = keptOf(id);
     if (kept === null || kept.ended() === null) forget(id);
-    else over.set(id, newRun("", [], "", kept));
+    else over.set(id, newRun("", "", [], "", kept));
   }
   /** Until then, a worker that could do the runs may only not be back. */
   const patientUntil = runs.size > 0 ? Date.now() + lease : 0;
@@ -724,7 +809,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       return { name, state: "busy", why: null, isOff: isOff(name), ...place, since: take.since, checkout: run?.checkout ?? null, tests: run?.kept.tests(), ...(run === undefined ? {} : { areas: run.areas, shard: run.shard }) };
     }
     if (isOff(name)) return { name, state: "off", why: null, isOff: true, ...place, since, checkout: null };
-    return { name, state: isGone || why !== null ? "unreachable" : "idle", why, isOff: false, ...place, since, checkout: null };
+    const cant = whyOf(name, why);
+    return { name, state: isGone || cant !== null ? "unreachable" : "idle", why: cant, isOff: false, ...place, since, checkout: null };
   };
 
   return {
@@ -744,7 +830,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
         record(nameOf(checkout), howEnded("failed", undefined, { failed }));
         return refuse(to, 507, failed);
       }
-      const run = newRun(checkout, areas, shard, kept);
+      const run = newRun(agent, checkout, areas, shard, kept);
       runs.set(id, run);
       to.writeHead(200, { "x-run": id, [AREAS]: "yes", [SHARDS]: "yes" });
       startFollowing(id, run, to, 0);
@@ -832,7 +918,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
             const hasPassed = "code" in line && line.code === 0;
             const { tools } = workers.get(worker)!;
             const hasReported = run.kept.tests().ended > 0;
-            if (hasPassed || hasReported) noteShown(shown, worker, tools, says);
+            if (hasPassed || hasReported) hasRunTests(worker);
             if (hasPassed || hasReported || hasShown(shown, worker, tools) || run.backFrom !== null || !couldGoElsewhere(run, worker)) end(id, hasPassed ? "passed" : "failed", line);
             else {
               const name = shownName(worker);
@@ -842,6 +928,9 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
               queue.putBack(id, worker);
               recordBack(run, why);
               tell(id, { back: `${why}, so the run goes back in the queue.` });
+              const queues = (wentBack.get(workerKey(worker)) ?? new Set()).add(run.agent);
+              wentBack.set(workerKey(worker), queues);
+              if (queues.size >= MOST_BACK) holdBack(worker);
               settle();
             }
           } else if ("unstarted" in line) {
@@ -855,7 +944,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
             settle();
           } else {
             tell(id, line);
-            if (run.kept.tests().ended > 0) noteShown(shown, worker, workers.get(worker)!.tools, says); // Now, since the run may be cancelled before its end.
+            if (run.kept.tests().ended > 0) hasRunTests(worker); // Now, since the run may be cancelled before its end.
             while (isOwn() && run.kept.size() - run.sent > MOST_WAITING) await once(run.news, "change"); // Whoever reads it is slower than the tests.
           }
         }
@@ -926,13 +1015,20 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       }
     },
     lookOff: () => {
-      const now = offIfRead();
+      const now = ifRead(offText);
       if (closed || now === null || now === offNow) return;
       [offNow, off] = [now, namesIn(now)];
       settle();
     },
+    lookHeld: () => {
+      if (closed) return;
+      const now = readHeld();
+      if (now === null || now === heldNow) return;
+      setHeld(now);
+      settle();
+    },
     lookTiers: () => {
-      const now = tiersIfRead();
+      const now = ifRead(tiersText);
       if (closed || now === null || now === tiersNow) return;
       [tiersNow, tiers] = [now, tierLines(now)];
       settle();
@@ -951,28 +1047,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   };
 }
 
-/** The file of the machines that are switched off, or null when it can't be read, which leaves things as they were. */
-function offIfRead(): string | null {
+/** The file that `text` reads, such as that of the machines that are switched off, or null when it can't be read, which leaves things as they were. */
+function ifRead(text: () => string): string | null {
   try {
-    return offText();
-  } catch {
-    return null;
-  }
-}
-
-/** The file of the tiers, or null when it can't be read, which leaves things as they were. */
-function tiersIfRead(): string | null {
-  try {
-    return tiersText();
-  } catch {
-    return null;
-  }
-}
-
-/** The file of the prices, or null when it can't be read, which leaves things as they were. */
-function pricesIfRead(): string | null {
-  try {
-    return pricesText();
+    return text();
   } catch {
     return null;
   }

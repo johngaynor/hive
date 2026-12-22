@@ -83,7 +83,8 @@ export const USAGE = `Usage:
   hive uninstall dispatcher   Stop the dispatcher that was installed, and have it start no more
   hive machine off <name>     Have the dispatcher give that machine no new runs, by the name that Tests in Herdr shows, such as "this Mac".
                               Its worker stays up, and a run that it has goes on to its end. It stays so until hive machine on
-  hive machine on <name>      Have the dispatcher give that machine runs again
+  hive machine on <name>      Have the dispatcher give that machine runs again, also when it holds the machine
+                              since 2 runs failed on it before any test started
   hive machine tier <name> <n>
                               Have the dispatcher give that machine a run only when no machine of a lower tier is free.
                               Every machine is in tier 1 until it is set, also one that isn't connected yet
