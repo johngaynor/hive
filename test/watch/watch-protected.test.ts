@@ -25,7 +25,7 @@ const GUARDS = [
   ...["justfile", "test/run.sh", "test/run.ts", "test/count.ts", "test/shards.ts", "test/report.ts"],
   ...["package.json", "package-lock.json"],
   ...["CLAUDE.md", "factories/default/factory.yaml", "routines/flaky-tests/factory.yaml"],
-  ...["herdr/bees.ts", "bin/hive"],
+  ...["herdr/bees.ts", "bin/hive", "rent/boot.sh"],
   ...["src/agent/claude.ts", "src/card/step.ts", "src/routine/routine.ts", "src/repo/commands.ts", "src/git/origin.ts", "src/watch/watch.ts", "src/git/pulls.ts", "src/runner/tests.ts", "src/runner/worker.ts", "src/runner/worker.sh", "src/runner/dispatcher.ts", "src/runner/reach.ts", "src/agent/no-limit.ts"],
 ];
 /** Those that hive's own repo doesn't have, and lists in case one is added. */
