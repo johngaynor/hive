@@ -5,7 +5,7 @@ hive writes a line to `~/.hive/events.jsonl` at each moment that you may care ab
 | Event | When |
 |---|---|
 | `started` | A card gets its worktree, whoever started it |
-| `needs-human` | A run stops to ask you, at a step's question or at a gate in the factory. It is written once for each stop, also when the card is run again before you answer |
+| `needs-human` | A run stops to ask you, at a step's question, at a gate in the factory, or before a step sends the card back to the same earlier step a 4th time since your last word on it or the watch's last send-back. It is written once for each stop, also when the card is run again before you answer |
 | `failed` | A step says that it can't be done, or its session crashes, unless you had stopped it, or the card stops because it keeps going round |
 | `pr-opened` | A step hands off to the end with a link to a pull request that no earlier hand-off of the card gave |
 | `waiting-on-you` | The watch sees that the card's open pull request needs you, as when it is held back from auto-merge, and it didn't need you when the watch last looked. A card that you stopped, or that isn't at its end, has none |
