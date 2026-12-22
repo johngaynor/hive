@@ -1,6 +1,6 @@
 // Stands in for the aws command, for the tests of what hive asks AWS.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { commands } from "./fake-claude.ts";
@@ -66,6 +66,10 @@ export interface Cloud {
   fails: (says: string | null, what?: string) => void;
   /** Has each launch give no answer. */
   hangsLaunches: () => void;
+  /** Has AWS list no machine, as it may for some time after a launch, or list them again for false. */
+  hides: (doesHide: boolean) => void;
+  /** Has each list of the machines but the next one wait until what this gives back is called. */
+  holdsLists: () => () => void;
   /** How many calls there were in all, or that did `what`. */
   calls: (what?: string) => number;
   /** The names of the machines that hive launched and terminated, in order. A launch that gives no answer is one of them. */
@@ -86,7 +90,9 @@ for (const file of ["fails", "fails-" + what]) {
 }
 if (what === "describe-instances") {
   if (!args.includes("Name=tag:hive-rent,Values=yes") || !args.includes("Name=instance-state-name,Values=pending,running")) throw new Error("it lists more than what hive rented");
-  const all = readdirSync(of("machines")).map((id) => JSON.parse(readFileSync(of("machines/" + id), "utf8")));
+  const nth = readFileSync(of("calls"), "utf8").split("\\n").filter((call) => call === what).length;
+  while (existsSync(of("holds")) && nth > Number(readFileSync(of("holds"), "utf8"))) await new Promise((resolve) => setTimeout(resolve, 20));
+  const all = existsSync(of("hides")) ? [] : readdirSync(of("machines")).map((id) => JSON.parse(readFileSync(of("machines/" + id), "utf8")));
   const Instances = all.filter(({ isTagged }) => isTagged).map(({ id, name, at }) => ({ InstanceId: id, InstanceType: "c8g.2xlarge", LaunchTime: new Date(at).toISOString(), Tags: [{ Key: "Name", Value: name }] }));
   console.log(JSON.stringify({ Reservations: [{ Instances }] }));
 } else if (what === "run-instances") {
@@ -117,9 +123,11 @@ export function cloudAws(t: TestContext, now: number): Cloud {
   writeFileSync(of("cloud.mjs"), CLOUD);
   const setTime = (to: number) => {
     now = to;
-    writeFileSync(of("now"), String(to));
+    writeFileSync(of("now.new"), String(to));
+    renameSync(of("now.new"), of("now")); // An aws may be reading it just then.
   };
   setTime(now);
+  const calls = (what?: string) => linesOf("calls").filter((call) => what === undefined || call === what).length;
   return {
     setTime,
     add: (name, isTagged = true) => writeFileSync(of(`machines/i-${name}`), JSON.stringify({ id: `i-${name}`, name, at: now, isTagged })),
@@ -129,7 +137,12 @@ export function cloudAws(t: TestContext, now: number): Cloud {
       else writeFileSync(file, says);
     },
     hangsLaunches: () => writeFileSync(of("hangs"), ""),
-    calls: (what) => linesOf("calls").filter((call) => what === undefined || call === what).length,
+    hides: (doesHide) => (doesHide ? writeFileSync(of("hides"), "") : rmSync(of("hides"))),
+    holdsLists: () => {
+      writeFileSync(of("holds"), String(calls("describe-instances") + 1));
+      return () => writeFileSync(of("holds"), "Infinity"); // An aws may be reading it just then.
+    },
+    calls,
     launched: () => linesOf("launched"),
     terminated: () => linesOf("terminated"),
   };

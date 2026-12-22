@@ -8,8 +8,9 @@
 
 import { LEVELS, levelNow } from "./level.ts";
 import type { Level } from "./level.ts";
-import { giveBack, mayHaveRented, rentUpTo, rentedInstances } from "./instances.ts";
+import { SwitchedOn, giveBack, mayHaveRented, rentUpTo, rentedInstances, workerOn } from "./instances.ts";
 import type { Instance } from "./instances.ts";
+import { bare } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
 import { isOf } from "./tiers.ts";
 
@@ -35,6 +36,8 @@ export interface RunFact {
   isWanted: boolean;
   /** Whether a machine with no price is free to take it. */
   hasFree: boolean;
+  /** Whether the worker of that name isn't to get it, such as one that couldn't start it. */
+  isRuledOut: (worker: string) => boolean;
 }
 
 /** A worker of another computer that is connected or has a run. */
@@ -69,10 +72,28 @@ export interface Decision {
   silent: string[];
 }
 
-/** How many runs wait for a machine, where the shards of one run are one, which waits only while no machine has any of them. */
-function waitingIn(runs: RunFact[]): number {
+/** The runs that wait for a machine, each as its shards that do, or as itself alone. One in shards waits only while no machine has any of them. */
+function waitingIn(runs: RunFact[]): RunFact[][] {
   const taken = new Set(runs.filter(({ isTaken }) => isTaken).map((run) => run.of));
-  return new Set(runs.filter((run) => run.isWanted && !run.hasFree && !taken.has(run.of)).map((run) => run.of)).size;
+  return [...Map.groupBy(runs.filter((run) => run.isWanted && !run.hasFree && !taken.has(run.of)), (run) => run.of).values()];
+}
+
+const mayGoTo = (shards: RunFact[], worker: string) => shards.some((run) => !run.isRuledOut(worker));
+
+/** How many of the runs are left once each worker has one that may go to it, for as many of them as can. */
+function leftOver(waiting: RunFact[][], workers: string[]): number {
+  const has = new Map<number, RunFact[]>();
+  /** Finds a worker for the run, where one that has another run counts too when that finds a worker beside those that were `tried`. */
+  const finds = (run: RunFact[], tried: Set<number>): boolean =>
+    workers.some((worker, i) => {
+      if (tried.has(i) || !mayGoTo(run, worker)) return false;
+      tried.add(i);
+      const other = has.get(i);
+      if (other !== undefined && !finds(other, tried)) return false;
+      has.set(i, run);
+      return true;
+    });
+  return waiting.filter((run) => !finds(run, new Set())).length;
 }
 
 /** How the machine stands by its workers, of which two users on one machine have one each: the first that is there of a busy one, a free one and so on. */
@@ -85,34 +106,38 @@ function workerOf(workers: WorkerFact[], name: string): WorkerFact | undefined {
 export function decide(level: Level, { runs, workers, getsNone }: Facts, machines: Machine[], now: number): Decision {
   const { most, idle } = LEVELS[level];
   const [idleOnes, silent] = [new Set<string>(), new Set<string>()];
-  let taking = 0;
+  /** The workers that are free or on their way, and so take a run that waits. */
+  const taking: string[] = [];
   for (const { name, since, isLeaving } of machines) {
     if (isLeaving) continue;
     const worker = workerOf(workers, name);
     if (worker === undefined) {
       if (now - since >= CONNECTS) silent.add(name);
-      else if (!getsNone(name)) taking++;
+      else if (!getsNone(name)) taking.push(workerOn(name));
     } else if (worker.stands !== "busy") {
       if (now - worker.since >= (worker.stands === "starting" ? Math.max(idle, ASKS) : idle)) idleOnes.add(name);
-      else if (worker.stands !== "unable") taking++;
+      else if (worker.stands !== "unable") taking.push(worker.name);
     }
   }
-  const rent = Math.max(0, Math.min(waitingIn(runs) - taking, most - machines.length));
+  const rent = Math.max(0, Math.min(leftOver(waitingIn(runs), taking), most - machines.length));
   return { rent, idle: [...idleOnes], silent: [...silent] };
 }
 
 export interface Scaler {
-  /** Looks whether to rent or give back, when it is time to and the last look is done. It doesn't wait for that. */
+  /** Notes which workers are connected, and looks whether to rent or give back when it is time to and the last look is done. It doesn't wait for that. */
   look: () => void;
+  /** This computer slept, so when each worker was last connected isn't known any more. */
+  slept: () => void;
   /** How it rents, for whoever asks the dispatcher. */
   state: () => RentingState;
   /** Ends all that goes on, and waits until it has. A machine that is being given back and still has its instance is kept. */
   stop: () => Promise<void>;
 }
 
-/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. */
-export function openScaler(facts: () => Facts | null, says: (text: string) => void): Scaler {
-  const began = Date.now();
+/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
+export function openScaler(facts: () => Facts | null, says: (text: string) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
+  /** Since when it has noted which workers are connected, with no sleep between. */
+  let began = Date.now();
   const stopping = new AbortController();
   const { signal } = stopping;
   let level: Level = "off";
@@ -122,7 +147,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   let rented: string[] | null = null;
   /** When each machine was launched that AWS doesn't list yet, by its name. */
   const launched = new Map<string, number>();
-  /** When a worker was last connected on each instance, by its ID. */
+  /** When a worker was last connected on each machine, by its name as bare() has it. It is noted each second, also while AWS can't say which machines there are. */
   const seen = new Map<string, number>();
   const leaving = new Map<string, Promise<void>>();
   /** What failed last, by what was tried, with when it may be tried again. */
@@ -138,16 +163,17 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   };
   const isPaused = (what: string) => Date.now() < (failed.get(what)?.until ?? 0);
 
-  const machinesIn = (instances: Instance[], { workers }: Facts): Machine[] => {
+  const noteSeen = ({ workers }: Facts) => {
     const now = Date.now();
-    for (const { id, name } of instances) {
-      launched.delete(name);
-      if (workerOf(workers, name) !== undefined) seen.set(id, now);
-    }
-    for (const id of [...seen.keys()]) if (!instances.some((one) => one.id === id)) seen.delete(id);
+    for (const { name } of workers) seen.set(bare(name), now);
+    for (const [name, at] of [...seen]) if (now - at >= CONNECTS) seen.delete(name); // It changes nothing any more.
+  };
+  const machinesIn = (instances: Instance[]): Machine[] => {
+    const now = Date.now();
+    for (const { name } of instances) launched.delete(name);
     for (const [name, at] of [...launched]) if (now - at >= CONNECTS) launched.delete(name); // It never was, or has ended.
     return [
-      ...instances.map(({ id, name, since }) => ({ name, since: Math.max(since, began, seen.get(id) ?? 0) })),
+      ...instances.map(({ name, since }) => ({ name, since: Math.max(since, began, seen.get(bare(name)) ?? 0) })),
       ...[...launched].map(([name, since]) => ({ name, since })),
     ].map((one) => ({ ...one, isLeaving: leaving.has(one.name) }));
   };
@@ -162,7 +188,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
         rented = rented?.filter((one) => one !== name) ?? null;
         if (isSilent) says(`No worker on ${name} was connected for ${CONNECTS / 60_000} minutes, so its machine was terminated.`);
       } catch (error) {
-        fails(what, error);
+        if (error instanceof SwitchedOn) says(error.message); // The next look goes by how the machine stands then.
+        else fails(what, error);
       } finally {
         leaving.delete(name);
       }
@@ -194,7 +221,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     }
     const now = facts();
     if (now === null || signal.aborted) return;
-    const machines = machinesIn(instances, now);
+    const machines = machinesIn(instances);
     rented = machines.map(({ name }) => name);
     for (const name of [...failed.keys()]) if (name.startsWith("give back ") && !rented.includes(name.slice("give back ".length))) failed.delete(name);
     const { rent, idle, silent } = decide(level, now, machines, Date.now());
@@ -208,14 +235,16 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     /** Asked anew once no other hive rents, since one may have just then. */
     const many = (there: Instance[]) => {
       const then = facts();
-      return then === null ? 0 : decide(level, then, machinesIn(there, then), Date.now()).rent;
+      return then === null ? 0 : decide(level, then, machinesIn(there), Date.now()).rent;
     };
+    /** Whether a run that waits may not go to a machine of that name, such as one that couldn't be started on the machine that had it before. */
+    const avoids = (name: string) => waitingIn(facts()?.runs ?? []).some((run) => !mayGoTo(run, workerOn(name)));
     const onLaunch = (name: string) => {
       launched.set(name, Date.now());
       rented?.push(name);
     };
     try {
-      await rentUpTo(many, { says, taken: () => [...launched.keys()], onLaunch, stop: signal });
+      await rentUpTo(many, { says, taken: () => [...launched.keys()], avoids, onLaunch, stop: signal });
       failed.delete("rent");
     } catch (error) {
       fails("rent", error);
@@ -224,12 +253,19 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
 
   return {
     look: () => {
-      if (signal.aborted || looking !== null || Date.now() - last < EVERY || facts() === null) return;
+      const now = signal.aborted ? null : facts();
+      if (now === null) return;
+      noteSeen(now);
+      if (looking !== null || Date.now() - last < EVERY) return;
       last = Date.now();
       looking = lookNow()
         .then(() => void failed.delete("look"), (error: unknown) => fails("look", error))
-        .finally(() => (looking = null));
+        .finally(() => {
+          looking = null;
+          looked([...leaving.keys()]);
+        });
     },
+    slept: () => void (began = Date.now()),
     state: () => ({ rented: rented?.length ?? null, why: failed.get("list")?.why ?? failed.get("rent")?.why ?? null }),
     stop: async () => {
       stopping.abort();

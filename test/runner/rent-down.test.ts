@@ -376,6 +376,19 @@ for (const [what, answers] of WAITS) {
   });
 }
 
+test("a machine that is switched on while hive waits for its run isn't terminated, and hive says why", async (t) => {
+  let asked = 0;
+  await answering(t, () => {
+    asked += 1;
+    if (asked === 5) writeNames("off"); // As hive machine on does.
+    return HAS();
+  });
+  const calls = fakeAws(t, { prints: SOME });
+  const stop = AbortSignal.timeout(20_000); // Or it could wait for good.
+  await failsWith(giveBackHere({ stop }), "rent-1 was switched on for test runs while it was being given back, so it stays.");
+  assert.deepEqual([terminated(calls()), offNow()], [[], []]);
+});
+
 /** Has the dispatcher be gone as it is while it starts again, until the function it gives back is called: it can't be asked, and has let go of its lock too unless it `holds` that. When `isRecent`, it did something just now. */
 function away(holds: boolean, isRecent: boolean): () => void {
   const files = [dispatcherFile("port"), ...(holds ? [] : [dispatcherFile("lock")])];

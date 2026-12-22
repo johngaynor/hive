@@ -196,6 +196,7 @@ There is one dispatcher for the computer, and it keeps its files in `~/.hive/dis
 The file `did.jsonl` there has what it did, for [the Services tab in Herdr](your-cards-in-herdr.md#your-cards-in-herdr).
 The file `off` there names the machines that are [switched off](#running-the-tests-on-other-machines) for test runs, which `hive machine off` and `hive machine on` write. The dispatcher reads it every second.
 The file `held` there names the machines that [get no more runs](#running-the-tests-on-other-machines) since runs failed on them before any test. The dispatcher adds a name, `hive machine on` takes it out, and the dispatcher reads the file every second.
+In `off` and `held`, a line that starts with `#` counts for nothing, so hive writes a machine's name that starts with `#` or `\` with a `\` before it.
 The file `tiers` there gives the [tier](#running-the-tests-on-other-machines) of each machine that isn't in tier 1, which `hive machine tier` writes. The dispatcher reads it every second too.
 The file `shown` there names the machines that have [shown that they can run tests](#running-the-tests-on-other-machines), each with what it ran them with. The dispatcher writes it, and reads it when it starts.
 The file `prices` there gives [what each rented machine costs](#what-rented-machines-cost) for an hour, which `hive machine price` writes. The dispatcher reads it every second, as it does `off` and `tiers`.

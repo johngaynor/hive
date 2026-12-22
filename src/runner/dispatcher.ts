@@ -110,6 +110,8 @@ export interface Told {
   listening?: (port: number, address: string | null) => void;
   /** How a worker stands now, or what became of it. A worker may have written some of it. */
   says?: (text: string) => void;
+  /** It has looked whether to rent machines, and any that it rented then are launched. `leaving` are the names of those that it is giving back. */
+  looked?: (leaving: string[]) => void;
 }
 
 /** Notes one thing that the dispatcher did, for Herdr: the card, checkout or machine it is about, and what, of which only the first line counts. A worker may have written some of it. */
@@ -737,6 +739,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       for (const { run } of takes.values()) queue.renew(run, now + lease);
       for (const standing of workers.values()) standing.heard = now;
       for (const run of [...runs.values(), ...over.values()]) run.alone = now;
+      scaler.slept();
       return;
     }
     for (const [id, run] of [...runs, ...over]) {
@@ -841,12 +844,13 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
         isTaken: taken.has(id),
         isWanted: run.to !== null,
         hasFree: own.some((worker) => !isRuledOut(run, worker)),
+        isRuledOut: (worker) => isRuledOut(run, worker),
       })),
       workers: [...workers].flatMap(([name, standing]) => (name !== OWN && (busy.has(name) || isThere(standing)) ? [{ name, stands: standsAs(name, standing.why), since: standing.since }] : [])),
       getsNone: (name) => isOff(name) || held.some((one) => isOf(one, name)),
     };
   };
-  const scaler = openScaler(rentFacts, says);
+  const scaler = openScaler(rentFacts, says, on.looked);
   let rentsNoMore = Promise.resolve();
 
   return {

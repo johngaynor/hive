@@ -12,8 +12,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import type { TestContext } from "node:test";
-import { setTimeout } from "node:timers/promises";
+import { lock } from "../../src/lock.ts";
+import { switchMachine } from "../../src/runner/off.ts";
 import { HOST, PROTOCOL, asText, ask, dispatcherFile, tokenHere } from "../../src/runner/reach.ts";
+import type { Line } from "../../src/runner/reach.ts";
 import { decide } from "../../src/runner/scaler.ts";
 import type { Decision, Machine, RunFact, WorkerFact } from "../../src/runner/scaler.ts";
 import { standsHere } from "../../src/runner/stands.ts";
@@ -36,6 +38,8 @@ interface Working {
   has: () => string | null;
   /** Has the run that it has, and each one that it gets from now on, pass. */
   passAll: () => void;
+  /** Ends the run that it has with that. */
+  ends: (how: Line) => void;
   /** Stops it, as a machine does that shuts down. */
   leave: () => Promise<void>;
 }
@@ -50,8 +54,8 @@ interface HandedIn {
 interface Scene {
   cloud: Cloud;
   here: Here;
-  /** Moves the clock on, and waits until the dispatcher has asked AWS which machines there are. */
-  look: (ms?: number) => Promise<void>;
+  /** Moves the clock on by 15 seconds or more, and waits until the dispatcher has looked whether to rent, with all that it rents then. Gives back the names of the machines that it is giving back by then. */
+  look: (ms?: number) => Promise<string[]>;
   /** Moves the clock on alone. */
   pass: (ms: number) => void;
   /** Has a worker of that name ask for runs. */
@@ -70,7 +74,8 @@ async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
   let now = Date.now();
   const cloud = cloudAws(t, now);
   t.mock.timers.enable({ apis: ["Date"], now }); // The dispatcher is in this process, and all else goes by the real time.
-  const start = () => dispatchHere(t, { hold: DAY, lease: DAY });
+  const looks: string[][] = [];
+  const start = () => dispatchHere(t, { hold: DAY, lease: DAY }, 0, (leaving) => looks.push(leaving));
   let here = await start();
   const stop = new AbortController();
   t.after(() => stop.abort());
@@ -89,16 +94,16 @@ async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
   const works = async (name: string): Promise<Working> => {
     const self = { worker: name, id: randomUUID(), version: String(PROTOCOL) };
     let [has, passes, hasLeft] = [null as string | null, false, false];
-    let changed = () => {};
+    let ends: (how: Line) => void = () => {};
     const goOn = async () => {
       while (!hasLeft) {
         const answer = await answered("GET", "token", "/work", { ...self, ready: "yes" });
         answer.resume();
         const { "x-take": take, "x-checkout": checkout } = answer.headers as Record<string, string | undefined>;
         if (take === undefined) return;
+        const ended = passes ? { code: 0 } : new Promise<Line>((resolve) => (ends = resolve));
         has = decodeURIComponent(checkout!);
-        while (!passes) await new Promise<void>((resolve) => (changed = resolve));
-        (await answered("POST", "token", `/takes/${take}/output`, { from: "0", over: "" }, asText({ code: 0 }))).resume();
+        (await answered("POST", "token", `/takes/${take}/output`, { from: "0", over: "" }, asText(await ended))).resume();
         has = null;
       }
     };
@@ -108,8 +113,9 @@ async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
       has: () => has,
       passAll: () => {
         passes = true;
-        changed();
+        ends({ code: 0 });
       },
+      ends: (how) => ends(how),
       leave: async () => {
         hasLeft = true;
         (await answered("POST", "token", "/leave", self)).resume();
@@ -128,10 +134,10 @@ async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
       return here;
     },
     look: async (ms = LOOK) => {
-      const lists = () => cloud.calls("describe-instances");
-      const before = lists();
+      const before = looks.length;
       pass(ms);
-      await until("the dispatcher asks AWS", () => lists() > before);
+      await until("the dispatcher has looked", () => looks.length > before);
+      return looks.at(-1)!;
     },
     pass,
     works,
@@ -167,20 +173,19 @@ const AT_LEVELS: [level: string | null, waiting: number, rents: number, idle: nu
 for (const [level, waiting, rents, idle] of AT_LEVELS) {
   test(`${level === null ? "with no level set" : `at ${level}`}, the dispatcher rents ${rents} machines for ${waiting} runs that wait${rents === 0 ? ", and calls no aws" : `, and gives each back once it has had no run for ${idle / MINUTE} minutes`}`, async (t) => {
     const scene = await sceneOf(t, level);
-    const { cloud, here, look, pass, works, handsIn } = scene;
+    const { cloud, here, look, works, handsIn } = scene;
     const mini = await busyMini(scene);
     const runs: HandedIn[] = [];
     for (let i = 0; i < waiting; i++) runs.push(await handsIn(`run-${i}`));
     if (rents === 0) {
-      pass(LOOK);
-      await setTimeout(2500); // The dispatcher has looked.
+      await look();
       assert.equal(cloud.calls(), 0);
       return;
     }
     await look();
-    await until("the machines are launched", () => cloud.launched().length >= rents);
+    assert.deepEqual(cloud.launched(), names(rents));
     await look();
-    await look(); // Which comes only once the look before is done.
+    await look();
     assert.deepEqual(cloud.launched(), names(rents));
     assert.deepEqual((await standsHere())!.renting, { rented: rents, why: null });
 
@@ -190,10 +195,8 @@ for (const [level, waiting, rents, idle] of AT_LEVELS) {
     for (const one of [mini, ...machines]) one.passAll();
     await allEnded(runs);
     for (const name of names(rents)) await until(`${name} has no run`, isFree(`ubuntu@${name}`));
-    await look(idle - LOOK);
-    await setTimeout(2500); // One that is given back too soon would be terminated by then.
-    assert.deepEqual(cloud.terminated(), []);
-    await look();
+    assert.deepEqual(await look(idle - LOOK), []);
+    assert.deepEqual(sorted(await look()), sorted(names(rents)));
     await until("each machine is terminated", () => cloud.terminated().length >= rents);
     assert.deepEqual(sorted(cloud.terminated()), sorted(names(rents)));
     for (const one of machines) await one.leave();
@@ -226,7 +229,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
       await busyMini(scene);
       for (const shard of ["1/3", "2/3", "3/3"]) await handsIn("split", shard);
       await look();
-      await until("a machine is launched", () => cloud.launched().length > 0);
+      assert.deepEqual(cloud.launched(), ["rent-1"]);
       const rented = await works("ubuntu@rent-1");
       await until("it has a shard", () => rented.has() !== null);
       await look();
@@ -242,17 +245,103 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
       const { cloud, look, handsIn } = scene;
       await busyMini(scene);
       await handsIn("a");
-      await look();
-      await until("a machine is launched", () => cloud.launched().length > 0);
-      await look();
-      await look();
+      for (let i = 0; i < 3; i++) await look();
       assert.deepEqual(cloud.launched(), ["rent-1"]);
       await handsIn("b");
-      await look();
-      await until("another one is launched", () => cloud.launched().length > 1);
-      await look();
-      await look();
+      for (let i = 0; i < 3; i++) await look();
       assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+    },
+  ],
+  [
+    "a machine that AWS doesn't list yet after its launch takes one waiting run and keeps its name",
+    "low",
+    async (scene) => {
+      const { cloud, look, pass, handsIn } = scene;
+      await busyMini(scene);
+      await handsIn("a");
+      cloud.hides(true);
+      for (const [i, run] of [null, "b"].entries()) {
+        if (run !== null) await handsIn(run);
+        pass(LOOK);
+        await until("a machine is launched", () => cloud.launched().length > i);
+        pass(MINUTE); // For so long, the dispatcher waits until AWS lists it.
+        for (let looks = 0; looks < 3; looks++) await look();
+        assert.deepEqual(cloud.launched(), names(i + 1));
+      }
+    },
+  ],
+  ...([["fails there before any test starts", { code: 7 }], ["can't be started there", { unstarted: "just isn't installed" }]] as [string, Line][]).map(([what, how]): (typeof SCENES)[number] => [
+    `another machine is rented for a run that ${what}, though the first is free, and gets it`,
+    "low",
+    async (scene) => {
+      const { cloud, look, works, handsIn } = scene;
+      await busyMini(scene);
+      await handsIn("a");
+      await look();
+      const first = await works("ubuntu@rent-1");
+      await until("rent-1 has the run", () => first.has() !== null);
+      first.ends(how);
+      await until("rent-1 is free", async () => first.has() === null && (await isFree("ubuntu@rent-1")()));
+      for (let i = 0; i < 3; i++) await look();
+      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+      const second = await works("ubuntu@rent-2");
+      await until("rent-2 has the run", () => second.has() === "/a");
+    },
+  ]),
+  [
+    "a machine for a run that couldn't be started on rent-1 gets another name, also once rent-1 is given back",
+    "low",
+    async (scene) => {
+      const { cloud, here, look, works, handsIn } = scene;
+      await busyMini(scene);
+      cloud.add("rent-1");
+      const first = await works("ubuntu@rent-1");
+      await handsIn("a");
+      await until("rent-1 has the run", () => first.has() !== null);
+      first.ends({ unstarted: "just isn't installed" });
+      await until("rent-1 is free", async () => first.has() === null && (await isFree("ubuntu@rent-1")()));
+      cloud.fails("You are not authorized", "run-instances");
+      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+      await first.leave();
+      await until("it is given back", () => here.said().includes("Gave rent-1 back.\n"));
+      cloud.fails(null, "run-instances");
+      await look(5 * MINUTE);
+      await look();
+      assert.deepEqual(cloud.launched(), ["rent-2"]);
+    },
+  ],
+  [
+    "a machine is rented for a run that the free machine of the human's own couldn't start",
+    "low",
+    async (scene) => {
+      const { cloud, look, works, handsIn } = scene;
+      await busyMini(scene);
+      const studio = await works("studio");
+      await handsIn("a");
+      await until("studio has the run", () => studio.has() !== null);
+      studio.ends({ unstarted: "just isn't installed" });
+      await until("studio is free", async () => studio.has() === null && (await isFree("studio")()));
+      await look();
+      assert.deepEqual(cloud.launched(), ["rent-1"]);
+    },
+  ],
+  [
+    "while another hive rents, the dispatcher rents nothing and says nothing, and it rents once that one is done",
+    "low",
+    async (scene) => {
+      const { cloud, here, look, handsIn } = scene;
+      await busyMini(scene);
+      await handsIn("a");
+      const free = lock(dispatcherFile("renting"), "another hive is renting machines")!;
+      const said = () => here.said().replace("this Mac: takes runs.\n", ""); // Which can come at any moment.
+      const before = said();
+      await look();
+      await look();
+      assert.deepEqual([cloud.launched(), said(), (await standsHere())!.renting], [[], before, { rented: 0, why: null }]);
+      free();
+      await look();
+      assert.deepEqual(cloud.launched(), ["rent-1"]);
     },
   ],
   [
@@ -260,12 +349,77 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
     "low",
     async ({ cloud, here, look }) => {
       cloud.add("rent-1");
-      await look(10 * MINUTE - LOOK);
-      await setTimeout(2500); // One that is given back too soon would be terminated by then.
-      assert.deepEqual(cloud.terminated(), []);
-      await look();
+      assert.deepEqual(await look(10 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(), ["rent-1"]);
       await until("the dispatcher says so", () => here.said().includes("No worker on rent-1 was connected for 10 minutes, so its machine was terminated.\n"));
       assert.deepEqual(cloud.terminated(), ["rent-1"]);
+    },
+  ],
+  [
+    "a machine whose worker left while AWS couldn't be reached is terminated 10 minutes after that, and not at the first look that works",
+    "low",
+    async ({ cloud, look, works }) => {
+      cloud.add("rent-1");
+      const machine = await works("ubuntu@rent-1");
+      cloud.fails("Unable to locate credentials");
+      await look();
+      await look(60 * MINUTE);
+      await machine.leave();
+      cloud.fails(null);
+      assert.deepEqual(await look(5 * MINUTE), []);
+      assert.deepEqual(await look(5 * MINUTE), ["rent-1"]);
+    },
+  ],
+  [
+    "a machine with no worker gets 10 minutes from when the dispatcher's computer wakes up",
+    "low",
+    async ({ cloud, look }) => {
+      cloud.add("rent-1");
+      assert.deepEqual(await look(DAY / 2), []); // More than a third of the lease, which counts as sleep.
+      assert.deepEqual(await look(10 * MINUTE), ["rent-1"]);
+    },
+  ],
+  [
+    "a machine with a second worker whose name starts with # is given back",
+    "low",
+    async ({ cloud, look, works }) => {
+      cloud.add("rent-1");
+      for (const name of ["#x@rent-1", "ubuntu@rent-1"]) await works(name);
+      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+    },
+  ],
+  [
+    "a machine that the human switches on while the dispatcher waits for its run stays, and is given back once it is idle again",
+    "low",
+    async ({ cloud, here, look, works, handsIn }) => {
+      cloud.add("rent-1");
+      const machine = await works("ubuntu@rent-1");
+      const goesOn = cloud.holdsLists();
+      assert.deepEqual(await look(3 * MINUTE), ["rent-1"]);
+      const run = await handsIn("a"); // It isn't switched off yet, since that waits for AWS.
+      await until("it has a run", () => machine.has() !== null);
+      goesOn();
+      await until("the dispatcher waits", () => here.said().includes("Waiting for the run on rent-1 to end.\n"));
+      await switchMachine("rent-1", false);
+      await until("it says that the machine stays", () => here.said().includes("rent-1 was switched on for test runs while it was being given back, so it stays.\n"));
+      assert.deepEqual(await look(), []);
+      machine.passAll();
+      await allEnded([run]);
+      await until("it has no run", isFree("ubuntu@rent-1"));
+      assert.deepEqual([await look(3 * MINUTE), cloud.terminated()], [["rent-1"], []]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
+    },
+  ],
+  [
+    "at off, a machine is given back also when the file of the prices can't be read",
+    null,
+    async ({ cloud, look, works }) => {
+      cloud.add("rent-1");
+      mkdirSync(dispatcherFile("prices"));
+      await works("ubuntu@rent-1");
+      assert.deepEqual(await look(MINUTE), ["rent-1"]);
+      await until("it is terminated", () => cloud.terminated().length > 0);
     },
   ],
   [
@@ -300,24 +454,21 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
     "a file with no level that hive knows leaves the dispatcher at the level that it had, which is off at first, and it says why once",
     "fast",
     async (scene) => {
-      const { cloud, here, look, pass, handsIn } = scene;
+      const { cloud, here, look, handsIn } = scene;
       await busyMini(scene);
       await handsIn("a");
       const file = dispatcherFile("rent-level");
       const said = () => here.said().split(`${file} has no level that hive knows. The levels are low, moderate and off. Set one with hive rent level <level>.\n`).length - 1;
-      pass(LOOK);
-      await until("it says why", () => said() > 0);
-      pass(LOOK);
-      await setTimeout(2500); // The dispatcher has looked.
+      await look();
+      await look();
       assert.deepEqual([said(), cloud.calls()], [1, 0]);
       writeFileSync(file, "low\n");
       await look();
-      await until("a machine is launched", () => cloud.launched().length > 0);
+      assert.deepEqual(cloud.launched(), ["rent-1"]);
       writeFileSync(file, "fast\n");
       await handsIn("b");
       await look();
-      await until("another one is launched, since the level is still low", () => cloud.launched().length > 1);
-      assert.equal(said(), 2);
+      assert.deepEqual([cloud.launched(), said()], [["rent-1", "rent-2"], 2], "the level is still low");
     },
   ],
   [
@@ -333,7 +484,6 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
       await until("rent-1 has a run", () => machine.has() !== null);
       await handsIn("b");
       await look();
-      await until("a second machine is launched", () => cloud.launched().length > 0);
       assert.deepEqual(cloud.launched(), ["rent-2"]);
     },
   ],
@@ -341,26 +491,23 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
     "when AWS can't be reached, the dispatcher says why once, asks again after 5 minutes, and gives out runs meanwhile",
     "low",
     async (scene) => {
-      const { cloud, here, look, pass, handsIn } = scene;
+      const { cloud, here, look, handsIn } = scene;
       const mini = await busyMini(scene);
       const run = await handsIn("a");
       cloud.fails("Unable to locate credentials");
       const why = cantReach("Unable to locate credentials");
       const said = () => here.said().split(why).length - 1;
       await look();
-      await until("it says why", () => said() > 0);
-      assert.deepEqual((await standsHere())!.renting, { rented: null, why: why.trimEnd() });
-      pass(5 * MINUTE - SECOND);
-      await setTimeout(2500); // The dispatcher has looked.
+      assert.deepEqual([said(), (await standsHere())!.renting], [1, { rented: null, why: why.trimEnd() }]);
+      await look(5 * MINUTE - SECOND);
       assert.equal(cloud.calls(), 1);
       mini.passAll();
       await allEnded([run]);
-      await look(LOOK);
-      await setTimeout(500);
+      await look();
       assert.deepEqual([cloud.calls(), said(), cloud.launched()], [2, 1, []]);
       cloud.fails(null);
       await look(5 * MINUTE);
-      await until("the reason is gone", async () => (await standsHere())!.renting!.why === null);
+      assert.deepEqual((await standsHere())!.renting, { rented: 0, why: null });
     },
   ],
   [
@@ -377,15 +524,14 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
       const said = () => here.said().split(why).length - 1;
       cloud.fails(why, "run-instances");
       await look(6 * MINUTE);
-      await until("it says why", () => said() > 0);
       assert.ok(here.said().includes(`${all}\n`), here.said());
       assert.deepEqual((await standsHere())!.renting, { rented: 1, why: all });
-      await look(4 * MINUTE);
+      assert.deepEqual(await look(4 * MINUTE), ["rent-1"]);
       await until("rent-1 is given back", () => here.said().includes("Gave rent-1 back.\n"));
       assert.deepEqual([cloud.calls("run-instances"), said()], [1, 1]);
       cloud.fails(null, "run-instances");
       await look(MINUTE);
-      await until("both runs have a machine on its way", () => cloud.launched().length === 2);
+      assert.equal(cloud.launched().length, 2, "both runs have a machine on its way");
     },
   ],
   [
@@ -399,11 +545,10 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
       const said = () => here.said().split(why).length - 1;
       await look(3 * MINUTE);
       await until("it says why", () => said() > 0);
-      await look(4 * MINUTE);
-      await look();
+      assert.deepEqual([await look(4 * MINUTE), await look()], [[], []]);
       assert.deepEqual([cloud.calls("terminate-instances"), said()], [1, 1]);
       cloud.fails(null, "terminate-instances");
-      await look(MINUTE);
+      assert.deepEqual(await look(MINUTE), ["rent-1"]);
       await until("it is terminated", () => cloud.terminated().length > 0);
       await machine.leave();
       await until("it is given back", () => here.said().includes("Gave rent-1 back.\n"));
@@ -413,7 +558,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
     "a dispatcher that is stopped while AWS gives no answer to a launch ends at once, frees the lock and keeps the machine's price",
     "low",
     async (scene) => {
-      const { cloud, here, look, works, handsIn } = scene;
+      const { cloud, here, pass, works, handsIn } = scene;
       await busyMini(scene);
       cloud.add("rent-1");
       const machine = await works("ubuntu@rent-1");
@@ -421,7 +566,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
       await handsIn("a");
       await until("rent-1 has it", () => machine.has() !== null);
       await handsIn("b");
-      await look();
+      pass(LOOK);
       await until("a machine is launched", () => cloud.launched().length > 0);
       const began = performance.now();
       await here.stop();
@@ -435,7 +580,9 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
 for (const [what, level, play] of SCENES) test(what, async (t) => play(await sceneOf(t, level)));
 
 const NOW = 1_000 * MINUTE;
-const run = (more: Partial<RunFact> = {}): RunFact => ({ of: "a", isTaken: false, isWanted: true, hasFree: false, ...more });
+const run = (more: Partial<RunFact> = {}): RunFact => ({ of: "a", isTaken: false, isWanted: true, hasFree: false, isRuledOut: () => false, ...more });
+/** That the run may not go to rent-1. */
+const NOT_THERE = { isRuledOut: (name: string) => name === "ubuntu@rent-1" };
 const worker = (stands: WorkerFact["stands"], minutes: number): WorkerFact => ({ name: "ubuntu@rent-1", stands, since: NOW - minutes * MINUTE });
 const machine = (minutes: number, isLeaving = false): Machine => ({ name: "rent-1", since: NOW - minutes * MINUTE, isLeaving });
 
@@ -448,6 +595,8 @@ const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: Wor
   ["rents beside a machine that isn't connected yet and is switched off or held", run(), machine(1), null, true, { rent: 1 }],
   ["rents none beside a machine that is free", run(), machine(60), worker("free", 1), false, {}],
   ["rents none beside a machine that is still to ask for a run", run(), machine(60), worker("starting", 0), false, {}],
+  ["rents beside a free machine that the run may not go to", run(NOT_THERE), machine(60), worker("free", 1), false, { rent: 1 }],
+  ["rents beside a machine that is on its way and that the run may not go to", run(NOT_THERE), machine(1), null, false, { rent: 1 }],
   ["rents beside a machine that is being given back", run(), machine(60, true), worker("free", 9), false, { rent: 1 }],
   ["gives back a machine that is switched off, held or can't run tests once it is idle, and rents another", run(), machine(60), worker("unable", 3), false, { rent: 1, idle: ["rent-1"] }],
   ["gives back no machine that is still to ask for a run at off", run(), machine(60), worker("starting", 0), false, {}, "off"],
@@ -462,21 +611,32 @@ for (const [what, one, its, stands, getsNone, does, level = "low"] of DECIDES) {
   });
 }
 
+for (const isFirst of [true, false]) {
+  test(`a run that may not go to rent-1 gets rent-2, and one that may go to both gets rent-1, when the first waits ${isFirst ? "longer" : "less long"}`, async () => {
+    const runs = [run({ of: "a", ...NOT_THERE }), run({ of: "b" })];
+    const workers = names(2).map((name): WorkerFact => ({ name: `ubuntu@${name}`, stands: "free", since: NOW }));
+    const machines = names(2).map((name): Machine => ({ name, since: NOW, isLeaving: false }));
+    assert.equal(decide("low", { runs: isFirst ? runs : runs.toReversed(), workers, getsNone: () => false }, machines, NOW).rent, 0);
+  });
+}
+
 const LOW = "The level is low: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\n";
 const MODERATE = "The level is moderate: the dispatcher rents a machine for each run that waits, 8 at most, and gives each back after 10 minutes with no run.\n";
 const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back as soon as it has no run.\n";
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
-const UNKNOWN = "How many machines are rented can't be told.\n";
+const OLDER = "The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n";
+const ANSWERED_500 = "The dispatcher didn't say how its machines stand. It answered with 500.\n";
+const UNKNOWN ="How many machines are rented can't be told.\n";
 const NO_SIGN_IN = "Unable to locate credentials";
 
 /** An answer of aws with two machines. */
 const TWO: AwsAnswer = { prints: { Reservations: [{ Instances: names(2).map((name) => ({ InstanceId: `i-${name}`, InstanceType: "c8g.2xlarge", LaunchTime: "2026-12-22T14:02:00+00:00", State: { Name: "running" }, Tags: [{ Key: "hive-rent", Value: "yes" }, { Key: "Name", Value: name }] })) }] } };
 
-/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, what the dispatcher says of how it rents, or 500 for an error, or nothing when none runs, whether a machine has a price, and what aws answers. */
+/** What stands in for the rest: the file with the level, or null for none, or "a folder" in its place, what the dispatcher says of how it rents, or 500 for an error, or nothing when none runs, whether a machine has a price, or "a folder" in place of the file with the prices, and what aws answers. */
 interface Around {
   file?: string | null;
   dispatcher?: object | 500;
-  hasPrice?: boolean;
+  hasPrice?: boolean | "a folder";
   aws?: AwsAnswer;
 }
 
@@ -487,10 +647,14 @@ const SAYS: [what: string, around: Around, level: string | null, ends: { status:
   ["sets off, also with no dispatcher", { file: "low\n" }, "off", { status: 0, stdout: OFF + NO_DISPATCHER, stderr: "" }, "off\n", 0],
   ["sets a level in place of a word that is none", { file: "fast\n" }, "low", { status: 0, stdout: LOW + NO_DISPATCHER, stderr: "" }, "low\n", 0],
   ...["fast", "max", "aggressive", "constructor"].map((word): (typeof SAYS)[number] => [`refuses ${word}`, { file: "low\n" }, word, { status: 1, stdout: "", stderr: `There is no level called ${word}. The levels are low, moderate and off.\n` }, "low\n", 0]),
-  ["sets a level with a dispatcher of an older hive, and says so", { dispatcher: {} }, "low", { status: 0, stdout: `${LOW}The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n`, stderr: "" }, "low\n", 0],
-  ["sets a level with a dispatcher that can't answer, and says so", { dispatcher: 500 }, "low", { status: 0, stdout: `${LOW}The dispatcher didn't say how its machines stand. It answered with 500.\n`, stderr: "" }, "low\n", 0],
+  ["sets a level with a dispatcher of an older hive, and says so", { dispatcher: {} }, "low", { status: 0, stdout: LOW + OLDER, stderr: "" }, "low\n", 0],
+  ["asks aws itself with a dispatcher of an older hive, and says so", { file: "low\n", dispatcher: {}, aws: TWO }, null, { status: 0, stdout: `${LOW}2 machines are rented.\n${OLDER}`, stderr: "" }, "low\n", 1],
+  ["sets a level with a dispatcher that can't answer, and says so", { dispatcher: 500 }, "low", { status: 0, stdout: LOW + ANSWERED_500, stderr: "" }, "low\n", 0],
+  ["asks aws itself with a dispatcher that can't answer, and says so", { file: "low\n", dispatcher: 500, aws: TWO }, null, { status: 0, stdout: `${LOW}2 machines are rented.\n${ANSWERED_500}`, stderr: "" }, "low\n", 1],
   ["says off when none was set, and calls no aws when hive never rented", {}, null, { status: 0, stdout: `${OFF}No machine is rented.\n${NO_DISPATCHER}`, stderr: "" }, null, 0],
   ["asks aws at off when hive has rented", { hasPrice: true, aws: TWO }, null, { status: 0, stdout: `${OFF}2 machines are rented.\n${NO_DISPATCHER}`, stderr: "" }, null, 1],
+  ["asks aws at off when the file of the prices can't be read, since hive may have rented", { hasPrice: "a folder", aws: TWO }, null, { status: 0, stdout: `${OFF}2 machines are rented.\n${NO_DISPATCHER}`, stderr: "" }, null, 1],
+  ["says how many machines the dispatcher has, and why it can't rent more", { file: "low\n", dispatcher: { renting: { rented: 1, why: "No machine was rented as rent-2. AWS said:\n  hive-rent-arm64: no" } } }, null, { status: 0, stdout: `${LOW}1 machine is rented.\nNo machine was rented as rent-2. AWS said:\n  hive-rent-arm64: no\n`, stderr: "" }, "low\n", 0],
   ["says how many machines the dispatcher has, and calls no aws", { file: "low\n", dispatcher: { renting: { rented: 1, why: null } } }, null, { status: 0, stdout: `${LOW}1 machine is rented.\n`, stderr: "" }, "low\n", 0],
   ["says why the dispatcher can't reach AWS", { file: "low\n", dispatcher: { renting: { rented: null, why: cantReach(NO_SIGN_IN).trimEnd() } } }, null, { status: 0, stdout: LOW + UNKNOWN + cantReach(NO_SIGN_IN), stderr: "" }, "low\n", 0],
   ["asks aws itself when the dispatcher hasn't looked yet", { file: "low\n", dispatcher: { renting: { rented: null, why: null } }, aws: TWO }, null, { status: 0, stdout: `${LOW}2 machines are rented.\n`, stderr: "" }, "low\n", 1],
@@ -508,7 +672,8 @@ for (const [what, { file = null, dispatcher, hasPrice = false, aws = "never" }, 
     mkdirSync(path.dirname(at), { recursive: true });
     if (file === "a folder") mkdirSync(at);
     else if (file !== null) writeFileSync(at, file);
-    if (hasPrice) writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-2\n");
+    if (hasPrice === "a folder") mkdirSync(dispatcherFile("prices"));
+    else if (hasPrice) writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-2\n");
     const called = fakeAws(t, aws);
     const ended = await new Promise((resolve) => {
       execFile(process.execPath, [CLI, "rent", "level", ...(level === null ? [] : [level])], { timeout: LIMIT, killSignal: "SIGKILL" }, (error, stdout, stderr) => {

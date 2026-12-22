@@ -99,10 +99,14 @@ export async function giveBack(only: string | null, how: GivingBack): Promise<vo
   const errors = ended.flatMap((one) => (one.status === "rejected" ? [one.reason as unknown] : []));
   const unexpected = errors.find((error) => !(error instanceof HiveError));
   if (unexpected !== undefined) throw unexpected;
+  if (errors.length === 1) throw errors[0]; // As it is, so that the dispatcher can tell a SwitchedOn.
   if (errors.length > 0) throw new HiveError(errors.map((error) => (error as HiveError).message).join("\n"));
 }
 
 const STOPPED = "hive was stopped.";
+
+/** That someone switched the machine on while it was being given back, so it stays. */
+export class SwitchedOn extends HiveError {}
 
 /** Gives the machine called `name` back, whose instances have those IDs. It has more than one when two were launched with one name. */
 async function giveOneBack(name: string, ids: string[], how: GivingBack): Promise<void> {
@@ -116,7 +120,7 @@ async function giveOneBack(name: string, ids: string[], how: GivingBack): Promis
     if (how.stop.aborted) throw new HiveError(STOPPED);
     await aws(["ec2", "terminate-instances", "--instance-ids", ...ids], LIMIT, how.breaks);
   } catch (error) {
-    if (!isSaid(error)) throw error;
+    if (!isSaid(error) || error instanceof SwitchedOn) throw error;
     const stands = wasOff ? "It is still switched off for test runs." : worker === null ? "" : await onAgain(worker, true);
     throw new HiveError(`${error.message}\n${name} wasn't given back. ${stands}`.trimEnd());
   }
@@ -224,7 +228,16 @@ async function onAgain(name: string, isKept: boolean): Promise<string> {
   return `${stands} ${unread}`.trim();
 }
 
-/** Waits until the machine has no run and can get none, which is once the dispatcher has read that it is off. One that has stopped, and doesn't start again in time, gives out no runs. It throws a HiveError when the dispatcher runs, or is starting or stopping, and goes on giving no answer. */
+/** Whether the machine was switched on since. A file that can't be read says nothing of that, and the dispatcher goes by what it read before. */
+function isOnAgain(name: string): boolean {
+  try {
+    return !isOffNow(name);
+  } catch {
+    return false;
+  }
+}
+
+/** Waits until the machine has no run and can get none, which is once the dispatcher has read that it is off. One that has stopped, and doesn't start again in time, gives out no runs. It throws a SwitchedOn when someone switches the machine on meanwhile, since it can then get runs for good, and a HiveError when the dispatcher runs, or is starting or stopping, and goes on giving no answer. */
 async function untilFree(name: string, { say, stop, every = EVERY, patience = PATIENCE }: GivingBack): Promise<void> {
   let hasSaid = false;
   let answered = Date.now();
@@ -241,6 +254,7 @@ async function untilFree(name: string, { say, stop, every = EVERY, patience = PA
       answered = Date.now();
       const its = workersOf(stands, name);
       if (its.every(({ state, isOff }) => state !== "busy" && isOff === true)) return;
+      if (isOnAgain(name)) throw new SwitchedOn(`${name} was switched on for test runs while it was being given back, so it stays.`);
       if (!hasSaid && its.some(({ state }) => state === "busy")) {
         say(`Waiting for the run on ${name} to end.`);
         hasSaid = true;
@@ -288,6 +302,9 @@ const TIER = "4";
 /** The names that a rented machine can have, the lowest first. */
 const NAMES = Array.from({ length: 32 }, (_, i) => `rent-${i + 1}`);
 
+/** The name of the worker on a rented machine, by the machine's name. */
+export const workerOn = (name: string) => `ubuntu@${name}`;
+
 /** The codes with which AWS says that it has no room for a machine now, or that the spot quota is used up. */
 const NO_ROOM = ["InsufficientInstanceCapacity", "MaxSpotInstanceCountExceeded"];
 
@@ -325,11 +342,12 @@ export async function rentMachines(count: string, says: (line: string) => void, 
 /**
  * Rents for the dispatcher, as rentMachines does: as many machines as `count`
  * says for those that are rented by then. While another hive rents, it rents
- * none. None gets a name of `taken`, which are those that AWS may not list yet.
+ * none. None gets a name of `taken`, which are those that AWS may not list yet,
+ * or one that it `avoids`, since a run that waits may not go to a worker there.
  * `onLaunch` is told of each machine that is or may be launched, and `stop` ends
  * it with those that were launched by then. It throws as rentMachines does.
  */
-export async function rentUpTo(count: (rented: Instance[]) => number, how: Pick<Renting, "says" | "taken" | "onLaunch" | "stop">): Promise<void> {
+export async function rentUpTo(count: (rented: Instance[]) => number, how: Pick<Renting, "says" | "taken" | "avoids" | "onLaunch" | "stop">): Promise<void> {
   const free = takeRenting();
   if (free !== null) await rentLocked(free, count, { ...how, waits: WAITS });
 }
@@ -340,6 +358,8 @@ interface Renting {
   waits: typeof WAITS;
   /** The names that no machine is to get, beside those that AWS and the dispatcher list. */
   taken?: () => string[];
+  /** Whether no machine is to get that name now, though none has it. */
+  avoids?: (name: string) => boolean;
   /** Told of each machine that is launched, or for false may be. */
   onLaunch: (name: string, isSure: boolean) => void;
   stop?: AbortSignal;
@@ -391,14 +411,14 @@ function takeRenting(): (() => void) | null {
 export function mayHaveRented(): boolean {
   try {
     const priceOf = pricesIn(pricesText());
-    return NAMES.some((name) => priceOf(`ubuntu@${name}`) !== null);
+    return NAMES.some((name) => priceOf(workerOn(name)) !== null);
   } catch {
     return true;
   }
 }
 
-/** The lowest names that no rented machine and no connected worker has, nor one of `taken`, as many as `counted` says for the machines that are rented now. It throws a HiveError when there would be more than 32 machines. */
-async function freeNames(counted: (rented: Instance[]) => number, { taken = () => [], stop }: Renting): Promise<string[]> {
+/** The lowest names that no rented machine and no connected worker has, nor one of `taken` or one that it `avoids`, as many as `counted` says for the machines that are rented now, or fewer when not so many are left. It throws a HiveError when there would be more than 32 machines. */
+async function freeNames(counted: (rented: Instance[]) => number, { taken = () => [], avoids = () => false, stop }: Renting): Promise<string[]> {
   const instances = await rentedInstances(LIMIT, stop);
   const count = counted(instances);
   if (count === 0) return [];
@@ -407,12 +427,12 @@ async function freeNames(counted: (rented: Instance[]) => number, { taken = () =
   const others = NAMES.filter((name) => !rented.has(name) && (taken().includes(name) || isThere(known, name))); // Such as one whose instance has no tag.
   const all = instances.length + others.length;
   if (all + count > NAMES.length) throw new HiveError(`hive rents ${NAMES.length} machines at most, ${NAMES[0]} to ${NAMES.at(-1)}, and ${all} are rented now.`);
-  return NAMES.filter((name) => !rented.has(name) && !others.includes(name)).slice(0, count);
+  return NAMES.filter((name) => !rented.has(name) && !others.includes(name) && !avoids(name)).slice(0, count);
 }
 
 /** Launches the machine `name` from the first template that AWS has room for, with its tier and price set before. `missing` has what AWS said of each template that isn't there, which isn't tried again, and gets those found here. `onLaunch` is told once the machine is or may be launched. It throws a HiveError when it isn't launched, as notRented gives it, or when that can't be told, and then the price stays. */
 async function rentAs(name: string, missing: Map<string, string>, { says, waits, onLaunch, stop }: Renting): Promise<void> {
-  const worker = `ubuntu@${name}`;
+  const worker = workerOn(name);
   const refused: string[] = [];
   let hasPrice = false; // Whether this hive gave it one, and not one from before.
   for (const template of TEMPLATES) {
