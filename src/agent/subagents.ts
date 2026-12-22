@@ -60,7 +60,7 @@ export function readSubagents(checkout: string): OpenSubagents | null {
   try {
     return isGoing(by) ? { count, open } : null;
   } catch {
-    return null; // Such as an id that ps refuses, since an agent can write in git's folder.
+    return null; // Such as for an id that ps refuses, in a note that hive didn't write.
   }
 }
 
