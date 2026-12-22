@@ -227,8 +227,20 @@ function closing(text: string, start: number, open: string, close: string): numb
 /** The signs of the redirections, each before those that it starts with. `>>&`, and each but `>|` that ends in `|`, are only zsh's. */
 const REDIRECTIONS = ["&>>|", "&>>", "&>|", "&>", ">>&|", ">>&", ">>|", ">>", ">&|", ">&", ">|", ">", "<<<", "<<-", "<<", "<>", "<&", "<"];
 
-/** The sign of a redirection that a backslash and a line break cut in two, which the shell joins and `lex` would read as two. */
-const CUT_SIGN = /&?[<>][<>&]*(?:\\\n)+[<>&|(]|&(?:\\\n)+>/y;
+/** The sign at `start` of a redirection or, as `<(` or `>(`, of a process substitution, and where it ends, or null. A backslash and a line break can cut it in two, and the shell joins it. */
+function signAt(command: string, start: number): { sign: string; to: number } | null {
+  let joined = "";
+  const ends: number[] = []; // Where each character of `joined` ends in the command.
+  for (let at = start; at < command.length && joined.length < 4; ) {
+    if (command.startsWith("\\\n", at)) at += 2;
+    else {
+      joined += command[at]!;
+      ends.push(++at);
+    }
+  }
+  const sign = ["<(", ">(", ...REDIRECTIONS].find((one) => joined.startsWith(one));
+  return sign === undefined ? null : { sign, to: ends[sign.length - 1]! };
+}
 
 /** The command in words, operators and redirections, as bash reads it. */
 export function lex(command: string): Token[] {
@@ -281,8 +293,7 @@ export function lex(command: string): Token[] {
   };
   while (i < command.length) {
     const char = command[i]!;
-    CUT_SIGN.lastIndex = i;
-    if (CUT_SIGN.test(command)) throw new Unreadable();
+    const found = "&<>".includes(char) ? signAt(command, i) : null;
     if (char === "\\" && command[i + 1] === "\n") {
       i += 2;
     } else if (char === " " || char === "\t") {
@@ -304,25 +315,24 @@ export function lex(command: string): Token[] {
       const at = command.indexOf("\n", i);
       tokens.push({ kind: "op", text: "#" });
       i = at < 0 ? command.length : at;
-    } else if (char === "&" && command[i + 1] === ">") {
+    } else if (char === "&" && found !== null) {
       end();
-      const text = REDIRECTIONS.find((sign) => command.startsWith(sign, i))!;
-      tokens.push({ kind: "redir", text });
-      i += text.length;
+      tokens.push({ kind: "redir", text: found.sign });
+      i = found.to;
     } else if (";&|()".includes(char)) {
       end();
       const text = [";;&", "&&", "||", ";;", ";&", "|&"].find((op) => command.startsWith(op, i)) ?? char;
       tokens.push({ kind: "op", text });
       i += text.length;
-    } else if ((char === "<" || char === ">") && command[i + 1] === "(") {
-      const at = closing(command, i + 2, "(", ")");
-      expansion(current(), at + 1, command.slice(i + 2, at));
-    } else if (char === "<" || char === ">") {
+    } else if (found !== null && found.sign.endsWith("(")) {
+      const at = closing(command, found.to, "(", ")");
+      expansion(current(), at + 1, command.slice(found.to, at));
+    } else if (found !== null) {
       const before = word as Word | null; // The functions above change it, which TypeScript doesn't see.
       if (before !== null && /^\d+$/.test(before.raw)) word = null; // The number of a file descriptor.
       end();
-      const text = REDIRECTIONS.find((sign) => command.startsWith(sign, i))!;
-      i += text.length;
+      const text = found.sign;
+      i = found.to;
       const redir: Redir = { kind: "redir", text };
       tokens.push(redir);
       if (text === "<<" || text === "<<-") {
@@ -331,7 +341,7 @@ export function lex(command: string): Token[] {
         while (i < command.length && !" \t\n;&|()<>".includes(command[i]!)) i++;
         const raw = command.slice(start, i);
         const delimiter = raw.replace(/['"\\]/g, "");
-        if (delimiter === "") throw new Unreadable();
+        if (delimiter === "" || (raw.endsWith("\\") && command[i] === "\n")) throw new Unreadable();
         redir.heredoc = { delimiter, body: "", quoted: delimiter !== raw };
         waiting.push(redir);
       }
@@ -400,32 +410,41 @@ function commandsIn(tokens: Token[]): Token[][] {
   return commands.filter((command) => command.length > 0);
 }
 
-/** The words of the shell that open a group of commands that `partsIn` follows, each with the one that closes it. */
+/** The words of the shell that open a group of commands that `heldIn` follows, each with the one that closes it. */
 const CLOSED_BY = new Map([["{", "}"], ["if", "fi"], ["while", "done"], ["until", "done"], ["for", "done"], ["select", "done"]]);
 const CLOSERS = new Set(CLOSED_BY.values());
 
 /** The words of the shell inside a group, each with the closer of the group that it stands in, whether that group could be closed before it, and whether it could be after it. */
 const INSIDE = new Map([["do", { closer: "done", before: false, after: true }], ["then", { closer: "fi", before: false, after: true }], ["elif", { closer: "fi", before: true, after: false }], ["else", { closer: "fi", before: true, after: true }]]);
 
-/** The words of the shell for groups that `partsIn` doesn't follow: the patterns of a `case` can be any word, and `foreach` is zsh's own. */
-const UNFOLLOWED = new Set(["case", "esac", "foreach", "end"]);
+/** The words of the shell that `heldIn` doesn't follow: the patterns of a `case`, up to its `esac`, can be any word, bash and zsh read what is after a `coproc` differently, and the others are zsh's own. */
+const UNFOLLOWED = new Set(["case", "esac", "foreach", "end", "always", "repeat", "coproc"]);
+
+/** Every word that bash or zsh takes for the shell's, where it can be one. */
+const RESERVED = new Set([...CLOSED_BY.keys(), ...CLOSERS, ...INSIDE.keys(), ...UNFOLLOWED, "function", "time", "!", "[["]);
+
+/** The words that zsh has before a command to change how it is run. */
+const MODIFIERS = new Set(["noglob", "nocorrect", "-"]);
 
 /** The words of the shell with a command right after them. */
 const SHELL_WORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
 
 /** Words of the shell, and of zsh alone, that a command can come after and that RUNS_ANOTHER doesn't have. `kindOf` doesn't look behind them. */
-const COMES_BEFORE = new Set([...CLOSERS, "esac", "end", "always", "for", "foreach", "repeat", "noglob", "nocorrect", "-"]);
+const COMES_BEFORE = new Set([...CLOSERS, "esac", "end", "always", "for", "foreach", "repeat"]);
+
+/** Where the `do` or the `{` is of the loop at `at`, as in `for x do git log`, or the end of the words when they are only what it goes through. */
+function bodyAt(words: Word[], at: number): number {
+  const body = words.findIndex((next, i) => i > at && (next.raw === "do" || next.raw === "{"));
+  return body < 0 ? words.length : body;
+}
 
 /** Where the command starts in the words of a part, after words of the shell, variables and `files`, those that name a redirection's file: as at `git` in `do git log`, `} then git log`, `for x do git log` or `repeat 2 git log`. */
 function commandAt(words: Word[], files: Set<Token>): number {
   let at = 0;
   while (at < words.length) {
     const word = words[at]!;
-    if (["for", "foreach", "select"].includes(word.raw)) {
-      const body = words.findIndex((next, i) => i > at && (next.raw === "do" || next.raw === "{"));
-      if (body < 0) return words.length; // The words after it are only what it goes through.
-      at = body;
-    } else if (word.raw === "repeat") at += 2;
+    if (["for", "foreach", "select"].includes(word.raw)) at = bodyAt(words, at);
+    else if (word.raw === "repeat") at += 2;
     else if (files.has(word) || isAssignment(word) || SHELL_WORDS.has(word.raw) || COMES_BEFORE.has(word.raw)) at++;
     else return at;
   }
@@ -441,111 +460,172 @@ const filesOf = (part: Token[], which: (redir: Redir) => boolean) => new Set(par
   return token.kind === "word" && before?.kind === "redir" && before.heredoc === undefined && which(before);
 }));
 
+/** A group that is open: the word or bracket that closes it, its first command, and whether its closer can come now, as after the `do` of a loop. Only a `group` can be given a file. A `(` can also be of a `function`, as in `f()`, of a `test`, as in `[[ (a) ]]`, or `plain`, among a command's words, as in `x=(a)` or `+(a)`. */
+interface Group {
+  closer: string;
+  from: number;
+  ready: boolean;
+  kind: "group" | "function" | "test" | "plain";
+}
+
 /**
- * The commands among the tokens, as `commandsIn` cuts them, each with whether
- * a group around it, in brackets or braces or as a loop or an `if`, gets its
- * stdin from a file. It follows only groups in which each word of the shell
- * stands where the one before it lets it, up to the closer of each. Any other,
- * such as a `case`, a loop or an `if` in one of zsh's short forms, or a word
- * that only one of bash and zsh takes for the shell's, as a brace among a
- * command's words or a `done` after a redirection, leaves it unsure of which
- * group a file is given to. With a file anywhere in it, each command of such a
- * text counts as given one, since a wrong guess would let git read it.
+ * What the word before lets the next one be: at the `start` of a command, one
+ * of the shell's; after a group has `closed`, only one that can follow it; and
+ * in `doubt`, as after a redirection or an assignment, one that bash and zsh
+ * can read differently. A `name` is a command's first word, which could be a
+ * function's, and `plain` any after it. The `header` of a loop is right after
+ * its `for`, and its `list` the words after that. `function` is right after
+ * that word, and `named` after the name that follows it.
  */
-function partsIn(tokens: Token[]): { part: Token[]; fed: boolean }[] {
-  const parts: Token[][] = [[]];
-  const open: { closer: string; from: number; ready: boolean; plain?: boolean; names?: boolean }[] = []; // The groups open here, each with its first part, and whether its closer can come now, as after the `do` of a loop. For a `(`, also whether it is among a command's words, as in `x=(a)` or `+(a)`, and whether a function's name could be before it.
-  const change: number[] = []; // By how many more groups with a file each part is held than the one before it, so that nested groups cost no more than one pass.
-  let unsure = false;
-  let ended: { from: number; to: number } | null = null; // The parts of the group that the next redirection is for.
-  let leads = true; // Whether a word of the shell is read as one here.
-  let doubted = false; // Whether bash would take that word for a plain one, as after a redirection or an array.
-  let names = false; // Whether the word before could be the name of a function.
+type State = "start" | "closed" | "doubt" | "name" | "plain" | "header" | "list" | "function" | "named";
+
+/** A plain word that can be a function's name. */
+const NAME = /^[\w.:-]+$/;
+
+/**
+ * For each command among the tokens, by how many more groups with stdin from a
+ * file it is held than the one before it, so that nested groups cost no more
+ * than one pass. A group is one in brackets or braces, a loop or an `if`. Null
+ * when that isn't sure: it follows only the forms that bash and zsh read alike,
+ * and gives up at any other, such as a `case`, a loop or an `if` in one of
+ * zsh's short forms, a word of the shell after an assignment, a redirection, a
+ * test or `function`, or a file for a command with a bracket among its words.
+ */
+function heldIn(tokens: Token[]): number[] | null {
+  const change: number[] = [];
+  const open: Group[] = [];
+  let at = 0; // The command here, by how many operators are before it.
+  let state: State = "start";
+  let ended: Group | null = null; // The group that the next redirection is for.
+  let odd = false; // Whether a bracket among this command's words came before, after which zsh can take any of them for the shell's.
   let target = false; // Whether the next word is the file of a redirection.
-  let testing = false; // Whether this is inside `[[ … ]]`, where no word is one of the shell's, though it may come after a `||`.
-  const close = (closer: string) => {
-    const group = open.pop();
-    if (group?.closer === closer && group.ready) ended = { from: group.from, to: parts.length - 1 };
-    else unsure = true;
-    return group;
-  };
-  for (const token of tokens) {
+  let testing = false; // Whether this is inside `[[ … ]]`, where no word is one of the shell's.
+  for (const [i, token] of tokens.entries()) {
     if (token.kind === "op") {
-      const around = open.at(-1);
-      const header = around?.closer === "done" && !around.ready && around.from === parts.length - 1; // As in `for ((…)) do` and zsh's `for x (a) do`.
-      const plain = parts.at(-1)!.length > 0 && (!leads || doubted) && !header;
-      parts.push([]);
-      ended = null;
-      leads = true;
-      doubted = false;
-      target = false;
-      if (token.text === "(") open.push({ closer: ")", from: parts.length - 1, ready: true, plain, names });
-      else if (token.text === ")") {
-        const group = close(")");
-        const isFunction = group?.names === true && group.from === parts.length - 2 && parts[group.from]!.length === 0;
-        doubted = group?.plain === true && !isFunction;
+      const { text } = token;
+      at++;
+      if (target) return null;
+      if (testing) {
+        if (text === "(") open.push({ closer: ")", from: at, ready: true, kind: "test" });
+        else if (text === ")") {
+          if (open.pop()?.kind !== "test") return null;
+        } else if (!["&&", "||", "|", "\n", "#"].includes(text)) return null;
+        continue;
       }
-      names = false;
+      if (text === "(") {
+        const kind = odd ? "plain" : state === "start" || state === "header" ? "group" : state === "name" || state === "named" ? "function" : "plain";
+        open.push({ closer: ")", from: at, ready: true, kind });
+      } else if (state === "header" || state === "function" || (state === "named" && text !== "\n" && text !== "#") || [";;", ";&", ";;&"].includes(text)) return null;
+      state = "start";
+      odd = false;
+      ended = null;
+      if (text !== ")") continue;
+      const group = open.pop();
+      if (group?.closer !== ")") return null;
+      const before = tokens[i - 1]!;
+      if (group.kind === "group") {
+        state = "closed";
+        ended = group;
+      } else if (group.kind !== "function" || before.kind !== "op" || before.text !== "(") {
+        state = "doubt";
+        odd = true;
+      }
       continue;
     }
-    parts.at(-1)!.push(token);
     if (token.kind === "redir") {
       target = token.heredoc === undefined;
-      doubted = true;
-      names = false;
-      const group = ended as { from: number; to: number } | null; // `close` changes it, which TypeScript doesn't see.
-      if (group !== null && isFromFile(token)) {
-        change[group.from] = (change[group.from] ?? 0) + 1;
-        change[group.to] = (change[group.to] ?? 0) - 1;
+      if (testing) continue;
+      if (["header", "list", "function", "named"].includes(state) || (odd && isFromFile(token))) return null;
+      if (ended !== null && isFromFile(token)) {
+        change[ended.from] = (change[ended.from] ?? 0) + 1;
+        change[at] = (change[at] ?? 0) - 1;
       }
-      continue;
-    }
-    if (target) {
-      target = false;
+      state = ["name", "plain"].includes(state) ? "plain" : "doubt";
       continue;
     }
     const { raw } = token;
-    const opens = CLOSED_BY.get(raw);
-    const inside = INSIDE.get(raw);
-    if (raw === "[[") testing = true;
-    else if (raw === "]]") testing = false;
-    names = leads && /^[\w.:-]+$/.test(raw);
-    if (!leads) {
-      if (raw === "{" || raw === "}") unsure = true; // zsh takes these for a group's anywhere in a command.
-    } else if (UNFOLLOWED.has(raw) || ((testing || doubted) && (opens !== undefined || inside !== undefined || CLOSERS.has(raw)))) {
-      unsure = true;
-      leads = false;
-    } else if (CLOSERS.has(raw)) {
-      close(raw);
-    } else {
+    if (target) {
+      if (raw === "!") return null; // zsh takes the word after `>!` for the file.
+      target = false;
+      continue;
+    }
+    if (testing) {
+      if (raw !== "]]") continue;
+      if (open.at(-1)?.kind === "test") return null;
+      testing = false;
+      state = "doubt";
+      continue;
+    }
+    const isReserved = RESERVED.has(raw);
+    if (raw === "}" ? state !== "start" && state !== "closed" : /^\{[^}]+$/.test(raw)) return null; // zsh ends a group at any `}`, and opens one at a `{` with no space after it.
+    if (state === "function") {
+      if (isReserved || !NAME.test(raw)) return null;
+      state = "named";
+    } else if (["name", "plain", "header", "list"].includes(state)) {
+      const isLoop: boolean = state === "header" || state === "list";
+      if (raw === "{" || (isReserved && (odd || isLoop))) return null;
+      state = isLoop ? "list" : "plain";
+    } else if (isReserved) {
+      if (state === "doubt" || odd || UNFOLLOWED.has(raw) || (state === "named" && raw !== "{")) return null;
       const group = open.at(-1);
-      if (opens !== undefined) open.push({ closer: opens, from: parts.length - 1, ready: opens === "}" });
-      else if (inside !== undefined) {
-        if (group?.closer === inside.closer && group.ready === inside.before) group.ready = inside.after;
-        else unsure = true;
+      const inside = INSIDE.get(raw);
+      const closer = CLOSED_BY.get(raw);
+      if (CLOSERS.has(raw)) {
+        if (group?.closer !== raw || !group.ready) return null;
+        ended = open.pop()!;
+        state = "closed";
+      } else if (inside !== undefined) {
+        if (group?.closer !== inside.closer || group.ready !== inside.before) return null;
+        group.ready = inside.after;
+        ended = null;
+        state = "start";
+      } else {
+        if (state === "closed") return null;
+        if (closer !== undefined) open.push({ closer, from: at, ready: closer === "}", kind: "group" });
+        testing = raw === "[[";
+        state = raw === "for" || raw === "select" ? "header" : raw === "function" ? "function" : "start";
       }
-      if (opens !== undefined || inside !== undefined) ended = null; // Any other word leaves the group as it is, since `{fd}` in `(a) {fd}>b < c` is one.
-      leads = SHELL_WORDS.has(raw) || raw === "time" || raw === "function";
+    } else {
+      if (state === "closed" || state === "named" || raw === "]]" || raw.startsWith("{")) return null;
+      if (raw.includes("=") || MODIFIERS.has(raw)) state = "doubt";
+      else state = state === "start" && NAME.test(raw) ? "name" : "plain";
     }
   }
-  if (open.length > 0) unsure = true;
-  if (unsure && tokens.some(isFromFile)) return parts.filter((part) => part.length > 0).map((part) => ({ part, fed: true }));
-  let held = 0;
-  return parts
-    .map((part, i) => {
-      held += change[i] ?? 0;
-      return { part, fed: held > 0 };
-    })
-    .filter(({ part }) => part.length > 0);
+  return open.length > 0 || testing || target ? null : change;
+}
+
+/** The commands among the tokens, as `commandsIn` cuts them, each with whether a group around it gets its stdin from a file, and whether `heldIn` was `unsure` of that. */
+function partsIn(tokens: Token[]): { parts: { part: Token[]; fed: boolean }[]; unsure: boolean } {
+  const change = tokens.some(isFromFile) ? heldIn(tokens) : [];
+  const parts: { part: Token[]; fed: boolean }[] = [];
+  let at = 0;
+  let held = change?.[0] ?? 0;
+  let part: Token[] = [];
+  const cut = () => {
+    if (part.length > 0) parts.push({ part, fed: change === null || held > 0 });
+    part = [];
+  };
+  for (const token of tokens) {
+    if (token.kind === "op") {
+      cut();
+      held += change?.[++at] ?? 0;
+    } else part.push(token);
+  }
+  cut();
+  return { parts, unsure: change === null };
 }
 
 const wordsOf = (tokens: Token[]) => tokens.filter((token): token is Word => token.kind === "word");
 
 /** Programs that run a command that their words name, and words of the shell that come before a command. */
-const RUNS_ANOTHER = new Set(["env", "command", "exec", "builtin", "eval", "source", ".", "xargs", "sudo", "doas", "nohup", "nice", "time", "timeout", "gtimeout", "stdbuf", "caffeinate", "script", "watch", "parallel", "find", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "osascript", "if", "then", "else", "elif", "do", "while", "until", "!", "{", "coproc", "select", "function"]);
+const RUNS_ANOTHER = new Set([...MODIFIERS, "env", "command", "exec", "builtin", "eval", "source", ".", "xargs", "sudo", "doas", "nohup", "nice", "time", "timeout", "gtimeout", "stdbuf", "caffeinate", "script", "watch", "parallel", "find", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "osascript", "if", "then", "else", "elif", "do", "while", "until", "!", "{", "coproc", "select", "function"]);
 
 /** The programs that the guard has a word on. */
 const GUARDED = ["git", "gh", "hive", "security"];
+
+/** Whether the text has one of the programs in it as a word, also one that quotes, backslashes or a line break cut up, as in `g''it`. */
+const mentions = (text: string, programs: string[]) =>
+  [text, text.replace(/\\\n|\$(?=['"])|['"\\]/g, "")].some((one) => programs.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(one)));
 
 /** What a command is, of those that the guard has a word on. `hidden` is one whose name the guard can't be sure of, or one that another program runs. */
 type Kind = "fetch" | "push" | "git" | "gh" | "test" | "security" | "hidden";
@@ -781,28 +861,36 @@ const MOVES = new Set(["cd", "pushd", "popd"]);
  * command gets its stdin from a file, by a redirection of what is around it.
  */
 function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed = false): string | null {
-  for (const { part, fed: held } of partsIn(tokens)) {
+  const { parts, unsure } = partsIn(tokens);
+  if (unsure && wordsOf(tokens).some((word) => mentions(word.text, ["git"]))) return NO_STDIN_FILE;
+  for (const { part, fed: held } of parts) {
     const around = fed || held;
     const words = wordsOf(part);
-    for (const word of words) {
+    for (const [i, word] of words.entries()) {
       for (const inner of word.inner) {
         const why = gitReadsOf(inner, place, cwd, moved, around); // The shell runs it before it redirects the command that it is in.
         if (why !== null) return why;
       }
+      if (/^\{[^}]+$/.test(word.raw)) {
+        const after = [word.text.slice(1), ...words.slice(i + 1).map(({ text }) => text)].join(" "); // zsh runs `{git log; }` as `{ git log; }`.
+        const why = gitReadsOf(after, place, cwd, moved, around || part.some(isFromFile));
+        if (why !== null) return why;
+      }
     }
-    const first = words.findIndex((word) => !isAssignment(word));
+    const files = filesOf(part, () => true);
+    const first = words.findIndex((word) => !isAssignment(word) && !(around && files.has(word)));
     if (first < 0) continue;
     const name = path.basename(words[first]!.text);
     const rest = words.slice(first + 1);
     // A redirection after words of the shell, as in `do wc -l < a`, is for the program after them.
-    const files = filesOf(part, () => true);
     const start = commandAt(words, files);
     const runs = start < words.length ? path.basename(words[start]!.text) : "";
     const stdin = around || ((runs === "git" || RUNS_ANOTHER.has(runs)) && part.some(isFromFile));
     if (around && runs === "git") return NO_STDIN_FILE; // Also where a redirection comes first, as in `(2>a git log) < b`.
     const { raw } = words[first]!;
     const isBefore = COMES_BEFORE.has(raw);
-    const behind = raw === "for" || raw === "foreach" ? words.slice(start) : rest;
+    const isLoop = raw === "for" || raw === "foreach";
+    const behind = isBefore && start === words.length ? [] : isLoop ? words.slice(bodyAt(words, first) + 1) : rest; // Without a command there, the words are only what a loop goes through, or a redirection's.
     if (name === "git") {
       if (first > 0) return `${PLAIN_GIT}.`;
       const why = gitReadsIn(rest, place, cwd, moved, stdin);
@@ -830,7 +918,7 @@ function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, 
   try {
     said = gitReads(lex(command), place, cwd, moved, fed);
   } catch {
-    said = /(^|[^\w.-])git([^\w.-]|$)/.test(command) ? "hive can't read this command. Write it plainly, with each quote closed." : null;
+    said = mentions(command, ["git"]) ? "hive can't read this command. Write it plainly, with each quote closed." : null;
   }
   readsSaid.set(key, said);
   return said;
@@ -854,7 +942,7 @@ function guards(command: string): boolean {
   try {
     tokens = lex(command);
   } catch {
-    return GUARDED.some((name) => new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`).test(command));
+    return mentions(command, GUARDED);
   }
   if (wordsOf(tokens).some((word) => word.inner.some(isGuarded))) return true;
   return commandsIn(tokens).some((part) => kindOf(wordsOf(part)) !== null);
