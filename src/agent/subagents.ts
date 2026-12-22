@@ -43,7 +43,7 @@ export function clearSubagents(checkout: string): void {
   rmSync(fileOf(checkout, SUBAGENTS), { force: true });
 }
 
-/** The subagents that the session in `checkout` has open, or null when no hive that is still going has any there, or the note can't be read. */
+/** The subagents that the session in `checkout` has open, or null when no hive that is still going has any there, or that can't be told, or the note can't be read. */
 export function readSubagents(checkout: string): OpenSubagents | null {
   const file = fileOf(checkout, SUBAGENTS);
   let text: string | null;
@@ -56,8 +56,12 @@ export function readSubagents(checkout: string): OpenSubagents | null {
   const [by = "", started = "", ...lines] = text.split("\n");
   const count = Number(started);
   const open = lines.flatMap((line) => subagentIn(line) ?? []);
-  if (open.length === 0 || open.length < lines.length || !Number.isInteger(count) || count < open.length || !isGoing(by)) return null;
-  return { count, open };
+  if (open.length === 0 || open.length < lines.length || !Number.isInteger(count) || count < open.length) return null;
+  try {
+    return isGoing(by) ? { count, open } : null;
+  } catch {
+    return null; // Such as for an id that ps refuses, in a note that hive didn't write.
+  }
 }
 
 /** The subagent in a line of the note, or null when it holds none. Its description is made safe to print again, since an agent can write in git's folder. */

@@ -42,6 +42,7 @@ import { appHome, checking, exec, focused, panes, props, settings, spaces, theme
 import { AgentsSection } from "./agents.js";
 import { AllSpacesView } from "./all-spaces.js";
 import { BarSection, applyBar } from "./bar.js";
+import { beeIn } from "./bee.js";
 import { ChatHead, NoChat } from "./chat.js";
 import { Dashboard } from "./dashboard.js";
 import { FactoriesView } from "./factories.js";
@@ -232,13 +233,7 @@ function row(pixels, width) {
     .children(rectangles.map((r) => div().absolute().left(r.left).top(r.top).w(r.width).h(r.height).bg(r.color)));
 }
 
-/**
- * A bee on the line, as `lineOf` gives it. A GIF has a clear pixel of the bee on
- * each side, which is cut off, as in the pixel hive, since Herdr blends the edge
- * of an image with what it keeps beside it, which can show as a thin line.
- */
+/** A bee on the line, as `lineOf` gives it. */
 function beeOn(bee) {
-  const edge = bee.picture.endsWith(".gif") ? bee.size / 16 : 0;
-  return div().absolute().left(bee.left).top(bee.top).w(bee.size).h(bee.size).overflow_hidden()
-    .child(image(`mods/hive/${bee.picture}`).absolute().left(-edge).top(-edge).w(bee.size + 2 * edge).h(bee.size + 2 * edge));
+  return beeIn(bee.picture, bee.size).absolute().left(bee.left).top(bee.top);
 }
