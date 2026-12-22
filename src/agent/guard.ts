@@ -189,6 +189,8 @@ interface Word {
   splits: boolean;
   /** Whether it has a glob outside quotes, which the shell could make the names of several files. */
   globs: boolean;
+  /** Whether it is the target of a redirection, as the file after a `>`, and so no word of the command. */
+  target: boolean;
   /** The commands that its substitutions run. */
   inner: string[];
 }
@@ -237,13 +239,28 @@ export function lex(command: string): Token[] {
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
   let word: Word | null = null;
   let i = 0;
+  let aimed = false; // Whether the next word is the target of a redirection.
   const current = (): Word => {
-    word ??= { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, globs: false, inner: [] };
+    if (word === null) {
+      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, globs: false, target: aimed, inner: [] };
+      aimed = false;
+    }
     return word;
   };
   const end = () => {
     if (word !== null) tokens.push(word);
     word = null;
+  };
+  const op = (text: string) => {
+    tokens.push({ kind: "op", text });
+    aimed = false;
+  };
+  /** Moves past a redirection's own characters, to its target. */
+  const aim = (text: string) => {
+    i += text.length;
+    aimed = true;
+    // In zsh `>! file` writes to `file`, and in bash to `!`, so which word is the target can't be told.
+    if (text.includes(">") && /^!(\s|$)/.test(command.slice(i, i + 2))) throw new Unreadable();
   };
   /** Adds the text from `i` to `to` to the word as it is, as something that the shell changes. */
   const expansion = (w: Word, to: number, inner?: string) => {
@@ -305,20 +322,20 @@ export function lex(command: string): Token[] {
         heredoc!.body = lines.slice(0, last).join("\n");
         i += written.slice(0, last + 1).join("\n").length + 1;
       }
-      tokens.push({ kind: "op", text: "\n" });
+      op("\n");
     } else if (char === "#" && word === null) {
       const at = command.indexOf("\n", i);
-      tokens.push({ kind: "op", text: "#" });
+      op("#");
       i = at < 0 ? command.length : at;
     } else if (char === "&" && command[i + 1] === ">") {
       end();
-      const text = command.startsWith("&>>", i) ? "&>>" : "&>";
+      const text = ["&>>|", "&>>", "&>|"].find((redir) => command.startsWith(redir, i)) ?? "&>";
       tokens.push({ kind: "redir", text });
-      i += text.length;
+      aim(text);
     } else if (";&|()".includes(char)) {
       end();
-      const text = [";;&", "&&", "||", ";;", ";&", "|&"].find((op) => command.startsWith(op, i)) ?? char;
-      tokens.push({ kind: "op", text });
+      const text = [";;&", "&&", "||", ";;", ";&", "|&"].find((known) => command.startsWith(known, i)) ?? char;
+      op(text);
       i += text.length;
     } else if ((char === "<" || char === ">") && command[i + 1] === "(") {
       const at = closing(command, i + 2, "(", ")");
@@ -327,11 +344,12 @@ export function lex(command: string): Token[] {
       const before = word as Word | null; // The functions above change it, which TypeScript doesn't see.
       if (before !== null && /^\d+$/.test(before.raw)) word = null; // The number of a file descriptor.
       end();
-      const text = ["<<<", "<<-", "<<", "<>", "<&", ">>", ">&", ">|"].find((op) => command.startsWith(op, i)) ?? char;
-      i += text.length;
+      const text = ["<<<", "<<-", "<<", "<>", "<&", ">>|", ">>", ">&|", ">&", ">|"].find((known) => command.startsWith(known, i)) ?? char;
       const redir: Redir = { kind: "redir", text };
       tokens.push(redir);
+      aim(text);
       if (text === "<<" || text === "<<-") {
+        aimed = false; // Its delimiter, which is read here and is no word.
         while (command[i] === " " || command[i] === "\t") i++;
         const start = i;
         while (i < command.length && !" \t\n;&|()<>".includes(command[i]!)) i++;
@@ -411,8 +429,11 @@ function commandsIn(tokens: Token[]): Token[][] {
 
 const wordsOf = (tokens: Token[]) => tokens.filter((token): token is Word => token.kind === "word");
 
+/** The words without the targets of redirections, which are what a program gets. */
+const withoutTargets = (words: Word[]) => words.filter((word) => !word.target);
+
 /** Programs that run a command that their words name, and words of the shell that come before a command. */
-const RUNS_ANOTHER = new Set(["env", "command", "exec", "builtin", "eval", "source", ".", "xargs", "sudo", "doas", "nohup", "nice", "time", "timeout", "gtimeout", "stdbuf", "caffeinate", "script", "watch", "parallel", "find", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "osascript", "if", "then", "else", "elif", "do", "while", "until", "!", "{", "coproc", "select", "function"]);
+const RUNS_ANOTHER = new Set(["env", "command", "exec", "builtin", "eval", "source", ".", "xargs", "sudo", "doas", "nohup", "nice", "time", "timeout", "gtimeout", "stdbuf", "caffeinate", "script", "watch", "parallel", "find", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "osascript", "if", "then", "else", "elif", "do", "while", "until", "!", "{", "coproc", "select", "function", "trap"]);
 
 /** Those of RUNS_ANOTHER that are words of the shell, by which the command after them starts, as after a `(`. */
 const SHELL_WORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
@@ -429,7 +450,8 @@ function shellWordsBefore(words: Word[]): number {
  * no later word can start another command, as one can after a word that opens or
  * closes a group. After a word of the shell, such a command is judged only from
  * its words as they are written. RUNS_ANOTHER would read them again without
- * their quotes, and so refuse `do git grep "a$f"`.
+ * their quotes, and so refuse `do git grep "a$f"`. The words are to be without
+ * the targets of redirections, one of which could be called `git`.
  */
 function onlySearches(words: Word[]): boolean {
   if (words[0] === undefined || path.basename(words[0].text) !== "git") return false;
@@ -468,7 +490,7 @@ function couldBe(raw: string, names: string[]): boolean {
 
 /** What the command in the words is, or null when it is none that the guard has a word on. */
 function kindOf(written: Word[]): Kind | null {
-  const after = written.slice(shellWordsBefore(written));
+  const after = withoutTargets(written.slice(shellWordsBefore(written)));
   const words = onlySearches(after) ? after : written;
   // A `{` of its own opens a group, whose first command is the words after it, as after a `(`. It isn't left to `RUNS_ANOTHER`, which would take each argument for a command too, and so refuse `{ echo "$HOME"; }`.
   let start = 0;
@@ -502,7 +524,10 @@ const judged = new Map<string, boolean>();
 /** What `gitReadsOf` said of each command, by whether a command before it may have moved, so that each is read once. */
 const readsSaid = new Map<string, string | null>();
 
-/** How many characters `isGuarded` and `gitReadsOf` may still be given for the command that `judge()` is given, which it sets. A command can name commands within commands, as a wrapper of quoted words, which the guard reads again at each level, so no shape of its words could take more of the guard's time than this. Past it, `isGuarded` says yes to all, `gitReadsOf` refuses, and `judge()` refuses the command, and says why. A guard that answers too late can't say why, and before Claude Code v2.1.295 it refuses nothing. */
+/** What `outside` said of each path, since asking the disk is slow and a command can name one many times. */
+const outsideSaid = new Map<string, boolean>();
+
+/** How many characters `isGuarded`, `gitReadsOf` and `gitReadsAfter` may still be given for the command that `judge()` is given, which it sets. A command can name commands within commands, as a wrapper of quoted words, which the guard reads again at each level, so no shape of its words could take more of the guard's time than this. Past it, `isGuarded` says yes to all, the other two refuse, and `judge()` refuses the command, and says why. A guard that answers too late can't say why, and before Claude Code v2.1.295 it refuses nothing. */
 let budget = Infinity;
 
 /** What `judge()` lets the guard read again of a command of this length: a few times the command itself, and enough for every command that an agent writes. */
@@ -591,13 +616,18 @@ function realPath(from: string, written: string): string | null {
 function outside(word: Word, place: Place, cwd: string): boolean {
   if (/[$`]/.test(word.raw) || word.inner.length > 0 || /[*?[]/.test(word.raw) || /\{[^}]*(,|\.\.)[^}]*\}/.test(word.raw)) return true;
   if (word.text.startsWith("/") || word.text.startsWith("~")) return true;
-  try {
-    const root = realpathSync(place.folder);
-    const real = realPath(cwd, word.text);
-    return real === null || (real !== root && !real.startsWith(`${root}${path.sep}`));
-  } catch {
-    return true;
+  let said = outsideSaid.get(word.text);
+  if (said === undefined) {
+    try {
+      const root = realpathSync(place.folder);
+      const real = realPath(cwd, word.text);
+      said = real === null || (real !== root && !real.startsWith(`${root}${path.sep}`));
+    } catch {
+      said = true;
+    }
+    outsideSaid.set(word.text, said);
   }
+  return said;
 }
 
 /** How a command is read. */
@@ -615,8 +645,9 @@ interface Reading {
 }
 
 /** Why a git command, in its words after `git` and its redirections, could read a file outside the card's folder, or null when it can't. */
-function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, { moved, unquoted }: Reading): string | null {
+function gitReadsIn(words: Word[], redirs: Redir[], place: Place, cwd: string, { moved, unquoted }: Reading): string | null {
   if (redirs.some((redir) => redir.text.startsWith("<") && !redir.text.startsWith("<<"))) return "git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
+  const rest = withoutTargets(words);
   const at = commandAt(rest);
   for (let i = 0; i < at; i += TAKES_NEXT.includes(rest[i]!.text) ? 2 : 1) if (ELSEWHERE.some((option) => rest[i]!.text.startsWith(option))) return `${PLAIN_GIT}.`;
   const sub = rest[at];
@@ -738,7 +769,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, { moved, unquoted 
     if (start > 0) {
       const why = gitReadsAfter(words.slice(start), redirs, place, cwd, { moved, unquoted });
       if (why !== null) return why;
-      if (onlySearches(words.slice(start))) continue;
+      if (onlySearches(withoutTargets(words.slice(start)))) continue;
     }
     const why = gitReadsBy(words, redirs, place, cwd, { moved, unquoted: unquoted || start > 0 });
     if (why !== null) return why;
@@ -753,22 +784,35 @@ function gitReads(tokens: Token[], place: Place, cwd: string, { moved, unquoted 
  * command may not start at the first of them: a redirection can come before it,
  * or in zsh a condition and a group, as in `if [[ -n x ]] { git … }`, or a word
  * such as `noglob`. So each git among them is read, and each program that runs
- * another.
+ * another, but not the target of a redirection, which is no program. Each of
+ * them has all of the words after it read, which spends the budget.
  */
 function gitReadsAfter(words: Word[], redirs: Redir[], place: Place, cwd: string, { moved, unquoted }: Reading): string | null {
-  for (let at = 0; at < words.length; at++) {
-    const name = path.basename(words[at]!.text);
-    const from = words.slice(at);
+  const start = words.findIndex((word) => !word.target);
+  let left = words.reduce((sum, word) => sum + word.raw.length + 1, 0);
+  for (const [at, word] of words.entries()) {
+    const length = left;
+    left -= word.raw.length + 1;
+    if (word.target) continue;
+    const name = path.basename(word.text);
     if (name === "git" || (RUNS_ANOTHER.has(name) && !SHELL_WORDS.has(name))) {
-      // A later `git` with none of the commands in READS after it may be no command, as in `grep git < README.md`.
-      const given = at === 0 || from.some((word) => Object.hasOwn(READS, word.text)) ? redirs : [];
-      const why = gitReadsBy(from, given, place, cwd, { moved, unquoted });
+      budget -= length;
+      if (budget < 0) return TOO_MANY;
+      const from = words.slice(at);
+      const why = gitReadsBy(from, at === start || readsByName(from) ? redirs : [], place, cwd, { moved, unquoted });
       if (why !== null) return why;
-      if (at === 0 && onlySearches(words)) return null;
+      if (at === start && onlySearches(withoutTargets(from))) return null;
     }
-    if (moves(words[at]!)) moved = true;
+    if (moves(word)) moved = true;
   }
   return null;
+}
+
+/** Whether a later `git` has one of the commands in READS right after it, but for git's own options. Another may be no command but a word, as in `grep -e git -e merge < README.md`, whose `-e` is no option of git. */
+function readsByName(words: Word[]): boolean {
+  const rest = withoutTargets(words).slice(1);
+  const at = commandAt(rest);
+  return rest[at] !== undefined && Object.hasOwn(READS, rest[at].text) && !rest.slice(0, at).some((word) => /^-[^-pP]/.test(word.text));
 }
 
 /** gitReads of the words and redirections of one command. */
@@ -780,9 +824,13 @@ function gitReadsBy(words: Word[], redirs: Redir[], place: Place, cwd: string, r
   if (name === "git") return first > 0 ? `${PLAIN_GIT}.` : gitReadsIn(rest, redirs, place, cwd, reading);
   if (!RUNS_ANOTHER.has(name)) return null;
   if (WORDS_FROM_ELSEWHERE.has(name) && rest.some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${name}, which gives it words that hive can't see.`;
-  for (const text of runBy(rest)) {
-    const why = gitReadsOf(text, place, cwd, reading);
-    if (why !== null) return why;
+  // Read with the targets of redirections, since a program can take commands from one, as in `sh <<< 'git …'`, and without them, since they are none of the words that it runs.
+  const plain = withoutTargets(rest);
+  for (const each of plain.length < rest.length ? [rest, plain] : [rest]) {
+    for (const text of runBy(each)) {
+      const why = gitReadsOf(text, place, cwd, reading);
+      if (why !== null) return why;
+    }
   }
   return null;
 }
@@ -947,6 +995,7 @@ export function judge(input: { command?: unknown; dangerouslyDisableSandbox?: un
   if (typeof command !== "string") return null;
   judged.clear();
   readsSaid.clear();
+  outsideSaid.clear();
   budget = budgetFor(command.length);
   let tokens: Token[];
   try {
