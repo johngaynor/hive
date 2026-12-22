@@ -1,6 +1,6 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { git } from "../../src/git/git.ts";
 import { holdOf, saveRun } from "../../src/card/run-file.ts";
@@ -8,7 +8,7 @@ import { pass } from "../../src/watch/watch.ts";
 import { makeWorktree, worktreesOf } from "../../src/git/worktree.ts";
 import { didOf, ghPull, leaveSpace, newRun } from "../fake-claude.ts";
 import type { Told } from "../fake-claude.ts";
-import { BRANCH, FIRST, GITHUB, LINEAR, LOGIN, MERGED, NEXT, ORDERS, chain, handoff, mergedOf, opened, runFile } from "../fake-watch.ts";
+import { BRANCH, FIRST, GITHUB, LINEAR, LOGIN, MERGED, NEXT, ORDERS, chain, handoff, mergedOf, opened, writeRun } from "../fake-watch.ts";
 import type { Chained } from "../fake-watch.ts";
 
 /** Has a card in the repo already that started from issue 13, or from the one with this number, when that was called `title`. */
@@ -38,7 +38,7 @@ const LEFT: [what: string, differs: Partial<Told>, reason: (tracker: Chained) =>
   ["is in another team or repo", { team: "other" }, ({ place }) => `it is in another ${place}`],
   ["has a card", {}, () => "it has a card already", cardBefore("Next card")],
   ["has a card from before it was renamed", {}, () => "it has a card already", cardBefore("What it was called")],
-  ["has a card whose run is damaged", {}, () => "it has a card already", (checkout, tracker) => writeFileSync(runFile(cardBefore("What it was called")(checkout, tracker)), "{}")],
+  ["has a card whose run is damaged", {}, () => "it has a card already", (checkout, tracker) => writeRun(cardBefore("What it was called")(checkout, tracker), "{}")],
 ];
 
 for (const [what, differs, reason, before = () => {}, linearOnly] of LEFT) {
