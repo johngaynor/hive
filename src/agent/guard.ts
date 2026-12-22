@@ -569,19 +569,38 @@ function bracesFrom(words: Word[], from: number, last: number): boolean {
   return words.slice(from, at + 1).some((word) => word.braces);
 }
 
-/** Where the first word is that has the words after it read again as a command, by the shell or, for `-S` of env, by env, or -1: a quoted text among them can then name git in ways that only that reading shows, as in `eval '"git"' …`. */
-function readsAgain(words: Word[]): number {
-  const env = words.findIndex((word) => path.basename(word.text) === "env");
-  return words.findIndex(({ text }, at) => text === "eval" || /^(.*\/bin\/)?(watch|parallel)$/.test(text) || (env >= 0 && at > env && /^(-\w*S|--s)/.test(text)));
+/** Programs that take a command as text, which can name git in ways that only another reading shows, as in `eval '"git"' …` or `sh -c 'true;git …'`. With `-S`, env does too. */
+const TAKES_TEXT = new Set(["eval", "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "script", "osascript", "watch", "parallel"]);
+
+/** Whether the env at `at` has an option that could be `-S`. Those after git are git's own, but for a git right after an option, which could be its value. */
+function splitsText(words: Word[], at: number): boolean {
+  for (let i = at + 1; i < words.length; i++) {
+    const { text } = words[i]!;
+    const name = path.basename(text);
+    if (/^(-\w*S|--s)/.test(text)) return true;
+    if (name === "env" || (name === "git" && !words[i - 1]!.text.startsWith("-"))) return false; // Another env is asked for itself.
+  }
+  return false;
 }
 
-/** Whether a git behind a program in RUNS_ANOTHER, which the words start with, has such a brace expansion. It goes by the words as they were written, since `runBy` joins them without their quotes, which can hide one, as in `--{file=x,date='a b'}`. Where they are read again, any brace expansion counts once `git` is anywhere in their texts, since no shape of a quoted text can be relied on there. */
+/**
+ * Whether a git behind a program in RUNS_ANOTHER, which the words start with,
+ * has such a brace expansion. It goes by the words as they were written, since
+ * `runBy` joins them without their quotes, which can hide one, as in
+ * `--{file=x,date='a b'}`. Behind a program that takes a command as text, any
+ * brace expansion counts once `git` is anywhere in the words, whatever is
+ * around it. That refuses some commands that run no git, since telling them
+ * apart would take reading the text as that program does.
+ */
 function bracesBehind(words: Word[]): boolean {
   const last = words.findLastIndex((word) => word.braces);
   if (last < 0) return false;
   if (words.some((word, at) => path.basename(word.text) === "git" && bracesFrom(words, at + 1, last))) return true;
-  const again = readsAgain(words);
-  return again >= 0 && last >= again && words.slice(again).some((word) => /(^|[^\w.-]|^-\w*S)git([^\w.-]|$)/i.test(word.text.replace(/['"\\\n]/g, "")));
+  const program = words.findIndex((word, at) => {
+    const name = path.basename(word.text);
+    return TAKES_TEXT.has(name) || (name === "env" && splitsText(words, at));
+  });
+  return program >= 0 && last >= program && words.some((word) => /git/i.test(word.text.replace(/\\\n|['"\\]/g, "")));
 }
 
 /** Why a git command, in its words after `git` and its redirections, could read a file outside the card's folder, or null when it can't. */
