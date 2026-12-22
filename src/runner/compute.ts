@@ -224,7 +224,7 @@ function dollars(amount: number): string {
 }
 
 /** Lines the names up on the left, and the numbers on the right. */
-function table(rows: string[][]): string {
+export function table(rows: string[][]): string {
   const widest = Math.max(...rows.map(([name = ""]) => name.length));
   return rows.map(([name = "", ...cells]) => (name.padEnd(widest) + cells.map((cell) => cell.padStart(10)).join("")).trimEnd()).join("\n");
 }
