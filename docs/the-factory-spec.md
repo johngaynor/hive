@@ -442,7 +442,7 @@ A worker's `extends` has the same four as a blueprint's, as in `workers/reviewer
 1. **One in `hive-factories`,** with the change and its tests. Once it has merged, no card of hive's goes another way yet.
 2. **One in hive,** which puts the 40-character SHA of the merged commit in `source` of both import files. `test/factory/factory.test.ts` fails when the two name different commits.
 
-- **The cards that start after the second has merged,** and hive's checkout has it, go through the changed factory. A card under way [stays with the folder that it started with](#the-expanded-factory).
+- **A card that starts after the second has merged,** and hive's checkout has it, goes through the changed factory, unless a card that started before leads to it. A card under way [stays with the folder that it started with](#the-expanded-factory), and so do its sub-issues and what its merge starts, also when they start later.
 - **The second merges by itself for now,** once its checks pass, since `automerge-except` is commented out in hive's `hive.yaml`. Once `factories/` is listed there again, [it waits for you to merge it](merging-without-you.md#merging-without-you).
 
 ## Moving to a newer version

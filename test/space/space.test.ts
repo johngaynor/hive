@@ -8,6 +8,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
+import { readImports } from "../../src/factory/imports.ts";
 import { factoryOf, hasSeveralRepos, reposOfSpaces } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
 import { NOTHING_LOGGED } from "../../src/card/log-summary.ts";
@@ -16,6 +17,7 @@ import { lockWatch } from "../../src/watch/file.ts";
 import { DEFAULT, DOCS, clonedRepo, fakeClaude, inSpace, linkSecondRepo, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { FACTORY, asks, hive } from "../fake-cli.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { unfetchShipped } from "../factory/shipped-shared.ts";
 import "../leftovers.ts";
 
 const SPACES = path.join(homedir(), ".hive/spaces");
@@ -103,6 +105,14 @@ const UNUSABLE: [what: string, make: (t: TestContext, checkout: string) => void,
       "The factory default that the space names is the space's own, and hive uses none of its own in its place.\n",
       `\n${SPACES}/acme/factories/default can't be used:\n- factory.yaml: `,
     ],
+  ],
+  [
+    "what hive's own factory that it names imports can't be fetched",
+    (t, checkout) => {
+      inSpace(t, checkout);
+      unfetchShipped(t);
+    },
+    () => [`${DEFAULT} can't be used:\n- imports/base.yaml: git couldn't fetch ${readImports(DEFAULT).imports[0]!.commit} of johngaynor/hive-factories: `],
   ],
 ];
 
