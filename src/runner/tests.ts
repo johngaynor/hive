@@ -20,7 +20,7 @@ import { HIVE } from "../git/code.ts";
 import { countUse } from "./compute.ts";
 import type { Use } from "./compute.ts";
 import { HiveError, saidBy } from "../error.ts";
-import { readFactory } from "../factory/factory.ts";
+import { factoryFor } from "../card/run-factory.ts";
 import { failedPart, forAgent } from "./failed.ts";
 import { noteInUse } from "./in-use.ts";
 import { hidden } from "../agent/hidden.ts";
@@ -108,7 +108,7 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
   if (routine !== null) return testForRoutine(checkout, routine);
   const run = readRun(checkout);
   const inStep = run !== null && isLocked(checkout);
-  const factory = inStep ? readFactory(run.factory) : undefined;
+  const factory = inStep ? factoryFor(run) : undefined;
   const step = inStep ? position(factory!, run).next : undefined;
   // The stack is on this Mac, so the tests have to be too. Both are asked, so that a file that the agent writes at a step with none doesn't count.
   const services = step !== undefined && factory!.steps[step]?.services !== "none" && existsSync(path.join(checkout, SERVICES_FILE)) ? servicesEnv(checkout) : null;
@@ -153,7 +153,7 @@ function shardsOf(checkout: string): number | null {
   try {
     return readTestShards(checkout);
   } catch (error) {
-    console.error(`The tests run as one, since hive can't tell whether to run them in shards: ${saidBy(error)}`);
+    console.error(plain(`The tests run as one, since hive can't tell whether to run them in shards: ${saidBy(error)}`));
     return null;
   }
 }
@@ -172,7 +172,7 @@ async function shardsNow(most: number): Promise<number | null> {
   try {
     stands = await standsHere();
   } catch (error) {
-    console.error(`The tests run as one, since the dispatcher can't say which machines are free: ${saidBy(error)}`);
+    console.error(plain(`The tests run as one, since the dispatcher can't say which machines are free: ${saidBy(error)}`));
     return null;
   }
   if (stands === null) return null;

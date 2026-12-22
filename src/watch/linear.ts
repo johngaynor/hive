@@ -6,7 +6,8 @@
 import path from "node:path";
 import { beginAgain, replyToQuestion, settleQuestion, statusTypesOf, whoMovedToTodo } from "../card/card.ts";
 import { sourceOf } from "../card/source.ts";
-import { END, readFactory } from "../factory/factory.ts";
+import { END } from "../factory/factory.ts";
+import { factoryFor } from "../card/run-factory.ts";
 import { stopFromLinear } from "../card/hold.ts";
 import { noteDid } from "../card/log.ts";
 import { answerGate, resumeRun } from "../card/run.ts";
@@ -140,7 +141,7 @@ async function answerFrom(watch: Watch, card: Worktree, run: Run, reply: string,
   if (typeof free === "string") return free;
   let lines: string[];
   try {
-    answerGate(readFactory(run.factory), run, reply);
+    answerGate(factoryFor(run), run, reply);
     lines = await settleQuestion(run);
     saveRun(run);
   } catch (error) {
@@ -199,7 +200,7 @@ async function goOnFromTodo(watch: Watch, card: Worktree, run: Run, stop?: Abort
   if (typeof free === "string") return free;
   let runs: boolean;
   try {
-    const { next, gate, slices } = position(readFactory(run.factory), run);
+    const { next, gate, slices } = position(factoryFor(run), run);
     runs = gate === undefined && (next !== END || slices !== undefined);
     if (runs) {
       run.byWatch = true; // So that the next watch carries it on when this one is stopped.
