@@ -50,9 +50,11 @@ import { lock } from "../lock.ts";
 import { readRun } from "../card/run-file.ts";
 import { asArgument, heldText, isHeldIn, isOffIn, keepHeld, namesIn, offText } from "./off.ts";
 import { hasShown, noteShown, readShown, toolsIn } from "./shown.ts";
-import { inTierOrder, tierIn, tierLines, tiersText } from "./tiers.ts";
+import { inTierOrder, isOf, tierIn, tierLines, tiersText } from "./tiers.ts";
 import { pricesIn, pricesText } from "./prices.ts";
 import { costOf, openTimes } from "./rented.ts";
+import { openScaler } from "./scaler.ts";
+import type { Facts, WorkerFact } from "./scaler.ts";
 
 const OWN_WORKER = path.join(import.meta.dirname, "own-worker.ts");
 
@@ -108,6 +110,8 @@ export interface Told {
   listening?: (port: number, address: string | null) => void;
   /** How a worker stands now, or what became of it. A worker may have written some of it. */
   says?: (text: string) => void;
+  /** It has looked whether to rent machines, and any that it rented then are launched. `leaving` are the names of those that it is giving back. */
+  looked?: (leaving: string[]) => void;
 }
 
 /** Notes one thing that the dispatcher did, for Herdr: the card, checkout or machine it is about, and what, of which only the first line counts. A worker may have written some of it. */
@@ -226,6 +230,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
           desk.lookHeld();
           desk.lookTiers();
           desk.lookPrices();
+          desk.lookRented();
         }, LOOK);
         on.listening?.(own, address);
         if (!stop.aborted) await once(stop, "abort");
@@ -235,6 +240,7 @@ export async function dispatch(port: number, on: Told, stop: AbortSignal, { hold
         record(shownName(OWN), "The dispatcher stopped"); // With the lock still held, so that no other one writes there.
       } finally {
         close(); // Also when only one of them could listen, or it would keep this process going.
+        await desk.rentsNoMore(); // New code in this same process would take a lock that is left for another hive's.
       }
     } finally {
       clearInterval(looking); // It can't ask the queue from here on.
@@ -316,8 +322,12 @@ interface Desk {
   lookTiers: () => void;
   /** Reads again the price of each rented machine, and brings the times that the workers are up to now. */
   lookPrices: () => void;
+  /** Rents machines at AWS or gives them back when it is time to look, by the level that the user set. It doesn't wait for that. */
+  lookRented: () => void;
   /** Does nothing more, and leaves every run as it is. */
   close: () => void;
+  /** Waits until the renting and giving back that went on has ended, which close stops. */
+  rentsNoMore: () => Promise<void>;
 }
 
 /** The addresses from which only this computer itself can reach it, as node gives them. They are compared as text, since one that can't be parsed must not end the dispatcher. */
@@ -729,6 +739,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       for (const { run } of takes.values()) queue.renew(run, now + lease);
       for (const standing of workers.values()) standing.heard = now;
       for (const run of [...runs.values(), ...over.values()]) run.alone = now;
+      scaler.slept();
       return;
     }
     for (const [id, run] of [...runs, ...over]) {
@@ -812,6 +823,35 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     const cant = whyOf(name, why);
     return { name, state: isGone || cant !== null ? "unreachable" : "idle", why: cant, isOff: false, ...place, since, checkout: null };
   };
+
+  /** What renting goes by, or null while a hive test may only not be back since the start. */
+  const rentFacts = (): Facts | null => {
+    if (closed || missing.size > 0) return null;
+    const busy = new Set([...takes.values()].map(({ worker }) => worker));
+    const taken = new Set([...takes.values()].map(({ run }) => run));
+    const asking = [...new Set(free.map(({ worker }) => worker))];
+    const getsNone = (worker: string) => isOff(worker) || isHeld(worker);
+    const priceOf = pricesNow === null ? () => null : pricesIn(pricesNow);
+    const own = asking.filter((worker) => !getsNone(worker) && priceOf(worker) === null);
+    const standsAs = (name: string, why: string | null): WorkerFact["stands"] => {
+      if (busy.has(name)) return "busy";
+      if (getsNone(name) || why !== null) return "unable";
+      return asking.includes(name) ? "free" : "starting";
+    };
+    return {
+      runs: [...runs].map(([id, run]) => ({
+        of: run.shard === "" ? String(id) : JSON.stringify([run.agent, run.checkout]), // The shards of one run have these in common.
+        isTaken: taken.has(id),
+        isWanted: run.to !== null,
+        hasFree: own.some((worker) => !isRuledOut(run, worker)),
+        isRuledOut: (worker) => isRuledOut(run, worker),
+      })),
+      workers: [...workers].flatMap(([name, standing]) => (name !== OWN && (busy.has(name) || isThere(standing)) ? [{ name, stands: standsAs(name, standing.why), since: standing.since }] : [])),
+      getsNone: (name) => isOff(name) || held.some((one) => isOf(one, name)),
+    };
+  };
+  const scaler = openScaler(rentFacts, says, on.looked);
+  let rentsNoMore = Promise.resolve();
 
   return {
     handIn: async (request, to, query) => {
@@ -981,7 +1021,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     tellState: (to) => {
       dropNamesakes();
       lookPrices(); // So that it has a price that was just set.
-      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: queue.order().flatMap((id) => runs.get(id)?.checkout ?? []), rentedCost: times.cost(Date.now()) };
+      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: queue.order().flatMap((id) => runs.get(id)?.checkout ?? []), rentedCost: times.cost(Date.now()), renting: scaler.state() };
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
     },
     purge: (to, query) => {
@@ -1034,11 +1074,14 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       settle();
     },
     lookPrices,
+    lookRented: scaler.look,
+    rentsNoMore: () => rentsNoMore,
     close: () => {
       if (closed) return;
       lookPrices();
       times.keep(); // Up to this moment, from which the next dispatcher counts.
       closed = true;
+      rentsNoMore = scaler.stop();
       stopTicking();
       clearTimeout(waitForBack);
       for (const { done } of [...free]) done();

@@ -40,15 +40,15 @@ export function isHeldIn(names: string[], worker: string): boolean {
 }
 
 function saveNames(file: "off" | "held", names: string[]): string {
-  const text = names.map((name) => `${name}\n`).join("");
+  const text = names.map((name) => `${name.replace(/^[#\\]/, "\\$&")}\n`).join("");
   hiveFolder("dispatcher");
   save(dispatcherFile(file), text);
   return text;
 }
 
-/** The names in that text, with blank lines and those that start with # passed over. */
+/** The names in that text, with blank lines and those that start with # passed over. A worker can choose a name that starts with #, so saveNames puts a \ before that one, and before one that starts with \. */
 export function namesIn(text: string): string[] {
-  return text.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"));
+  return text.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#")).map((line) => line.replace(/^\\/, ""));
 }
 
 /** Whether the worker of that name is one of those names, such as of the machines that are switched off, whichever user it has. */
