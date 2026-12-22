@@ -8,7 +8,8 @@
 // each link in the space's repos/: its name, its label in Linear when the space has
 // several repos, its Linear team, whether a watch runs for it, and its main folder,
 // or in red why it can't be used. It takes no click either. space.ts leaves out a
-// link whose name starts with a dot when it leads to no repo. Designs has the link
+// link whose name starts with a dot when it leads to no repo. Under them is a box
+// for a repo's main folder, and a button Add. Designs has the link
 // on claude.ai that the space names for each kind of design, and when its files
 // were saved from there, or in red why they, or the space's hive.yaml, can't be
 // read or used.
@@ -19,6 +20,11 @@
 // by when there is no such name. This works out nothing about spaces. It only
 // says which one to read, and draws what that says.
 //
+// Add has repo.ts say what adding the repo would change, and shows that under the
+// box: a look, with Apply, which has repo.ts make that change, and Cancel. The tab
+// then reads the space again at once. Why hive refuses shows in the look's place.
+// Leaving the tab, or going to another space, closes the look.
+//
 // What main.js last read can still be of the Herdr space before, so until it has
 // looked at this one, the tab says Looking…. A read that fails says why in red,
 // over what the tab showed last, but only in the same Herdr space.
@@ -27,10 +33,11 @@
 // starts, and with no space there is New space…: the Factories tab's buttons,
 // which factories.js draws, and which start the same chats.
 import { div } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { Input, InputState, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
 import { here as chatHere } from "./chat.js";
 import { panel } from "./dashboard.js";
+import { BLINK_MS, button } from "./dropdown.js";
 import { ChatStarter, changeButton, current, fixButton, newSpaceButton } from "./factories.js";
 import { seen } from "./seen.js";
 import { tag } from "./switch.js";
@@ -47,6 +54,11 @@ const NO_SPACE = "This folder is in no hive space.";
 const NO_REPOS = "No repos.";
 const NO_TEAM = "no team";
 const ELSEWHERE = "it is on another computer";
+const NEEDS_LABEL = "Each Linear issue then needs the label of its repo to start from Todo:";
+const NOTHING_CHANGED = "Nothing was changed.";
+const START_AGAIN = "A running hive watch of these repos has to be started again.";
+/** How adding a repo stands at first: no look open, no repo.ts that runs, whose square is `faint` for half of each blink, and nothing changed yet. */
+const AT_REST = { look: null, busy: null, faint: false, changed: false };
 // A factory's, a repo's or a design's row, as the design system's CardRow has one that doesn't open: `row-height` high
 // at least, with `radius-control` corners and `space-2_5` between its parts. Its name is `ui` in `fg-2`, its words
 // `ui-sm-semibold` and the lines under it `ui-xs`, and a design's link and state `ui-sm` in `fg-3`.
@@ -84,7 +96,11 @@ const BROKEN = {
   designsProblem: "/Users/you/.hive/spaces/web/hive.yaml can't be used:\n- hive doesn't know the design logo, only system and prototypes\nPut it right there. hive reads it again each time.",
 };
 const UNREAD = "hive can't read your spaces: EACCES: permission denied, scandir '/Users/you/.hive/spaces'";
-// Each is what the tab knows, the Herdr space's folder and whether that is on another computer, and why the last chat couldn't start, if so.
+const MADE = { hiveYaml: { removed: [], added: [] }, links: { made: [{ link: "repos/shop", to: "/Users/you/code/shop" }], removed: [] } };
+const LOOK = { space: "api", folder: "~/code/shop", change: { ...MADE, repoLabels: ["Repo/api", "Repo/docs", "Repo/shop", "Repo/web"] } };
+const EVERY_CHANGE = { ...LOOK, change: { links: { ...MADE.links, removed: [{ link: "repos/old", to: `/Users/you/code/${"a-long-folder-".repeat(12)}` }] }, hiveYaml: { removed: ["factory: small"], added: ["factory: default"] } } };
+const REFUSED = { ...LOOK, why: "The repo of the space api can't be changed, since the repo /Users/you/code/shop is in the space web already, and no card starts in a repo that is in more than one:\n  /Users/you/.hive/spaces/web" };
+// Each is what the tab knows, the Herdr space's folder and whether that is on another computer, why the last chat couldn't start, if so, and how adding a repo stands, where that isn't as at first.
 const SAMPLES = [
   [{}],
   [{ space: API }],
@@ -100,17 +116,24 @@ const SAMPLES = [
   [{ space: { ...API, repos: ONE_REPO } }],
   [{ space: { ...API, repos: [] } }],
   [{ space: { ...API, repos: [], reposProblem: "EACCES: permission denied, scandir '/Users/you/.hive/spaces/api/repos'" } }],
+  [{ space: API }, undefined, undefined, { busy: "look" }],
+  [{ space: API }, undefined, undefined, { look: LOOK }],
+  [{ space: API }, undefined, undefined, { look: LOOK, busy: "apply", faint: true }],
+  [{ space: API }, undefined, undefined, { look: EVERY_CHANGE }],
+  [{ space: API }, undefined, undefined, { look: REFUSED }],
+  [{ space: API }, undefined, undefined, { look: { ...LOOK, why: "EIO: i/o error, symlink", unsure: true } }],
+  [{ space: API }, undefined, undefined, { changed: true }],
 ];
 
-export function samples(t) {
-  return SAMPLES.map(([known, at = { folder: "/code/api", away: false }, problem = null], i) =>
-    div().id(`space-sample-${i}`).w(720).h(known.space ? 800 : 120).flex_none().child(page(t, `space-sample-${i}-view`, known, { ...at, problem, change: () => {} })));
+/** The folder that Add takes what is `typed` for, or null when that is blank, and Add does nothing. */
+export function folderIn(typed) {
+  return typed.trim() || null;
 }
 
-/** What space.ts says of the space called `name`, or that `folder` is in, or `{ problem }` when it couldn't be read. */
-async function take(name, folder) {
+/** What the mod's `script` prints when it is given `args`, or `{ problem }` with why it failed. */
+async function saidBy(script, ...args) {
   try {
-    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/space.ts`, name, folder]);
+    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/${script}`, ...args]);
     if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
     return JSON.parse(stdout);
   } catch (error) {
@@ -141,13 +164,108 @@ export class SpaceView {
   /** The space and the tab that this was last drawn over, and how often a view had been asked for by then. */
   over = {};
   chats = new ChatStarter();
+  /**
+   * How adding a repo stands: the `look` that is open, or null, which script runs, as `busy`, "look" for a dry run or
+   * "apply", or null, whether the square of its button is `faint` then, and whether a repo was added since the tab was
+   * opened, as `changed`. A look has the `space` and the `folder` that repo.ts was given, and the `change` that it gave, or
+   * `why` it gave none, and whether that leaves it `unsure` that nothing was changed.
+   */
+  add = AT_REST;
+  /** The Herdr space that `add` is of. */
+  addOf = null;
+  /** How often `add` was put back to rest. What a script says that began before the last time isn't shown. */
+  rests = 0;
+  /** How many changes have ended. A read that began before the last of them did may have the old repos. */
+  changes = 0;
 
   constructor(cx) {
+    this.box = InputState.new({ placeholder: "Main folder of a repo" }); // It can't be made while drawing.
     if (checking()) return;
     cx.timer.every(READ_MS, (cx) => {
-      this.open = shown() === PART;
+      this.note();
       this.look(cx);
     });
+    cx.timer.every(BLINK_MS, (cx) => this.blink(cx));
+  }
+
+  /** What `herdr-app check` draws: the tab for each of SAMPLES. */
+  samples(t) {
+    return SAMPLES.map(([known, at = { folder: "/code/api", away: false }, problem = null, add = {}], i) =>
+      div().id(`space-sample-${i}`).w(720).h(known.space ? 800 : 120).flex_none().child(page(t, `space-sample-${i}-view`, known, { ...at, problem, change: () => {} }, this.adding({ ...AT_REST, ...add }))));
+  }
+
+  /** Turns the square of a button at work faint or back, only while repo.ts runs and the tab can be seen, since a redraw draws the whole window again. */
+  blink(cx) {
+    if (this.add.busy === null || shown() !== PART || window()?.visible === false) return;
+    this.add = { ...this.add, faint: !this.add.faint };
+    cx.notify();
+  }
+
+  /** Notes whether the tab shows. Once it is left, or shows another Herdr space, the look and the line after a change are gone. */
+  note() {
+    this.open = shown() === PART;
+    const { id } = where();
+    if (!this.open || id !== this.addOf) this.rest();
+    this.addOf = id;
+  }
+
+  /** Closes the look and drops the line after a change, but not that repo.ts runs. */
+  rest() {
+    this.add = { ...AT_REST, busy: this.add.busy };
+    this.rests += 1;
+  }
+
+  /** Looks at what adding the folder in the box to the space that shows would change, in place of a look that is open. */
+  lookAt(cx) {
+    const folder = folderIn(this.box.value());
+    const { of, space } = this.known;
+    if (this.add.busy !== null || folder === null || !space || of !== where().id) return;
+    this.add = { ...this.add, look: null };
+    this.run("look", { space: space.name, folder }, cx);
+  }
+
+  /** Makes the change of the look that is open, whatever is in the box by now. */
+  apply(cx) {
+    const { busy, look } = this.add;
+    if (busy === null && look?.change !== undefined) this.run("apply", look, cx);
+  }
+
+  /** Closes the look, but not while its change is made. */
+  close(cx) {
+    if (this.add.busy !== null) return;
+    this.add = { ...this.add, look: null };
+    cx.notify();
+  }
+
+  /** Has repo.ts look at the change of `look`, or make it when `busy` is "apply", and shows what it says, unless the tab was left meanwhile. After "apply", it reads the space again at once. */
+  run(busy, look, cx) {
+    const { rests } = this;
+    const { space, folder } = look;
+    this.add = { ...this.add, busy, faint: false };
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const said = await saidBy("repo.ts", space, folder, ...(busy === "apply" ? ["--apply"] : []));
+      const why = said.refused ?? said.problem;
+      this.note();
+      this.add = { ...this.add, busy: null, faint: false };
+      if (rests === this.rests) {
+        if (why !== undefined) this.add.look = { space, folder, why, unsure: busy === "apply" && said.refused === undefined };
+        else if (busy === "look") this.add.look = { space, folder, change: said };
+        else this.add = { ...this.add, look: null, changed: true };
+      }
+      if (busy === "apply") {
+        if (why === undefined && folderIn(this.box.value()) === folder) this.box.set_value(""); // Not over what was typed meanwhile.
+        this.changes += 1;
+        this.busy = false;
+        this.look(cx);
+      }
+      cx.notify();
+    });
+  }
+
+  /** What the section Repos needs to draw how adding a repo stands, as `add` has it. */
+  adding(add) {
+    return { ...add, box: this.box, lookAt: (cx) => this.lookAt(cx), apply: (cx) => this.apply(cx), close: (cx) => this.close(cx) };
   }
 
   /** Reads the space while the tab shows, one read at a time, and draws it again when it has changed. */
@@ -157,8 +275,10 @@ export class SpaceView {
     this.busy = true;
     const key = JSON.stringify([id, ask]);
     this.read = key;
+    const { changes } = this;
     cx.spawn(async (cx) => {
-      const { space, problem } = await take(...ask);
+      const { space, problem } = await saidBy("space.ts", ...ask);
+      if (changes !== this.changes) return; // Another read goes on in its place, or the next one is to come.
       this.busy = false;
       const now = where();
       if (JSON.stringify([now.id, now.ask]) !== key) {
@@ -166,6 +286,7 @@ export class SpaceView {
         return this.look(cx);
       }
       const before = JSON.stringify(this.known);
+      if (problem === undefined && space?.name !== this.known.space?.name) this.rest(); // The look is of the space that showed before.
       this.known = problem === undefined ? { of: id, space } : { ...(this.known.of === id ? this.known : {}), of: id, problem };
       if (JSON.stringify(this.known) !== before) cx.notify(); // A redraw draws the whole window again.
     });
@@ -176,22 +297,22 @@ export class SpaceView {
     const now = { space: space?.id, tab: space?.tabs.find((tab) => tab.active)?.id, asked };
     const { over, open } = this;
     this.over = now;
-    this.open = shown() === PART; // It is also drawn while it doesn't show.
+    this.note(); // It is also drawn while it doesn't show.
     const { id, ask, problem } = where();
     if (this.open && over.asked === asked && over.space === now.space && over.tab !== now.tab && !closedHere(over.tab)) show("work");
     else if (!open || over.asked !== asked || JSON.stringify([id, ask]) !== this.read) this.look(cx);
     const known = this.known.of === id ? this.known : {};
-    return page(t, PART, problem === undefined ? known : { ...known, problem }, this.chats.here());
+    return page(t, PART, problem === undefined ? known : { ...known, problem }, this.chats.here(), this.adding(this.add));
   }
 }
 
-/** The whole tab. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, and `chat` what the buttons need, as factories.js has it. */
-function page(t, id, { space, problem }, chat) {
+/** The whole tab. `space` is the space as space.ts prints it, null when you are in none, or undefined before it was read, `problem` why the last read failed, if it did, `chat` what the buttons that start one need, as factories.js has it, and `add` what adding a repo needs, as SpaceView's `adding` gives it. */
+function page(t, id, { space, problem }, chat, add) {
   return v_flex().id(id).size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(12).text_color(t.muted)
     .when(problem !== undefined, (el) => el.child(div().id(`${id}-unread`).text_color(t.ansi1).child(`Couldn't read the space: ${problem}`)))
     .children(space === undefined ? (problem === undefined ? [div().child("Looking…")] : [])
       : space === null ? [div().child(NO_SPACE), h_flex().w_full().child(newSpaceButton(t, id, chat))]
-      : [spaceSection(t, id, space, chat), factorySection(t, id, space), reposSection(t, id, space), designsSection(t, id, space)])
+      : [spaceSection(t, id, space, chat), factorySection(t, id, space), reposSection(t, id, space, add), designsSection(t, id, space)])
     .when(chat.problem !== null, (el) => el.child(div().id(`${id}-chat-problem`).text_color(t.ansi1).child(chat.problem)));
 }
 
@@ -216,12 +337,47 @@ function factorySection(t, id, { uses, problem, factories }) {
     .child(v_flex().w_full().gap(2).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, each))));
 }
 
-function reposSection(t, id, { repos, reposProblem }) {
+function reposSection(t, id, { repos, reposProblem }, add) {
   return panel(t, `${id}-repos`)
     .child(title("Repos"))
     .child(reposProblem !== undefined ? div().id(`${id}-repos-unread`).text_color(t.ansi1).child(`Couldn't read the repos: ${reposProblem}`)
       : repos.length === 0 ? div().id(`${id}-no-repos`).child(NO_REPOS)
-      : v_flex().w_full().gap(2).children(repos.map((each, i) => repoRow(t, `${id}-repo-${i}`, each))));
+      : v_flex().w_full().gap(2).children(repos.map((each, i) => repoRow(t, `${id}-repo-${i}`, each))))
+    .child(addRow(t, `${id}-add`, add))
+    .when(add.look !== null, (el) => el.child(lookPart(t, `${id}-look`, add)))
+    .when(add.changed, (el) => el.child(div().id(`${id}-changed`).child(START_AGAIN)));
+}
+
+/** The box for a repo's main folder, as `field` in settings.js draws one, with the button Add beside it, which takes no click while repo.ts runs. */
+function addRow(t, id, { box, busy, faint, lookAt }) {
+  const looks = busy === "look";
+  return h_flex().w_full().gap(8).items_center()
+    .child(h_flex().id(`${id}-box`).flex_1().min_w(0).h(26).pr(3).items_center().rounded(RADIUS_CONTROL).border_1().border_color(t.input)
+      .child(Input.new(box).flex_1().min_w(0).h(24).px(8).text_size(12).text_color(t.foreground)))
+    .child(button(t, id, looks ? "Looking…" : "Add", { busy: looks, faint }, busy === null ? lookAt : undefined));
+}
+
+/** The look that is open: each link and each line of the space's hive.yaml that would change, and the labels that are then needed, with Apply and Cancel, or in red why there is no such change, with Close. */
+function lookPart(t, id, { look, busy, faint, apply, close }) {
+  const { change, why, unsure } = look;
+  const applies = busy === "apply";
+  const shut = (label) => button(t, `${id}-close`, label, { busy: false, faint }, busy === null ? close : undefined);
+  const part = v_flex().id(id).w_full().gap(4);
+  if (why !== undefined) {
+    return part.child(div().id(`${id}-why`).text_color(t.ansi1).child(why))
+      .when(!unsure, (el) => el.child(div().child(NOTHING_CHANGED)))
+      .child(h_flex().child(shut("Close")));
+  }
+  const { links, hiveYaml, repoLabels } = change;
+  const lines = [
+    ...links.made.map(({ link, to }) => `${link} → ${to}`),
+    ...links.removed.map(({ link, to }) => `${link} → ${to}, removed`),
+    ...hiveYaml.removed.map((line) => `- ${line}`),
+    ...hiveYaml.added.map((line) => `+ ${line}`),
+  ];
+  return part.children(lines.map((line) => div().w_full().text_color(t.foreground).child(line)))
+    .when(repoLabels !== undefined, (el) => el.child(div().id(`${id}-labels`).w_full().child(`${NEEDS_LABEL} ${repoLabels.join(", ")}`)))
+    .child(h_flex().gap(8).child(button(t, `${id}-apply`, applies ? "Applying…" : "Apply", { busy: applies, faint }, apply)).child(shut("Cancel")));
 }
 
 /** A link in the space's repos/: its name, its label when it has one, its Linear team and whether its watch runs, with its main folder under them, and in red which of these can't be read, or why the link can't be used. It takes no click. */

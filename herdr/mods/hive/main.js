@@ -143,9 +143,10 @@ export default class Hive extends View {
     this.busy = false;
     if (checking()) {
       this.version = "10.23.456789";
-      this.agents = new AgentsSection(cx); // It has a search box, which can't be made while drawing. Nor can that of the issues, or the settings' box.
+      this.agents = new AgentsSection(cx); // It has a search box, which can't be made while drawing. Nor can that of the issues, or the boxes of the settings and the Space tab.
       this.issues = new IssuesSection(cx);
       this.settings = new Settings(cx);
+      this.spaceTab = new SpaceView(cx); // `space` is the Herdr space that was last looked at.
       return;
     }
     applyLayout(); // The one that was chosen, which Herdr kept over a restart.
