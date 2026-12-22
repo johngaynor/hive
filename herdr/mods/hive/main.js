@@ -9,7 +9,7 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout has this mod eighteen times, and Herdr shows it once more as the settings dialog,
+// The layout has this mod nineteen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space, how hive's agents
 // are billed, whether the keys for both are set, and the layout: for the word, the Agents section, which agents.js draws, with the
 // Block Chains and Issues tabs that issues.js draws, the two parts of the Chat section, which chat.js draws, the Tests section,
@@ -21,8 +21,8 @@
 // routineview.js draws, the Services tab, which
 // services-tab.js draws, the pixel hive, which
 // pixel.js draws, the Tests view, which runs.js draws, the Machines tab, which
-// machines.js draws, the Factories tab, which factories.js draws, and the row of tabs and
-// icons that switches between those eight and your terminals, which views.js draws.
+// machines.js draws, the Rented tab, which rented.js draws, the Factories tab, which
+// factories.js draws, and the row of tabs and icons that switches between those nine and your terminals, which views.js draws.
 // The Tests view, the terminals and the pixel hive have an icon there, and the others a tab.
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
@@ -41,6 +41,7 @@ import { FactoriesView } from "./factories.js";
 import { LimitsSection } from "./limits.js";
 import { MachinesView } from "./machines.js";
 import { PixelHive, togglePixel } from "./pixel.js";
+import { RentedView } from "./rented.js";
 import { RoutinesView } from "./routineview.js";
 import { RunsView } from "./runs.js";
 import { tell } from "./seen.js";
@@ -76,6 +77,7 @@ const SECTIONS = {
   pixel: () => new PixelHive(),
   runs: (cx) => new RunsView(cx),
   machines: (cx) => new MachinesView(cx),
+  rented: (cx) => new RentedView(cx),
   factories: (cx) => new FactoriesView(cx),
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),

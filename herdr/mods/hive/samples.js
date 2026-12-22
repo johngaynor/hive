@@ -13,6 +13,7 @@ import { samples as factoriesSamples } from "./factories.js";
 import { samples as limitsSamples } from "./limits.js";
 import { samples as machinesSamples } from "./machines.js";
 import { samples as pixelSamples } from "./pixel.js";
+import { samples as rentedSamples } from "./rented.js";
 import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } from "./routineview.js";
 import { samples as runsSamples } from "./runs.js";
 import { samples as servicesSamples } from "./services.js";
@@ -42,6 +43,7 @@ export const GROUPS = {
   "services-tab": servicesTabSamples,
   runs: runsSamples,
   machines: machinesSamples,
+  rented: rentedSamples,
   factories: factoriesSamples,
   views: viewsSamples,
   bar: barSamples,
