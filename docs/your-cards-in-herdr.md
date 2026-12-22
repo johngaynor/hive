@@ -378,7 +378,7 @@ The **Rented** tab, right after Services, says what the machines that you rent f
 
 Below that line is a table with a row for each rented machine that is connected, also one that is switched off or can't take runs, so that you can compare them and tell which one to give back. The rows are by name, with `rent-2` before `rent-11`. These are its columns:
 
-- **Machine** has the light and the name of the machine's card in the Machines tab.
+- **Machine** has the light and the name of the machine's card in the Machines tab. The column is as wide as the longest name needs, up to a limit. Point at a name for all of it, with the user in front if it has one.
 - **Doing** has what it is doing and for how long, as that card does, such as `add-a-json-flag · build · 4m`, `idle · 9m`, `off · 9m`, or `unreachable · 9m` in red. It is cut off with … when it is too long. Point at it for all of it and more, such as why the machine can't take runs.
 - **An hour** has its price, such as `$0.357`, with up to 4 places after the point. Zeros at the end are left out, so a price that you set as `0.50` shows as `$0.5`, and `2.00` as `$2`.
 - **Up since** has since when it is up, by the local time, and how long that is, such as `since 17:25, 2 h 10 min`. The time has no date, also when it is of an earlier day, as in `since 17:30, 50 h 5 min`.

@@ -139,6 +139,8 @@ async function idsOver(t: TestContext, machines: object[], width?: number) {
 }
 
 const textsOf = (element: object) => drawn(element).texts.map(({ text }) => text);
+/** An element's tooltip, or undefined for none, since any name that isn't there reads as a method of the kit's. */
+const tipOf = (element: any) => ("tip" in element ? element.tip : undefined);
 
 /** Each light is as the Machines tab has it: a square in the accent colour, a hollow one, and a red diamond. */
 const LIGHTS = {
@@ -151,6 +153,7 @@ const LIGHTS = {
 const STATES: [what: string, name: string, stands: object, short: string, about: string, tip: string, light: keyof typeof LIGHTS][] = [
   ["runs a card's tests", "you@mini-1", { state: "busy", text: "a-card · build", more: "a-card · build, in /code/a-card", since: NOW - 4 * MINUTE }, "mini-1", "a-card · build · 4m", "a-card · build · 4m. a-card · build, in /code/a-card", "filled"],
   ["is idle", "mini-1", {}, "mini-1", "idle · 9m", "idle · 9m", "hollow"],
+  ["is idle, with a long name,", "ip-172-31-20-158.eu-central-1", {}, "ip-172-31-20-158.eu-central-1", "idle · 9m", "idle · 9m", "hollow"],
   ["is switched off", "mini-1", { state: "off", text: "off", more: "switched off for test runs", isOff: true }, "mini-1", "off · 9m", "off · 9m. switched off for test runs", "hollow"],
   ["can't take runs", "mini-1", { state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed" }, "mini-1", "unreachable · 9m", "unreachable · 9m. can't run the tests: just isn't installed", "alert"],
 ];
@@ -159,36 +162,50 @@ for (const [what, name, stands, short, about, tip, light] of STATES) {
     const ids = await idsOver(t, [up(name, {}, stands)]);
     const id = `rented-${name}`;
     assert.deepEqual([textsOf(ids.get(`${id}-name`)), textsOf(ids.get(`${id}-about`)), ids.get(`${id}-about`).tip], [[short], [about], tip]);
+    assert.equal(tipOf(ids.get(`${id}-name`)), name, "the whole name, also when it is cut off");
     assert.equal("color" in ids.get(`${id}-about`), light === "alert", "only what can't take runs is in red");
     LIGHTS[light](ids.get(id).kids[0].kids[0]);
   });
 }
 
-/** Each row is a price, since when the machine is up and what it has cost, and what the row says of them. */
-const FIGURES: [price: number, since: number, cost: number, says: [price: string, since: string, cost: string]][] = [
+/** Each row is a price, since when the machine is up and what it has cost, what the row says of them, and whether that is too long for its columns, so that each has it whole in a tooltip. */
+const FIGURES: [price: number, since: number, cost: number, says: [price: string, since: string, cost: string], isCut?: boolean][] = [
   [0.357, NOW - 130 * MINUTE, 0.7735, ["$0.357", "since 17:25, 2 h 10 min", "at least $0.77"]],
   [2, NOW - 59_999, 0, ["$2", "since 19:34, 0 min", "at least $0.00"]],
   [0.0125, NOW - 10 * MINUTE, 0.0021, ["$0.0125", "since 19:25, 10 min", "at least $0.00"]],
   [2, NOW - 60 * MINUTE, 1.996, ["$2", "since 18:35, 1 h 0 min", "at least $2.00"]],
   [0.5, new Date(2026, 11, 19, 17, 30).getTime(), 25.04, ["$0.5", "since 17:30, 50 h 5 min", "at least $25.04"]],
   [2, NOW + MINUTE, 0, ["$2", "since 19:36, 0 min", "at least $0.00"]],
+  [12.3456, new Date(2026, 11, 14, 9, 0).getTime(), 1234.5, ["$12.3456", "since 09:00, 178 h 35 min", "at least $1234.50"]],
+  [123.4567, new Date(2024, 11, 21, 19, 35).getTime(), 12345.67, ["$123.4567", "since 19:35, 17520 h 0 min", "at least $12345.67"], true],
 ];
-for (const [price, since, cost, says] of FIGURES) {
+for (const [price, since, cost, says, isCut = false] of FIGURES) {
   test(`the Rented tab's row of a machine says ${says.join(" · ")}`, async (t) => {
     const ids = await idsOver(t, [up("mini-1", { price, since, cost })]);
-    assert.deepEqual(["price", "since", "cost"].map((which) => textsOf(ids.get(`rented-mini-1-${which}`))), says.map((text) => [text]));
-    assert.equal(ids.get("rented-mini-1-cost").color, "foreground");
+    const figures = ["price", "since", "cost"].map((which) => ids.get(`rented-mini-1-${which}`));
+    assert.deepEqual(figures.map(textsOf), says.map((text) => [text]));
+    assert.deepEqual(figures.map(({ font, color }) => [font, color]), says.map(() => ["JetBrains Mono", "foreground"]));
+    assert.deepEqual(figures.map(tipOf), says.map((text) => (isCut ? text : undefined)));
   });
 }
 
-/** Each row is a width of the tab, and which of the table's columns show then. */
-const WIDTHS: [width: number, columns: number[]][] = [[600, [0, 1, 2, 3, 4]], [599, [0, 1, 4]]];
-for (const [width, columns] of WIDTHS) {
-  test(`the Rented tab's table has ${columns.length} columns, and its rows in the order of rented.ts, when it is ${width} wide`, async (t) => {
-    const names = ["rent-2", "rent-11", "rent-1"];
+/** Each row is a width of the tab and the longest name of a machine, which of the table's columns show then, how wide each is, with null for Doing, which takes what is left, and the least that the table is wide, below which it scrolls. */
+const WIDTHS: [width: number, longest: string, columns: number[], wide: (number | null)[], least: number][] = [
+  [600, "rent-11", [0, 1, 2, 3, 4], [84, null, 60, 184, 128], 564],
+  [599, "rent-11", [0, 1, 4], [84, null, 128], 296],
+  [600, "ip-172-31-20-158", [0, 1, 2, 3, 4], [142, null, 60, 184, 128], 622],
+  [599, "ip-172-31-20-158.eu-central-1", [0, 1, 4], [200, null, 128], 412],
+];
+for (const [width, longest, columns, wide, least] of WIDTHS) {
+  test(`the Rented tab's table has ${columns.length} columns, with room for ${longest}, and its rows in the order of rented.ts, when it is ${width} wide`, async (t) => {
+    const names = ["rent-2", longest, "rent-1"];
     const ids = await idsOver(t, names.map((name) => up(name)), width);
     const shown = (texts: string[]) => columns.map((i) => texts[i]);
-    assert.deepEqual(textsOf(ids.get("rented-table")), [HEADS, ...names.map((name) => cells(name))].flatMap(shown));
+    const table = ids.get("rented-table");
+    assert.deepEqual(textsOf(table), [HEADS, ...names.map((name) => cells(name))].flatMap(shown));
+    const [lines] = table.kids;
+    assert.deepEqual(lines.kids.map((line: any) => line.kids.map((cell: any) => ("wide" in cell ? cell.wide : null))), [wide, wide, wide, wide]);
+    assert.deepEqual([table.scrollsX, lines.leastWide], [true, least]);
   });
 }
 

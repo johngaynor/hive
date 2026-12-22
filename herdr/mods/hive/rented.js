@@ -14,7 +14,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, spaces, window } from "herdr";
 import { about, head } from "./machines.js";
-import { otherMac } from "./readings.js";
+import { otherMac, short } from "./readings.js";
 import { closedHere } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
 
@@ -24,26 +24,32 @@ const CANT_SAY = "The dispatcher doesn't say what rented machines cost. Start it
 const NONE_UP = "No rented machine is up.";
 /** From this wide the table has all its columns, and below it not those that are `wide`. */
 const ALL_COLUMNS = 600;
-/** The table's columns, each with its key in a row and its width. Doing takes what is left, but no less than `least`. */
+/** The table's columns, each with its key in a row and its width. Machine has the width that the names need. Doing takes what is left, but no less than `least`. */
 const COLUMNS = [
-  { head: "Machine", key: "name", width: 100 },
+  { head: "Machine", key: "name" },
   { head: "Doing", key: "about", least: 60 },
-  { head: "An hour", key: "price", width: 56, wide: true },
-  { head: "Up since", key: "since", width: 160, wide: true },
-  { head: "Cost", key: "cost", width: 104 },
+  { head: "An hour", key: "price", width: 60, wide: true },
+  { head: "Up since", key: "since", width: 184, wide: true },
+  { head: "Cost", key: "cost", width: 128 },
 ];
 const GAP = 12;
+/** The least and the most that the column of the names is wide. A longer name is cut off. */
+const LEAST_NAME = 84;
+const MOST_NAME = 200;
+const MONO = "JetBrains Mono";
+/** How wide a character of that is at size 12. */
+const MONO_WIDTH = 7.2;
 
 const COST = { today: 4.2, week: 11.05 };
 /** The moment at which the samples are drawn. */
 const SAMPLED = 130 * MINUTE;
 const SINCE = SAMPLED - 9 * MINUTE;
-/** A machine in each state, the last with more to say of what it does than fits. */
+/** A machine in each state, the first with a long name and more to say of what it does than fits. */
 const SEVERAL = [
+  { name: "you@ip-172-31-20-158", state: "busy", text: "export-the-orders-on-screen-as-a-csv-file-that-opens-in-any-spreadsheet-with-its-filters · build", more: "export-the-orders · build, in /code/export-the-orders", since: SINCE, rented: { price: 0.16, since: 0, cost: 12345.67 } },
   { name: "rent-1", state: "idle", text: "idle", more: null, since: SINCE, rented: { price: 0.357, since: 0, cost: 0.77 } },
   { name: "rent-2", state: "off", text: "off", more: "switched off for test runs", since: SINCE, rented: { price: 2, since: SAMPLED - 10 * MINUTE, cost: 0.33 } },
   { name: "rent-11", state: "unreachable", text: "unreachable", more: "can't run the tests: just isn't installed", since: SINCE, rented: { price: 0.0125, since: SAMPLED - 3005 * MINUTE, cost: 0.63 } },
-  { name: "you@a-rented-mini", state: "busy", text: "export-the-orders-on-screen-as-a-csv-file-that-opens-in-any-spreadsheet-with-its-filters · build", more: "export-the-orders · build, in /code/export-the-orders", since: SINCE, rented: { price: 0.16, since: 0, cost: 1234.5 } },
 ];
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it, each with its width and height: before the first read, with several machines up in a wide tab and in a narrow one, with none, and a dispatcher that doesn't say, without a reason and with one. */
 const SAMPLES = [
@@ -120,9 +126,13 @@ function page(t, id, data, width, now) {
       : [line(totals(data)), ...(data.machines.length === 0 ? [div().child(NONE_UP)] : [table(t, id, data.machines, width, now)])]);
 }
 
+/** The width of the column that the longest name fits in beside its light, up to a limit. */
+const namesWidth = (machines) => Math.min(MOST_NAME, Math.max(LEAST_NAME, ...machines.map(({ name }) => 14 + 8 * short(name).length)));
+
 /** The rented machines in the order that they come in, under the heads of the columns that a tab of this width has room for. In a tab too narrow even for those, it scrolls sideways. */
 function table(t, id, machines, width, now) {
-  const columns = COLUMNS.filter(({ wide }) => !wide || width >= ALL_COLUMNS);
+  const names = namesWidth(machines);
+  const columns = COLUMNS.filter(({ wide }) => !wide || width >= ALL_COLUMNS).map((column) => (column.key === "name" ? { ...column, width: names } : column));
   const least = columns.reduce((sum, column) => sum + (column.least ?? column.width), GAP * (columns.length - 1));
   const line = () => h_flex().flex_none().w_full().gap(GAP).items_center();
   /** Gives a cell its column's width. */
@@ -143,13 +153,14 @@ function cellsOf(t, id, machine, now) {
   const stands = otherMac(machine, undefined, now); // The tab asks no machine for its readings.
   // The line can be cut off here, so its tooltip starts with all of it.
   const tip = stands.tip === stands.about ? stands.about : `${stands.about}. ${stands.tip}`;
-  const figure = (key, text) => div().id(`${id}-${key}`).truncate().child(text);
+  const figure = (key, text) => div().id(`${id}-${key}`).truncate().font_family(MONO).text_color(t.foreground)
+    .when(text.length * MONO_WIDTH > COLUMNS.find((column) => column.key === key).width, (el) => el.tooltip(text)).child(text);
   return {
     name: head(t, id, stands),
     about: about(t, id, { ...stands, tip }),
     price: figure("price", `$${price}`),
     since: figure("since", `since ${new Date(since).toTimeString().slice(0, 5)}, ${lasted(now - since)}`),
-    cost: figure("cost", `at least ${dollars(cost)}`).text_color(t.foreground),
+    cost: figure("cost", `at least ${dollars(cost)}`),
   };
 }
 
