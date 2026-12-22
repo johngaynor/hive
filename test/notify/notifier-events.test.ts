@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -15,6 +15,7 @@ import { noteEvent } from "../../src/card/events.ts";
 import type { EventFields, EventName } from "../../src/card/events.ts";
 import { holdOf, outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
+import { fileOf } from "../../src/git/git.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, LIMIT, test } from "../dispatching.ts";
 import { PLAN_GATE, answered, clonedRepo, copyOfFactory, fakeClaude, newRun, swap, until } from "../fake-claude.ts";
@@ -454,6 +455,8 @@ test("a Stop sent as a card worked doesn't stop it once a step has handed off an
   const sent: Sent = { n: 1, chat: String(PAIRED), message: 1, at: Date.now(), text: "", links: [], worktree: folder, keys };
   assert.deepEqual(wayOf(sent, { letter: "s" }, working), { command: ["node", CLI, "stop"], shown: "hive stop" });
   const run = readRun(folder)!;
+  appendFileSync(fileOf(folder), "\n");
+  assert.deepEqual(wayOf(sent, { letter: "s" }, working), { command: ["node", CLI, "stop"], shown: "hive stop" }, "also once something else has changed its run");
   saveRun({ ...run, handoffs: [{ step: "plan", text: "The plan.", next: "build", session: "main", answers: [] }] });
   assert.deepEqual(wayOf(sent, { letter: "s" }, { ...working, text: "build" }), { not: "Not sent: the card is no longer working where it was. It is now Working: build." });
 });

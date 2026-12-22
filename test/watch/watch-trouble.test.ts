@@ -11,8 +11,8 @@ import { git } from "../../src/git/git.ts";
 import { lockRun, readRun, recordOf, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { breakPs, ghPull, newRun, setEnv, until } from "../fake-claude.ts";
-import { BRANCH, CONFLICT, SLICE, handoff, idle, opened, runFile, waitingClaude, watched, writeRun } from "../fake-watch.ts";
+import { breakPs, commands, copyOfFactory, ghPull, newRun, setEnv, until } from "../fake-claude.ts";
+import { BRANCH, CONFLICT, FAILED, ON, SLICE, handoff, idle, opened, runFile, waitingClaude, watched, writeRun } from "../fake-watch.ts";
 
 test("a card whose worktree goes as the watch looks at it is no longer listed", async (t) => {
   const { folder, calls, watch } = watched(t, []);
@@ -67,6 +67,31 @@ for (const [what, spoil, text] of WRONG) {
     if (text === null) assert.equal(wrong, undefined);
     else assert.match(wrong!.text, text);
     assert.ok(wrong?.needsYou ?? true);
+  });
+}
+
+/** Each row is what goes wrong just as the watch takes a card up, what GitHub says of its pull request, the words of the gh command that it goes wrong at, the shell command that spoils it, given the card's run and its factory, and how the card stands then. */
+const SPOILT: [what: string, pull: object, at: string, spoil: (run: string, factory: string) => string, text: RegExp][] = [
+  ["its run is changed as it is to be sent back", { ...CONFLICT, ...ON }, "--disable-auto", (run) => `echo >> "${run}"`, /^The run in .*hive-run\.json was changed by something other than hive/],
+  ["its run is changed as its branch is to be updated", { ...FAILED, behind: 2 }, "/compare/", (run) => `echo >> "${run}"`, /^The run in .*hive-run\.json was changed by something other than hive/],
+  ["its run is removed as it is to be sent back", { ...CONFLICT, ...ON }, "--disable-auto", (run) => `rm "${run}"`, /^The run that hive saved in .*hive-run\.json is gone/],
+  ["its factory goes as it is to be sent back", { ...CONFLICT, ...ON }, "--disable-auto", (_, factory) => `rm "${factory}/factory.yaml"`, /factory\.yaml/],
+];
+for (const [what, pull, at, spoil, text] of SPOILT) {
+  test(`the watch lets go of a card when ${what}`, async (t) => {
+    const { folder, gh, calls, watch } = watched(t, [opened]);
+    const factory = copyOfFactory(t);
+    saveRun({ ...readRun(folder)!, factory });
+    gh.set({ [BRANCH]: ghPull(pull) });
+    commands(t, { gh: `case "$*" in *${at}*) [ ! -e "${runFile(folder)}" ] || ${spoil(runFile(folder), factory)} ;; esac\nPATH="${process.env.PATH}" exec gh "$@"` });
+    const [status] = await pass(watch);
+    await idle(watch);
+    assert.match(status!.text, text);
+    assert.equal(status!.needsYou, true);
+    const free = lockRun(folder);
+    assert.notEqual(free, null, "or hive resume would say that the card is running already");
+    free!();
+    assert.equal(calls().length, 0);
   });
 }
 

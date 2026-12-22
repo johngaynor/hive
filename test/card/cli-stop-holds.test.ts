@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -10,8 +10,8 @@ import { promisify } from "node:util";
 import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { END } from "../../src/factory/factory.ts";
 import { readLog } from "../../src/card/log.ts";
-import { git } from "../../src/git/git.ts";
-import { holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
+import { fileOf, git } from "../../src/git/git.ts";
+import { ChangedRun, holdOf, isLocked, lockRun, outputOf, readRun, runnerOf, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
@@ -19,12 +19,17 @@ import { clonedRepo, commands, copyOfFactory, fakeClaude, fakeGh, fromChat, ghPu
 import { CLI, FACTORY, STOP, asks, hive, workingClaude } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
-/** Each row is a way to stop a card that a chat started, given its folder and the process that the Dashboard has for it. */
-const CHAT_STOPS: [how: string, stop: (folder: string, pid: number) => { status: number | null; stderr: string }][] = [
+/** Changes the run of the card in `folder` as something other than hive would, straight in its file. */
+const change = (folder: string) => writeFileSync(fileOf(folder), JSON.stringify({ ...readRun(folder)!, card: "Another card" }));
+
+/** Each row is a way to stop a card that a chat started, given its folder and the process that the Dashboard has for it, and what is done to its run first, if anything. */
+const CHAT_STOPS: [how: string, stop: (folder: string, pid: number) => { status: number | null; stderr: string }, first?: (folder: string) => void][] = [
   ["hive stop", (folder) => hive(folder, "stop")],
   ["the panel's script for Stop, given the card's process", (_, pid) => spawnSync(process.execPath, [STOP, String(pid)], { encoding: "utf8" })],
+  ["once something else has changed its run, hive stop", (folder) => hive(folder, "stop"), change],
+  ["once something else has removed its run, hive stop", (folder) => hive(folder, "stop"), (folder) => rmSync(fileOf(folder))],
 ];
-for (const [how, stop] of CHAT_STOPS) {
+for (const [how, stop, first] of CHAT_STOPS) {
   test(`${how} stops a card that a chat started, and its agent`, async (t) => {
     const { started, ended } = workingClaude(t);
     const { checkout } = clonedRepo(t);
@@ -34,11 +39,13 @@ for (const [how, stop] of CHAT_STOPS) {
     await until("the agent is at work", () => existsSync(started));
 
     remember();
+    first?.(folder);
     const { status, stderr } = stop(folder, cardsOf([checkout]).cards[0]!.pid!);
     assert.equal(status, 0, stderr);
     await until("the hive and its agent have ended", () => !isLocked(folder));
     assert.ok(existsSync(ended), "the agent was interrupted");
-    assert.deepEqual(readRun(folder)!.handoffs, []);
+    if (first === undefined) assert.deepEqual(readRun(folder)!.handoffs, []);
+    else assert.throws(() => readRun(folder), ChangedRun);
     assert.match(readFileSync(outputOf(folder), "utf8"), /\nStopped before plan was done\./);
   });
 }
@@ -119,6 +126,23 @@ for (const [what, pull, asked, why, first] of HOLDS) {
     assert.match(hive(folder, "resume").stdout, /^\S*The run ended after pr\./);
     assert.equal(holdOf(folder).isOn(), false);
     assert.equal(calls().length, 0);
+  });
+}
+
+/** Each row is how GitHub takes it as hive stop turns auto-merge off for a card that isn't running and whose run something else changed, and what hive stop adds then to what is wrong. */
+const CHANGED: [what: string, pull: object, adds: string][] = [
+  ["turns auto-merge off", ghPull(AUTO_MERGE), ""],
+  ["says when auto-merge can't be turned off", ghPull({ ...AUTO_MERGE, refuses: "HTTP 502" }), " GitHub may still merge its pull request, since auto-merge couldn't be turned off: HTTP 502."],
+];
+for (const [what, pull, adds] of CHANGED) {
+  test(`hive stop is refused for a card that isn't running and whose run something else changed, and ${what}`, (t) => {
+    const { folder, merges } = ended(t, pull);
+    change(folder);
+    const { status, stderr } = hive(folder, "stop");
+    assert.equal(status, 1);
+    assert.ok(stderr.startsWith(`The run in ${fileOf(folder)} was changed by something other than hive, so this card can't go on.`), stderr);
+    assert.ok(stderr.endsWith(`start it again once its worktree and branch are gone.${adds}\n`), stderr);
+    assert.deepEqual([merges(), holdOf(folder).isOn()], [[TURN_OFF], false]);
   });
 }
 

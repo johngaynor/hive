@@ -69,6 +69,7 @@ export function makeWorktree(checkout: string, card: string, designsOf?: (latest
   attempt(`Couldn't make a worktree at ${folder}`, () => {
     try {
       git(checkout, "worktree", "add", "--quiet", folder, branch);
+      recordOf(folder).drop(); // That of a card whose worktree was here and was removed by hand, or this one's run would seem to be removed too.
       copyDesigns(folder, designs); // So that the designs are there before the first step looks.
       copyKeptDesign(folder, card); // And those of the card that this one is a part of.
       copyOwnDesign(folder, card); // And those that a chat saved for the card's own issue.
@@ -132,7 +133,12 @@ export interface CutOff {
 /** That of the card in a worktree with no run, or null when hive didn't make the worktree, or the card is being started right now. */
 export function cutOffStart(repo: string, worktree: Worktree | OffBranch): CutOff | null {
   // This comes before cutOff looks for the run, since a hive saves that before it lets go of the start.
-  return isStarting(repo, path.basename(worktree.folder)) ? null : cutOff(repo, worktree);
+  return isBeingStarted(repo, worktree) ? null : cutOff(repo, worktree);
+}
+
+/** Whether the card in the worktree is being started right now, so that its run may not be there yet. */
+export function isBeingStarted(repo: string, { folder }: Worktree | OffBranch): boolean {
+  return isStarting(repo, path.basename(folder));
 }
 
 /** As cutOffStart, also when the card is being started. */

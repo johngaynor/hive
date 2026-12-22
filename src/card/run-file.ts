@@ -16,7 +16,7 @@ import { fileOf, sharedFile } from "../git/git.ts";
 import { asked, heldBy, holder, isHeld, lock } from "../lock.ts";
 import type { Run } from "./run-types.ts";
 
-/** That the run of a card can't be told to be as hive saved it, since something else changed it, or its record can't be read. */
+/** That the run of a card can't be told to be as hive saved it, since something else changed or removed it, or its record can't be read. */
 export class ChangedRun extends HiveError {}
 
 /**
@@ -51,7 +51,7 @@ export function recordOf(checkout: string): { isThere: () => boolean; drop: () =
   const drop = () => {
     try {
       rmSync(record, { force: true });
-    } catch {} // One that is left does no harm, since a new run there writes over it.
+    } catch {} // One that is left does no harm, since a new worktree there drops it, and a new run writes over it.
   };
   return { isThere: () => existsSync(record), drop };
 }
@@ -70,16 +70,30 @@ function hashOf(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-/** The run kept in `checkout`, or null when none was started there. Throws a ChangedRun when something other than hive changed it. One with no record is taken as it is. */
+/** The run kept in `checkout`, or null when none was started there. Throws a ChangedRun when something other than hive changed it, or removed it. One with no record is taken as it is. */
 export function readRun(checkout: string): Run | null {
   return readRunIn(fileOf(checkout), checkout);
+}
+
+/** What the run in `checkout` says of its card, whether hive saved it so or not, or null when there is none or it can't be read. It is only for stopping a card, and never for going on with one or merging it. */
+export function unprovenRun(checkout: string): Pick<Run, "card" | "started" | "handoffs"> | null {
+  try {
+    const { card, started, handoffs } = JSON.parse(readFileSync(fileOf(checkout), "utf8")) as Run;
+    return typeof card === "string" && typeof started === "string" && Array.isArray(handoffs) ? { card, started, handoffs } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** How often the run and its record are read before they are said to differ. Each time that they do since hive was saving the run, that save has ended meanwhile. */
 const MOST_READS = 5;
 
 function readRunIn(file: string, checkout: string): Run | null {
-  if (!existsSync(file)) return null;
+  if (!existsSync(file)) {
+    if (!isMissing(file, checkout)) return null;
+    // Looked for again, since a hive that saved its first run just now had the run there before its record.
+    if (!existsSync(file)) throw new ChangedRun(`The run that hive saved in ${file} is gone, so this card can't go on. Something other than hive removed it, or this card's start was cut off where an earlier card's worktree had been. Look at what its worktree and branch hold, and start the card again once they are gone.`);
+  }
   try {
     // The folder is where the run is found, since the one it was saved with may have been moved.
     return { ...(JSON.parse(readSaved(file)) as Run), folder: checkout };
@@ -87,6 +101,11 @@ function readRunIn(file: string, checkout: string): Run | null {
     if (error instanceof ChangedRun) throw error;
     throw new HiveError(`The run in ${file} can't be read, so this card can't go on. Start it again once its worktree and branch are gone. ${(error as Error).message}`);
   }
+}
+
+/** Whether there is a record of a run in `file`, which isn't there, though its worktree in `checkout` is. A worktree that is being removed loses its run too. */
+function isMissing(file: string, checkout: string): boolean {
+  return existsSync(path.join(checkout, ".git")) && existsSync(path.dirname(file)) && existsSync(recordFile(file));
 }
 
 /** The text of the run in `file`, once it is seen to be one that hive saved, or to have no record. */

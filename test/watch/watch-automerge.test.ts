@@ -1,6 +1,6 @@
 // Starts hive: carry-on
 import assert from "node:assert/strict";
-import { existsSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -86,10 +86,10 @@ for (const [what, pull, merges, text, needsYou, updated = false] of NOT_REQUIRED
   });
 }
 
-/** Has the run of the card in `folder` look as if it was saved before the 3 minutes that checks get to show. */
+/** Has the run of the card in `folder`, if it is still there, look as if it was saved before the 3 minutes that checks get to show. */
 const age = (folder: string) => {
   const long = new Date(Date.now() - 4 * 60_000);
-  utimesSync(runFile(folder), long, long);
+  if (existsSync(runFile(folder))) utimesSync(runFile(folder), long, long);
 };
 const squash = (commit: string) => `${URL} --squash --match-head-commit ${commit}`;
 const MERGED_IT = `the watch merged it, ${URL}`;
@@ -130,6 +130,8 @@ const UNREVIEWED = `ready to merge, ${URL}, but its newest commit wasn't reviewe
 const NO_RECORD = `ready to merge, ${URL}, but hive has no record of which commit was reviewed, so it waits for you to merge it`;
 const UNRECORDED = `ready to merge, ${URL}, but hive has no record that it saved this run, so it waits for you to merge it`;
 const CHANGED =/^The run in .*hive-run\.json was changed by something other than hive, so this card can't go on\. .* once its worktree and branch are gone\.$/;
+
+const GONE = /^The run that hive saved in .*hive-run\.json is gone, so this card can't go on\. .* start the card again once they are gone\.$/;
 
 /** A copy of the test factory in which nothing is reviewed. */
 function unreviewing(t: TestContext): string {
@@ -228,6 +230,8 @@ const SINCE: [what: string, change: (card: Since) => void, waits: string | RegEx
     },
     CHANGED,
   ],
+  ["a review in a run that something removed", ({ folder }) => (reviewAt(folder), rmSync(runFile(folder))), GONE],
+  ["a review in a run that something removed, and auto-merge on", ({ folder }) => (reviewAt(folder), rmSync(runFile(folder))), GONE, true],
 ];
 
 for (const required of [true, false]) {

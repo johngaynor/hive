@@ -12,7 +12,7 @@ import type { Pull } from "../git/pulls.ts";
 import { position } from "./position.ts";
 import { stopRun } from "./stop.ts";
 import { factoryFor } from "./run-factory.ts";
-import { cancellationOf, holdOf, isLocked, readRun } from "./run-file.ts";
+import { ChangedRun, cancellationOf, holdOf, isLocked, readRun } from "./run-file.ts";
 import { offBranch, worktreesOf, wrongWith } from "../git/worktree.ts";
 import type { OffBranch, Worktree } from "../git/worktree.ts";
 
@@ -24,8 +24,15 @@ export interface Stopped {
   mayMerge: string | null;
 }
 
-/** Stops the card in `checkout`, or holds it when it is at its end. Throws a HiveError with the reason when it can do neither. */
+/** Stops the card in `checkout`, or holds it when it is at its end. Throws a HiveError with the reason when it can do neither. One whose run something else changed is stopped too while it runs, and otherwise its pull request is kept unmerged, and the reason says what is wrong. */
 export async function stopCard(checkout: string): Promise<Stopped> {
+  if (!isLocked(checkout)) {
+    try {
+      readRun(checkout);
+    } catch (error) {
+      throw error instanceof ChangedRun ? new HiveError(await keepChanged(cardIn(checkout), error)) : error;
+    }
+  }
   if (!isWaiting(checkout)) await stopRunning(checkout);
   if (!isAtEnd(checkout)) return { atEnd: false, mayMerge: null };
   holdOf(checkout).put();
@@ -68,10 +75,10 @@ function isWaiting(checkout: string): boolean {
   return !isLocked(checkout) && isAtEnd(checkout);
 }
 
-/** Whether the card has been through all its steps, and neither asks anything nor is to be broken down. One whose factory can't be read isn't known to be. */
+/** Whether the card has been through all its steps, and neither asks anything nor is to be broken down. One whose factory can't be read, or whose run something else changed, isn't known to be. */
 function isAtEnd(checkout: string): boolean {
-  const run = readRun(checkout)!;
   try {
+    const run = readRun(checkout)!;
     const { next, gate, slices } = position(factoryFor(run), run);
     return next === END && gate === undefined && slices === undefined;
   } catch (error) {
@@ -82,12 +89,21 @@ function isAtEnd(checkout: string): boolean {
 
 /** Finds the pull request of the card in `checkout`, and keeps it unmerged. Gives back why GitHub may still merge it, or null. */
 async function findAndKeep(checkout: string): Promise<string | null> {
-  const card = worktreesOf(checkout).worktrees.find(({ folder }) => folder === checkout)!;
-  return keepFound(card, () => readRun(checkout)!.started);
+  return keepFound(cardIn(checkout), () => readRun(checkout)!.started);
+}
+
+function cardIn(checkout: string): Worktree | OffBranch {
+  return worktreesOf(checkout).worktrees.find(({ folder }) => folder === checkout)!;
+}
+
+/** Keeps the pull request of `card` unmerged, whose run something other than hive changed, as `error` says. GitHub would go by the auto-merge that is on already, whatever is pushed from here on. Gives back what is wrong with the card, and why GitHub may still merge it, if it may. */
+export async function keepChanged(card: Worktree | OffBranch, error: ChangedRun): Promise<string> {
+  const mayMerge = await keepFound(card);
+  return `${error.message}${mayMerge === null ? "" : ` GitHub may still merge its pull request, since ${mayMerge}.`}`;
 }
 
 /** Finds the pull request of `card`, opened since what `since` gives, and keeps it unmerged. Gives back why GitHub may still merge it, or null. It never fails. */
-export async function keepFound(card: Worktree | OffBranch, since: () => string | undefined = () => undefined): Promise<string | null> {
+async function keepFound(card: Worktree | OffBranch, since: () => string | undefined = () => undefined): Promise<string | null> {
   if (card.branch === null) return offBranch(card.folder);
   try {
     const pull = await readPull(card, since());

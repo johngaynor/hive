@@ -27,7 +27,7 @@ import { keepRun } from "../../src/runner/runs.ts";
 import type { Handoff } from "../../src/card/run-types.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { lock } from "../../src/lock.ts";
-import { agentNote, lockRun, readRun, recordOf as savedRecordOf, saveRun } from "../../src/card/run-file.ts";
+import { agentNote, lockRun, lockStart, readRun, recordOf as savedRecordOf, saveRun } from "../../src/card/run-file.ts";
 import { lockTests, noteTests, reportTests } from "../../src/runner/tests-report.ts";
 import { lockRoutine, noteRoutine } from "../../src/routine/routine-note.ts";
 import { lockWatch, saveSeen, watchOf } from "../../src/watch/file.ts";
@@ -660,6 +660,35 @@ test("the panel reads the same each time of a card whose run can't be read, sinc
   assert.deepEqual([card!.title, card!.status], ["a-card", "Stuck"]);
   await setTimeout(5);
   assert.deepEqual(cardsOf([folder]).cards, [card]);
+});
+
+const CHANGED = /^The run in .*hive-run\.json was changed by something other than hive/;
+const GONE = /^The run that hive saved in .*hive-run\.json is gone/;
+/** Each row is a card whose run something other than hive changed or removed: what is done to the run, whether a hive has the card, and what the panel says of it. */
+const CHANGED_RUNS: [what: string, spoil: (file: string) => void, runs: boolean, says: RegExp][] = [
+  ["whose run something else changed as it runs", (file) => writeFileSync(file, "{}"), true, CHANGED],
+  ["whose run something else removed as it runs", (file) => rmSync(file), true, GONE],
+  ["whose run something else changed", (file) => writeFileSync(file, "{}"), false, CHANGED],
+  ["whose run something else removed", (file) => rmSync(file), false, GONE],
+];
+for (const [what, spoil, runs, says] of CHANGED_RUNS) {
+  test(`the panel has ${runs ? "Stop" : "no Stop"} on a card ${what}, and says what is wrong`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const { folder } = cardAt(checkout, "A card", []);
+    spoil(fileOf(folder));
+    if (runs) t.after(lockRun(folder)!);
+    const [card] = cardsOf([checkout]).cards;
+    assert.match(card!.text, says);
+    assert.deepEqual([card!.status, card!.stop?.key ?? null, card!.clear], [runs ? "Working" : "Stuck", runs ? folder : null, null]);
+  });
+}
+
+test("a card that is being started where an earlier one was removed by hand is in neither list", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const { folder } = cardAt(checkout, "A card", []);
+  rmSync(fileOf(folder)); // The record of the earlier one is still there, as while git makes the worktree.
+  t.after(lockStart(checkout, path.basename(folder))!);
+  assert.deepEqual([await pass(newWatch(checkout)), cardsOf([checkout]).cards], [[], []]);
 });
 
 test("the panel leaves out a card whose worktree is being removed", (t) => {

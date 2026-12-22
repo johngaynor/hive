@@ -15,7 +15,7 @@ import { stopCard } from "../card/hold.ts";
 import { begin } from "../card/issue-start.ts";
 import { logSummary } from "../card/log-summary.ts";
 import { position } from "../card/position.ts";
-import { carriedIn, holdOf, readRun, saveEnding, saveRun } from "../card/run-file.ts";
+import { ChangedRun, carriedIn, holdOf, readRun, saveEnding, saveRun } from "../card/run-file.ts";
 import { moveRun } from "../card/run-factory.ts";
 import type { Handoff, Run } from "../card/run-types.ts";
 import { answerGate, resumeRun } from "../card/run.ts";
@@ -133,7 +133,12 @@ export async function carryOn(): Promise<void> {
 }
 
 export async function stop(): Promise<void> {
-  const { folder } = runHere();
+  const folder = cardCheckout();
+  try {
+    runHere();
+  } catch (error) {
+    if (!(error instanceof ChangedRun)) throw error; // What runs such a card is stopped all the same.
+  }
   const { atEnd, mayMerge } = await stopCard(folder);
   if (atEnd) {
     say(`The card is held. No hive watch sends it back to a step or has GitHub merge it until you go on with it:\n${commands(folder, "resume")}`);

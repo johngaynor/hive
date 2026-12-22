@@ -106,8 +106,8 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     if (why !== null) throw new HiveError(why);
   }
   if (routine !== null) return testForRoutine(checkout, routine);
-  const run = readRun(checkout);
-  const inStep = run !== null && isLocked(checkout);
+  const run = isLocked(checkout) ? readRun(checkout) : null; // A run of the tests by hand needs none, so one that something other than hive changed doesn't keep it.
+  const inStep = run !== null;
   const factory = inStep ? factoryFor(run) : undefined;
   const step = inStep ? position(factory!, run).next : undefined;
   // The stack is on this Mac, so the tests have to be too. Both are asked, so that a file that the agent writes at a step with none doesn't count.
