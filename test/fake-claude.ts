@@ -212,8 +212,8 @@ export function fakeLinear(t: TestContext, body: unknown, status = 200, key: str
   return requests;
 }
 
-/** Stands in for Linear in each hive that the test starts, where fakeLinear can't. It answers each request with the next of `answers` as its data, whichever hive it comes from. Gives back what they asked. */
-export function linearInTurn(t: TestContext, answers: object[]): () => { query: string; variables: object }[] {
+/** Stands in for Linear in each hive that the test starts, where fakeLinear can't. It answers each request with the next of `answers` as its data, or with no data for null, whichever hive it comes from. Gives back what they asked. */
+export function linearInTurn(t: TestContext, answers: (object | null)[]): () => { query: string; variables: object }[] {
   const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(folder, { recursive: true }));
   const log = path.join(folder, "asked.jsonl");
