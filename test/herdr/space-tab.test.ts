@@ -449,38 +449,46 @@ test("a design's link in the Space tab is in its box and whole when that is hove
   assert.deepEqual(["click" in row, "hover" in row], [false, false]);
 });
 
-test("a read of the space puts a new link in a design's box, but not over what is typed there, and the links of another space over both", async () => {
-  const { see, answer, tick, view } = await tab();
-  assert.deepEqual(Object.keys(view.linkBoxes), DESIGN_KINDS, "a box for each kind that hive knows");
-  /** Has the next read say that the space `name` has these links. */
-  const reads = async (system: string | undefined, prototypes: string | undefined, name = "acme") => {
-    tick();
-    await answer(says({ space: { ...ACME.space, name, designs: [{ kind: "system", link: system }, { kind: "prototypes", link: prototypes }] } }));
-  };
-  see();
-  await answer(says(ACME));
-  assert.deepEqual(boxes(view), [LINK, EARLIER]);
-  view.linkBoxes.system.set_value("https://cl");
-  await reads(LINK, MOVED);
-  assert.deepEqual(boxes(view), ["https://cl", MOVED]);
-  await reads(EARLIER, undefined);
-  assert.deepEqual(boxes(view), ["https://cl", ""]);
-
-  tick();
-  const { designs: _, ...space } = ACME.space;
-  await answer(says({ space: { ...space, designsProblem: "hive.yaml can't be used" } }));
-  assert.deepEqual(boxes(view), ["https://cl", ""], "a read with no links leaves the boxes");
-
-  await reads(LINK, undefined, "shop");
-  assert.deepEqual(boxes(view), [LINK, ""], "another hive space");
-  view.linkBoxes.system.set_value("https://cl");
-  view.linkBoxes.prototypes.set_value("https://cl");
-  world.spaces = [herdrSpace("s2")];
-  world.kept = told("s2", "Space/shop");
-  see();
-  await answer(says({ space: { ...ACME.space, name: "shop", designs: [{ kind: "system" }, { kind: "prototypes", link: MOVED }] } }));
-  assert.deepEqual(boxes(view), ["", MOVED], "another Herdr space");
-});
+/** What space.ts prints of the space `name` with these links, or of one whose designs can't be used. */
+const linking = (system: string | undefined, prototypes: string | undefined, name = "acme") => says({ space: { ...ACME.space, name, designs: [{ kind: "system", link: system }, { kind: "prototypes", link: prototypes }] } });
+const unusable = (name = "acme") => says({ space: { ...ACME.space, name, designs: undefined, designsProblem: "hive.yaml can't be used" } });
+/** Goes to the Herdr space s2, whose repo is in the space of `label`. */
+const goTo = (label: string) => () => ((world.spaces = [herdrSpace("s2")]), (world.kept = told("s2", label)));
+const TYPING = "https://cl";
+/** Each row is what the reads say after one of ACME, once TYPING is typed in the box of system and that of prototypes holds EARLIER, untouched, what both boxes hold then, and how you go elsewhere before those reads, if you do. */
+const FILLS: [what: string, reads: object[], holds: [system: string, prototypes: string], go?: () => void][] = [
+  ["new links", [linking(EARLIER, MOVED)], [TYPING, MOVED]],
+  ["a link that is gone", [linking(LINK, undefined)], [TYPING, ""]],
+  ["designs that can't be used", [unusable()], [TYPING, EARLIER]],
+  ["designs that can be used again, with a new link", [unusable(), linking(LINK, MOVED)], [TYPING, MOVED]],
+  ["a read that failed", [FAILS], [TYPING, EARLIER]],
+  ["a read that works after one that failed, with a new link", [FAILS, linking(LINK, MOVED)], [TYPING, MOVED]],
+  ["no space", [says({ space: null })], ["", ""]],
+  ["the space again after none", [says({ space: null }), says(ACME)], [LINK, EARLIER]],
+  ["another hive space", [linking(LINK, undefined, "shop")], [LINK, ""]],
+  ["another hive space whose designs can't be used", [unusable("shop")], ["", ""]],
+  ["another hive space whose designs can be used again", [unusable("shop"), linking(MOVED, undefined, "shop")], [MOVED, ""]],
+  ["the hive space of another Herdr space", [linking(undefined, MOVED, "shop")], ["", MOVED], goTo("Space/shop")],
+  ["the same hive space in another Herdr space", [says(ACME)], [LINK, EARLIER], goTo("Space/acme")],
+  ["the same hive space in another Herdr space, with designs that can't be used", [unusable()], ["", ""], goTo("Space/acme")],
+  ["another Herdr space, after a read there that failed", [FAILS, says(ACME)], [LINK, EARLIER], goTo("Space/acme")],
+];
+for (const [what, reads, holds, go] of FILLS) {
+  test(`what a read does to the designs' boxes in the Space tab, one typed in and one not, for ${what}`, async () => {
+    const { see, answer, tick, view } = await tab();
+    assert.deepEqual(Object.keys(view.linkBoxes), DESIGN_KINDS, "a box for each kind that hive knows");
+    see();
+    await answer(says(ACME));
+    assert.deepEqual(boxes(view), [LINK, EARLIER]);
+    view.linkBoxes.system.set_value(TYPING);
+    go?.();
+    for (const said of reads) {
+      tick();
+      await answer(said);
+    }
+    assert.deepEqual(boxes(view), holds);
+  });
+}
 
 test("what is typed in a design's box draws the Space tab again, for whether Set takes a click", async () => {
   const { see, answer, view } = await tab();
@@ -901,6 +909,29 @@ test("Set on a design in the Space tab shows the lines that would go and come un
   world.layout = { ...DASHBOARD, active: "space" };
   assert.deepEqual(rows()[0], ["system", "Set", "Not saved", "Remove"]);
 });
+
+/** Each row is how space-set.ts ends when it doesn't set a link, what the row then says after the lines of the row itself for a look, and what it says for a change. */
+const NOT_SET: [what: string, ends: object, look: string[], apply: string[]][] = [
+  ["hive refuses it", says({ refused: "The system design of the space acme can't be set" }), ["The system design of the space acme can't be set", NOTHING, "Close"], ["The system design of the space acme can't be set", NOTHING, "Close"]],
+  ["space-set.ts fails", { code: 137, stdout: "", stderr: "" }, ["node ended with 137", NOTHING, "Close"], ["node ended with 137", "Close"]],
+];
+for (const [what, ends, look, apply] of NOT_SET) {
+  test(`when ${what}, the Space tab says why a design's link isn't set, and its box keeps what was typed, also over the read after Apply`, async () => {
+    const it = await choosing();
+    it.view.linkBoxes.system.set_value(MOVED);
+    it.click("design-system-set");
+    await it.endLast(ends);
+    assert.deepEqual([textsOf(it, "design-system"), boxes(it.view)], [[...SYSTEM_ROW, ...look], [MOVED, EARLIER]]);
+
+    it.click("design-system-set");
+    await it.endLast(moves(LINK, MOVED));
+    it.click("look-apply");
+    await it.endLast(ends);
+    assert.equal(it.reads(), 2, "it reads the space again");
+    await it.endLast(says(ACME));
+    assert.deepEqual([textsOf(it, "design-system"), boxes(it.view)], [[...SYSTEM_ROW, ...apply], [MOVED, EARLIER]]);
+  });
+}
 
 test("a look at a design closes one at a factory in the Space tab and the other way round, also before it has its lines", async () => {
   const it = await choosing();
