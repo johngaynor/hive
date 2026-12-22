@@ -244,6 +244,9 @@ const JOINED = /&(?:\\\n)+>/y;
 /** The end of a line that goes on, and a character that could still be one of the redirection's own just before it: `>\⏎&` is a `>&` in bash. */
 const GOES_ON = /^(?:\\\n)+[<>&|!(]/;
 
+/** What follows a `$` when a line ends and goes on where it decides what the `$` is: right after it, after the `{` of a `${`, after zsh's `=`, `^` or `~`, or before a `[`. bash joins the lines first and zsh doesn't always, as in `"$\⏎{x"`, so where the word ends can't be told. */
+const BROKEN = /^(?:[{=^~]*\\\n|\w+(?:\\\n)+\[)/;
+
 /** Whether the target at `i` of a `>&` or a `<&` starts with a `-` that has more after it, as in `2>&--f`. bash takes the `-` alone, as in `2>&-`, and the rest as a word of the command, and zsh takes all of it as the target. */
 function closesEarly(command: string, i: number): boolean {
   while (command[i] === " " || command[i] === "\t" || command.startsWith("\\\n", i)) i += command[i] === "\\" ? 2 : 1;
@@ -309,7 +312,7 @@ export function lex(command: string, guess = false): Token[] {
     if (before !== null && /^\{[^{},]+\}$/.test(before.raw)) unsure("same target"); // `{fd}>x`, whose `{fd}` is a part of the redirection, but not in the bash of a Mac.
     end();
     i += text.length;
-    if (GOES_ON.test(command.slice(i)) || (text === "<<" && /^(?:\\\n)+-/.test(command.slice(i)))) throw new Ambiguous();
+    if (GOES_ON.test(command.slice(i))) throw new Ambiguous();
     const after = command.slice(i, i + 3);
     if (after.startsWith("\\\n")) unsure("same target");
     if (/^!\\\n/.test(after) || (text.includes(">") && /^!(\s|$)/.test(after))) unsure("other target"); // `>! file`, which writes to `file` in zsh and to `!` in bash.
@@ -340,7 +343,7 @@ export function lex(command: string, guess = false): Token[] {
   /** Reads a `$…` at `i` into the word, inside double quotes or outside any. */
   const dollar = (w: Word, inQuotes: boolean) => {
     i++;
-    while (command.startsWith("\\\n", i)) i += 2; // The shell joins the lines first, so `$\⏎X` is a `$X`.
+    if (BROKEN.test(command.slice(i))) throw new Ambiguous();
     w.text += "$";
     w.raw += "$";
     const next = command[i];
@@ -353,7 +356,7 @@ export function lex(command: string, guess = false): Token[] {
     }
     if (next === "{") {
       const at = closing(command, i + 1, "{", "}");
-      if (/@|^\{[=^~(!]|\$[=^~]|\$\{[=^~(!]/.test(command.slice(i, at).replaceAll("\\\n", ""))) w.splits = true;
+      if (/@|\$[=^~]|\$\{[=^~(!]/.test(command.slice(i, at).replaceAll("\\\n", ""))) w.splits = true;
       return expansion(w, at + 1);
     }
     if (next === "'" && !inQuotes) {
@@ -372,7 +375,7 @@ export function lex(command: string, guess = false): Token[] {
     if (at >= command.length) throw new Unreadable();
     expansion(w, at + 1, command.slice(i + 1, at));
   };
-  /** Reads a heredoc's delimiter at `i`, and whether any of it is quoted. A line that goes on, before it or inside it, doesn't quote it. */
+  /** Reads a heredoc's delimiter at `i`, and whether any of it is quoted. It throws Ambiguous for one that nobody writes: on two lines, or with a `$'…'` or a `$"…"`. */
   const delimiterAt = (): { delimiter: string; quoted: boolean } => {
     let delimiter = "";
     let quoted = false;
@@ -380,7 +383,10 @@ export function lex(command: string, guess = false): Token[] {
     for (; i < command.length; i++) {
       const char = command[i]!;
       const next = command[i + 1];
-      if (char === "\\" && next === "\n") i++;
+      if (char === "\\" && next === "\n") {
+        if (inDouble || (delimiter === "" && !quoted) || !/^(?:\\\n)+(?:[ \t\n;&|()<>]|$)/.test(command.slice(i))) throw new Ambiguous();
+        i++; // Only the command goes on, after the delimiter.
+      } else if (!inDouble && char === "$" && (next === "'" || next === '"')) throw new Ambiguous();
       else if (char === '"') {
         inDouble = !inDouble;
         quoted = true;
@@ -1057,7 +1063,7 @@ function isGuarded(command: string): boolean {
 }
 
 /** Why a command that `lex` can't read is refused. */
-const UNREAD = "hive can't read this command. Write it plainly, with each quote closed and each redirection in a common form, as in `> file`, `>> file`, `2>/dev/null` or `2>&1`.";
+const UNREAD = "hive can't read this command. Write it plainly, with each quote closed and each redirection in a common form, as in `> file`, `>> file`, `2>/dev/null` or `2>&1`, and break no line right after a `$` or in the word that ends a heredoc.";
 
 /** Whether a command that `lex` can't read has the name of one of the programs in it, also with quotes or escapes in the name, or right after a `>&-`, as in `2>&-git`, which bash reads as `2>&- git`. */
 function names(command: string, programs: string[]): boolean {
