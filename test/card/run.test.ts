@@ -1,6 +1,6 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -744,19 +744,29 @@ for (const [what, file, open, key, runs, changed, said] of FLAKY) {
   });
 }
 
-/** Each row is the spaces that a card's repo is put in, the open issues of LAB, and the one change that LAB is asked for once a test of the card is flaky, with the ids of the labels that it gives, if any. `link` is the name of the repo's link in its space. */
-const FLAKY_SPACED: [what: string, put: (t: TestContext, checkout: string) => void, open: Open[], changed: (link: string) => [name: string, labels: string[] | undefined], said: RegExp][] = [
-  ["a space of one repo", (t, checkout) => void inSpace(t, checkout), [], () => ["issueCreate", ["fast", "label-acme"]], MADE(21)],
-  ["a space of two repos", (t, checkout) => void linkSecondRepo(t, inSpace(t, checkout), checkout), [], (link) => ["issueCreate", ["fast", "label-acme", `repo-${link}`]], MADE(21)],
-  ["no space", () => {}, [], () => ["issueCreate", ["fast"]], MADE(21)],
-  ["two spaces", (t, checkout) => ["acme", "other"].forEach((name) => inSpace(t, checkout, { name })), [], () => ["issueCreate", ["fast"]], MADE(21)],
+/** Puts the repo in a space with another link that leads to itself, so that the space's links can't be read. */
+function unreadSpace(t: TestContext, checkout: string): void {
+  symlinkSync("loop", path.join(inSpace(t, checkout), "repos/loop"));
+}
+/** The open issue that hive made for the test that FAILED_A has. */
+const OPEN_A: Open[] = [{ number: 7, text: `It failed before.\n\n${fromOfCase("repo", "test/a.test.ts > a test")}` }];
+const COMMENTED = /is flaky, and hive added it as a comment to the open issue for its case: LAB-7 /;
+
+/** Each row is the spaces that a card's repo is put in, the open issues of LAB, and the one change that LAB is asked for once a test of the card is flaky, with the ids of the labels that it gives, if any, and each line said on stderr. `link` is the name of the repo's link in its space. */
+const FLAKY_SPACED: [what: string, put: (t: TestContext, checkout: string) => void, open: Open[], changed: (link: string) => [name: string, labels: string[] | undefined], said: RegExp[]][] = [
+  ["a space of one repo", (t, checkout) => void inSpace(t, checkout), [], () => ["issueCreate", ["fast", "label-acme"]], [MADE(21)]],
+  ["a space of two repos", (t, checkout) => void linkSecondRepo(t, inSpace(t, checkout), checkout), [], (link) => ["issueCreate", ["fast", "label-acme", `repo-${link}`]], [MADE(21)]],
+  ["no space", () => {}, [], () => ["issueCreate", ["fast"]], [MADE(21)]],
+  ["two spaces", (t, checkout) => ["acme", "other"].forEach((name) => inSpace(t, checkout, { name })), [], () => ["issueCreate", ["fast"]], [MADE(21)]],
   [
-    "a space of one repo, where the test has an open issue that hive made",
-    (t, checkout) => void inSpace(t, checkout),
-    [{ number: 7, text: `It failed before.\n\n${fromOfCase("repo", "test/a.test.ts > a test")}` }],
-    () => ["commentCreate", undefined],
-    /is flaky, and hive added it as a comment to the open issue for its case: LAB-7 /,
+    "a space whose links can't be read",
+    unreadSpace,
+    [],
+    () => ["issueCreate", ["fast"]],
+    [MADE(21), /^LAB-21 has no Space\/ or Repo\/ label, so no watch starts it from Todo until you give it those that it needs\. hive couldn't tell which space this repo is in: ELOOP: .*\/acme\/repos\/loop'$/],
   ],
+  ["a space of one repo, where the test has an open issue that hive made", (t, checkout) => void inSpace(t, checkout), OPEN_A, () => ["commentCreate", undefined], [COMMENTED]],
+  ["a space whose links can't be read, where the test has an open issue that hive made", unreadSpace, OPEN_A, () => ["commentCreate", undefined], [COMMENTED]],
 ];
 
 for (const [what, put, open, changed, said] of FLAKY_SPACED) {
@@ -770,10 +780,23 @@ for (const [what, put, open, changed, said] of FLAKY_SPACED) {
     await fileFlaky(checkout, run);
     assert.deepEqual(changes().map(([name, { labels }]) => [name, labels]), [changed(path.basename(path.dirname(checkout)))]);
     const lines = errors.mock.calls.map(({ arguments: [line] }) => String(line));
-    assert.equal(lines.length, 1, lines.join("\n"));
-    assert.match(lines[0]!, said);
+    assert.equal(lines.length, said.length, lines.join("\n"));
+    for (const [i, line] of lines.entries()) assert.match(line, said[i]!);
   });
 }
+
+test("a flaky test's new issue on GitHub, which has no such labels, is made with no word of them when the space's links can't be read", async (t) => {
+  const checkout = repoWith(t, "issues: github\n");
+  unreadSpace(t, checkout);
+  fakeGhIssues(t, [ghOpenIssues([]), GH_HOME, ghMade(21, "Fix the flaky test: a test")]);
+  const run = newRun(LINEAR_CARD, checkout);
+  const errors = t.mock.method(console, "error", () => {});
+  for (const code of [1, 0]) await logTests(checkout, run, "build", async () => ({ code, stopped: false, seconds: 1, tests: 1, report: FAILED_A }));
+  await fileFlaky(checkout, run);
+  const lines = errors.mock.calls.map(({ arguments: [line] }) => String(line));
+  assert.equal(lines.length, 1, lines.join("\n"));
+  assert.ok(lines[0]!.endsWith(`hive made it an issue: #21 Fix the flaky test: a test, ${ghLink(21)}`), lines[0]);
+});
 
 test("the issue that hive makes of a flaky test names its case, the step and the card, the commit, and that the same code passed next, with the line for its case, and no folder or machine", async (t) => {
   const checkout = repoWith(t, "issues: LAB\n");

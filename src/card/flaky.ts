@@ -13,14 +13,17 @@ import type { Run } from "./run-types.ts";
 import { readRepo } from "../repo/commands.ts";
 import { readFactory } from "../factory/factory.ts";
 import { worktreesOf, wrongWith } from "../git/worktree.ts";
+import { HiveError } from "../error.ts";
 import { plain } from "../plain.ts";
-import { issueLabels } from "../space/space.ts";
+import { SpacesUnread, issueLabels } from "../space/space.ts";
 
 /**
  * Files each test that failed in the runs that the newest passed run of all the
  * tests of `run`, in `checkout`, makes flaky, and says on stderr where each went.
- * A new issue gets the labels that the repo's watch starts it from Todo by, or
- * none of them when the repo is in no space or in more than one.
+ * A new issue gets those of the labels that issueLabels gives that the tracker
+ * has, where hive reads its labels, since the repo's watch starts it from Todo by
+ * them. It gets none of them when the repo is in no space or in more than one,
+ * nor when the spaces can't be read, which it says on stderr.
  * It files nothing when that run makes none flaky, when those named no test, or
  * when the repo's hive.yaml names no place for issues. When filing fails, it says
  * why once on stderr and files no more. It never throws.
@@ -40,11 +43,14 @@ export async function fileFlaky(checkout: string, run: Run): Promise<void> {
     const label = Object.values(readFactory(run.factory).steps).find(({ card }) => card !== "")?.card ?? "";
     const step = last.step.slice(0, -"/tests".length);
     const { id } = headOf(run.card);
-    let labels: string[];
+    let labels: string[] = [];
+    let unread: string | null = null; // Why hive couldn't tell the labels, when that is for another reason than that the repo is in no space or in more than one.
     try {
       labels = issueLabels(checkout);
-    } catch {
-      labels = []; // The repo is in no space, or in more than one, so no watch starts the issue, but it is still worth filing.
+    } catch (error) {
+      // The issue is still worth filing with no labels, though no watch starts it then.
+      if (error instanceof SpacesUnread) unread = error.why;
+      else if (!(error instanceof HiveError)) unread = wrongWith(error);
     }
     for (const [testCase, { name }] of tests) {
       const title = `Fix the flaky test: ${name}`;
@@ -53,6 +59,7 @@ export async function fileFlaky(checkout: string, run: Run): Promise<void> {
       const { name: issue, title: its, link } = put.issue;
       const how = put.isNew ? "hive made it an issue" : "hive added it as a comment to the open issue for its case";
       say(`The tests failed on this same code in an earlier run, so ${testCase} is flaky, and ${how}: ${issue} ${its}, ${link}`);
+      if (unread !== null && put.isNew && put.readsLabels) say(`${issue} has no Space/ or Repo/ label, so no watch starts it from Todo until you give it those that it needs. hive couldn't tell which space this repo is in: ${unread}`);
     }
   } catch (error) {
     say(`hive couldn't file the tests that failed on this same code in an earlier run as cards: ${wrongWith(error)}`);
