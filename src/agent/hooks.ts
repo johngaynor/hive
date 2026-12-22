@@ -20,10 +20,9 @@ const entry = (n: number) => ({ key: `GIT_CONFIG_KEY_${n}`, value: `GIT_CONFIG_V
  * The folder that git in a session in `folder`, with the environment `env`, is
  * to take its hooks from, or null when it can go by the settings that it has.
  * `shared` is the git folder that the repo's worktrees share, whose `hooks` git
- * uses when core.hooksPath isn't set. When git would take them from a place in
- * `folder` or `shared` that the agent can write, it gets that `hooks`, which the
- * sandbox keeps from the agent, or /dev/null when that is a link to such a place
- * itself.
+ * uses when core.hooksPath isn't set. When canWrite says so of the place that
+ * git would take them from, it gets that `hooks`, which the sandbox keeps from
+ * the agent, or /dev/null when that is a link to such a place itself.
  */
 export function hooksFor(folder: string, shared: string, env: NodeJS.ProcessEnv): string | null {
   const hooks = path.join(shared, "hooks");
@@ -46,8 +45,9 @@ const OPTIONAL = ":(optional)";
 
 /**
  * Whether what is at `written`, which counts from `folder`, is in `folder` or in
- * `shared`, where the agent can write all but the `hooks` of `shared`, or whether
- * the agent can change there where it leads. No other place that the agent can
+ * `shared`, or whether the agent can change there where it leads. All of
+ * `shared` but its `hooks` counts as written by the agent, though the sandbox
+ * keeps parts of it from the agent's commands. No other place that the agent can
  * write is looked for. So this follows the path one part and one link at a time,
  * since a link in the worktree that leads out of it can be made to lead elsewhere.
  */
