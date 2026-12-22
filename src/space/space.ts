@@ -301,19 +301,23 @@ function whyClosed(main: string, error: unknown): string | null {
   return saidBy(error);
 }
 
-/** Whether the space in `space` has more than one repo, a repo that is linked twice counting once. A link that leads to no git checkout doesn't count, and neither does one that can't be followed, such as one that leads to itself, so that a card under way never fails on it. */
+/** Whether the space in `space` has more than one repo, as followedRepos counts them, so that a card under way never fails on a link that can't be followed. */
 export function hasSeveralRepos(space: string): boolean {
-  const mains = new Set<string>();
-  for (const link of linkNames(space)) {
+  return followedRepos(space).length > 1;
+}
+
+/** The repos of the space in `space`, as linkedRepos gives them, but for a link whose real path can't be had, such as one that leads to itself, which doesn't count here and which linkedRepos throws on. The links named in `without` are passed over, as if they were gone. */
+export function followedRepos(space: string, without: string[] = []): LinkedRepo[] {
+  const links = linkNames(space).filter((link) => !without.includes(link)).flatMap((link): Link[] => {
     let main: string;
     try {
       main = realpathSync.native(path.join(space, "repos", link));
     } catch {
-      continue;
+      return [];
     }
-    if (openedAt(main).opens) mains.add(main);
-  }
-  return mains.size > 1;
+    return [{ link, main, ...openedAt(main) }];
+  });
+  return reposOf(links);
 }
 
 /** The folder of the space whose folder is `folder`, and the main folder of each of its repos, however many it has, or null when `folder` is no space's folder or isn't there. Links that lead to no git checkout don't count. It throws a SpacesUnread when it can't read one of these, for the caller to say in words of its own, and a HiveError that says why when it has no repo but a link to where hive refuses to run git. */

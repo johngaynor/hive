@@ -75,8 +75,12 @@ function stepFor(minutes) {
   return SIZES.find((size) => STEPS * size >= minutes) ?? 60 * Math.ceil(minutes / (STEPS * 60));
 }
 
-/** 09:07. */
-function timeOf(at) {
+/**
+ * 09:07, by the local time.
+ *
+ * @param {number} at
+ */
+export function timeOf(at) {
   const date = new Date(at);
   return [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
 }

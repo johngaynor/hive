@@ -23,7 +23,7 @@ import { quoted } from "../plain.ts";
 import { FactoryError, readFactory } from "../factory/factory.ts";
 import { checkoutOf, git } from "../git/git.ts";
 import { readRun } from "../card/run-file.ts";
-import { SpacesUnread, factoryOfSpace, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
+import { SpacesUnread, factoryOfSpace, followedRepos, linkedRepos, listed, ownFactories, repoCalled, resolveFactory, spacesWith, whoseFactory } from "./space.ts";
 import { linear, openIssues } from "../trackers/linear.ts";
 import { watchOf } from "../watch/file.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -46,6 +46,10 @@ export interface SpaceChange {
   renamed?: { from: string; to: string };
   /** With hive space rename --label, the label in Linear before and after, or null when no team of the space's repos had one to rename. */
   label?: { from: string; to: string } | null;
+  /** With hive space repo --add or --remove, the label in Linear of each repo, by name, such as Repo/web, when the space then has several and their issues need it. */
+  repoLabels?: string[];
+  /** With hive space repo --remove, when no link that is left leads to a repo, or may lead to one, so that no card of the space starts until it has a repo again. */
+  noRepoLeft?: true;
 }
 
 /** The factory that a new space names when it is given none. */
@@ -117,8 +121,12 @@ function repoNameTaken(space: string, called: string, other: string): string {
 
 /** The note on the labels of the space `space`, which has several `repos`: an issue needs that of its repo to start from Todo or by a merge. It gives the label of each repo, by name. */
 function repoLabelsNeeded(space: string, repos: { name: string; folder: string }[]): string {
-  const byName = [...repos].sort((one, other) => (one.name < other.name ? -1 : 1));
-  return `The space ${space} now has several repos, so each of its issues needs the label of its repo to start: ${byName.map((one) => `Repo/${one.name} for ${one.folder}`).join(", ")}`;
+  return `The space ${space} now has several repos, so each of its issues needs the label of its repo to start: ${labelled(repos).map((one) => `${one.label} for ${one.folder}`).join(", ")}`;
+}
+
+/** The label in Linear of each of a space's several `repos`, with its main folder, by name. */
+function labelled(repos: { name: string; folder: string }[]): { label: string; folder: string }[] {
+  return [...repos].sort((one, other) => (one.name < other.name ? -1 : 1)).map(({ name, folder }) => ({ label: `Repo/${name}`, folder }));
 }
 
 /**
@@ -480,7 +488,7 @@ function removeCommand(space: string, link: string): string {
   return link.startsWith("-") || space.startsWith("-") ? `hive space repo --remove -- ${quoted(space)} ${quoted(link)}` : `hive space repo ${quoted(space)} --remove ${quoted(link)}`;
 }
 
-/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out, or only the one named `only` when that is given, also when it is empty. With `add`, it keeps those links and makes one more. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has, and with `add` also a repo that the space has and one whose name a link there has. With `only`, it refuses a name that is no link in its repos, and leaves everything else there alone, link or not. It refuses too when it can't read the space or its repos, or can't write to them, and when it can't read the other spaces to tell whether one has the repo. With `add`, it refuses a link there that it can't follow, and otherwise only notes that, for a link that goes and for one that stays. It notes each watch that runs for a repo that the space had or that it puts in, since that watch has to be started again, and with `add` the label that an issue of each repo needs to start from Todo or by a merge, once the space has several. */
+/** Makes the repo whose main folder is `repo` the one repo of the space `space`, in place of the links that its repos has, or with `repo` null takes them all out, or only the one named `only` when that is given, also when it is empty. With `add`, it keeps those links and makes one more. It refuses a space that isn't there, anything in its repos that is no link, which it won't remove, a folder that is no repo's main folder, and a repo that another space has, and with `add` also a repo that the space has and one whose name a link there has. With `only`, it refuses a name that is no link in its repos, and leaves everything else there alone, link or not. It refuses too when it can't read the space or its repos, or can't write to them, and when it can't read the other spaces to tell whether one has the repo. With `add`, it refuses a link there that it can't follow, and otherwise only notes that, for a link that goes and for one that stays. It notes each watch that runs for a repo that the space had or that it puts in, since that watch has to be started again, and with `add` the label that an issue of each repo needs to start from Todo or by a merge, once the space has several. Without a repo to put in, it gives those labels only as `repoLabels`, when several repos are left, and says when none is. */
 export function changeRepo({ space: name, repo: given, only, add = false, dryRun = false }: { space: string; repo: string; only?: undefined; add?: boolean; dryRun?: boolean } | { space: string; repo: null; only?: string; add?: false; dryRun?: boolean }): SpaceChange {
   const all = path.join(homedir(), ".hive/spaces");
   const folder = path.join(all, name);
@@ -522,6 +530,7 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
 
   const untouched: string[] = [];
   let made: { link: string; to: string } | null = null;
+  let repoLabels: string[] | null = null;
   if (given !== null) {
     if (given === "") throw refuse("it names no folder.");
     const main = mainFolder(path.resolve(given), refuse, "hive space repo");
@@ -542,8 +551,14 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
         throw refuse(repoNameTaken(name, called, other));
       }
       const now = [...had, { name: called, folder: main }];
-      if (now.length > 1) untouched.push(repoLabelsNeeded(name, now));
+      if (now.length > 1) {
+        untouched.push(repoLabelsNeeded(name, now));
+        repoLabels = labelled(now).map(({ label }) => label);
+      }
     }
+  } else {
+    const left = followedRepos(folder, going); // Not linkedRepos, which throws on a link that leads to itself, and would so stop the change.
+    if (left.length > 1) repoLabels = labelled(left).map(({ label }) => label);
   }
 
   if (going.length > 0 || made !== null) {
@@ -563,7 +578,7 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
   const mayHaveRepo = hasRepo || unfollowed.some(({ one }) => !going.includes(one));
   if (!mayHaveRepo) untouched.push(`No card starts in the space ${name} until it has a repo again. To add one: hive space repo "${name}" "<repo's main folder>"`);
 
-  const change: SpaceChange = { space: name, folder, written: !dryRun, hiveYaml: { removed: [], added: [] }, links: { made: made === null ? [] : [made], removed }, untouched };
+  const change: SpaceChange = { space: name, folder, written: !dryRun, hiveYaml: { removed: [], added: [] }, links: { made: made === null ? [] : [made], removed }, untouched, ...(repoLabels === null ? {} : { repoLabels }), ...(mayHaveRepo ? {} : { noRepoLeft: true as const }) };
   if (dryRun) return change;
   for (const one of going) unlinkSync(path.join(repos, one)); // Only the link, never what it leads to.
   if (made !== null) {
