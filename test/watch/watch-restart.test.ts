@@ -7,7 +7,7 @@ import type { Handoff } from "../../src/card/run-types.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { besidesStatuses, copyOfDefault, didOf, ghPull, linearWith } from "../fake-claude.ts";
+import { besidesStatuses, copyOfFactory, didOf, ghPull, linearWith } from "../fake-claude.ts";
 import { AFTER, BRANCH, CLOSES_PARENT, CONFLICT, FIRST, LOGIN, NEXT, asks, chain, family, folderOf, handoff, idle, opened, readsBlocked, sentBack, startsIn, watched } from "../fake-watch.ts";
 
 test("a watch that is stopped between closing a parent and starting what that blocked leaves it to the next one", async (t) => {
@@ -163,7 +163,7 @@ for (const [what, handoffs, byWatch] of LEFT_PARTWAY) {
 
 test("a card whose factory can't be read needs you",async (t) => {
   const { folder, gh, watch } = watched(t, [opened]);
-  const factory = copyOfDefault(t);
+  const factory = copyOfFactory(t);
   const spec = path.join(factory, "factory.yaml");
   writeFileSync(spec, `color: blue\n${readFileSync(spec, "utf8")}`);
   saveRun({ ...readRun(folder)!, factory });

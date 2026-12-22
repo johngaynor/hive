@@ -9,7 +9,7 @@ import type { TestContext } from "node:test";
 import { parse, stringify } from "yaml";
 import { expanded } from "../../src/factory/expand.ts";
 import { FactoryError, readFactory } from "../../src/factory/factory.ts";
-import { copyOfDefault, setEnv, swap } from "../fake-claude.ts";
+import { copyOfFactory, setEnv, swap } from "../fake-claude.ts";
 import { FACTORY, hive } from "../fake-cli.ts";
 import { extending, importing, sharedDefault, strict, tempFolder, withImports, writeWorker } from "./imports-shared.ts";
 
@@ -22,7 +22,7 @@ function kept(): string[] {
 /** The files in `folder`, by their paths from it, in order. */
 const filesIn = (folder: string) => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory()).map((entry) => path.relative(folder, path.join(entry.parentPath, entry.name))).sort();
 
-/** The factory `strict` in a folder of its own, which imports the default factory as `change` changes it. */
+/** The factory `strict` in a folder of its own, which imports the test factory as `change` changes it. */
 function strictOf(t: TestContext, change?: (factory: string) => void) {
   const shared = sharedDefault(t, change);
   return { ...shared, folder: strict(path.join(tempFolder(t), "strict"), shared.sha) };
@@ -164,7 +164,7 @@ for (const [file, text, has, gives] of SAVED) {
 
 test("a factory with no import file and no extends isn't expanded, and nothing is made in ~/.hive", (t) => {
   setEnv(t, "HOME", tempFolder(t));
-  const folder = copyOfDefault(t);
+  const folder = copyOfFactory(t);
   withImports(folder, { "notes.md": "Not an import." });
   assert.equal(expanded(folder), folder);
   assert.equal(existsSync(path.join(homedir(), ".hive")), false);
@@ -203,7 +203,7 @@ test("a factory with a blueprint of its own can take only workers, from a repo w
   const sha = commit((work) => {
     for (const name of readdirSync(path.join(work, "factories/default"))) renameSync(path.join(work, "factories/default", name), path.join(work, name));
   });
-  const folder = copyOfDefault(t);
+  const folder = copyOfFactory(t);
   rmSync(path.join(folder, "workers/foreman"), { recursive: true });
   writeFileSync(path.join(folder, "stages/plan.md"), "Our plan.");
   withImports(folder, { "base.yml": `source: acme/parts@${sha}\nworkers: { include: [foreman, reviewer], exclude: [reviewer] }\n` });
@@ -262,7 +262,7 @@ const asFolder = (file: string) => (folder: string) => {
   writeFileSync(path.join(folder, file, "notes.md"), "");
 };
 const IS_FOLDER = "can't be read: EISDIR: illegal operation on a directory, read";
-/** Gives the factory the default one's blueprint and prompts as its own, less what `change` changes, and has it import only the workers. */
+/** Gives the factory the test factory's blueprint and prompts as its own, less what `change` changes, and has it import only the workers. */
 const ownBlueprint = (change: (folder: string) => void) => (folder: string, sha: string) => {
   cpSync(FACTORY, folder, { recursive: true });
   rmSync(path.join(folder, "workers"), { recursive: true });

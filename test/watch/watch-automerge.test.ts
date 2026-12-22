@@ -10,7 +10,7 @@ import { git } from "../../src/git/git.ts";
 import { holdOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { CHECK_RULE, DOCS, FREE_PLAN, copyOfDefault, didOf, ghPull, newRun, swap } from "../fake-claude.ts";
+import { CHECK_RULE, DOCS, FREE_PLAN, copyOfFactory, didOf, ghPull, newRun, swap } from "../fake-claude.ts";
 import { BRANCH, CONFLICT, FAILED, MERGES_ITSELF, ON, RUNS, TURN_OFF, URL, commitFiles, didFor, handoff, idle, mergeIn, opened, reviewAt, runFile, turnOn, watched } from "../fake-watch.ts";
 
 /** Each row is a repo's hive.yaml, what GitHub says of a card's pull request, whether the watch turns auto-merge on, and how the card stands then. */
@@ -178,7 +178,7 @@ const SINCE: [what: string, change: (card: Since) => void, waits: string | null,
   [
     "no review in a factory with no other agent than its main one",
     ({ t, folder }) => {
-      const factory = copyOfDefault(t);
+      const factory = copyOfFactory(t);
       swap(factory, "factory.yaml", "worker: reviewer ", "worker: foreman ");
       saveRun({ ...readRun(folder)!, factory });
     },
@@ -187,7 +187,7 @@ const SINCE: [what: string, change: (card: Since) => void, waits: string | null,
   [
     "a commit since a step of a worker that isn't a reviewer",
     ({ t, folder }) => {
-      const factory = copyOfDefault(t);
+      const factory = copyOfFactory(t);
       swap(factory, "workers/reviewer/worker.md", "workerRole: review", "workerRole: verify");
       saveRun({ ...readRun(folder)!, factory });
       reviewAt(folder);

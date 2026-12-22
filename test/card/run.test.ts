@@ -21,9 +21,9 @@ import { fileOf } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import type { CardStart, CaseCard, Handoff, Run } from "../../src/card/run-types.ts";
 import type { Factory, StepServices } from "../../src/factory/factory.ts";
-import { KEY, SERVICES_YAML, STATES, answered, clonedRepo, fakeClaude, fakeDocker, fakeGhIssues, fakeLinear, ghLink, linearIssue, modeOf, newRun } from "../fake-claude.ts";
+import { FACTORY, KEY, SERVICES_YAML, STATES, answered, clonedRepo, fakeClaude, fakeDocker, fakeGhIssues, fakeLinear, ghLink, linearIssue, modeOf, newRun } from "../fake-claude.ts";
 
-const factory = readFactory(path.join(import.meta.dirname, "../../factories/default"));
+const factory = readFactory(FACTORY);
 
 const asks = answered("main", { status: "needs-human", handoff: "Text or a number?" });
 const plan = answered("main", { status: "done", handoff: "The plan." });
@@ -100,7 +100,7 @@ const LABELLED: [string[], string, string[], string[], string[]][] = [
 ];
 
 for (const [labels, start, outputs, answers, steps] of LABELLED) {
-  test(`the default factory's gate after plan asks only a card with the label Flow/approve-plan, with ${labels.join(" and ") || "no labels"}`, async (t) => {
+  test(`the test factory's gate after plan asks only a card with the label Flow/approve-plan, with ${labels.join(" and ") || "no labels"}`, async (t) => {
     const claude = fakeClaude(t, outputs);
     const run: Run = { ...newRun("A card", claude.folder), start, ...(labels.length > 0 ? { labels } : {}) };
 
@@ -116,7 +116,7 @@ for (const [labels, start, outputs, answers, steps] of LABELLED) {
   });
 }
 
-/** Each row is the labels of a card as it starts, the step of the default factory that it starts at, and the labels that its run keeps: only those that a gate asks for. */
+/** Each row is the labels of a card as it starts, the step of the test factory that it starts at, and the labels that its run keeps: only those that a gate asks for. */
 const KEPT: [labels: string[], start: string, kept: string[] | undefined][] = [
   [["Flow/approve-plan", "Bug", "Flow/research"], "research", ["Flow/approve-plan"]],
   [["Bug", "Flow/research"], "research", undefined],
@@ -126,7 +126,7 @@ const KEPT: [labels: string[], start: string, kept: string[] | undefined][] = [
 for (const [labels, start, kept] of KEPT) {
   test(`a card that starts with ${labels.join(", ") || "no labels"} starts at ${start} and keeps ${kept?.join(", ") ?? "no labels"} with its run`, (t) => {
     const { checkout } = clonedRepo(t);
-    const { run, free } = startCard(checkout, path.join(import.meta.dirname, "../../factories/default"), { card: "A card", labels });
+    const { run, free } = startCard(checkout, FACTORY, { card: "A card", labels });
     free();
     assert.equal(run.start, start);
     assert.deepEqual(readRun(run.folder)!.labels, kept);
@@ -286,12 +286,12 @@ test("what the watch saw sends a finished card back to its last step, which has 
 
 const handoff = (step: string, next: string | null, more: Partial<Handoff> = {}): Handoff => ({ step, text: `What ${step} said.`, next, session: "main", answers: [], ...more });
 
-/** The default factory with a step after pr that only the reviewer runs, and that can't push. */
+/** The test factory with a step after pr that only the reviewer runs, and that can't push. */
 const checked: Factory = {
   ...factory,
   steps: { ...factory.steps, pr: { ...factory.steps.pr!, next: [{ step: "check", when: "" }] }, check: { ...factory.steps.review!, name: "check", may: "read", next: [{ step: END, when: "" }] } },
 };
-/** The default factory with a step after pr that the main agent runs, and that may change files but not push them. */
+/** The test factory with a step after pr that the main agent runs, and that may change files but not push them. */
 const edited: Factory = {
   ...factory,
   steps: { ...factory.steps, pr: { ...factory.steps.pr!, next: [{ step: "tidy", when: "" }] }, tidy: { ...factory.steps.pr!, name: "tidy", may: "edit", next: [{ step: END, when: "" }] } },
@@ -300,7 +300,7 @@ const NOTE = { note: { problem: "conflicts with main", commit: "c1", text: "The 
 
 /** Each row is a factory, the hand-offs of a card that the watch sent back with a note on the last, and the step it goes on at. */
 const SENT_BACK: [what: string, factory: Factory, handoffs: Handoff[], step: string][] = [
-  ["the default factory, which ends at pr", factory, [handoff("build", "review"), handoff("review", "pr"), handoff("pr", END, NOTE)], "pr"],
+  ["the test factory, which ends at pr", factory, [handoff("build", "review"), handoff("review", "pr"), handoff("pr", END, NOTE)], "pr"],
   ["a factory whose last step is the reviewer's", checked, [handoff("review", "pr"), handoff("pr", "check"), handoff("check", END, NOTE)], "pr"],
   ["a factory whose last step is the main agent's with x-may: edit", edited, [handoff("review", "pr"), handoff("pr", "tidy"), handoff("tidy", END, NOTE)], "pr"],
   ["a factory where no step of the main agent that pushes ran", checked, [handoff("review", END, NOTE)], "review"],
@@ -340,7 +340,7 @@ for (const [what, handoffs, step, crashes] of STUCK) {
   });
 }
 
-/** The default factory with each step's x-services as `services` has it, and none where it doesn't. */
+/** The test factory with each step's x-services as `services` has it, and none where it doesn't. */
 function withServices(services: Record<string, StepServices>, from: Factory = factory): Factory {
   return { ...from, steps: Object.fromEntries(Object.entries(from.steps).map(([name, step]) => [name, { ...step, services: services[name] ?? "none" }])) };
 }

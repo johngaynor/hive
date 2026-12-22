@@ -39,7 +39,7 @@ for (const [what, shards, areas, routine, dispatcher] of AS_ONE) {
 
 /** Each row is where hive test runs: at a step of a card, by hand, or in a routine's checkout. Then whether its repo's hive.yaml on origin splits the tests, the areas that it runs, the names of the free workers beside the dispatcher's own, which a run goes in shards only with, and whether each run that it hands in is marked first, the oldest first. */
 const MARKED: [what: string, at: string, shards: number | undefined, areas: string[], others: string[], marks: boolean[]][] = [
-  ["at the default factory's fast step, which says x-tests: first, each shard is", "fast", 2, [], ["mini"], [true, true]],
+  ["at the test factory's fast step, which says x-tests: first, each shard is", "fast", 2, [], ["mini"], [true, true]],
   ["at the fast step, a run of some areas is", "fast", 2, ["tests"], [], [true]],
   ["at the fast step, a run of all the tests as one is", "fast", undefined, [], [], [true]],
   ["at the plan step, which has no x-tests, no shard is", "plan", 2, [], ["mini"], [false, false]],

@@ -18,7 +18,7 @@ import { newWatch, pass } from "../src/watch/watch.ts";
 import type { Watch } from "../src/watch/types.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
 import { spaceLabel } from "../src/space/space.ts";
-import { answered, clonedRepo, commands, commitAll, copyOfDefault, didOf, fakeClaude, fakeGh, ghLink, ghPull, linearWith, newRun } from "./fake-claude.ts";
+import { answered, clonedRepo, commands, commitAll, copyOfFactory, didOf, fakeClaude, fakeGh, ghLink, ghPull, linearWith, newRun } from "./fake-claude.ts";
 import type { Told } from "./fake-claude.ts";
 
 export const BRANCH = "card/a-card";
@@ -202,7 +202,7 @@ export const asks = answered("main", { status: "needs-human", handoff: "Which on
 /** The card of issue 12, whose pull request has merged, in a `tracker` that has `issues` too, which `fails` can spoil as linearWith has it. `said` is what the watch says of them. Its steps ask the human, once `go` lets them. */
 export function chain(t: TestContext, issues: Told[], { first = FIRST, fails, claude = [asks], code = 0, tracker = LINEAR }: { first?: Told; fails?: RegExp; claude?: string[]; code?: number; tracker?: Chained } = {}) {
   const card = fromIssue(t, "MERGED", claude, code, tracker);
-  const factory = copyOfDefault(t);
+  const factory = copyOfFactory(t);
   saveRun({ ...readRun(card.folder)!, factory });
   const said: string[] = [];
   card.watch.on.chained = (text) => said.push(text);

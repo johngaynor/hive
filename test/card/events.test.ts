@@ -18,12 +18,11 @@ import { startCard } from "../../src/card/start.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun } from "../../src/card/run-file.ts";
 import { pass } from "../../src/watch/watch.ts";
-import { answered, clonedRepo, commands, fakeClaude, ghPull, newRun } from "../fake-claude.ts";
+import { FACTORY, answered, clonedRepo, commands, fakeClaude, ghPull, newRun } from "../fake-claude.ts";
 import { BRANCH, URL, commitFiles, opened, reviewAt, watched } from "../fake-watch.ts";
 
-const DEFAULT = path.join(import.meta.dirname, "../../factories/default");
 const FLAKY = path.join(import.meta.dirname, "../../routines/flaky-tests");
-const factory = readFactory(DEFAULT);
+const factory = readFactory(FACTORY);
 
 const LINK = "https://linear.app/acme/issue/LAB-12/a-card";
 const CARD = `LAB-12 A card\n\nLink: ${LINK}\n\nWhat to do.`;
@@ -45,7 +44,7 @@ const done = (handoff: string, next?: string) => answered("main", { status: "don
 test("a card that gets its worktree writes one started event, with its name, title, worktree, repo and issue", async (t) => {
   fresh(t);
   const { checkout } = clonedRepo(t);
-  const { run, free } = startCard(checkout, DEFAULT, { card: CARD, labels: [] });
+  const { run, free } = startCard(checkout, FACTORY, { card: CARD, labels: [] });
   free();
   const [line, ...others] = events();
   assert.deepEqual(others, []);
@@ -183,7 +182,7 @@ test("a card goes on as ever when the events file can't be written, and hive say
   const said = t.mock.method(console, "error", () => {});
   fakeClaude(t, [asks({ recommends: true })]);
   const { checkout } = clonedRepo(t);
-  const { run, free } = startCard(checkout, DEFAULT, { card: "A card", labels: [] }); // From no issue, so that no tracker is asked.
+  const { run, free } = startCard(checkout, FACTORY, { card: "A card", labels: [] }); // From no issue, so that no tracker is asked.
   try {
     assert.equal(await runCard(factory, run), "gate");
   } finally {

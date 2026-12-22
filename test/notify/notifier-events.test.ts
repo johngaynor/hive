@@ -17,7 +17,7 @@ import { holdOf, outputOf, readRun, saveRun } from "../../src/card/run-file.ts";
 import type { Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { CLI, LIMIT, test } from "../dispatching.ts";
-import { PLAN_GATE, answered, clonedRepo, copyOfDefault, fakeClaude, newRun, swap, until } from "../fake-claude.ts";
+import { PLAN_GATE, answered, clonedRepo, copyOfFactory, fakeClaude, newRun, swap, until } from "../fake-claude.ts";
 import { FACTORY, asks, leftSliced, workingClaude } from "../fake-cli.ts";
 import { fakeTelegram } from "../fake-telegram.ts";
 import type { Asked, FakeTelegram, Sender } from "../fake-telegram.ts";
@@ -273,7 +273,7 @@ const QUESTION: Run["handoffs"] = [{ step: "plan", text: "Text or a number?", ne
 
 /** A factory whose plan step has a gate after it. */
 function gated(t: TestContext): string {
-  const factory = copyOfDefault(t);
+  const factory = copyOfFactory(t);
   swap(factory, "factory.yaml", PLAN_GATE, "approval: { prompt: Approve the plan., outputs: Approved. }");
   return factory;
 }
