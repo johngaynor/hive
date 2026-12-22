@@ -232,6 +232,7 @@ const WRONG_FOR_API: [what: string, value: string, says: string[]][] = [
   ["a prefix that hive doesn't know", "acme:small", unusableForApi("names the factory acme:small, but acme: is no prefix that hive knows. hive:<name> names a factory that hive ships, and space:<name> one of the space's own")],
   ["a value that isn't text", "[default]", unusableForApi("names no factory")],
   ["a blank value", "' '", unusableForApi("names no factory")],
+  ["no value", "", unusableForApi("names no factory")],
   [
     "one of the space's own that can't be used",
     "small",
@@ -262,7 +263,7 @@ for (const [what, value] of [["text", "small"], ["a list", "[api]"]] as const) {
   });
 }
 
-/** Each row is what the space's hive.yaml says, given the name of the first repo's link, which is also linked as zz, and the factory that the cards of that repo and of api go through, or what hive says when none does. */
+/** Each row is what the space's hive.yaml says, given the name of the first repo's link, which is also linked as zz, beside a link gone to a folder that isn't there, and the factory that the cards of that repo and of api go through, or what hive says when none does. */
 const BY_REPO: [what: string, file: (name: string) => string, own: string | RegExp, api: string | RegExp][] = [
   ["there is no factory, and api is named", () => "repo-factories: { api: docs }\n", /names no factory/, DOCS],
   ["the factory is one that nobody has, and api is named", () => "factory: nosuch\nrepo-factories: { api: docs }\n", /names the factory nosuch/, DOCS],
@@ -270,12 +271,14 @@ const BY_REPO: [what: string, file: (name: string) => string, own: string | RegE
   ["repo-factories is an empty mapping", () => "factory: docs\nrepo-factories: {}\n", DOCS, DOCS],
   ["a repo is named by its second link", () => "factory: default\nrepo-factories: { zz: docs }\n", DOCS, DEFAULT],
   ["a repo is named by both of its links, and the first by name counts", (name) => `factory: default\nrepo-factories: { zz: default, ${name}: docs }\n`, DOCS, DEFAULT],
+  ["a link that leads to a folder that is gone is named", () => "factory: default\nrepo-factories: { gone: docs }\n", DEFAULT, DEFAULT],
 ];
 
 for (const [what, file, ...factories] of BY_REPO) {
   test(`each repo of a space has the factory that its hive.yaml names for it, when ${what}`, (t) => {
     const { space, own, name, api } = twoRepos(t, "");
     symlinkSync(own, path.join(space, "repos/zz"));
+    symlinkSync(path.join(own, "gone"), path.join(space, "repos/gone"));
     writeFileSync(path.join(space, "hive.yaml"), file(name));
     for (const [i, checkout] of [own, api].entries()) {
       const factory = factories[i]!;
