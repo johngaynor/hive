@@ -151,7 +151,7 @@ A wrong declaration is a problem of the factory, listed with those of its steps 
 
 ### The parameters of the default factory
 
-[`factories/default`](../factories/default/factory.yaml) declares these. A step's are filled [with `params`](#what-a-factory-can-extend), and a worker's by [a worker that extends it](#filling-a-shared-workers-parameters). [The docs factory has its own](the-docs-factory.md#its-parameters).
+The prompts that hive's `factories/default` takes from `factories/default` of `johngaynor/hive-factories` declare these, for a factory that extends the one there. hive's own folder fills none, so its cards get each default. A step's are filled [with `params`](#what-a-factory-can-extend), and a worker's by [a worker that extends it](#filling-a-shared-workers-parameters). [The docs factory has its own](the-docs-factory.md#its-parameters).
 
 | Parameter | In | By default | What it changes |
 | -- | -- | -- | -- |
@@ -215,8 +215,8 @@ Here `factories/strict` of `acme/parts` has an `imports/more.yaml` of its own. T
 - **An import with a `path`** has it in its line, as above, and one without has only the commit's folder. When the commit has no such folder, that is a problem: `<file>: <owner>/<repo> at <sha> has no folder <path>`. A link in the repo doesn't count as a folder, since it can lead out of the commit.
 - **When git can't fetch a commit,** the problem ends with the last line that git printed: `<file>: git couldn't fetch <sha> of <owner>/<repo>: `.
 - **When GitHub gives no answer or can't be reached,** hive tries up to 3 times in all: 15 seconds each for the first two and 60 for the last, with a pause of 2 seconds between them. The problem then ends with `it gave no answer in 60 seconds, the last of 3 tries`, or with what git printed and `, the last of 3 tries`. A refusal isn't tried again.
-- **Such a stall adds up.** Each import that isn't fetched yet can take about a minute and a half, one after the other, each time that hive expands the factory. So two of them can hold a pass of the watch for about three minutes. The imports of an import count too, and hive knows of them only once that one is fetched. So with GitHub down, a chain stops at its first commit that isn't fetched yet, after about a minute and a half. When each is answered only on its last try, a chain of three holds a pass for about four and a half minutes. What was fetched is kept, so the next pass asks only for the rest. `hive factories` and Herdr's Factories and All spaces tabs expand every space's own factories, and the one that a space uses twice. For cards under way, a pass tries each factory that it can't expand only once, however many cards go through it.
-- **To show a card under way, or the tests that it runs, Herdr never fetches what the card's factory imports,** since it reads them again and again. While such an import isn't fetched, the card is stuck there, and its text is the first problem of its factory, such as `<folder> can't be used: <file>: <sha> of <owner>/<repo> isn't fetched yet`. That stays so until something else has fetched it, such as a pass of the watch or `hive resume`. What the tabs expand of each space's own factories, as said above, does fetch.
+- **Such a stall adds up.** Each import that isn't fetched yet can take about a minute and a half, one after the other, each time that hive expands the factory. So two of them can hold a pass of the watch for about three minutes. The imports of an import count too, and hive knows of them only once that one is fetched. So with GitHub down, a chain stops at its first commit that isn't fetched yet, after about a minute and a half. When each is answered only on its last try, a chain of three holds a pass for about four and a half minutes. What was fetched is kept, so the next pass asks only for the rest. `hive factories` and Herdr's Factories and All spaces tabs expand every space's own factories and [hive's two](#changing-hives-own-factories), again for each space, and the one that a space uses twice. For cards under way, a pass tries each factory that it can't expand only once, however many cards go through it.
+- **To show a card under way, or the tests that it runs, Herdr never fetches what the card's factory imports,** since it reads them again and again. While such an import isn't fetched, the card is stuck there, and its text is the first problem of its factory, such as `<folder> can't be used: <file>: <sha> of <owner>/<repo> isn't fetched yet`. That stays so until something else has fetched it, such as a pass of the watch or `hive resume`. What the tabs expand, as said above, does fetch.
 - **When hive can't make, read or write its folders there,** such as with a file in the place of one, the problem is `<file>: hive can't keep <owner>/<repo> in ~/.hive/sources: `, and then why.
 - **With a problem, it says `<folder>'s imports can't be used:`,** lists each one, and exits with 1. A problem of an inner import file comes after the chain that leads to it, in the words that `hive expand` has for it. The command fetches none of the imports of a factory while any of that factory's own import files has a problem, but goes on with the other factories.
 - **With no import files,** it says `<folder> imports nothing.`
@@ -434,6 +434,16 @@ These are problems of the factory, beside those of its import files above. `<rep
 | hive can't write in `~/.hive/expanded` | `hive can't keep the expanded factory in ~/.hive/expanded: `, and then why |
 
 A worker's `extends` has the same four as a blueprint's, as in `workers/reviewer: it extends base/reviewer, and there is no imports/base.yaml`, with `<import>/<worker>` and `the worker reviewer` in the others. What is wrong with the expanded factory as a whole, such as a step whose worker neither the import nor the factory has, is a problem as in any factory.
+
+## Changing hive's own factories
+
+`factories/default` and `factories/docs` in hive's checkout each hold only a `factory.yaml`, which extends, and an `imports/base.yaml`, which names a commit of [`johngaynor/hive-factories`](https://github.com/johngaynor/hive-factories). The steps, the workers and the prompts are there, in the folders of the same names, and so are the tests of what the prompts say. A change to one takes two pull requests:
+
+1. **One in `hive-factories`,** with the change and its tests. Once it has merged, no card of hive's goes another way yet.
+2. **One in hive,** which puts the 40-character SHA of the merged commit in `source` of both import files. `test/factory/factory.test.ts` fails when the two name different commits.
+
+- **A card that starts after the second has merged,** and hive's checkout has it, goes through the changed factory, unless a card that started before leads to it. A card under way [stays with the folder that it started with](#the-expanded-factory), and so do its sub-issues and what its merge starts, also when they start later.
+- **The second merges by itself for now,** once its checks pass, since `automerge-except` is commented out in hive's `hive.yaml`. Once `factories/` is listed there again, [it waits for you to merge it](merging-without-you.md#merging-without-you).
 
 ## Moving to a newer version
 

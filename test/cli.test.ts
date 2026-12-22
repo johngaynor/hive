@@ -9,12 +9,14 @@ import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
 import { fileOf, git } from "../src/git/git.ts";
 import { fromOfCase } from "../src/card/card.ts";
-import { readRun } from "../src/card/run-file.ts";
+import { readRun, saveRun } from "../src/card/run-file.ts";
 import { readFactory } from "../src/factory/factory.ts";
+import { readImports } from "../src/factory/imports.ts";
 import { worktreesOf } from "../src/git/worktree.ts";
 import { DEFAULT, DOCS, KEY, answered, clonedRepo, copyOfFactory, copyOfFactoryWithNoModels, event, fakeClaude, fakeGhIssue, fakeGhIssues, ghIssue, inSpace, linearIssue, linkSecondRepo, setEnv, standInForLinear, swap } from "./fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "./fake-cli.ts";
 import { sharedDefault, strict } from "./factory/imports-shared.ts";
+import { unfetchShipped } from "./factory/shipped-shared.ts";
 import "./leftovers.ts";
 
 test("show prints where a card starts, by its label, the gate that asks only a card with its label, the model of each step that has one, its own or its agent's, which can use the web, which may only read or not push, the services that each brings up, and which keeps them up while its pull request is open", (t) => {
@@ -45,27 +47,30 @@ test("show prints the effort of each step whose worker has one, and nothing abou
   assert.equal(stdout.match(/effort/g)?.length, 1, "only the reviewer's step says so");
 });
 
+/** The lines of the test factory's flowchart. */
+const FLOWCHART = [
+  "flowchart LR",
+  '  start((start)) -->|"Flow/research"| research',
+  '  start -->|"Flow/fast"| fast',
+  '  start -->|"any other card"| plan',
+  '  research -->|"The human approved something."| plan',
+  '  research -->|"The human approved nothing."| done((end))',
+  "  fast --> pr",
+  "  plan --> build",
+  "  build --> review",
+  '  review -->|"Nothing must be fixed."| qa',
+  '  review -->|"Something must be fixed."| build',
+  '  qa -->|"Every item that shows in the app was seen to work, or there was nothing to try."| pr',
+  "  qa -->|\"An item didn't work.\"| build",
+  '  pr -->|"The pull request is open and has all of the work."| done',
+  '  pr -->|"You settled a conflict, fixed a failed check or made the changes of the human\'s review, and have not pushed it."| review',
+  "",
+];
+
 test("show --mermaid prints every way in and every edge of the factory as a flowchart, and another flag is refused", () => {
   const { status, stdout, stderr } = hive(FACTORY, "show", FACTORY, "--mermaid");
   assert.equal(status, 0, stderr);
-  assert.deepEqual(stdout.split("\n"), [
-    "flowchart LR",
-    '  start((start)) -->|"Flow/research"| research',
-    '  start -->|"Flow/fast"| fast',
-    '  start -->|"any other card"| plan',
-    '  research -->|"The human approved something."| plan',
-    '  research -->|"The human approved nothing."| done((end))',
-    "  fast --> pr",
-    "  plan --> build",
-    "  build --> review",
-    '  review -->|"Nothing must be fixed."| qa',
-    '  review -->|"Something must be fixed."| build',
-    '  qa -->|"Every item that shows in the app was seen to work, or there was nothing to try."| pr',
-    "  qa -->|\"An item didn't work.\"| build",
-    '  pr -->|"The pull request is open and has all of the work."| done',
-    '  pr -->|"You settled a conflict, fixed a failed check or made the changes of the human\'s review, and have not pushed it."| review',
-    "",
-  ]);
+  assert.deepEqual(stdout.split("\n"), FLOWCHART);
 
   const other = hive(FACTORY, "show", FACTORY, "--other");
   assert.equal(other.status, 2);
@@ -73,77 +78,98 @@ test("show --mermaid prints every way in and every edge of the factory as a flow
   assert.match(other.stderr, /\n  hive show <factory> --mermaid\s+\S/);
 });
 
-/** Each row is a way to show hive's factory docs from hive's own folder, and all that it prints. */
-const SHOWS_DOCS: [args: string[], lines: string[]][] = [
-  [
-    [],
-    [
-      "Docs, for any repo",
-      "Starts at draft",
-      "",
-      "draft (writer, the main agent)",
-      "  runs on sonnet",
-      "  then proofread",
-      "",
-      "proofread (editor, a fresh session)",
-      "  runs on opus",
-      "  may only read",
-      "  then publish: Nothing must be fixed.",
-      "  then draft: Something must be fixed.",
-      "",
-      "publish (writer, the main agent)",
-      "  runs on sonnet",
-      "  then end: The pull request is open and has all of the work.",
-      "  then proofread: You settled a conflict or fixed a failed check, and have not pushed it.",
-      "",
-    ],
-  ],
-  [
-    ["--mermaid"],
-    [
-      "flowchart LR",
-      '  start((start)) -->|"any other card"| draft',
-      "  draft --> proofread",
-      '  proofread -->|"Nothing must be fixed."| publish',
-      '  proofread -->|"Something must be fixed."| draft',
-      '  publish -->|"The pull request is open and has all of the work."| done((end))',
-      '  publish -->|"You settled a conflict or fixed a failed check, and have not pushed it."| proofread',
-      "",
-    ],
-  ],
+/** The lines that hive show prints of the test factory's steps, with this name and these workers. */
+const steps = (name: string, main: string, reviewer: string) => [
+  `${name}, for any repo`,
+  "Starts at plan",
+  "Starts at research, for a card with the label Flow/research",
+  "Starts at fast, for a card with the label Flow/fast",
+  "",
+  `research (${main}, the main agent)`,
+  "  runs on fable",
+  "  can search the web and read pages",
+  "  may change files, but not commit, push or open a pull request",
+  "  then plan: The human approved something.",
+  "  then end: The human approved nothing.",
+  "",
+  `fast (${main}, the main agent)`,
+  "  runs on opus",
+  "  brings up services: data",
+  "  then pr",
+  "",
+  `plan (${main}, the main agent)`,
+  "  runs on opus",
+  "  asks you: Approve the plan, or say what to change. When: The card has the label approve-plan of the group Flow. Only for a card with the label Flow/approve-plan",
+  "  then build",
+  "",
+  `build (${main}, the main agent)`,
+  "  runs on opus",
+  "  brings up services: data",
+  "  then review",
+  "",
+  `review (${reviewer}, a fresh session)`,
+  "  runs on opus",
+  "  may only read",
+  "  brings up services: all",
+  "  then qa: Nothing must be fixed.",
+  "  then build: Something must be fixed.",
+  "",
+  `qa (${main}, the main agent)`,
+  "  runs on opus",
+  "  brings up services: all",
+  "  then pr: Every item that shows in the app was seen to work, or there was nothing to try.",
+  "  then build: An item didn't work.",
+  "",
+  `pr (${main}, the main agent)`,
+  "  runs on sonnet",
+  "  brings up services: all",
+  "  keeps its services up while its pull request is open",
+  "  then end: The pull request is open and has all of the work.",
+  "  then review: You settled a conflict, fixed a failed check or made the changes of the human's review, and have not pushed it.",
+  "",
 ];
 
-for (const [args, lines] of SHOWS_DOCS) {
-  test(`${["show factories/docs", ...args].join(" ")} prints the docs factory's ${args.length === 0 ? "steps" : "flowchart"}`, () => {
-    const { status, stdout, stderr } = hive(path.join(DOCS, "../.."), "show", "factories/docs", ...args);
+/** Each row is a way to show one of hive's own factories from hive's own folder, and all that it prints. */
+const SHOWS_SHIPPED: [args: string[], lines: string[]][] = [
+  [["factories/default"], steps("Default", "foreman", "reviewer")],
+  [["factories/docs"], steps("Docs", "writer", "editor")],
+  [["factories/docs", "--mermaid"], FLOWCHART],
+];
+
+for (const [args, lines] of SHOWS_SHIPPED) {
+  test(`${["show", ...args].join(" ")} prints the ${args.length === 1 ? "steps" : "flowchart"} of what hive's factory extends`, () => {
+    const { status, stdout, stderr } = hive(path.join(DOCS, "../.."), "show", ...args);
     assert.equal(status, 0, stderr);
     assert.deepEqual(stdout.split("\n"), lines);
   });
 }
 
-test("a card goes through hive's factory docs to its end, sent back once on the way, with the writer's session carried on and a fresh one for each proofread", (t) => {
+test("a card goes through hive's factory docs to its end, sent back once on the way, with the writer's session carried on and a fresh one for each review by the editor", (t) => {
   const done = (session: string, next?: string) => answered(session, { status: "done", handoff: `From ${session}.`, ...(next === undefined ? {} : { next }) });
-  const claude = fakeClaude(t, [done("writer"), done("editor-1", "draft"), done("writer"), done("editor-2", "publish"), done("writer", "end")]);
+  const claude = fakeClaude(t, [done("writer"), done("writer"), done("editor-1", "build"), done("writer"), done("editor-2", "qa"), done("writer", "pr"), done("writer", "end")]);
   const { checkout } = clonedRepo(t);
   const folder = path.join(`${checkout}-worktrees`, "fix-the-docs");
 
   const { status, stdout, stderr } = hive(checkout, "run", DOCS, "Fix the docs");
   assert.equal(status, 0, stderr);
-  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/fix-the-docs, through hive's factory docs.\nRunning draft, with writer.`), stdout);
+  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/fix-the-docs, through hive's factory docs.\nRunning plan, with writer.`), stdout);
   const commit = git(folder, "rev-parse", "HEAD");
   assert.deepEqual(
     readRun(folder)!.handoffs.map(({ step, next, commit }) => [step, next, commit]),
     [
-      ["draft", "proofread", undefined],
-      ["proofread", "draft", commit],
-      ["draft", "proofread", undefined],
-      ["proofread", "publish", commit],
-      ["publish", "end", undefined],
+      ["plan", "build", undefined],
+      ["build", "review", undefined],
+      ["review", "build", commit],
+      ["build", "review", undefined],
+      ["review", "qa", commit],
+      ["qa", "pr", undefined],
+      ["pr", "end", undefined],
     ],
-    "only a proofread keeps the commit that it saw",
+    "only a review keeps the commit that it saw",
   );
   const resumed = claude.calls().map(({ args }) => args.filter((arg) => arg.startsWith("--resume")));
-  assert.deepEqual(resumed, [[], [], ["--resume=writer"], [], ["--resume=writer"]]);
+  const writer = ["--resume=writer"];
+  assert.deepEqual(resumed, [[], writer, [], writer, [], writer, writer]);
 });
 
 test("a card runs in a worktree of its own, and starting it twice is refused", (t) => {
@@ -176,7 +202,9 @@ test("with no factory given, a card goes through the one that the repo's space n
     const { status, stdout, stderr } = hive(from, "run", card);
     assert.equal(status, 0, stderr);
     assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/${path.basename(folder)}, through hive's factory default.\nRunning plan`), stdout);
-    assert.equal(readRun(folder)!.factory, DEFAULT);
+    const { factory, from: own } = readRun(folder)!;
+    assert.match(factory, /\/\.hive\/expanded\/[0-9a-f]{64}$/);
+    assert.equal(own, DEFAULT);
   }
 
   writeFileSync(path.join(space, "hive.yaml"), "factory: another\n");
@@ -270,6 +298,32 @@ test("resume says why a card's factory can't be expanded and leaves the run as i
 
   renameSync(`${repo}.away`, repo);
   wentOn(resume());
+});
+
+test("resume goes on with a card that was saved with hive's factory default before that extended an import, and leaves it as it was while the import can't be fetched", (t) => {
+  const claude = fakeClaude(t, [answered("main", { status: "done", handoff: "The plan." }), answered("main", { status: "failed", handoff: "It can't be built." }), asks]);
+  const { checkout } = clonedRepo(t);
+  assert.equal(hive(checkout, "run", FACTORY, "A card").status, 1);
+  const folder = `${checkout}-worktrees/a-card`;
+  saveRun({ ...readRun(folder)!, factory: DEFAULT });
+  const saved = () => readFileSync(fileOf(folder), "utf8");
+  const before = saved();
+  const { commit } = readImports(DEFAULT).imports[0]!;
+  const fetchAgain = unfetchShipped(t);
+  const { status, stdout, stderr } = hive(folder, "resume");
+  assert.deepEqual([status, stdout], [1, ""]);
+  assert.ok(stderr.startsWith(`${DEFAULT} can't be used:\n- imports/base.yaml: git couldn't fetch ${commit} of johngaynor/hive-factories: `), stderr);
+  assert.equal(saved(), before);
+  assert.equal(claude.calls().length, 2, "no session starts");
+
+  fetchAgain();
+  const again = hive(folder, "resume");
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.stdout, /^Running build, with foreman\./);
+  const run = readRun(folder)!;
+  assert.match(run.factory, /\/\.hive\/expanded\/[0-9a-f]{64}$/);
+  assert.equal(run.from, DEFAULT);
+  assert.deepEqual(run.handoffs.map(({ step }) => step), ["plan", "build", "build"]);
 });
 
 test("a Linear issue with the label starts at research, and goes on from there with the issue not read again", (t) => {

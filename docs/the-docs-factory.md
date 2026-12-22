@@ -2,6 +2,8 @@
 
 [`factories/docs`](../factories/docs/factory.yaml) is for a card that changes only docs: what a repo has for people to read, such as its `README` and its docs folder. Code, the comments in it, tests, config and the prompts that agents are given are not docs. It takes such a card to a pull request in fewer steps than [the default factory](../README.md#the-default-factory), and shares no step or worker with it.
 
+Its steps, workers and prompts are in `johngaynor/hive-factories`, at the commit that [`imports/base.yaml`](../factories/docs/imports/base.yaml) of hive's folder names. [Changing hive's own factories](the-factory-spec.md#changing-hives-own-factories) says how to change them.
+
 It has two workers: `writer`, the main agent, whose session goes on from draft to publish, and `editor`, which gets a fresh session each time. A card goes through three steps:
 
 1. **draft** reads the card and the docs that it names, writes the change, runs `hive test --changed` and commits. It runs on Sonnet.
