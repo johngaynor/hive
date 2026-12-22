@@ -10,7 +10,7 @@ import { END } from "../../src/factory/factory.ts";
 import { git } from "../../src/git/git.ts";
 import { readRun, saveRun } from "../../src/card/run-file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { PLAN_GATE, answered, clonedRepo, commands, copyOfFactory, event, fakeClaude, fakeGh, fakeGhIssue, ghIssue, ghPull, newRun, setEnv, swap, until } from "../fake-claude.ts";
+import { PLAN_GATE, answered, clonedRepo, commands, copyOfFactory, event, fakeClaude, fakeGh, fakeGhIssue, ghIssue, ghPull, newRun, setEnv, subagentEvent, swap, until } from "../fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "../fake-cli.ts";
 import "../leftovers.ts";
 
@@ -138,6 +138,7 @@ const ACTS: [what: string, event: string, shown: string][] = [
   ["what the agent says", event("assistant", { type: "text", text: "Drop the table.\u001b[2K\rCafé, 👩‍💻, 日本語, مرحبا" }), "Drop the table.␛[2K␍Café, 👩‍💻, 日本語, مرحبا"],
   ["a tool it uses, cut to 100 characters", event("assistant", { type: "tool_use", name: "Bash", input: { command: `printf '\u001b[2K\r'${"a".repeat(200)}` } }), `Bash printf '␛[2K␍'${"a".repeat(80)}…`],
   ["a tool that failed, with the code that sets the clipboard", event("user", { type: "tool_result", is_error: true, content: "No such file\u001b]52;c;aGk=\u0007" }), "failed: No such file␛]52;c;aGk=␇"],
+  ["what a subagent does, after its description", subagentEvent("one", "Read\u001b[2K\rall", "assistant", { type: "tool_use", name: "Bash", input: { command: "echo hi" } }), "[Read␛[2K␍all] Bash echo hi"],
 ];
 
 test("the lines on what the agent does can't act on the terminal, and are still dimmed", (t) => {
