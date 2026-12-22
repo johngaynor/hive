@@ -30,6 +30,7 @@ import { beeIn } from "./bee.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
 import { MONO, numberWidth } from "./issues.js";
+import { MOST_SMALL } from "./pieces.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { small, tag } from "./switch.js";
 import { age, goTo, tabFor } from "./tabs.js";
@@ -41,8 +42,7 @@ const AGE_MS = 30_000;
 const STOP_MS = 60_000;
 /** Below this width there is no room for the steps. The line under a card's title names the one it is on. */
 const NO_STEPS = 400;
-/** The most bees that a working card's line starts with, one for each open subagent, and how big each is. */
-const MOST_BEES = 3;
+/** How big each bee is that a working card's line starts with, one for each open subagent. */
 const BEE = 16;
 
 /** The colour of each status. */
@@ -216,7 +216,7 @@ function row(t, card, idWidth, withSteps, { presses, stop }) {
   const tab = tabFor(card);
   const color = t[COLORS[status]];
   const { can, why } = stopOf(card, presses);
-  const bees = status === "Working" ? Math.min(card.subagents ?? 0, MOST_BEES) : 0; // Just after an update of the panel, a card can still have no number.
+  const bees = status === "Working" ? Math.min(card.subagents ?? 0, MOST_SMALL) : 0; // Just after an update of the panel, a card can still have no number.
   return h_flex().id(`card-${folder}`).flex_none().w_full().min_h(36).px(10).py(4).gap(10).items_center().rounded(8).cursor_pointer().text_size(12)
     .when(tab?.shows === true, (el) => el.bg(t.selected)).when(tab?.shows !== true, (el) => el.hover((s) => s.bg(t.hover)))
     .on_click(() => openCard(card))
