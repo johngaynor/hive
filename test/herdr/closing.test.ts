@@ -178,6 +178,17 @@ test("a process that has ended is not an idle shell, and nor is anything that is
   assert.deepEqual(idleOf([ended.pid!, 0.5, -3], []).idle, []);
 });
 
+test("a shell at its prompt is idle also when the list of all processes is longer than the 1 MB that Node allows by default", (t) => {
+  const bin = mkdtempSync(path.join(tmpdir(), "hive-"));
+  t.after(() => rmSync(bin, { recursive: true }));
+  writeFileSync(path.join(bin, "list"), `  7     1 node ${"x".repeat(2_000_000)}\n  8     1 -zsh\n`);
+  writeFileSync(path.join(bin, "ps"), `#!/bin/sh\nexec cat '${path.join(bin, "list")}'\n`, { mode: 0o755 });
+  const before = process.env.PATH;
+  t.after(() => void (process.env.PATH = before));
+  process.env.PATH = `${bin}${path.delimiter}${before}`;
+  assert.deepEqual(idleOf([7, 8], []).idle, [8]);
+});
+
 test("the folders that don't exist are the ones that idle.ts says are gone, as it prints them", (t) => {
   const here = mkdtempSync(path.join(tmpdir(), "hive-"));
   t.after(() => rmSync(here, { recursive: true }));
