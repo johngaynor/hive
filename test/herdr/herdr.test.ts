@@ -2,14 +2,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, cpSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { cardsOf, routinesOf } from "../../herdr/mods/hive/cards.ts";
-import type { Dispatcher, Notifier, Routines, UnreadRepo } from "../../herdr/mods/hive/cards.ts";
+import { cardsOf, routinesHere, routinesOf } from "../../herdr/mods/hive/cards.ts";
+import type { Dispatcher, Notifier, RoutinesHere, UnreadRepo } from "../../herdr/mods/hive/cards.ts";
 import { aboutSpace } from "../../herdr/mods/hive/chats.js";
 import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
 import { spaceWatch } from "../../herdr/mods/hive/watching.js";
@@ -661,7 +661,7 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, space: null, noRepo: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, space: null, noRepo: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [] }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
 test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
@@ -673,9 +673,9 @@ test("from the folder of a space with one repo, the panel has all that it has fr
   assert.equal(cardsOf([checkout]).space, null);
   const { repos, cards, did } = cardsOf([space]);
   assert.deepEqual([repos, cards.map(({ repo }) => repo), did], [null, [null], null], "it names no repo, as there is only one");
-  const routines = printed<{ routines: Routines }>(space).routines;
+  const routines = printed<{ routines: RoutinesHere }>(space).routines;
   assert.equal(routines.running.length, 1);
-  assert.deepEqual(routines, printed<{ routines: Routines }>(checkout).routines);
+  assert.deepEqual(routines, printed<{ routines: RoutinesHere }>(checkout).routines);
 
   const other = clonedRepo(t).checkout;
   assert.deepEqual([cardsOf([other, space]).repo, cardsOf([space, other]).repo], [other, checkout]);
@@ -1256,7 +1256,7 @@ test("the panel has each of two routines that run at once, until its hive is kil
     { name: "flaky-tests", pid: other.pid, ended: 1, waiting: 0 },
   ]);
   for (const { since } of running) assert.ok(Math.abs(since - began) < 10_000, String(since));
-  assert.deepEqual(printed<{ routines: Routines }>(one).routines, { running, ended: [], can: CAN, start: DO, issues: null }, "it is printed so, from any checkout of the repo");
+  assert.deepEqual(printed<{ routines: RoutinesHere }>(one).routines, { running, ended: [], can: CAN, start: DO, issues: null, unread: [] }, "it is printed so, from any checkout of the repo");
 
   other.kill("SIGKILL");
   await once(other, "exit");
@@ -1283,16 +1283,241 @@ for (const [what, workers, runs, here, waiting] of WAITING) {
   });
 }
 
-test("the panel leaves out a routine whose checkout goes while it is read, and still has the other", async (t) => {
+/** Each row is when the checkout of a routine goes, and what has it go then. */
+const GOES: [when: string, make: (t: TestContext, checkout: string) => void | Promise<void>][] = [
+  ["the panel looks whether a routine runs in it", (t, checkout) => {
+    const { PATH } = process.env;
+    commands(t, { git: `case "$(pwd -P) $*" in "${checkout} "*hive-routine.txt) rm -f "${checkout}/.git"; echo 'fatal: not a git repository' >&2; exit 128 ;; esac\nPATH="${PATH}" exec git "$@"` });
+  }],
+  ["the dispatcher is asked which runs go on", (t, checkout) => fakeDispatcher(t, (to) => {
+    rmSync(path.join(checkout, ".git"));
+    to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] }));
+  })],
+];
+/** Each row is where the routines are read, and how, given the repo's main folder. */
+const READ_IN: [where: string, read: (checkout: string) => Promise<{ running: { pid: number }[]; unread?: UnreadRepo[] }>][] = [
+  ["a repo", routinesOf],
+  ["the folder of a space with several repos", (checkout) => routinesHere({ repo: null, repos: [{ name: "api", folder: checkout }], unread: [] })],
+];
+for (const [when, make] of GOES) {
+  for (const [where, read] of READ_IN) {
+    test(`in ${where}, the panel leaves out a routine whose checkout goes as ${when}, with no word of it, and still has the other`, async (t) => {
+      const { checkout } = clonedRepo(t);
+      const [goes, stays] = [routineAt(checkout, "flaky-tests-1"), routineAt(checkout, "flaky-tests-2")];
+      t.after(lockRoutine(goes));
+      const other = holding(t, stays, () => "hive-routine.lock");
+      await make(t, goes);
+      const { running, unread = [] } = await read(checkout);
+      assert.deepEqual([running.map(({ pid }) => pid), unread], [[other.pid], []]);
+      assert.ok(!existsSync(path.join(goes, ".git")), "it went");
+    });
+  }
+}
+
+/** Writes the record of the routines of the repo whose main folder is `checkout`. */
+const record = (checkout: string, lines: string) => writeFileSync(path.join(checkout, ".git/hive-routines.jsonl"), lines);
+
+test("from the folder of a space with two repos, the panel has the routines that run and ended on both, each with its repo's name, those that ended the newest first across the two, and none to start", (t) => {
   const { checkout } = clonedRepo(t);
-  const [goes, stays] = [routineAt(checkout, "flaky-tests-1"), routineAt(checkout, "flaky-tests-2")];
-  t.after(lockRoutine(goes));
-  const other = holding(t, stays, () => "hive-routine.lock");
+  const space = ownSpaceFolder(checkout);
+  const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+  const name = path.basename(path.dirname(checkout));
+  t.after(lockRoutine(routineAt(api, "flaky-tests-1")));
+  const at = (hour: number) => ({ time: `2026-01-05T${hour}:00:00.000Z` });
+  record(api, ends("same", at(10)) + ends("b", at(12)));
+  // One whose hive was killed has no time for its end, and goes by when it began.
+  record(own, `${JSON.stringify({ ...at(11), id: "cut", name: "flaky-tests", by: `${process.pid} Thu Jan  1 00:00:00 2026` })}\n${ends("same", at(13))}`);
+  const { running, ended, ...rest } = printed<{ routines: RoutinesHere }>(space).routines;
+  assert.deepEqual(running.map(({ since: _, ...rest }) => rest), [{ name: "flaky-tests", pid: process.pid, ended: 0, waiting: 0, repo: "api" }]);
+  assert.deepEqual(ended.map((routine) => [routine.id, routine.repo, routine.how ?? routine.file]), [
+    ["same", name, path.join(own, ".git/hive-reports/same/report.md")],
+    ["b", "api", path.join(api, ".git/hive-reports/b/report.md")],
+    ["cut", name, "killed"],
+    ["same", "api", path.join(api, ".git/hive-reports/same/report.md")],
+  ]);
+  assert.deepEqual(rest, { can: [], start: null, issues: null, unread: [] });
+});
+
+test("the panel asks the dispatcher once which runs go on, for the routines of all of a space's repos", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const space = ownSpaceFolder(checkout);
+  const folders = linkSecondRepo(t, space, checkout).map((repo) => routineAt(repo, "flaky-tests-1")) as [string, string];
+  const read = cardsOf([space]); // The dispatcher below has a home folder of its own, which has no spaces.
+  let asked = 0;
   await fakeDispatcher(t, (to) => {
-    rmSync(path.join(goes, ".git"));
+    asked++;
+    to.writeHead(200).end(JSON.stringify({ workers: [worker("mini", folders[0])], waiting: [] }));
+  });
+  for (const folder of folders) {
+    t.after(lockRoutine(folder));
+    for (let i = 0; i < 2; i++) holding(t, folder, (pid) => `hive-tests-${pid}.lock`);
+  }
+  const { running } = await routinesHere(read);
+  assert.deepEqual(running.map(({ repo, waiting }) => [repo, waiting]), [["api", 1], [path.basename(path.dirname(checkout)), 2]]);
+  assert.equal(asked, 1);
+});
+
+test("the panel has the newest 100 routines that ended on each of a space's repos, and not of all of them together", async (t) => {
+  const repos = ["api", "web"].map((name) => ({ name, folder: clonedRepo(t).checkout }));
+  for (const { folder } of repos) record(folder, HUNDRED.map((id) => ends(id)).join(""));
+  const { ended } = await routinesHere({ repo: null, repos, unread: [] });
+  for (const { name } of repos) assert.equal(ended.filter(({ repo }) => repo === name).length, 100, name);
+});
+
+/** Puts a folder where `file` is, or would be, so that it can't be read. */
+function folderAt(file: string): void {
+  rmSync(file, { force: true });
+  mkdirSync(file);
+}
+
+/** Has a routine run in the repo, in a process of this one's id, and gives back its checkout. */
+function runsIn(t: TestContext, checkout: string, name = "flaky-tests-1"): string {
+  const folder = routineAt(checkout, name);
+  t.after(lockRoutine(folder));
+  return folder;
+}
+
+/** Has ps fail for this process alone. */
+function failPs(t: TestContext): void {
+  const { PATH } = process.env;
+  commands(t, { ps: `case "$*" in *"-p ${process.pid}") echo 'It is broken.' >&2; exit 1 ;; esac\nPATH="${PATH}" exec ps "$@"` });
+}
+
+/** Links a third repo, admin, which git can't open, into the space. */
+function linkClosed(t: TestContext, space: string): void {
+  const admin = clonedRepo(t, { space: false }).checkout;
+  symlinkSync(admin, path.join(space, "repos/admin"));
+  rmSync(path.join(admin, ".git/HEAD"));
+}
+
+const recordOf = (checkout: string) => path.join(checkout, ".git/hive-routines.jsonl");
+const BOTH = (own: string): [string, string][] => [["of-own", own], ["of-api", "api"]];
+const ONLY_OWN = (own: string): [string, string][] => [["of-own", own]];
+const PS_FAILS = /^Couldn't tell whether .*, since ps failed: It is broken\.$/;
+
+/** Has no one open the checkout, until the function it gives back is called, as the test's folder couldn't be cleared away otherwise. */
+function closed(folder: string): () => void {
+  chmodSync(folder, 0o000);
+  return () => chmodSync(folder, 0o755);
+}
+
+/** Puts something in a repo that can't be read, given its main folder, and gives back what is to be undone, if anything. */
+type Breaks = (t: TestContext, checkout: string, space: string) => void | (() => void);
+
+/** Each row is what is so of a repo of which a routine can't be read, how its why starts, and whether the routine that ended there can still be read. Its other routines can. */
+const BROKEN: [what: string, make: Breaks, why: RegExp, record: boolean][] = [
+  ["whose record of routines can't be read", (_, api) => folderAt(recordOf(api)), /^EISDIR: /, false],
+  ["with a routine whose checkout can't be opened", (t, api) => closed(runsIn(t, api)), /^EACCES: /, true],
+  ["with a routine whose note can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-routine.txt")), /^EISDIR: /, true],
+  [
+    "with two routines whose notes are damaged",
+    (t, api) => ["flaky-tests-1", "flaky-tests-2"].forEach((name) => writeFileSync(fileOf(runsIn(t, api, name), "hive-routine.txt"), "{")),
+    /JSON/,
+    true,
+  ],
+  [
+    "with a routine whose note is damaged, and then a record that can't be read",
+    (t, api) => {
+      writeFileSync(fileOf(runsIn(t, api), "hive-routine.txt"), "{");
+      folderAt(recordOf(api));
+    },
+    /JSON/,
+    false,
+  ],
+  ["with a routine whose lock can't be read", (_, api) => folderAt(fileOf(routineAt(api, "flaky-tests-1"), "hive-routine.lock")), /^EISDIR: /, true],
+  [
+    "with a routine that ps can't look for",
+    (t, api) => {
+      runsIn(t, api);
+      failPs(t);
+    },
+    PS_FAILS,
+    true,
+  ],
+  [
+    "with a routine that has no line for its end, and whose hive ps can't look for",
+    (t, api) => {
+      appendFileSync(recordOf(api), `${JSON.stringify({ time: "2026-01-05T09:00:00.000Z", id: "cut", name: "flaky-tests", by: `${process.pid} Thu Jan  1 00:00:00 2026` })}\n`);
+      failPs(t);
+    },
+    PS_FAILS,
+    true,
+  ],
+  ["with a routine that runs, whose runs of the tests can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-routine-runs.json")), /^EISDIR: /, true],
+  ["with a routine that runs, whose list of its runs of the tests is damaged", (t, api) => writeFileSync(fileOf(runsIn(t, api), "hive-routine-runs.json"), "{"), /JSON/, true],
+  ["with a routine that runs, whose lock of the tests can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-tests.lock")), /^EISDIR: /, true],
+  ["with a routine that runs, whose lock of one run of the tests can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-tests-1.lock")), /^EISDIR: /, true],
+];
+for (const [what, make, , hasEnded] of BROKEN) {
+  test(`in a repo ${what}, the panel has the routines that it can read, with no word of the others`, (t) => {
+    const { checkout } = clonedRepo(t);
+    record(checkout, ends("a"));
+    const { pid } = holding(t, routineAt(checkout, "flaky-tests-9"), () => "hive-routine.lock");
+    const undo = make(t, checkout, "");
+    try {
+      const { running, ended, unread } = printed<{ routines: RoutinesHere }>(checkout).routines;
+      assert.deepEqual([running.map((routine) => routine.pid), ended.map(({ id }) => id), unread], [[pid], hasEnded ? ["a"] : [], []]);
+    } finally {
+      undo?.();
+    }
+  });
+}
+
+/** Each row is what is so of a space with the repo api beside its own, given api's main folder, the repos some of whose routines the panel then can't read, each with how its why starts, the repo that it gives for each routine that ended, given the name of the space's own, and whether api's worktrees can't be listed. Each repo has a routine that runs and can be read, which is there otherwise. */
+const UNREAD_ROUTINES: [what: string, make: Breaks, unread: [name: string, why: RegExp][], has: (own: string) => [id: string, repo?: string][], shut?: true][] = [
+  ...BROKEN.map(([what, make, why, hasEnded]): (typeof UNREAD_ROUTINES)[number] => [what, make, [["api", why]], hasEnded ? BOTH : ONLY_OWN]),
+  ["whose worktrees git can't list", (t, api) => failGit(t, api, "worktree", "fatal: It is broken."), [["api", /^fatal: It is broken\.$/]], ONLY_OWN, true],
+  ["whose cards can't be read, though its routines can", (_, api) => folderAt(path.join(api, ".git/hive-watch.lock")), [], BOTH],
+  ["with a card whose checkout can't be opened, which is no routine's", (_, api) => closed(makeWorktree(api, "A card").folder), [], BOTH],
+  ["that can be read, beside a third that git can't open", (t, _, space) => linkClosed(t, space), [["admin", /^fatal: not a git repository/]], BOTH],
+  [
+    "whose record of routines can't be read, beside a third that git can't open",
+    (t, api, space) => {
+      linkClosed(t, space);
+      folderAt(recordOf(api));
+    },
+    [["admin", /^fatal: not a git repository/], ["api", /^EISDIR: /]],
+    ONLY_OWN,
+  ],
+  ["that git can't open, which leaves one", (_, api) => rmSync(path.join(api, ".git/HEAD")), [["api", /^fatal: not a git repository/]], () => [["of-own"]], true],
+];
+for (const [what, make, unread, has, shut] of UNREAD_ROUTINES) {
+  test(`from the folder of a space with a repo ${what}, the panel has the routines that it can read, and names each repo whose it can't, with why`, (t) => {
+    const { checkout } = clonedRepo(t);
+    const space = ownSpaceFolder(checkout);
+    const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
+    record(api, ends("of-api", { time: "2026-01-05T10:00:00.000Z" }));
+    record(own, ends("of-own"));
+    const [ofApi, ofOwn] = [api, own].map((repo) => holding(t, routineAt(repo, "flaky-tests-9"), () => "hive-routine.lock").pid);
+    const undo = make(t, api, space);
+    try {
+      const { routines } = printed<{ routines: RoutinesHere }>(space);
+      const ended = has(path.basename(path.dirname(checkout)));
+      assert.deepEqual(routines.ended.map(({ id, repo }) => (repo === undefined ? [id] : [id, repo])), ended);
+      assert.deepEqual(routines.running.map((routine) => [routine.pid, routine.repo]), [...(shut ? [] : [[ofApi, "api"]]), [ofOwn, ended[0]![1]]]);
+      assert.deepEqual(routines.unread.map(({ name }) => name), unread.map(([name]) => name));
+      for (const [i, [, why]] of unread.entries()) assert.match(routines.unread[i]!.why, why);
+    } finally {
+      undo?.();
+    }
+  });
+}
+
+test("in the folder of a space with several repos, the panel names the repo of a routine whose checkout can't be opened any more as the dispatcher is asked which runs go on", async (t) => {
+  const { checkout } = clonedRepo(t);
+  const folder = runsIn(t, checkout);
+  let undo = () => {};
+  await fakeDispatcher(t, (to) => {
+    undo = closed(folder);
     to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] }));
   });
-  assert.deepEqual((await routinesOf(checkout)).running.map(({ pid }) => pid), [other.pid]);
+  try {
+    const { running, unread } = await routinesHere({ repo: null, repos: [{ name: "api", folder: checkout }], unread: [] });
+    assert.deepEqual([running, unread.map(({ name }) => name)], [[], ["api"]]);
+    assert.match(unread[0]!.why, /EACCES/);
+  } finally {
+    undo();
+  }
 });
 
 test("the panel's script for the issues gives the issues, or the team, as the panel draws them", async (t) => {

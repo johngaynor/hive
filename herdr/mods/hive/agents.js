@@ -200,12 +200,12 @@ export function noteOf(at) {
   return noCardsNote(at) ?? (at.cards.length === 0 && unreadRepos(at).length === 0 ? "No cards yet. Start one with hive run." : null);
 }
 
-/** A line for each repo of the space whose cards are missing, with its name and why, for Agents and the Dashboard to have over the others' cards. Just after an update of the panel, there can still be no `unread`. */
-export function unreadRepos({ unread }) {
-  return (unread ?? []).map(({ name, why }) => `Couldn't read the cards of ${name}: ${why}`);
+/** A line for each repo of the space whose cards, or what else `what` names, are missing, with its name and why, for Agents, the Dashboard and the Routines tab to have over those of the others. Just after an update of the panel, there can still be no `unread`. */
+export function unreadRepos({ unread }, what = "cards") {
+  return (unread ?? []).map(({ name, why }) => `Couldn't read the ${what} of ${name}: ${why}`);
 }
 
-/** What unreadNote says where the cards show, in Agents and the Dashboard. A space with several repos has the cards of all of them, so there it is null unless they couldn't be read. */
+/** What unreadNote says where the cards show, in Agents and the Dashboard, and the routines, in the Routines tab. A space with several repos has those of all of them, so there it is null unless they couldn't be read. */
 export function noCardsNote(at) {
   return !at.problem && at.repos?.length > 0 ? null : unreadNote(at);
 }

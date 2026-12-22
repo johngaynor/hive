@@ -5,7 +5,7 @@
 // removes the checkout of a routine, which has no branch.
 
 import { execFile } from "node:child_process";
-import { existsSync, rmSync, rmdirSync } from "node:fs";
+import { existsSync, rmSync, rmdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { readRepo } from "../repo/commands.ts";
@@ -159,21 +159,40 @@ function workIn(folder: string, branch: string): string {
   }
 }
 
-/** The main folder of the repo that `checkout` is of, and each worktree made from it. */
-export function worktreesOf(checkout: string): { repo: string; worktrees: (Worktree | OffBranch)[] } {
+/** The main folder of the repo that `checkout` is of, and each worktree made from it that is still there. One that can't be opened, so that it can't be told, is left out, and `closed` is told of it and why. */
+export function worktreesOf(checkout: string, closed: (worktree: Worktree | OffBranch, error: unknown) => void = () => {}): { repo: string; worktrees: (Worktree | OffBranch)[] } {
   // Git lists the main folder first, whichever of the repo's worktrees this is.
   const [main, ...others] = git(checkout, "worktree", "list", "--porcelain").split("\n\n");
   const line = (worktree: string, name: string) => worktree.split("\n").find((text) => text.startsWith(`${name} `))?.slice(name.length + 1);
   const worktrees = others.flatMap((worktree) => {
     const [folder, branch] = [line(worktree, "worktree")!, line(worktree, "branch")?.replace("refs/heads/", "") ?? null];
-    return isWorktree(folder) ? [{ folder, branch }] : [];
+    try {
+      return isThere(folder) ? [{ folder, branch }] : [];
+    } catch (error) {
+      closed({ folder, branch }, error);
+      return [];
+    }
   });
   return { repo: line(main!, "worktree")!, worktrees };
 }
 
-/** Whether the worktree is still there. Git lists one that was deleted too, and something may have made its folder again since, such as a dev server. */
+/** Whether the worktree is still there, and can be opened. Git lists one that was deleted too, and something may have made its folder again since, such as a dev server. */
 export function isWorktree(folder: string): boolean {
   return existsSync(path.join(folder, ".git"));
+}
+
+/** Whether the worktree is surely gone, which one that can't be opened isn't. */
+export function hasGone(folder: string): boolean {
+  try {
+    return !isThere(folder);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the worktree is still there, as isWorktree says it, but throws when it can't be opened. */
+function isThere(folder: string): boolean {
+  return statSync(path.join(folder, ".git"), { throwIfNoEntry: false }) !== undefined;
 }
 
 /**

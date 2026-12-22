@@ -16,24 +16,31 @@
 // on one with a report shows that, which is read only then, and another puts it
 // away. Routines need nothing from you, so the tab has no count.
 //
+// In the folder of a space with several repos, the rows are those of the routines
+// that run and ended on all of them, each with its repo's name as a Tag, and there
+// is none yet for the routines that can be started. A repo of a space whose
+// routines can't be read is named in red over those of the others, with why.
+//
 // As on the Dashboard, another space shows its own repo here, and going to
 // another tab of the same space shows your terminals again.
 import { div } from "gpui-kit";
 import { TextView, h_flex, v_flex } from "gpui-base";
 import { exec, spaces } from "herdr";
-import { unreadNote } from "./agents.js";
+import { noCardsNote, unreadNote, unreadRepos } from "./agents.js";
 import { panel } from "./dashboard.js";
 import { endedLine, reportOf } from "./ended.js";
 import { routineRows, startRows } from "./routines.js";
 import { presses, seen } from "./seen.js";
 import { pressKey, startWith } from "./starting.js";
-import { small, stopRunning } from "./switch.js";
+import { repoTag, small, stopRunning } from "./switch.js";
 import { closedHere } from "./tabs.js";
 import { asked, show, shown } from "./views.js";
-import { STOPS_MS, keyOf } from "./watching.js";
+import { NO_REPO, STOPS_MS, keyOf } from "./watching.js";
 
 /** What the tab says under the routines that can be started, when none runs or has ended. */
 const NONE = "No routine runs or has ended on this repo.";
+/** What it says then in the folder of a space with several repos. */
+const NONE_ACROSS = "No routine runs or has ended on any repo of this space.";
 
 /** How long hive do gets to start a routine, in ms, as hive run gets to start a card. */
 const START_MS = 120_000;
@@ -67,10 +74,10 @@ const ENDED = [
   { how: "failed", runs: 0, why: "The tests couldn't be run: just isn't installed, or isn't on your PATH" },
 ].map((more, i) => ({ id: `flaky-tests-${i}`, name: "flaky-tests", time: new Date(NOW - i * 5 * 3_600_000).toISOString(), passed: 7, failed: 3, problem: null, file: `/code/api/.git/hive-reports/${i}/report.md`, ...more }));
 const REPORTS = new Map([
-  ["flaky-tests-0", { text: "10 runs on abc1234: 7 passed, 3 failed.\n\n- Run 1 passed, in 48 seconds, on this Mac: run-1.txt\n\n# One flaky test\n\nIt waits for a timer." }],
-  ["flaky-tests-1", { note: "The report is gone, since it was deleted.", fault: false }],
-  ["flaky-tests-2", { note: "Reading the report…", fault: false }],
-  ["flaky-tests-3", { note: "Couldn't read the report: cat: report.md: Permission denied", fault: true }],
+  [ENDED[0].file, { text: "10 runs on abc1234: 7 passed, 3 failed.\n\n- Run 1 passed, in 48 seconds, on this Mac: run-1.txt\n\n# One flaky test\n\nIt waits for a timer." }],
+  [ENDED[1].file, { note: "The report is gone, since it was deleted.", fault: false }],
+  [ENDED[2].file, { note: "Reading the report…", fault: false }],
+  [ENDED[3].file, { note: "Couldn't read the report: cat: report.md: Permission denied", fault: true }],
 ]);
 /** Routines that run: one where the dispatcher can't say how many runs wait, and has a long name, one since the day before, and one that is stopping, one that hasn't stopped in time, and one that couldn't be stopped. */
 const FLAKY = { name: "flaky-tests", pid: 11, since: new Date(2026, 0, 5, 14, 2).getTime(), ended: 4, waiting: 2 };
@@ -94,12 +101,31 @@ const SAMPLES = [
   [{}, {}],
 ];
 
+/** The folder of a space with two repos, one with a long name. A routine of each has the same id. */
+const LONG = "a-repo-with-a-long-name-".repeat(4);
+const SEVERAL = { repo: null, repos: [{ name: "api", folder: "/code/api" }, { name: LONG, folder: "/code/long" }], noRepo: NO_REPO, cards: [], space: "s1" };
+const across = (more) => ({ ...SEVERAL, routines: { running: [], ended: [], can: [], start: null, issues: null, unread: [], ...more } });
+const ON_LONG = { ...ENDED[0], repo: LONG, file: "/code/long/.git/hive-reports/0/report.md" };
+const UNREAD = [{ name: "web", why: "fatal: detected dubious ownership in repository at '/code/web'" }];
+const ACROSS_SAMPLES = [
+  [across({ running: [{ ...FLAKY, repo: "api" }, { ...RUNNING[0], pid: 12, repo: LONG }], ended: [{ ...ENDED[0], repo: "api" }, ON_LONG, { ...ENDED[8], repo: "api" }] }), { reports: new Map([[ON_LONG.file, REPORTS.get(ENDED[0].file)]]) }],
+  [across({}), {}],
+  [across({ running: [{ ...FLAKY, repo: "api" }], unread: UNREAD }), {}],
+];
+
+const drawn = (t, name, all) => all.map(([at, state], i) => div().id(`${name}-sample-${i}`).h(400).flex_none().child(page(t, at, { reports: new Map(), presses: NO_STOPS, starts: new Map(), space: "s1", now: NOW, ...state })));
+
 export function samples(t) {
-  return SAMPLES.map(([at, state], i) => div().id(`routines-sample-${i}`).h(400).flex_none().child(page(t, at, { reports: new Map(), presses: NO_STOPS, starts: new Map(), space: "s1", now: NOW, ...state })));
+  return drawn(t, "routines", SAMPLES);
+}
+
+/** The folder of a space with several repos, apart from the others, which leave little room in one check. */
+export function acrossSamples(t) {
+  return drawn(t, "routines-across", ACROSS_SAMPLES);
 }
 
 export class RoutinesView {
-  /** The reports that show, by the id of their routine: each its text, or a note in place of that. */
+  /** The reports that show, by their file, since two repos can each have a routine with the same id: each its text, or a note in place of that. */
   reports = new Map();
   /** The last press of Start on each routine, by pressKey of the repo and the routine's name, as startState in routines.js has them. */
   starts = new Map();
@@ -126,15 +152,15 @@ export class RoutinesView {
   }
 
   /** Shows a routine's report, read afresh, or puts it away. */
-  toggle({ id, file }, cx) {
+  toggle({ file }, cx) {
     cx.notify();
-    if (this.reports.delete(id)) return;
+    if (this.reports.delete(file)) return;
     const reading = { note: "Reading the report…", fault: false };
-    this.reports.set(id, reading);
+    this.reports.set(file, reading);
     cx.spawn(async (cx) => {
       const read = await exec("cat", [file]).catch((error) => ({ code: 1, stdout: "", stderr: error.message }));
-      if (this.reports.get(id) !== reading) return; // It was put away meanwhile.
-      this.reports.set(id, reportOf(read));
+      if (this.reports.get(file) !== reading) return; // It was put away meanwhile.
+      this.reports.set(file, reportOf(read));
       cx.notify();
     });
   }
@@ -173,14 +199,17 @@ async function startIn(at, name) {
  * on a routine that ended does, and what Start does.
  */
 function page(t, at, on) {
-  const unread = unreadNote(at);
+  const unread = noCardsNote(at);
   const starts = unread === null ? startRows(at, on.starts, cantStart(at, on.space)) : [];
   const routines = routineRows(at, on.presses, on.now);
   const ended = at.routines?.ended ?? []; // An older cards.ts gives none.
-  const note = unread ?? (routines.length + ended.length === 0 ? NONE : null);
+  const missing = at.problem ? [] : unreadRepos(at.routines ?? {}, "routines"); // With a problem, the routines are those of an earlier look.
+  const none = at.repos?.length > 0 ? NONE_ACROSS : NONE;
+  const note = unread ?? (routines.length + ended.length + missing.length === 0 ? none : null); // A repo that couldn't be read may have some.
   return v_flex().id("routines").size_full().overflow_y_scrollbar().bg(t.background).p(16).gap(12).text_size(13).text_color(t.foreground)
     .when(starts.length > 0, (el) => el.child(panel(t, "routines-can").p(6).gap(0).children(starts.map((row) => startRow(t, row, on.start)))))
     .when(note !== null, (el) => el.child(div().flex_none().text_color(at.problem ? t.ansi1 : t.muted).child(note)))
+    .children(missing.map((line) => div().flex_none().text_color(t.ansi1).child(line)))
     .when(unread === null, (el) => el.children(routines.map((routine) => routineRow(t, routine)))
       .when(ended.length > 0, (el) => el.child(endedBox(t, ended, on))));
 }
@@ -204,9 +233,10 @@ function endedBox(t, ended, on) {
   const width = widthOf(lines.map(({ when }) => when));
   return panel(t, "routines-ended").p(6).gap(0)
     .children(ended.map((routine, i) => {
-      const { id, name } = routine;
+      const { name, repo } = routine;
+      const id = repo ? `${repo} ${routine.id}` : routine.id; // Two repos can each have one with the same id.
       const { when, counts, text, fault, link } = lines[i];
-      const report = on.reports.get(id);
+      const report = on.reports.get(routine.file);
       return v_flex().flex_none().w_full()
         .child(h_flex().id(`ended-${id}`).w_full().px(10).py(5).gap(10).items_start().rounded(6).text_size(12)
           .when(routine.how === undefined, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
@@ -214,6 +244,7 @@ function endedBox(t, ended, on) {
           .child(div().flex_none().w(width).text_color(t.dim).child(when))
           .child(v_flex().flex_1().min_w(0).gap(2)
             .child(h_flex().w_full().gap(10)
+              .when(Boolean(repo), (el) => el.items_center().child(repoTag(t, `ended-repo-${id}`, repo)))
               .child(div().flex_1().min_w(0).truncate().font_semibold().child(name))
               .child(div().flex_none().text_color(t.muted).child(counts)))
             .child(div().w_full().text_color(fault ? t.ansi1 : t.muted).child(text)))
@@ -232,11 +263,12 @@ function endedBox(t, ended, on) {
 const widthOf = (whens) => (whens.some((when) => when.includes(" ")) ? 92 : 60);
 
 /** A routine that runs, as routineRows says it, with its Stop. */
-function routineRow(t, { key, name, words, can, below, fault }) {
+function routineRow(t, { key, name, repo, words, can, below, fault }) {
   const click = can ? ["Interrupt it, as Ctrl-C does", (_event, cx) => stopRoutine(key, cx)] : [];
   return v_flex().id(`routine-${key}`).flex_none().w_full().gap(4)
     .child(h_flex().w_full().gap(8).items_center()
       .child(div().flex_none().size(8).rounded_full().bg(t.ansi2))
+      .when(repo !== null, (el) => el.child(repoTag(t, `routine-repo-${key}`, repo)))
       .child(div().id(`routine-name-${key}`).min_w(0).truncate().font_semibold().tooltip(name).child(name))
       .child(div().flex_none().text_size(12).text_color(t.dim).child(words))
       .child(div().flex_1())

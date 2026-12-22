@@ -29,7 +29,7 @@ import { panel } from "./dashboard.js";
 import { ELSEWHERE, opensIn, startDispatcher, stopDispatcher } from "./dispatcher.js";
 import { startNotifier, stopNotifier } from "./notifier.js";
 import { presses, seen } from "./seen.js";
-import { choice, small, tag } from "./switch.js";
+import { choice, repoTag, small } from "./switch.js";
 import { closedHere } from "./tabs.js";
 import { hereName } from "./tests.js";
 import { asked, show, shown } from "./views.js";
@@ -40,8 +40,6 @@ import { NO_REPO, ONE_UNREAD, SOME_WATCHED, STARTS_MS, STOPS_MS, dispatcherLine,
 const PART = "services-tab";
 /** How often it is drawn again while it shows, as when the watch last looked is in seconds, and a press in the sidebar counts here only for a while. */
 const DRAWS_MS = 10_000;
-/** The widest that the Tag with a line's repo gets, as in the All spaces tab. */
-const REPO_WIDTH = 160;
 const WATCH = { title: "Watch", tips: { Start: "Run hive watch in a tab of its own", Stop: "Interrupt it, as Ctrl-C does" } };
 const DISPATCHER = { title: "Dispatcher", tips: { Start: "Run hive dispatcher in a tab of its own", Stop: "Interrupt it, as Ctrl-C does" } };
 const NOTIFIER = { title: "Notifier", tips: { Start: "Run hive notifier in a tab of its own", Stop: "Interrupt it, as Ctrl-C does" } };
@@ -255,7 +253,7 @@ export function didList(t, id, did, now) {
         .child(h_flex().flex_none().items_center().text_color(t.dim).child(svg(`mods/hive/${icon}.svg`).size(14)))
         .child(div().flex_none().w(width).text_color(t.dim).child(whens[i]))
         .child(div().id(`${id}-name-${i}`).flex_none().w(60).truncate().text_color(t.dim).tooltip(name).child(name))
-        .when(Boolean(repo), (el) => el.child(tag(t, `${id}-repo-${i}`, repo).max_w(REPO_WIDTH).truncate().tooltip(repo)))
+        .when(Boolean(repo), (el) => el.child(repoTag(t, `${id}-repo-${i}`, repo)))
         .child(h_flex().id(`${id}-text-${i}`).flex_1().min_w(0).overflow_hidden().text_color(t.muted).tooltip(text)
           .when(before !== "", (el) => el.child(div().flex_none().child(before)))
           .when(after !== text, (el) => el.child(div().flex_none().text_color(t.foreground).child(pull)))
