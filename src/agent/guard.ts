@@ -472,6 +472,11 @@ const TOO_MANY = "This command names too many commands within others for hive to
  * the short ones that take the rest of their word or else the next word, the
  * short ones that take only the rest of their word, as in `-Skey`, and the
  * long ones that take the next word when they have no `=`.
+ *
+ * `output`, of the commands in WRITES, writes a file rather than reads one. It
+ * has no value here, so that not even `-` is let through, which git takes as
+ * the name of a file. `log` and `show` name no options that take the next word:
+ * one skipped wrongly would let an `--output` through.
  */
 const READS: Record<string, { long: [name: string, value: boolean][]; short: string; next: string; attached: string; longValues: string[] }> = {
   add: { long: [["pathspec-from-file", true]], short: "", next: "", attached: "", longValues: [] },
@@ -490,8 +495,22 @@ const READS: Record<string, { long: [name: string, value: boolean][]; short: str
     longValues: ["message", "author", "date", "reuse-message", "reedit-message", "fixup", "squash", "trailer", "cleanup"],
   },
   merge: { long: [["file", true]], short: "F", next: "sXm", attached: "S", longValues: ["message", "strategy", "strategy-option"] },
-  diff: { long: [["no-index", false]], short: "", next: "", attached: "", longValues: [] },
+  diff: {
+    long: [
+      ["no-index", false],
+      ["output", false],
+    ],
+    short: "",
+    next: "",
+    attached: "",
+    longValues: [],
+  },
+  log: { long: [["output", false]], short: "", next: "", attached: "", longValues: [] },
+  show: { long: [["output", false]], short: "", next: "", attached: "", longValues: [] },
 };
+
+/** The commands of git that write what they print to a file with `--output`. */
+const WRITES = ["diff", "log", "show"];
 
 /** git's options before its command that point it at other folders or settings, or at other programs: each refused as a word of its own, with `=`, or attached. */
 const ELSEWHERE = ["-C", "-c", "--git-dir", "--work-tree", "--config-env", "--exec-path"];
@@ -505,6 +524,8 @@ const WORDS_FROM_ELSEWHERE = new Set(["xargs", "parallel", "find"]);
 const NO_FILE = "git reads no message from a file here: give it with `-m 'a message'`, or on stdin, as in `-F - <<'EOF'`";
 const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
 const IN_WORKTREE = "git diff compares only what is in the card's folder: name paths inside it, as in `git diff HEAD~1 -- src`";
+const NO_OUTPUT = "git writes its output to no file here: leave out `--output`, and read what git prints";
+const WRITTEN_OUT = "Write each word out where git could take it as an option: a path with a folder or a name first, as in `./*.ts` or `src/*.ts`, a commit by its name or hash, and an option by its full name, with no variable or substitution in its place";
 const PLAIN_GIT = "Run git in the card's own folder, as plain `git <command>`, with no `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env` or `--exec-path`, and no variable set before it";
 
 /** The real path of a file, following each link along it, as far as the path is there, and the rest of it as it is written. Null for a path through a link that leads nowhere, which could lead anywhere once its target is made. */
@@ -536,7 +557,7 @@ function outside(word: Word, place: Place, cwd: string): boolean {
   }
 }
 
-/** Why a git command, in its words after `git` and its redirections, could read a file outside the card's folder, or null when it can't. */
+/** Why a git command, in its words after `git` and its redirections, could read a file outside the card's folder, or write its output to a file, or null when it can do neither. */
 function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, moved: boolean): string | null {
   if (redirs.some((redir) => redir.text.startsWith("<") && !redir.text.startsWith("<<"))) return "git takes no stdin from a file: give it as a heredoc, as in `-F - <<'EOF'`.";
   let at = 0;
@@ -550,12 +571,14 @@ function gitReadsIn(rest: Word[], redirs: Redir[], place: Place, cwd: string, mo
   if (sub.expands) return couldBe(sub.raw, Object.keys(READS)) ? `${PLAIN_GIT}, with its command by its plain name.` : null;
   const reads = READS[sub.text];
   if (reads === undefined) return null;
-  const why = (long: string) => (long === "pathspec-from-file" ? `${NO_PATHSPEC_FILE}.` : long === "no-index" ? `${IN_WORKTREE}, without \`--no-index\`.` : `${NO_FILE}.`);
+  const why = (long: string) => (long === "pathspec-from-file" ? `${NO_PATHSPEC_FILE}.` : long === "no-index" ? `${IN_WORKTREE}, without \`--no-index\`.` : long === "output" ? `${NO_OUTPUT}.` : `${NO_FILE}.`);
   const args = rest.slice(at + 1);
   for (let i = 0; i < args.length; i++) {
     const { text, expands } = args[i]!;
     // A word that the shell could make into an option, as a glob that a file named `-F…` matches.
-    if (expands && /^[*?[{$`<>]/.test(text)) return "Start each path with a folder or a name, as in `./*.ts` or `src/*.ts`, and give no variable or substitution where git could take it as an option.";
+    if (expands && /^[*?[{$`<>]/.test(text)) return `${WRITTEN_OUT}.`;
+    // An option whose name the shell makes up, which could be `--output`, as `--out{put,}=x` is.
+    if (expands && WRITES.includes(sub.text) && /^-(-[^=]*)?[*?[{$`]/.test(text)) return `${WRITTEN_OUT}.`;
     if (text.startsWith("--") && text.length > 2) {
       const eq = text.indexOf("=");
       const name = eq < 0 ? text.slice(2) : text.slice(2, eq);
@@ -802,7 +825,9 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * `-t`/`--template` or `--no-index`, in any spelling but with `-` for stdin; by
  * a `git diff` of a path outside the folder; with stdin from a file; or with
  * `-C`, `-c`, `--git-dir`, `--work-tree`, `--config-env`, `--exec-path` or a
- * variable before it. Every other git runs in the sandbox as it is. Then it
+ * variable before it. It also refuses a `git log`, `git show` or `git diff` that
+ * could write what it prints to a file, by `--output` in any spelling, with `-`
+ * too. Every other git runs in the sandbox as it is. Then it
  * takes the commands that run outside the sandbox only on their own, in the
  * forms that it knows.
  */

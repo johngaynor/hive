@@ -105,6 +105,9 @@ test("the main agent is allowed each git and gh command that its steps tell it t
 const MAIN_OUTSIDE = (...pushes: string[]) => ["hive test", "hive test *", "git fetch origin", ...pushes, ...["pr create", "pr edit", "pr view", "pr list", "pr checks", "pr diff", "run view", "run list", "issue view", "issue list"].map((command) => `gh ${command} *`)];
 const CARD_PUSHES = [`git push origin ${CARD}`, `git push -u origin ${CARD}`, `git push --set-upstream origin ${CARD}`];
 
+/** Files of hive's that are there as a session starts: one in the git folder of the card's worktree, and one in the shared git folder. */
+const [OWN_FILE, SHARED_FILE] = ["hive-output.txt", "hive-output-other.txt"];
+
 /** Each row is a session, how it is run in a repo whose checkout is `checkout`, and the commands that run outside its sandbox. It gives back what claude was given, and the folder that the session ran in. */
 const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promise<{ args: string[]; cwd: string }>, outside: string[]][] = [
   [
@@ -122,6 +125,7 @@ const SANDBOXES: [what: string, run: (t: TestContext, checkout: string) => Promi
     async (t, checkout) => {
       const folder = path.join(path.dirname(checkout), "card");
       git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+      writeFileSync(path.join(checkout, ".git/worktrees/card", OWN_FILE), "");
       const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
       await runStep(factory, factory.steps.build!, newRun("A card", folder));
       return claude.calls()[0]!;
@@ -181,6 +185,8 @@ for (const [what, run, outside] of SANDBOXES) {
       filesystem: { allowRead: ["~/.hive"], allowWrite: ["~"], denyRead: ["~/secrets"], denyWrite: ["./build"] },
     };
     commitToOrigin(".claude/settings.json", JSON.stringify({ sandbox: loose }));
+    git(checkout, "worktree", "add", "--quiet", "--detach", path.join(path.dirname(checkout), "another"));
+    writeFileSync(path.join(checkout, ".git", SHARED_FILE), "");
     const { args, cwd } = await run(t, checkout);
     const { sandbox, hooks } = settingsIn(args);
     const guards = (hooks.PreToolUse as { matcher: string; hooks: { onFailure?: string }[] }[]).filter(({ matcher }) => matcher === "Bash|Monitor");
@@ -195,7 +201,18 @@ for (const [what, run, outside] of SANDBOXES) {
     const settings = [path.join(shared, "config"), path.join(shared, "hooks")];
     const pointers = ["commondir", "gitdir", "config.worktree"];
     const where = [...pointers.map((file) => path.join(shared, "worktrees", "*", file)), ...pointers.map((file) => path.join(own, file)), ...(own === shared ? [] : [path.join(cwd, ".git")])];
-    assert.deepEqual(denyWrite, [...settings, ...where, "./build"], "nor git's settings and hooks, nor what says where git finds them, in any worktree");
+    const kept = ["modules", "hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"].map((name) => path.join(shared, name));
+    const fixed = [...settings, ...where, ...kept];
+    assert.deepEqual(denyWrite.slice(0, fixed.length), fixed, "nor git's settings and hooks, nor what says where git finds them, in any worktree, nor the submodules' git folders, nor hive's own files");
+    assert.equal(denyWrite.at(-1), "./build");
+    // By name, for a sandbox that takes no wildcard. hive has files of its own there too, so only what each entry may be is checked beside those that must be there.
+    const named: string[] = denyWrite.slice(fixed.length, -1);
+    const another = path.join(shared, "worktrees/another");
+    for (const file of [another, path.join(shared, SHARED_FILE), ...(path.basename(cwd) === "card" ? [path.join(own, OWN_FILE)] : [])]) assert.ok(named.includes(file), `${file} is named`);
+    const isHives = (file: string) => [own, shared].includes(path.dirname(file)) && path.basename(file).startsWith("hive-");
+    assert.deepEqual(named.filter((file) => file !== another && !isHives(file)), [], "nothing else is, such as all worktrees or the session's own git folder, which commits need");
+    assert.ok(!named.some((file) => path.basename(file) === "hive-stopped"), "a file that isn't there isn't named, since the sandbox could make it, and this one is a hold");
+    assert.equal(new Set(named).size, named.length, "each is named once");
   });
 }
 
@@ -503,6 +520,28 @@ const GUARDED: [command: string, says: string][] = [
   ["env GIT_DIR\\=../x git log", "refused"],
   ["timeout 5 xargs git log", "refused"],
   ["timeout 5 cd .. \\; git diff outside.txt card/README.md", "refused"],
+  // git's --output, which writes a file.
+  ["git log --output=x", "refused"],
+  ["git log --output x", "refused"],
+  ["git log --output=-", "refused"],
+  ["git log '--output=x'", "refused"],
+  ["git show --output=x", "refused"],
+  ["git diff --output=x", "refused"],
+  ["git --no-pager log --output=x", "refused"],
+  ["git status && git log --output=x", "refused"],
+  ["sh -c 'git show --output=x'", "refused"],
+  ["env git log --output=x", "refused"],
+  ["echo $(git log --output=x)", "refused"],
+  ["git log --out{put,}=x", "refused"],
+  ["git log --out$(echo put)=x", "refused"],
+  ["git log -{-output=x,p}", "refused"],
+  ["git show $sha", "refused"],
+  ["git log --oneline", "nothing"],
+  ["git log --output-indicator-new=x", "nothing"],
+  ["git diff --output-indicator-new=x", "nothing"],
+  ["git log --since=$day -n$count", "nothing"],
+  ["git commit -m '--output=x'", "nothing"],
+  ["git show HEAD:README.md", "nothing"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
@@ -523,6 +562,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const after of NOT_AREAS) assert.equal(await guardWhy(args, folder, { command: `hive test ${after}` }), `Run the tests as ${TEST_FORM}.`, `hive test ${after} is refused with how to run the tests`);
   assert.ok((await guardWhy(args, folder, { command: "hive test watch/*" })).includes(`: ${TEST_FORM}; `), "a name with a * is refused with the forms that are taken");
   assert.match(await guardWhy(args, folder, { command: "git commit -F ../outside.txt" }), /`-m/, "a refusal says what to use instead");
+  assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
   // A session that may change files but push nothing, as research's, is guarded the same.
   const edits = clonedRepo(t).checkout;
   git(edits, "checkout", "--quiet", "-b", CARD);

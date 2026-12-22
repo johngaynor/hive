@@ -2,6 +2,7 @@
 // keyboard, says what its agent does on the way, and gives back its answer.
 
 import { execFile } from "node:child_process";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -396,13 +397,14 @@ const pathsIn = (list: unknown) => (Array.isArray(list) ? list.filter((entry): e
 
 /**
  * Claude Code's sandbox, which each of the agent's commands runs in: it can
- * write only to the folder and git's, can't read where keys are, and can reach
- * no host, but for localhost while the card's services are up. Never the Docker
- * socket, or any other, which would let it start what it likes outside the
- * sandbox. Only the commands that need a sign-in run outside it, and only in
- * the forms that the guard takes. The repo's own settings can only add paths
- * that may not be read or written. The other repos of the card's space can't be
- * written, and what SHIELDED has in them can't be read.
+ * write only to the folder and git's, but for what `denyWrite` has of those,
+ * can't read where keys are, and can reach no host, but for localhost while the
+ * card's services are up. Never the Docker socket, or any other, which would let
+ * it start what it likes outside the sandbox. Only the commands that need a
+ * sign-in run outside it, and only in the forms that the guard takes. The repo's
+ * own settings can only add paths that may not be read or written. The other
+ * repos of the card's space can't be written, and what SHIELDED has in them
+ * can't be read.
  */
 function sandboxOf(repo: unknown, { folder, may, push, services, others = [] }: SessionSpec, { own, shared }: GitFolders): Settings {
   const { denyRead, denyWrite } = Object((Object(repo) as Settings).filesystem) as Settings;
@@ -422,8 +424,9 @@ function sandboxOf(repo: unknown, { folder, may, push, services, others = [] }: 
       denyRead: [...hidden(), ...pathsIn(denyRead), ...others.flatMap(shieldedIn)],
       allowWrite: [shared], // For commits. Claude Code allows the folder itself.
       // What would have git run a program, outside the sandbox when it fetches or pushes, or when hive runs it: its settings and hooks, and what says where git finds them.
+      // What is of submodules, of other worktrees and of hive too, such as a card's run.
       // The other repos too, which Claude Code would let commands write as folders that the session may work in.
-      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersTo(folder, own, shared), ...pathsIn(denyWrite), ...others],
+      denyWrite: [path.join(shared, "config"), path.join(shared, "hooks"), ...pointersTo(folder, own, shared), ...notOfTheCard(own, shared), ...pathsIn(denyWrite), ...others],
     },
   };
 }
@@ -441,6 +444,31 @@ function pointersTo(folder: string, own: string, shared: string): string[] {
   const all = POINTERS.map((file) => path.join(shared, "worktrees", "*", file));
   return [...all, ...POINTERS.map((file) => path.join(own, file)), ...(own === shared ? [] : [path.join(folder, ".git")])];
 }
+
+/**
+ * What git's folders hold that no commit of the card needs to write: the git
+ * folders of submodules, whose settings can run a program as the repo's can,
+ * those of the other worktrees, and hive's own files, which all start with
+ * `hive-`, such as a card's run or its hold. gitRules in src/runner/tests.ts
+ * keeps the same from the tests. The wildcards count only on macOS, so what is
+ * there as the session starts is given by name too. The folder of all worktrees
+ * is never given, since this one's is in it, and commits need that. Nor is a
+ * file of hive's that isn't there: a sandbox on Linux may make an empty one in
+ * its place, and an empty `hive-stopped` is a hold.
+ */
+function notOfTheCard(own: string, shared: string): string[] {
+  const wildcards = ["hive-*", "hive-*/**", "worktrees/*/hive-*", "worktrees/*/hive-*/**"];
+  const worktrees = path.join(shared, "worktrees");
+  const others = namesIn(worktrees).map((name) => path.join(worktrees, name)).filter((folder) => isAnother(folder, own));
+  const hives = [...new Set([own, shared])].flatMap((folder) => namesIn(folder).filter((name) => name.startsWith("hive-")).map((name) => path.join(folder, name)));
+  return [...["modules", ...wildcards].map((name) => path.join(shared, name)), ...others, ...hives];
+}
+
+/** The names of what is in the folder, or none when it isn't there. */
+const namesIn = (folder: string) => (existsSync(folder) ? readdirSync(folder) : []);
+
+/** Whether `folder` is there and is another one than `own`, by their real paths, since a link in one of them would make the two look different. One that isn't there is that of a worktree that has just been removed. */
+const isAnother = (folder: string, own: string) => existsSync(folder) && realpathSync(folder) !== realpathSync(own);
 
 /**
  * What an agent that may change files can run, beside commands that only read.
