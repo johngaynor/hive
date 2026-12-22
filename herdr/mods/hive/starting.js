@@ -4,9 +4,9 @@
 /** How long a row still says that it is starting once hive run has ended well, in ms. The panel sees the card within about five seconds. */
 export const SHOWS_MS = 20_000;
 
-/** The key of a press of Start, which is of one issue in one repo, since you can go to another space meanwhile. */
-export function pressKey(repo, identifier) {
-  return `${repo} ${identifier}`;
+/** The key of a press of Start, which is of one issue from one `folder`, a repo's or that of a space with several, since you can go to another space meanwhile. */
+export function pressKey(folder, identifier) {
+  return `${folder} ${identifier}`;
 }
 
 /**

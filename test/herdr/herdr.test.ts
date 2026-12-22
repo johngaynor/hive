@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { cardsOf, routinesOf } from "../../herdr/mods/hive/cards.ts";
-import type { Dispatcher, Notifier, Routines } from "../../herdr/mods/hive/cards.ts";
+import type { Dispatcher, Notifier, Routines, UnreadRepo } from "../../herdr/mods/hive/cards.ts";
 import { aboutSpace } from "../../herdr/mods/hive/chats.js";
 import { answer, reasonOf } from "../../herdr/mods/hive/issues.ts";
 import { spaceWatch } from "../../herdr/mods/hive/watching.js";
@@ -47,6 +47,9 @@ function cardAt(checkout: string, name: string, handoffs: Handoff[]) {
 
 /** What cards.ts prints when it is given these folders. */
 const printed = <Read = object>(...folders: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/cards.ts"), ...folders], { encoding: "utf8" })) as Read & { dispatcher: Dispatcher; notifier: Notifier };
+
+/** The command that starts a card, once its issue's name is added at the end. */
+const START = ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "run"];
 
 const only = (folder: string) => cardsOf([folder]).cards.map(({ status, text }) => [status, text]);
 
@@ -647,13 +650,13 @@ test("the panel takes the first folder that is in a repo, and prints what it fin
   const { repo, cards, watch, start, version, dispatcher, notifier } = all;
   assert.equal(Object.hasOwn(all, "web"), false, "nothing of hive web");
   assert.equal(repo, checkout);
-  assert.deepEqual(start, ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "run"]);
+  assert.deepEqual(start, START);
   assert.equal(version, hive.version, "hive's own, whatever the repo");
   assert.deepEqual(cards.map((card) => card.folder), [folder]);
   assert.equal(watch!.running, null);
   assert.equal(dispatcher.running, null);
   assert.deepEqual(notifier, { running: null, start: ["node", path.join(import.meta.dirname, "../../src/cli.ts"), "notifier"], folder: dispatcher.folder });
-  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, repos: null, unread: [], watches: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
+  assert.deepEqual(read(nowhere), { repo: null, label: null, cards: [], watch: null, start: null, space: null, noRepo: null, repos: null, across: null, unread: [], watches: null, routines: { running: [], ended: [], can: [], start: null, issues: null }, dispatcher, notifier, version: hive.version }, "the dispatcher and the notifier are the same with no repo");
 });
 
 test("from the folder of a space with one repo, the panel has all that it has from the repo's main folder, and the first folder in a checkout or a space decides", (t) => {
@@ -697,12 +700,71 @@ test("from the folder of a space with two repos, the panel has the cards of both
     ["Asks long", "Asking", "api"],
   ]);
   assert.deepEqual(repos, [{ name: "api", folder: api }, { name, folder: own }]);
-  assert.deepEqual([rest.repo, rest.label, rest.watch, rest.start, rest.space], [null, null, null, null, space]);
+  assert.deepEqual([rest.repo, rest.label, rest.watch, rest.start, rest.space], [null, `Space/${path.basename(space)}`, null, START, space]);
   for (const part of [`The space ${space} has more than one repo`, `\n  api → ${api}\n`, `\n  ${name} → ${own}\n`]) assert.ok(noRepo?.includes(part), `${part} is in ${noRepo}`);
 
   const inRepo = cardsOf([own, space]);
   assert.deepEqual([inRepo.repo, inRepo.repos, inRepo.cards.map(({ title, repo }) => [title, repo])], [own, null, [["Stuck long", null], ["Asks since now", null]]], "a terminal in one of them has that one's cards");
+  assert.equal(inRepo.across, null);
 });
+
+/** Puts in place of `checkout` a clone of an origin with no commit yet, as of a repo just made on GitHub. */
+function cloneEmpty(checkout: string): void {
+  const folder = path.dirname(checkout);
+  rmSync(checkout, { recursive: true });
+  git(folder, "init", "--quiet", "--bare", "empty.git");
+  git(folder, "clone", "--quiet", path.join(folder, "empty.git"), checkout);
+}
+
+/** Each row is the hive.yaml of each of a space's two repos, on origin's default branch, or null for none, the teams whose issues the panel then lists, why it can't tell the team of api, or null when it can, and what else is so of the two repos, given their main folders. */
+const TEAMS: [what: string, api: string | null, own: string | null, teams: string[], why?: RegExp | null, make?: (t: TestContext, api: string, own: string) => void][] = [
+  ["a team each", "issues: LAB\n", "issues: WEB\n", ["LAB", "WEB"]],
+  ["the same team", "issues: LAB\n", "issues: LAB\n", ["LAB"]],
+  ["github and a team", "issues: github\n", "issues: WEB\n", ["WEB"]],
+  ["no issues and no file", "commands: []\n", null, []],
+  ["a team each, and are in another space too", "issues: LAB\n", "issues: WEB\n", ["LAB", "WEB"], null, (t, api, own) => [api, own].forEach((repo) => inSpace(t, repo, { name: "beta" }))],
+  ["a team each, one with no origin any more", "issues: LAB\n", "issues: WEB\n", ["WEB"], null, (_, api) => git(api, "remote", "remove", "origin")],
+  ["a team each, one with no default branch of origin here", "issues: LAB\n", "issues: WEB\n", ["WEB"], /^git doesn't know origin's default branch in \S+\/repo\. Run there: git fetch origin && git remote set-head origin --auto$/, (_, api) => git(api, "remote", "set-head", "origin", "--delete")],
+  ["a team each, one cloned while its origin had no commit", "issues: LAB\n", "issues: WEB\n", ["WEB"], null, (_, api) => cloneEmpty(api)],
+  ["a team each, one whose origin was never fetched, and may have no commit", "issues: LAB\n", "issues: WEB\n", ["WEB"], /^git knows no branch of origin in \S+\/repo\. Push a first commit if origin has none\. Then run there: git fetch origin && git remote set-head origin --auto$/, (_, api) => {
+    const origin = git(api, "remote", "get-url", "origin");
+    git(api, "remote", "remove", "origin");
+    git(api, "remote", "add", "origin", origin);
+  }],
+  ["a team each, one whose newest commit from origin git can't read", "issues: LAB\n", "issues: WEB\n", ["WEB"], /^fatal: /, (_, api) => {
+    const commit = git(api, "rev-parse", "refs/remotes/origin/HEAD");
+    rmSync(path.join(api, ".git/objects", commit.slice(0, 2), commit.slice(2)));
+  }],
+  ["what isn't YAML and a team", "issues: [\n", "issues: WEB\n", ["WEB"], /it isn't YAML/],
+  ["a key that hive doesn't know and a team", "issues: LAB\nteam: LAB\n", "issues: WEB\n", ["WEB"], /hive doesn't know the key team/],
+  ["what is no team's key and no file", "issues: web\n", null, [], /issues has to be github, or a team's key/],
+];
+for (const [what, api, own, teams, why = null, make = () => {}] of TEAMS) {
+  test(`from the folder of a space with two repos that name ${what}, the panel has those teams, as last fetched, and the folder and the repos to start their issues in`, (t) => {
+    const first = clonedRepo(t);
+    const second = clonedRepo(t, { space: false });
+    const space = ownSpaceFolder(first.checkout);
+    const name = path.basename(path.dirname(first.checkout));
+    symlinkSync(second.checkout, path.join(space, "repos/api"));
+    symlinkSync(second.checkout, path.join(space, "repos/api-too"));
+    for (const [{ checkout, commitToOrigin }, file] of [[second, api], [first, own]] as const) {
+      if (file !== null) commitToOrigin("hive.yaml", file);
+      git(checkout, "fetch", "--quiet", "origin");
+    }
+    second.commitToOrigin("hive.yaml", "issues: NEW\n"); // It isn't fetched, so it doesn't count yet.
+    make(t, second.checkout, first.checkout);
+    const { label, start, across } = printed<ReturnType<typeof cardsOf>>(space);
+    assert.deepEqual([label, start], [`Space/${path.basename(space)}`, START]);
+    const { unread, ...rest } = across!;
+    assert.deepEqual(unread.map(({ name }) => name), why === null ? [] : ["api"]);
+    if (why !== null) assert.match(unread[0]!.why, why);
+    assert.deepEqual(rest, {
+      folder: space,
+      teams,
+      repos: [{ name: "api", folder: second.checkout, links: ["api", "api-too"] }, { name, folder: first.checkout, links: [name] }],
+    });
+  });
+}
 
 /** Each row is which of a space's two repos have a watch, api and the space's first one, and what the panel then says of them, given the first one's name. */
 const WATCHED: [what: string, api: boolean, own: boolean, words: (name: string) => string][] = [
@@ -820,7 +882,7 @@ for (const [what, make, why, opens, watched] of UNREAD) {
     assert.match(unread[0]!.why, why);
     if (opens) {
       const name = path.basename(path.dirname(checkout));
-      assert.deepEqual([repo, repos?.map(({ name }) => name), label, watch, start], [null, ["api", name], null, null, null]);
+      assert.deepEqual([repo, repos?.map(({ name }) => name), label, watch, start], [null, ["api", name], `Space/${path.basename(space)}`, null, START]);
       return assert.deepEqual(watches, [watched ? { name: "api", running: true, why: null } : { name: "api", running: null, why: unread[0]!.why }, { name, running: false, why: null }]);
     }
     const alone = cardsOf([own]);
@@ -838,10 +900,12 @@ test("from the folder of a space with three repos, of which git can't open one a
   cardAt(own, "A card", []);
   rmSync(path.join(admin, ".git/HEAD"));
   const read = () => {
-    const { repo, repos, cards, unread } = printed<ReturnType<typeof cardsOf>>(space);
-    return { repo, repos, cards: cards.map(({ title, repo }) => [title, repo]), unread: unread.map(({ name, why }) => [name, why.split(":")[0]]) };
+    const { repo, repos, cards, unread, across } = printed<ReturnType<typeof cardsOf>>(space);
+    const named = (repos: UnreadRepo[]) => repos.map(({ name, why }) => [name, why.split(":")[0]]);
+    return { repo, repos, cards: cards.map(({ title, repo }) => [title, repo]), unread: named(unread), teamless: named(across!.unread) };
   };
-  const two = { repo: null, repos: [{ name: "api", folder: api }, { name, folder: own }], cards: [["A card", name]] };
+  // Only of the one that git can't open can its team not be told either.
+  const two = { repo: null, repos: [{ name: "api", folder: api }, { name, folder: own }], cards: [["A card", name]], teamless: [["admin", "fatal"]] };
   assert.deepEqual(read(), { ...two, unread: [["admin", "fatal"]] }, "only one that git can't open");
   mkdirSync(path.join(api, ".git/hive-watch.lock")); // No file, so it can't be read.
   assert.deepEqual(read(), { ...two, unread: [["admin", "fatal"], ["api", "EISDIR"]] });
@@ -1185,6 +1249,18 @@ test("the panel's script for the issues gives the issues, or the team, as the pa
   assert.deepEqual(await answer(["LAB"]), { issues: [{ ...issue, labels: ["Space/api"], blockers: [{ id: "id-2" }], subIssues: [{ type: "started", trashed: false }] }] });
   assert.deepEqual(await answer(["--team", "LAB"]), { team: { key: "LAB", name: "Lab" } });
   await assert.rejects(answer([]), /is given a team's key/);
+  await assert.rejects(answer(["LAB", "--team"]), /is given a team's key/);
+});
+
+test("the panel's script for the issues joins those of several teams, the newest first and each once, and names the team that couldn't be read", async (t) => {
+  const issue = (id: string, hour: string) => ({ id, identifier: id, title: `About ${id}`, url: `https://linear.app/acme/issue/${id}`, createdAt: `2026-01-01T${hour}:00:00.000Z`, state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: all([]), children: all([]), inverseRelations: all([]) });
+  // WEB-1 went from one team to the other between the two reads.
+  const lists: Record<string, object[]> = { LAB: [issue("LAB-1", "10"), issue("LAB-2", "13"), issue("WEB-1", "11")], WEB: [issue("WEB-1", "11"), issue("WEB-2", "12")] };
+  fakeLinear(t, (_query: string, { team }: { team: string }) => (lists[team] === undefined ? { errors: [{ message: "It is broken." }] } : { data: { issues: all(lists[team]) } }));
+  const { issues } = (await answer(["LAB", "WEB"])) as { issues: { id: string }[] };
+  assert.deepEqual(issues.map(({ id }) => id), ["LAB-2", "WEB-2", "WEB-1", "LAB-1"]);
+  await assert.rejects(answer(["LAB", "OPS"]), /^Error: OPS: .*It is broken\./s);
+  await assert.rejects(answer(["OPS"]), (error: Error) => !error.message.startsWith("OPS: "), "with one team, the panel names it already");
 });
 
 test("the panel's script for the issues ends with one line that says why, whatever lines Linear's words have", (t) => {

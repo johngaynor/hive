@@ -39,16 +39,25 @@
 // settings. A click on any of the three reads them too. Nothing is read while the
 // window can't be seen, or for a space with no team. This also keeps each
 // space's team.
+//
+// In the folder of a space with several repos, the issues are those of every team
+// that a repo of the space names in its hive.yaml, in one list, and only when none
+// names one, those of the team set in the settings. Each row of Issues and Block
+// Chains then has the name of its issue's repo, by its label Repo/<name>, as a Tag.
+// While the team of one of the repos can't be told, nothing is read, since an issue
+// that one of its issues blocks would pass for one that can start. The tabs then say
+// which repo and why, and what was last read there can still show below that.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
 import { COLORS, smallBar, stepBars, stepsTip } from "./agents.js";
 import { foundIssues } from "./find.js";
 import { graphOf, subIssueCounts, subIssueKinds } from "./graph.js";
-import { chainsOf, groupsOf, ownIssues } from "./groups.js";
+import { chainsOf, groupsOf, ownIssues, repoNameOf } from "./groups.js";
+import { seen } from "./seen.js";
 import { startOf } from "./starting.js";
-import { small } from "./switch.js";
-import { issuesNote, noMatch, teamOf, withTeam } from "./teams.js";
+import { small, tag } from "./switch.js";
+import { issuesNote, noMatch, teamOf, teamsOf, withTeam } from "./teams.js";
 
 /** What Herdr keeps of the teams: the key of each space's, by the space's id. */
 const TEAMS = "hive-teams";
@@ -79,9 +88,20 @@ export function teamFor(id) {
   return teamOf(shared(TEAMS), id);
 }
 
-/** The key of the team of the space you are in, or null. */
-export function team() {
-  return teamFor(activeSpace()?.id);
+/** What cards.ts gives of the space you are in as `across`, when that is the folder of a space with several repos, or null. Just after you go to another space, what was read is still of the one before. */
+function acrossHere() {
+  const { space, across = null } = seen();
+  return space === activeSpace()?.id ? across : null;
+}
+
+/** The keys of the teams whose issues are listed in the space you are in. */
+function teamsHere() {
+  return teamsOf(acrossHere(), teamFor(activeSpace()?.id));
+}
+
+/** The repos of the space you are in whose team can't be told, each with why, when it has several. */
+function unreadHere() {
+  return acrossHere()?.unread ?? []; // Just after an update of the panel, there can still be none.
 }
 
 /** Has the space with the id `id` keep `key` for its team, or none with null. It is the id of the space that was asked about, whichever one is active now. */
@@ -102,7 +122,7 @@ const ISSUES = [
   { id: "i2", identifier: "LAB-130", title: "A title that is so long that it can't fit on one row of the panel, however wide that is", state: { name: "Todo", type: "unstarted", position: 1 }, parent: null, labels: ["Space/api"], blockers: [], subIssues: [{ type: "completed", trashed: false }, { type: "started", trashed: false }, { type: "backlog", trashed: false }, { type: "canceled", trashed: false }, { type: "backlog", trashed: true }] },
 ].map((issue) => ({ url: `https://linear.app/acme/issue/${issue.identifier}`, subIssues: [], ...issue }));
 /** A team's issues as they were read, in the space api, and the same when a later read failed. */
-export const READ = { team: "LAB", list: ownIssues(ISSUES, "Space/api"), all: ISSUES, label: "Space/api", problem: null };
+export const READ = { teams: ["LAB"], list: ownIssues(ISSUES, "Space/api"), all: ISSUES, label: "Space/api", repos: null, problem: null };
 const STALE = { ...READ, problem: "Couldn't reach Linear. Check your connection, and try again." };
 const SAMPLE_PRESSES = { "LAB-1237": {}, "LAB-1238": { ended: 1, why: "LAB-1238 Round the prices is blocked, so hive doesn't start it yet. It waits for:\n- OPS-7 Agree on the rounding, https://linear.app/acme/issue/OPS-7" } };
 /** How the starts of those issues stand, as `chainsBody` takes them. */
@@ -123,61 +143,83 @@ export const SAMPLES = [
   ["chains", { ...READ, list: [] }, ""],
   ["issues", { ...READ, list: null }, ""],
   ["chains", { ...READ, list: null, problem: "LINEAR_API_KEY isn't set, and hive found no key in the macOS keychain either, in an item called hive-linear." }, ""],
-  ["issues", { team: null, list: null, problem: null }, ""],
+  ["issues", { teams: [], list: null, problem: null }, ""],
   ["deps", READ, ""],
   ["deps", READ, "csv"],
   ["deps", STALE, ""],
   ["deps", { ...READ, list: [] }, ""],
 ];
+/** The same issues in the folder of a space with several repos, of two teams: i7, which couldn't be started, has no repo, i9 the name of none of them, and the others one of the two. */
+const ACROSS = ISSUES.map((issue, i) => ({ ...issue, labels: [...issue.labels, ...({ i7: [], i9: ["Repo/docs"] }[issue.id] ?? [["Repo/web", "Repo/orders-api"][i % 2]])] }));
+const READ_ACROSS = { ...READ, teams: ["LAB", "WEB"], list: ownIssues(ACROSS, READ.label), all: ACROSS, repos: [{ name: "orders", links: ["orders", "orders-api"] }, { name: "web", links: ["web"] }] };
+/** What `herdr-app check` draws of such a space, as SAMPLES has it. */
+export const ACROSS_SAMPLES = [
+  ["issues", READ_ACROSS, ""],
+  ["chains", { ...READ_ACROSS, problem: `WEB: ${STALE.problem}` }, ""],
+  ["issues", { ...READ_ACROSS, list: [] }, ""],
+  ["issues", { ...READ_ACROSS, teams: ["LAB"], list: null, unread: [{ name: "web", why: "hive.yaml can't be used, since it isn't YAML." }, { name: "docs", why: "fatal: not a git repository" }] }, ""],
+];
 
 export class Issues {
-  /** The key of the team that `list` and `problem` are of, and the open issues read, or null before the first. */
+  /** The keys of the teams that `list` and `problem` are of, as one text, and the open issues read, or null before the first. */
   of = null;
+  /** The folder of the space with several repos that they were read in, or null when it was elsewhere. */
+  folder = null;
   list = null;
   problem = null;
   busy = false;
 
+  /** Whether what was read is of the teams of the space you are in. While the team of one of its repos can't be told, its teams aren't all known, so it goes by the space's folder. */
+  mine() {
+    if (this.of === null) return false;
+    if (unreadHere().length > 0) return this.folder === acrossHere().folder;
+    const teams = teamsHere();
+    return teams.length > 0 && teams.join(" ") === this.of;
+  }
+
   /**
    * What the tabs show now: the issues that are the space's own, by its label, `label`, as `list`, and all that were
-   * read, as `all`. With `label` null, `list` has all of them. Nothing of another team shows, and what was read of this
-   * one stays up while it is read again.
+   * read, as `all`. With `label` null, `list` has all of them. Only what is the space's, as `mine` tells, shows, and it
+   * stays up while it is read again. `repos` has the space's repos, by which each row names its own, in the folder of
+   * a space with several, and is null elsewhere. `unread` has those of them whose team can't be told, each with why.
    */
   state(label) {
-    const now = team();
-    const mine = now !== null && now === this.of;
+    const mine = this.mine();
     const all = mine ? this.list : null;
-    return { team: now, list: all && ownIssues(all, label), all, label, problem: mine ? this.problem : null };
+    return { teams: teamsHere(), list: all && ownIssues(all, label), all, label, repos: acrossHere()?.repos ?? null, problem: mine ? this.problem : null, unread: unreadHere() };
   }
 
-  /** Reads the issues again, as either tab is clicked, and every minute whichever tab shows. */
+  /** Reads the issues again, as either tab is clicked, and every minute whichever tab shows, but not while a repo's team can't be told. */
   open(cx) {
-    if (!checking() && !this.busy && team() !== null) this.read(cx);
+    if (!checking() && !this.busy && unreadHere().length === 0 && teamsHere().length > 0) this.read(cx);
   }
 
-  /** Reads them when the space has a team that isn't the one they are of, as at the start, when they are of none. It is called while drawing. */
+  /** Reads them when the space has teams that aren't those they are of, as at the start, when they are of none. It is called while drawing. */
   follow(cx) {
-    if (!checking() && !this.busy && team() !== null && team() !== this.of) this.read(cx);
+    if (teamsHere().join(" ") !== this.of) this.open(cx);
   }
 
   read(cx) {
     if (window()?.visible === false) return;
-    const key = team();
+    const teams = teamsHere();
+    const key = teams.join(" ");
     if (this.of !== key) [this.of, this.list, this.problem] = [key, null, null];
+    this.folder = acrossHere()?.folder ?? null;
     this.busy = true;
     cx.spawn(async (cx) => {
       let list = null;
       let problem = null;
       try {
-        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/issues.ts`, key], { timeout: READ_MS });
+        const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/issues.ts`, ...teams], { timeout: READ_MS });
         if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
         list = JSON.parse(stdout).issues;
       } catch (error) {
         problem = error.message;
       }
       this.busy = false;
-      if (team() !== key) {
-        // You have gone to another space meanwhile, or changed its team. Nothing is of the team any more, so that coming back reads it again. The draw after this reads the other team's.
-        [this.of, this.list, this.problem] = [null, null, null];
+      if (!this.mine()) {
+        // You have gone to another space meanwhile, or its teams have changed. Nothing is of these teams any more, so that coming back can read them again.
+        [this.of, this.folder, this.list, this.problem] = [null, null, null, null];
         return cx.notify();
       }
       // What was read before still shows when this read failed.
@@ -280,13 +322,13 @@ function depCard(t, { issue, space, left, top, width, height }, card, lit, point
 }
 
 /** What the search finds of the space's own issues, as `shown`, and an element with the note above them, when there is one, and the line that the search found none, which is for the tab to add its list to. */
-function noted(t, { team, list, problem }, search) {
+function noted(t, { teams, list, problem, unread = [] }, search) {
   const count = list === null ? null : list.length;
   const shown = foundIssues(list ?? [], search);
-  const note = issuesNote({ team, count, problem });
+  const note = issuesNote({ teams, count, problem, unread });
   const none = noMatch({ count, found: shown.length });
   const el = v_flex().flex_1().min_h(0).w_full()
-    .when(note !== null, (el) => el.child(line(note, problem ? t.ansi1 : t.muted)))
+    .when(note !== null, (el) => el.child(line(note, problem || unread.length > 0 ? t.ansi1 : t.muted)))
     .when(none !== null, (el) => el.child(line(none, t.muted)));
   return { shown, el };
 }
@@ -297,16 +339,16 @@ function found(t, state, search, id, grouped, starts) {
   const groups = grouped(shown, state.all ?? [], state.label ?? null);
   // One width for the numbers of every row in the list, also those of another space's blockers, so that they line up.
   const width = numberWidth(groups.flatMap(({ rows }) => rows.map(({ issue }) => issue.identifier)));
-  return el.child(v_flex().id(id).flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(groups.flatMap((one) => group(t, one, width, starts))));
+  return el.child(v_flex().id(id).flex_1().min_h(0).p(6).gap(2).overflow_y_scrollbar().children(groups.flatMap((one) => group(t, one, width, starts, state.repos ?? null))));
 }
 
-/** A group's name as a heading, and its rows, whose numbers are in a column `width` wide. Only a section of Block Chains can be `dulled`. The heading of Ready to start, whose rows are all `ready`, has Start all at its end. */
-function group(t, { name, dulled = false, rows }, width, starts) {
+/** A group's name as a heading, and its rows, whose numbers are in a column `width` wide, and which name their repos when there are `repos`. Only a section of Block Chains can be `dulled`. The heading of Ready to start, whose rows are all `ready`, has Start all at its end. */
+function group(t, { name, dulled = false, rows }, width, starts, repos) {
   return [
     h_flex().flex_none().w_full().px(10).pt(8).pb(2).gap(10).items_center().text_size(11)
       .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.muted).child(name))
       .when(rows[0].ready === true, (el) => el.child(startAll(t, rows.map(({ issue }) => issue.identifier), starts))),
-    ...rows.map((one) => row(t, one, width, dulled, starts)),
+    ...rows.map((one) => row(t, one, width, dulled, starts, repos)),
   ];
 }
 
@@ -321,8 +363,10 @@ function line(text, color) {
   return div().flex_none().px(16).py(8).text_size(12).text_color(color).child(text);
 }
 
-/** An issue's row, with its number whole in a column `width` wide, which the title gives up room to. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold. A `ready` one is in Ready to start, and has a Start of its own. The elements of both have ids of their own, since the issue has a row in Unblocked too. One with a `space` is of that other space, and in Blocked only as a blocker: a tag says which. One with a `noSpace`, the space's label, has no label of a space, so the watch won't start it from Todo: a tag says so, and names that label. */
-function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, blockers = [], head = false, ready = false, space = null, noSpace = null }, width, dulled, starts) {
+/** An issue's row, with its number whole in a column `width` wide, which the title gives up room to. `blockers` are the listed issues that block it, which only the rows of Block Chains have. One that is `dulled` has all its words in the muted colour, other than its card's mark. A `head` is an unblocked issue in Blocked, over those it blocks: its title is semi-bold. A `ready` one is in Ready to start, and has a Start of its own. The elements of both have ids of their own, since the issue has a row in Unblocked too. One with a `space` is of that other space, and in Blocked only as a blocker: a tag says which. One with a `noSpace`, the space's label, has no label of a space, so the watch won't start it from Todo: a tag says so, and names that label. In the folder of a space with several repos, which `repos` are, each has the name of its own as a Tag, or `no repo` in the colour of a warning, since hive then can't tell where to start it. What another space's issue is labelled with is a repo of that space, so it shows as it is. */
+function row(t, { issue, depth, hasCard, blockers = [], head = false, ready = false, space = null, noSpace = null }, width, dulled, starts, repos) {
+  const { id, identifier, title, url, state } = issue;
+  const repo = repos === null ? null : repoNameOf(issue, space === null ? repos : []);
   const { starting, why } = ready ? starts.of(identifier) : { starting: false, why: null };
   const names = blockers.map((blocker) => blocker.identifier);
   const key = ready ? `ready-${id}` : head ? `head-${id}` : id;
@@ -336,6 +380,7 @@ function row(t, { issue: { id, identifier, title, url, state }, depth, hasCard, 
       .when(why !== null, (el) => el.child(div().text_size(11).line_height(1.35).text_color(t.ansi1).child(why))))
     .when(names.length > 0, (el) => el.child(div().id(`issue-blockers-${key}`).flex_none().text_color(t.muted).tooltip(`Blocked by ${names.join(" and ")}`).child(`by ${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ""}`)))
     .when(space !== null, (el) => el.child(div().id(`issue-space-${key}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).tooltip(`Of the space ${space}, not this one`).child(space)))
+    .when(repos !== null, (el) => el.child(tag(t, `issue-repo-${key}`, repo ?? "no repo", repo === null ? t.blocked : t.muted)))
     .when(noSpace !== null, (el) => el.child(div().id(`issue-no-space-${key}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.muted).tooltip(`The watch won't start it from Todo until it has the label ${noSpace}`).child("no space")))
     .when(hasCard, (el) => el.child(div().id(`issue-card-${key}`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(11).text_color(t.working).tooltip("It has a card in this repo already").child("card")))
     .child(div().flex_none().w(84).truncate().text_color(t.muted).child(state.name))

@@ -5,7 +5,7 @@
 // dispatcher and what it did, its notifier, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
 // first one in a checkout, or the one repo of the first that is a space's folder.
-// When that space has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, and which of them have a watch. With none, it still prints the last three. Of the
+// When that space has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, and which of them have a watch. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -21,7 +21,7 @@ import type { EndedRoutine } from "../../../src/routine/ended.ts";
 import { END, readFactory, readRoutine } from "../../../src/factory/factory.ts";
 import { linesOf, readDid, readDispatched, stepsLogged } from "../../../src/card/log.ts";
 import type { Did, Entry } from "../../../src/card/log.ts";
-import { readAt } from "../../../src/git/origin.ts";
+import { hasOrigin, readAt } from "../../../src/git/origin.ts";
 import { progressOf } from "../../../src/runner/progress.ts";
 import { dispatcherOf, notifierOf } from "../../../src/runner/reach.ts";
 import { MOST_TIMES, isFinished, issuesShown, position, ranTooOften, sentFor, waitsFor } from "../../../src/card/position.ts";
@@ -29,9 +29,9 @@ import { routines } from "../../../src/routine/routine.ts";
 import { readRuns } from "../../../src/runner/runs.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
 import { HiveError, saidBy } from "../../../src/error.ts";
-import { SpacesUnread, openedRepos, repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
-import type { OtherRepo } from "../../../src/space/space.ts";
-import { checkoutOf } from "../../../src/git/git.ts";
+import { SpacesUnread, linkedRepos, openedRepos, repoOfSpace, spaceLabel } from "../../../src/space/space.ts";
+import type { LinkedRepo, OtherRepo } from "../../../src/space/space.ts";
+import { checkoutOf, git, works } from "../../../src/git/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
 import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
 import type { Run } from "../../../src/card/run-types.ts";
@@ -131,6 +131,18 @@ export interface UnreadRepo {
   why: string;
 }
 
+/** What a space with several repos has to list the issues of all of them, and to start one. */
+export interface Across {
+  /** The space's folder, where `hive run` starts an issue in the repo that its `Repo/` label names. */
+  folder: string;
+  /** The key of each Linear team that a repo of the space names in the `issues` of its hive.yaml, on origin's default branch as last fetched, once each. */
+  teams: string[];
+  /** Each repo that git opens, with the names of all of its links, any of which a `Repo/` label can have. */
+  repos: LinkedRepo[];
+  /** The repos of the space whose team can't be told, each with why: those that git can't open, and those that placeAcross throws for. A team that only they name is missing from `teams`. */
+  unread: UnreadRepo[];
+}
+
 /** Whether a watch runs for a repo of a space, by the name of its link in the space's repos/. When that can't be read, `running` is null and `why` says why. */
 export interface RepoWatch {
   name: string;
@@ -208,26 +220,60 @@ export interface Dispatcher {
 
 /**
  * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, its watch, and the command that starts a card there, once its issue's name is added at the end.
- * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
- * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, and `repos` has each that git opens by name and main folder, for a chat to be told too. Everywhere else, and when git opens fewer than two of them, `repos` is null. The rest is as with no repo there, since it is for one.
+ * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards, the label and the command of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
+ * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the folder that the command that starts a card runs in there, with what its issues are listed by. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
  * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.
  * `watches` says whether a watch runs for each repo of a space with several, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is.
  */
-export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null; repos: OtherRepo[] | null; unread: UnreadRepo[]; watches: RepoWatch[] | null } {
+export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; start: string[] | null; space: string | null; noRepo: string | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null } {
   const spaces = folders.map(oneRepoOf);
   const space = folders.find((_, i) => spaces[i] !== null) ?? null;
-  const none = { repo: null, label: null, cards: [], watch: null, start: null, space, repos: null, unread: [], watches: null };
+  const none = { repo: null, label: null, cards: [], watch: null, start: null, space, repos: null, across: null, unread: [], watches: null };
   for (const [i, folder] of folders.entries()) {
-    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null, repos: null, unread: [], watches: null };
+    if (checkoutOf(folder) !== null) return { ...cardsIn(folder), space, noRepo: null, repos: null, across: null, unread: [], watches: null };
     const found = spaces[i] ?? null;
     if (found === null) continue;
-    if (found.repo !== null) return { ...cardsIn(found.repo), space, noRepo: null, repos: null, unread: found.unread, watches: null };
-    const { cards, unread } = cardsAcross(found.repos ?? []);
-    const watches = found.repos && watchesOf(found.repos, found.unread);
-    return { ...none, cards, noRepo: found.noRepo, repos: found.repos, unread: [...found.unread, ...unread], watches };
+    if (found.repo !== null) return { ...cardsIn(found.repo), space, noRepo: null, repos: null, across: null, unread: found.unread, watches: null };
+    if (found.repos === null) return { ...none, noRepo: found.noRepo, unread: found.unread };
+    const { cards, unread } = cardsAcross(found.repos);
+    // Not by spaceLabel, which can't tell the space of a repo that is in another one too.
+    const label = `Space/${path.basename(path.resolve(folder))}`;
+    return { ...none, label, cards, start: [...HIVE, "run"], noRepo: found.noRepo, repos: found.repos, across: acrossOf(folder, found.unread), unread: [...found.unread, ...unread], watches: watchesOf(found.repos, found.unread) };
   }
   return { ...none, noRepo: null };
+}
+
+/** What the space in `folder`, which has several repos, has for the issues of all of them. `closed` has those that git can't open, whose teams can't be told either. `github` is no team, and a repo that names no place adds none. */
+function acrossOf(folder: string, closed: UnreadRepo[]): Across {
+  const repos = linkedRepos(folder);
+  const teams = new Set<string>();
+  const unread = [...closed];
+  for (const { name, folder: main } of repos) {
+    try {
+      const place = placeAcross(main);
+      if (place !== null && place !== "github") teams.add(place);
+    } catch (error) {
+      unread.push({ name, why: saidBy(error) }); // Any error, as one from git, which isn't a HiveError.
+    }
+  }
+  return { folder, teams: [...teams], repos, unread };
+}
+
+/**
+ * The same as placeOf, for a repo of a space with several, which can have no ORIGIN_HEAD. With no origin, it then names no
+ * place, since no run starts in it. A clone of an origin that had no commit yet is taken to name none, as long as git
+ * knows no branch of origin there, though its origin may have a commit by now. For any other it throws, and says what to do.
+ */
+function placeAcross(repo: string): string | null {
+  // Only whether the ref is there: when git can't read its commit, placeOf throws what git says of that.
+  if (works(repo, "rev-parse", "--verify", "--quiet", ORIGIN_HEAD)) return placeOf(repo);
+  if (!hasOrigin(repo)) return null;
+  const setHead = "git fetch origin && git remote set-head origin --auto";
+  if (git(repo, "for-each-ref", "--count=1", "refs/remotes/origin") !== "") throw new HiveError(`git doesn't know origin's default branch in ${repo}. Run there: ${setHead}`);
+  // A clone of an origin with no commit has a branch that follows origin's, though there is none of origin's here. After git remote add there is neither, so then origin may just not have been fetched.
+  if (works(repo, "config", "--local", "--get-regexp", "^branch\\..*\\.remote$", "^origin$")) return null;
+  throw new HiveError(`git knows no branch of origin in ${repo}. Push a first commit if origin has none. Then run there: ${setHead}`);
 }
 
 /** Of a space's folder, its one repo, or why it has none, which hive says as a HiveError, with those that git opens when they are several. `unread` has those that git can't open, which hive doesn't count when it looks for the one. Null when the folder is no space's. */
@@ -315,16 +361,22 @@ function routinesToStart(): Routines["can"] {
   });
 }
 
+/** The commit that origin's default branch was on when it was last fetched. */
+const ORIGIN_HEAD = "refs/remotes/origin/HEAD";
+
 /**
- * Where the repo's hive.yaml says a routine's card goes, in the commit that origin's default branch was on when it was
- * last fetched, as refs/remotes/origin/HEAD names it. Origin isn't asked, as the panel asks no network. Null when that
- * names no place, or when there is no such ref or file, or the file can't be used, as hive do would then say.
+ * Where the repo's hive.yaml says a routine's card goes, whose team also has the repo's issues, in the commit of
+ * ORIGIN_HEAD. Origin isn't asked, as the panel asks no network. Null when that names no place, or has no such file. It
+ * throws when there is no such ref, or the file can't be read or used.
  */
+function placeOf(repo: string): string | null {
+  const file = readAt(repo, ORIGIN_HEAD, COMMANDS_FILE);
+  return file === null ? null : parseHiveFile(file).issues;
+}
+
+/** The same, for the Routines tab, but null also when it can't be told. */
 function issuesOf(repo: string): string | null {
-  return unlessGone(() => {
-    const file = readAt(repo, "refs/remotes/origin/HEAD", COMMANDS_FILE);
-    return file === null ? null : parseHiveFile(file).issues;
-  });
+  return unlessGone(() => placeOf(repo));
 }
 
 /** How many runs of the tests in a routine's checkout wait, when the dispatcher's workers have those of the checkouts in `testing`. One that began before the dispatcher did goes on here without it. */
