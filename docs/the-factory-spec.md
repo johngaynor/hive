@@ -35,7 +35,7 @@ The spec 0.2.0 has hooks, and shared settings, blueprints and workers that a fac
 | `workers/<name>/worker.md` | `hooks`, also an empty list | `workers/<name>: it has hooks, which hive can't run yet` |
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
 | `factory.yaml`, in a step | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
-| `factory.yaml`, in a `blueprint` that extends | `params`, `staffing`, `workers` or `gateOverrides` | `factory.yaml blueprint: it has staffing, which hive can't read yet`, one for each |
+| `factory.yaml`, in a `blueprint` that extends | `params`, `staffing.foreman`, `workers` or `gateOverrides` | `factory.yaml blueprint: it has staffing.foreman, which hive can't read yet`, one for each |
 | `workers/<name>/worker.md`, in a worker that extends | `params` | `workers/<name>: it has params, which hive can't read yet` |
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
 
@@ -129,13 +129,27 @@ blueprint:
 - **Each worker that an import selects is a worker of the factory,** with nothing more to write. A factory with a blueprint of its own can import workers too.
 - **A worker of the factory's own can extend a shared one,** with `extends: base/reviewer` at the top of its `worker.md`. Each setting that it has takes the place of the shared one's, and a `model` or a `harness` of its own takes the place of both. Its prompt comes after the shared one's, with an empty line between. It takes the shared worker's place only when it has the same name. Under any other name, it is one more worker.
 
+**A factory can give steps of the shared blueprint to other workers,** with `staffing`, and take the rest as it is:
+
+```yaml
+blueprint:
+  extends: base/default
+  staffing:
+    review: strict-reviewer
+```
+
+- **A worker is named in one of two ways:** by its plain name, such as `strict-reviewer`, for one of the factory's own or one that an import selects, or as `<alias>/<name>`, such as `base/foreman`, for the worker `foreman` that `imports/base.yaml` selects. The expanded factory has the plain name in the step, and no `staffing`.
+- **All else in the step stays as the import has it,** its `x-` keys too. A step with no `x-may` goes by the worker that it then has: `change` for the blueprint's worker, and `read` for any other. A step whose `x-may` is `edit` or `change` can't go to any worker but the blueprint's.
+- **A new reviewer needs `workerRole: review`** at the top of its `worker.md`, since that is how hive tells a reviewer. One that extends a shared reviewer has it from there.
+- **`staffing.foreman`,** which is for the blueprint's own worker, hive can't read yet.
+
 What a card gets comes from here:
 
 | From the import | From the factory itself |
 | -- | -- |
-| The whole blueprint, with hive's own `x-` keys, such as `x-may` | `name`, `repositories`, `workerDefaults` and every other key of `factory.yaml` |
+| The whole blueprint but for what `staffing` changes, with hive's own `x-` keys, such as `x-may` | `name`, `repositories`, `workerDefaults` and every other key of `factory.yaml` |
 | Each prompt file that the blueprint's steps name | The workers in its own `workers/` |
-| The workers that it selects | |
+| The workers that it selects | The worker of each step that its `staffing` names |
 
 The import's own `workerDefaults` don't come with it. So a shared worker with no model of its own runs on the one in the factory's `workerDefaults`.
 
@@ -182,6 +196,11 @@ These are problems of the factory, beside those of its import files above. `<rep
 | It names an import that isn't there | `factory.yaml blueprint: it extends base/default, and there is no imports/base.yaml` |
 | It names what the import doesn't select | `factory.yaml blueprint: it extends base/default, and imports/base.yaml doesn't select the blueprint default` |
 | It names a part of the spec's own, under `warp/` or `team/` | `factory.yaml blueprint: it extends warp/default, and hive has none of the spec's own parts` |
+| `staffing` names a step that the import doesn't have | `factory.yaml blueprint: its staffing names the stage audit, which base/default doesn't have` |
+| It gives a step to a name that is no worker | `factory.yaml blueprint: its staffing gives review to strict, and there is no worker strict` |
+| It gives one to a worker of an import that isn't there | `factory.yaml blueprint: its staffing gives review to other/strict, and there is no imports/other.yaml` |
+| It gives one to a worker that the import doesn't select | `factory.yaml blueprint: its staffing gives review to base/strict, and imports/base.yaml doesn't select the worker strict` |
+| It gives a step whose `x-may` is `edit` or `change` to a worker other than the blueprint's | `factory.yaml build: its x-may can only be read for a step of strict, since only foreman, the blueprint's worker, may change files` |
 | A prompt file of the blueprint would be in the place of the `factory.yaml`, an import file or a `worker.md`, also in other capitals | `factory.yaml <step>: its prompt <file> is where the expanded factory keeps a file of its own` |
 | hive can't write in `~/.hive/expanded` | `hive can't keep the expanded factory in ~/.hive/expanded: `, and then why |
 

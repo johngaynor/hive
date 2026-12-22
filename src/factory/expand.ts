@@ -27,8 +27,9 @@ const EXPANDED = "expanded";
 /** What the records go by. It has to change with what hive makes of the same files, so that no record of an older hive is taken for this one's. */
 const RECORDS = "1";
 
-/** What a blueprint that extends can have beside that, for changes to the one that it extends. */
-const CHANGES = ["params", "staffing", "workers", "gateOverrides"];
+/** What a blueprint that extends can have beside that, for changes to the one that it extends, and hive can't read yet. Its `staffing` hive reads, but for the `foreman` there. */
+const CHANGES = ["params", "workers", "gateOverrides"];
+const FOREMAN = "foreman";
 
 /** The files of a factory, by their paths from its folder. */
 type Files = Map<string, Buffer>;
@@ -76,6 +77,7 @@ export function expanded(folder: string): string {
 
   const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}), reader);
   const taken = extendsBlueprint ? follow(blueprint.extends, "blueprint", read) : null;
+  const staffing = extendsBlueprint ? readStaffing(blueprint.staffing, found, read) : { given: new Map<string, string>(), problems: [] };
   const extending = new Map(workers.filter(extendsWorker).map((worker) => [worker.name, follow((worker.settings as { extends?: unknown }).extends, "worker", read)]));
   const problems = [
     ...without(ofSpec, `${SPEC} blueprint.extends`, taken),
@@ -84,6 +86,7 @@ export function expanded(folder: string): string {
     ...prompts.problems,
     ...(taken !== null && "problem" in taken ? [`${SPEC} blueprint: ${taken.problem}`] : []),
     ...(extendsBlueprint ? CHANGES.filter((key) => Object.hasOwn(blueprint, key)).map((key) => `${SPEC} blueprint: it has ${key}, which hive can't read yet`) : []),
+    ...staffing.problems,
     ...workers.flatMap(({ name, settings }) => {
       const extended = extending.get(name) ?? null;
       return [
@@ -107,10 +110,17 @@ export function expanded(folder: string): string {
     if ("problems" in found) problems.push(...found.problems);
     else shared.set(one, found);
   }
+  const theirs = taken !== null && "from" in taken ? shared.get(taken.from) : undefined;
+  if (theirs !== undefined) {
+    const stages = mapping(theirs.blueprint.stages) ?? {};
+    for (const stage of staffing.given.keys()) {
+      if (!Object.hasOwn(stages, stage)) problems.push(`${SPEC} blueprint: its staffing names the stage ${stage}, which ${blueprint!.extends} doesn't have`);
+    }
+  }
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
-  // With no problem, each `extends` names what an import selects, and each import is read.
-  const plain = result(own, taken as Part | null, extending as Map<string, Part>, shared);
+  // With no problem, each `extends` names what an import selects, each import is read, and `staffing` names only stages and workers that are there.
+  const plain = result(own, taken as Part | null, staffing.given, extending as Map<string, Part>, shared);
   try {
     return keep(plain, folder, record!);
   } catch (error) {
@@ -140,17 +150,58 @@ export function filesIn(folder: string): string[] {
 type Part = { from: Import; name: string };
 
 /** What `written`, the `extends` of a blueprint or a worker, names among the factory's imports. */
-function follow(written: unknown, kind: "blueprint" | "worker", { imports, problems }: ReturnType<typeof readImports>): Extended {
+function follow(written: unknown, kind: Kind, read: ReturnType<typeof readImports>): Extended {
   if (typeof written === "string" && /^(warp|team)\//.test(written)) return { problem: `it extends ${written}, and hive has none of the spec's own parts` };
-  const [, alias, name] = (typeof written === "string" && /^([^/]+)\/([^/]+)$/.exec(written)) || [];
-  if (alias === undefined || name === undefined) return { problem: `it extends ${JSON.stringify(written)}, which must be as in <import>/<${kind}>` };
+  const named = typeof written === "string" ? inImport(written, kind, read) : undefined;
+  if (named === undefined) return { problem: `it extends ${JSON.stringify(written)}, which must be as in <import>/<${kind}>` };
+  return named !== null && "problem" in named ? { problem: `it extends ${written}, and ${named.problem}` } : named;
+}
+
+type Kind = "blueprint" | "worker";
+
+/** The part that `written` names as `<alias>/<name>`, or the end of a problem that says why there is none. It is null when the import file has a problem, which says it all, and undefined when `written` isn't in that form. */
+function inImport(written: string, kind: Kind, { imports, problems }: ReturnType<typeof readImports>): Extended | undefined {
+  const [, alias, name] = /^([^/]+)\/([^/]+)$/.exec(written) ?? [];
+  if (alias === undefined || name === undefined) return undefined;
   const from = imports.find((one) => one.alias === alias);
   if (from === undefined) {
     const isTold = ["imports: ", `imports/${alias}.yaml: `, `imports/${alias}.yml: `].some((file) => problems.some((problem) => problem.startsWith(file)));
-    return isTold ? null : { problem: `it extends ${written}, and there is no imports/${alias}.yaml` };
+    return isTold ? null : { problem: `there is no imports/${alias}.yaml` };
   }
-  if (!from[`${kind}s`].includes(name)) return { problem: `it extends ${written}, and ${from.file} doesn't select the ${kind} ${name}` };
+  if (!from[`${kind}s`].includes(name)) return { problem: `${from.file} doesn't select the ${kind} ${name}` };
   return { from, name };
+}
+
+/**
+ * What `written`, the `staffing` of a blueprint that extends, says: the plain
+ * name of the worker that each stage is given to, as far as there is one, and
+ * what is wrong with the others. `workers` are the factory's own, or null when
+ * they can't be read. A stage that the shared blueprint doesn't have is among
+ * `given` too, since that is known only once the import is fetched. What the
+ * schema refuses is left out, since that is told already.
+ */
+function readStaffing(written: unknown, workers: Worker[] | null, read: ReturnType<typeof readImports>): { given: Map<string, string>; problems: string[] } {
+  const given = new Map<string, string>();
+  const problems: string[] = [];
+  for (const [stage, worker] of Object.entries(mapping(written) ?? {})) {
+    if (stage === FOREMAN) {
+      problems.push(`${SPEC} blueprint: it has staffing.${FOREMAN}, which hive can't read yet`);
+      continue;
+    }
+    if (typeof worker !== "string" || worker.trim() === "") continue;
+    const named = workerNamed(worker, workers, read);
+    given.set(stage, named !== null && "name" in named ? named.name : worker);
+    if (named !== null && "problem" in named) problems.push(`${SPEC} blueprint: its staffing gives ${stage} to ${worker}, and ${named.problem}`);
+  }
+  return { given, problems };
+}
+
+/** The plain name of the worker that `written` names, as `<alias>/<name>` or by that name, or the end of a problem that says why there is none. It is null when one that can't be found may be in a file that can't be read, which is told already. */
+function workerNamed(written: string, workers: Worker[] | null, read: ReturnType<typeof readImports>): { name: string } | { problem: string } | null {
+  const named = inImport(written, "worker", read);
+  if (named !== undefined) return named;
+  if (workers?.some(({ name }) => name === written) || read.imports.some((one) => one.workers.includes(written))) return { name: written };
+  return workers === null || read.problems.length > 0 ? null : { problem: `there is no worker ${written}` };
 }
 
 /** The schema's `problems` less those at `where`, an `extends`, when `extended` says in one line what is wrong with that. */
@@ -317,11 +368,14 @@ function readPrompts(root: string, blueprint: Record<string, unknown>, reader: R
   return { files, problems };
 }
 
-/** The files of the plain factory that `own` expands to, with `taken` as the blueprint that it extends, if it does, and `extending` the shared worker of each of its own that extends one. */
-function result(own: Own, taken: Part | null, extending: Map<string, Part>, shared: Map<Import, Shared>): Files {
+/** The files of the plain factory that `own` expands to, with `taken` as the blueprint that it extends, if it does, `staffing` the worker of each stage of that one that it gives to another, and `extending` the shared worker of each of its own that extends one. */
+function result(own: Own, taken: Part | null, staffing: Map<string, string>, extending: Map<string, Part>, shared: Map<Import, Shared>): Files {
   const files: Files = new Map([...own.files].filter(([name]) => !/^imports\//i.test(name)));
   if (taken !== null) {
-    const { root, blueprint } = shared.get(taken.from)!;
+    const { root, blueprint: theirs } = shared.get(taken.from)!;
+    // Each changed stage is a new object, since two stages that are one in the YAML, by an anchor, are one object here.
+    const stages = Object.entries(theirs.stages as Record<string, object>).map(([name, stage]) => [name, staffing.has(name) ? { ...stage, worker: staffing.get(name) } : stage]);
+    const blueprint = { ...theirs, stages: Object.fromEntries(stages) };
     files.set(SPEC, Buffer.from(stringify({ ...own.spec, blueprint }, { lineWidth: 0, aliasDuplicateObjects: false })));
     const prompts = readPrompts(root, blueprint);
     if (prompts.problems.length > 0) throw new FactoryError(own.folder, prompts.problems);
