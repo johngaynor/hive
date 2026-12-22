@@ -1,4 +1,7 @@
-// The Issues tab of the Agents section: the open issues of the Linear team that
+// The two lists of the section under Agents, in the column at the far right, which
+// issues-section.js draws, with a pill for each and a search box for both.
+//
+// Issues has the open issues of the Linear team that
 // the space you are in has, by status, with the sub-issues under their parents.
 // It lists only the space's own issues: those with the label of the repo's
 // space, Space/<name>, and those with no Space label. One with another space's
@@ -8,11 +11,11 @@
 // until it has the space's label, which pointing at the tag names. hive puts it
 // on no issue. One that has a card in the repo is marked. A click on one opens
 // it in Linear.
-// The Dependencies tab has the same issues as small cards, each with its
+// Dependencies has the same issues as small cards, each with its
 // identifier and status, in columns by how many steps they wait for, as graph.js
 // places them, with another space's issue that blocks one of them, and those with
 // no relations at all in rows below. One that has a card in the repo with steps
-// has a rectangle for each step under its status, as its row in the Agents tab
+// has a rectangle for each step under its status, as its row in Agents
 // has. A parent, which has sub-issues that hive builds in its place, says how many
 // of them are done where its status would be, and has a rectangle for each of them
 // in place of the steps. A line in the dim colour, behind the cards, joins each
@@ -21,10 +24,10 @@
 // opens it in Linear.
 //
 // issues.ts reads them, with hive's own code, as load.ts does for load.js. It is
-// one read for both tabs. They are read whichever tab shows, since Issues always
-// has their count: when the panel starts, every minute, which agents.js times,
+// one read for both lists. They are read whichever shows, since the Issues pill always
+// has their count: when the section starts, every minute, which issues-section.js times,
 // and when you go to a space with another team, or set another one in the
-// settings. A click on either of the two reads them too. Nothing is read while the
+// settings. A click on either pill reads them too. Nothing is read while the
 // window can't be seen, or for a space with no team. This also keeps each
 // space's team.
 //
@@ -33,7 +36,7 @@
 // names one, those of the team set in the settings. Each row of Issues then has
 // the name of its issue's repo, by its label Repo/<name>, as a Tag.
 // While the team of one of the repos can't be told, nothing is read, since an issue
-// that one of its issues blocks would pass for one that can start. The tabs then say
+// that one of its issues blocks would pass for one that can start. Both lists then say
 // which repo and why, and what was last read there can still show below that.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -112,8 +115,8 @@ const ISSUES = [
 export const READ = { teams: ["LAB"], list: ownIssues(ISSUES, "Space/api"), all: ISSUES, label: "Space/api", repos: null, problem: null };
 const STALE = { ...READ, problem: "Couldn't reach Linear. Check your connection, and try again." };
 /**
- * What `herdr-app check` draws, so that a mistake in any of the states fails it: the tab, the issues, and the search.
- * Herdr's check gives all the samples together little time, so only what the tabs draw differently is here for each of
+ * What `herdr-app check` draws, so that a mistake in any of the states fails it: the list, the issues, and the search.
+ * Herdr's check gives all the samples together little time, so only what the lists draw differently is here for each of
  * them: all the issues, and a search that finds a sub-issue without its parent and its blockers.
  */
 export const SAMPLES = [
@@ -156,7 +159,7 @@ export class Issues {
   }
 
   /**
-   * What the tabs show now: the issues that are the space's own, by its label, `label`, as `list`, and all that were
+   * What the lists show now: the issues that are the space's own, by its label, `label`, as `list`, and all that were
    * read, as `all`. With `label` null, `list` has all of them. Only what is the space's, as `mine` tells, shows, and it
    * stays up while it is read again. `repos` has the space's repos, by which each row names its own, in the folder of
    * a space with several, and is null elsewhere. `unread` has those of them whose team can't be told, each with why.
@@ -167,7 +170,7 @@ export class Issues {
     return { teams: teamsHere(), list: all && ownIssues(all, label), all, label, repos: acrossHere()?.repos ?? null, problem: mine ? this.problem : null, unread: unreadHere() };
   }
 
-  /** Reads the issues again, as either tab is clicked, and every minute whichever tab shows, but not while a repo's team can't be told. */
+  /** Reads the issues again, as either pill is clicked, and every minute whichever list shows, but not while a repo's team can't be told. */
   open(cx) {
     if (!checking() && !this.busy && unreadHere().length === 0 && teamsHere().length > 0) this.read(cx);
   }
@@ -207,7 +210,7 @@ export class Issues {
   }
 }
 
-/** The Issues tab, by status. `cards` are the repo's. */
+/** Issues, by status. `cards` are the repo's. */
 export function body(t, state, search, cards) {
   const { shown, el } = noted(t, state, search);
   const groups = groupsOf(shown, cards, state.label ?? null);
@@ -242,7 +245,7 @@ function row(t, { issue, depth, hasCard, noSpace }, width, repos) {
 }
 
 /**
- * The Dependencies tab: the space's own issues, and another space's that blocks one of them, as small cards in columns
+ * Dependencies: the space's own issues, and another space's that blocks one of them, as small cards in columns
  * by how many steps they wait, as graphOf in graph.js places them, with those that have no relations in rows under
  * the graph. `width` is the panel's, which those rows wrap to. `lit` has the id of the issue that the pointer is on, or
  * null, as `id`, and what the pointer coming onto a card and leaving it do with the card's id, as `enter` and `leave`.
@@ -271,7 +274,7 @@ export function dependenciesBody(t, state, search, cards, width, lit = { id: nul
       .children(graph.free.map(card))));
 }
 
-/** The line from a blocker to what it blocks, in the Dependencies tab, as graphOf works it out: its boxes, and the square at its end, in the dim colour, or the accent colour when it is `lit`. They are in one element as big as the `graph`, under the cards, so that the relation has one id. */
+/** The line from a blocker to what it blocks, in Dependencies, as graphOf works it out: its boxes, and the square at its end, in the dim colour, or the accent colour when it is `lit`. They are in one element as big as the `graph`, under the cards, so that the relation has one id. */
 function connector(t, { from, to, segments, end }, graph, lit) {
   const box = ({ left, top, width, height }) => div().absolute().left(left).top(top).w(width).h(height).bg(lit ? t.accent : t.dim);
   return div().id(`link-${from}-${to}`).absolute().left(0).top(0).w(graph.width).h(graph.height)
@@ -284,15 +287,15 @@ const END = 6;
 /** The colour of a parent's bar for a sub-issue, by how far that is, as subIssueKinds in graph.js has it. */
 const KIND_COLORS = { done: "dim", inProgress: "working", notStarted: "border" };
 
-/** The row of small rectangles under a card's status in the Dependencies tab, cut off at the card's edge when they don't fit. */
+/** The row of small rectangles under a card's status in Dependencies, cut off at the card's edge when they don't fit. */
 function barRow(id, bars) {
   return h_flex().id(id).flex_none().w_full().min_w(0).mt(4).gap(3).items_center().overflow_hidden().children(bars);
 }
 
 /**
- * A card of the Dependencies tab, at its place: the issue's identifier, and its status under it, with its border and
+ * A card of Dependencies, at its place: the issue's identifier, and its status under it, with its border and
  * identifier in the accent colour when it is `lit`. When the issue has a card of the repo, `card`, with steps, a
- * rectangle for each of them is under the status, as in the card's row of the Agents tab, cut off at the edge when
+ * rectangle for each of them is under the status, as in the card's row in Agents, cut off at the edge when
  * they don't fit. Pointing at it shows its title, the step that card is on, and names the space of another space's
  * issue, and makes it the issue that `pointed`, as dependenciesBody has it, lights. A click opens it in Linear.
  *
@@ -323,7 +326,7 @@ function depCard(t, { issue, space, left, top, width, height }, card, lit, point
     .when(steps.length > 0, (el) => el.child(barRow(`dep-steps-${id}`, stepBars(t, steps, card.at, t[COLORS[card.status]]))));
 }
 
-/** What the search finds of the space's own issues, as `shown`, and an element with the note above them, when there is one, and the line that the search found none, which is for the tab to add its list to. */
+/** What the search finds of the space's own issues, as `shown`, and an element with the note above them, when there is one, and the line that the search found none, which is for the caller to add its list to. */
 function noted(t, { teams, list, problem, unread = [] }, search) {
   const count = list === null ? null : list.length;
   const shown = foundIssues(list ?? [], search);
