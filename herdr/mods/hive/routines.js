@@ -2,7 +2,7 @@
 // are in, and when its Start can be pressed, and of each routine that runs there,
 // and when its Stop can be pressed. It imports nothing of Herdr's, so that the
 // tests can run it.
-import { pressKey } from "./starting.js";
+import { pressKey, startsIn } from "./starting.js";
 import { STOPS_MS, keyOf, whenOf } from "./watching.js";
 
 /**
@@ -32,17 +32,20 @@ export function cardLine(issues, card) {
 
 /**
  * A row for each routine that can be started on the repo that was read as `at`,
- * in the order hive do lists them: its name, what it does, what it says of the
- * card it can make, as cardLine says, and how its Start stands, as startState
- * says. `starts` has the presses of Start by pressKey, of the repo and the
- * routine's name. With `cant`, why no routine can be started now, none has a
- * Start that can be pressed. An older cards.ts gives no `issues` and no `card`,
- * and so no line.
+ * in the order hive do lists them, or on each repo of a space with several, by
+ * repo: its name, what it does, what it says of the card it can make, as cardLine
+ * says, and how its Start stands, as startState says. `repo` is its repo's name in
+ * the folder of a space with several, or else null, and `id` tells the row from
+ * all others, also from the same routine's of another repo. `starts` has the
+ * presses of Start by pressKey, of the folder that startsIn gives and the row's
+ * `id`. With `cant`, why no routine can be started now, none has a Start that can
+ * be pressed. An older cards.ts gives no `issues` and no `card`, and so no line.
  */
 export function startRows(at, starts, cant) {
-  return (at.routines?.can ?? []).map(({ name, description, card }) => {
-    const state = startState(starts.get(pressKey(at.repo, name)));
-    return { name, description, line: cardLine(at.routines.issues, card), ...state, can: state.can && cant === null };
+  return (at.routines?.can ?? []).map(({ name, description, card, repo = null, issues = at.routines.issues }) => {
+    const id = repo === null ? name : `${repo} ${name}`;
+    const state = startState(starts.get(pressKey(startsIn(at), id)));
+    return { id, name, repo, description, line: cardLine(issues, card), ...state, can: state.can && cant === null };
   });
 }
 
