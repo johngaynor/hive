@@ -180,6 +180,111 @@ for (const [what, factories, ...named] of LOOKUP) {
   });
 }
 
+/** Makes the space acme, whose hive.yaml says `file`, with a factory of its own by each name in `factories` and two repos: `own`, linked as `name`, and `api`. */
+function twoRepos(t: TestContext, file: string, factories: string[] = []) {
+  const { checkout: own } = clonedRepo(t, { space: false });
+  const space = inSpace(t, own, { file, factories });
+  return { space, own, name: path.basename(path.dirname(own)), api: linkSecondRepo(t, space, own)[0]! };
+}
+
+/** Checks that hive run in `checkout` starts the card `title` through the factory that hive calls `called`, and gives back the card's worktree. */
+function startsThrough(checkout: string, title: string, called: string): string {
+  const { status, stdout, stderr } = hive(checkout, "run", title);
+  assert.equal(status, 0, stderr);
+  const name = title.toLowerCase().replaceAll(" ", "-");
+  const folder = path.join(`${checkout}-worktrees`, name);
+  assert.ok(stdout.startsWith(`The card runs in ${folder}, on the branch card/${name}, through ${called}.\n`), stdout);
+  return folder;
+}
+
+/** Checks that hive run in `checkout` is refused with each of `says`, and makes nothing. */
+function startsNone(checkout: string, says: string[]): void {
+  const { status, stdout, stderr } = hive(checkout, "run", "A card");
+  assert.equal(status, 1, stderr);
+  assert.equal(stdout, "");
+  for (const part of says) assert.ok(stderr.includes(part), `${part} is in ${stderr}`);
+  assert.equal(git(checkout, "branch", "--format=%(refname:short)"), "main");
+  assert.ok(!existsSync(`${checkout}-worktrees`));
+}
+
+test("a card goes through the factory that repo-factories names for its repo, one of another repo through the space's, and a card that has started keeps its own", (t) => {
+  fakeClaude(t, [asks, asks, asks]);
+  const { space, own, api } = twoRepos(t, "factory: default\nrepo-factories:\n  api: space:small\n  shop: nosuch\n", ["small"]); // The space has no repo shop.
+  const small = path.join(space, "factories/small");
+  const first = startsThrough(api, "First card", "the space acme's factory small");
+  assert.equal(readRun(first)!.factory, small);
+  assert.equal(readRun(startsThrough(own, "Other card", "hive's factory default"))!.from, DEFAULT);
+
+  writeFileSync(path.join(space, "hive.yaml"), "factory: default\nrepo-factories:\n  api: hive:docs\n");
+  assert.equal(readRun(startsThrough(api, "Second card", "hive's factory docs"))!.from, DOCS);
+  assert.equal(readRun(first)!.factory, small);
+});
+
+/** What hive says of what repo-factories has for the repo api, with what is wrong with it. */
+const unusableForApi = (why: string) => [
+  `${SPACES}/acme/hive.yaml ${why}. It has to name the factory that the cards of the repo api go through, in lines such as:\n  repo-factories:\n    api: <factory>\n`,
+  `\nThe space's own factories, in ${SPACES}/acme/factories: small\nThe factories that hive ships: default, docs`,
+];
+
+/** Each row is what repo-factories has for the repo api that keeps its cards from starting, and what hive then says. The space's own factory small can't be used. */
+const WRONG_FOR_API: [what: string, value: string, says: string[]][] = [
+  ["a factory that nobody has", "nosuch", unusableForApi("names the factory nosuch, which neither the space nor hive has")],
+  ["a prefix that hive doesn't know", "acme:small", unusableForApi("names the factory acme:small, but acme: is no prefix that hive knows. hive:<name> names a factory that hive ships, and space:<name> one of the space's own")],
+  ["a value that isn't text", "[default]", unusableForApi("names no factory")],
+  ["a blank value", "' '", unusableForApi("names no factory")],
+  [
+    "one of the space's own that can't be used",
+    "small",
+    ["The factory small that the space names is the space's own, and hive uses none of its own in its place.\n", `\n${SPACES}/acme/factories/small can't be used:\n- factory.yaml: `],
+  ],
+];
+
+for (const [what, value, says] of WRONG_FOR_API) {
+  test(`when repo-factories has ${what} for a repo, hive run says so there and makes nothing, and the other repo's card starts`, (t) => {
+    const claude = fakeClaude(t, [asks]);
+    const { space, own, api } = twoRepos(t, `factory: default\nrepo-factories:\n  api: ${value}\n`, ["small"]);
+    writeFileSync(path.join(space, "factories/small/factory.yaml"), "name: [small");
+    startsNone(api, says);
+    assert.deepEqual(claude.calls(), []);
+    startsThrough(own, "A card", "hive's factory default");
+  });
+}
+
+/** What hive says of the space acme when its repo-factories isn't a mapping. */
+const NO_MAPPING = [`${SPACES}/acme/hive.yaml has a repo-factories that isn't a mapping. `, "\n  repo-factories:\n    <repo>: <factory>\n", "\nThe factories that hive ships: default, docs"];
+
+for (const [what, value] of [["text", "small"], ["a list", "[api]"]] as const) {
+  test(`when repo-factories is ${what}, hive run says so in each repo of the space and makes nothing`, (t) => {
+    const claude = fakeClaude(t, [asks]);
+    const { own, api } = twoRepos(t, `factory: default\nrepo-factories: ${value}\n`);
+    for (const checkout of [own, api]) startsNone(checkout, NO_MAPPING);
+    assert.deepEqual(claude.calls(), []);
+  });
+}
+
+/** Each row is what the space's hive.yaml says, given the name of the first repo's link, which is also linked as zz, and the factory that the cards of that repo and of api go through, or what hive says when none does. */
+const BY_REPO: [what: string, file: (name: string) => string, own: string | RegExp, api: string | RegExp][] = [
+  ["there is no factory, and api is named", () => "repo-factories: { api: docs }\n", /names no factory/, DOCS],
+  ["the factory is one that nobody has, and api is named", () => "factory: nosuch\nrepo-factories: { api: docs }\n", /names the factory nosuch/, DOCS],
+  ["repo-factories has no value", () => "factory: docs\nrepo-factories:\n", DOCS, DOCS],
+  ["repo-factories is an empty mapping", () => "factory: docs\nrepo-factories: {}\n", DOCS, DOCS],
+  ["a repo is named by its second link", () => "factory: default\nrepo-factories: { zz: docs }\n", DOCS, DEFAULT],
+  ["a repo is named by both of its links, and the first by name counts", (name) => `factory: default\nrepo-factories: { zz: default, ${name}: docs }\n`, DOCS, DEFAULT],
+];
+
+for (const [what, file, ...factories] of BY_REPO) {
+  test(`each repo of a space has the factory that its hive.yaml names for it, when ${what}`, (t) => {
+    const { space, own, name, api } = twoRepos(t, "");
+    symlinkSync(own, path.join(space, "repos/zz"));
+    writeFileSync(path.join(space, "hive.yaml"), file(name));
+    for (const [i, checkout] of [own, api].entries()) {
+      const factory = factories[i]!;
+      if (typeof factory === "string") assert.equal(factoryOf(checkout), factory);
+      else assert.throws(() => factoryOf(checkout), factory);
+    }
+  });
+}
+
 test("hive run from the folder of a space with one repo starts the card in that repo, as from its main folder", (t) => {
   const claude = fakeClaude(t, [asks]);
   const { checkout } = clonedRepo(t);
@@ -354,6 +459,7 @@ const BROKEN: [what: string, make: (space: string) => void, says: string[]][] = 
     (space) => writeFileSync(path.join(space, "hive.yaml"), "factory: acme:small\n"),
     unusable("names the factory acme:small, but acme: is no prefix that hive knows.")(),
   ],
+  ["its repo-factories isn't a mapping", (space) => writeFileSync(path.join(space, "hive.yaml"), "factory: default\nrepo-factories: small\n"), NO_MAPPING],
   [
     "its own factory that it names can't be used",
     (space) => {
