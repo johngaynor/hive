@@ -1051,8 +1051,8 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
     },
     tellState: (to) => {
       dropNamesakes();
-      lookPrices(); // So that it has a price that was just set.
-      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: queue.order().flatMap((id) => runs.get(id)?.checkout ?? []), rentedCost: times.cost(Date.now()), renting: scaler.state() };
+      lookPrices(); // So that it has a price or a level that was just set.
+      const state: State = { workers: [...workers].map(([name, standing]) => stateOf(name, standing)), waiting: queue.order().flatMap((id) => runs.get(id)?.checkout ?? []), rentedCost: times.cost(Date.now()), renting: scaler.state(), level: levelAt(levels, Date.now()) };
       to.writeHead(200, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(state));
     },
     purge: (to, query) => {
