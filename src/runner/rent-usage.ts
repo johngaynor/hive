@@ -1,8 +1,9 @@
 // How much of their time the rented machines had a run, and what the time with
 // none cost, as hive rent usage prints it. The figures go only by the lines that
 // the dispatcher adds to ~/.hive/rented.jsonl. Below them it says which time they
-// leave out, for which it also reads the machines that are up from
-// ~/.hive/dispatcher/up. It asks neither the dispatcher nor AWS.
+// leave out, for which it also reads the machines that were up when the
+// dispatcher last saved ~/.hive/dispatcher/up. It asks neither the dispatcher
+// nor AWS.
 
 import { table } from "./compute.ts";
 import { endedStretches, partSince, savedTimes, startOf } from "./rented.ts";
@@ -62,7 +63,7 @@ export function beforeAt(stretches: Stretch[], now: number): { count: number; co
 
 const dollars = (amount: number) => `$${amount.toFixed(2)}`;
 
-/** What hive rent usage prints: the figures, and which time they leave out. It throws a HiveError when the lines can't be read, or the machines that are up when there are figures. */
+/** What hive rent usage prints: the figures, and which time they leave out. It throws a HiveError when the lines can't be read, or when there are figures and the file of the machines that were up can't be. */
 export function usageText(now = Date.now()): string {
   const stretches = endedStretches();
   const periods = usageAt(stretches, now);

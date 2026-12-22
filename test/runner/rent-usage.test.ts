@@ -1,7 +1,7 @@
 // Starts hive: rent usage
 // hive rent usage sums up what the rented machines did, from the lines that the
 // dispatcher added to ~/.hive/rented.jsonl, and says what it leaves out, also
-// the machines that are still up by ~/.hive/dispatcher/up.
+// the machines that were up when it last saved ~/.hive/dispatcher/up.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -85,6 +85,7 @@ const PRINTS: [what: string, text: string | null, stdout: string, up?: string][]
   ["only the table when no machine that is up has a price", asText(COUNTED), TABLE, up(null)],
   ["that none is counted yet with no file", null, NONE],
   ["that none is counted yet, and the stretch from before, with only lines that don't count", asText(LEFT_OUT.map(([, one]) => one)), `${NONE}\n${ONE_BEFORE}`, up(0.357)],
+  ["that none is counted yet, and the stretch from before, also when the file of the machines that are up is damaged", asText([BEFORE]), `${NONE}\n${ONE_BEFORE}`, "{"],
 ];
 
 for (const [what, text, stdout, upText] of PRINTS) {
