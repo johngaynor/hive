@@ -25,7 +25,8 @@ function atPrompt(command: string): boolean {
 
 /** Which of `pids` are shells at their prompt that no process has as its parent, and which of `folders` are gone. */
 export function idleOf(pids: number[], folders: string[]): { idle: number[]; gone: string[] } {
-  const table = execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" });
+  // One process alone can have a command line of nearly the 1 MB that Node allows by default.
+  const table = execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8", maxBuffer: Infinity });
   const commands = new Map<number, string>();
   const parents = new Set<number>();
   for (const line of table.split("\n")) {

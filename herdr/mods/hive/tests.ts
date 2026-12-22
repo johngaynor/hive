@@ -58,7 +58,7 @@ export async function lineNow(): Promise<Line> {
 }
 
 /** The row of a machine that the dispatcher has, with whether it is switched off and its tier. A dispatcher of an older hive says neither, and has every machine in tier 1. */
-function rowIn(stand: Stand): Row {
+export function rowIn(stand: Stand): Row {
   return { ...stateIn(stand), isOff: stand.isOff === true, tier: stand.tier ?? 1 };
 }
 
