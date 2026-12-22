@@ -13,7 +13,7 @@ import { wrongWith } from "./git/worktree.ts";
 import { answer, carryOn, doRoutine, log, outliving, resume, run, start, stop, watch, watching } from "./cli/cards.ts";
 import { design, designCard, designSaved } from "./cli/design.ts";
 import { factoriesText, fetchImports, show } from "./cli/factories.ts";
-import { checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
+import { cardCheckout, checkout, complain, fail, say, tellWatch } from "./cli/out.ts";
 import { addDispatcher, addNotifier, addWatches, addWorker, dispatcher, dispatcherPurge, machineSwitch, machineTier, paired, removeKind, removeWatches, runNotifier, unpaired, worker } from "./cli/install.ts";
 import { services } from "./cli/services.ts";
 import { spaceFactory, spaceNew, spaceRemove, spaceRename, spaceRepo, spaceSetDesign } from "./cli/space.ts";
@@ -46,8 +46,8 @@ try {
   else if (command === "run" && args[0] === "--repo") await (args.length === 3 ? run(args[2]!, args[1]!) : fail(USAGE, 2)); // Before the next two, which would take --repo for a card or a factory.
   else if (command === "run" && args.length === 1) await run(args[0]!);
   else if (command === "run" && args.length === 2) await outliving(() => start(args[0]!, args[1]!));
-  else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")));
-  else if (command === "resume" && args.length === 0) await outliving(resume);
+  else if (command === "answer" && args.length > 0) await outliving(() => answer(args.join(" ")), cardCheckout);
+  else if (command === "resume" && args.length === 0) await outliving(resume, cardCheckout);
   else if (command === "stop" && args.length === 0) await stop();
   else if (command === "test" && args.includes("--changed") && args.length > 1) fail("hive test --changed picks the areas itself, so it takes nothing else. Run hive test --changed, or hive test with the names of areas.", 2);
   else if (command === "test" && args[0] === "--changed") process.exitCode = await testChanged(checkout());
