@@ -6,7 +6,7 @@ import { HiveError } from "../error.ts";
 import { checkoutOf } from "../git/git.ts";
 import { plain } from "../plain.ts";
 import { pickRepo, repoOfSpace, spaceOfRepos } from "../space/space.ts";
-import type { LabelledIssue, SpaceOfRepos } from "../space/space.ts";
+import type { LabelledIssue, PickedFor, SpaceOfRepos } from "../space/space.ts";
 
 /** How to call this hive, for commands the person can copy. */
 export const HIVE = path.basename(process.argv[1]!) === "hive" ? "hive" : `node ${process.argv[1]}`;
@@ -43,9 +43,18 @@ export function checkout(): string {
   return found(checkoutOf(process.cwd()) ?? repoOfSpace(process.cwd()));
 }
 
-/** What checkout gives, but also in the folder of a space with several repos, where `name` says which one, by its link in the space's repos/, or else the label of the issue that `readIssue` gives. Anywhere else, `name` has to be that of the repo that hive is run in, and no issue is read. */
-export async function pickedRepo(name: string | undefined, readIssue: () => Promise<LabelledIssue | null>): Promise<string> {
-  return found(await pickRepo(process.cwd(), name, readIssue));
+/** What checkout gives, but also in the folder of a space with several repos, where `name` says which one the card or the routine is for, by its link in the space's repos/, or else the label of the card's issue that `readIssue` gives. Anywhere else, `name` has to be that of the repo that hive is run in, and no issue is read. */
+export async function pickedRepo(what: PickedFor, name?: string, readIssue?: () => Promise<LabelledIssue | null>): Promise<string> {
+  return found(await pickRepo(process.cwd(), what, name, readIssue));
+}
+
+/** Whether hive went to the repo that was picked, so that the person may be in another folder than hive is. */
+let hasGone = false;
+
+/** Has hive go to the folder of the repo that was picked, since gh works on the repo of the folder that hive is in, both to read an issue such as #12 and to put a card in one. */
+export function goToPicked(folder: string): void {
+  process.chdir(folder);
+  hasGone = true;
 }
 
 function found(folder: string | null): string {
@@ -68,8 +77,8 @@ export function severalHere(): SpaceOfRepos | null {
   return checkoutOf(process.cwd()) === null ? spaceOfRepos(process.cwd()) : null;
 }
 
-/** The commands that carry on the run in `folder`, to copy. They work only in the card's worktree, so from elsewhere they start by going there. */
+/** The commands that carry on the run in `folder`, to copy. They work only in the card's worktree, so from elsewhere they start by going there. So they do after goToPicked went to a repo, since the person may have stayed elsewhere. */
 export function commands(folder: string, ...own: string[]): string {
-  const there = checkoutHere() === folder ? [] : [`cd "${folder}"`];
+  const there = !hasGone && checkoutHere() === folder ? [] : [`cd "${folder}"`];
   return [...there, ...own.map((command) => `${HIVE} ${command}`)].map((line) => `  ${line}`).join("\n");
 }
