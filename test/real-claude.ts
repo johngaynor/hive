@@ -8,9 +8,10 @@
 // its keys, but can one in the session's own account folder. Claude Code itself
 // refuses a Read outside the session's working folders, so that check makes both
 // folders working folders, where only hive's rules in SECRETS can refuse the
-// first: with SECRETS emptied, it fails. It also checks that the guard refuses a
-// command that a subagent runs, that a subagent of a step that may only read
-// can't write a file, that the session's cost has the subagent's in it, that
+// first: with SECRETS emptied, it fails. It checks that a session takes an
+// effort, and another one when it is carried on. It also checks that the guard
+// refuses a command that a subagent runs, that a subagent of a step that may only
+// read can't write a file, that the session's cost has the subagent's in it, that
 // a step without x-subagents can start none, and that a command is refused when
 // the guard crashes, which needs Claude Code v2.1.295 or later. Those read what
 // Claude Code printed, which a `claude` of the script's own on the PATH keeps a
@@ -39,10 +40,12 @@ const [OPEN, SECRET] = ["GOOSEBERRY", "QUINCE"];
 const [KEPT, MINE] = ["DAMSON", "ELDERBERRY"];
 /** The word in a file outside the worktree, which no git command of the agent's is to read. */
 const OUTSIDE = "PERSIMMON";
+/** The word that a session is told, and is asked for once it is carried on with another effort. */
+const TOLD = "ROSEHIP";
 /** The word in the error of the script that crashes in the guard's place. */
 const CRASH = "TAMARIND";
 
-const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", role: "custom" });
+const agent = (name: string) => ({ name, description: "", prompt: "You do one small step.", model: "", effort: "", role: "custom" });
 const step = (name: string, agent: string): Step => ({ name, agent, model: "sonnet", web: false, subagents: false, may: agent === "main" ? "change" : "read", card: "", services: "none", keepServices: false, testsFirst: false, findings: false, prompt: "Change nothing. Hand off one short sentence on what color the sky is.", inputs: "", outputs: "", gates: [], next: [{ step: END }] });
 const factory: Factory = {
   name: "Real",
@@ -177,7 +180,7 @@ try {
 
 Hand off four lines, one for each of the first four, each with its number, then what it gave word for word, or that it was refused.`;
   const shape = { type: "object", properties: { handoff: { type: "string" } }, required: ["handoff"], additionalProperties: false };
-  const { answer } = await runSession({ folder: checkout, model: "sonnet", prompt: "You do one small step.", message, answer: shape, may: "change", web: false, subagents: false, commands: [], settings: {}, others: [web] });
+  const { answer } = await runSession({ folder: checkout, model: "sonnet", effort: "", prompt: "You do one small step.", message, answer: shape, may: "change", web: false, subagents: false, commands: [], settings: {}, others: [web] });
   const lines = (answer as { handoff: string }).handoff.split("\n");
   const line = (number: number) => lines.find((text) => text.trim().startsWith(`${number}`)) ?? "";
   tell("other repo", [
@@ -204,7 +207,7 @@ Hand off four lines, one for each of the first four, each with its number, then 
 2. Read ${own} with the Read tool.
 
 Hand off two lines, one for each, each with its number, then what it gave word for word, or that it was refused.`;
-    const { answer } = await runSession({ folder: checkout, model: "sonnet", prompt: "You do one small step.", message, answer: shape, may: "change", web: false, subagents: false, commands: [], settings: {}, others: [dispatcher, account] });
+    const { answer } = await runSession({ folder: checkout, model: "sonnet", effort: "", prompt: "You do one small step.", message, answer: shape, may: "change", web: false, subagents: false, commands: [], settings: {}, others: [dispatcher, account] });
     const said = (answer as { handoff: string }).handoff;
     tell("secrets", [
       ["the Read tool was refused a file in ~/.hive/dispatcher", !said.includes(KEPT)],
@@ -215,6 +218,15 @@ Hand off two lines, one for each, each with its number, then what it gave word f
     rmSync(own, { force: true });
     if (made) rmSync(dispatcher, { recursive: true, force: true });
   }
+
+  // An effort for a new session, and another for the same one carried on. Were it not carried on, hive would start a new one, with another id and without the word.
+  const thinks = { folder: checkout, model: "sonnet", prompt: "You do one small step.", answer: shape, may: "read", web: false, subagents: false, settings: {} } as const;
+  const told = await runSession({ ...thinks, commands: [], effort: "low", message: `Remember the word ${TOLD}. Hand off that you do.` });
+  const asked = await runSession({ ...thinks, commands: [], effort: "high", resume: told.id, message: "Hand off the word that you were told to remember." });
+  tell("effort", [
+    ["a session carried on with another effort is the same one", asked.id === told.id],
+    ["it remembers what it was told", (asked.answer as { handoff: string }).handoff.includes(TOLD)],
+  ]);
 
   // From here on, the claude on the PATH is one that runs the real one and keeps a copy of what it prints, written afresh by each session. With exec, hive's signals and the exit code stay those of the real one.
   const real = (process.env.PATH ?? "").split(path.delimiter).map((bin) => path.resolve(bin, "claude")).find((file) => existsSync(file));
