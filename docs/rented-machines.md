@@ -110,12 +110,12 @@ aws ec2 create-launch-template --launch-template-name hive-rent-arm64 --launch-t
 
 It asks for a spot instance that ends when AWS takes it back. The last line requires IMDSv2, and lets the machine read its own tags, which is how it finds its name.
 
-**Launch a machine.** Its name has to be `rent-` and a number from 1, and no other machine that is up may have it. First give it [its tier](#put-it-in-a-higher-tier) and [its price](tests.md#what-rented-machines-cost), since it takes runs as soon as it is up. The `Name` tag has to be in the launch itself: a machine that boots without one starts no worker.
+**Launch a machine.** Its name has to be `rent-` and a number from 1, and no other machine that is up may have it. First give it [its tier](#put-it-in-a-higher-tier) and [its price](tests.md#what-rented-machines-cost), since it takes runs as soon as it is up. The `Name` tag has to be in the launch itself: a machine that boots without one starts no worker. The tag `hive-rent=yes` is what [`hive rent`](#rent-and-give-back-with-hive) finds the machine by.
 
 ```sh
 hive machine tier ubuntu@rent-1 4
 hive machine price ubuntu@rent-1 0.16
-aws ec2 run-instances --launch-template LaunchTemplateName=hive-rent-arm64 --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=rent-1}]'
+aws ec2 run-instances --launch-template LaunchTemplateName=hive-rent-arm64 --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=rent-1},{Key=hive-rent,Value=yes}]'
 ```
 
 **When it takes no runs,** sign in over SSH, with the key that you used for the machine that became the image. `~/.hive/rent-boot.log` there says what the boot did, and why it stopped. It tries each step for 5 minutes, but for the last, the install of the worker, which it tries once. A wrong `Name` tag, or none, stops it at once. To have it try again, run `~/projects/hive/rent/boot.sh`.
@@ -160,6 +160,35 @@ A machine [from an image](#make-an-image) does this by itself. On any other mach
 The command has its whole path here, since the setup script doesn't put `hive` on the machine's `PATH`.
 
 The worker is then [one that starts by itself](tests.md#a-worker-that-starts-by-itself). As a service, it stops as Ctrl-C does when AWS takes the machine back, so its run goes back in its queue at once.
+
+## Rent and give back with hive
+
+`hive rent` lists the machines that are rented at AWS now, so that you can see which ones still cost money:
+
+```
+rent-1   c8g.2xlarge   spot        since 21 Dec 14:02   connected
+rent-2   c7i.2xlarge   on demand   since 22 Dec 09:30   not connected
+```
+
+Each line has the machine's name, its kind, whether it is spot or on demand, since when it is up by the local time, and whether its worker is connected to the dispatcher. With none, it says `No machine is rented.` It only lists them: you [launch](#make-an-image) and [terminate](#give-it-back) a machine with `aws` yourself.
+
+- **It asks AWS, not the dispatcher, which machines there are.** So it also lists one whose worker never connected, which `hive machine price` doesn't show as up. With no dispatcher running it works too, and each machine is `not connected`.
+- **It lists each instance with the tag `hive-rent=yes`** that is pending or running. An instance without that tag isn't in the list, though it costs money too. One with the tag and no `Name` tag is listed by its instance ID.
+- **It looks in one region,** the one that `aws` uses on this computer.
+
+**hive uses this computer's own sign-in at AWS.** It runs the `aws` command, and gives it no profile, key or region, so `aws` uses what the computer has. When it can't, `hive rent` ends with 1 and says why:
+
+- With no `aws` command: `hive rents machines with the aws command, and there is none here. Install the AWS CLI and sign in.`
+- When `aws` fails, such as with no sign-in or one that has ended, or gives no answer in 30 seconds: `hive can't reach AWS with this computer's sign-in: <what aws said, in one line>. Sign in, such as with aws sso login or aws configure, and run this again.` A permission or a region that is missing is said there too.
+
+The sign-in needs this permission, as a policy:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{"Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*"}]
+}
+```
 
 ## Give it back
 
