@@ -202,7 +202,7 @@ for (const [what, local, shared, gives] of MERGED) {
     const { folder } = strictOf(t, (factory) => shared !== null && writeWorker(factory, "reviewer", shared, "Theirs."));
     writeWorker(folder, "reviewer", `extends: base/reviewer\n${local}`, "Be strict.");
     const { agents, steps } = readFactory(expanded(folder));
-    const before = shared === null ? readFactory(FACTORY).agents.reviewer! : { name: "reviewer", role: "review", prompt: "Theirs." };
+    const before = shared === null ? readFactory(FACTORY).agents.reviewer! : { name: "reviewer", role: "review", prompt: "Theirs.", effort: "" };
     assert.deepEqual(agents.reviewer, { ...before, ...gives, prompt: `${before.prompt}\n\nBe strict.` });
     assert.equal(steps.review!.agent, "reviewer");
   });
@@ -215,7 +215,7 @@ test("a local worker that extends a shared one under another name is a worker by
   withImports(folder, { "base.yaml": importing(sha, "default", "foreman, reviewer, reviewer") });
   const { agents, steps } = readFactory(expanded(folder));
   const { reviewer, foreman } = readFactory(FACTORY).agents;
-  assert.deepEqual(agents, { auditor: { ...reviewer, name: "auditor", prompt: `${reviewer!.prompt}\n\nAudit it.` }, foreman, helper: { name: "helper", description: "Helps.", prompt: "Help.", model: "", role: "custom" }, reviewer });
+  assert.deepEqual(agents, { auditor: { ...reviewer, name: "auditor", prompt: `${reviewer!.prompt}\n\nAudit it.` }, foreman, helper: { name: "helper", description: "Helps.", prompt: "Help.", model: "", effort: "", role: "custom" }, reviewer });
   assert.ok(Object.values(steps).every(({ agent }) => agent !== "auditor"));
 });
 
