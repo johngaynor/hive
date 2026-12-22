@@ -216,7 +216,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       const { cloud, look, works, handsIn } = scene;
       await busyMini(scene);
       const run = await handsIn("a");
-      await look();
+      for (let i = 0; i < 3; i++) await look(); // Neither is connected yet, and no more are rented for that.
       assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
       const first = await works("ubuntu@rent-1");
       await until("rent-1 has the run", () => first.has() !== null);
@@ -233,8 +233,12 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
     },
   ],
-  [
-    "a run of all the tests goes as one shard fewer than there are idle machines while one of them is the spare",
+  ...([
+    ["one of 2 idle machines is the spare goes as one", [], "The tests run as one, since fewer than 2 machines are free."],
+    ["one of 3 idle machines is the spare goes as 2 shards", ["studio"], "The tests run as 2 shards, one for each machine that is free, and what they print shows once all have ended."],
+    ["one of 4 idle machines is the spare goes as the 3 shards that hive.yaml says", ["studio", "imac"], "The tests run as 3 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
+  ] as [string, string[], string][]).map(([what, others, says]): (typeof SCENES)[number] => [
+    `a run of all the tests with test-shards: 3 while ${what}`,
     "aggressive",
     async (scene, t) => {
       const { cloud, look, works, handsIn } = scene;
@@ -246,15 +250,62 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await until("rent-1 has the run", () => first.has() !== null);
       mini.passAll();
       await until("mini has no run", isFree("mini"));
-      for (const name of ["ubuntu@rent-2", "studio"]) (await works(name)).passAll();
+      for (const name of ["ubuntu@rent-2", ...others]) (await works(name)).passAll();
       const { machines, renting } = (await standsHere())!;
-      assert.deepEqual([machines.filter(({ state }) => state === "idle").length, renting], [3, { rented: 2, why: null, spare: 1 }]);
+      assert.deepEqual([machines.filter(({ state }) => state === "idle").length, renting], [2 + others.length, { rented: 2, why: null, spare: 1 }]);
       const split = startTest(t, repoWithFile(t, 3).checkout);
       assert.equal(await split.ended, 0, split.said());
-      assert.deepEqual(split.said().match(/^The tests run as .*$/gm), ["The tests run as 2 shards, one for each machine that is free, and what they print shows once all have ended."]);
+      assert.deepEqual(split.said().match(/^The tests run as .*$/gm), [says]);
       first.passAll();
       await until("rent-1 has no run", isFree("ubuntu@rent-1"));
       assert.deepEqual((await standsHere())!.renting, { rented: 2, why: null }, "no machine is spare once none is in use");
+    },
+  ]),
+  ...([
+    ["since the dispatcher started", () => writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n0.16 ubuntu@rent-2\n"), false],
+    ["since the dispatcher started, and the file of the prices can't be read", () => mkdirSync(dispatcherFile("prices")), false],
+    ["after it had listed the machines", () => {}, true], // They have no price, so only that list tells of them.
+  ] as [string, () => void, boolean][]).map(([what, setPrices, isListed]): (typeof SCENES)[number] => [
+    `while AWS can't be reached ${what}, the dispatcher says which machine is spare, and gives it back 10 minutes after the last run ended`,
+    "aggressive",
+    async ({ cloud, look, works, handsIn }) => {
+      setPrices();
+      for (const name of names(2)) cloud.add(name);
+      const first = await works("ubuntu@rent-1");
+      const run = await handsIn("a");
+      await until("rent-1 has the run", () => first.has() !== null);
+      await works("ubuntu@rent-2");
+      if (isListed) assert.deepEqual(await look(), []);
+      else assert.deepEqual((await standsHere())!.renting, { rented: null, why: null, spare: 1 }, "also before the first look");
+      cloud.fails("Unable to locate credentials");
+      for (const ms of [LOOK, 11 * MINUTE]) assert.deepEqual(await look(ms), []);
+      assert.deepEqual((await standsHere())!.renting, { rented: null, why: cantReach("Unable to locate credentials").trimEnd(), spare: 1 });
+      first.passAll();
+      await allEnded([run]);
+      await until("rent-1 has no run", isFree("ubuntu@rent-1"));
+      cloud.fails(null);
+      assert.deepEqual(await look(5 * MINUTE), []);
+      assert.deepEqual((await standsHere())!.renting, { rented: 2, why: null }, "AWS lists the machines again");
+      assert.deepEqual(await look(5 * MINUTE - LOOK), []);
+      assert.deepEqual(sorted(await look()), names(2));
+    },
+  ]),
+  [
+    "a machine that is being given back is no spare",
+    "aggressive",
+    async ({ cloud, look, works, handsIn }) => {
+      const machines: Working[] = [];
+      for (const name of names(2)) {
+        cloud.add(name);
+        machines.push(await works(`ubuntu@${name}`));
+      }
+      const goesOn = cloud.holdsLists();
+      assert.deepEqual(sorted(await look(10 * MINUTE)), names(2));
+      await handsIn("a"); // Neither is switched off yet, since that waits for AWS.
+      await until("one has the run", () => machines.some(({ has }) => has() !== null));
+      const stands = (await standsHere())!;
+      assert.deepEqual([stands.machines.filter(({ state }) => state === "idle").length, stands.renting], [1, { rented: 2, why: null }]);
+      goesOn();
     },
   ],
   [
@@ -654,9 +705,10 @@ const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: Wor
   ["rents for a run that waits, and a spare", run(), null, null, false, { rent: 2 }, "aggressive"],
   ["rents a spare beside a free machine that the run may go to", run(), machine(60), worker("free", 1), false, { rent: 1 }, "aggressive"],
   ["rents one machine beside a free one that the run may not go to, which is the spare then", run(NOT_THERE), machine(60), worker("free", 60), false, { rent: 1 }, "aggressive"],
+  ["keeps a machine that is still to ask for a run as the spare too", run(NOT_THERE), machine(60), worker("starting", 60), false, { rent: 1 }, "aggressive"],
   ["rents a spare beside a machine that has the one run", run({ isTaken: true }), machine(60), worker("busy", 1), false, { rent: 1 }, "aggressive"],
   ["rents a run's machine and a spare beside a machine that is switched off, held or can't run tests, and gives that one back once it is idle", run(), machine(60), worker("unable", 10), false, { rent: 2, idle: ["rent-1"] }, "aggressive"],
-  ["rents no spare once no run waits and no machine has one", run({ isWanted: false }), machine(60), worker("free", 9), false, {}, "aggressive"],
+  ["rents no spare while no run waits and no machine has one", run({ isWanted: false }), null, null, false, {}, "aggressive"],
   ["gives back the machine that was the spare once it is idle and nothing is in use", run({ isWanted: false }), machine(60), worker("free", 10), false, { idle: ["rent-1"] }, "aggressive"],
 ];
 
@@ -667,11 +719,19 @@ for (const [what, one, its, stands, getsNone, does, level = "low"] of DECIDES) {
   });
 }
 
-test("the level aggressive keeps the machine that is idle longest as the spare, and gives back the other idle one, while a third has a run", async () => {
-  const workers = (["free", "free", "busy"] as const).map((stands, i): WorkerFact => ({ name: `ubuntu@rent-${i + 1}`, stands, since: NOW - [10, 30, 1][i]! * MINUTE }));
-  const machines = names(3).map((name): Machine => ({ name, since: NOW - 60 * MINUTE, isLeaving: false }));
-  assert.deepEqual(decide("aggressive", { runs: [], workers, getsNone: () => false }, machines, NOW), { rent: 0, idle: ["rent-1"], silent: [] });
-});
+/** Each row is whether rent-2, which is idle longer than rent-1, is being given back, and which machines are given back then, while rent-3 has a run. */
+const SPARES: [what: string, isLeaving: boolean, idle: string[]][] = [
+  ["the machine that is idle longest as the spare, and gives back the other idle one", false, ["rent-1"]],
+  ["an idle machine as the spare when the one that is idle longer is being given back", true, []],
+];
+
+for (const [what, isLeaving, idle] of SPARES) {
+  test(`the level aggressive keeps ${what}, while a third has a run`, async () => {
+    const workers = (["free", "free", "busy"] as const).map((stands, i): WorkerFact => ({ name: `ubuntu@rent-${i + 1}`, stands, since: NOW - [10, 30, 1][i]! * MINUTE }));
+    const machines = names(3).map((name): Machine => ({ name, since: NOW - 60 * MINUTE, isLeaving: isLeaving && name === "rent-2" }));
+    assert.deepEqual(decide("aggressive", { runs: [], workers, getsNone: () => false }, machines, NOW), { rent: 0, idle, silent: [] });
+  });
+}
 
 for (const isFirst of [true, false]) {
   test(`a run that may not go to rent-1 gets rent-2, and one that may go to both gets rent-1, when the first waits ${isFirst ? "longer" : "less long"}`, async () => {

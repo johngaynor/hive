@@ -8,7 +8,7 @@
 
 import { LEVELS, levelNow } from "./level.ts";
 import type { Level } from "./level.ts";
-import { SwitchedOn, giveBack, mayHaveRented, rentUpTo, rentedInstances, workerOn } from "./instances.ts";
+import { SwitchedOn, giveBack, mayBeRented, mayHaveRented, rentUpTo, rentedInstances, workerOn } from "./instances.ts";
 import type { Instance } from "./instances.ts";
 import { bare } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
@@ -163,12 +163,19 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   const stopping = new AbortController();
   const { signal } = stopping;
   let level: Level = "off";
+  try {
+    level = levelNow(); // The spare is asked for before the first look too.
+  } catch {
+    // The first look says why.
+  }
   let last = began;
   let looking: Promise<void> | null = null;
-  /** The names of the machines that are rented, as far as is known. They stay when AWS can't say. */
+  /** The names of the machines that were rented when AWS last could say, with those that were launched since and without those given back. */
   let rented: string[] = [];
-  /** Whether AWS could say at the last look. */
+  /** Whether AWS could say at the last look. It is false before the first one. */
   let isListed = false;
+  /** The names of the machines that are rented, as far as is known. While AWS can't say, those that have a price count too, since the dispatcher may have just started, or one may have been rented by hand. */
+  const known = () => (isListed ? rented : [...new Set([...rented, ...mayBeRented()])]);
   /** When the rented machines were last in use, as isInUse says. It is noted each second, as `seen` is. */
   let used = 0;
   /** When each machine was launched that AWS doesn't list yet, by its name. */
@@ -282,7 +289,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       const now = signal.aborted ? null : facts();
       if (now === null) return;
       noteSeen(now);
-      if (isInUse(now, rented)) used = Date.now();
+      if (isInUse(now, known())) used = Date.now();
       if (looking !== null || Date.now() - last < EVERY) return;
       last = Date.now();
       looking = lookNow()
@@ -295,7 +302,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     slept: () => void (began = Date.now()),
     state: () => {
       const now = facts();
-      const spare = now !== null && isInUse(now, rented) ? sparesOf(level, now.workers, rented.filter((name) => !leaving.has(name))).length : 0;
+      const names = known();
+      const spare = now !== null && isInUse(now, names) ? sparesOf(level, now.workers, names.filter((name) => !leaving.has(name))).length : 0;
       return { rented: isListed ? rented.length : null, why: failed.get("list")?.why ?? failed.get("rent")?.why ?? null, ...(spare === 0 ? {} : { spare }) };
     },
     stop: async () => {
