@@ -106,8 +106,8 @@ export async function runTests(checkout: string, areas: string[] = []): Promise<
     if (why !== null) throw new HiveError(why);
   }
   if (routine !== null) return testForRoutine(checkout, routine);
-  const run = readRun(checkout);
-  const inStep = run !== null && isLocked(checkout);
+  const run = isLocked(checkout) ? readRun(checkout) : null; // A run of the tests by hand needs none, so one that something other than hive changed doesn't keep it.
+  const inStep = run !== null;
   const factory = inStep ? factoryFor(run) : undefined;
   const step = inStep ? position(factory!, run).next : undefined;
   // The stack is on this Mac, so the tests have to be too. Both are asked, so that a file that the agent writes at a step with none doesn't count.
@@ -953,7 +953,7 @@ function gitRules(folder: string, { top, own, shared }: GitFolders): string {
   if (own !== shared) {
     const dotGit = path.join(top, ".git");
     if (lstatSync(dotGit, { throwIfNoEntry: false })?.isFile()) rules.push(`deny ${dotGit}`);
-    rules.push(`allow ${own}`, ...POINTERS.map((file) => `deny ${path.join(own, file)}`), `deny-start ${path.join(own, "hive-")}`);
+    rules.push(`allow ${own}`, ...["modules", ...POINTERS].map((name) => `deny ${path.join(own, name)}`), `deny-start ${path.join(own, "hive-")}`);
   }
   rules.push(`deny-start ${path.join(shared, "hive-")}`, `allow-file ${testsReport(folder)}`);
   return rules.join("\n");

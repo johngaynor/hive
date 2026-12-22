@@ -10,12 +10,13 @@ const OK = (...names: string[]) => LISTS(...names.map((name) => ISSUE(name)));
 const numberWidthOf = async () => ((await import("../../herdr/mods/hive/issues.js")) as unknown as { numberWidth: (identifiers: (string | null)[]) => number }).numberWidth;
 const NO_CONNECTION ={ code: 1, stdout: "", stderr: "Error: Couldn't reach Linear. Check your connection, and try again.\n" };
 
-/** The Agents section as it is when Herdr starts, with what a person and the clock do to it. */
+/** The section of Dependencies and Issues as it is when Herdr starts, with what a person and the clock do to it. */
 async function panel() {
   fakeHerdr();
-  const { AgentsSection } = await import("../../herdr/mods/hive/agents.js");
+  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
+  const { IssuesSection } = await import("../../herdr/mods/hive/issues-section.js");
   const start = context();
-  const section: any = new AgentsSection(start);
+  const section: any = new IssuesSection(start);
   start.open = false;
   const spawned: Promise<unknown>[] = [];
   /** Runs one of Herdr's calls, whose `cx` is good only until it returns. */
@@ -30,7 +31,9 @@ async function panel() {
   return {
     draw,
     texts: () => draw().texts.map(({ text }) => text),
-    /** What the Issues tab itself says: its name, and its count when it has one. */
+    /** The head, which has the pills and the search box. */
+    head: () => call((cx) => section.draw(THEME, false, 600, 400, cx).kids[0]),
+    /** What the Issues pill itself says: its name, and its count when it has one. */
     pill: () => read(draw().ids.get("tab-Issues")).texts.map(({ text }) => text),
     pick: (tab: string) => {
       const pill = draw().ids.get(`tab-${tab}`);
@@ -55,7 +58,7 @@ async function panel() {
   };
 }
 
-test("the Issues tab shows its count once Herdr has started, with no click on it", async () => {
+test("the Issues pill shows its count once Herdr has started, with no click on it", async () => {
   newWorld({ kept: { ...TEAMS } });
   const { answer, pill } = await panel();
   assert.deepEqual(pill(), ["Issues"], "nothing is read yet");
@@ -63,7 +66,7 @@ test("the Issues tab shows its count once Herdr has started, with no click on it
   assert.deepEqual(pill(), ["Issues", "2"]);
 });
 
-test("the issues are read again every minute, whichever tab shows, one read at a time", async () => {
+test("the issues are read again every minute, whichever list shows, and on a click on either pill, one read at a time", async () => {
   newWorld({ kept: { ...TEAMS } });
   const { minute, pick, answer, pill, texts } = await panel();
   pick("Issues");
@@ -75,36 +78,87 @@ test("the issues are read again every minute, whichever tab shows, one read at a
   await answer(OK("LAB-2", "LAB-3"));
   const now = texts();
   assert.ok(now.includes("LAB-2") && now.includes("LAB-3") && !now.includes("LAB-1"), "the list is as Linear has it now");
-  assert.deepEqual(pill(), ["Issues", "2"], "and so is the tab's count");
+  assert.deepEqual(pill(), ["Issues", "2"], "and so is the pill's count");
 
-  pick("Agents");
-  assert.equal(world.reads.length, 0, "going back to the Agents tab reads nothing by itself");
+  for (const name of ["Dependencies", "Issues", "Dependencies"]) {
+    pick(name);
+    assert.equal(world.reads.length, 1, `a click on ${name} reads them`);
+    await answer(OK("LAB-2", "LAB-3"));
+  }
   minute();
   minute();
   await answer(OK("LAB-2", "LAB-3", "LAB-4"));
-  assert.deepEqual(pill(), ["Issues", "3"], "the count is kept up to date with the Agents tab showing too");
+  assert.deepEqual(pill(), ["Issues", "3"], "the count is kept up to date with Dependencies showing too");
 });
 
 const READY = (name: string) => ({ ...ISSUE(name), state: { name: "Backlog", type: "backlog", position: 0 } });
 /** What the panel last read of the repo, as main.js tells it. */
 const SEEN = { space: "s1", repo: "/code/api", cards: [] as object[] };
 
-test("the panel has the tabs Agents, Dependencies and Issues, in that order, and none of them has a way to start an issue", async () => {
+test("the section has the pills Dependencies, which is lit at the start, and Issues, each lights and shows its list, only Issues has a count, and neither has a way to start an issue", async () => {
   newWorld({ kept: { ...TEAMS, "hive-seen": SEEN } });
-  const { pick, answer, draw, texts } = await panel();
+  const { pick, answer, draw, head, texts } = await panel();
   const names = ["LAB-4", "LAB-3", "LAB-2", "LAB-1"];
   // LAB-4 is in the backlog, with no card and nothing that blocks it. LAB-3 is blocked by it, and LAB-1 is the parent of LAB-2.
   const issues = LISTS(READY("LAB-4"), ISSUE("LAB-3", "LAB-4"), { ...ISSUE("LAB-2"), parent: { id: "LAB-1" } }, ISSUE("LAB-1"));
   draw();
   await answer(issues);
-  for (const [tab, lists] of [["Agents", false], ["Dependencies", true], ["Issues", true]] as const) {
-    pick(tab);
-    if (lists) await answer(issues);
-    assert.deepEqual(names.filter((name) => texts().includes(name)), lists ? names : [], tab);
-    const tabs = [...draw().ids.keys()].filter((id) => String(id).startsWith("tab-"));
-    const gone = texts().filter((text) => /^(Block\sChains|Ready to start|Start|Start all)$/.test(text));
-    assert.deepEqual({ tabs, gone }, { tabs: ["tab-Agents", "tab-Dependencies", "tab-Issues"], gone: [] }, tab);
+  for (const [click, lit, list] of [[null, "Dependencies", "deps"], ["Issues", "Issues", "issues"], ["Dependencies", "Dependencies", "deps"]] as const) {
+    if (click !== null) {
+      pick(click);
+      await answer(issues);
+    }
+    const shows = click === null ? "at the start" : `after a click on ${click}`;
+    const { ids } = draw();
+    assert.deepEqual(["deps", "issues"].filter((id) => ids.has(id)), [list], shows);
+    assert.deepEqual(names.filter((name) => texts().includes(name)), names, shows);
+    const pills = [...ids].filter(([id]) => String(id).startsWith("tab-"));
+    assert.deepEqual(pills.map(([, pill]) => read(pill).texts.map(({ text }) => text)), [["Dependencies"], ["Issues", "4"]], shows);
+    assert.deepEqual(pills.filter(([, pill]) => pill.fill === "foreground").map(([id]) => id), [`tab-${lit}`], shows);
+    assert.equal(head().padLeft, 12, shows);
+    assert.deepEqual(texts().filter((text) => /^(Block\sChains|Ready to start|Start|Start all)$/.test(text)), [], shows);
   }
+});
+
+/** Each row is a way to clear the search, on the section as it was `drawn`. */
+const CLEARS: [what: string, does: (drawn: ReturnType<typeof read>, cx: object) => void][] = [
+  ["Escape", ({ ids }, cx) => ids.get("issues-search").keyDown({ key: "escape" }, cx)],
+  ["×", ({ ids }, cx) => ids.get("issues-clear").click({}, cx)],
+];
+for (const [what, does] of CLEARS) {
+  test(`${what} clears the search of the issues, in Dependencies and in Issues`, async () => {
+    newWorld({ kept: { ...TEAMS, "hive-seen": SEEN } });
+    const { pick, answer, draw, search, texts } = await panel();
+    draw();
+    await answer(OK("LAB-2", "LAB-1"));
+    for (const name of ["Dependencies", "Issues"]) {
+      pick(name);
+      search("lab-2");
+      assert.ok(!texts().includes("LAB-1"), name);
+      const cx = context();
+      does(draw(), cx);
+      assert.equal(cx.notified, 1, name);
+      assert.deepEqual([texts().includes("LAB-1"), draw().ids.has("issues-clear")], [true, false], name);
+    }
+  });
+}
+
+test("what is typed in the search box of the issues doesn't search the cards over them, nor the other way round", async () => {
+  const card = { id: "LAB-7", title: "Export orders", name: "export", folder: "/code/export", status: "On PR", text: "", since: 0, steps: [], at: 0, model: "", cost: null, pid: null, asks: null, link: null, resume: null, stop: null };
+  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, cards: [card] } } });
+  const { answer, draw, search } = await panel();
+  const { AgentsSection } = await import("../../herdr/mods/hive/agents.js");
+  const agents: any = new AgentsSection(context());
+  draw();
+  await answer(OK("LAB-2", "LAB-1"));
+  /** The cards that the top section lists, and the issues that the bottom one does. */
+  const listed = () => [read(agents.draw(THEME, false, 600, 400, context())), draw()].map(({ ids }) => [...ids.keys()].filter((id) => /^(card-|dep-LAB-)/.test(String(id))));
+  assert.deepEqual(listed(), [["card-/code/export"], ["dep-LAB-2", "dep-LAB-1"]]);
+  search("lab-2");
+  assert.deepEqual(listed(), [["card-/code/export"], ["dep-LAB-2"]]);
+  search("");
+  agents.search.set_value("no such card");
+  assert.deepEqual(listed(), [[], ["dep-LAB-2", "dep-LAB-1"]]);
 });
 
 test("the Issues tab lists the issues by status, a parent as any other with its sub-issue under it, and a click on a row opens the issue in Linear", async () => {
@@ -151,10 +205,10 @@ test("the Issues tab leaves out the issues of another space, and counts only tho
   assert.deepEqual(pill(), ["Issues", "3"]);
 });
 
-test("the Dependencies tab, before Issues, places what the one read found as cards in columns by how many steps they wait, with another space's blocker, the free-standing ones under No relations, and the search of the other tabs", async () => {
+test("the Dependencies tab, before Issues, places what the one read found as cards in columns by how many steps they wait, with another space's blocker, the free-standing ones under No relations, and the search that Issues had", async () => {
   newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
   const { minute, pick, answer, draw, search } = await panel();
-  /** The texts of the graph itself, under the row of tabs. */
+  /** The texts of the graph itself, under the head. */
   const listed = () => read(draw().ids.get("deps")).texts.map(({ text }) => text);
   // LAB-5 waits for LAB-4, which waits for another space's LAB-3. LAB-2 and LAB-1 have no relations.
   const DEPS = LISTS(LABELLED(ISSUE("LAB-5", "LAB-4"), "Space/api"), LABELLED({ ...READY("LAB-4"), blockers: [{ id: "LAB-3" }] }, "Space/api"), LABELLED(ISSUE("LAB-3"), "Space/web"), LABELLED(READY("LAB-2")), LABELLED(ISSUE("LAB-1"), "Area/ui"));
@@ -170,16 +224,9 @@ test("the Dependencies tab, before Issues, places what the one read found as car
   for (const name of names) ids.get(`dep-${name}`).click({}, { open_url: (url: string) => opened.push(url) });
   assert.deepEqual(opened, names.map((name) => `https://linear.app/acme/issue/${name}`));
 
-  pick("Agents");
-  pick("Dependencies");
-  assert.equal(world.reads.length, 1, "a click on it reads the issues again, as one on Issues does");
-  await answer(DEPS);
-
   pick("Issues");
   search("lab-4");
   assert.deepEqual(read(draw().ids.get("issues")).texts.map(({ text }) => text), ["Backlog", "LAB-4", "About LAB-4", "Backlog"]);
-  pick("Agents");
-  assert.ok(draw().ids.has("agents-clear"), "what is typed stays in Agents too");
   pick("Dependencies");
   assert.deepEqual(listed(), ["Nothing blocks it", "Waits for 1 step", "LAB-4", "Backlog", "LAB-3", "Todo"], "what is typed stays, and keeps another space's blocker of what it finds");
   await answer(DEPS);
@@ -604,7 +651,7 @@ const CHANGES: [what: string, change: () => void][] = [
   ["you set another team in the settings", () => (world.kept["hive-teams"] = { ...TEAMS["hive-teams"], s1: "WEB" })],
 ];
 for (const [what, change] of CHANGES) {
-  test(`with the Agents tab showing, the count becomes the other team's when ${what}`, async () => {
+  test(`with no click on Issues, its count becomes the other team's when ${what}`, async () => {
     newWorld({ kept: { ...TEAMS } });
     const { draw, answer, pill } = await panel();
     draw();
@@ -662,9 +709,9 @@ test("a later read that fails says so above what the last one found, and the nex
   assert.ok(!texts().includes(note));
 });
 
-/** The tab that shows when a read ends after you went to a space with another team. */
-for (const tab of ["Issues", "Agents"]) {
-  test(`a read that ends in another space, with the ${tab} tab showing, starts one of that space's team`, async () => {
+/** The list that shows when a read ends after you went to a space with another team. */
+for (const tab of ["Issues", "Dependencies"]) {
+  test(`a read that ends in another space, with ${tab} showing, starts one of that space's team`, async () => {
     newWorld({ kept: { ...TEAMS } });
     const { pick, answer, texts } = await panel();
     pick("Issues");

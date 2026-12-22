@@ -6,9 +6,9 @@
 //
 // Both are the same layout file, with the blocks of the other hidden. Work also
 // hides the middle column, which has Chat alone, and the side, the column at the
-// far right with the Agents panel, so that the right side between them fills the
-// body, and shows the terminals under it, which views.js keeps showing while
-// Work is on. The sections that Work hides read nothing while it is on.
+// far right, which has Agents over the section that shows Dependencies or Issues, as
+// its two pills pick, so that the right side between them fills the body, and shows
+// the terminals under it, which views.js keeps showing while Work is on. The sections that Work hides read nothing while it is on.
 //
 // The layout hive-v2 is another layout file, which Herdr switches to by its name.
 // The buttons of the row of tabs offer it as a third choice, V2. It is the start
@@ -26,7 +26,7 @@ import { find } from "./chat.js";
 import { openTerminals } from "./terminals.js";
 
 const KEY = "hive-layout";
-/** The columns of the body that only Vibe shows: Chat's, and that of the Agents panel. */
+/** The columns of the body that only Vibe shows: Chat's, and that of Agents over Dependencies or Issues. */
 const COLUMNS = ["middle", "side"];
 /** The blocks that each choice shows. Those of the other are hidden. */
 const BLOCKS = {
