@@ -128,15 +128,20 @@ export function fixedAt({ handoffs }: Pick<Run, "handoffs">): number {
 }
 
 /**
- * Whether the card's services stay up once its run has stopped: when it has
- * ended, not broken down, after a step whose stage has `x-keep-services: true`,
- * and that step's own hand-off took it to the end, not a question that waits.
+ * Whether the run is at its end, not broken down, since its last step's own
+ * hand-off took it there: not by a question that waits, nor when a step runs
+ * again, since the watch sent the card back or the human wants a change. The
+ * run alone says so, whatever its factory, and as `position` does.
  */
+export function wentToEnd({ handoffs }: Pick<Run, "handoffs">): boolean {
+  const last = handoffs.at(-1);
+  return last !== undefined && last.next === END && last.needsHuman !== true && last.note === undefined && last.answers.every(approves) && last.slices === undefined;
+}
+
+/** Whether the card's services stay up once its run has stopped: when it went to its end, as wentToEnd says, after a step whose stage has `x-keep-services: true`. */
 export function keepsServices(factory: Factory, run: Run): boolean {
-  const last = run.handoffs.at(-1);
-  if (last === undefined || last.next !== END || last.needsHuman === true || factory.steps[last.step]?.keepServices !== true) return false;
-  const { next, slices } = position(factory, run);
-  return next === END && slices === undefined;
+  if (!wentToEnd(run) || factory.steps[run.handoffs.at(-1)!.step]?.keepServices !== true) return false;
+  return position(factory, run).next === END; // It throws when the factory has lost a step of the run.
 }
 
 /** Each of `issues` by its name, title and link, as `LAB-21 Fix the timer test, <link>`, joined with `and`. */

@@ -11,8 +11,10 @@ import { logTests } from "../../src/card/log.ts";
 import { lock } from "../../src/lock.ts";
 import { lockRun, saveRun } from "../../src/card/run-file.ts";
 import { noteTests, reportTests } from "../../src/runner/tests-report.ts";
+import { expanded } from "../../src/factory/expand.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { breakPs, clonedRepo, newRun, setEnv } from "../fake-claude.ts";
+import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { breakPs, clonedRepo, copyOfFactory, newRun, setEnv } from "../fake-claude.ts";
 
 /** Gives the note a home folder of its own, and gives back the folder it is kept in. */
 function ownNote(t: TestContext): string {
@@ -66,6 +68,21 @@ test("the panel says whose tests this computer runs, and how far they are", asyn
   t.after(noteInUse(checkout)!);
   noteTests(checkout, "running the tests");
   assert.deepEqual(await look(), ["this Mac", "busy", path.basename(checkout), `${path.basename(checkout)}, in ${checkout}`, { ended: 0, failed: 0, all: 5 }], "a run by hand");
+});
+
+test("the row of this computer has no step while what the card's factory has come to import isn't fetched, which the panel leaves to the watch, and has it once it is", async (t) => {
+  ownNote(t);
+  const { sha, kept } = sharedDefault(t, () => {}, { ownHome: false });
+  const { folder } = makeWorktree(clonedRepo(t).checkout, "A card");
+  const factory = strict(copyOfFactory(t), sha);
+  saveRun({ ...newRun("A card", folder), factory });
+  t.after(lockRun(folder)!);
+  t.after(noteInUse(folder)!);
+  noteTests(folder, "running the tests");
+  assert.equal((await rowHere()).text, "a-card");
+  assert.deepEqual(kept(), [], "git fetched nothing");
+  expanded(factory);
+  assert.equal((await rowHere()).text, "a-card · plan");
 });
 
 const ISSUE = "LAB-718 One chat per space\n\nLink: https://linear.app/physiq-app/issue/LAB-718/one-chat-per-space";
