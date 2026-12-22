@@ -140,7 +140,7 @@ blueprint:
 
 - **A worker is named in one of two ways:** by its plain name, such as `strict-reviewer`, for one of the factory's own or one that an import selects, or as `<alias>/<name>`, such as `base/foreman`, for the worker `foreman` that `imports/base.yaml` selects. The expanded factory has the plain name in the step, and no `staffing`.
 - **All else in the step stays as the import has it,** its `x-` keys too. A step with no `x-may` goes by the worker that it then has: `change` for the blueprint's worker, and `read` for any other. A step whose `x-may` is `edit` or `change` can't go to any worker but the blueprint's.
-- **A new reviewer needs `workerRole: review`** at the top of its `worker.md`, since that is how hive tells a reviewer. One that extends a shared reviewer has it from there.
+- **A new reviewer needs `workerRole: review`** at the top of its `worker.md`, since that is how hive tells a reviewer. One that extends a shared reviewer has it from there, unless it sets another `workerRole`.
 - **`staffing.foreman`,** which is for the blueprint's own worker, hive can't read yet.
 
 What a card gets comes from here:

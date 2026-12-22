@@ -52,7 +52,7 @@ interface Shared {
   files: Files;
 }
 
-/** What an `extends` names: a part that an import selects, or why it names none. It is null when its import file has a problem, which says it all. */
+/** What an `extends`, or a name as `<alias>/<name>`, names: a part that an import selects, or why it names none. It is null when its import file has a problem, or `imports` can't be read, which is told already. */
 type Extended = { from: Import; name: string } | { problem: string } | null;
 
 /**
@@ -159,7 +159,7 @@ function follow(written: unknown, kind: Kind, read: ReturnType<typeof readImport
 
 type Kind = "blueprint" | "worker";
 
-/** The part that `written` names as `<alias>/<name>`, or the end of a problem that says why there is none. It is null when the import file has a problem, which says it all, and undefined when `written` isn't in that form. */
+/** The part that `written` names as `<alias>/<name>`, or the end of a problem that says why there is none. It is null when the import file has a problem, or `imports` can't be read, which is told already, and undefined when `written` isn't in that form. */
 function inImport(written: string, kind: Kind, { imports, problems }: ReturnType<typeof readImports>): Extended | undefined {
   const [, alias, name] = /^([^/]+)\/([^/]+)$/.exec(written) ?? [];
   if (alias === undefined || name === undefined) return undefined;
@@ -173,12 +173,14 @@ function inImport(written: string, kind: Kind, { imports, problems }: ReturnType
 }
 
 /**
- * What `written`, the `staffing` of a blueprint that extends, says: the plain
- * name of the worker that each stage is given to, as far as there is one, and
- * what is wrong with the others. `workers` are the factory's own, or null when
- * they can't be read. A stage that the shared blueprint doesn't have is among
- * `given` too, since that is known only once the import is fetched. What the
- * schema refuses is left out, since that is told already.
+ * What `written`, the `staffing` of a blueprint that extends, says. `given` has
+ * the plain name of the worker that each stage is given to, or the name as it is
+ * written when no such worker is found. `problems` has one for each that isn't
+ * there, and one for `foreman`, which isn't in `given`. `workers` are the
+ * factory's own, or null when `workers/` can't be read. A stage whose worker is
+ * blank or no text is in neither, since the schema's problem says that. Stage
+ * names aren't checked here, so one that the shared blueprint doesn't have, or
+ * that the schema refuses, is in `given` too.
  */
 function readStaffing(written: unknown, workers: Worker[] | null, read: ReturnType<typeof readImports>): { given: Map<string, string>; problems: string[] } {
   const given = new Map<string, string>();
@@ -196,7 +198,7 @@ function readStaffing(written: unknown, workers: Worker[] | null, read: ReturnTy
   return { given, problems };
 }
 
-/** The plain name of the worker that `written` names, as `<alias>/<name>` or by that name, or the end of a problem that says why there is none. It is null when one that can't be found may be in a file that can't be read, which is told already. */
+/** The plain name of the worker that `written` names, as `<alias>/<name>` or by that name, or the end of a problem that says why there is none. It is null when none is found and that may be for a problem that is told already: of the import file that `<alias>` names, or, for a plain name, of any import file, or that `imports` or `workers/` can't be read. */
 function workerNamed(written: string, workers: Worker[] | null, read: ReturnType<typeof readImports>): { name: string } | { problem: string } | null {
   const named = inImport(written, "worker", read);
   if (named !== undefined) return named;
