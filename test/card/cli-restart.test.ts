@@ -89,7 +89,7 @@ test("a watch whose own code has changed starts again at once, and its session r
   const { pid, checkout, folders, finish, times, printed, ended } = await startedAgain(t, "A card");
   assert.deepEqual(didOf(checkout), AGAIN);
   assert.equal(watchOf(checkout)!.pid, pid);
-  await until("the new watch lists the card", () => printed().split(STARTS)[2]!.includes("\nIn hand:\n- a-card: pr is running, "));
+  await until("the new watch lists the card", () => (printed().split(STARTS)[2] ?? "").includes("\nIn hand:\n- a-card: pr is running, ")); // What it printed may be read here only after its line in the log.
   assert.ok(isLocked(folders[0]!), "the session is still at work");
   assert.equal(printed().split("\nhive itself has changed, so the watch starts again.\n").length, 2);
   assert.doesNotMatch(printed(), /restarting|waits for .*to start again/);
