@@ -1,7 +1,8 @@
 // Rents machines at AWS while runs wait, and gives each back once it is idle, by
 // the level that the user set. The dispatcher has it look every second, and says
 // which runs wait and how the workers stand. It goes by the machines that AWS
-// lists, so that a dispatcher that starts again knows those of the one before.
+// lists, so that a dispatcher that starts again knows those of the one before. It
+// tells the dispatcher which those are, which then lists the others no more.
 //
 // Nothing here holds up the dispatcher or ends it: what fails is said once, and
 // tried again later.
@@ -156,8 +157,8 @@ export interface Scaler {
   stop: () => Promise<void>;
 }
 
-/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
-export function openScaler(facts: () => Facts | null, says: (text: string) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
+/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
+export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
   /** Since when it has noted which workers are connected, with no sleep between. */
   let began = Date.now();
   const stopping = new AbortController();
@@ -255,6 +256,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     }
     const now = facts();
     if (now === null || signal.aborted) return;
+    listed(instances.map(({ name }) => name));
     const machines = machinesIn(instances);
     [rented, isListed] = [machines.map(({ name }) => name), true];
     for (const name of [...failed.keys()]) if (name.startsWith("give back ") && !rented.includes(name.slice("give back ".length))) failed.delete(name);
