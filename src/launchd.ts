@@ -41,8 +41,8 @@ interface Agent {
 /** The variable that tells a process that launchd started it and goes by its exit code. */
 export const FROM_LAUNCHD = "HIVE_FROM_LAUNCHD";
 
-/** How long a process has to end once launchd stops it, in seconds, before it is killed. A worker gives its tests 10 to stop, also the dispatcher's own. */
-const ENDS = 30;
+/** How long a process has to end once launchd, or systemd, stops it, in seconds, before it is killed. A worker gives its tests 10 to stop, also the dispatcher's own. */
+export const ENDS = 30;
 
 /** How long hive waits until an agent that is stopped is gone, in milliseconds. */
 const GONE = (ENDS + 10) * 1000;
@@ -157,38 +157,44 @@ function launchctl(...args: string[]): string | null {
   return status === 0 ? null : stderr.trim() || `launchctl ${args[0]} ended with ${status}`;
 }
 
-/** The user's login shell. Throws a HiveError when that wouldn't find node once launchd starts it. It has none of this terminal's environment then, whose PATH may have more. */
-function loginShell(): string {
+/** The user's login shell. Throws a HiveError when that wouldn't find node once launchd, or systemd, starts it. It has none of this terminal's environment then, whose PATH may have more. `where` is where a login shell's PATH is set, and `bare` the one that it starts with. */
+export function loginShell(where = "on a Mac is set in ~/.zprofile", bare = BARE_PATH): string {
   const shell = process.env.SHELL || userInfo().shell || "/bin/sh";
-  const { status, error } = inLoginShell(shell, "command -v node");
+  const { status, error } = inLoginShell(shell, "command -v node", bare);
   if (status === 0) return shell;
   const why =
-    error === undefined ? "node isn't installed, or isn't on the PATH of a login shell, which on a Mac is set in ~/.zprofile"
+    error === undefined ? `node isn't installed, or isn't on the PATH of a login shell, which ${where}`
     : (error as NodeJS.ErrnoException).code === "ETIMEDOUT" ? `the login shell ${shell} didn't say in ${CHECK_LIMIT / 1000} seconds whether it finds node`
     : `the login shell ${shell} can't be run: ${error.message}`;
   throw new HiveError(`Nothing is installed, since ${why}.`);
 }
 
-/** Has the login shell do `command` with the environment that launchd gives it. What it prints isn't read, since what a profile leaves running can hold that open. */
-function inLoginShell(shell: string, command: string) {
+/** Has the login shell do `command` with the environment that launchd gives it, but with `bare` as its PATH. What it prints isn't read, since what a profile leaves running can hold that open. */
+function inLoginShell(shell: string, command: string, bare: string) {
   const { username } = userInfo();
-  const env = { HOME: homedir(), USER: username, LOGNAME: username, SHELL: shell, PATH: BARE_PATH };
+  const env = { HOME: homedir(), USER: username, LOGNAME: username, SHELL: shell, PATH: bare };
   return spawnSync(shell, ["-lc", command], { env, encoding: "utf8", stdio: "ignore", timeout: CHECK_LIMIT, killSignal: "SIGKILL" });
+}
+
+/**
+ * What a login shell is given to become node, which runs hive with `command`, a word
+ * of hive's own that needs no quotes, and `args`. So hive has the PATH that the user
+ * set, and signals reach it. node goes by its name, since the file that it is now
+ * can go with an update of it.
+ */
+export function shellLine(command: string, args: string[]): string {
+  return ["exec node", quoted(path.join(import.meta.dirname, "cli.ts")), command, ...args.map(quoted)].join(" ");
 }
 
 type Value = string | number | boolean | string[] | { [key: string]: Value };
 
-/**
- * What launchd reads. The process is a login shell that becomes node, so that it
- * has the PATH that the user set, and launchd's signals reach hive itself. node
- * goes by its name, since the file that it is now can go with an update of it.
- */
+/** What launchd reads. The process is a login shell that becomes node, as shellLine has it. */
 function asPlist({ name, args, folder, again }: Agent, shell: string, log: string): string {
   const goesByCode = again === "after an error";
-  const [command, ...own] = args; // The command is hive's own word, which needs no quotes.
+  const [command, ...own] = args;
   const agent: Value = {
     Label: label(name),
-    ProgramArguments: [shell, "-lc", ["exec node", quoted(path.join(import.meta.dirname, "cli.ts")), command, ...own.map(quoted)].join(" ")],
+    ProgramArguments: [shell, "-lc", shellLine(command!, own)],
     EnvironmentVariables: { SHELL: shell, ...(goesByCode ? { [FROM_LAUNCHD]: "1" } : {}) }, // worker.sh looks for just with SHELL.
     WorkingDirectory: folder,
     StandardOutPath: log,

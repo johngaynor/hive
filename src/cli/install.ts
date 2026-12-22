@@ -3,7 +3,7 @@
 // and hive uninstall for each of them and for the watch.
 
 import { isIPv6 } from "node:net";
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, userInfo } from "node:os";
 import path from "node:path";
 import { hearInterrupt } from "../card/stop.ts";
 import { HiveError } from "../error.ts";
@@ -15,11 +15,13 @@ import type { Kind } from "../launchd.ts";
 import { notify } from "../notify/run.ts";
 import { AlreadyRuns, dispatch, portIn } from "../runner/dispatcher.ts";
 import { switchMachine } from "../runner/off.ts";
+import { pricesNow, setPrice } from "../runner/prices.ts";
 import { purgeRuns } from "../runner/purge.ts";
 import { HOST, addressFile, addressIn, dispatcherOf, isName, notifierOf, tokenHere } from "../runner/reach.ts";
 import { setTier } from "../runner/tiers.ts";
 import { keepAwake, sandboxNote, work } from "../runner/worker.ts";
 import { SpacesUnread, allReposOfSpace } from "../space/space.ts";
+import { installWorker, uninstallWorker } from "../systemd.ts";
 import { HIVE, complain, fail, say } from "./out.ts";
 
 /** hive machine off and hive machine on: switches the machine `name` off or on, and says what came of it. */
@@ -30,6 +32,16 @@ export async function machineSwitch(name: string, off: boolean): Promise<void> {
 /** hive machine tier: gives the machine `name` the tier `tier`, and says what came of it. */
 export async function machineTier(name: string, tier: string): Promise<void> {
   say(await setTier(name, tier));
+}
+
+/** hive machine price with a name: gives the machine `name` the price `price` for an hour, or none for 0, and says what came of it. */
+export async function machinePrice(name: string, price: string): Promise<void> {
+  say(await setPrice(name, price));
+}
+
+/** hive machine price with nothing after it: lists the rented machines. */
+export async function machinePrices(): Promise<void> {
+  say(await pricesNow());
 }
 
 /** hive dispatcher purge: has the dispatcher cancel every run that it has, or with `waiting` only those that wait, and says how many of each name. */
@@ -153,10 +165,22 @@ function workerIn(address: string, name = hostname()): { at: ReturnType<typeof a
   return { at, name };
 }
 
+/** Whether systemd is to run the worker, and not launchd. HIVE_SYSTEM says which system this is in place of the real one, so that the tests of both run on either. */
+function onLinux(): boolean {
+  const { HIVE_SYSTEM: given } = process.env;
+  return (given === "darwin" || given === "linux" ? given : process.platform) === "linux";
+}
+
 /** Has the worker start by itself from now on. With no name given, it looks up its hostname at each start. */
 export async function addWorker(address: string, given?: string): Promise<void> {
   const { name } = workerIn(address, given);
-  const { starts, log } = await installKind("worker", [address, ...(given === undefined ? [] : [given])], "always");
+  const args = [address, ...(given === undefined ? [] : [given])];
+  if (onLinux()) {
+    const log = installWorker(args);
+    say(`The worker ${name} has started, and starts again each time that it ends, but only while you are signed in. For it to start at boot, run: sudo loginctl enable-linger ${userInfo().username}\n${afterInstall("worker", log)}`);
+    return;
+  }
+  const { starts, log } = await installKind("worker", args, "always");
   const how =
     starts === "now" ? `The worker ${name} has started, and starts again at each login and each time that it ends.`
     : `Nobody is signed in on this computer's screen, so the worker ${name} starts at the next login, and again each time that it ends.`;
@@ -182,7 +206,8 @@ function afterInstall(kind: Kind, log: string): string {
 }
 
 export async function removeKind(kind: Kind): Promise<void> {
-  await uninstallKind(kind);
+  if (kind === "worker" && onLinux()) uninstallWorker();
+  else await uninstallKind(kind);
   const goesOn = (kind === "dispatcher" && dispatcherOf() !== null) || (kind === "notifier" && notifierOf() !== null);
   say(goesOn ? `The ${kind} doesn't start by itself any more. One that launchd didn't start still runs, and goes on.` : `The ${kind} has stopped, and doesn't start by itself any more.`);
 }
