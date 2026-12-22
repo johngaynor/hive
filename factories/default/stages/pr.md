@@ -38,14 +38,14 @@ When a resolution would change what a Done when item says, you cannot settle it.
 
 1. Push the card's branch: `git push -u origin <branch>`. It is never forced: no `--force` and no `--force-with-lease`. If the push is refused though you took in what the branch had on GitHub, don't force it, pull or rebase: hand off as failed, with what git said.
 2. Write the title by the repo's rules.
-   <slot name="pr_title" description="What the title is where the repo has no rules for it.">
+   <slot name="pr_title" description="What this step says of the title, after the repo's own rules. A text that is only for a repo with none has to say so.">
    <default>
    Where it has none, write it as the build step's commits are written, such as `feat: export orders as CSV`.
    </default>
    </slot>
 3. Write the description, by the repo's template where it has one. It holds, in this order:
    - **What the card is**, in a line. Where the card has a link of its own, on a line that starts `Link:` under its title, give that link on the next line.
-     <choice name="issue_link" default="link_only" description="Whether the pull request closes the card's issue as it merges.">
+     <choice name="issue_link" default="link_only" description="What goes before the card's link in the pull request's description.">
      <when value="link_only" description="Give the link alone.">
      Put no word such as `Closes` or `Fixes` before it, since that would close the issue when the pull request merges.
      </when>

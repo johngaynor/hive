@@ -78,7 +78,7 @@ If hive ended the run because no test had reported for 5 minutes, because it sti
 ## 4. Commit
 
 Commit on the card's branch, by the repo's own rules for commits: your work before the merge in section 3, the merge itself, and each fix after a failed run.
-<slot name="commit_message" description="How a commit message is written where the repo has no rules for it.">
+<slot name="commit_message" description="What this step says of a commit message, after the repo's own rules. A text that is only for a repo with none has to say so.">
 <default>
 Where the repo has none, write a Conventional Commits message whose type is the card's type, such as `feat: export orders as CSV`.
 </default>

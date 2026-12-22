@@ -98,7 +98,7 @@ Each finding opens with one line in this form, so that its class is always named
 Under that line, name the other places the same class of bug occurs in the change, if any.
 
 Put the most severe first.
-<slot name="review_leave_out" description="What the review doesn't report.">
+<slot name="review_leave_out" description="The sentence on what to leave out when findings are written. The prompt's other rules stay, such as those on a repeated test case and on what a reader reports.">
 <default>
 Leave out style, preferences and anything you could not tie to a failure, but for a repeated test case.
 </default>

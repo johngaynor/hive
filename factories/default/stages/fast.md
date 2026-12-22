@@ -46,7 +46,7 @@ Make the change with its tests, and commit it, by the same rules for commits and
 Before you add a test case, read the cases in its file. When one takes the same path and differs only in an input, add the new input as a row of that case. When one already checks all that the new case would, add no case.
 
 Commit on the card's branch by the repo's own rules for commits.
-<slot name="commit_message" description="How a commit message is written where the repo has no rules for it.">
+<slot name="commit_message" description="What this step says of a commit message, after the repo's own rules. A text that is only for a repo with none has to say so.">
 <default>
 Where the repo has none, write a Conventional Commits message whose type is the card's, such as `fix: keep the timer from firing twice`.
 </default>
