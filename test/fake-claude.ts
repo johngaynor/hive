@@ -13,6 +13,7 @@ import { readDid } from "../src/card/log.ts";
 import { PATIENCE } from "../src/git/origin.ts";
 import { git } from "../src/git/git.ts";
 import type { CaseCard, Run, Slice } from "../src/card/run-types.ts";
+import { fetchShipped } from "./factory/shipped-shared.ts";
 import "./leftovers.ts";
 
 process.env.HIVE_DISPATCHER_PORT = "0"; // Any that is free, since test files run at once, and whoever runs them may have a dispatcher on the usual one.
@@ -23,6 +24,10 @@ delete process.env.HIVE_CHAT; // They may be run from a chat, and a hive that a 
 const home = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-home-")));
 process.env.HOME = home;
 process.on("exit", () => rmSync(home, { recursive: true }));
+
+// hive's own factories import a repo on GitHub, so what they import is there as if hive had fetched it before.
+fetchShipped(home);
+process.env.GIT_ALLOW_PROTOCOL = "file:ext"; // So that a test that would fetch over the network all the same fails, rather than reach it. A few tests stand in for a remote with git's ext.
 
 // Most of the time that hive takes to start goes to node loading its modules, so each hive that a test starts reads them from what the ones before it compiled. It isn't in the home folder, since tests look at what that holds.
 const compiled = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-compiled-")));
@@ -1000,7 +1005,7 @@ export function subagentEvent(id: string, description: string | undefined, type:
   return `${JSON.stringify({ type, message: { content }, parent_tool_use_id: id, agent_id: `task-${id}`, task_description: description })}\n`;
 }
 
-/** The test factory, for a test that needs some factory to run a card through, so that a change to one that hive ships doesn't break it. A card that starts through a space's `factory: default` goes through DEFAULT instead. */
+/** The test factory, for a test that needs some factory to run a card through, so that a change to one that hive ships doesn't break it. A card that starts through a space's `factory: default` goes through what DEFAULT expands to instead, which here has the same steps, workers and prompts. */
 export const FACTORY = path.join(import.meta.dirname, "fixture/factory");
 
 /** A copy of the test factory, for a test to change. */
@@ -1032,10 +1037,10 @@ export function swap(folder: string, file: string, from: string, to: string): vo
 /** Who can read, write and open a file or folder, such as 0o600. */
 export const modeOf = (file: string) => statSync(file).mode & 0o777;
 
-/** The default factory that hive ships, which a space's `factory: default` leads to, for a test to compare with. */
+/** The default factory that hive ships, which a space's `factory: default` leads to, for a test to compare with. It extends an import, so a run through it has this in `from`. What it imports is a copy of the test factory here, as fetchShipped puts it. */
 export const DEFAULT = path.join(import.meta.dirname, "../factories/default");
 
-/** The other factory that hive ships, which shares no step or worker name with the default one. */
+/** The other factory that hive ships. In the tests it has the steps of the test factory too, but its workers are writer and editor. */
 export const DOCS = path.join(import.meta.dirname, "../factories/docs");
 
 /** A run through the test factory that nothing has happened in yet. */

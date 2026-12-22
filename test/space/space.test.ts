@@ -6,6 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { expanded } from "../../src/factory/expand.ts";
 import { graphOf, readFactory } from "../../src/factory/factory.ts";
 import { factoryOf, hasSeveralRepos, reposOfSpaces } from "../../src/space/space.ts";
 import { git } from "../../src/git/git.ts";
@@ -158,7 +159,10 @@ for (const [what, factories, ...named] of LOOKUP) {
       const whose = own ? "the space acme's" : "hive's";
       assert.ok(stdout.startsWith(`The card runs in ${checkout}-worktrees/card-${i}, on the branch card/card-${i}, through ${whose} factory ${name}.\n`), stdout);
       started.push([path.join(`${checkout}-worktrees`, `card-${i}`), factory]);
-      for (const [folder, factory] of started) assert.equal(readRun(folder)!.factory, factory);
+      for (const [folder, factory] of started) {
+        const run = readRun(folder)!;
+        assert.equal(run.from ?? run.factory, factory); // hive's own extend an import, so a run has them in `from`, and the space's here extend nothing.
+      }
     }
   });
 }
@@ -173,7 +177,7 @@ test("hive run from the folder of a space with one repo starts the card in that 
   assert.ok(stdout.includes(`\n  cd "${folder}"\n`), stdout);
   assert.equal(git(folder, "branch", "--show-current"), "card/a-card");
   assert.deepEqual(claude.calls().map(({ cwd }) => cwd), [folder]);
-  assert.equal(readRun(folder)!.factory, DEFAULT);
+  assert.equal(readRun(folder)!.from, DEFAULT);
 });
 
 for (const [runs, dot] of [[false, false], [true, false], [true, true]] as const) {
@@ -277,7 +281,7 @@ const usable = (folder: string, whose: "space" | "hive", used: boolean, hides = 
   called: whose === "hive" ? `hive's factory ${path.basename(folder)}` : `the space acme's factory ${path.basename(folder)}`,
   used,
   ...(hides ? { hides: true } : {}),
-  graph: graphOf(readFactory(folder)),
+  graph: graphOf(readFactory(expanded(folder))),
 });
 
 /** What it says of the factories that hive ships, when the space uses the one in the folder `used`, if any. */
