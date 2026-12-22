@@ -6,13 +6,16 @@ import { execFile, execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { HiveError } from "../error.ts";
 import { read } from "../files.ts";
+import { checkListing, checkPlace } from "./place.ts";
 
-/** The checkout that `folder` is in, or null when it isn't in one. */
+/** The checkout that `folder` is in, or null when it isn't in one. Throws, as git does, when it is in a worktree whose .git was replaced. */
 export function checkoutOf(folder: string): string | null {
   try {
     return git(folder, "rev-parse", "--show-toplevel");
-  } catch {
+  } catch (error) {
+    if (error instanceof HiveError) throw error;
     return null;
   }
 }
@@ -108,7 +111,12 @@ function withoutHooks(printed: string): string[] {
  * hooks are turned off nowhere else. A status or a diff that looks at a worktree,
  * or at what a pull request changes, is to have --ignore-submodules=dirty, which
  * still sees a submodule at another commit, whatever the repo's settings say,
- * but starts no git inside it, and so sees no edits there.
+ * but starts no git inside it, and so sees no edits there. In a worktree that
+ * hive made and that no longer leads to its own git folders, it starts no git, and
+ * throws a HiveError, as checkPlace says. So does each function here that runs git.
+ * A git that lists, makes or removes a worktree, deletes a branch or fetches goes
+ * through all of the repo's worktrees. While one of them keeps it from that, it
+ * isn't started either, as checkListing says.
  */
 export function git(folder: string, ...args: string[]): string {
   return gitWith(folder, {}, args);
@@ -144,11 +152,19 @@ interface Raw {
 
 /** Runs git as git does, but gives back all that it printed, with the space at its ends. */
 export function gitRaw(folder: string, { input, env, ...limits }: Raw, ...args: string[]): string {
+  checkPlace(folder); // First, since hooksOff starts a git too.
+  if (goesThroughAll(args)) checkListing(folder);
   return execFileSync("git", [...ALWAYS, ...hooksOff(folder, args), ...args], { ...limits, cwd: folder, encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"], env: { ...process.env, ...env, [OFF]: "false" } });
+}
+
+/** Whether a git with `args` goes through all of the repo's worktrees. A fetch does, to see which commits are here already. */
+function goesThroughAll(args: string[]): boolean {
+  return args[0] === "worktree" || args[0] === "fetch" || (args[0] === "branch" && args.includes("-D"));
 }
 
 /** The value of `setting` for a git in `folder` with the environment `env`, or undefined when that git gives none. `how` has options of `git config`. This git gets nothing of ALWAYS, whose settings would be the answer. It only reads git's settings, and so runs no hook and no core.fsmonitor. */
 export function settingOf(folder: string, env: NodeJS.ProcessEnv, setting: string, ...how: string[]): string | undefined {
+  checkPlace(folder);
   try {
     return execFileSync("git", ["config", "--null", ...how, "--get", setting], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env }).replace(/\0$/, "");
   } catch (error) {
@@ -181,6 +197,8 @@ async function hooksOffAside(folder: string, limits: { timeout?: number; signal?
 
 /** Runs git as gitRaw does, without holding up what else this process does. It is stopped after `timeout` milliseconds, or on `signal`. */
 export async function gitAside(folder: string, limits: { timeout?: number; signal?: AbortSignal }, ...args: string[]): Promise<string> {
+  checkPlace(folder);
+  if (goesThroughAll(args)) checkListing(folder);
   const off = await hooksOffAside(folder, limits, args);
   return (await promisify(execFile)("git", [...ALWAYS, ...off, ...args], { ...limits, cwd: folder, env: { ...process.env, [OFF]: "false" } })).stdout;
 }
@@ -189,13 +207,13 @@ function gitWith(folder: string, env: Record<string, string>, args: string[], ti
   return gitRaw(folder, { env, timeout }, ...args).trim();
 }
 
-/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, gave no answer, so that is an error and not a no. */
+/** Whether a git command succeeds. One that a signal ended, as by Ctrl-C, or that hive didn't start, since the worktree's .git was replaced, gave no answer, so that is an error and not a no. */
 export function works(folder: string, ...args: string[]): boolean {
   try {
     git(folder, ...args);
     return true;
   } catch (error) {
-    if ((error as { signal?: string | null }).signal) throw error;
+    if (error instanceof HiveError || (error as { signal?: string | null }).signal) throw error;
     return false;
   }
 }

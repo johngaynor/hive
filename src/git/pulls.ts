@@ -9,6 +9,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { HiveError, saidBy } from "../error.ts";
+import { checkPlace } from "./place.ts";
 import type { Worktree } from "./worktree.ts";
 
 export interface Pull {
@@ -257,8 +258,9 @@ async function ask<T>(folder: string, nothing: RegExp, ...args: string[]): Promi
   }
 }
 
-/** Runs gh, and gives back what it printed. */
+/** Runs gh, and gives back what it printed. It runs git in `folder` itself, so it isn't started where hive's own git wouldn't be. */
 async function gh(folder: string, ...args: string[]): Promise<string> {
+  checkPlace(folder);
   try {
     return (await promisify(execFile)("gh", args, { cwd: folder, maxBuffer: Infinity })).stdout;
   } catch (error) {

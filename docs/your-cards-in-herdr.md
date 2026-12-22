@@ -17,6 +17,8 @@ The panel is for one repo: that of the terminal you are in, or else of another t
 - **The space's folder is itself in a git checkout,** as when you keep `~/.hive` in git. That checkout is then the repo of the folder.
 - **hive can't use the space,** since it can't follow one of its links or read its `repos/`, as said below. With no terminal in a repo, the panel says why.
 
+A terminal in a worktree in which [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do), since its `.git` leads elsewhere than hive noted, is passed over, and the panel goes by the next of these. With no other, it has no cards, and says why.
+
 **In the folder of a space with several repos, Agents and the Dashboard have the cards of all of them,** wherever the Herdr space's terminals are, but for the two cases above. They are in the same order as one repo's, by status and then the newest first, whichever repo each is in, and each has a tag with its repo's name before its title. That is the name of the repo's link in the space's `repos/`, and Search in Agents finds it too. Whatever else here goes by the cards of the repo you are in, such as the count of the Dashboard's tab, how many agents are working, the bees and the cards in the Factories chart, goes by the cards of all of them there. The Factories tab has that space first, as it has the space of the repo you are in.
 
 **Dependencies and Issues have the issues of every repo there,** those with the label `Space/<space>` and those with no `Space` label, as in a repo:
@@ -40,7 +42,7 @@ The **All spaces** tab has the cards of all the repos of such a space too, which
 
 To have the panel of one of the repos, open a Herdr space whose folder is that repo's. A terminal in the repo doesn't change a panel that is for the whole space. With no terminal in a repo, a space whose one repo is linked twice has no cards, and says why, also when it has other repos that git can't open.
 
-**When the cards of one of several repos can't be read, Agents and the Dashboard still have those of the others,** and over them a line in red names that repo and says why, such as `Couldn't read the cards of web: fatal: detected dubious ownership …`. So does a repo that git can't open. When only one other is left, the panel is as that of a space with one repo, and has that line only with no terminal in a repo. A link with no repo behind it gets no such line.
+**When the cards of one of several repos can't be read, Agents and the Dashboard still have those of the others,** and over them a line in red names that repo and says why, such as `Couldn't read the cards of web: fatal: detected dubious ownership …`. So does a repo that git can't open, and a link to a worktree in which [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do). When only one other is left, the panel is as that of a space with one repo, and has that line only with no terminal in a repo. A link with no repo behind it gets no such line.
 
 One link that hive can't follow, such as one that leads to itself or into a folder that you may not search, stops it from using the space at all. With no terminal in a repo, Agents and the Dashboard then have no cards of any of its repos, and say only why: `hive can't read your spaces, …`. With one, they have the cards of that repo, and say nothing of the space. The same goes for a `repos/` that hive can't read.
 
@@ -81,7 +83,7 @@ Click a **Stuck** card in Agents to go to it in the Dashboard, where it then com
 - **A box and Send,** for what the step is to do differently. Send runs `hive answer` with it in a new tab in the background, as it does for a question, and only one of Send and Resume can be on its way at a time. If it can't be sent, or hive hasn't taken it after about 20 seconds, the Dashboard says why, and keeps what you typed. A card that has been broken down, and waits only for its worktree to be cleared away, has Resume and no box.
 - **Open a terminal,** which goes to a shell in the card's folder: that of the card's own tab when it waits at its prompt there, or else a new one.
 
-A card whose run or factory can't be read has only Open a terminal, since there is nothing to resume or answer. While a card runs whose run [something other than hive changed or removed](what-an-agent-can-do.md#what-an-agent-can-do), it is **Working**, with Stop, and the line under its title says what is wrong. One whose start was cut off also has the commands that clear it away, for you to copy.
+A card whose run or factory can't be read has only Open a terminal, since there is nothing to resume or answer. While a card runs whose run [something other than hive changed or removed](what-an-agent-can-do.md#what-an-agent-can-do), it is **Working**, with Stop, and the line under its title says what is wrong. But a card in whose worktree [hive runs no git](what-an-agent-can-do.md#what-an-agent-can-do) is **Stuck**, with no Stop, also while it runs, until you have put that right. One whose start was cut off also has the commands that clear it away, for you to copy.
 
 After the cards, the same list has what `hive watch` says needs you that isn't a card:
 

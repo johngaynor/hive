@@ -44,7 +44,7 @@ The code that decides what a card or a routine does next goes in `src/card/` or 
 These need all the tests, and `hive test --changed` runs them all for these by itself:
 
 - Every file at the root of `src/` but `src/cli.ts`, which are `src/error.ts`, `src/files.ts`, `src/launchd.ts`, `src/lock.ts`, `src/node.ts`, `src/plain.ts` and `src/systemd.ts`. Nearly all of hive uses them. They import only each other, and `test/imports.test.ts` fails when one imports from a folder of `src/`.
-- `src/git/git.ts`, which runs git, `src/git/worktree.ts`, `src/git/code.ts`, which tells which commit hive's checkout is at, and `src/card/log.ts`, the log of the steps that cards run. Nearly all of hive uses them too.
+- `src/git/git.ts`, which runs git, `src/git/place.ts`, which refuses to where a worktree's `.git` was replaced, `src/git/worktree.ts`, `src/git/code.ts`, which tells which commit hive's checkout is at, and `src/card/log.ts`, the log of the steps that cards run. Nearly all of hive uses them too.
 - `test/run.sh`, `test/run.ts`, `test/count.ts`, `test/report.ts` and every other helper at the root of `test/` whose name doesn't end in `.test.ts`.
 - Every file under `test/fixture/`, which holds [the test factory](docs/tests.md#the-factory-that-hives-own-tests-use) that many of hive's own tests run cards through.
 - `package.json`, `package-lock.json` and `justfile`.

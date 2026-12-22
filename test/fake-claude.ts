@@ -12,6 +12,8 @@ import { pathToFileURL } from "node:url";
 import { readDid } from "../src/card/log.ts";
 import { PATIENCE } from "../src/git/origin.ts";
 import { git } from "../src/git/git.ts";
+import { makeWorktree } from "../src/git/worktree.ts";
+import { HiveError } from "../src/error.ts";
 import type { CaseCard, Run, Slice } from "../src/card/run-types.ts";
 import "./leftovers.ts";
 
@@ -925,6 +927,25 @@ export function linkSecondRepo(t: TestContext, space: string, checkout: string):
   const other = clonedRepo(t, { space: false }).checkout;
   symlinkSync(other, path.join(space, "repos/api"));
   return [other, checkout];
+}
+
+/** Has `link`, in a space's repos/, lead to a card's worktree of another repo, whose .git is gone. */
+export function linkLost(t: TestContext, link: string): void {
+  const { folder } = makeWorktree(clonedRepo(t, { space: false }).checkout, "A lost card");
+  rmSync(path.join(folder, ".git"));
+  rmSync(link, { force: true });
+  symlinkSync(folder, link);
+}
+
+/** What hive says as it refuses to run git in `folder`. */
+export function whyRefused(folder: string): string {
+  try {
+    git(folder, "status");
+  } catch (error) {
+    if (error instanceof HiveError) return error.message;
+    throw error;
+  }
+  throw new Error(`hive runs git in ${folder}`);
 }
 
 /** A clonedRepo that is hive's own: it has a copy of this hive in it, which can be run from the checkout. */
