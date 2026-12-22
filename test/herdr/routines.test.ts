@@ -176,15 +176,19 @@ test("in the folder of a space with two repos, the Routines tab has a row with S
   }
 });
 
-/** Each row is where a routine is started, what the panel read there, the row whose Start is clicked, what that adds to hive do, the folder it runs in, and the rows that can still be started meanwhile. */
-const START_ON: [where: string, seen: object, clicked: string, args: string[], folder: string, others: string[]][] = [
-  ["a repo", SEEN, "flaky-tests", ["flaky-tests"], "/code/api", ["security"]],
-  ["the second of two repos of a space", SEEN_ACROSS, "web flaky-tests", ["--repo", "web", "flaky-tests"], "/s", ["api flaky-tests", "web security", "api security"]],
+/** Each row is where a routine is started, what the panel read there, the row whose Start is clicked, what that adds to hive do, the folder it runs in, the rows that can still be started meanwhile, where its Start says that it runs, and what the panel reads in another space that has a row of the same name. */
+const START_ON: [where: string, seen: object, clicked: string, args: string[], folder: string, others: string[], on: string, elsewhere: object][] = [
+  ["a repo", SEEN, "flaky-tests", ["flaky-tests"], "/code/api", ["security"], "here", { ...SEEN, repo: "/code/web", space: "s2" }],
+  [
+    "the second of two repos of a space", SEEN_ACROSS, "web flaky-tests", ["--repo", "web", "flaky-tests"], "/s", ["api flaky-tests", "web security", "api security"], "on web",
+    { ...SEEN_ACROSS, across: { ...SEVERAL.across, folder: "/other" }, space: "s2" },
+  ],
 ];
-for (const [where, seen, clicked, args, folder, others] of START_ON) {
+for (const [where, seen, clicked, args, folder, others, on, elsewhere] of START_ON) {
   test(`Start on a routine of ${where} runs hive do ${args.join(" ")} once in ${folder}, however often it is clicked, and can be pressed again once that has ended, or says why in red when it failed`, async () => {
     const { draw, can, says } = await routinesTab(seen);
     const before = draw();
+    assert.equal(before.ids.get(`routine-start-${clicked}`).tip, `Run hive do for it ${on}, as a chat does, so that it runs on by itself`);
     const cxs = [context(), context()];
     for (const cx of cxs) {
       before.ids.get(`routine-start-${clicked}`).click({}, cx); // The second can come before the button is drawn as dimmed.
@@ -204,6 +208,9 @@ for (const [where, seen, clicked, args, folder, others] of START_ON) {
     await settled();
     assert.deepEqual([can(clicked), says(clicked)], [true, [{ text: NO_ORIGIN, color: "ansi1" }]]);
     for (const other of others) assert.deepEqual(says(other), [], `${other} says nothing of it`);
+
+    Object.assign(world, { space: "s2", kept: { ...world.kept, "hive-seen": elsewhere } });
+    assert.deepEqual([can(clicked), says(clicked)], [true, []], "nor does the row of the same name in another space");
   });
 }
 

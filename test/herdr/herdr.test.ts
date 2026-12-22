@@ -1341,16 +1341,18 @@ test("from the folder of a space with two repos, the panel has the routines that
 test("from the folder of a space with several repos, the panel has where a routine's card goes by each repo's own hive.yaml on origin's default branch, as last fetched", (t) => {
   const own = clonedRepo(t);
   const space = ownSpaceFolder(own.checkout);
-  const [github, none] = [clonedRepo(t, { space: false }), clonedRepo(t, { space: false })];
+  const [github, unusable, none] = [clonedRepo(t, { space: false }), clonedRepo(t, { space: false }), clonedRepo(t, { space: false })];
   symlinkSync(github.checkout, path.join(space, "repos/api"));
+  symlinkSync(unusable.checkout, path.join(space, "repos/docs"));
   symlinkSync(none.checkout, path.join(space, "repos/web"));
   own.commitToOrigin("hive.yaml", "issues: LAB\n");
   github.commitToOrigin("hive.yaml", "issues: github\n");
-  for (const { checkout } of [own, github, none]) git(checkout, "fetch", "--quiet", "origin");
+  unusable.commitToOrigin("hive.yaml", "issues: lab\n");
+  for (const { checkout } of [own, github, unusable, none]) git(checkout, "fetch", "--quiet", "origin");
   const { can, issues } = printed<{ routines: RoutinesHere }>(space).routines;
   const places = Object.fromEntries(can.map(({ repo, issues }) => [repo, issues]));
-  assert.deepEqual(places, { api: "github", [path.basename(path.dirname(own.checkout))]: "LAB", web: null });
-  assert.equal(can.length, 3 * CAN.length);
+  assert.deepEqual(places, { api: "github", docs: null, [path.basename(path.dirname(own.checkout))]: "LAB", web: null });
+  assert.equal(can.length, 4 * CAN.length);
   assert.equal(issues, null, "there is no one place for all");
 });
 
@@ -1508,7 +1510,10 @@ for (const [what, make, unread, has, shut] of UNREAD_ROUTINES) {
     const undo = make(t, api, space);
     try {
       const { routines } = printed<{ routines: RoutinesHere }>(space);
-      const ended = has(path.basename(path.dirname(checkout)));
+      const name = path.basename(path.dirname(checkout));
+      const ended = has(name);
+      const toStart = ended[0]![1] === undefined ? [undefined] : ["api", name]; // Each that git opens, by name only when there are several.
+      assert.deepEqual(routines.can.map((routine) => [routine.repo, routine.name]), toStart.flatMap((repo) => CAN.map((routine) => [repo, routine.name])), "all can be started on each repo that git opens");
       assert.deepEqual(routines.ended.map(({ id, repo }) => (repo === undefined ? [id] : [id, repo])), ended);
       assert.deepEqual(routines.running.map((routine) => [routine.pid, routine.repo]), [...(shut ? [] : [[ofApi, "api"]]), [ofOwn, ended[0]![1]]]);
       assert.deepEqual(routines.unread.map(({ name }) => name), unread.map(([name]) => name));
