@@ -204,8 +204,12 @@ for (const [name, what, text, says, why, runs] of UNREADABLE) {
     mkdirSync(text === null ? file : path.dirname(file), { recursive: true });
     if (text !== null) writeFileSync(file, text);
     if (runs) {
+      const [since, heard] = [Date.now() - 180_000, Date.now() - 60_000];
+      mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
+      writeFileSync(path.join(home, ".hive/dispatcher/prices"), "60 mini\n");
+      writeFileSync(path.join(home, ".hive/dispatcher/up"), JSON.stringify([{ name: "mini", since, heard, price: 60, from: since, before: 0 }]));
       await dispatcherIn(home);
-      assert.notEqual(await standsHere(), null, "the dispatcher runs");
+      assert.equal((await standsHere())?.rentedCost?.week.toFixed(2), "2.00", "the dispatcher runs, and goes on from the times that were saved");
     }
     assert.deepEqual(await machine("price"), { status: 1, stdout: "", stderr: `${says} ${file}: ${why}\n` });
   });

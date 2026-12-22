@@ -11,7 +11,7 @@ import type { TestContext } from "node:test";
 import { HOST, PROTOCOL, ask } from "../../src/runner/reach.ts";
 import type { WorkerState } from "../../src/runner/reach.ts";
 import { costAt, costOf, openTimes, savedAt, savedTimes, timesAt } from "../../src/runner/rented.ts";
-import type { Stretch, UpTime } from "../../src/runner/rented.ts";
+import type { Stretch, Times, UpTime } from "../../src/runner/rented.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { AGAIN, LIMIT, NAMED, dispatchHere, hasBegun, letEnd, otherComputer, ownHome, startNamed, startWorker, tokenOf, until } from "../dispatching.ts";
 import type { Computer, Named, Working } from "../dispatching.ts";
@@ -138,31 +138,44 @@ anyTest("a dispatcher that was killed between adding a line and saving the times
   assert.equal(Number(again.cost(12_000).week.toFixed(6)), 0.3);
 });
 
-/** Each row is since when no one can read or write the file of what the machines cost, which is until a minute after mini connected or from then on, and the lines that mini has once the file can be written again. */
-const IN_THE_WAY: [when: string, isAtStart: boolean, lines: Line[]][] = [
-  ["can't be read when the dispatcher starts", true, [[0, 1, 60, 1], [1, 2, 120, 2]]],
-  ["can't be written when a time ends", false, [[1, 2, 120, 2]]],
+/**
+ * mini costs $60 an hour for a minute, and then $120 for one. Each row is the files that no one can read or write, by
+ * their names in ~/.hive, and whether that is only until the price changes, or from then on until the dispatcher has
+ * stopped. Then come the lines that mini has once the next dispatcher ran, and what that one says that mini cost.
+ */
+const IN_THE_WAY: [when: string, files: string[], isAtStart: boolean, lines: Line[], next: number][] = [
+  ["can't be read when the dispatcher starts", ["rented.jsonl"], true, [[0, 1, 60, 1], [1, 2, 120, 2]], 3],
+  ["can't be written when a time ends", ["rented.jsonl"], false, [[1, 2, 120, 2]], 2],
+  ["can't be written when a time ends, and nor can the times", ["rented.jsonl", "dispatcher/up.new"], false, [[0, 1, 60, 1], [1, 2, 120, 2]], 3],
 ];
 
-for (const [when, isAtStart, lines] of IN_THE_WAY) {
-  anyTest(`a file of what the rented machines cost that ${when} doesn't end the dispatcher, which counts what ends from then on`, (t) => {
+for (const [when, files, isAtStart, lines, next] of IN_THE_WAY) {
+  anyTest(`a file of what the rented machines cost that ${when} doesn't end the dispatcher, which counts all of mini's time, and the next one counts $${next}`, (t) => {
     const home = ownHome(t, "exit 0");
     mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
-    const file = path.join(home, ".hive/rented.jsonl");
-    if (isAtStart) mkdirSync(file); // Which no one can read or write as a file, not even root.
+    const block = () => files.forEach((name) => mkdirSync(path.join(home, ".hive", name))); // A folder, which no one can read or write as a file, not even root.
+    const free = () => files.forEach((name) => rmSync(path.join(home, ".hive", name), { recursive: true }));
+    const look = (times: Times, minute: number, price: number) => times.look(minute * MINUTE, ["mini"], () => price);
+    const weekOf = (times: Times) => Number(times.cost(2 * MINUTE).week.toFixed(6));
+    look(openTimes(), 0, 60); // By an earlier dispatcher, whose times this one goes on from.
+    if (isAtStart) block();
     const times = openTimes();
-    const look = (minute: number, price: number) => times.look(minute * MINUTE, ["mini"], () => price);
-    look(0, 60);
-    look(1, 60);
-    if (isAtStart) rmSync(file, { recursive: true });
-    else mkdirSync(file);
-    look(1, 120);
-    look(2, 120);
-    assert.equal(Number(times.cost(2 * MINUTE).week.toFixed(6)), 3);
-    if (!isAtStart) rmSync(file, { recursive: true });
-    look(2, 60);
+    look(times, 1, 60);
+    if (isAtStart) free();
+    else block();
+    look(times, 1, 120);
+    look(times, 2, 120);
+    assert.equal(weekOf(times), 3);
+    assert.equal(times.of("mini")!.since, 0);
+    times.keep(); // As it does when it stops.
+    if (!isAtStart) free();
+
+    const after = openTimes();
+    look(after, 2, 120);
+    assert.equal(weekOf(after), next);
+    look(after, 2, 60);
     assert.deepEqual(linesOf(home), lines);
-    assert.equal(Number(times.cost(2 * MINUTE).week.toFixed(6)), 3);
+    assert.equal(weekOf(after), next);
   });
 }
 
