@@ -255,6 +255,8 @@ export interface State {
   rentedCost?: RentedCost | undefined;
   /** How it rents machines at AWS by itself. A dispatcher of an older hive leaves it out. */
   renting?: RentingState | undefined;
+  /** The level at which it rents them, such as max. A dispatcher of an older hive leaves it out. */
+  level?: string | undefined;
 }
 
 /** How the dispatcher rents machines at AWS by itself. */

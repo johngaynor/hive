@@ -215,6 +215,11 @@ Each line has the machine's name, its kind, whether it is spot or on demand, sin
 
 `hive rent up` rents a machine, and `hive rent up 3` rents three. It prints a line for each as soon as it is launched, such as `Rented rent-3, a c8g.2xlarge on spot at $0.16 an hour. It takes runs in a minute or two.` Each machine gets the lowest name of `rent-1` to `rent-32` that no rented machine and no connected worker has. Before the launch, hive puts it in [tier](#put-it-in-a-higher-tier) 4 and gives it [its price](tests.md#what-rented-machines-cost).
 
+**A new machine isn't switched off or held just because the last one of its name was,** since it is another computer. Before the launch, hive takes the name out of the files of the machines that are [switched off and held](tests.md#running-the-tests-on-other-machines), as `hive machine on` does. It says so before the line for the machine, with both lines when both were so, and with none when neither was:
+
+- `rent-3 was switched off for test runs, and is switched on for the new machine.`
+- `rent-3 was held, since runs had failed on it before any test started, and is free for the new machine.`
+
 It launches from the first of these launch templates that AWS has room for. [Make them](#make-an-image) once, by hand, in the region that `aws` uses:
 
 | Launch template | Machine | Bought as | Price an hour |
@@ -226,7 +231,7 @@ It launches from the first of these launch templates that AWS has room for. [Mak
 **`hive-rent-x86_64-on-demand` differs from `hive-rent-x86_64` in one thing:** it has no `InstanceMarketOptions`. The prices are fixed in hive, which doesn't read the real spot price.
 
 - **It goes on to the next template only when AWS has no room for the machine or the spot quota is used up.** A template that isn't there is skipped, and hive says so. When AWS refuses for any other reason, hive tries no other template.
-- **When no template gives a machine,** it ends with 1, says what AWS said to each that it tried, and takes the machine's price away again. It then rents no more, and those that it rented before stay.
+- **When no template gives a machine,** it ends with 1, says what AWS said to each that it tried, and takes the machine's price away again. The name stays switched on and not held. It then rents no more, and those that it rented before stay.
 - **hive rents 32 machines at most.** With more in all, it rents none and ends with 1.
 - **When something else goes wrong before the launch,** such as a dispatcher that runs but can't answer or a file in `~/.hive/dispatcher` that can't be read, it ends with 1 and takes away a price that it gave the machine. It says what went wrong, after what AWS said to any template before, and says so when the price may still be there.
 - **When `aws` gives no answer to a launch in 2 minutes, or one that hive can't read,** the machine may be there or not. hive then ends with 1 and leaves the price, so look with `hive rent` before you rent again.
@@ -298,6 +303,7 @@ hive rent level max --for 2h
 - **It launches up to 8 machines at the same time,** from the dispatcher's next look on. Runs are given out meanwhile. No more are launched once the time is over or you set another level.
 - **No machine is given back for being idle** while the level holds. One with no worker connected for 10 minutes is still terminated, and another one is rented in its place.
 - **A machine that AWS refuses or takes back is tried again once a minute,** and the others are rented meanwhile. When AWS refuses several for the same reason, the dispatcher says it once. A machine that you give back by hand is rented again after a minute too.
+- **A run of all the tests goes as up to 8 [shards](tests.md#taking-turns-with-the-tests),** one for each idle machine, in a repo whose `hive.yaml` has `test-shards`, also when that is lower. A higher one holds as it is. A repo with no `test-shards` isn't split. The run still goes as one when a run waits or fewer than 2 machines are idle.
 - **When the time is over,** the level before holds again, and gives the machines back by its own rules.
 
 **It is `off` until you set another level,** and the dispatcher then rents nothing. The level is kept in `~/.hive/dispatcher/rent-level`, so it holds when the dispatcher starts again. When that file can't be read or has no level in it, the dispatcher says so and stays at the level that it had, which is `off` when it has just started.

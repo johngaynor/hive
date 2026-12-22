@@ -299,6 +299,32 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ]),
   ...([
+    ["with test-shards: 4 at max while 8 machines are idle goes as 8 shards", 4, "max", 8, 8, "The tests run as 8 shards, the most at the level max, and what they print shows once all have ended."],
+    ["with test-shards: 4 at max while 9 machines are idle goes as no more than 8 shards", 4, "max", 9, 8, "The tests run as 8 shards, the most at the level max, and what they print shows once all have ended."],
+    ["with test-shards: 4 at max while 5 machines are idle goes as 5 shards", 4, "max", 5, 5, "The tests run as 5 shards, one for each machine that is free, and what they print shows once all have ended."],
+    ["with test-shards: 10 at max while 10 machines are idle goes as the 10 shards that hive.yaml says", 10, "max", 10, 10, "The tests run as 10 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
+    ["with test-shards: 4 at max while 1 machine is idle goes as one", 4, "max", 1, 0, "The tests run as one, since fewer than 2 machines are free."],
+    ["with test-shards: 4 at max while a run waits goes as one", 4, "max", 0, 0, "The tests run as one, since 1 run waits for a machine."],
+    ["with no test-shards at max while 8 machines are idle goes as one", undefined, "max", 8, 0, null],
+    ["with test-shards: 4 at low while 8 machines are idle goes as the 4 shards that hive.yaml says", 4, "low", 8, 4, "The tests run as 4 shards, as the repo's hive.yaml says, and what they print shows once all have ended."],
+  ] as [what: string, testShards: number | undefined, level: string, idle: number, shards: number, says: string | null][]).map(([what, testShards, level, idle, shards, says]): (typeof SCENES)[number] => [
+    `a run of all the tests ${what}`,
+    "off",
+    async (scene, t) => {
+      await setLevel(level, "2h"); // The clock stands still, so the dispatcher rents none.
+      const mini = idle === 0 ? await busyMini(scene) : null; // With none idle, a run waits.
+      if (mini !== null) await scene.handsIn("a");
+      for (const name of names(idle)) (await scene.works(`ubuntu@${name}`)).passAll();
+      const run = startTest(t, repoWithFile(t, testShards).checkout);
+      if (mini !== null) await until("hive test says how the tests run", () => run.said().includes("The tests run as "));
+      mini?.passAll();
+      assert.equal(await run.ended, 0, run.said());
+      assert.deepEqual(run.said().match(/^The tests run as .*$/gm), says === null ? null : [says]);
+      const passed = run.said().match(/^Shard \d+ of \d+ passed on /gm) ?? [];
+      assert.deepEqual(sorted(passed), sorted(Array.from({ length: shards }, (_, i) => `Shard ${i + 1} of ${shards} passed on `)));
+    },
+  ]),
+  ...([
     ["since the dispatcher started", () => writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n0.16 ubuntu@rent-2\n"), false],
     ["since the dispatcher started, and the file of the prices can't be read", () => mkdirSync(dispatcherFile("prices")), false],
     ["after it had listed the machines", () => {}, true], // They have no price, so only that list tells of them.
@@ -371,6 +397,24 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await until("it has a shard", () => rented.has() !== null);
       await look();
       await look();
+      await look();
+      assert.deepEqual(cloud.launched(), ["rent-1"]);
+    },
+  ],
+  [
+    "a machine that is rented under a name that was left switched off takes the waiting run, and no second one is rented for it",
+    "low",
+    async (scene) => {
+      const { cloud, here, look, works, handsIn } = scene;
+      await busyMini(scene);
+      writeFileSync(dispatcherFile("off"), "this Mac\nubuntu@rent-1\n");
+      await handsIn("a");
+      for (let i = 0; i < 3; i++) await look();
+      assert.deepEqual(cloud.launched(), ["rent-1"]);
+      assert.match(here.said(), /^rent-1 was switched off for test runs, and is switched on for the new machine\.\n[^]*^Rented rent-1, /m);
+      assert.equal(readFileSync(dispatcherFile("off"), "utf8"), "this Mac\n");
+      const machine = await works("ubuntu@rent-1");
+      await until("rent-1 has the run", () => machine.has() !== null);
       await look();
       assert.deepEqual(cloud.launched(), ["rent-1"]);
     },

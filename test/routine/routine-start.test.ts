@@ -67,8 +67,8 @@ for (const [what, place, has, says, { made: printedOf, makes, state, moved, move
     assert.equal(made.variables.state, state);
     assert.deepEqual(made.variables.labels, labels);
     assert.deepEqual(asked().filter(({ query }) => query.includes("issueUpdate(")).map(({ variables }) => variables), moves);
-    const { start, factory, handoffs } = readRun(folder)!;
-    assert.deepEqual([start, factory, handoffs], ["research", DEFAULT, []]);
+    const { start, from, handoffs } = readRun(folder)!;
+    assert.deepEqual([start, from, handoffs], ["research", DEFAULT, []]);
     assert.deepEqual(endedIn(checkout).card, { what: "made", issue: ISSUES[place] });
 
     finish();
