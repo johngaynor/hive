@@ -2,7 +2,7 @@
 
 A Linux machine that you rent can take test runs from [the dispatcher](tests.md#taking-turns-with-the-tests), as [any other machine](tests.md#running-the-tests-on-other-machines) can. In a higher tier than your own machines, it gets only the runs that they have no room for.
 
-**It costs money for as long as it runs, and nothing stops it by itself,** also when no tests run. So [give it back](#give-it-back) when you are done. [What rented machines cost](tests.md#what-rented-machines-cost) says how to give it its price in hive.
+**It costs money for as long as it runs,** also when no tests run. So [give it back](#give-it-back) when you are done. A machine [from an image](#make-an-image) that you forget [ends itself](#when-a-machine-ends-itself) after 12 hours, or after 30 minutes without the dispatcher. One that you set up by hand runs until you give it back. [What rented machines cost](tests.md#what-rented-machines-cost) says how to give it its price in hive.
 
 In the commands below, `<name>` is the name that you choose for the machine, such as `rent-1`, and `<user>` is your user there, which is `ubuntu` on AWS.
 
@@ -102,7 +102,7 @@ aws ec2 wait image-available --image-ids <image>
 aws ec2 terminate-instances --instance-ids <instance>
 ```
 
-**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. Make a new one when a file in `rent/` has changed: at its first boot, a machine runs the `rent/boot.sh` that the image has, and one that is out of date may fail before it updates hive. The image stays good when anything else in hive changes, since that script updates it before the worker starts.
+**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. Make a new one when a file in `rent/` has changed: at its first boot, a machine runs the `rent/boot.sh` that the image has, and one that is out of date may fail before it updates hive. The image stays good when anything else in hive changes, since that script updates it before the worker starts. A machine [ends itself](#when-a-machine-ends-itself) also when its image was made before there was a `rent/end.sh`, since the install of the worker sets it up at the first boot. If that boot fails before the install, nothing ends such a machine.
 
 **Make a launch template,** with a security group that lets nothing in but SSH from your own address:
 
@@ -110,6 +110,7 @@ aws ec2 terminate-instances --instance-ids <instance>
 aws ec2 create-launch-template --launch-template-name hive-rent-arm64 --launch-template-data '{
   "ImageId": "<image>",
   "InstanceType": "c8g.2xlarge",
+  "InstanceInitiatedShutdownBehavior": "terminate",
   "IamInstanceProfile": {"Name": "hive-rent"},
   "SecurityGroupIds": ["<security group>"],
   "InstanceMarketOptions": {
@@ -120,7 +121,14 @@ aws ec2 create-launch-template --launch-template-name hive-rent-arm64 --launch-t
 }'
 ```
 
-It asks for a spot instance that ends when AWS takes it back. The last line requires IMDSv2, and lets the machine read its own tags, which is how it finds its name.
+It asks for a spot instance that ends when AWS takes it back. `InstanceInitiatedShutdownBehavior` has a shutdown from inside the machine terminate it, which is how [it ends itself](#when-a-machine-ends-itself). The last line requires IMDSv2, and lets the machine read its own tags, which is how it finds its name.
+
+**A template that you made without `InstanceInitiatedShutdownBehavior`** needs a new version that has it. The first command makes one from the version that you use now, such as `1`, and prints its number as `VersionNumber`. The second has each launch use that one from then on:
+
+```sh
+aws ec2 create-launch-template-version --launch-template-name hive-rent-arm64 --source-version <version> --launch-template-data '{"InstanceInitiatedShutdownBehavior": "terminate"}'
+aws ec2 modify-launch-template --launch-template-name hive-rent-arm64 --default-version <new version>
+```
 
 **Launch a machine.** Its name has to be `rent-` and a number from 1, and no other machine that is up may have it. First give it [its tier](#put-it-in-a-higher-tier) and [its price](tests.md#what-rented-machines-cost), since it takes runs as soon as it is up. The `Name` tag has to be in the launch itself: a machine that boots without one starts no worker. The tag `hive-rent=yes` is what [`hive rent`](#rent-and-give-back-with-hive) finds the machine by.
 
@@ -130,7 +138,24 @@ hive machine price ubuntu@rent-1 0.16
 aws ec2 run-instances --launch-template LaunchTemplateName=hive-rent-arm64 --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=rent-1},{Key=hive-rent,Value=yes}]'
 ```
 
-**When it takes no runs,** sign in over SSH, with the key that you used for the machine that became the image. `~/.hive/rent-boot.log` there says what the boot did, and why it stopped. It tries each step for 5 minutes, but for the last, the install of the worker, which it tries once. A wrong `Name` tag, or none, stops it at once. To have it try again, run `~/projects/hive/rent/boot.sh`.
+**When it takes no runs,** sign in over SSH, with the key that you used for the machine that became the image. `~/.hive/rent-boot.log` there says what the boot did, and why it stopped. It tries each step for 5 minutes, but for the last, the install of the worker, which it tries once. A wrong `Name` tag, or none, stops it at once. To have it try again, run `~/projects/hive/rent/boot.sh`. You have until the machine has been up for 30 minutes, since it [ends itself](#when-a-machine-ends-itself) then if no worker there has reached the dispatcher. To look for longer, stop the timer, and try again with a reboot, as [below](#when-a-machine-ends-itself).
+
+## When a machine ends itself
+
+A machine [from an image](#make-an-image) looks once a minute whether it is to end, and shuts itself down with `sudo shutdown -h now` in either of these cases:
+
+- **It has been up for 12 hours.**
+- **The dispatcher hasn't answered its worker for 30 minutes,** and it has been up for 30 minutes at least. That is so when the dispatcher has stopped or can't be reached. It is also so when the machine has no worker, as after a boot that failed or had a wrong `Name` tag.
+
+**The shutdown terminates the machine,** so that it costs nothing more, since its [launch template](#make-an-image) sets `InstanceInitiatedShutdownBehavior` to `terminate`. With a template that doesn't, AWS may only stop the machine, and its disk still costs.
+
+It doesn't wait for a run that it has. The worker stops as the machine shuts down, so the run goes back in its queue.
+
+- **`~/.hive/rent-boot.log` says why,** as `This machine ends itself: it has been up for 12 hours.` or `This machine ends itself: the dispatcher hasn't answered for 30 minutes.` The log goes with the machine.
+- **`rent/boot.sh` sets this up before anything else at each boot,** as the timer `hive.rent-end.timer` of your own systemd there, which runs `rent/end.sh`. The worker keeps the time of the dispatcher's last answer in `~/.hive/answered`.
+- **To keep a machine up for longer,** such as to look at what went wrong, run `systemctl --user stop hive.rent-end.timer` there. It then runs until you give it back, or until something starts the timer again: its next boot, `rent/boot.sh` or `hive install worker`.
+- **To try again on a machine that has been up for 30 minutes,** run `sudo reboot` there, and neither of those two commands. They start the timer at once, and it can end the machine before its worker has reached the dispatcher. A reboot doesn't terminate the machine. It runs `rent/boot.sh` again, and the machine's uptime starts from 0, so its worker has another 30 minutes. That goes for the 12 hours too.
+- **The machine that became the image ends itself too** once you start it again, 30 minutes after that, since it boots as the others do. It was launched without the template, so AWS only stops it.
 
 ## Join it to Tailscale
 

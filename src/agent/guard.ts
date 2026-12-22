@@ -449,13 +449,13 @@ function kindOf(words: Word[]): Kind | null {
   return sub.text === "fetch" || sub.text === "push" ? sub.text : null;
 }
 
-/** What `isGuarded` said of each command, so that each is judged once. A command that runs another has every run of its words judged, and each of those has its own judged again, which without this grows twice as long with each word, as in `nice nice … nice`, and the guard would answer too late to refuse anything. */
+/** What `isGuarded` said of each command, so that each is judged once. A command that runs another has every run of its words judged, and each of those has its own judged again, which without this grows twice as long with each word, as in `nice nice … nice`, and the guard would answer too late. */
 const judged = new Map<string, boolean>();
 
 /** What `gitReadsOf` said of each command, by whether a command before it may have moved, so that each is read once. */
 const readsSaid = new Map<string, string | null>();
 
-/** How many characters `isGuarded` and `gitReadsOf` may still be given for the command that `judge()` is given, which it sets. A command can name commands within commands, as a wrapper of quoted words, which the guard reads again at each level, so no shape of its words could take more of the guard's time than this. Past it, `isGuarded` says yes to all, `gitReadsOf` refuses, and `judge()` refuses the command, since a guard that answers too late refuses nothing. */
+/** How many characters `isGuarded` and `gitReadsOf` may still be given for the command that `judge()` is given, which it sets. A command can name commands within commands, as a wrapper of quoted words, which the guard reads again at each level, so no shape of its words could take more of the guard's time than this. Past it, `isGuarded` says yes to all, `gitReadsOf` refuses, and `judge()` refuses the command, and says why. A guard that answers too late can't say why, and before Claude Code v2.1.295 it refuses nothing. */
 let budget = Infinity;
 
 /** What `judge()` lets the guard read again of a command of this length: a few times the command itself, and enough for every command that an agent writes. */
