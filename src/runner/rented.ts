@@ -273,9 +273,8 @@ export function openTimes(levelNow: () => string): Times {
     saved !== null &&
     saved.length === times.length &&
     saved.every((was, i) => {
-      const { name, since, heard, price, from, busy, runs, level, run } = times[i]!;
-      return was.name === name && was.since === since && was.price === price && was.from === from && was.busy === busy && was.runs === runs && was.level === level
-        && was.run?.from === run?.from && was.run?.to === run?.to && Math.abs(heard - was.heard) < SAVE;
+      const { name, since, heard, price, from, level, run } = times[i]!; // `runs` changes only with `from` or as `given` saves it, and `busy` can be told from `run` and `heard`.
+      return was.name === name && was.since === since && was.price === price && was.from === from && was.level === level && was.run?.to === run?.to && Math.abs(heard - was.heard) < SAVE;
     });
   return {
     look: (now, there, priceOf) => {

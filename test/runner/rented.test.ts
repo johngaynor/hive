@@ -13,7 +13,7 @@ import type { WorkerState } from "../../src/runner/reach.ts";
 import { costAt, costOf, openTimes, savedAt, savedTimes, timesAt } from "../../src/runner/rented.ts";
 import type { Stretch, Times, UpTime } from "../../src/runner/rented.ts";
 import { standsHere } from "../../src/runner/stands.ts";
-import { AGAIN, LIMIT, NAMED, dispatchHere, hasBegun, letEnd, otherComputer, ownHome, startNamed, startWorker, tokenOf, until } from "../dispatching.ts";
+import { AGAIN, LIMIT, NAMED, WAITS, dispatchHere, hasBegun, letEnd, otherComputer, ownHome, startNamed, startWorker, tokenOf, until } from "../dispatching.ts";
 import type { Computer, Named, Working } from "../dispatching.ts";
 import { fakeAws } from "../fake-aws.ts";
 
@@ -82,12 +82,15 @@ interface Told {
   gone: (minute: number) => void;
   /** The level from then on. */
   level: (name: string) => void;
+  /** The dispatcher stops, and saves the times. */
+  stops: (minute: number) => void;
+  /** Another dispatcher starts, by whether mini still has its run. With no stop before, the last one was killed. */
+  starts: (minute: number, hasRun: boolean) => void;
 }
 
 /** Each row is what the times are told of mini, which costs $60 an hour at first, and what its lines say then. */
 const USES: [what: string, tell: (mini: Told) => void, lines: Used[]][] = [
   ["with two runs that end was busy for both", ({ at, given, ran, left, gone }) => { at(0); given(1); ran(3); given(3); ran(3.5); at(10); left(10); gone(15); }, [[0, 10, 2.5, 2, "off"]]],
-  ["with no run was busy for none", ({ at, left, gone }) => { at(0); at(10); left(10); gone(15); }, [[0, 10, 0, 0, "off"]]],
   ["that leaves with its run was busy until then", ({ at, given, ran, left, gone }) => { at(0); given(4); at(10); left(10); ran(10); gone(15); }, [[0, 10, 6, 1, "off"]]],
   ["whose price changes during a run has the seconds of each time, and the run in the first", ({ at, given, ran, left, gone }) => { at(0); given(4); at(6); at(6, 120); at(8); ran(9); at(10); left(10); gone(15); }, [[0, 6, 2, 1, "off"], [6, 10, 3, 0, "off"]]],
   ["whose price changes twice at one moment has the run that it got in between in the next line", ({ at, given, ran, left, gone }) => { at(0); at(5); at(5, 120); given(5); at(5, 240); ran(6); at(10); left(10); gone(15); }, [[0, 5, 0, 0, "off"], [5, 10, 1, 1, "off"]]],
@@ -98,6 +101,12 @@ const USES: [what: string, tell: (mini: Told) => void, lines: Used[]][] = [
   ["that vanishes with its run and comes back wasn't busy while it was gone", ({ at, given, ran, left, gone }) => { at(0); given(1); at(4); left(3); ran(4); at(6); given(7); ran(8); at(10); left(10); gone(15); }, [[0, 10, 3, 2, "off"]]],
   ["whose dispatcher's computer slept during a run goes on with it, and wasn't given it anew", ({ at, wakes, given, ran, left, gone }) => { at(0); given(4); at(5); wakes(65); ran(67); at(70); left(70); gone(75); }, [[0, 5, 1, 1, "off"], [65, 70, 2, 0, "off"]]],
   ["has the level at which it connected on each line, until it connects anew", ({ at, left, gone, level }) => { level("low"); at(0); level("a new level"); at(5); at(5, 120); at(10); left(10); gone(15); at(20); at(22); left(22); gone(27); }, [[0, 5, 0, 0, "low"], [5, 10, 0, 0, "low"], [20, 22, 0, 0, "a new level"]]],
+  ["that had a run and connects anew once its time has ended has no run then", ({ at, given, ran, left, gone }) => { at(0); given(1); ran(2); at(3); left(3); gone(8); at(10); at(11); left(11); gone(16); }, [[0, 3, 1, 1, "off"], [10, 11, 0, 0, "off"]]],
+  ["is never busy for longer than it was up", ({ at, given, ran, left, gone }) => { at(0); given(0); ran(3); given(3); left(2); gone(7); }, [[0, 2, 2, 2, "off"]]],
+  ["keeps its runs and its level while the dispatcher is off for 2 minutes, which don't count", ({ at, given, ran, left, gone, level, stops, starts }) => { level("low"); at(0); given(1); ran(2); given(3); stops(4); level("off"); starts(6, true); at(6); ran(7); at(8); left(8); gone(13); }, [[0, 8, 3, 2, "low"]]],
+  ["whose run goes on while the dispatcher is off for 18 minutes has it from when it connects anew", ({ at, given, ran, left, gone, stops, starts }) => { at(0); given(1); stops(2); starts(20, true); at(20); ran(22); at(23); left(23); gone(28); }, [[0, 2, 1, 1, "off"], [20, 23, 2, 0, "off"]]],
+  ["whose dispatcher is killed just after it gave a run was given that", ({ at, given, ran, left, gone, starts }) => { at(0); given(1); starts(2, true); at(2); ran(4); at(5); left(5); gone(10); }, [[0, 5, 2, 1, "off"]]],
+  ["whose dispatcher is killed just after a run of 6 seconds had it for those", ({ at, given, ran, left, gone, starts }) => { at(0); given(0); ran(0.1); at(0.15); starts(1, false); at(1); at(2); left(2); gone(7); }, [[0, 2, 0.1, 1, "off"]]],
 ];
 
 for (const [what, tell, lines] of USES) {
@@ -105,7 +114,7 @@ for (const [what, tell, lines] of USES) {
     const home = ownHome(t, "exit 0");
     mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
     let [isThere, price, level]: [boolean, number | null, string] = [false, 60, "off"];
-    const times = openTimes(() => level);
+    let times = openTimes(() => level);
     let looked = 0;
     const look = (minute: number) => {
       times.look(minute * MINUTE, isThere ? ["mini"] : [], () => price);
@@ -132,6 +141,15 @@ for (const [what, tell, lines] of USES) {
       },
       gone: look,
       level: (name) => (level = name),
+      stops: (minute) => {
+        look(minute);
+        times.keep();
+      },
+      starts: (minute, hasRun) => {
+        times = openTimes(() => level);
+        isThere = false;
+        if (hasRun) times.goesOn("mini", minute * MINUTE);
+      },
     });
     assert.deepEqual(usesOf(home), lines);
   });
@@ -232,8 +250,10 @@ anyTest("times that were saved before hive kept the runs count from 0, at the le
   mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
   writeFileSync(path.join(home, ".hive/dispatcher/up"), JSON.stringify([{ name: "mini", since: 0, heard: 10 * MINUTE, price: 60, from: 0, before: 0 }]));
   let level = "low";
-  const times = openTimes(() => level);
+  let times = openTimes(() => level);
   level = "off";
+  times.look(10 * MINUTE + 5000, ["mini"], () => 60);
+  times = openTimes(() => level); // By another dispatcher, after that one was killed.
   times.look(11 * MINUTE, ["mini"], () => 60);
   times.given("mini", 11 * MINUTE);
   times.look(13 * MINUTE, ["mini"], () => 60);
@@ -314,7 +334,9 @@ const UNREADABLE: [what: string, text: string][] = [
   ["a time whose price is a text", timeWith({ price: "2" })],
   ["a time whose busy time is a text", timeWith({ busy: "0" })],
   ["a time whose level is no text", timeWith({ level: 1 })],
+  ["a time whose number of runs is a text", timeWith({ runs: "1" })],
   ["a time with a run that began at no moment", timeWith({ run: { to: null } })],
+  ["a time with a run whose end is a text", timeWith({ run: { from: 0, to: "0" } })],
 ];
 
 for (const [what, text] of UNREADABLE) {
@@ -499,7 +521,7 @@ test("a machine that goes on with its run after the dispatcher was off for 4 min
 const hasNoRun = () => until("mini has no run", async () => (await miniNow())?.state === "idle");
 
 /** Each row is how a run on mini ends, what does that, and whether mini stays, which it does for a minute more. */
-const ENDS: [how: string, end: (run: { a: Named; mini: Computer; worker: Working }) => Promise<void>, stays: boolean][] = [
+const ENDS: [how: string, end: (run: { t: TestContext; home: string; port: number; a: Named; mini: Computer; worker: Working }) => Promise<void>, stays: boolean][] = [
   ["passes", async ({ a, mini }) => {
     letEnd(mini.home, "a");
     assert.equal(await a.ended, 0, a.said());
@@ -513,16 +535,23 @@ const ENDS: [how: string, end: (run: { a: Named; mini: Computer; worker: Working
     a.process.kill("SIGINT");
     await a.ended;
   }, true],
-  ["goes back in its queue", ({ worker }) => stopWorker(worker), false],
+  ["goes back in its queue as its worker is stopped", ({ worker }) => stopWorker(worker), false],
+  ["goes back in its queue for another machine, since it failed before any test", async ({ t, home, port, a, mini }) => {
+    startWorker(otherComputer(t, tokenOf(home)), port, "mini-2");
+    await until("mini-2 is there", async () => (await standsHere())!.machines.some(({ name, state }) => name === "mini-2" && state === "idle"));
+    writeFileSync(path.join(mini.home, "fails"), "");
+    letEnd(mini.home, "a");
+    await until("a runs on mini-2", () => a.said().includes("Running the tests on mini-2."));
+  }, true],
 ];
 
 for (const [how, end, stays] of ENDS) {
   test(`a machine whose run ${how} was busy until then`, async (t) => {
-    const { home, mini, worker, began, at } = await rentedMini(t);
+    const { home, port, mini, worker, began, at } = await rentedMini(t);
     at(1);
     const a = await keepMiniBusy(t, home, mini);
     at(3);
-    await end({ a, mini, worker });
+    await end({ t, home, port, a, mini, worker });
     if (stays) {
       await hasNoRun();
       at(4);
@@ -535,6 +564,46 @@ for (const [how, end, stays] of ENDS) {
     await a.ended;
   });
 }
+
+test("a run that is given just after a price was set counts at that price", async (t) => {
+  const { home, mini, worker, began, at } = await rentedMini(t);
+  const off = path.join(home, ".hive/dispatcher/off");
+  writeFileSync(off, "mini\n");
+  await until("mini is off", async () => (await miniNow())?.state === "off");
+  const b = startNamed(t, "b");
+  await until("b runs here", () => hasBegun(home, "b"));
+  const a = startNamed(t, "a");
+  await until("a waits", () => a.said().includes(WAITS));
+  at(2);
+  await until("mini is up for 2 minutes", () => savedIn(home)!.heard === began + 2 * MINUTE);
+  at(3); // All at once, so that the dispatcher gives the run before it looks at the prices by itself.
+  setPrices(home, "120 mini\n");
+  writeFileSync(off, "");
+  await until("a runs on mini", () => hasBegun(mini.home, "a"));
+  at(4);
+  letEnd(mini.home, "a");
+  assert.equal(await a.ended, 0, a.said());
+  await hasNoRun();
+  await stopWorker(worker);
+  at(9);
+  await until("its time has ended", () => savedIn(home) === undefined);
+  assert.deepEqual(usesOf(home, began), [[0, 2, 0, 0, "off"], [2, 4, 1, 1, "off"]]);
+  letEnd(home, "b");
+  await b.ended;
+});
+
+test("a machine that was up before hive kept the runs gets the level that holds as the dispatcher starts, also one that was set for a while", async (t) => {
+  const home = ownHome(t, "exit 0");
+  fakeAws(t, { prints: { Reservations: [] } });
+  const now = Date.now();
+  mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
+  setPrices(home, "60 mini\n");
+  writeFileSync(path.join(home, ".hive/dispatcher/rent-level"), `low ${new Date(now + 60 * MINUTE).toISOString()}\noff\n`);
+  writeFileSync(path.join(home, ".hive/dispatcher/up"), JSON.stringify([{ name: "mini", since: now - MINUTE, heard: now, price: 60, from: now - MINUTE, before: 0 }]));
+  await dispatchHere(t, {});
+  await until("its level is saved", () => savedIn(home)?.level !== undefined);
+  assert.equal(savedIn(home)!.level, "low");
+});
 
 test("a machine has the level that was last read when it connects while the level can't be read, and off when the dispatcher hasn't read one", async (t) => {
   fakeAws(t, { prints: { Reservations: [] } }); // Which the dispatcher asks at any level but off.

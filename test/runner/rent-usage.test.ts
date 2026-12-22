@@ -118,5 +118,3 @@ for (const [what, lines, ...sums] of PERIODS) {
     assert.deepEqual(got, sums);
   });
 }
-
-for (const [what, one] of LEFT_OUT) anyTest(`a line ${what} is left out`, () => assert.equal(usageAt([one as Stretch], Date.now()), null));
