@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -51,6 +51,14 @@ interface Working {
   vanish: () => Promise<void>;
 }
 
+/** A worker that is connected and hasn't asked for a run yet. */
+interface Connected {
+  /** Has it ask for runs from now on. */
+  asks: () => Promise<Working>;
+  /** Has it say once more what it said as it connected, as one that can't run the tests does every few seconds. */
+  repeats: () => Promise<void>;
+}
+
 /** A run that was handed in. Its shards are runs of their own. */
 interface HandedIn {
   /** Whether the dispatcher has said that it ended. */
@@ -67,7 +75,9 @@ interface Scene {
   pass: (ms: number) => void;
   /** Has a worker of that name ask for runs. */
   works: (name: string) => Promise<Working>;
-  handsIn: (name: string, shard?: string) => Promise<HandedIn>;
+  /** Has a worker of that name connect without asking for a run, as one does first. With `unable`, it says that it can't run the tests, and why. */
+  connects: (name: string, unable?: string) => Promise<Connected>;
+  handsIn:(name: string, shard?: string) => Promise<HandedIn>;
   /** Starts the dispatcher again. */
   again: () => Promise<void>;
 }
@@ -98,8 +108,14 @@ async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
     answer.on("error", () => {}); // The dispatcher stops, or the test has ended.
     return answer;
   };
-  const works = async (name: string): Promise<Working> => {
-    const self = { worker: name, id: randomUUID(), version: String(PROTOCOL) };
+  const newSelf = (name: string) => ({ worker: name, id: randomUUID(), version: String(PROTOCOL) });
+  const connects = async (name: string, unable?: string): Promise<Connected> => {
+    const self = newSelf(name);
+    const repeats = async () => void (await answered("GET", "token", "/work", { ...self, ...(unable === undefined ? {} : { unable }) })).resume();
+    await repeats();
+    return { asks: () => works(name, self), repeats };
+  };
+  const works = async (name: string, self = newSelf(name)): Promise<Working> => {
     let [has, passes, hasLeft] = [null as string | null, false, false];
     let ends: (how: Line) => void = () => {};
     const breaks = new AbortController();
@@ -152,7 +168,8 @@ async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
       return looks.at(-1)!;
     },
     pass,
-    works,
+    works: (name) => works(name),
+    connects,
     handsIn,
     again: async () => {
       await here.stop();
@@ -629,6 +646,95 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual(cloud.launched(), []);
     },
   ],
+  ...([
+    ["hasn't asked for a run 2 minutes after it connected", undefined, 2 * MINUTE],
+    ["says at first that it can't run the tests", "just isn't installed", LOOK],
+  ] as [string, string | undefined, number][]).map(([what, unable, ms]): (typeof SCENES)[number] => [
+    `at off, a machine that ${what} isn't given back while a run waits, takes it, and is given back once it has no run`,
+    "off",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      cloud.add("rent-1");
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n");
+      await busyMini(scene);
+      const run = await handsIn("a");
+      const connected = await connects("ubuntu@rent-1", unable);
+      assert.deepEqual(await look(ms), []);
+      const machine = await connected.asks();
+      await until("rent-1 has the run", () => machine.has() === "/a");
+      machine.passAll();
+      await allEnded([run]);
+      await until("it has no run", isFree("ubuntu@rent-1"));
+      await givenBackAtOnce(scene, "rent-1");
+      assert.deepEqual([cloud.launched(), cloud.terminated()], [[], ["rent-1"]]);
+    },
+  ]),
+  [
+    "at off, a machine that goes on saying that it can't run the tests is given back a minute after it first said so, though a run waits",
+    "off",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      cloud.add("rent-1");
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n");
+      await busyMini(scene);
+      await handsIn("a");
+      const connected = await connects("ubuntu@rent-1", "just isn't installed");
+      for (let i = 0; i < 3; i++) {
+        assert.deepEqual(await look(), []);
+        await connected.repeats();
+      }
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
+  ...([["switched off", "off"], ["held", "held"]] as const).map(([what, file]): (typeof SCENES)[number] => [
+    `at off, a machine that is ${what} and says that it can't run the tests is given back at the first look, though a run waits`,
+    "off",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      cloud.add("rent-1");
+      writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n");
+      appendFileSync(dispatcherFile(file), "ubuntu@rent-1\n");
+      await busyMini(scene);
+      await handsIn("a");
+      await connects("ubuntu@rent-1", "just isn't installed");
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ]),
+  [
+    "a machine whose waiting run another one took while AWS couldn't be reached is given back 3 minutes after that, and not at the first look that works",
+    "low",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      cloud.add("rent-1");
+      const mini = await busyMini(scene);
+      await connects("ubuntu@rent-1");
+      await handsIn("a");
+      cloud.fails("Unable to locate credentials");
+      for (const ms of [LOOK, 4 * MINUTE]) assert.deepEqual(await look(ms), []);
+      mini.ends({ code: 0 });
+      await until("mini has the run", () => mini.has() === "/a");
+      cloud.fails(null);
+      assert.deepEqual(await look(MINUTE), [], "the first look that AWS answers");
+      assert.deepEqual(await look(2 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
+  [
+    "a machine that a run waited for is given back 3 minutes after another one took that run",
+    "low",
+    async (scene) => {
+      const { cloud, look, connects, handsIn } = scene;
+      cloud.add("rent-1");
+      const mini = await busyMini(scene);
+      await connects("ubuntu@rent-1");
+      await handsIn("a");
+      assert.deepEqual(await look(5 * MINUTE), []);
+      mini.ends({ code: 0 });
+      await until("mini has the run", () => mini.has() === "/a");
+      assert.deepEqual(await look(3 * MINUTE - LOOK), []);
+      assert.deepEqual(await look(), ["rent-1"]);
+    },
+  ],
   [
     "a file with no level that hive knows leaves the dispatcher at the level that it had, which is off at first, and it says why once",
     "fast",
@@ -1081,26 +1187,34 @@ const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: Wor
   ["rents for a run whose hive test is connected", run(), null, null, false, { rent: 1 }],
   ["rents none for a run whose hive test isn't connected", run({ isWanted: false }), null, null, false, {}],
   ["rents none for a run that a free machine with no price can take", run({ hasFree: true }), null, null, false, {}],
-  ["rents beside a machine that is switched off, held or can't run tests", run(), machine(60), worker("unable", 1), false, { rent: 1 }],
+  ["rents beside a machine that is switched off or held", run(), machine(60), worker("unable", 1), false, { rent: 1 }],
   ["rents beside a machine that isn't connected yet and is switched off or held", run(), machine(1), null, true, { rent: 1 }],
   ["rents none beside a machine that is free", run(), machine(60), worker("free", 1), false, {}],
   ["rents none beside a machine that is still to ask for a run", run(), machine(60), worker("starting", 0), false, {}],
   ["rents beside a free machine that the run may not go to", run(NOT_THERE), machine(60), worker("free", 1), false, { rent: 1 }],
   ["rents beside a machine that is on its way and that the run may not go to", run(NOT_THERE), machine(1), null, false, { rent: 1 }],
   ["rents beside a machine that is being given back", run(), machine(60, true), worker("free", 9), false, { rent: 1 }],
-  ["gives back a machine that is switched off, held or can't run tests once it is idle, and rents another", run(), machine(60), worker("unable", 3), false, { rent: 1, idle: ["rent-1"] }],
-  ["gives back no machine that is still to ask for a run at off", run(), machine(60), worker("starting", 0), false, {}, "off"],
-  ["gives back a machine that never asked for a run at off after a minute", run(), machine(60), worker("starting", 1), false, { idle: ["rent-1"] }, "off"],
+  ["gives back a machine that is switched off or held once it is idle, and rents another", run(), machine(60), worker("unable", 3), false, { rent: 1, idle: ["rent-1"] }],
+  ["gives back no machine that is still to ask for a run at off, though none waits", run({ isWanted: false }), machine(60), worker("starting", 0), false, {}, "off"],
+  ["keeps a machine that hasn't asked for a run after a minute at off while one waits that it could take", run(), machine(60), worker("starting", 1), false, {}, "off"],
+  ["gives back a machine that never asked for a run at off after a minute while none waits", run({ isWanted: false }), machine(60), worker("starting", 1), false, { idle: ["rent-1"] }, "off"],
+  ["gives back a free machine at off while the one run that waits may not go to it", run(NOT_THERE), machine(60), worker("free", 0), false, { idle: ["rent-1"] }, "off"],
+  ["rents another machine beside one that hasn't asked for a run for 3 minutes, and keeps that one", run(), machine(60), worker("starting", 3), false, { rent: 1 }],
+  ["rents beside a machine that says it can't run tests", run(), machine(60), worker("failing", 0), false, { rent: 1 }],
+  ["keeps a machine that has just said that it can't run tests at off while a run waits", run(), machine(60), worker("failing", 0), false, {}, "off"],
+  ["gives back a machine that said a minute ago that it can't run tests at off", run(), machine(60), worker("failing", 1), false, { idle: ["rent-1"] }, "off"],
+  ["gives back a machine that has just said that it can't run tests at off while no run waits", run({ isWanted: false }), machine(60), worker("failing", 0), false, { idle: ["rent-1"] }, "off"],
+  ["gives back a machine that is switched off or held at off at once, though a run waits", run(), machine(60), worker("unable", 0), false, { idle: ["rent-1"] }, "off"],
   ["gives back no machine that isn't connected yet at off", run(), machine(9), null, false, {}, "off"],
   ["rents for a run that waits, and a spare", run(), null, null, false, { rent: 2 }, "aggressive"],
   ["rents a spare beside a free machine that the run may go to", run(), machine(60), worker("free", 1), false, { rent: 1 }, "aggressive"],
   ["rents one machine beside a free one that the run may not go to, which is the spare then", run(NOT_THERE), machine(60), worker("free", 60), false, { rent: 1 }, "aggressive"],
   ["keeps a machine that is still to ask for a run as the spare too", run(NOT_THERE), machine(60), worker("starting", 60), false, { rent: 1 }, "aggressive"],
   ["rents a spare beside a machine that has the one run", run({ isTaken: true }), machine(60), worker("busy", 1), false, { rent: 1 }, "aggressive"],
-  ["rents a run's machine and a spare beside a machine that is switched off, held or can't run tests, and gives that one back once it is idle", run(), machine(60), worker("unable", 10), false, { rent: 2, idle: ["rent-1"] }, "aggressive"],
+  ["rents a run's machine and a spare beside a machine that is switched off or held, and gives that one back once it is idle", run(), machine(60), worker("unable", 10), false, { rent: 2, idle: ["rent-1"] }, "aggressive"],
   ["rents no spare while no run waits and no machine has one", run({ isWanted: false }), null, null, false, {}, "aggressive"],
   ["gives back the machine that was the spare once it is idle and nothing is in use", run({ isWanted: false }), machine(60), worker("free", 10), false, { idle: ["rent-1"] }, "aggressive"],
-  ["keeps a machine that is switched off, held or can't run tests, and rents up to 32 with it", run({ isWanted: false }), machine(600), worker("unable", 600), false, { rent: 31 }, "max"],
+  ["keeps a machine that is switched off or held, and rents up to 32 with it", run({ isWanted: false }), machine(600), worker("unable", 600), false, { rent: 31 }, "max"],
   ["gives back a machine that never connected", run({ isWanted: false }), machine(10), null, false, { rent: 31, silent: ["rent-1"] }, "max"],
 ];
 
@@ -1138,7 +1252,7 @@ const LOW = "The level is low: the dispatcher rents a machine for each run that 
 const MODERATE = "The level is moderate: the dispatcher rents a machine for each run that waits, 8 at most, and gives each back after 10 minutes with no run.\n";
 const AGGRESSIVE = "The level is aggressive: the dispatcher rents a machine for each run that waits and 1 spare, 10 at most, and gives each back after 10 minutes with no run. The spare stays while a run waits or a rented machine has one.\n";
 const MAX = "The level is max: the dispatcher rents 32 machines at once, on spot only, and gives none back for being idle.\n";
-const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back as soon as it has no run.\n";
+const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\n";
 const NO_DISPATCHER = "No dispatcher is running, so this counts once one runs.\n";
 const OLDER = "The dispatcher is of an older hive, so it doesn't go by the level. Stop it, then start it again.\n";
 const ANSWERED_500 = "The dispatcher didn't say how its machines stand. It answered with 500.\n";
