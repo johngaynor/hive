@@ -261,7 +261,7 @@ export interface State {
 export interface RentingState {
   /** How many machines are rented, or null when it hasn't looked yet or AWS couldn't say. */
   rented: number | null;
-  /** Why AWS couldn't say, or why no machine could be rented, or null when nothing failed. */
+  /** Why AWS couldn't say, or why a machine couldn't be rented, or null when nothing failed. */
   why: string | null;
   /** How many of the machines that are idle now are spare, and so not free for the shards of a run. It is left out when none is, and by a dispatcher of an older hive. */
   spare?: number | undefined;
