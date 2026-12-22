@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, cpSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -1231,17 +1231,36 @@ for (const [what, workers, runs, here, waiting] of WAITING) {
   });
 }
 
-test("the panel leaves out a routine whose checkout goes while it is read, and still has the other", async (t) => {
-  const { checkout } = clonedRepo(t);
-  const [goes, stays] = [routineAt(checkout, "flaky-tests-1"), routineAt(checkout, "flaky-tests-2")];
-  t.after(lockRoutine(goes));
-  const other = holding(t, stays, () => "hive-routine.lock");
-  await fakeDispatcher(t, (to) => {
-    rmSync(path.join(goes, ".git"));
+/** Each row is when the checkout of a routine goes, and what has it go then. */
+const GOES: [when: string, make: (t: TestContext, checkout: string) => void | Promise<void>][] = [
+  ["the panel looks whether a routine runs in it", (t, checkout) => {
+    const { PATH } = process.env;
+    commands(t, { git: `case "$(pwd -P) $*" in "${checkout} "*hive-routine.txt) rm -f "${checkout}/.git"; echo 'fatal: not a git repository' >&2; exit 128 ;; esac\nPATH="${PATH}" exec git "$@"` });
+  }],
+  ["the dispatcher is asked which runs go on", (t, checkout) => fakeDispatcher(t, (to) => {
+    rmSync(path.join(checkout, ".git"));
     to.writeHead(200).end(JSON.stringify({ workers: [], waiting: [] }));
-  });
-  assert.deepEqual((await routinesOf(checkout)).running.map(({ pid }) => pid), [other.pid]);
-});
+  })],
+];
+/** Each row is where the routines are read, and how, given the repo's main folder. */
+const READ_IN: [where: string, read: (checkout: string) => Promise<{ running: { pid: number }[]; unread?: UnreadRepo[] }>][] = [
+  ["a repo", routinesOf],
+  ["the folder of a space with several repos", (checkout) => routinesHere({ repo: null, repos: [{ name: "api", folder: checkout }], unread: [] })],
+];
+for (const [when, make] of GOES) {
+  for (const [where, read] of READ_IN) {
+    test(`in ${where}, the panel leaves out a routine whose checkout goes as ${when}, with no word of it, and still has the other`, async (t) => {
+      const { checkout } = clonedRepo(t);
+      const [goes, stays] = [routineAt(checkout, "flaky-tests-1"), routineAt(checkout, "flaky-tests-2")];
+      t.after(lockRoutine(goes));
+      const other = holding(t, stays, () => "hive-routine.lock");
+      await make(t, goes);
+      const { running, unread = [] } = await read(checkout);
+      assert.deepEqual([running.map(({ pid }) => pid), unread], [[other.pid], []]);
+      assert.ok(!existsSync(path.join(goes, ".git")), "it went");
+    });
+  }
+}
 
 /** Writes the record of the routines of the repo whose main folder is `checkout`. */
 const record = (checkout: string, lines: string) => writeFileSync(path.join(checkout, ".git/hive-routines.jsonl"), lines);
@@ -1286,27 +1305,86 @@ test("the panel asks the dispatcher once which runs go on, for the routines of a
   assert.equal(asked, 1);
 });
 
-/** Each row is what is so of a space with the repo api beside its own, given api's main folder, the repos whose routines the panel then can't read, each with how its why starts, and the repo that it gives for each routine that ended, given the name of the space's own. */
+test("the panel has the newest 100 routines that ended on each of a space's repos, and not of all of them together", async (t) => {
+  const repos = ["api", "web"].map((name) => ({ name, folder: clonedRepo(t).checkout }));
+  for (const { folder } of repos) record(folder, HUNDRED.map((id) => ends(id)).join(""));
+  const { ended } = await routinesHere({ repo: null, repos, unread: [] });
+  for (const { name } of repos) assert.equal(ended.filter(({ repo }) => repo === name).length, 100, name);
+});
+
+/** Puts a folder where `file` is, or would be, so that it can't be read. */
+function folderAt(file: string): void {
+  rmSync(file, { force: true });
+  mkdirSync(file);
+}
+
+/** Has a routine run in the repo, in a process of this one's id, and gives back its checkout. */
+function runsIn(t: TestContext, checkout: string, name = "flaky-tests-1"): string {
+  const folder = routineAt(checkout, name);
+  t.after(lockRoutine(folder));
+  return folder;
+}
+
+/** Has ps fail for this process alone. */
+function failPs(t: TestContext): void {
+  const { PATH } = process.env;
+  commands(t, { ps: `case "$*" in *"-p ${process.pid}") echo 'It is broken.' >&2; exit 1 ;; esac\nPATH="${PATH}" exec ps "$@"` });
+}
+
+/** Links a third repo, admin, which git can't open, into the space. */
+function linkClosed(t: TestContext, space: string): void {
+  const admin = clonedRepo(t, { space: false }).checkout;
+  symlinkSync(admin, path.join(space, "repos/admin"));
+  rmSync(path.join(admin, ".git/HEAD"));
+}
+
+const recordOf = (checkout: string) => path.join(checkout, ".git/hive-routines.jsonl");
+const BOTH = (own: string): [string, string][] => [["of-own", own], ["of-api", "api"]];
+const ONLY_OWN = (own: string): [string, string][] => [["of-own", own]];
+const PS_FAILS = /^Couldn't tell whether .*, since ps failed: It is broken\.$/;
+
+/** Each row is what is so of a space with the repo api beside its own, given api's main folder, the repos some of whose routines the panel then can't read, each with how its why starts, and the repo that it gives for each routine that ended, given the name of the space's own. The routine that runs on the space's own is there in each. */
 const UNREAD_ROUTINES: [what: string, make: (t: TestContext, api: string, space: string) => void, unread: [name: string, why: RegExp][], has: (own: string) => [id: string, repo?: string][]][] = [
+  ["whose record of routines can't be read", (_, api) => folderAt(recordOf(api)), [["api", /^EISDIR: /]], ONLY_OWN],
+  ["whose worktrees git can't list", (t, api) => failGit(t, api, "worktree", "fatal: It is broken."), [["api", /^fatal: It is broken\.$/]], ONLY_OWN],
+  ["with a routine whose note can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-routine.txt")), [["api", /^EISDIR: /]], BOTH],
   [
-    "whose record of routines can't be read",
-    (_, api) => {
-      rmSync(path.join(api, ".git/hive-routines.jsonl"));
-      mkdirSync(path.join(api, ".git/hive-routines.jsonl")); // No file, so it can't be read.
-    },
-    [["api", /^EISDIR: /]],
-    (own) => [["of-own", own]],
+    "with two routines whose notes are damaged",
+    (t, api) => ["flaky-tests-1", "flaky-tests-2"].forEach((name) => writeFileSync(fileOf(runsIn(t, api, name), "hive-routine.txt"), "{")),
+    [["api", /JSON/]],
+    BOTH,
   ],
-  ["whose cards can't be read, though its routines can", (_, api) => mkdirSync(path.join(api, ".git/hive-watch.lock")), [], (own) => [["of-own", own], ["of-api", "api"]]],
+  ["with a routine whose lock can't be read", (_, api) => folderAt(fileOf(routineAt(api, "flaky-tests-1"), "hive-routine.lock")), [["api", /^EISDIR: /]], BOTH],
   [
-    "that can be read, beside a third that git can't open",
-    (t, _, space) => {
-      const admin = clonedRepo(t, { space: false }).checkout;
-      symlinkSync(admin, path.join(space, "repos/admin"));
-      rmSync(path.join(admin, ".git/HEAD"));
+    "with a routine that ps can't look for",
+    (t, api) => {
+      runsIn(t, api);
+      failPs(t);
     },
-    [["admin", /^fatal: not a git repository/]],
-    (own) => [["of-own", own], ["of-api", "api"]],
+    [["api", PS_FAILS]],
+    BOTH,
+  ],
+  [
+    "with a routine that has no line for its end, and whose hive ps can't look for",
+    (t, api) => {
+      appendFileSync(recordOf(api), `${JSON.stringify({ time: "2026-01-05T09:00:00.000Z", id: "cut", name: "flaky-tests", by: `${process.pid} Thu Jan  1 00:00:00 2026` })}\n`);
+      failPs(t);
+    },
+    [["api", PS_FAILS]],
+    BOTH,
+  ],
+  ["with a routine that runs, whose runs of the tests can't be read", (t, api) => folderAt(fileOf(runsIn(t, api), "hive-routine-runs.json")), [["api", /^EISDIR: /]], BOTH],
+  ["with a routine that runs, whose list of its runs of the tests is damaged", (t, api) => writeFileSync(fileOf(runsIn(t, api), "hive-routine-runs.json"), "{"), [["api", /JSON/]], BOTH],
+  ["whose cards can't be read, though its routines can", (_, api) => folderAt(path.join(api, ".git/hive-watch.lock")), [], BOTH],
+  ["that can be read, beside a third that git can't open", (t, _, space) => linkClosed(t, space), [["admin", /^fatal: not a git repository/]], BOTH],
+  [
+    "whose record of routines can't be read, beside a third that git can't open",
+    (t, api, space) => {
+      linkClosed(t, space);
+      folderAt(recordOf(api));
+    },
+    [["admin", /^fatal: not a git repository/], ["api", /^EISDIR: /]],
+    ONLY_OWN,
   ],
   ["that git can't open, which leaves one", (_, api) => rmSync(path.join(api, ".git/HEAD")), [["api", /^fatal: not a git repository/]], () => [["of-own"]]],
 ];
@@ -1317,9 +1395,12 @@ for (const [what, make, unread, has] of UNREAD_ROUTINES) {
     const [api, own] = linkSecondRepo(t, space, checkout) as [string, string];
     record(api, ends("of-api", { time: "2026-01-05T10:00:00.000Z" }));
     record(own, ends("of-own"));
+    const { pid } = holding(t, routineAt(own, "flaky-tests-1"), () => "hive-routine.lock");
     make(t, api, space);
     const { routines } = printed<{ routines: RoutinesHere }>(space);
-    assert.deepEqual(routines.ended.map(({ id, repo }) => (repo === undefined ? [id] : [id, repo])), has(path.basename(path.dirname(checkout))));
+    const ended = has(path.basename(path.dirname(checkout)));
+    assert.deepEqual(routines.ended.map(({ id, repo }) => (repo === undefined ? [id] : [id, repo])), ended);
+    assert.deepEqual(routines.running.map((routine) => [routine.pid, routine.repo]), [[pid, ended[0]![1]]]);
     assert.deepEqual(routines.unread.map(({ name }) => name), unread.map(([name]) => name));
     for (const [i, [, why]] of unread.entries()) assert.match(routines.unread[i]!.why, why);
   });

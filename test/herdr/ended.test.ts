@@ -105,6 +105,11 @@ test("a routine with no report has a row that can't be clicked", async () => {
   assert.deepEqual(has(`ended-${CUT.id}`), [false, false]);
 });
 
+test("a routine that ended has no Tag in a repo", async () => {
+  const { draw } = await routinesTab({ ended: [ROUTINE, CUT] });
+  assert.deepEqual([...draw().ids.keys()].filter((id) => String(id).startsWith("ended-repo-")), []);
+});
+
 test("a report that is put away before it was read stays away", async () => {
   const { says, click } = await routinesTab({ ended: [ROUTINE] });
   click(ROW);
@@ -158,18 +163,18 @@ test("in the folder of a space with two repos, a click on a routine that ended s
   assert.deepEqual(says().filter((text) => text.startsWith("The report")), ["The report of api"]);
 });
 
-const UNREAD_LINE = "Couldn't read the routines of web: fatal: It is broken.";
-/** Each row is what the panel read when the routines of web can't be, and the names of the routines that the tab then has a row for. */
+const UNREAD_LINES = ["Couldn't read the routines of admin: fatal: It is broken.", "Couldn't read the routines of web: EISDIR"];
+/** Each row is what the panel read when the routines of admin and of web can't be, and the names of the routines that the tab then has a row for. */
 const WITH_UNREAD: [what: string, at: object, names: string[]][] = [
   ["one of the other repo runs and one has ended", across({ running: [{ name: "guard", pid: 7, since: NOW, ended: 4, waiting: 2, repo: "api" }], ended: [{ ...ROUTINE, repo: "api" }] }), ["guard", "flaky-tests"]],
   ["the other repo has none", across({}), []],
   ["git opens only the other repo, which has one", { repo: "/code/api", repos: null, cards: [], routines: { running: [], ended: [ROUTINE] } }, ["flaky-tests"]],
 ];
 for (const [what, at, names] of WITH_UNREAD) {
-  test(`the Routines tab names in red the repo of a space whose routines can't be read, and says why, when ${what}`, async () => {
-    const routines = { ...(at as { routines: object }).routines, unread: [{ name: "web", why: "fatal: It is broken." }] };
+  test(`the Routines tab names in red each repo of a space whose routines can't be read, and says why, when ${what}`, async () => {
+    const routines = { ...(at as { routines: object }).routines, unread: [{ name: "admin", why: "fatal: It is broken." }, { name: "web", why: "EISDIR" }] };
     const { texts } = (await drawn({ ...at, routines })).draw();
-    assert.deepEqual(texts[0], { text: UNREAD_LINE, color: "ansi1" }, "over the rows");
+    assert.deepEqual(texts.slice(0, 2), UNREAD_LINES.map((text) => ({ text, color: "ansi1" })), "over the rows");
     assert.deepEqual(texts.filter(({ text }) => ["guard", "flaky-tests"].includes(text)).map(({ text }) => text), names);
     assert.ok(!texts.some(({ text }) => text.startsWith("No routine")), "it can't say that there are none");
   });

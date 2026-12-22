@@ -115,21 +115,24 @@ function note(own: string, what: Partial<Line>): void {
   appendLine(path.join(own, "../..", RECORD), line);
 }
 
-/** The newest routines of the repo that `checkout` is of that ended, the newest first, without lines that are no such thing. */
-export function readEnded(checkout: string): EndedRoutine[] {
+/**
+ * The newest routines of the repo that `checkout` is of that ended, the newest first, without lines that are no such thing.
+ * `missed` is told of each error that can keep one out: that the record is there but can't be read, or that it can't be told whether the process of one with no line for its end has ended.
+ */
+export function readEnded(checkout: string, missed: (error: unknown) => void = () => {}): EndedRoutine[] {
   const record = sharedFile(checkout, RECORD);
+  try {
+    read(record); // readRecord takes one that can't be read for one with nothing in it.
+  } catch (error) {
+    missed(error);
+  }
   const found = readRecord(record);
-  const gone = [...found.begun].filter(([id, { by }]) => !found.ended.has(id) && isGone(by));
+  const gone = [...found.begun].filter(([id, { by }]) => !found.ended.has(id) && isGone(by, missed));
   // One may have noted its end and gone since the record was read, so only one that still has no end was killed.
   const { begun, ended } = gone.length === 0 ? found : readRecord(record);
   const killed = gone.filter(([id]) => !ended.has(id)).map(([id, { name, time }]): CutShort => ({ id, name, how: "killed", began: time, time: null, runs: null, why: null }));
   const cut = [...ended.values()].map((routine) => (routine.how === undefined ? routine : { ...routine, began: begun.get(routine.id)?.time ?? null }));
   return [...cut, ...killed].sort((a, b) => orderedAt(a) - orderedAt(b)).slice(-MOST_ENDED).reverse();
-}
-
-/** Throws when the repo that `checkout` is of has a record that can't be read, which readEnded takes for one with nothing in it. */
-export function checkRecord(checkout: string): void {
-  read(sharedFile(checkout, RECORD));
 }
 
 /** The time that a routine has its place among those that ended by, in milliseconds since 1970: when it ended, or when it began if no one noted its end. */
@@ -156,11 +159,12 @@ function readRecord(record: string) {
   return { begun, ended };
 }
 
-/** Whether the process that `by` names has ended. When that can't be told, it counts as going, so that no routine is taken for killed that wasn't. */
-function isGone(by: string): boolean {
+/** Whether the process that `by` names has ended. When that can't be told, it counts as going, so that no routine is taken for killed that wasn't, and `missed` is told why. */
+function isGone(by: string, missed: (error: unknown) => void): boolean {
   try {
     return !isGoing(by);
-  } catch {
+  } catch (error) {
+    missed(error);
     return false;
   }
 }
