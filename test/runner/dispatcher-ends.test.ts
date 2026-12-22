@@ -14,10 +14,11 @@ import type { TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { dispatch } from "../../src/runner/dispatcher.ts";
 import { DISPATCHING, HOST, asText, dispatcherFile } from "../../src/runner/reach.ts";
+import { git } from "../../src/git/git.ts";
 import { lock } from "../../src/lock.ts";
 import { HERE, LOST, NAMED, RUNS_HERE, WAITS, cardAt, didFor, didIn, dispatchHere, hiveTest, isGoing, letEnd, logOf, ownHome, repoWithFile, rowsIn, startDispatcher, startTest, startedBy, uses } from "../dispatching.ts";
 import type { Named } from "../dispatching.ts";
-import { setEnv, until } from "../fake-claude.ts";
+import { clonedRepo, setEnv, until } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
 import { MINUTE, butTurns, startAll, test } from "./dispatcher-shared.ts";
 
@@ -233,6 +234,26 @@ test("with test-shards, a run of all the tests goes as one when the dispatcher c
   assert.deepEqual(said().match(/^The tests run as .*$/gm), ["The tests run as one, since the dispatcher can't say which machines are free: The dispatcher didn't say how its machines stand. It answered with 500."]);
   assert.deepEqual(asked.map(({ pathname, searchParams }) => [pathname, searchParams.get("shard")]), [["/runs", null]], "one run reached the queue, and it is no shard");
 });
+
+/** Each row is why hive test can't split the tests into shards, the repo's hive.yaml, how the dispatcher's machines stand, and what hive test prints of the control characters in it. */
+const CANT_SPLIT: [why: string, file: string, state: typeof TWO_FREE, says: RegExp][] = [
+  ["a hive.yaml with a key that hive doesn't know", '"a\\e[2Kb": 1\n', TWO_FREE, /^The tests run as one, since hive can't tell whether to run them in shards: .*\n- hive doesn't know the key a␛\[2Kb$/m],
+  ["a dispatcher whose answer isn't JSON", "test-shards: 2\n", (answer) => answer.writeHead(200).end("\u001b[2Kb"), /^The tests run as one, since the dispatcher can't say which machines are free: .*␛\[2Kb/m],
+];
+
+for (const [why, file, state, says] of CANT_SPLIT) {
+  test(`why the tests run as one can't act on the terminal, with ${why}`, async (t) => {
+    await standIn(t, `${asText({ running: true })}${asText({ code: 0 })}`, (answer) => answer.end(), () => ({ "x-run": "7" }), state);
+    const { checkout, commitToOrigin } = clonedRepo(t);
+    commitToOrigin("justfile");
+    commitToOrigin("hive.yaml", file);
+    git(checkout, "pull", "--quiet");
+    const { said, ended } = startTest(t, checkout);
+    assert.equal(await ended, 0, said());
+    assert.match(said(), says);
+    assert.doesNotMatch(said(), /[^\P{Cc}\n\t]/u, "no control character is left but line breaks and tabs");
+  });
+}
 
 test("a worker that is stopped while it is still being sent a run ends with no error", async (t) => {
   let sending = false;
