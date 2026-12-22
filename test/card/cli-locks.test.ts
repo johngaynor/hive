@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -10,7 +10,7 @@ import { cardsOf } from "../../herdr/mods/hive/cards.ts";
 import { git } from "../../src/git/git.ts";
 import { lockRun, readRun } from "../../src/card/run-file.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
-import { breakPs, clonedRepo, commands, fakeClaude, setEnv, until } from "../fake-claude.ts";
+import { breakPs, clonedRepo, commands, fakeClaude, holdWorktrees, setEnv, until } from "../fake-claude.ts";
 import { CLI, FACTORY, asks, hive } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
@@ -79,21 +79,21 @@ for (const [when, spoil, what] of NOT_LOCKED) {
 test("a card whose start is cut off is listed with what clears it away, as starting it again says, and not while it is still being started", async (t) => {
   fakeClaude(t, [asks]);
   const { checkout } = clonedRepo(t);
-  const [hook, began] = [path.join(checkout, ".git/hooks/post-checkout"), path.join(checkout, ".git/began")];
-  mkdirSync(path.dirname(hook), { recursive: true });
-  writeFileSync(hook, `#!/bin/sh\ntouch "${began}"\nexec sleep 1000\n`, { mode: 0o755 });
+  const began = path.join(checkout, ".git/began");
+  const { PATH } = process.env;
+  holdWorktrees(t, began);
   const lists = async () => [await pass(newWatch(checkout)), cardsOf([checkout]).cards] as const;
 
   const starting = spawn(process.execPath, [CLI, "run", FACTORY, "A card"], { cwd: checkout, stdio: "ignore", detached: true });
-  await until("git runs the hook", () => existsSync(began));
+  await until("git has made the worktree", () => existsSync(began));
   assert.deepEqual(await lists(), [[], []], "it is being started");
   const beside = hive(checkout, "run", FACTORY, "A card");
   assert.deepEqual([beside.status, beside.stderr], [1, "This card is being started already, in another terminal.\n"]);
 
   remember();
-  process.kill(-starting.pid!, "SIGINT"); // As Ctrl-C in its terminal, which reaches git and the hook too.
+  process.kill(-starting.pid!, "SIGINT"); // As Ctrl-C in its terminal, which reaches git too.
   await once(starting, "exit");
-  rmSync(hook);
+  setEnv(t, "PATH", PATH);
   const [[status, ...others], [card, ...more]] = await lists();
   assert.deepEqual([others, more], [[], []]);
   assert.match(status!.text, /^its start was cut off, and it has no run\./);

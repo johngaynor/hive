@@ -64,3 +64,5 @@ An item **Not tried.** sends nothing back. The pull request names it as one that
 ## If something goes wrong
 
 If something fails that this prompt doesn't cover, remove what you wrote as section 3 says, and hand off as failed, with what went wrong and what you already tried. Don't work around it.
+
+<slot name="additional_instructions" description="More instructions for this step."/>

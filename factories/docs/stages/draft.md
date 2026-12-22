@@ -44,3 +44,5 @@ Commit on the card's branch by the repo's own rules for commits. Where the repo 
 - Anything you found outside the card.
 
 If something fails that these rules don't cover, hand off as failed, with what went wrong and what you already tried. Don't work around it.
+
+<slot name="additional_instructions" description="More instructions for this step."/>
