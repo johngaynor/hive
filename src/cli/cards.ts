@@ -37,7 +37,7 @@ import { lockWatch, watchOf } from "../watch/file.ts";
 import { watchSpace } from "../watch/space-watch.ts";
 import type { Status } from "../watch/types.ts";
 import { keepWatch, newWatch } from "../watch/watch.ts";
-import { HIVE, checkout, commands, complain, fail, goToPicked, pickedRepo, say, setTellWatch, severalHere, tellWatch } from "./out.ts";
+import { HIVE, cardCheckout, checkout, commands, complain, fail, goToPicked, pickedRepo, say, setTellWatch, severalHere, tellWatch } from "./out.ts";
 
 /** How what runs a card's steps prints. */
 const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };
@@ -83,7 +83,7 @@ export async function start(folder: string, text: string, from?: string, card: C
 }
 
 export async function answer(text: string): Promise<void> {
-  await alone(checkout(), async () => {
+  await alone(cardCheckout(), async () => {
     const run = keptRun();
     const factory = readFactory(run.factory);
     answerGate(factory, run, text);
@@ -96,7 +96,7 @@ export async function answer(text: string): Promise<void> {
 }
 
 export async function resume(): Promise<void> {
-  await alone(checkout(), async () => {
+  await alone(cardCheckout(), async () => {
     const run = keptRun();
     const factory = readFactory(run.factory);
     if (position(factory, run).gate !== undefined) say(run.handoffs.at(-1)!.text);
@@ -163,9 +163,9 @@ function listRoutines(): string {
   return [`The routines, each run with ${HIVE} do <routine>:`, ...all.map(({ name, description }) => `  ${name.padEnd(width)}   ${description}`.trimEnd())].join("\n");
 }
 
-/** What hive log says: a summary of the log of the steps that cards ran in this checkout. */
-export function log(): string {
-  return logSummary(checkout());
+/** What hive log says: a summary of the log of the steps that cards ran in the repo that hive is run in, or with `repo`, in the one that --repo named. */
+export async function log(repo?: string): Promise<string> {
+  return logSummary(repo === undefined ? checkout() : await pickedRepo("card", repo)); // "card" only words the refusal for no name, and there is one here.
 }
 
 /** Says how the watch stands of the repo of the checkout this is in, or, in the folder of a space with several repos, of each of them, as a paragraph each. There, a repo for which that fails has the reason as its paragraph, and hive exits with 1. */
@@ -281,7 +281,7 @@ async function alone(folder: string, work: () => Promise<void>): Promise<void> {
 }
 
 function runHere(): Run {
-  const run = readRun(checkout());
+  const run = readRun(cardCheckout());
   if (run === null) throw new HiveError(`This checkout has no run. Go to the card's own worktree first, or start a card with: ${HIVE} run <card>`);
   return run;
 }
