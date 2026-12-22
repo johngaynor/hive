@@ -65,7 +65,37 @@ test("only a card that a hive runs can be stopped, and one click on Stop runs it
   assert.deepEqual(world.runs, []);
 });
 
-test("the head starts 12 px in, also with the sidebar hidden and the window not in full screen, since the window's buttons are over the Chat head", async () => {
+/** Each row is a card, by how many subagents it has open, if it says, and how many bees its line starts with. */
+const BEES: [what: string, card: object, bees: number][] = [
+  ["a working card with none open", working({ subagents: 0 }), 0],
+  ["a working card with 1 open", working({ subagents: 1 }), 1],
+  ["a working card with 2 open", working({ subagents: 2 }), 2],
+  ["a working card with 3 open", working({ subagents: 3 }), 3],
+  ["a working card with 5 open", working({ subagents: 5 }), 3],
+  ["a working card that an older panel read, with no number", working(), 0],
+  ["a card on its pull request with 2 open", working({ status: "On PR", stop: null, subagents: 2 }), 0],
+  ["a stuck card with 2 open whose resume is on its way", working({ status: "Stuck", stop: null, resume: { key: "r1", command: [] }, subagents: 2 }), 2],
+];
+for (const [what, card, bees] of BEES) {
+  test(`the line of ${what} starts with ${bees} beating bees`, async () => {
+    const { draw } = await panel(card);
+    world.kept["hive-answers"] = { r1: null };
+    const { ids } = draw();
+    /** Each beating bee and the text, in the order they are drawn, a bee by whether it holds its size. */
+    const inOrder = (node: any, fixed = false): unknown[] => {
+      if (node === null || typeof node !== "object") return [];
+      if (node.elementId === `text-${FOLDER}`) return ["text"];
+      if ("file" in node) return node.file === "mods/hive/bee-beat.gif" ? [{ fixed }] : [];
+      return node.kids.flatMap((kid: any) => inOrder(kid, "fixed" in node));
+    };
+    assert.deepEqual(inOrder(ids.get(`card-${FOLDER}`)), [...Array(bees).fill({ fixed: true }), "text"]);
+    const text = ids.get(`text-${FOLDER}`);
+    const says = what.includes("resume") ? "hive resume is on its way" : "build";
+    assert.deepEqual([text.kids, text.tip], [[says], says]);
+  });
+}
+
+test("the head starts 12 px in,also with the sidebar hidden and the window not in full screen, since the window's buttons are over the Chat head", async () => {
   newWorld({ fullscreen: false, layout: { id: "root", children: [{ id: "sidebar", hidden: true, children: [] }] } });
   fakeHerdr();
   const { AgentsSection }: any = await import("../../herdr/mods/hive/agents.js");
