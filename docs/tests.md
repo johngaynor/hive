@@ -408,11 +408,14 @@ A machine that you rent for test runs costs money for as long as it runs. Give i
 hive machine price mini-1 0.357
 ```
 
-It then says `mini-1 costs $0.357 an hour while it is connected.` A machine with a price is a rented one, and `hive machine price` with nothing after it lists them, each with its price, since when it is up by the local time, and what it has cost since then:
+It then says `mini-1 costs $0.357 an hour while it is connected.` A machine with a price is a rented one, and `hive machine price` with nothing after it lists them, each with its price, since when it is up by the local time, and what it has cost since then. After an empty line comes what all rented machines cost today and in the last 7 days:
 
 ```
 mini-1   $0.357 an hour   since 20 Dec 14:02   $5.36
 mini-2   $2 an hour       not connected        $0.00
+
+Today    $3.21
+7 days   $41.07
 ```
 
 - **A price is in dollars,** as a number above 0 with at most 4 places after the point, such as `0.357` or `2`, with no `$`. The command refuses any other.
@@ -420,13 +423,31 @@ mini-2   $2 an hour       not connected        $0.00
 - **You can name a worker with or without the user in front,** and one that isn't connected too, whether or not a dispatcher runs. The command then also says `No machine called mini-1 is connected, so its price counts once one by that name connects.` It refuses a name that no worker can have.
 - **The dispatcher's own computer can't have a price,** whether you name it as `"this Mac"`, by the name in `~/.hive/name` or by its hostname. The command says so.
 - **A machine is up since its worker connected,** also when it is [switched off](#running-the-tests-on-other-machines) or can't take runs. Its cost is the hours since then times its price.
-- **One that is gone for less than 5 minutes and back has been up all along,** also when it was the dispatcher that stopped and started again. Meanwhile it is `not connected`, with the cost that it had. One that is gone for 5 minutes has left at the moment it was last heard from. A dispatcher that was down for longer than 5 minutes, or a computer that slept for that long, ends each machine's time at the moment it stopped. A time that has ended is forgotten, so the cost is `$0.00` then, and a machine that connects after that is up since then.
+- **One that is gone for less than 5 minutes and back has been up all along,** also when it was the dispatcher that stopped and started again. Meanwhile it is `not connected`, with the cost that it had. One that is gone for 5 minutes has left at the moment it was last heard from. A dispatcher that was down for longer than 5 minutes, or a computer that slept for that long, ends each machine's time at the moment it stopped. The machine's own cost is `$0.00` then, and one that connects after that is up since then. The time that ended stays [on file](#the-file-of-what-they-cost), and counts in `Today` and `7 days`.
+- **`Today` and `7 days` count every rented machine,** also one that has left or has no price any more, and the time that isn't ended yet. A day begins at midnight by the local time, and `7 days` is today and the six days before it. A time that goes over midnight counts on each day for its part.
 - **A price counts within about 2 seconds,** and holds when the dispatcher or the worker starts again. The first price that a machine gets while it is up counts from when it connected. When you change it, the machine is still up since the same moment, and the cost is the sum at both prices. Time with no price, after you took one away, isn't counted. When the price changes while the machine is gone, the old one counts until it was last heard from.
 - **The cost is the least it could be.** The machine also costs before its worker connects, and for its disk and its address.
-- **With no dispatcher running, every machine is `not connected`.** One that was up less than 5 minutes ago still has its cost.
-- **A dispatcher that still runs an older hive after an update** can't say whether a machine that it lists is connected, or since when it is up. The command then says so and fails when it lists that machine. When the dispatcher can't say whether the machine is connected, the command fails when you give it a price too.
+- **With no dispatcher running, every machine is `not connected`.** One that was up less than 5 minutes ago still has its cost. `Today` and `7 days` are there too, with each machine's time up to when the dispatcher stopped.
+- **A dispatcher that still runs an older hive after an update** can't say whether a machine that it lists is connected, or since when it is up. The command then says so and fails when it lists that machine. It also fails when the dispatcher can't say what all of them cost, as soon as one has a price. When the dispatcher can't say whether the machine is connected, the command fails when you give it a price too.
 - **With no rented machine,** the list is `No machine has a price, so none counts as rented. Set one with hive machine price <name> <dollars>.`
 
 The prices are kept in `~/.hive/dispatcher/prices`, a `<price> <name>` line for each rented machine, so only this computer can set them. A line that starts with `#` or can't be read stays there and counts for nothing. When the file itself can't be read, the command names it and says why. When the command refuses something, it exits with 1 and leaves the file as it was.
 
 The dispatcher keeps since when each machine is up in `~/.hive/dispatcher/up`, for every machine but its own computer, also one with no price. It saves that at each change, when it stops and at least every 10 seconds, so after one that was killed, a machine was last heard from up to 10 seconds earlier than it was. When the file can't be read, the list names it and says why, and a dispatcher that starts counts from then on.
+
+### The file of what they cost
+
+Each time that a rented machine has left, or its price changes or is taken away, the dispatcher adds a line to `~/.hive/rented.jsonl`, which only you can read:
+
+```json
+{"name":"mini-1","from":"2026-12-20T19:02:11.000Z","to":"2026-12-20T21:02:11.000Z","price":0.357,"cost":0.714}
+```
+
+- **`name`** is the machine, as the dispatcher names it.
+- **`from` and `to`** say from when to when it was up at that price, in UTC. A machine whose price changed while it was up has a line for each price.
+- **`price`** is what it cost for an hour, in dollars.
+- **`cost`** is the hours times the price, in dollars, and isn't rounded.
+
+A machine with no price gets no line. A dispatcher that starts again within 5 minutes goes on from the same moment, and adds a line only for a machine whose price was changed or taken away meanwhile, or that has been gone for 5 minutes by then. One that was down for longer adds a line for each rented machine that was still up, which ends at the moment the dispatcher stopped, or when the machine was last heard from if that was before. One that was killed just after it added a line doesn't add it again.
+
+The dispatcher reads the file when it starts, and leaves out a line that is damaged. When the file itself can't be read, the list names it and says why, and a dispatcher that starts leaves out what ended before. When a line can't be added, such as when the disk is full, the dispatcher goes on, and counts that time in `Today` and `7 days` until it stops. The next one leaves it out of both, unless `~/.hive/dispatcher/up` couldn't be saved since then either, such as when the disk stayed full. It then goes on from the times that were last saved there, so it counts the time up to that moment and adds the line. When hive was updated to keep this file while a machine was up, what it cost at an earlier price than the one it had then isn't in the file or the sums.
