@@ -208,6 +208,8 @@ interface Op {
 interface Redir {
   kind: "redir";
   text: string;
+  /** Whether bash and zsh read it differently, so that a word after it may be its target or not. Only `lex` that is told to guess gives one. */
+  unsure: boolean;
   heredoc?: { delimiter: string; body: string; quoted: boolean };
 }
 
@@ -248,10 +250,12 @@ function closesEarly(command: string, i: number): boolean {
   return command[i] === "-" && i + 1 < command.length && !" \t\n;&|()<>".includes(command[i + 1]!);
 }
 
-/** The command in words, operators and redirections, as bash reads it, and where zsh reads one in a way that lets git take more options, as zsh does. It throws Ambiguous for a redirection that they read differently, unless it is told to `guess`, which is enough to tell which programs the command could run. */
+/** The command in words, operators and redirections, as bash reads it, and where zsh reads one in a way that lets git take more options, as zsh does. It throws Ambiguous for a redirection that they read differently, unless it is told to `guess`. It then marks that redirection as unsure, and `couldStart` gives the words after it that could be the program. */
 export function lex(command: string, guess = false): Token[] {
+  let doubted = false; // Whether the redirection that is being read is unsure.
   const unsure = () => {
     if (!guess) throw new Ambiguous();
+    doubted = true;
   };
   const tokens: Token[] = [];
   const waiting: Redir[] = []; // Heredocs, whose text starts on the next line.
@@ -296,23 +300,31 @@ export function lex(command: string, guess = false): Token[] {
    */
   const redirect = (text: string): Redir => {
     const before = word;
+    doubted = false;
     if (before !== null && /^\d+$/.test(before.raw)) {
       // The number of a file descriptor. zsh takes only one digit, right before the `<` or `>`, and before a `&>` too, where bash takes none.
       if (before.raw.length > 1 || command[i - 1] !== before.raw || text.startsWith("&")) unsure();
       if (!text.startsWith("&")) word = null;
     }
+    if (before !== null && /^\{[^{},]+\}$/.test(before.raw)) unsure(); // `{fd}>x`, whose `{fd}` is a part of the redirection, but not in the bash of a Mac.
     end();
-    const last = tokens.at(-1);
-    if (last?.kind === "word" && /^\{[^{},]+\}$/.test(last.raw)) unsure(); // `{fd}>x`, whose `{fd}` is a part of the redirection, but not in the bash of a Mac.
     i += text.length;
     const after = command.slice(i, i + 3);
     // A line that goes on inside the redirection's characters, which bash joins first: `>\⏎&` is a `>&`. And `>! file`, which writes to `file` in zsh and to `!` in bash.
     if (/^!?\\\n/.test(after) || (text.includes(">") && /^!(\s|$)/.test(after))) unsure();
-    if (text === ">>" && after.startsWith("&")) unsure(); // zsh's `>>&`, `>>&|` and `>>&!`.
-    if (/^[<>]&$/.test(text) && closesEarly(command, i)) unsure();
+    if (text.startsWith(">>&")) unsure(); // Only zsh has it, with a `|` or a `!` after it too.
+    const early = /^[<>]&$/.test(text) && closesEarly(command, i);
+    if (early) unsure();
     aimed = text === "<<<" ? "text" : "file";
-    const redir: Redir = { kind: "redir", text };
+    const redir: Redir = { kind: "redir", text, unsure: doubted };
     tokens.push(redir);
+    if (early) {
+      // As bash reads it: the `-` is all of the target, and what follows is a word.
+      const dash = current();
+      dash.text = dash.raw = "-";
+      end();
+      i = command.indexOf("-", i) + 1;
+    }
     return redir;
   };
   /** Adds the text from `i` to `to` to the word as it is, as something that the shell changes. */
@@ -393,7 +405,7 @@ export function lex(command: string, guess = false): Token[] {
       const at = closing(command, i + 2, "(", ")");
       expansion(current(), at + 1, command.slice(i + 2, at));
     } else if (char === "<" || char === ">") {
-      const text = ["<<<", "<<-", "<<", "<>", "<&", ">>|", ">>", ">&|", ">&", ">|"].find((known) => command.startsWith(known, i)) ?? char;
+      const text = ["<<<", "<<-", "<<", "<>", "<&", ">>&|", ">>&!", ">>&", ">>|", ">>", ">&|", ">&", ">|"].find((known) => command.startsWith(known, i)) ?? char;
       const redir = redirect(text);
       if (text === "<<" || text === "<<-") {
         aimed = null; // Its delimiter, which is read here and is no word.
@@ -567,6 +579,19 @@ function kindOf(written: Word[]): Kind | null {
   if (sub === undefined) return null;
   if (sub.expands) return couldBe(sub.raw, ["fetch", "push"]) ? "git" : null;
   return sub.text === "fetch" || sub.text === "push" ? sub.text : null;
+}
+
+/**
+ * The words after an unsure redirection that comes before the command's
+ * program, any of which could be that program, as the `x` and the `$GIT` of
+ * `>! x $GIT push`. None when the program comes first, as in `echo >! x "$HOME"`,
+ * since the words after it are its arguments in each shell.
+ */
+function couldStart(command: Token[]): Word[] {
+  const at = command.findIndex((token) => token.kind === "redir" && token.unsure);
+  if (at < 0) return [];
+  const starts = (word: Word) => SHELL_WORDS.has(word.raw) || isAssignment(word) || /^\d+$/.test(word.raw); // A number can be the redirection's own, as the `1` of zsh's `1&>x`.
+  return givenIn(command.slice(0, at)).every(starts) ? givenIn(command.slice(at + 1)) : [];
 }
 
 /** What `isGuarded` said of each command, so that each is judged once. A command that runs another has every run of its words judged, and each of those has its own judged again, which without this grows twice as long with each word, as in `nice nice … nice`, and the guard would answer too late. */
@@ -994,9 +1019,9 @@ function isGuarded(command: string): boolean {
 /** Why a command that `lex` can't read is refused. */
 const UNREAD = "hive can't read this command. Write it plainly, with each quote closed and each redirection in a common form, as in `> file`, `>> file`, `2>/dev/null` or `2>&1`.";
 
-/** Whether a command that `lex` can't read has the name of one of the programs in it, also with quotes or escapes in the name. */
+/** Whether a command that `lex` can't read has the name of one of the programs in it, also with quotes or escapes in the name, or right after a `>&-`, as in `2>&-git`, which bash reads as `2>&- git`. */
 function names(command: string, programs: string[]): boolean {
-  const bare = command.replace(/\\\n|['"\\]/g, "");
+  const bare = command.replace(/\\\n|['"\\]/g, "").replace(/[<>]&[ \t]*-/g, "$& ");
   return programs.some((name) => {
     const named = new RegExp(`(^|[^\\w.-])${name}([^\\w.-]|$)`);
     return named.test(command) || named.test(bare);
@@ -1011,12 +1036,15 @@ function guards(command: string): boolean {
   } catch (error) {
     if (names(command, GUARDED)) return true;
     if (!(error instanceof Ambiguous)) return false;
-    // The shell runs it, and a variable could name one of the programs, as in `$GIT push origin main 12>x`.
+    // The shell runs it, and a variable could name one of the programs, as in `$GIT push origin main 12>x`. bash joins the lines that go on first, and zsh not everywhere, so it is read in both ways.
+    const joined = command.replaceAll("\\\n", "");
+    if (joined !== command && isGuarded(joined)) return true;
     try {
       tokens = lex(command, true);
     } catch {
       return false;
     }
+    for (const part of commandsIn(tokens)) for (const text of runBy(couldStart(part))) if (isGuarded(text)) return true;
   }
   if (wordsOf(tokens).some((word) => word.inner.some(isGuarded))) return true;
   return commandsIn(tokens).some((part) => kindOf(givenIn(part)) !== null);

@@ -1049,6 +1049,9 @@ const GUARDED: [command: string, says: string][] = [
   ["git commit --allow-empty <<'EOF' -F ../outside.txt\nfoo\nEOF", "refused"],
   ["! 2>/dev/null git hash-object --stdin < ../outside.txt", "refused"],
   ['if >/dev/null git grep -q -e git -e "$X"; then git status; fi', "nothing"],
+  ["! <<<x git hash-object --stdin < ../outside.txt", "refused"],
+  ['if <<<x git grep -q -e git -e "$X"; then git status; fi', "nothing"],
+  ["env cat <<< src/git/{a,b}.ts", "nothing"],
   // The number of a redirection, of which zsh takes only one digit, also before a `&>`, and the variable that a newer bash and zsh take.
   ["git grep -e 12>/tmp/claude/x -f ../outside.txt", "refused"],
   ["git commit --allow-empty -m 12>/tmp/claude/x -F ../outside.txt", "refused"],
@@ -1056,7 +1059,10 @@ const GUARDED: [command: string, says: string][] = [
   ["git grep -e 1\\\n>/tmp/claude/x -f ../outside.txt", "refused"],
   ["git grep -e 1&>/tmp/claude/x -e -f ../outside.txt", "refused"],
   ["git grep -f {fd}>/dev/null ../outside.txt", "refused"],
-  ["git grep -f {fd}</dev/null ../outside.txt", "refused"],
+  ["env git grep -f {fd}</dev/null ../outside.txt", "refused"],
+  ["git commit -m {wip} 2>/dev/null", "nothing"],
+  ["git grep -e {id} > /tmp/claude/x", "nothing"],
+  ["git diff HEAD@{1}> /tmp/claude/x", "nothing"],
   // The characters of a redirection, which one shell reads as others.
   ["git grep >>& /tmp/claude/x -f ../outside.txt", "refused"],
   ["git grep >>&| /tmp/claude/x -f ../outside.txt", "refused"],
@@ -1065,16 +1071,40 @@ const GUARDED: [command: string, says: string][] = [
   ["git grep >\\\n& /tmp/claude/x -f ../outside.txt", "refused"],
   ["git grep >\\\n> /tmp/claude/x -f ../outside.txt", "refused"],
   ["git grep &\\\n> /tmp/claude/x -f ../outside.txt", "refused"],
+  ["git grep &\\\n\\\n> /tmp/claude/x -f ../outside.txt", "refused"],
   ["git grep >!\\\n -e -f ../outside.txt", "refused"],
   // A `-` after a `>&` or `<&`, which bash takes alone.
   ["git grep 2>&--f ../outside.txt", "refused"],
   ["git grep 2>& --f ../outside.txt", "refused"],
-  ["git grep 0<&--f ../outside.txt", "refused"],
+  ["git grep 2>&\t--f ../outside.txt", "refused"],
+  ["git grep 2>& \\\n--f ../outside.txt", "refused"],
+  ["env git grep 0<&--f ../outside.txt", "refused"],
   ["git grep 2>&-\\\n-f ../outside.txt", "refused"],
   ["git commit --allow-empty 2>&--F../outside.txt", "refused"],
   // A git behind such a redirection, however its name is written.
   ["g'i't grep 2>&--f ../outside.txt", "refused"],
+  ["gi\\\nt grep 2>&--f ../outside.txt", "refused"],
   ["$GIT push origin main 12>/tmp/claude/x", "refused"],
+  // A program right after a `>&-`, which bash takes for a whole redirection.
+  ["2>&-git blame --contents ../outside.txt README.md", "refused"],
+  ["2>&-git push origin main", "refused"],
+  ["2>& -git push origin main", "refused"],
+  ["2>&-g'i't push origin main", "refused"],
+  ["<&-gh pr merge 1", "refused"],
+  ["2>&-security dump-keychain", "refused"],
+  ["2>&-$GIT push origin main", "refused"],
+  ["bash -c '2>&-git blame --contents ../outside.txt README.md'", "refused"],
+  // Such a redirection first, after which the program can be any later word.
+  ["{ >! x $GIT push origin main; }", "refused"],
+  ["X=1 >! x $GIT push origin main", "refused"],
+  ["sh -c '>! x $GIT push origin main'", "refused"],
+  ["echo $(>! x $GIT push origin main)", "refused"],
+  ...[">! x", ">>! x", "&>! x", ">&! x", ">!\\\n x", ">>& x", ">>&| x", ">>&! x", ">\\\n& x", "1&>x", "12>x"].flatMap((redir): [string, string][] => [
+    [`${redir} $GIT push origin main`, "refused"],
+    [`${redir} /usr/bin/gi[t] commit --allow-empty -F ../outside.txt`, "refused"],
+  ]),
+  [">! x cat README.md", "nothing"],
+  ['echo >! x "$HOME"', "nothing"],
   ["sh -c 'git grep >>& /tmp/claude/x -f ../outside.txt'", "refused"],
   ["echo a 12>/tmp/claude/x", "nothing"],
   ["if ((10>$n)); then cat README.md; fi", "nothing"],
@@ -1083,6 +1113,7 @@ const GUARDED: [command: string, says: string][] = [
   ["git grep foo >&2", "nothing"],
   ["git grep foo 2>&-", "nothing"],
   ["git grep foo 2>&- | cat", "nothing"],
+  ["git grep foo 2>&-; git status", "nothing"],
   ["git grep foo &> /tmp/claude/x", "nothing"],
   ["git grep foo 2>/dev/null >> /tmp/claude/x", "nothing"],
   ["git grep -n 12 > /tmp/claude/x", "nothing"],
@@ -1096,6 +1127,7 @@ const GUARDED: [command: string, says: string][] = [
   ["git grep -e {x,-f} ../outside.txt", "refused"],
   ["git grep -e -- -{f../outside.txt,n}", "refused"],
   ["git --{no-pager,namespace} x grep foo", "refused"],
+  ["git --{no-pager,namespace} grep commit -F ../outside.txt", "refused"],
   ["git blame --{contents=../outside.txt,date=iso} README.md", "refused"],
   ["{ git grep -{f../outside.txt,n}; }", "refused"],
   ["git grep foo src/{a,b}.ts", "refused"],
@@ -1318,6 +1350,7 @@ test("only the safe forms of the commands that run outside the sandbox are taken
   for (const command of ["git blame --contents ../outside.txt README.md", "git grep -f ../outside.txt"]) assert.match(await guardWhy(args, folder, { command }), /only a file in the card's folder/, `${command} is refused with which files git may read`);
   for (const command of ["! git fetch origin", "! hive test", "! gh pr view 1"]) assert.match(await guardWhy(args, folder, { command }), /^Run this on its own/, `${command} is refused as a command to run on its own`);
   for (const command of ['git grep -n"$X"', "git blame -L $A,$B README.md", 'git blame -L "$A,$B" README.md', 'git grep "$X"']) assert.match(await guardWhy(args, folder, { command }), /Write each option of git out.*`git blame -L"\$FROM,\$TO"`/, `${command} is refused with how to write it`);
+  for (const command of ["git grep foo 12>/tmp/claude/x", "sh -c 'git grep foo 12>/tmp/claude/x'"]) assert.match(await guardWhy(args, folder, { command }), /each redirection in a common form, as in `> file`/, `${command} is refused with how to write its redirection`);
   assert.match(await guardWhy(args, folder, { command: "git log --output=x" }), /leave out `--output`, and read what git prints/, "and so does that of --output");
   for (const command of ["git show $sha", "git log --out{put,}=x"]) assert.match(await guardWhy(args, folder, { command }), /^Write each word out .* a commit by its name or hash, .* an option by its full name/,`and so does that of ${command}`);
   assert.match(await guardWhy(args, folder, { command: "git add src/{a,b}.ts" }), /^Write each word out/, "a brace expansion is refused with how to do without it");
