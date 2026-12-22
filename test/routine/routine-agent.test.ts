@@ -130,11 +130,11 @@ test("only the agent of a routine with x-card is asked for a card, and told of i
   assert.ok(labelled.message.startsWith(without.message) && /card/.test(labelled.message.slice(without.message.length)), labelled.message);
 });
 
-/** Each row is what a routine's step has of x-subagents, and the tools that Claude Code is then told to refuse its agent. */
+/** Each row is what a routine's step has of x-subagents, and the tools that Claude Code is then told to refuse its agent. The web tools are always among them. */
 const SUBAGENTS: [key: string, refused: string][] = [
-  ["x-subagents: true", "Edit,Write,NotebookEdit,ScheduleWakeup"],
-  ["x-subagents: false", "Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"],
-  ["", "Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow"],
+  ["x-subagents: true", "Edit,Write,NotebookEdit,ScheduleWakeup,WebSearch,WebFetch"],
+  ["x-subagents: false", "Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"],
+  ["", "Edit,Write,NotebookEdit,ScheduleWakeup,Agent,Workflow,WebSearch,WebFetch"],
 ];
 
 for (const [key, refused] of SUBAGENTS) {
