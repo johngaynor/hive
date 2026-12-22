@@ -576,16 +576,25 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * may not pick which of the human's accounts or keys does. So is a `runner`
  * refused, since an agent that was meant for a sandbox elsewhere would run on this
  * computer. A `networkPolicy`, `harness.auth` or `runner` that is null sets
- * nothing, so it passes. `agentDefaults` is refused too, since hive reads only
- * `workerDefaults`. So is a forge other than GitHub, for a repo or in
- * `codeForges`, since hive works with GitHub alone, and a card would find that out
- * only partway. With `follows`, the `extends` of the blueprint and of the workers
- * are left out, for the one that follows them.
+ * nothing, so it passes. `mcpServers`, `secrets` and `cloudProviders` are refused
+ * too, since a worker would run without the tool or the credential that they
+ * promise it, but not when they are empty, which promises nothing. `agentDefaults`
+ * is refused too, since hive reads only `workerDefaults`. So is a forge other than
+ * GitHub, for a repo or in `codeForges`, since hive works with GitHub alone, and a
+ * card would find that out only partway. With `follows`, the `extends` of the
+ * blueprint and of the workers are left out, for the one that follows them.
  */
 export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], follows = false): string[] {
   const problems: string[] = [];
   const has = (from: Record<string, unknown> | null, key: string) => from !== null && Object.hasOwn(from, key);
   const hooks = "it has hooks, which hive can't run yet";
+  // The schema may have refused the file, so a value that is no list or mapping is left to its problem.
+  const promised = (from: Record<string, unknown> | null, where: string, ...keys: string[]) => {
+    for (const key of keys) {
+      const value = from?.[key];
+      if (Object.keys(Array.isArray(value) ? value : (mapping(value) ?? {})).length > 0) problems.push(`${where}: it has ${key}, which hive can't give an agent yet`);
+    }
+  };
   const auth = "its harness has auth, which hive can't carry out yet";
   const hasAuth = (from: Record<string, unknown> | null) => {
     const harness = mapping(from?.harness);
@@ -601,6 +610,8 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   if (hasAuth(defaults)) problems.push(`${SPEC} workerDefaults: ${auth}`);
   if (defaults?.runner != null) problems.push(`${SPEC} workerDefaults: ${runner}`);
   if (hasPolicy(factory)) problems.push(`${SPEC}: ${policy}`);
+  promised(factory, SPEC, "mcpServers", "secrets", "cloudProviders");
+  promised(defaults, `${SPEC} workerDefaults`, "mcpServers", "secrets");
   // What isn't as OFS shapes it has a problem from the schema already.
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
   const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
@@ -624,6 +635,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
     if (hasAuth(mapping(settings))) problems.push(`workers/${name}: ${auth}`);
     if (hasPolicy(mapping(settings))) problems.push(`workers/${name}: ${policy}`);
     if (mapping(settings)?.runner != null) problems.push(`workers/${name}: ${runner}`);
+    promised(mapping(settings), `workers/${name}`, "mcpServers", "secrets");
     if (!follows && has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
   }
   return problems;
