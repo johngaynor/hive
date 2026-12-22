@@ -307,7 +307,7 @@ function acrossOf(folder: string, closed: UnreadRepo[]): Across {
  * place, since no run starts in it. A clone of an origin that had no commit yet is taken to name none, as long as git
  * knows no branch of origin there, though its origin may have a commit by now. For any other it throws, and says what to do.
  */
-function placeAcross(repo: string): string | null {
+export function placeAcross(repo: string): string | null {
   // Only whether the ref is there: when git can't read its commit, placeOf throws what git says of that.
   if (works(repo, "rev-parse", "--verify", "--quiet", ORIGIN_HEAD)) return placeOf(repo);
   if (!hasOrigin(repo)) return null;
@@ -347,7 +347,7 @@ function cardsAcross(repos: OtherRepo[]): { cards: Card[]; unread: UnreadRepo[] 
 }
 
 /** Whether a watch runs for each of `repos`, and as which process, and that it isn't known for those in `closed`, which git can't open, all by name. One that can't be read leaves the others as they are. */
-function watchesOf(repos: OtherRepo[], closed: UnreadRepo[]): RepoWatch[] {
+export function watchesOf(repos: OtherRepo[], closed: UnreadRepo[]): RepoWatch[] {
   const opened = repos.map(({ name, folder }): RepoWatch => {
     try {
       const process = inMilliseconds(watchOf(folder));
