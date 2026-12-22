@@ -5,7 +5,11 @@
 // dispatcher and what it did, its notifier, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
 // first one in a checkout, or the one repo of the first that is a space's folder.
-// When that space has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, which of them have a watch, what their watches did, or why that can't be read, and the routines that run, ended and can be started on each, with why for each repo of which it can't read one, and where each repo's hive.yaml says a routine's card goes. With none, it still prints the last three. Of the
+// But when the last one is the folder of a space with several repos, of which git
+// opens at least two, that space decides, whatever the others are. It doesn't when
+// that folder is in a checkout itself, or when a link in the space can't be
+// followed or its repos/ can't be read, so that hive can't use the space.
+// When the space that decides has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, which of them have a watch, what their watches did, or why that can't be read, and the routines that run, ended and can be started on each, with why for each repo of which it can't read one, and where each repo's hive.yaml says a routine's card goes. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -238,7 +242,8 @@ export interface Dispatcher {
 
 /**
  * The repo's main folder, the label in Linear of its space, its cards, those that need the human first, and its watch.
- * The repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards and the label of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
+ * The last of the folders is the Herdr space's own, or "" when it has none, and those before it are its terminals', the nearest first. When the last is the folder of a space with several repos, of which git opens at least two, all is as for that folder alone, wherever the terminals are. That isn't so when that folder is in a checkout itself, or when hive can't use the space, since a link in it can't be followed or its repos/ can't be read.
+ * Otherwise the repo is decided by the first of the folders that is in a checkout or is a space's folder. A space's folder stands for the space's one repo. With no one repo, there is none of these but the cards and the label of a space with several, and `noRepo` says why when the folder that decided is that of a space with several repos or none.
  * In the folder of a space with several repos, `cards` are those of all of them, each with its repo's name, `repos` has each that git opens by name and main folder, for a chat to be told too, and `across` has the space's folder, with what its issues are listed by and the command that starts its watches there. Everywhere else, and when git opens fewer than two of them, `repos` and `across` are null. The rest is as with no repo there, since it is for one.
  * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.
  * `watches` says whether a watch runs for each repo of a space with several, and as which process, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
@@ -246,7 +251,11 @@ export interface Dispatcher {
  * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is.
  */
 export function cardsOf(folders: string[]): { repo: string | null; label: string | null; cards: Card[]; watch: Watch | null; space: string | null; noRepo: string | null; repos: OtherRepo[] | null; across: Across | null; unread: UnreadRepo[]; watches: RepoWatch[] | null; did: RepoDid[] | null; didUnread: UnreadRepo[] | null } {
+  const own = folders.at(-1) ?? "";
+  folders = folders.filter((folder) => folder !== "");
   const spaces = folders.map(oneRepoOf);
+  const whole = own === "" ? null : spaces.at(-1)!;
+  if (folders.length > 1 && whole !== null && whole.repo === null && whole.repos !== null && checkoutOf(own) === null) return cardsOf([own]);
   const space = folders.find((_, i) => spaces[i] !== null) ?? null;
   const none = { repo: null, label: null, cards: [], watch: null, space, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
   for (const [i, folder] of folders.entries()) {

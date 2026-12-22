@@ -1,5 +1,6 @@
 // Starts hive: expand, show
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs, { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { homedir } from "node:os";
@@ -89,6 +90,26 @@ for (const [what, damage] of DAMAGED) {
     assert.deepEqual(kept(), what === "is a folder" ? [path.basename(plain), record].sort() : [path.basename(plain)]);
   });
 }
+
+test("a factory that an older hive expanded, whose import names a runner in workerDefaults, is refused all the same", (t) => {
+  const { folder, commit } = strictOf(t);
+  const plain = expanded(folder); // The import's workerDefaults don't go into it, so an older hive made the same one of an import with a runner.
+  const sha = commit((work) => swap(path.join(work, "factories/default"), "factory.yaml", 'model: "" }', 'model: "" }\n  runner: big'));
+  strict(folder, sha);
+  // The record is named as the first hive that kept any named it, by "1" and the factory's own files.
+  const files = createHash("sha256");
+  for (const name of ["factory.yaml", "imports/base.yaml"]) {
+    const bytes = readFileSync(path.join(folder, name));
+    files.update(`${name}\0${bytes.length}\0`).update(bytes);
+  }
+  const record = createHash("sha256").update(`1\0${files.digest("hex")}`).digest("hex");
+  writeFileSync(path.join(path.dirname(plain), `${record}.json`), JSON.stringify(path.basename(plain)));
+  assert.throws(() => expanded(folder), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, [`imports/base.yaml: the factory in factories/default of acme/parts at ${sha} can't be used:`, "imports/base.yaml: factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer"]);
+    return true;
+  });
+});
 
 test("a factory expands to the same folder again with neither the repo nor its fetched copy there, and to another when a prompt differs", (t) => {
   const { folder, repo, sources, commit, sha } = strictOf(t);
@@ -181,7 +202,7 @@ for (const [what, local, shared, gives] of MERGED) {
     const { folder } = strictOf(t, (factory) => shared !== null && writeWorker(factory, "reviewer", shared, "Theirs."));
     writeWorker(folder, "reviewer", `extends: base/reviewer\n${local}`, "Be strict.");
     const { agents, steps } = readFactory(expanded(folder));
-    const before = shared === null ? readFactory(FACTORY).agents.reviewer! : { name: "reviewer", role: "review", prompt: "Theirs." };
+    const before = shared === null ? readFactory(FACTORY).agents.reviewer! : { name: "reviewer", role: "review", prompt: "Theirs.", effort: "" };
     assert.deepEqual(agents.reviewer, { ...before, ...gives, prompt: `${before.prompt}\n\nBe strict.` });
     assert.equal(steps.review!.agent, "reviewer");
   });
@@ -194,7 +215,7 @@ test("a local worker that extends a shared one under another name is a worker by
   withImports(folder, { "base.yaml": importing(sha, "default", "foreman, reviewer, reviewer") });
   const { agents, steps } = readFactory(expanded(folder));
   const { reviewer, foreman } = readFactory(FACTORY).agents;
-  assert.deepEqual(agents, { auditor: { ...reviewer, name: "auditor", prompt: `${reviewer!.prompt}\n\nAudit it.` }, foreman, helper: { name: "helper", description: "Helps.", prompt: "Help.", model: "", role: "custom" }, reviewer });
+  assert.deepEqual(agents, { auditor: { ...reviewer, name: "auditor", prompt: `${reviewer!.prompt}\n\nAudit it.` }, foreman, helper: { name: "helper", description: "Helps.", prompt: "Help.", model: "", effort: "", role: "custom" }, reviewer });
   assert.ok(Object.values(steps).every(({ agent }) => agent !== "auditor"));
 });
 
