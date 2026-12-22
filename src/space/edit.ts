@@ -556,7 +556,7 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
       }
     }
   } else {
-    const left = followedRepos(folder, going); // Not linkedRepos, which would refuse the change for a link that can't be followed.
+    const left = followedRepos(folder, going); // Not linkedRepos, which throws on a link that leads to itself, and would so stop the change.
     if (left.length > 1) repoLabels = labelled(left).map(({ label }) => label);
   }
 

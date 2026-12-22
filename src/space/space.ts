@@ -292,7 +292,7 @@ export function hasSeveralRepos(space: string): boolean {
   return followedRepos(space).length > 1;
 }
 
-/** The repos of the space in `space`, as linkedRepos gives them, but for a link that can't be followed, such as one that leads to itself, which doesn't count here and which linkedRepos throws on. The links named in `without` are passed over, as if they were gone. */
+/** The repos of the space in `space`, as linkedRepos gives them, but for a link whose real path can't be had, such as one that leads to itself, which doesn't count here and which linkedRepos throws on. The links named in `without` are passed over, as if they were gone. */
 export function followedRepos(space: string, without: string[] = []): LinkedRepo[] {
   const links = linkNames(space).filter((link) => !without.includes(link)).flatMap((link): Link[] => {
     let main: string;
