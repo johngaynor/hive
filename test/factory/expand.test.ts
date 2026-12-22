@@ -491,7 +491,26 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: () => [`${BASE}: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`],
     },
   ],
+  [
+    "gives steps to workers that may be in an imports that is closed",
+    {
+      local: (folder) => {
+        replacing("reviewer: base/strict, foreman: strict", ", staffing: { review: base/strict, plan: strict }")(folder);
+        chmodSync(path.join(folder, "imports"), 0o000);
+        return path.join(folder, "imports");
+      },
+      problems: (_, folder) => [`imports: it can't be read: EACCES: permission denied, scandir '${folder}/imports'`],
+    },
+  ],
   ["gives a step to a worker that may be in a workers that can't be read", { local: (folder) => { workersIsFile(folder); staffing("review: strict")(folder); }, problems: (_, folder) => [`${NOT_A_FOLDER} '${folder}/workers'`] }],
+  ["has workers that put in one that may be in a workers that can't be read", { local: (folder) => { workersIsFile(folder); replacing("reviewer: strict")(folder); }, problems: (_, folder) => [`${NOT_A_FOLDER} '${folder}/workers'`] }],
+  [
+    "gives steps to a worker whose worker.md can't be read",
+    {
+      local: (folder) => { writeWorker(folder, "strict", "description: Ours.", "Ours."); asFolder("workers/strict/worker.md")(folder); replacing("foreman: strict", ", staffing: { review: strict }")(folder); },
+      problems: () => [`workers/strict/worker.md: it ${IS_FOLDER}`],
+    },
+  ],
   // Whom it puts in the place of the shared blueprint's workers.
   ...([
     ["replace one that no stage has", "auditor: foreman", ["blueprint: its workers names auditor, which no stage of base/default has as its worker"]],
