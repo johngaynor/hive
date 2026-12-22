@@ -37,6 +37,8 @@ export interface Agent {
   prompt: string;
   /** The model it runs on. Empty leaves the choice to Claude Code. */
   model: string;
+  /** How hard it thinks, one of EFFORTS, at each step that it does. Empty leaves the choice to Claude Code. */
+  effort: string;
   /** Its role in the factory, as OFS's `workerRole` gives it, such as `foreman` or `review`. It is `custom` where the worker gives none, as OFS says. */
   role: string;
 }
@@ -136,13 +138,25 @@ export function readFactory(folder: string): Factory {
   const { name, repositories, workerDefaults = {}, blueprint } = spec.data as OfsFactory;
   if (blueprint === undefined) throw new FactoryError(folder, [`${SPEC}: it has no blueprint, so there are no steps to run`]);
 
+  /** The effort in `harness`, or `inherited` where it doesn't have the key. OFS has null and an empty text clear what is inherited. */
+  const effortOf = (harness: OfsModel["harness"], where: string, inherited: string): string => {
+    if (harness === undefined || !Object.hasOwn(harness, "reasoningLevel")) return inherited;
+    const effort = harness.reasoningLevel ?? "";
+    if (effort !== "" && !EFFORTS.includes(effort)) {
+      problems.push(`${where}: its reasoningLevel is ${JSON.stringify(effort)}, and hive can only give ${EFFORTS.slice(0, -1).join(", ")} or ${EFFORTS.at(-1)}`);
+    }
+    return effort;
+  };
+  const defaultEffort = effortOf(workerDefaults.harness, `${SPEC} workerDefaults`, "");
+
   const agents: Record<string, Agent> = {};
   for (const { name: worker, settings: passed, prompt } of workers) {
     const settings = passed as OfsWorker;
     const harness = settings.harness?.type ?? workerDefaults.harness?.type ?? HARNESS;
     if (harness !== HARNESS) problems.push(`workers/${worker}: it runs on ${harness}, and hive can only run ${HARNESS}`);
     const model = settings.harness?.model ?? settings.model ?? workerDefaults.harness?.model ?? workerDefaults.model ?? "";
-    agents[worker] = { name: worker, description: settings.description ?? "", prompt, model, role: settings.workerRole ?? "custom" };
+    const effort = effortOf(settings.harness, `workers/${worker}`, defaultEffort);
+    agents[worker] = { name: worker, description: settings.description ?? "", prompt, model, effort, role: settings.workerRole ?? "custom" };
   }
   const checkAgent = (worker: string, where: string) => {
     if (!Object.hasOwn(agents, worker)) problems.push(`${where}: there is no agent ${worker} in workers/`);
@@ -388,6 +402,8 @@ const EXTENDS = "it extends a shared blueprint, which hive can't read yet";
 const EXTENDS_BLUEPRINT = `${SPEC} blueprint: ${EXTENDS}`;
 /** The one harness, OFS's word for the program an agent runs in, that the engine can start. */
 const HARNESS = "claude-code";
+/** What a `reasoningLevel` can be, in the order that a refusal names them: the levels that `claude --effort` takes, but for `ultracode`, which is more than a level. */
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 /** The factory.yaml in `folder`, read once, with `reader`, and what its schema and hive's version of it refuse. */
 export function readSpec(folder: string, reader: Reader = readFile): { data: unknown; problems: string[] } {
@@ -467,10 +483,10 @@ interface OfsWorker extends OfsModel {
   workerRole?: string | null;
 }
 
-/** Which model to run on: by its name alone, or with the harness to run it in. */
+/** Which model to run on: by its name alone, or with the harness to run it in, which can also say how hard it thinks. */
 interface OfsModel {
   model?: string | null;
-  harness?: { type?: string; model?: string };
+  harness?: { type?: string; model?: string; reasoningLevel?: string | null };
 }
 
 interface OfsStage {
@@ -540,12 +556,14 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * `networkPolicy`, and the shared settings, blueprints and workers that `extends`
  * names. Each is refused rather than passed over, since a hook that went unread
  * could be one that was meant to refuse something, and a factory with a
- * `networkPolicy` reads as one with limits that hive doesn't hold it to. One that
- * is null sets nothing, so it passes. `agentDefaults` is refused too, since hive
- * reads only `workerDefaults`. So is a forge other than GitHub, for a repo or in
- * `codeForges`, since hive works with GitHub alone, and a card would find that out
- * only partway. With `follows`, the `extends` of the blueprint and of the workers
- * are left out, for the one that follows them.
+ * `networkPolicy` reads as one with limits that hive doesn't hold it to. So is a
+ * `runner`, since an agent that was meant for a sandbox elsewhere would run on
+ * this computer. A `networkPolicy` or `runner` that is null sets nothing, so it
+ * passes. `agentDefaults` is refused too, since hive reads only `workerDefaults`.
+ * So is a forge other than GitHub, for a repo or in `codeForges`, since hive works
+ * with GitHub alone, and a card would find that out only partway. With `follows`,
+ * the `extends` of the blueprint and of the workers are left out, for the one that
+ * follows them.
  */
 export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], follows = false): string[] {
   const problems: string[] = [];
@@ -553,9 +571,12 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   const hooks = "it has hooks, which hive can't run yet";
   const hasPolicy = (from: Record<string, unknown> | null) => has(from, "networkPolicy") && from?.networkPolicy !== null;
   const policy = "it has a networkPolicy, which hive can't carry out yet";
+  const runner = "it names a runner, and hive runs every agent on this computer";
   const factory = mapping(spec);
+  const defaults = mapping(factory?.workerDefaults);
   if (has(factory, "hooks")) problems.push(`${SPEC}: ${hooks}`);
-  if (has(mapping(factory?.workerDefaults), "hooks")) problems.push(`${SPEC} workerDefaults: ${hooks}`);
+  if (has(defaults, "hooks")) problems.push(`${SPEC} workerDefaults: ${hooks}`);
+  if (defaults?.runner != null) problems.push(`${SPEC} workerDefaults: ${runner}`);
   if (hasPolicy(factory)) problems.push(`${SPEC}: ${policy}`);
   // What isn't as OFS shapes it has a problem from the schema already.
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
@@ -578,6 +599,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   for (const { name, settings } of workers) {
     if (has(mapping(settings), "hooks")) problems.push(`workers/${name}: ${hooks}`);
     if (hasPolicy(mapping(settings))) problems.push(`workers/${name}: ${policy}`);
+    if (mapping(settings)?.runner != null) problems.push(`workers/${name}: ${runner}`);
     if (!follows && has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
   }
   return problems;
