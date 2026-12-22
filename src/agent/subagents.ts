@@ -1,7 +1,7 @@
 // Names the subagents that a session's agent starts, by the description that
 // the agent gave each. It also notes, in a file inside git's own folder, which of
-// them a card's session has open, for the Herdr panel to show. The note goes when
-// none is open, or the session ends.
+// them a card's session has open, for the watch and the Herdr panel to show. The
+// note goes when none is open, or the session ends.
 
 import { rmSync } from "node:fs";
 import { read, save } from "../files.ts";
@@ -77,7 +77,17 @@ export function subagentsCount({ open }: OpenSubagents): string {
 
 /** How many are open and which, such as `2 subagents: Read for defects, Read for tests`, or `1 of 2 subagents left: Read for tests` once some have ended. */
 export function subagentsText(subagents: OpenSubagents): string {
+  return textOf(subagents, " left");
+}
+
+/** As subagentsText, for after `running`: `2 subagents: Read for defects, Read for tests`, or `1 of 2 subagents: Read for tests` once some have ended. */
+export function subagentsRunning(subagents: OpenSubagents): string {
+  return textOf(subagents, "");
+}
+
+/** How many are open and which. `left` is what follows how many once some have ended. */
+function textOf(subagents: OpenSubagents, left: string): string {
   const { count, open } = subagents;
-  const many = open.length === count ? subagentsCount(subagents) : `${open.length} of ${count} subagents left`;
+  const many = open.length === count ? subagentsCount(subagents) : `${open.length} of ${count} subagents${left}`;
   return `${many}: ${open.map(({ description }) => description).join(", ")}`;
 }

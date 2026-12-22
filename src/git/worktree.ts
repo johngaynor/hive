@@ -13,7 +13,7 @@ import { HiveError, saidBy } from "../error.ts";
 import { askOrigin, bringIn, hasOrigin, latestOf } from "./origin.ts";
 import type { Latest } from "./origin.ts";
 import { fileOf, git, gitAside, gitRaw, works } from "./git.ts";
-import { isStarting, readRun } from "../card/run-file.ts";
+import { isStarting, readRun, recordOf } from "../card/run-file.ts";
 
 export interface Worktree {
   /** Its folder, as an absolute path. */
@@ -67,6 +67,7 @@ export function makeWorktree(checkout: string, card: string, designsOf?: (latest
   attempt(`Couldn't make a worktree at ${folder}`, () => {
     try {
       git(checkout, "worktree", "add", "--quiet", folder, branch);
+      recordOf(folder).drop(); // That of a card whose worktree was here and was removed by hand, or that card's old run would pass for this one's.
       copyDesigns(folder, designs); // So that the designs are there before the first step looks.
       copyKeptDesign(folder, card); // And those of the card that this one is a part of.
       copyOwnDesign(folder, card); // And those that a chat saved for the card's own issue.
@@ -236,7 +237,9 @@ export function removeWorktree({ folder, branch }: Worktree, commit: string): st
     if (there !== "" && there !== commit) return "its branch on GitHub has changed since the merge";
     // The lease has origin refuse when someone pushes meanwhile. No code is pushed, so the repo's pre-push hook, which hive's git doesn't run, would have nothing to check.
     if (there !== "") git(repo, "push", "--quiet", "--no-verify", `--force-with-lease=refs/heads/${branch}:${commit}`, "origin", `:refs/heads/${branch}`);
+    const record = recordOf(folder);
     git(repo, "worktree", "remove", folder);
+    record.drop();
     git(repo, "branch", "--quiet", "-D", branch); // GitHub has its commits. After a squash, -d would refuse.
     if (ours) git(repo, "update-ref", "-d", `refs/remotes/origin/${branch}`); // Git keeps this one when GitHub deleted the branch.
     return null;
@@ -268,7 +271,9 @@ export function dropWorktree(folder: string): string | null {
   const held = heldBy(folder);
   if (held !== null) return held;
   try {
+    const record = recordOf(folder);
     git(repo, "worktree", "remove", folder);
+    record.drop();
     if (tip !== "") git(repo, "branch", "--quiet", "-D", branch);
     return null;
   } catch (error) {

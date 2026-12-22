@@ -1,6 +1,6 @@
 // Starts hive: run, carry-on
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -17,7 +17,7 @@ import type { Watch } from "../../src/watch/types.ts";
 import { cardName, makeWorktree } from "../../src/git/worktree.ts";
 import { clonedRepo, closing, didOf, fakeGh, fakeLinear, fromChat, ghLink, ghPull, newRun, readsStatuses, statusAnswer, until } from "../fake-claude.ts";
 import { FACTORY, workingClaude } from "../fake-cli.ts";
-import { BRANCH, CONFLICT, NOTE, ON, SLICE, TURN_OFF, URL, detach, didFor, fromIssue, handoff, idle, opened, sentBack, watched } from "../fake-watch.ts";
+import { BRANCH, CONFLICT, NOTE, ON, SLICE, TURN_OFF, URL, detach, didFor, fromIssue, handoff, idle, opened, runFile, sentBack, watched } from "../fake-watch.ts";
 import { remember } from "../leftovers.ts";
 
 const cardOf = (name: string) => `${name} A card\n\nLink: https://linear.app/acme/issue/${name}`;
@@ -175,6 +175,57 @@ for (const [what, start] of RUNS) {
     types["LAB-12"] = "canceled";
     assert.equal((await pass(watch))[0]!.text, "stopped from Linear before plan was done", "another move to Canceled stops it again");
     await idle(watch);
+  });
+}
+
+test("a card whose run something else changed as it runs is still interrupted with its agent once its issue is cancelled", async (t) => {
+  const { started, ended } = workingClaude(t);
+  fakeGh(t);
+  const { types } = statusLinear(t, { "LAB-12": "started" });
+  const { checkout } = clonedRepo(t);
+  const { folder } = makeWorktree(checkout, CARD);
+  saveRun({ ...newRun(CARD, folder), byWatch: true });
+  const first = newWatch(checkout);
+  await pass(first);
+  remember(runnerOf(folder) ?? assert.fail("no hive runs the card"));
+  await until("the agent is at work", () => existsSync(started));
+  remember();
+
+  writeFileSync(runFile(folder), JSON.stringify({ ...readRun(folder)!, handoffs: [opened] }));
+  const next = newWatch(checkout);
+  const CHANGED = /^The run in .*hive-run\.json was changed by something other than hive, .* once its worktree and branch are gone\.$/;
+  assert.match((await pass(next))[0]!.text, CHANGED);
+  assert.deepEqual([isLocked(folder), existsSync(ended)], [true, false], "its issue isn't cancelled yet");
+  const down = t.mock.method(globalThis, "fetch", () => Promise.reject(new TypeError("fetch failed")));
+  assert.match((await pass(next))[0]!.text, /once its worktree and branch are gone\. hive couldn't tell whether its issue is cancelled, which would stop it: Couldn't reach Linear\./);
+  down.mock.restore();
+
+  types["LAB-12"] = "canceled";
+  assert.match((await pass(next))[0]!.text, CHANGED);
+  assert.deepEqual([existsSync(ended), isLocked(folder), holdOf(folder).by()], [true, false, "Linear"], "the agent was interrupted, and its hive has ended");
+  assert.deepEqual(didFor(checkout, "LAB-12"), [NOTED]);
+  await Promise.all([idle(first), idle(next)]);
+});
+
+/** Each row is what something other than hive did to the run of a card as it runs, so that the run names no issue any more, and what the watch says of the card. */
+const NAMELESS: [what: string, spoil: (run: string) => void, says: RegExp][] = [
+  ["removed", (run) => rmSync(run), /^The run that hive saved in .*hive-run\.json is gone, [^:]*$/],
+  ["damaged", (run) => writeFileSync(run, "{"), /^The run in .*hive-run\.json was changed by something other than hive, .* once its worktree and branch are gone\.$/],
+  ["emptied", (run) => writeFileSync(run, "{}"), /^The run in .*hive-run\.json was changed by something other than hive, .* once its worktree and branch are gone\.$/],
+  ["gave a list for its text", (run) => writeFileSync(run, JSON.stringify({ ...JSON.parse(readFileSync(run, "utf8")), card: [CARD] })),/^The run in .*hive-run\.json was changed by something other than hive, .* once its worktree and branch are gone\.$/],
+];
+for (const [what, spoil, says] of NAMELESS) {
+  test(`a card whose run something else ${what} as it runs isn't stopped from Linear, and the watch says only what is wrong with the run`, async (t) => {
+    const { folder, gh, newWatch } = fromLinear(t, [opened]);
+    const { requests } = statusLinear(t, { "LAB-12": "canceled" });
+    gh.set({ [BRANCH]: ghPull(ON) });
+    t.after(lockRun(folder)!);
+    spoil(runFile(folder));
+    const [status] = await pass(newWatch());
+    assert.match(status!.text, says);
+    assert.deepEqual([status!.needsYou, holdOf(folder).isOn(), isLocked(folder)], [true, false, true]);
+    assert.deepEqual(gh.merges().map(({ asked }) => asked), [TURN_OFF]);
+    assert.deepEqual(requests, [], "Linear is asked about no issue");
   });
 }
 

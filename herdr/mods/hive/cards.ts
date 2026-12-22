@@ -38,7 +38,7 @@ import { SpacesUnread, linkedRepos, openedRepos, repoOfSpace, spaceLabel } from 
 import type { LinkedRepo, OtherRepo } from "../../../src/space/space.ts";
 import { checkoutOf, git, works } from "../../../src/git/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
-import { isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
+import { ChangedRun, isLocked, readRun, runnerOf, savedAt } from "../../../src/card/run-file.ts";
 import type { Run } from "../../../src/card/run-types.ts";
 import { readServicesWait } from "../../../src/services/wait.ts";
 import { limitWaitText, readLimitWait } from "../../../src/agent/limit-wait.ts";
@@ -551,8 +551,11 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
   const name = path.basename(folder);
   // What isn't known yet when something can't be read stays as it is here, and the card is stuck on that.
   const card: Card = { id: null, title: name, name, folder, status: "Stuck", text: "", since: 0, steps: [], at: 0, factory: null, model: "", cost: null, pid: null, asks: null, link: null, issue: null, resume: null, answer: null, stop: null, said: null, clear: null, app: null, repo: null };
+  // With no hive, it is an agent whose hive was killed, and hive stop says how to end that.
+  const stop = { key: folder, command: [...HIVE, "stop"] };
+  let running = false;
   try {
-    const running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
+    running = isLocked(folder); // Asked first, since a hive saves its run before it lets go of it.
     card.pid = runnerOf(folder);
     card.app = readApp(folder); // Noted while its stack is up, and taken away as the run or the watch brings it down.
     const run = readRun(folder);
@@ -579,13 +582,13 @@ function look(repo: string, worktree: Worktree | OffBranch, log: Entry[], watch:
     const merged = next === END || !running ? mergedStand(run, watch) : null;
     // One that has merged or was broken down stands on no step any more.
     if (merged === null && slices === undefined) card.model = factory.steps[on]?.model ?? "";
-    // With no hive, it is an agent whose hive was killed, and hive stop says how to end that.
-    const stop = { key: folder, command: [...HIVE, "stop"] };
     const stand: Stand = merged ?? (running ? { status: "Working", text: doing(run, next, slices !== undefined), stop } : whyStopped(run, entry, { next, gate, slices }, watch, card.since));
     return { ...card, ...(branch === null && stand.status !== "Working" ? leftOff(stand, folder) : stand) };
   } catch (error) {
     const made = statSync(path.join(folder, ".git"), { throwIfNoEntry: false });
-    return made === undefined ? null : { ...card, since: card.since || made.mtimeMs, text: error instanceof FactoryError ? error.inOneLine : firstLine((error as Error).message) };
+    if (made === undefined) return null;
+    const stand = error instanceof ChangedRun && running ? { status: "Working" as const, stop } : {}; // Its agent goes on all the same, so it can be stopped.
+    return { ...card, ...stand, since: card.since || made.mtimeMs, text: error instanceof FactoryError ? error.inOneLine : firstLine((error as Error).message) };
   }
 }
 
