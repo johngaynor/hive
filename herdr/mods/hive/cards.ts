@@ -5,7 +5,7 @@
 // dispatcher and what it did, its notifier, and the version of this hive, as
 // JSON, for the panel to draw. It is given folders, and the repo is that of the
 // first one in a checkout, or the one repo of the first that is a space's folder.
-// When that space has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, which of them have a watch, what their watches did, or why that can't be read, and the routines that run and ended on each, with why for each repo of which it can't read one. With none, it still prints the last three. Of the
+// When that space has several repos, it prints the cards of all of them, why for each repo whose cards it can't read, the teams whose issues are theirs, which of them have a watch, what their watches did, or why that can't be read, and the routines that run, ended and can be started on each, with why for each repo of which it can't read one, and where each repo's hive.yaml says a routine's card goes. With none, it still prints the last three. Of the
 // dispatcher it asks which runs of a routine go on. It changes no card, and asks
 // GitHub nothing, so the panel can run it all the time. That is also how a new
 // version of the panel gets into Herdr.
@@ -131,9 +131,9 @@ export interface UnreadRepo {
   why: string;
 }
 
-/** What a space with several repos has to list the issues of all of them, and to start their watches. */
+/** What a space with several repos has to list the issues of all of them, to start a routine on one, and to start their watches. */
 export interface Across {
-  /** The space's folder, which tells whose issues were read, and where `hive watch` starts the watch of each repo. */
+  /** The space's folder, which tells whose issues were read, where `hive do --repo` starts a routine, and where `hive watch` starts the watch of each repo. */
   folder: string;
   /** The command that starts a watch for every repo of the space, in that folder. It is of the hive that the panel is linked from. */
   watch: string[];
@@ -211,11 +211,11 @@ export interface Routines {
   running: RunningRoutine[];
   /** Those that ended, with a report or without one, the newest first, each with its repo's name as a running one has it. */
   ended: (EndedRoutine & { repo?: string })[];
-  /** Each routine that hive do lists, in its order, with what it does, and whether its step gives a card. None with no checkout. */
-  can: { name: string; description: string; card: boolean }[];
-  /** The command that starts one in the repo's main folder, once its name is added at the end, or null with no checkout. It is of the hive that the panel is linked from. */
+  /** Each routine that hive do lists, in its order, with what it does, and whether its step gives a card. None with no checkout. In a space with several repos, each is there for each repo, by repo, with the repo's name and its own `issues`. */
+  can: { name: string; description: string; card: boolean; repo?: string; issues?: string | null }[];
+  /** The command that starts one in the repo's main folder, once its name is added at the end, or null with no checkout. In a space with several repos, it does so in the space's folder, once `--repo`, the repo's name and the routine's are added. It is of the hive that the panel is linked from. */
   start: string[] | null;
-  /** Where a routine's card is made an issue, such as `github` or the key of a team, as the repo's hive.yaml says on origin's default branch as last fetched. Null when it names no place, or that can't be read or used, and with no checkout. */
+  /** Where a routine's card is made an issue, such as `github` or the key of a team, as the repo's hive.yaml says on origin's default branch as last fetched. Null when it names no place, or that can't be read or used, with no checkout, and in a space with several repos, where each of `can` has its own. */
   issues: string | null;
 }
 
@@ -374,8 +374,8 @@ export async function routinesOf(checkout: string | null): Promise<Routines> {
 }
 
 /**
- * The routines of what cardsOf `read`: those of its one repo, as routinesOf gives them, or those that run and ended on each repo of a space with several, each with its repo's name. The running ones are by repo, and the ended ones are the newest 100 of each, the newest first across them.
- * A repo of which a routine can't be read, or none can, is in `unread` once, with the first why. All that can be read is there, also of that repo. A space with several repos has none that can be started yet.
+ * The routines of what cardsOf `read`: those of its one repo, as routinesOf gives them, or those that run, ended and can be started on each repo of a space with several, each with its repo's name. The running ones and those to start are by repo, and the ended ones are the newest 100 of each, the newest first across them.
+ * A repo of which a routine can't be read, or none can, is in `unread` once, with the first why. All that can be read is there, also of that repo, and so are those to start there, as hive do says why when it can't.
  */
 export async function routinesHere({ repo, repos, unread }: Pick<ReturnType<typeof cardsOf>, "repo" | "repos" | "unread">): Promise<RoutinesHere> {
   if (repos === null) return { ...(await routinesOf(repo)), unread };
@@ -395,7 +395,12 @@ export async function routinesHere({ repo, repos, unread }: Pick<ReturnType<type
   });
   const running = await runningOf(found.flatMap(({ going }) => going));
   const ended = found.flatMap(({ ended }) => ended).sort((a, b) => orderedAt(b) - orderedAt(a));
-  return { running, ended, can: [], start: null, issues: null, unread: missing };
+  const listed = routinesToStart();
+  const can = repos.flatMap(({ name, folder }) => {
+    const issues = issuesOf(folder);
+    return listed.map((routine) => ({ ...routine, repo: name, issues }));
+  });
+  return { running, ended, can, start: [...HIVE, "do"], issues: null, unread: missing };
 }
 
 /** Is told why a routine of a repo can't be read, which leaves it out. */
