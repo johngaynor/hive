@@ -16,7 +16,8 @@
 // Open app, which opens its URL there in the browser, as cards.ts reads it.
 //
 // An issue that is ready to start has Start, which runs `hive run` for it in the
-// repo's main folder, as starting.js says. What that says when it fails is under
+// repo's main folder, or in the folder of a space with several repos, which hive
+// goes to the repo of the issue's label from, as starting.js says. What that says when it fails is under
 // the issue's title. Start all, over them, does the same for each that shows, one
 // after the other.
 //
@@ -28,7 +29,7 @@ import { shownAs, stopOf } from "./answers.js";
 import { find } from "./chat.js";
 import { openDashboard } from "./dashboard.js";
 import { found, lineOf } from "./find.js";
-import { Issues, MONO, READ, SAMPLES, SAMPLE_STARTS, activeSpace, body as issuesBody, chainsBody, dependenciesBody, numberWidth } from "./issues.js";
+import { ACROSS_SAMPLES, Issues, MONO, READ, SAMPLES, SAMPLE_STARTS, activeSpace, body as issuesBody, chainsBody, dependenciesBody, numberWidth } from "./issues.js";
 import { seen, sent, tellSent } from "./seen.js";
 import { SHOWS_MS, pressKey, startOf, startWith } from "./starting.js";
 import { small, tag } from "./switch.js";
@@ -130,7 +131,7 @@ export class AgentsSection {
       stop: (card, cx) => this.stop(card, cx),
       starts: {
         cant: cantStart(at),
-        of: (identifier) => startOf(this.starts.get(pressKey(at.repo, identifier)), Date.now()),
+        of: (identifier) => startOf(this.starts.get(pressKey(startsIn(at), identifier)), Date.now()),
         start: (identifiers, cx) => this.start(at, identifiers, cx),
       },
       lit: {
@@ -169,15 +170,15 @@ export class AgentsSection {
   }
 
   /**
-   * Runs hive run for each of the issues in the repo that was read as `at`, one after the other, since each makes a
-   * worktree there and asks Linear. They all count as starting from the click on. It does nothing when no issue can be
+   * Runs hive run for each of the issues where startsIn has it for what was read as `at`, one after the other, since each
+   * makes a worktree and asks Linear. They all count as starting from the click on. It does nothing when no issue can be
    * started, and leaves out those that are starting already, since a click can come before the button is drawn as dimmed.
    */
   start(at, identifiers, cx) {
     if (cantStart(at) !== null) return;
     const presses = new Map();
     for (const identifier of identifiers) {
-      const key = pressKey(at.repo, identifier);
+      const key = pressKey(startsIn(at), identifier);
       if (!startOf(this.starts.get(key), Date.now()).can) continue;
       const press = {};
       this.starts.set(key, press);
@@ -210,6 +211,13 @@ export class AgentsSection {
       [{ repo: null, cards: [], noRepo: NO_REPO }, "", agents],
       ...SAMPLES.map(([tab, issues, search]) => [{ repo: "/code/api", cards: CARDS }, search, { tab, width: 600, issues, pick: none, starts: SAMPLE_STARTS }]),
     ].map(([at, search, view], i) => div().id(`agents-sample-${i}`).h(240).flex_none().child(section(t, this.search, at, search, true, none, view)));
+  }
+
+  /** The issues in the folder of a space with several repos, apart from the others, which leave little room in one check. */
+  acrossSamples(t) {
+    const none = () => {};
+    return ACROSS_SAMPLES.map(([tab, issues, search], i) => div().id(`across-sample-${i}`).h(240).flex_none()
+      .child(section(t, this.search, { repo: null, repos: REPOS, cards: CARDS.slice(0, 3), noRepo: NO_REPO }, search, true, none, { tab, width: 600, issues, pick: none, starts: SAMPLE_STARTS })));
   }
 }
 
@@ -254,17 +262,23 @@ export function unreadNote({ repo, problem, noRepo }) {
   return null;
 }
 
-/** Why no issue can be started in the repo that was read as `at`, or null. Just after you go to another space, that is still the repo of the one before, which the issues that show aren't for. */
+/** The folder that hive run starts an issue from: the main folder of the repo that was read as `at`, or that of the space when it has several repos, where hive goes by the issue's `Repo/` label. */
+function startsIn(at) {
+  return at.repo ?? at.across?.folder;
+}
+
+/** Why no issue can be started in the repo, or the space with several, that was read as `at`, or null. Just after you go to another space, that is still the one before, which the issues that show aren't for. */
 function cantStart(at) {
   const looking = "Looking for cards.";
   if (at.space !== activeSpace()?.id) return looking;
-  return unreadNote(at) ?? (at.start ? null : looking); // Just after an update of the panel, there can still be no `start`.
+  return noCardsNote(at) ?? (at.start ? null : looking); // Just after an update of the panel, there can still be no `start`.
 }
 
-/** Runs hive run for the issue in the repo that was read as `at`, and gives back why it couldn't start it, or null. */
+/** Runs hive run for the issue where startsIn has it for what was read as `at`, and gives back why it couldn't start it, or null. */
 async function startIn(at, identifier) {
+  const folder = startsIn(at);
   try {
-    const { code, stderr } = await exec(...startWith([...at.start, identifier], at.repo), { cwd: at.repo, timeout: START_MS });
+    const { code, stderr } = await exec(...startWith([...at.start, identifier], folder), { cwd: folder, timeout: START_MS });
     return code === 0 ? null : stderr.trim() || `Couldn't start it: hive run ended with ${code}`;
   } catch (error) {
     // The hive that it started may still go on.

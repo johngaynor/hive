@@ -20,12 +20,35 @@ export function withTeam(teams, space, key) {
   return key === null ? others : { ...others, [space]: key };
 }
 
-/** What the Issues tab says in place of the list, or above it, and null when there is nothing to say. `count` is how many issues it lists, or null before it has read any. */
-export function issuesNote({ team, count, problem }) {
-  if (team === null) return "This space has no Linear team. Set one in the settings, with the gear at the end of the row of tabs: type the team's key, such as LAB.";
-  if (problem) return `Couldn't read the issues of ${team}: ${problem}`;
-  if (count === null) return `Reading the open issues of ${team}.`;
-  return count === 0 ? `${team} has no open issues.` : null;
+/**
+ * The keys of the teams whose issues are listed: those that the repos of a space with several name, which `across` has
+ * in that space's folder, or else `team`, the one set in the settings, if any.
+ * @param {{ teams: string[] } | null | undefined} across
+ * @param {string | null} team
+ * @returns {string[]}
+ */
+export function teamsOf(across, team) {
+  if (across && across.teams.length > 0) return across.teams;
+  return team === null ? [] : [team];
+}
+
+/** The keys as words, such as LAB, OPS and WEB. */
+function listed(teams) {
+  return teams.length < 2 ? teams.join() : `${teams.slice(0, -1).join(", ")} and ${teams.at(-1)}`;
+}
+
+/**
+ * What the Issues tab says in place of the list, or above it, and null when there is nothing to say. `teams` has the
+ * keys of the teams that it is of, and `count` is how many issues it lists, or null before it has read any. `unread` has
+ * the repos of a space with several whose team can't be told, each with why. Then no issues are read, so that comes first.
+ * @param {{ teams: string[], count: number | null, problem: string | null, unread?: { name: string, why: string }[] }} at
+ */
+export function issuesNote({ teams, count, problem, unread = [] }) {
+  if (unread.length > 0) return unread.map(({ name, why }) => `Couldn't tell which Linear team ${name} names, so no issues are read: ${why}`).join("\n");
+  if (teams.length === 0) return "This space has no Linear team. Set one in the settings, with the gear at the end of the row of tabs: type the team's key, such as LAB.";
+  if (problem) return `Couldn't read the issues of ${listed(teams)}: ${problem}`;
+  if (count === null) return `Reading the open issues of ${listed(teams)}.`;
+  return count === 0 ? `${listed(teams)} ${teams.length === 1 ? "has" : "have"} no open issues.` : null;
 }
 
 /** What it says when there are issues, but the search finds none of them, and null otherwise. `count` is as above, and `found` is how many of them the search finds. */

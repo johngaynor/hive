@@ -146,7 +146,7 @@ export default class Hive extends View {
     if (this.busy || hidden) return;
     this.busy = true;
     const space = activeSpace();
-    const { repo = null, label = null, cards = [], routines } = space?.id === this.space?.id ? this.read : {};
+    const { repo = null, label = null, across = null, cards = [], routines } = space?.id === this.space?.id ? this.read : {};
     this.space = space;
     cx.spawn(async (cx) => {
       let read;
@@ -154,7 +154,7 @@ export default class Hive extends View {
         read = await readCards(space);
       } catch (error) {
         // What the last look at this space found still shows.
-        read = { repo, label, cards, routines, watch: null, problem: error.message, away: Boolean(space?.machine), ...(await readRest()) };
+        read = { repo, label, across, cards, routines, watch: null, problem: error.message, away: Boolean(space?.machine), ...(await readRest()) };
       }
       this.busy = false;
       if (activeSpace()?.id !== space?.id) return this.look(cx); // You have gone to another space meanwhile.
