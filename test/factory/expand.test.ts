@@ -582,6 +582,7 @@ for (const [what, { shared, local, problems }] of WRONG) {
         assert.ok(error instanceof FactoryError, String(error));
         assert.deepEqual(error.problems, problems(sha, folder));
         assert.ok(error.message.startsWith(`${folder} can't be used:\n- `), error.message);
+        assert.doesNotMatch(error.inOneLine, /:$|\n/, "it names a cause");
         return true;
       });
     } finally {

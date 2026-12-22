@@ -562,6 +562,19 @@ for (const [what, end, problem] of NO_ROUTINE) {
   });
 }
 
+/** Each row is the problems of a factory, and the one that it is told by in one line. */
+const IN_ONE_LINE: [what: string, problems: string[], told: string][] = [
+  ["one problem", ["factory.yaml: it has hooks"], "factory.yaml: it has hooks"],
+  ["two problems", ["factory.yaml: it has hooks", "workers/one: it has params"], "factory.yaml: it has hooks"],
+  ["a problem of several lines, the first of which ends in a colon", ["factory.yaml: bad indentation at line 2:\n\n  a: b: c\n     ^", "workers/one: it has params"], "factory.yaml: bad indentation at line 2"],
+  ["a line that leads to the problems of the factory that it imports", ["base.yaml: the factory in it can't be used:", "base.yaml: plan goes to nowhere", "base.yaml: it has hooks"], "base.yaml: plan goes to nowhere"],
+];
+for (const [what, problems, told] of IN_ONE_LINE) {
+  test(`in one line, a factory with ${what} is told by the first that says what is wrong`, () => {
+    assert.equal(new FactoryError("/a/factory", problems).inOneLine, `/a/factory can't be used: ${told}`);
+  });
+}
+
 const SPEC_HEAD = 'schemaVersion: "0.2.0"\nname: A factory\nrepositories: []\n';
 const DEFAULTS = "workerDefaults: { model: opus }\n";
 const HOOKS = "[{ format: cursor, path: /hooks }]";

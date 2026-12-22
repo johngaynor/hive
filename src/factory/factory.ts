@@ -117,13 +117,15 @@ export const REVIEW_ROLE = "review";
 /** A factory that can't be used, with everything found wrong with it. */
 export class FactoryError extends HiveError {
   readonly problems: string[];
-  /** The folder and the first problem, for where there is room for one line, since the first line of the message names no problem. */
+  /** The folder and the first problem that says what is wrong, for where there is room for one line, since the first line of the message names no problem. */
   readonly inOneLine: string;
 
   constructor(folder: string, problems: string[]) {
     super(`${folder} can't be used:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
     this.problems = problems;
-    this.inOneLine = `${folder} can't be used: ${problems[0]?.split("\n")[0]}`;
+    // A problem that ends in a colon only leads to those after it, such as what is wrong with a factory that this one imports.
+    const first = problems.find((problem) => !problem.endsWith(":")) ?? problems[0] ?? "";
+    this.inOneLine = `${folder} can't be used: ${first.split("\n")[0]!.replace(/:$/, "")}`; // YAML's first line ends in one too, before the lines that show the place.
   }
 }
 

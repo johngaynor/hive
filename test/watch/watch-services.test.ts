@@ -6,10 +6,12 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileOf, git, ignoreFile } from "../../src/git/git.ts";
 import { lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
+import type { Handoff } from "../../src/card/run-types.ts";
+import { END } from "../../src/factory/factory.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
 import { SERVICES_YAML,copyOfFactory, didOf, fakeDocker, ghPull, swap } from "../fake-claude.ts";
-import { BRANCH, handoff, opened, watched } from "../fake-watch.ts";
+import { BRANCH, SLICE, handoff, opened, watched } from "../fake-watch.ts";
 
 /** The note in git's folder of where a card's app is on the tailnet, for the Herdr panel. */
 const APP_NOTE = "hive-services-app.txt";
@@ -38,6 +40,18 @@ function notKeeping({ folder }: ReturnType<typeof withServices>, t: TestContext)
   return { project: "hive-a-card", worktree: folder };
 }
 
+/** Has the card's run have `last` as its one hand-off, and go through a factory that has come to extend an import whose commit isn't there. */
+function unexpandable({ folder }: ReturnType<typeof withServices>, t: TestContext, last: Handoff) {
+  sharedDefault(t, () => {}, { ownHome: false }); // So that git looks for the commit on disk.
+  saveRun({ ...readRun(folder)!, factory: strict(copyOfFactory(t), "0".repeat(40)), handoffs: [last] });
+  return { project: "hive-a-card", worktree: folder };
+}
+
+/** What the log says when such a factory keeps the watch from telling whether a stack is kept. */
+const CANT_EXPAND = /^\S+: Couldn't bring down every stack of services that no card needs: \/\S+ can't be used: imports\/base\.yaml: git couldn't fetch 0{40} of acme\/parts: [^/]*not our ref 0{40}$/;
+
+const NO_RUN = "a-card: Brought down its services, hive-a-card, since no run of it goes on";
+
 /** What docker was asked to do to the stacks, besides listing them. */
 const downs = (calls: string[]) => calls.filter((call) => call.startsWith("compose "));
 
@@ -52,7 +66,7 @@ const STACKS: [what: string, make: (card: ReturnType<typeof withServices>, t: Te
     },
     "a-card: Brought down its services, hive-a-card, since its worktree or run is gone",
   ],
-  ["whose card no hive runs, as once it ended or was killed", notKeeping, "a-card: Brought down its services, hive-a-card, since no run of it goes on"],
+  ["whose card no hive runs, as once it ended or was killed", notKeeping, NO_RUN],
   ["whose card ended after a step that keeps them, while its pull request is open", (card) => keeping(card, { [BRANCH]: ghPull({ headRefOid: git(card.folder, "rev-parse", "HEAD") }) }), null],
   ["whose card ended after a step that keeps them, while GitHub can't say how its pull request stands", (card) => keeping(card, { [BRANCH]: "HTTP 502: Bad Gateway" }), null],
   [
@@ -68,22 +82,23 @@ const STACKS: [what: string, make: (card: ReturnType<typeof withServices>, t: Te
   ],
   [
     "whose card ended after a step that keeps them, while its factory can't be expanded",
-    ({ folder }, t) => {
-      sharedDefault(t, () => {}, { ownHome: false }); // So that git looks for the commit on disk, and there is none of that name.
-      saveRun({ ...readRun(folder)!, factory: strict(copyOfFactory(t), "0".repeat(40)) });
-      return { project: "hive-a-card", worktree: folder };
-    },
+    (card, t) => unexpandable(card, t, opened),
     null,
-    /: Couldn't bring down every stack of services that no card needs: \/\S+ can't be used: imports\/base\.yaml: git couldn't fetch 0{40} of acme\/parts: \S/,
+    CANT_EXPAND,
   ],
+  ["whose hive was killed at a step, while its factory can't be expanded", (card, t) => unexpandable(card, t, handoff("plan", "build")), NO_RUN],
   [
-    "whose hive was killed at a step, while its factory can't be expanded",
-    ({ folder }, t) => {
-      sharedDefault(t, () => {}, { ownHome: false });
-      saveRun({ ...readRun(folder)!, factory: strict(copyOfFactory(t), "0".repeat(40)), handoffs: [handoff("plan", "build")] });
-      return { project: "hive-a-card", worktree: folder };
-    },
-    "a-card: Brought down its services, hive-a-card, since no run of it goes on",
+    "whose card was sent back from its end, and its hive killed at that step, while its factory can't be expanded",
+    (card, t) => unexpandable(card, t, handoff("pr", END, { note: { problem: "has a failed check", commit: "c0", text: "" } })),
+    NO_RUN,
+  ],
+  ["whose card you had change something at its end, and its hive killed at that step, while its factory can't be expanded", (card, t) => unexpandable(card, t, handoff("pr", END, { answers: ["Use a table."] })), NO_RUN],
+  ["whose card was broken down, while its factory can't be expanded", (card, t) => unexpandable(card, t, handoff("pr", END, { slices: [{ ...SLICE, linked: true }] })), NO_RUN],
+  [
+    "whose card you approved at its end, after a step that keeps them, while its factory can't be expanded",
+    (card, t) => unexpandable(card, t, handoff("pr", END, { answers: ["Approved"] })),
+    null,
+    CANT_EXPAND,
   ],
   [
     "whose card a hive runs, in a step that needs them",
