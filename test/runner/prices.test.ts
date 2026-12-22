@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { listed, priced } from "../../src/runner/prices.ts";
 import type { Listed } from "../../src/runner/prices.ts";
 import { OWN } from "../../src/runner/reach.ts";
+import type { UpTime } from "../../src/runner/rented.ts";
 
 const costs = (name: string, price: string) => `${name} costs $${price} an hour while it is connected.`;
 const none = (name: string) => `${name} has no price any more, so it doesn't count as rented.`;
@@ -66,21 +67,38 @@ for (const [what, before, others, given, price, after, said] of ROWS) {
 
 const NONE = "No machine has a price, so none counts as rented. Set one with hive machine price <name> <dollars>.";
 
-/** Each row is the file, the machines that the dispatcher lists, and the list of the rented ones, or why there is none. */
-const LISTS: [what: string, text: string, others: Listed[], list: string | Error][] = [
-  ["a line whose name no worker can have", "2 -mini\n", MINI, NONE],
-  ["one that a dispatcher of an older hive lists", "1 mini\n", [OLDER], new Error(TOO_OLD)],
-  ["one that a dispatcher of an older hive doesn't list", "1 mini-2\n", [OLDER], "mini-2  $1 an hour  not connected"],
-  ["no file", "", MINI, NONE],
-  ["only lines that count for nothing", "# 2 mini\n$2 mini\n0 mini\n1 my mini\n2 this Mac\n2 john\n2 studio\n", MINI, NONE],
-  ["some, by name", "2 mini-10\n0.357 mini\n1 a\n", [there("you@mini"), gone("a")], "a         $1 an hour      not connected\nmini-10   $2 an hour      not connected\nyou@mini  $0.357 an hour  connected"],
-  ["one that two lines name, of which the first counts", "1 mini\n2 you@mini\n", MINI, "you@mini  $1 an hour  connected"],
-  ["one with a namesake that has gone", "1 mini\n", [gone("me@mini"), there("you@mini")], "you@mini  $1 an hour  connected"],
+const HOUR = 60 * 60_000;
+
+/** A moment in local time, whichever that is where the test runs. */
+const SINCE = new Date(2026, 11, 2, 14, 2, 59).getTime();
+
+/** A machine that is up since then, as the dispatcher lists it, and one that isn't connected, with 1 hour at $3 that it had, of which `ago` tells it from an earlier one. */
+const up = (name: string, price: number, cost: number): Listed => ({ name, isConnected: true, rented: { price, since: SINCE, cost } });
+const had = (name: string, ago = 0): UpTime => ({ name, since: SINCE - ago, heard: SINCE - ago + HOUR, price: 3, from: SINCE - ago, before: ago === 0 ? 0.004 : 7 });
+
+/** Each row is the file, the machines that the dispatcher lists, the times of those that aren't connected, and the list of the rented ones, or why there is none. */
+const LISTS: [what: string, text: string, others: Listed[], gone: UpTime[], list: string | Error][] = [
+  ["a line whose name no worker can have", "2 -mini\n", MINI, [], NONE],
+  ["one that a dispatcher of an older hive lists", "1 mini\n", [OLDER], [], new Error(TOO_OLD)],
+  ["one that a dispatcher of an older hive lists as connected, with no times", "1 mini\n", MINI, [], new Error("The dispatcher is of an older hive, so it can't say since when you@mini is up. Stop it, then start it again.")],
+  ["one that a dispatcher of an older hive doesn't list", "1 mini-2\n", [OLDER], [], "mini-2   $1 an hour   not connected   $0.00"],
+  ["no file", "", MINI, [], NONE],
+  ["only lines that count for nothing", "# 2 mini\n$2 mini\n0 mini\n1 my mini\n2 this Mac\n2 john\n2 studio\n", MINI, [], NONE],
+  [
+    "some, by name",
+    "2 mini-10\n0.357 mini\n1 a\n",
+    [up("you@mini", 0.357, 5.358), gone("a")],
+    [had("a")],
+    ["a          $1 an hour       not connected       $3.00", "mini-10    $2 an hour       not connected       $0.00", "you@mini   $0.357 an hour   since 2 Dec 14:02   $5.36"].join("\n"),
+  ],
+  ["one that two lines name, of which the first counts", "1 mini\n2 you@mini\n", [up("you@mini", 1, 0)], [], "you@mini   $1 an hour   since 2 Dec 14:02   $0.00"],
+  ["one with a namesake that has gone", "1 mini\n", [gone("me@mini"), up("you@mini", 1, 12)], [had("me@mini")], "you@mini   $1 an hour   since 2 Dec 14:02   $12.00"],
+  ["one with a namesake that has gone too, of which the last to go counts", "3 mini\n", [], [had("me@mini", 1000), had("you@mini")], "mini   $3 an hour   not connected   $3.00"],
 ];
 
-for (const [what, text, others, list] of LISTS) {
+for (const [what, text, others, times, list] of LISTS) {
   test(`hive machine price lists the rented machines for a file with ${what}`, () => {
-    if (list instanceof Error) assert.throws(() => listed(text, others, HERE), { message: list.message });
-    else assert.equal(listed(text, others, HERE), list);
+    if (list instanceof Error) assert.throws(() => listed(text, others, times, HERE), { message: list.message });
+    else assert.equal(listed(text, others, times, HERE), list);
   });
 }
