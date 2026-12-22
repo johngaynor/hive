@@ -263,8 +263,8 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
       for (const [i, run] of [null, "b"].entries()) {
         if (run !== null) await handsIn(run);
         pass(LOOK);
-        await until("a machine is launched", () => cloud.launched().length > i);
-        pass(MINUTE); // For so long, the dispatcher waits until AWS lists it.
+        await until("a machine is launched, and the dispatcher asks whether AWS lists it", () => cloud.answeredLaunches() > i);
+        pass(MINUTE); // For so long, the dispatcher waits until AWS lists it, from when it first asks.
         for (let looks = 0; looks < 3; looks++) await look();
         assert.deepEqual(cloud.launched(), names(i + 1));
       }

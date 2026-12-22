@@ -343,6 +343,18 @@ const HAS_TOO = () => [worker("ubuntu@rent-1", "busy", true, true)];
 const UNHEARD_TOO = () => [worker("ubuntu@rent-1", "busy", false, true)];
 const FREE_TOO = () => [worker("ubuntu@rent-1", "off", true, true)];
 
+/** It has a run, and from now on the file of the machines that are off can't be read, until READS_AGAIN. */
+const CANT_READ = () => {
+  renameSync(dispatcherFile("off"), dispatcherFile("off") + ".kept");
+  mkdirSync(dispatcherFile("off"));
+  return HAS_TOO();
+};
+const READS_AGAIN = () => {
+  rmSync(dispatcherFile("off"), { recursive: true });
+  renameSync(dispatcherFile("off") + ".kept", dispatcherFile("off"));
+  return HAS_TOO();
+};
+
 const WAITING = "Waiting for the run on rent-1 to end.";
 const GAVE = "Gave rent-1 back.";
 
@@ -352,6 +364,7 @@ const WAITS: [what: string, answers: ((() => object[]) | null)[]][] = [
   ["the worker has a run that the dispatcher hasn't heard from since its start", [UNHEARD, UNHEARD, UNHEARD, FREE]],
   ["the dispatcher hasn't read yet that the machine is off", [UNREAD, UNREAD, UNREAD, HAS, FREE]],
   ["the dispatcher fails to answer for a moment", [UNREAD, UNREAD, null, null, HAS, FREE]],
+  ["it has a run and the file of the machines that are off can't be read for a moment", [HAS, HAS, HAS, CANT_READ, HAS_TOO, READS_AGAIN, FREE]],
   ["the second worker there has a run", [both(true, HAS_TOO), both(true, HAS_TOO), both(true, HAS_TOO), both(true, HAS_TOO), both(true, FREE_TOO)]],
   ["the second worker there has a run that the dispatcher hasn't heard from since its start", [both(false, UNHEARD_TOO), both(false, UNHEARD_TOO), both(false, UNHEARD_TOO), both(false, FREE_TOO)]],
 ];

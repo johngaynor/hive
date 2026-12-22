@@ -72,6 +72,8 @@ export interface Cloud {
   holdsLists: () => () => void;
   /** How many calls there were in all, or that did `what`. */
   calls: (what?: string) => number;
+  /** How many launches hive has an answer to, as the call of another kind that it made next shows. */
+  answeredLaunches: () => number;
   /** The names of the machines that hive launched and terminated, in order. A launch that gives no answer is one of them. */
   launched: () => string[];
   terminated: () => string[];
@@ -143,6 +145,7 @@ export function cloudAws(t: TestContext, now: number): Cloud {
       return () => writeFileSync(of("holds"), "Infinity"); // An aws may be reading it just then.
     },
     calls,
+    answeredLaunches: () => linesOf("calls").filter((call, i, all) => call === "run-instances" && (all[i + 1] ?? call) !== call).length,
     launched: () => linesOf("launched"),
     terminated: () => linesOf("terminated"),
   };
