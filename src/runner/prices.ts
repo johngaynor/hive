@@ -71,12 +71,12 @@ export function pricesIn(text: string, here = hereNow()): (worker: string) => nu
 }
 
 /** Those that are connected first, so that a name that two have stands for one that is there. */
-function connectedFirst(others: Listed[]): Listed[] {
+export function connectedFirst(others: Listed[]): Listed[] {
   return [...others].sort((a, b) => Number(b.isConnected === true) - Number(a.isConnected === true)); // Which is stable.
 }
 
 /** Whether the machine is connected, by the first of `known`, as connectedFirst gives them, that has its name. One that isn't listed isn't. It throws a HiveError when the dispatcher lists it but is of an older hive, which doesn't say. */
-function isThere(known: Listed[], name: string): boolean {
+export function isThere(known: Listed[], name: string): boolean {
   const its = known.find((one) => isOf(one.name, name));
   if (its === undefined) return false;
   if (its.isConnected === undefined) throw new HiveError(`The dispatcher is of an older hive, so it can't say whether ${its.name} is connected. Stop it, then start it again.`);
@@ -110,7 +110,7 @@ export function priced(before: string, others: Listed[], given: string, price: s
 }
 
 /** A moment in local time, such as 20 Dec 14:02. */
-function momentOf(time: number): string {
+export function momentOf(time: number): string {
   const at = new Date(time);
   const clock = [at.getHours(), at.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
   return `${at.getDate()} ${at.toLocaleDateString("en-US", { month: "short" })} ${clock}`;
@@ -144,7 +144,7 @@ export function listed(text: string, others: Listed[], gone: UpTime[], cost: Ren
 }
 
 /** Lines the cells of each column up on the left. */
-function table(rows: string[][]): string {
+export function table(rows: string[][]): string {
   const widths = rows[0]!.map((_, i) => Math.max(...rows.map((row) => row[i]!.length)));
   return rows.map((row) => row.map((cell, i) => cell.padEnd(widths[i]!)).join("   ").trimEnd()).join("\n");
 }
@@ -160,7 +160,7 @@ export function pricesText(): string {
 }
 
 /** The machines that the dispatcher of this computer lists beside it, or none when none runs. */
-function othersIn(stands: Stands | null): Listed[] {
+export function othersIn(stands: Stands | null): Listed[] {
   return (stands?.machines.slice(1) ?? []).map(({ name, isConnected, rented }) => ({ name, isConnected, rented }));
 }
 
