@@ -81,8 +81,6 @@ for (const [what, spec, answer, question, recommends] of ASKS) {
 }
 
 const plan = done("The plan.");
-const build = done("Built.");
-const sentBack = answered("review", { status: "done", handoff: "No test.", next: "build" });
 
 /** Each row is what the steps answer, how the run stops, or that it crashes, the summary of the failed event, and whether a second run stops at once. */
 const FAILS: [what: string, outputs: string[], stop: string, summary: RegExp, again: boolean][] = [
@@ -95,7 +93,7 @@ const FAILS: [what: string, outputs: string[], stop: string, summary: RegExp, ag
     /^plan stopped, since the account or API key has no credit left to pay for it: Credit balance is too low$/,
     false,
   ],
-  ["a card that keeps going round", [plan, ...Array.from({ length: MOST_TIMES }, () => [build, sentBack]).flat(), build], "looping", /^Stopped, since build has run 5 times with no word from you in between$/, true],
+  ["a card that keeps going round", [plan, ...Array.from({ length: MOST_TIMES }, () => done("Built again.", "build"))], "looping", /^Stopped, since build has run 5 times with no word from you in between$/, true],
 ];
 for (const [what, outputs, stop, summary, again] of FAILS) {
   test(`${what} writes one failed event${again ? ", and a run that stops there again at once writes none" : ""}`, async (t) => {
