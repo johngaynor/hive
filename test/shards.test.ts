@@ -5,10 +5,10 @@ import { globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, w
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { dealt, readTimes } from "./shards.ts";
+import { dealt, readTimes, unlisted } from "./shards.ts";
 
 // What report.test.ts leaves out too, and why.
-const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, ...env } = process.env;
+const { NODE_TEST_CONTEXT: _, TEST_SHARD: __, TEST_TIMEOUT: ___, TEST_TIMES: ____, ...env } = process.env;
 
 /** The TEST_SHARD of each of that many shards. */
 const shardsOf = (total: number) => Array.from({ length: total }, (_, at) => `${at + 1}/${total}`);
@@ -23,13 +23,21 @@ test("each of hive's own test files is in exactly one shard, for 1 to 8 shards",
   }
 });
 
+test("each of hive's own test files has a line in test/times.txt, and one with none is named", () => {
+  const root = path.join(import.meta.dirname, "..");
+  const none = unlisted(globSync("test/**/*.test.ts", { cwd: root }).sort(), readTimes(path.join(root, "test/times.txt")));
+  assert.deepEqual(none, [], `these have no line in test/times.txt, and docs/tests.md says how to get their times: ${none.join(", ")}`);
+  assert.deepEqual(unlisted(["test/a.test.ts", "test/b.test.ts"], new Map([["test/a.test.ts", 1]])), ["test/b.test.ts"]);
+});
+
 /** Each row is the test files, in no order, the times that are listed, each TEST_SHARD, and the files that each of those gets, in their order. */
 const DEALT: [what: string, files: string, times: Record<string, number>, shards: (string | undefined)[], expected: string[]][] = [
   ["the longest first, each to the shard with the least time, and ties by path and by number", "f e d c b a", { a: 1, b: 3, c: 3, d: 5, e: 1, f: 2 }, shardsOf(2), ["d f e", "b c a"]],
   ["a tie between shards whose times add up to the same only in decimals", "a b c d e", { a: 0.8, b: 0.6, c: 0.3, d: 0.1, e: 0.1 }, shardsOf(2), ["a d e", "b c"]],
-  // Files a and z aren't listed. Their paths are before and after those of the rest, so that a tie with the time next to the median would show.
-  ["files that aren't listed, as the median of an even number of times, which is between the middle two", "a b c d e z", { b: 100, c: 6, d: 4, e: 1 }, shardsOf(2), ["b", "c a z d e"]],
-  ["files that aren't listed, as the median of an odd number of times", "a b c d z", { b: 12, c: 5, d: 1 }, shardsOf(2), ["b d", "a c z"]],
+  // Files a and z aren't listed. The path of z is after that of b, which has the longest time, so that z before b shows more than a tie.
+  ["files that aren't listed before every listed one, by path", "z e d c b a", { b: 100, c: 6, d: 4, e: 1 }, shardsOf(2), ["a b", "z c d e"]],
+  // File a isn't listed. As the median, 4, or as less, it would leave d to its own shard too.
+  ["a file that isn't listed as the longest listed time", "a b c d", { b: 10, c: 4, d: 4 }, shardsOf(2), ["a c", "b d"]],
   ["none of a file that is listed and isn't there", "a b c", { a: 1, b: 3, c: 1, gone: 9 }, shardsOf(2), ["b", "a c"]],
   ["files with no times at all in turn", "a b c", {}, shardsOf(2), ["a c", "b"]],
   ["every file to one shard", "a b c", { a: 1, b: 3, c: 2 }, shardsOf(1), ["b c a"]],
@@ -101,3 +109,31 @@ for (const [shard, files] of [["1/2", ["two", "one"]], ["2/2", ["three", "four"]
     assert.deepEqual(lines.filter((line) => line.startsWith("total ")), [`total ${tests.length}`]);
   });
 }
+
+/** What each file of a folder holds. The first ends last, and the second fails, which node says more of at the end of all that it prints. */
+const TIMED = {
+  "test/a.test.ts": 'import { test } from "node:test";\ntest("slow", () => new Promise((done) => setTimeout(done, 1000)));\n',
+  "test/b.test.ts": 'import { test } from "node:test";\ntest("no", () => { throw new Error("no"); });\n',
+};
+
+test("hive's own tests print how long each file took at the very end with TEST_TIMES=1, as test/times.txt has it, and nothing of it without", (t) => {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
+  t.after(() => rmSync(folder, { recursive: true }));
+  mkdirSync(path.join(folder, "test"));
+  for (const [file, text] of Object.entries(TIMED)) writeFileSync(path.join(folder, file), text);
+  const isTime = (line: string) => /^\d+\.\d test\/\S+$/.test(line);
+  const linesWith = (more: Record<string, string>) => {
+    const { status, stdout, stderr } = spawnSync("sh", [path.join(import.meta.dirname, "run.sh")], { cwd: folder, env: { ...env, HIVE_TESTS_REPORT: undefined, ...more }, encoding: "utf8" });
+    assert.equal(status, 1, stdout + stderr);
+    return stdout.split("\n");
+  };
+  assert.deepEqual(linesWith({}).filter(isTime), []);
+  const lines = linesWith({ TEST_TIMES: "1" });
+  const last = lines.slice(-3);
+  assert.deepEqual(lines.filter(isTime), last.slice(0, 2), lines.join("\n"));
+  writeFileSync(path.join(folder, "times.txt"), last.join("\n"));
+  const times = readTimes(path.join(folder, "times.txt"));
+  assert.deepEqual([...times.keys()], Object.keys(TIMED));
+  assert.ok(times.get("test/a.test.ts")! >= 1, last.join("\n"));
+  assert.ok(times.get("test/b.test.ts")! < times.get("test/a.test.ts")!, `the time of b ends with b, though node holds what it says of b back until a has ended:\n${last.join("\n")}`);
+});
