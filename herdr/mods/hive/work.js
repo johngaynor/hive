@@ -1,7 +1,7 @@
 // The Work block, at the bottom of the sidebar while the layout is Work, in
-// place of the Tests, Services, Usage and Machines sections. It has one cell,
-// for this Mac, at the bottom left: the same that the grid of Machines draws
-// for it, and beside it a Wi-Fi cell of the same size, with the rate of this
+// place of the Tests, Services and Usage sections. It has one cell for this Mac,
+// at the bottom left, which grid.js draws, with its light, name, CPU figure and
+// chart, and memory meter, and beside it a Wi-Fi cell of the same size, with the rate of this
 // Mac's link with its router, the latencies to the router and to the internet
 // under it, such as "Router 3 ms · Internet 18 ms", and the signal with the
 // noise beside it, such as "-52 dBm · noise -94 dBm". Each line is cut short to
@@ -18,7 +18,7 @@
 // and Herdr is asked to resize it when the sidebar's width changes that. While
 // the sidebar is narrow, it has only this Mac's row.
 //
-// reading.ts reads this computer every two seconds, as the grid does, and
+// reading.ts reads this computer every two seconds, and
 // wifi.ts its Wi-Fi and byte counters every five, which sends nothing over the
 // network, and beside it the latencies, with pings to the router and the
 // internet that send a few hundred bytes per read. Nothing else that the cell reads sends anything. While
@@ -173,7 +173,7 @@ export class WorkSection {
   draw(t, narrow, width) {
     const agents = workingCount(seen().cards ?? [], new Set(Object.keys(sent())));
     const name = hereName() ?? HERE;
-    // As the grid has it: this computer as it last stood while the dispatcher can't say.
+    // While the dispatcher can't say how its machines stand, this computer as it last stood. It may have got another name since.
     const row = machines()[0] ?? (here() === null ? null : { ...here(), name });
     const cell = cellOf(row, { history: this.history, now: this.now }, agents, this.problem, name);
     this.fit(workHeight(width, narrow));
@@ -188,7 +188,7 @@ export class WorkSection {
   }
 }
 
-/** The cell that the grid draws first, which is this computer's. */
+/** This computer's cell, from its row, or null when how it stands isn't known, and its readings. */
 function cellOf(row, gauge, agents, problem, name) {
   const rows = row === null ? [] : [row];
   return cellsOf(rows, { [row?.name ?? name]: gauge }, agents, problem, Date.now(), name)[0];

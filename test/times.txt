@@ -46,7 +46,6 @@
 0.0 test/herdr/find.test.ts
 0.0 test/herdr/flow.test.ts
 0.0 test/herdr/graph.test.ts
-0.0 test/herdr/grid.test.ts
 0.0 test/herdr/groups.test.ts
 72.4 test/herdr/herdr.test.ts
 0.1 test/herdr/hive-v2.test.ts

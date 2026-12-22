@@ -10,7 +10,6 @@ import { samples as barSamples } from "./bar.js";
 import { samples as chatSamples } from "./chat.js";
 import { samples as dashboardSamples } from "./dashboard.js";
 import { samples as factoriesSamples } from "./factories.js";
-import { samples as gridSamples } from "./grid.js";
 import { samples as limitsSamples } from "./limits.js";
 import { samples as machinesSamples } from "./machines.js";
 import { samples as pixelSamples } from "./pixel.js";
@@ -33,7 +32,6 @@ export const GROUPS = {
   tests: testsSamples,
   services: servicesSamples,
   limits: limitsSamples,
-  grid: gridSamples,
   work: workSamples,
   chat: chatSamples,
   pixel: () => pixelSamples(),

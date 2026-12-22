@@ -1,5 +1,5 @@
 // Which layout the sidebar has: Vibe, which is hive's own, with the Tests,
-// Services, Usage and Machines sections, or Work, which has none of those and
+// Services and Usage sections, or Work, which has none of those and
 // only a cell for this Mac at the bottom. It is one choice for this computer,
 // whatever space you are in, and Herdr keeps it when it restarts. The buttons of
 // the row of tabs set it, and the word's view applies it once as Herdr starts.
@@ -27,7 +27,7 @@ import { openTerminals } from "./terminals.js";
 const KEY = "hive-layout";
 /** The blocks that each choice shows. Those of the other are hidden. */
 const BLOCKS = {
-  vibe: ["hive-tests", "hive-services", "hive-limits", "hive-load", "middle"],
+  vibe: ["hive-tests", "hive-services", "hive-limits", "middle"],
   work: ["hive-work"],
 };
 /** The choices, and what the row's buttons call each. */
