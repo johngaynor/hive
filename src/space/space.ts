@@ -59,18 +59,23 @@ export function repoOfSpace(folder: string): string | null {
   throw new HiveError(`The space ${space} has no repo, so hive can't tell which one this is for.${leads}\nTo add one, name the repo's main folder:\n  hive space repo "${path.basename(space)}" "<repo's main folder>"`);
 }
 
+/** What a repo is picked for, with the command that names the repo. */
+const NAMING = { card: 'hive run --repo <name> "<card>"', routine: "hive do --repo <name> <routine>" };
+export type PickedFor = keyof typeof NAMING;
+
 /**
- * The checkout or main folder of the repo to start a card in from `folder`, or
- * null when `folder` is in no checkout and is no space's folder. In a checkout,
- * and in the folder of a space with one repo, it is that repo, and in the folder
- * of a space with several, the one that `name` is a link to, or with no `name`,
- * the one that the card's issue is for by its `Repo/` label. `readIssue` gives
- * that issue, or null when the card is none whose labels hive reads, and is
- * called only there. It throws a HiveError that says what to do when `name` is
- * another repo's or none's, when neither `name` nor a label says which of
- * several repos is meant, and as repoOfSpace does for any other space.
+ * The checkout or main folder of the repo to start a card in, or do a routine
+ * on, from `folder`, or null when `folder` is in no checkout and is no space's
+ * folder. In a checkout, and in the folder of a space with one repo, it is that
+ * repo, and in the folder of a space with several, the one that `name` is a link
+ * to, or with no `name`, the one that the card's issue is for by its `Repo/`
+ * label. `readIssue` gives that issue, or null when the card is none whose labels
+ * hive reads, and is called only there. A routine has none. It throws a HiveError
+ * that says what to do when `name` is another repo's or none's, when neither
+ * `name` nor a label says which of several repos is meant, and as repoOfSpace
+ * does for any other space.
  */
-export async function pickRepo(folder: string, name: string | undefined, readIssue: () => Promise<LabelledIssue | null>): Promise<string | null> {
+export async function pickRepo(folder: string, what: PickedFor, name?: string, readIssue: () => Promise<LabelledIssue | null> = async () => null): Promise<string | null> {
   const checkout = checkoutOf(folder);
   if (checkout !== null) {
     if (name !== undefined) {
@@ -86,7 +91,7 @@ export async function pickRepo(folder: string, name: string | undefined, readIss
   if (repos.length > 1) {
     if (name === undefined) {
       const issue = await readIssue();
-      if (issue === null) throw new HiveError(`The space ${called} has several repos, so hive can't tell which one this card is for:\n${listOf(repos)}\nName the repo: hive run --repo <name> "<card>"`);
+      if (issue === null) throw new HiveError(`The space ${called} has several repos, so hive can't tell which one this ${what} is for:\n${listOf(repos)}\nName the repo: ${NAMING[what]}`);
       return repoByLabel(issue, called, repos).folder;
     }
     const named = repos.find(({ links }) => links.includes(name));

@@ -35,16 +35,16 @@ import { leftOpen } from "../watch/close.ts";
 import { lockWatch, watchOf } from "../watch/file.ts";
 import type { Status } from "../watch/types.ts";
 import { keepWatch, newWatch } from "../watch/watch.ts";
-import { HIVE, checkout, commands, complain, fail, pickedRepo, say, setTellWatch, severalHere, tellWatch } from "./out.ts";
+import { HIVE, checkout, commands, complain, fail, goToPicked, pickedRepo, say, setTellWatch, severalHere, tellWatch } from "./out.ts";
 
 /** How what runs a card's steps prints. */
 const tell: Tell = { say, complain, fail, commands, doing: showDoing, handoff: (handoff) => printHandoff(handoff), apart: tellApart, hive: HIVE };
 
-/** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. That one is run in the repo that `repo` gives. */
-export async function outliving(work: () => Promise<void>, repo: () => string | Promise<string> = checkout): Promise<void> {
+/** Does `work` on a card or a routine here, or in a chat, has a hive do it that goes on when the chat is closed. That one is run in the repo that `repo` gives, or with `named`, when --repo named the repo, in the folder that this one is run in. There it picks the repo by the same rules, and goes there itself. */
+export async function outliving(work: () => Promise<void>, repo: () => string | Promise<string> = checkout, named = false): Promise<void> {
   if (!isInChat()) return work();
-  // Or it fails here, and says so. From a space's folder, the hive apart runs in its repo.
-  process.exitCode = tellApart(await startApart(await repo(), process.argv.slice(2)));
+  const folder = await repo(); // Or it fails here, and says so.
+  process.exitCode = tellApart(await startApart(folder, process.argv.slice(2), named ? process.cwd() : folder));
 }
 
 /** Prints what a hive that was started apart has said, and gives back the exit code for this one. */
@@ -61,16 +61,15 @@ function tellApart(apart: Apart): number {
 export async function run(text: string, name?: string): Promise<void> {
   let card: Card | null = null; // Kept once it is read for its label, so that its issue is read only once.
   const repo = () =>
-    pickedRepo(name, async () => {
+    pickedRepo("card", name, async () => {
       card = await readLabelled(text);
       return card && { name: headOf(card.card).id ?? text.trim(), labels: card.labels };
     });
   await outliving(async () => {
     const from = await repo();
-    // gh works on the repo of the folder that hive is in, both to read an issue such as #12 and to put a step's card in an issue. A card that was read here was picked by its label.
-    if (name !== undefined || card !== null) process.chdir(from);
+    if (name !== undefined || card !== null) goToPicked(from); // A card that was read here was picked by its label.
     await start(factoryOf(from), text, from, undefined, card);
-  }, repo);
+  }, repo, name !== undefined);
 }
 
 /** Starts the card in the repo that `from` is of, through the factory in `folder`. `own` is that factory's own folder when `folder` is what it was expanded into, as the hive that starts a sub-issue says. `card` is what `text` leads to, when that was read already. */
@@ -138,13 +137,17 @@ export async function stop(): Promise<void> {
   } else say(`The card has stopped. No hive watch runs it again until you go on with it, as it was or with what to do differently:\n${commands(folder, ...STUCK)}`);
 }
 
-export async function doRoutine(name?: string): Promise<void> {
+/** Does the routine called `name` on the repo that hive is run in, or on the one called `repo` from its space's folder. With no `name`, lists the routines. */
+export async function doRoutine(name?: string, repo?: string): Promise<void> {
   const folder = routines().find((folder) => path.basename(folder) === name);
   if (name === undefined) return say(listRoutines());
   if (folder === undefined) return fail(`There is no routine ${name}.\n${listRoutines()}`);
+  const picked = () => pickedRepo("routine", repo);
   await outliving(async () => {
-    if (await runToReport(folder, name, checkout(), tell)) process.exitCode = 130;
-  });
+    const from = await picked();
+    if (repo !== undefined) goToPicked(from);
+    if (await runToReport(folder, name, from, tell)) process.exitCode = 130;
+  }, picked, repo !== undefined);
 }
 
 /** Prints what an agent does, dimmed. Not with say, which would take out this colour too. */
