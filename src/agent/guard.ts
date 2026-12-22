@@ -221,6 +221,8 @@ interface Shell {
   endsAtDash: boolean;
   /** Whether `<1-9>` matches the numbers in a file's name, as `*` matches any text, and is no redirection. */
   ranges: boolean;
+  /** Whether a heredoc with no line that ends it goes on to the end of the command. Else the guard can't read the command as this shell. */
+  openHeredocs: boolean;
 }
 
 /** The redirections of every shell. dash has no `<<<`, and runs no command with one. */
@@ -229,22 +231,42 @@ const REDIRS = ["<<<", "<<-", "<<", "<>", "<&", "<", ">>", ">&", ">|", ">"];
 /** The shells that an agent's own command could run in. A redirection that the guard takes for a word, or a word for a redirection, hides a word of git's from it, so it reads a command as each of them does. */
 const SHELLS: Shell[] = [
   // bash, which takes `{fd}`, and from 4.1 on an element of an array, as `{fds[0]}`
-  { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^(\d+|\{[A-Za-z_]\w*(\[.*\])?\})$/s, describesBoth: false, endsAtDash: true, ranges: false },
+  { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^(\d+|\{[A-Za-z_]\w*(\[.*\])?\})$/s, describesBoth: false, endsAtDash: true, ranges: false, openHeredocs: false },
   // The Mac's own bash, 3.2
-  { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^\d+$/, describesBoth: false, endsAtDash: true, ranges: false },
+  { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^\d+$/, describesBoth: false, endsAtDash: true, ranges: false, openHeredocs: false },
   // zsh, which takes a `|` or a `!` after each that writes, and `{fd}`, with letters of any alphabet, but no element of an array
-  { redirs: [...["&>>", "&>", ">>&", ">>", ">&", ">"].flatMap((write) => [`${write}|`, `${write}!`]), "&>>", "&>", ">>&", ...REDIRS], descriptor: /^(\d|\{[\p{L}_][\p{L}\p{N}_]*\})$/u, describesBoth: true, endsAtDash: false, ranges: true },
+  { redirs: [...["&>>", "&>", ">>&", ">>", ">&", ">"].flatMap((write) => [`${write}|`, `${write}!`]), "&>>", "&>", ">>&", ...REDIRS], descriptor: /^(\d|\{[\p{L}_][\p{L}\p{N}_]*\})$/u, describesBoth: true, endsAtDash: false, ranges: true, openHeredocs: false },
   // dash
-  { redirs: REDIRS, descriptor: /^\d$/, describesBoth: false, endsAtDash: false, ranges: false },
+  { redirs: REDIRS, descriptor: /^\d$/, describesBoth: false, endsAtDash: false, ranges: false, openHeredocs: false },
 ];
 
-/** Those that a text could run in when it is given to a program that isn't plainly one of SHELLS: csh too, which has no descriptors and no `<<-`. The program could be csh by another name, as in `env /bin/tcs? -c '…'`, or run it, as script runs the shell that `SHELL` names. There is no end to the ways to do either, so the guard looks for none of them. */
-const ANY_SHELLS: Shell[] = [...SHELLS, { redirs: [">>&!", ">>&", ">>!", ">&!", ">!", ...REDIRS.filter((redir) => redir !== "<<-")], descriptor: /^(?!)/, describesBoth: false, endsAtDash: false, ranges: false }];
+/** Those that a text could run in when it is given to a program that doesn't plainly run it in one of SHELLS: csh, ksh and fish too. The program could be one of these by another name, as in `env /bin/tcs? -c '…'`, or run it, as script runs the shell that `SHELL` names. There is no end to the ways to do either, so the guard looks for none of them. */
+const ANY_SHELLS: Shell[] = [
+  ...SHELLS,
+  // csh, which has no descriptors and no `<<-`. It looks for the end of a `<<-EOF` in a line `-EOF`, which a command written for the others doesn't have.
+  { redirs: [">>&!", ">>&", ">>!", ">&!", ">!", ...REDIRS.filter((redir) => redir !== "<<-")], descriptor: /^(?!)/, describesBoth: false, endsAtDash: false, ranges: false, openHeredocs: true },
+  // ksh
+  { redirs: ["<>;", ">;", "<<#", ...REDIRS], descriptor: /^(\d|\{[A-Za-z_]\w*\})$/, describesBoth: false, endsAtDash: false, ranges: false, openHeredocs: false },
+  // fish, whose own redirections are those with a `?`
+  { redirs: ["&>>?", "&>>", "&>?", "&>", ">>?", ">?", "<?", ...REDIRS], descriptor: /^\d+$/, describesBoth: false, endsAtDash: false, ranges: false, openHeredocs: false },
+];
 
 /** Whether the program is plainly one of SHELLS, by its name alone or in a folder of the system. */
 const isPlainShell = (program: Word) => /^(\/bin\/|\/usr\/bin\/)?(sh|bash|zsh|dash)$/.test(program.text);
 
-/** The shells that read a redirection in ways that the guard doesn't know, such as ksh's `>;` and fish's `>?`, so that a command given to one of them may have none. */
+/** The text that a program runs itself as one of SHELLS, among its words and the texts that a `<<<` gives it, or null when that isn't plain: the word right after its `-c`, or the text on stdin when it has only options. Anything else that it is given, that text could hand to any shell, as in `bash -c './x -c "$0"' '…'`. */
+function ranBy(program: Word, words: Word[], onStdin: Word[]): Word | null {
+  if (!isPlainShell(program)) return null;
+  for (let at = 0; at < words.length; at++) {
+    const { text } = words[at]!;
+    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(text)) return words[at + 1] ?? null;
+    if (!/^[-+]./.test(text) || text === "--") return null;
+    if (/^[-+][A-Za-z]*o$/.test(text)) at++; // Its value, as in `-euo pipefail`.
+  }
+  return onStdin.length === 1 ? onStdin[0]! : null;
+}
+
+/** The shells that read a redirection in ways of their own, such as ksh's `>;` and fish's `>?`. The guard doesn't know them all, so a command given to one of them may have none. */
 const OTHER_SHELLS = ["ksh", "fish", "csh", "tcsh"];
 
 /** Whether the program is one of OTHER_SHELLS, also in capitals, which a Mac takes for the same file. */
@@ -369,9 +391,11 @@ function lex(command: string, shell: Shell): Token[] {
       i++;
       for (const { text, heredoc } of waiting.splice(0)) {
         const written = command.slice(i).split("\n");
-        const lines = text === "<<-" ? written.map((line) => line.replace(/^\t+/, "")) : written; // The shell takes the tabs, and only tabs, off each line of a `<<-`, its last one too.
-        const last = lines.indexOf(heredoc!.delimiter);
-        if (last < 0) throw new Unreadable();
+        const indent = text === "<<-" ? /^\t+/ : text === "<<#" ? /^[ \t]+/ : null; // The shell takes the tabs, and only tabs, off each line of a `<<-`, its last one too. ksh takes spaces off those of a `<<#` as well.
+        const lines = indent !== null ? written.map((line) => line.replace(indent, "")) : written;
+        const found = lines.indexOf(heredoc!.delimiter);
+        if (found < 0 && !shell.openHeredocs) throw new Unreadable();
+        const last = found < 0 ? lines.length : found;
         heredoc!.body = lines.slice(0, last).join("\n");
         i += written.slice(0, last + 1).join("\n").length + 1;
       }
@@ -402,7 +426,7 @@ function lex(command: string, shell: Shell): Token[] {
       end();
       i = past(direct);
       tokens.push(redir);
-      const heredoc = direct === "<<" || direct === "<<-";
+      const heredoc = direct.startsWith("<<") && direct !== "<<<";
       targetless = heredoc ? null : redir;
       if (shell.endsAtDash && (direct === ">&" || direct === "<&")) {
         let at = i;
@@ -472,7 +496,7 @@ function lex(command: string, shell: Shell): Token[] {
     }
   }
   end();
-  if (waiting.length > 0) throw new Unreadable();
+  if (waiting.length > 0 && !shell.openHeredocs) throw new Unreadable();
   while (tokens.length > 0 && tokens.at(-1)!.kind === "op" && (tokens.at(-1) as Op).text === "\n") tokens.pop();
   return tokens;
 }
@@ -543,7 +567,9 @@ function kindOf(part: Token[], own = false): Kind | null {
   const name = path.basename(program.text);
   const rest = words.slice(first + 1);
   if (RUNS_ANOTHER.has(name)) {
-    for (const text of runBy([...rest, ...hereStrings(part)])) if (isGuarded(text, !isPlainShell(program))) return "hidden";
+    const onStdin = hereStrings(part);
+    const ran = ranBy(program, rest, onStdin);
+    for (const text of runBy([...rest, ...onStdin])) if (isGuarded(text, text !== ran?.text)) return "hidden";
     return null;
   }
   if (name === "security") return "security";
@@ -758,8 +784,10 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, any
     if (first < 0) continue;
     const name = path.basename(words[first]!.text);
     const rest = words.slice(first + 1);
+    const onStdin = hereStrings(part);
+    const ran = ranBy(words[first]!, rest, onStdin);
     const otherShell = isOtherShell(words[first]!);
-    if (RUNS_ANOTHER.has(name) || otherShell) rest.push(...hereStrings(part));
+    if (RUNS_ANOTHER.has(name) || otherShell) rest.push(...onStdin);
     if (otherShell && rest.some((word) => /[<>]/.test(word.text))) return `hive can't tell how ${name} reads a \`<\` or a \`>\`. Run the command in bash, or give it to ${name} with neither in it.`;
     if (name === "git") {
       if (first > 0) return `${PLAIN_GIT}.`;
@@ -768,7 +796,7 @@ function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, any
     } else if (RUNS_ANOTHER.has(name)) {
       if (WORDS_FROM_ELSEWHERE.has(name) && rest.some((word) => path.basename(word.text) === "git")) return `Run git on its own, not through ${name}, which gives it words that hive can't see.`;
       for (const text of runBy(rest)) {
-        const why = gitReadsOf(text, place, cwd, moved, !isPlainShell(words[first]!));
+        const why = gitReadsOf(text, place, cwd, moved, text !== ran?.text);
         if (why !== null) return why;
       }
     }
