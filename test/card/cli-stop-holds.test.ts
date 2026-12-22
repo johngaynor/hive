@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -74,7 +74,7 @@ const UNSTOPPABLE: [where: string, folderOf: (checkout: string, t: TestContext) 
   [
     "a repo's main checkout that something put a run in, while the folder of hive's records can't be read",
     (checkout, t) => (writeFileSync(fileOf(checkout), JSON.stringify(newRun("A card", checkout))), spoilRecords(t), checkout),
-    /^hive can't tell whether the run in .*hive-run\.json is as it saved it, .*\n$/,
+    /^(?!.*GitHub may)hive can't tell whether the run in .*hive-run\.json is as it saved it, .*\n$/,
   ],
   [
     "the worktree of a card that isn't running",
@@ -107,7 +107,9 @@ test("hive run leaves no worktree and no branch behind when the folder of hive's
   const { calls } = fakeClaude(t, [asks]);
   const { checkout } = clonedRepo(t);
   spoilRecords(t);
-  assert.equal(hive(checkout, "run", FACTORY, "A card").status, 1);
+  const { status, stderr } = hive(checkout, "run", FACTORY, "A card");
+  assert.equal(status, 1);
+  assert.match(stderr, /^hive can't save the run in .*hive-run\.json, since it can't read or write its record .*\/\.hive\/saved-runs\/\w+\. ENOTDIR: .*\n$/);
   assert.deepEqual([existsSync(`${checkout}-worktrees/a-card`), git(checkout, "branch", "--list", "card/a-card"), calls().length], [false, "", 0]);
 });
 
@@ -130,19 +132,29 @@ function extendedSince(folder: string, t: TestContext): void {
   saveRun({ ...readRun(folder)!, factory: strict(copyOfFactory(t), sha) });
 }
 
-/** Each row is how the pull request of a card at its end stands as hive stop holds the card, what GitHub is asked to do, why it may still merge it, if it may, and what is done to the card first, if anything. */
-const HOLDS: [what: string, pull: object | string, asked: string[], why: string | null, first?: (folder: string, t: TestContext) => void][] = [
+const UNLISTED = "git doesn't list the worktree in this folder, as when it was moved by hand, which git worktree repair puts right when you run it here";
+
+/** Moves the worktree in `folder` without git, which goes on listing it where it was, and gives back where it is. */
+function moveByHand(folder: string): string {
+  const moved = `${folder}-moved`;
+  renameSync(folder, moved);
+  return moved;
+}
+
+/** Each row is how the pull request of a card at its end stands as hive stop holds the card, what GitHub is asked to do, why it may still merge it, if it may, and what is done to the card first, if anything, which gives back the card's folder when that is another one then. */
+const HOLDS: [what: string, pull: object | string, asked: string[], why: string | null, first?: (folder: string, t: TestContext) => string | void][] = [
   ["waits for you to merge it", ghPull(), [], null],
   ["has auto-merge on", ghPull(AUTO_MERGE), [TURN_OFF], null],
   ["has auto-merge on, while its factory has come to extend an import", ghPull(AUTO_MERGE), [TURN_OFF], null, extendedSince],
   ["has auto-merge on that can't be turned off", ghPull({ ...AUTO_MERGE, refuses: "HTTP 502" }), [TURN_OFF], REFUSED],
   ["can't be asked about", "error connecting to api.github.com", [], "GitHub couldn't be asked about its pull request: error connecting to api.github.com"],
-  ["can't be found, as its worktree is on no branch", ghPull(AUTO_MERGE), [], "its worktree is on no branch, and needs to go back to card/a-card", (folder) => git(folder, "checkout", "--quiet", "--detach")],
+  ["can't be found, as its worktree is on no branch", ghPull(AUTO_MERGE), [], "its worktree is on no branch, and needs to go back to card/a-card", (folder) => void git(folder, "checkout", "--quiet", "--detach")],
+  ["can't be found, as its worktree was moved by hand", ghPull(AUTO_MERGE), [], UNLISTED, moveByHand],
 ];
 for (const [what, pull, asked, why, first] of HOLDS) {
   test(`hive stop holds a card whose pull request ${what}, until hive resume`, (t) => {
-    const { folder, calls, merges } = ended(t, pull);
-    first?.(folder, t);
+    const { folder: made, calls, merges } = ended(t, pull);
+    const folder = first?.(made, t) ?? made;
     const before = readRun(folder);
     const { status, stdout, stderr } = hive(folder, "stop");
     assert.deepEqual(readRun(folder), before);
@@ -158,20 +170,22 @@ for (const [what, pull, asked, why, first] of HOLDS) {
   });
 }
 
-/** Each row is how GitHub takes it as hive stop turns auto-merge off for a card that isn't running and whose run something else changed, and what hive stop adds then to what is wrong. */
-const CHANGED: [what: string, pull: object, adds: string][] = [
-  ["turns auto-merge off", ghPull(AUTO_MERGE), ""],
-  ["says when auto-merge can't be turned off", ghPull({ ...AUTO_MERGE, refuses: "HTTP 502" }), " GitHub may still merge its pull request, since auto-merge couldn't be turned off: HTTP 502."],
+/** Each row is how GitHub takes it as hive stop turns auto-merge off for a card that isn't running and whose run something else changed, what GitHub is asked to do, what hive stop adds then to what is wrong, and what moves the card first, if anything. */
+const CHANGED: [what: string, pull: object, asked: string[], adds: string, move?: (folder: string) => string][] = [
+  ["turns auto-merge off", ghPull(AUTO_MERGE), [TURN_OFF], ""],
+  ["says when auto-merge can't be turned off", ghPull({ ...AUTO_MERGE, refuses: "HTTP 502" }), [TURN_OFF], " GitHub may still merge its pull request, since auto-merge couldn't be turned off: HTTP 502."],
+  ["says when its pull request can't be found, as its worktree was moved by hand", ghPull(AUTO_MERGE), [], ` GitHub may still merge its pull request, since ${UNLISTED}.`, moveByHand],
 ];
-for (const [what, pull, adds] of CHANGED) {
+for (const [what, pull, asked, adds, move] of CHANGED) {
   test(`hive stop is refused for a card that isn't running and whose run something else changed, and ${what}`, (t) => {
-    const { folder, merges } = ended(t, pull);
+    const { folder: made, merges } = ended(t, pull);
+    const folder = move?.(made) ?? made;
     change(folder);
     const { status, stderr } = hive(folder, "stop");
     assert.equal(status, 1);
     assert.ok(stderr.startsWith(`The run in ${fileOf(folder)} was changed by something other than hive, so this card can't go on.`), stderr);
     assert.ok(stderr.endsWith(`start it again once its worktree and branch are gone.${adds}\n`), stderr);
-    assert.deepEqual([merges(), holdOf(folder).isOn()], [[TURN_OFF], false]);
+    assert.deepEqual([merges(), holdOf(folder).isOn()], [asked, false]);
   });
 }
 

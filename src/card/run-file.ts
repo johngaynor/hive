@@ -26,17 +26,30 @@ export class ChangedRun extends HiveError {}
  * which may be forged. With no record, the run goes first, since nobody can
  * vouch for what was there before. The record also says which folder the run is
  * of, and that only once the run is there, so a run that isn't there though the
- * record names its folder was removed.
+ * record names its folder was removed. Throws a HiveError when the record can't
+ * be read or written.
  */
 export function saveRun(run: Run): void {
   const file = fileOf(run.folder);
   const text = `${JSON.stringify(run, null, 2)}\n`;
   const record = recordFile(file);
-  const before = recorded(record);
-  hiveFolder(RECORDS);
-  if (before !== null) save(record, [...before, hashOf(text)].join("\n"));
+  keeping(file, record, () => {
+    const before = recorded(record);
+    hiveFolder(RECORDS);
+    if (before !== null) save(record, [...before, hashOf(text)].join("\n"));
+  });
   save(file, text);
-  save(record, [hashOf(text), identityOf(run.folder)].join("\n"));
+  const identity = identityOf(run.folder);
+  keeping(file, record, () => save(record, [hashOf(text), identity].join("\n")));
+}
+
+/** Does `act`, a part of a save of the run in `file` that is only about its record. Throws a HiveError that names the record when that fails. */
+function keeping(file: string, record: string, act: () => void): void {
+  try {
+    act();
+  } catch (error) {
+    throw new HiveError(`hive can't save the run in ${file}, since it can't read or write its record ${record}. ${(error as Error).message}. Put that right first, such as what is in the way there, or who may read and write it.`);
+  }
 }
 
 /** Saves a run that hasn't got any further, such as one whose factory was expanded, so that savedAt still gives when it was saved before. */

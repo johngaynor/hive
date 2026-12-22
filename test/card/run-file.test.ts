@@ -1,14 +1,17 @@
 // Starts hive: none
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { ChangedRun, readRun, recordOf, saveRun, unprovenRun } from "../../src/card/run-file.ts";
 import { HiveError } from "../../src/error.ts";
 import { fileOf, git } from "../../src/git/git.ts";
 import { dropWorktree, makeWorktree } from "../../src/git/worktree.ts";
-import { clonedRepo, newRun } from "../fake-claude.ts";
+import { clonedRepo, newRun, spoilRecords } from "../fake-claude.ts";
 
 /** A card whose run hive has saved. */
 function saved(t: TestContext) {
@@ -80,6 +83,26 @@ for (const [what, spoil] of UNREADABLE) {
     assert.equal(unprovenRun(folder), null);
     recordOf(folder).drop();
     assert.throws(() => readRun(folder), (error) => !(error instanceof ChangedRun) && error instanceof HiveError && error.message.startsWith(`The run in ${file} can't be read`));
+  });
+}
+
+/** Each row is why hive can't keep the record of a run, how that comes about, given the file of the record, and how the reason begins. */
+const UNKEPT: [what: string, spoil: (record: string, t: TestContext) => void, why: string][] = [
+  ["the folder of its records can't be read", (_, t) => spoilRecords(t), "ENOTDIR: "],
+  ["the record can't be read", (record) => (rmSync(record), mkdirSync(record)), "EISDIR: "],
+  ["the record can't be written", (record) => mkdirSync(`${record}.new`), "EISDIR: "],
+];
+for (const [what, spoil, why] of UNKEPT) {
+  test(`a save says so when ${what}, and leaves the run as it was`, (t) => {
+    const { run, file } = saved(t);
+    const before = readFileSync(file, "utf8");
+    const record = path.join(homedir(), ".hive/saved-runs", createHash("sha256").update(realpathSync.native(path.dirname(file))).digest("hex"));
+    spoil(record, t);
+    assert.throws(
+      () => saveRun({ ...run, card: "Another" }),
+      (error) => error instanceof HiveError && error.message.startsWith(`hive can't save the run in ${file}, since it can't read or write its record ${record}. ${why}`),
+    );
+    assert.equal(readFileSync(file, "utf8"), before);
   });
 }
 
