@@ -9,7 +9,7 @@
 // the words for what a machine is doing. Under the table is a chart of how many
 // machines there were in the last 24 hours, the human's own and the rented ones,
 // with a line over them for how many runs there were, which rented-chart.js works
-// out.
+// out. Pointing at a bar says its figures, and how many runs there were.
 //
 // rented.ts reads that from the dispatcher, and the level from its file, and asks
 // AWS where the dispatcher can't say, as the tab is opened and every 15
@@ -88,8 +88,8 @@ const SEVERAL = [
 const LEVEL_OFF = { level: "off", text: "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\nNo machine is rented.\nNo dispatcher is running, so this counts once one runs." };
 const LEVEL_FOR_A_WHILE = { level: "low", text: "The level is low until 22 Dec 16:02, and then off: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\n1 machine is rented." };
 const LEVEL_NO_AWS = { level: "low", text: "The level is low: the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.\nHow many machines are rented can't be told.\nhive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again." };
-/** The chart at SAMPLED of a day with a line in each quarter hour in which `isKept`, counted back from now: 4 own machines, rented ones that come and go, and runs that are more than the machines at times and fewer at others. */
-const chartWhere = (isKept) => machinesChart(Array.from({ length: 96 }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * 15 * MINUTE).toISOString(), own: i % 40 < 30 ? 4 : 3, rented: Math.max(0, 12 - (i % 32)), running: i % 7, waiting: i % 32 > 5 && i % 32 < 16 ? 3 * (i % 5) : 0 })), SAMPLED);
+/** The chart at SAMPLED of a day with a line in each quarter hour in which `isKept`, counted back from now: 4 own machines, rented ones that come and go, and runs that wait until they have come, so that there are more runs than machines at times and fewer at others. */
+const chartWhere = (isKept) => machinesChart(Array.from({ length: 96 }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * 15 * MINUTE).toISOString(), own: i % 40 < 30 ? 4 : 3, rented: Math.max(0, 12 - (i % 32)), running: 4, waiting: i % 32 })), SAMPLED);
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it, each with its width and height: before the first read, with several machines up in a wide tab and in a narrow one, with none, and a dispatcher that doesn't say, without a reason and with one. Then with the level: at off, set for a while, also in a narrow tab, and with a reason from AWS. Last with how the dropdowns and Set stand, where that isn't as at first: with each menu open, while Set runs, with a refusal, and with a level that can't be read. After those, with the chart: of a full day, of a day with a gap in a narrow tab, with one quarter hour alone in the gap, with no line at all, and with lines that can't be read. */
 const SAMPLES = [
   [null, 1000, 80],
@@ -278,7 +278,9 @@ function plot(t, id, { bars, line, scale }) {
           .children(scale.slice(1).map((_, i) => div().absolute().left(0).top(`${part(i)}%`).w_full().h(1).bg(t.border)))
           .child(div().id(`${id}-bars`).absolute().left(0).top(0).size_full().flex().children(bars.map((each) => bar(t, each)))))
         // It isn't in the well, which would cut off half of its width at 0 and at the top.
-        .child(div().id(`${id}-line`).absolute().left(0).top(0).size_full().children(line.map((points) => stretch(t, points))))));
+        .child(div().id(`${id}-line`).absolute().left(0).top(0).size_full().children(line.map((points) => stretch(t, points))))
+        // It is the last, so that the line doesn't keep the pointer from it.
+        .child(div().id(`${id}-places`).absolute().left(0).top(0).size_full().overflow_hidden().rounded(4).flex().children(bars.map((each, i) => place(t, `${id}-bar-${i}`, each))))));
 }
 
 /** A stretch of the line for the runs, or a square for a point alone, which has no line to draw. */
@@ -297,6 +299,12 @@ function bar(t, each) {
   if (parts.length === 0) return box;
   return box.h_full().pr(1).flex().flex_col_reverse().overflow_hidden()
     .children(parts.map(([key, , color]) => div().flex_none().w_full().h(`${each[key]}%`).bg(t[color])));
+}
+
+/** The place of a bar, as wide as the bar's own, which takes the pointer over the whole height of the chart, also with no machine. It has no colour until then, and `t.hover` lets what is under it show. One with no line kept says nothing. */
+function place(t, id, each) {
+  const box = div().id(id).flex_1().min_w(0);
+  return each === null ? box : box.h("100%").hover((s) => s.bg(t.hover)).tooltip(each.tip);
 }
 
 /** The width of the column that the longest name fits in beside its light, up to a limit. */

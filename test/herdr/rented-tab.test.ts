@@ -233,10 +233,13 @@ const NOT_JSON = (() => {
   }
 })();
 
-/** A chart as rented.ts prints it: of 4 own machines, 6 rented ones and 9 runs now, one own one and 12 runs before that, no machine and no run before that, and no line before, but for one quarter hour with 3 runs. */
+/** What the last three bars of the chart say under the pointer, and what the one alone before them does. */
+const TIPS = ["13:45 to 14:00 · 0 own machines · 0 rented · 0 runs, 0 of them waiting", "14:00 to 14:15 · 1 own machine · 0 rented · 1 run, 0 of them waiting", "14:15 to 14:30 · 4 own machines · 6 rented · 9 runs, 3 of them waiting"];
+const TIP_ALONE = "13:00 to 13:15 · 0 own machines · 0 rented · 3 runs, 3 of them waiting";
+/** A chart as rented.ts prints it: of 4 own machines, 6 rented ones and 9 runs now, one own one and one run before that, no machine and no run before that, and no line before, but for one quarter hour with 3 runs. */
 const CHART = {
-  bars: [...Array.from({ length: 90 }, () => null), { own: 0, rented: 0 }, null, null, { own: 0, rented: 0 }, { own: 8, rented: 0 }, { own: 32, rented: 48 }],
-  line: [[[94.25, 75]], [[97.5, 100], [98.5, 0], [99.5, 25]]],
+  bars: [...Array.from({ length: 90 }, () => null), { own: 0, rented: 0, tip: TIP_ALONE }, null, null, { own: 0, rented: 0, tip: TIPS[0] }, { own: 8, rented: 0, tip: TIPS[1] }, { own: 32, rented: 48, tip: TIPS[2] }],
+  line: [[[94.25, 75]], [[97.5, 100], [98.5, 92], [99.5, 25]]],
   scale: [0, 3, 6, 9, 12],
 };
 const CHART_HEAD = "Runs and machines, last 24 hours";
@@ -592,7 +595,7 @@ for (const [width, longest, columns, wide, least] of WIDTHS) {
   });
 }
 
-test("the Rented tab's chart is under the table, with its own machines at the bottom of each bar, the rented ones on them, no bar where there is no line, 0 at the bottom of the scale, and a key for each colour", async (t) => {
+test("the Rented tab's chart is under the table, with its own machines at the bottom of each bar, the rented ones on them, no bar where there is no line, the figures of each other one under the pointer, 0 at the bottom of the scale, and a key for each colour", async (t) => {
   const it = await tab(t);
   world.layout = stack("rented");
   it.see();
@@ -606,7 +609,11 @@ test("the Rented tab's chart is under the table, with its own machines at the bo
   const parts = bars.map((bar: any) => bar.kids.map((part: any) => [part.fill, part.high]));
   assert.deepEqual(parts.slice(-3), [[], [["muted", "8%"]], [["muted", "32%"], ["accent", "48%"]]], "from the bottom up");
   assert.ok(parts.slice(0, -3).every((its: unknown[]) => its.length === 0));
-  assert.ok(bars.every((bar: any) => tipOf(bar) === undefined));
+  const pointed = ids.get("rented-chart-places").kids.map((place: any) => [tipOf(place), "hovered" in place ? place.hovered({ bg: (color: string) => color }) : undefined, "high" in place ? place.high : undefined]);
+  assert.equal(pointed.length, 96);
+  assert.deepEqual(pointed.slice(-3), TIPS.map((tip) => [tip, "hover", "100%"]), "the whole height takes the pointer, also with no machine");
+  assert.deepEqual(pointed[90], [TIP_ALONE, "hover", "100%"]);
+  assert.ok(pointed.slice(0, -3).filter((_: unknown, i: number) => i !== 90).every(([tip, color]: unknown[]) => tip === undefined && color === undefined), "nothing where there is no line");
 
   const figures = ids.get("rented-chart-scale").kids.map((figure: any) => [textsOf(figure)[0], figure.atTop]);
   assert.deepEqual(figures, [["0", "100%"], ["3", "75%"], ["6", "50%"], ["9", "25%"], ["12", "0%"]]);
@@ -627,11 +634,11 @@ test("the Rented tab's chart has a line for the runs over its bars, through the 
   const { ids } = it.see();
   const line = ids.get("rented-chart-line");
   const over = ids.get("rented-chart-plot").kids[0].kids[1].kids;
-  assert.deepEqual(over.map((kid: any) => kid.elementId), ["rented-chart-well", "rented-chart-line"], "what is later is drawn over what is before it");
+  assert.deepEqual(over.map((kid: any) => kid.elementId), ["rented-chart-well", "rented-chart-line", "rented-chart-places"], "what is later is drawn over what is before it, and what takes the pointer is the last");
   assert.ok(!("clips" in line), "a line at the top or at 0 has its whole width");
   const [alone, stretch, ...more] = line.kids;
   assert.deepEqual([alone.fill, alone.side, alone.atLeft, alone.atTop], ["foreground", 4, "94.25%", "75%"]);
-  assert.deepEqual([stretch.kids[0].painted, stretch.kids[0].path.through], ["foreground", [["97.5%", "100%"], ["98.5%", "0%"], ["99.5%", "25%"]]]);
+  assert.deepEqual([stretch.kids[0].painted, stretch.kids[0].path.through], ["foreground", [["97.5%", "100%"], ["98.5%", "92%"], ["99.5%", "25%"]]]);
   assert.equal(more.length, 0);
 });
 

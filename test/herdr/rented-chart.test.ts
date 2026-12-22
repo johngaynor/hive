@@ -66,7 +66,27 @@ for (const [own, rented, running, waiting, scale] of SCALES) {
     const chart = machinesChart([line(at(20), 0, 0), line(at(1), own, rented, running, waiting)], NOW)!;
     const share = (count: number) => (100 * count) / scale.at(-1)!;
     assert.deepEqual(chart.scale, scale);
-    assert.deepEqual(chart.bars.at(-1), { own: share(own), rented: share(rented) });
+    const last = chart.bars.at(-1)!;
+    assert.deepEqual([last.own, last.rented], [share(own), share(rented)]);
     assert.equal(chart.line.at(-1)!.at(-1)![1], 100 - share(running + waiting), "from the top");
+  });
+}
+
+/** A line of the 15th by the local time, or of the 14th for an hour below 0. */
+const local = (hour: number, minute: number, ...figures: [own: number, rented: number, running: number, waiting: number]) => line(new Date(2026, 11, 15, hour, minute).toISOString(), ...figures);
+/** Each row is the lines, and what pointing at the bar before the last one says when it is 14:37, or 00:07 for the one across midnight, or null for no bar. */
+const TIPS: [what: string, lines: ReturnType<typeof line>[], tip: string | null, now?: [hour: number, minute: number]][] = [
+  ["several of each", [local(14, 20, 4, 6, 6, 3)], "14:15 to 14:30 · 4 own machines · 6 rented · 9 runs, 3 of them waiting"],
+  ["one of each", [local(14, 20, 1, 1, 0, 1)], "14:15 to 14:30 · 1 own machine · 1 rented · 1 run, 1 of them waiting"],
+  ["none of each", [local(14, 20, 0, 0, 0, 0)], "14:15 to 14:30 · 0 own machines · 0 rented · 0 runs, 0 of them waiting"],
+  ["a period across midnight", [local(-1, 50, 2, 0, 2, 0)], "23:45 to 00:00 · 2 own machines · 0 rented · 2 runs, 0 of them waiting", [0, 7]],
+  ["the most machines of any line, and the runs that waited when there were the most runs", [local(14, 16, 4, 0, 1, 5), local(14, 17, 3, 6, 7, 2), local(14, 18, 2, 1, 0, 6)], "14:15 to 14:30 · 4 own machines · 6 rented · 9 runs, 2 of them waiting"],
+  ["the most that waited of the lines with the most runs", [local(14, 16, 4, 0, 6, 3), local(14, 17, 4, 0, 4, 5), local(14, 18, 4, 0, 5, 4)], "14:15 to 14:30 · 4 own machines · 0 rented · 9 runs, 5 of them waiting"],
+  ["nothing for a period with no line", [local(14, 10, 4, 6, 6, 3), local(14, 31, 4, 6, 6, 3)], null],
+];
+for (const [what, lines, tip, [hour, minute] = [14, 37]] of TIPS) {
+  test(`pointing at a bar of the machines says ${what}`, () => {
+    const before = machinesChart(lines, new Date(2026, 11, 15, hour, minute).getTime())!.bars.at(-2)!;
+    assert.equal(before === null ? null : before.tip, tip);
   });
 }
