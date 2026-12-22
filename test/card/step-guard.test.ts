@@ -8,7 +8,7 @@ import type { TestContext } from "node:test";
 import { runRoutine } from "../../src/routine/routine.ts";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
-import { KEY, answered, clonedRepo, fakeClaude, inSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
+import { KEY, answered, clonedRepo, commands, fakeClaude, inSpace, newRun, ownSpaceFolder, setEnv } from "../fake-claude.ts";
 import { CARD, SECRETS, allows, factory, rulesIn, settingsIn, toldAsAllowed } from "./step-shared.ts";
 
 /** What no command in the sandbox may read: the keys and sign-ins of hive, ssh, gh, git, npm, Docker, Kubernetes, AWS, Google Cloud, Azure and Claude Code, and Claude Code's and the shell's history. */
@@ -196,6 +196,93 @@ for (const [what, run, outside] of SANDBOXES) {
     const pointers = ["commondir", "gitdir", "config.worktree"];
     const where = [...pointers.map((file) => path.join(shared, "worktrees", "*", file)), ...pointers.map((file) => path.join(own, file)), ...(own === shared ? [] : [path.join(cwd, ".git")])];
     assert.deepEqual(denyWrite, [...settings, ...where, "./build"], "nor git's settings and hooks, nor what says where git finds them, in any worktree");
+  });
+}
+
+/** Where a card's session works, for a row of HOOKS: its worktree, the git folder that the repo's worktrees share, and a folder outside both. */
+interface HookPlaces {
+  folder: string;
+  shared: string;
+  outside: string;
+}
+
+/** Puts hooks in the folder `at` for a push and for a fetch, each of which notes that it ran, and that it is one of `whose`. Git runs reference-transaction when it moves a ref, as both do. */
+function putHooks(at: string, whose: string, { outside }: HookPlaces): string {
+  mkdirSync(at, { recursive: true });
+  for (const name of ["pre-push", "reference-transaction"]) writeFileSync(path.join(at, name), `#!/bin/sh\necho "${whose} ${name}" >> "${outside}/ran"\n`, { mode: 0o755 });
+  return at;
+}
+
+/** Makes a link at `at` that leads to `to`, and gives back where it is. */
+function linkAt(at: string, to: string): string {
+  symlinkSync(to, at);
+  return at;
+}
+
+/** Each row is what core.hooksPath is, how it is set up, giving back its value or null for none, and whose hooks run for the agent's push and fetch. The shared git folder's `hooks` has some in every row, until the row takes them away. */
+const HOOKS: [what: string, set: (places: HookPlaces) => string | null, whose: "shared" | "the user's" | null, how?: { inMain?: true; ownSettings?: true }][] = [
+  ["isn't set", () => null, "shared"],
+  ["is a folder of the worktree", (places) => (putHooks(path.join(places.folder, ".husky"), "the repo's", places), ".husky"), "shared"],
+  ["is a folder of the worktree, and the environment has settings of the user's", (places) => (putHooks(path.join(places.folder, ".husky"), "the repo's", places), ".husky"), "shared", { ownSettings: true }],
+  ["is a folder of the main checkout, where the card works", (places) => (putHooks(path.join(places.folder, ".husky"), "the repo's", places), ".husky"), "shared", { inMain: true }],
+  ["is the absolute path of a folder of the worktree", (places) => putHooks(path.join(places.folder, ".husky"), "the repo's", places), "shared"],
+  ["is a link outside the worktree to a folder in it", (places) => linkAt(path.join(places.outside, "link"), putHooks(path.join(places.folder, ".husky"), "the repo's", places)), "shared"],
+  ["is a link in the worktree to a folder outside", (places) => (linkAt(path.join(places.folder, ".husky"), putHooks(path.join(places.outside, "hooks"), "the user's", places)), ".husky"), "shared"],
+  ["is another folder of the shared git folder", (places) => putHooks(path.join(places.shared, "more-hooks"), "the repo's", places), "shared"],
+  [
+    "is a folder of the worktree that the shared hooks folder is a link to",
+    (places) => {
+      const husky = putHooks(path.join(places.folder, ".husky"), "the repo's", places);
+      rmSync(path.join(places.shared, "hooks"), { recursive: true });
+      linkAt(path.join(places.shared, "hooks"), husky);
+      return ".husky";
+    },
+    null,
+  ],
+  ["is the shared hooks folder", ({ shared }) => path.join(shared, "hooks"), "shared"],
+  ["is the shared hooks folder of the main checkout, where the card works", () => ".git/hooks", "shared", { inMain: true }],
+  ["is a folder of the user's", (places) => putHooks(path.join(places.outside, "hooks"), "the user's", places), "the user's"],
+];
+
+for (const [what, set, whose, { inMain = false, ownSettings = false } = {}] of HOOKS) {
+  test(`an agent's push and fetch go through, and run ${whose === null ? "no hooks" : `${whose} hooks`}, when core.hooksPath ${what}`, async (t) => {
+    const { origin, checkout } = clonedRepo(t);
+    const folder = inMain ? checkout : path.join(path.dirname(checkout), "card");
+    if (inMain) git(checkout, "checkout", "--quiet", "-b", CARD);
+    else git(checkout, "worktree", "add", "--quiet", "-b", CARD, folder);
+    const places = { folder, shared: path.join(checkout, ".git"), outside: path.join(path.dirname(checkout), "outside") };
+    mkdirSync(places.outside);
+    putHooks(path.join(places.shared, "hooks"), "shared", places);
+    const value = set(places);
+    if (value !== null) git(checkout, "config", "core.hooksPath", value);
+    for (const [name, text] of Object.entries({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "hive.test", GIT_CONFIG_VALUE_0: "yes" })) setEnv(t, name, ownSettings ? text : undefined);
+
+    // It runs git as Claude Code runs an agent's command outside the sandbox: with the environment that it was given. hive's own git may have run hooks before it.
+    const ran = path.join(places.outside, "ran");
+    const keep = (as: string) => `sort -u "${ran}" > "${ran}-${as}"\nrm -f "${ran}"`;
+    const answer = answered("s1", { status: "done", handoff: "Done." });
+    commands(t, {
+      claude: `cat > /dev/null
+rm -f "${ran}"; touch "${ran}"
+git push --quiet -u origin ${CARD}
+${keep("push")}
+git update-ref -d refs/remotes/origin/main
+rm -f "${ran}"; touch "${ran}"
+git fetch --quiet origin
+${keep("fetch")}
+git config hive.test > "${places.outside}/own"
+cat <<'END'
+${answer}
+END`,
+    });
+    await runStep(factory, factory.steps.build!, newRun("A card", folder));
+
+    const hooksOf = (as: string) => readFileSync(`${ran}-${as}`, "utf8").split("\n").filter((line) => line !== "");
+    const expected = whose === null ? { push: [], fetch: [] } : { push: [`${whose} pre-push`, `${whose} reference-transaction`], fetch: [`${whose} reference-transaction`] };
+    assert.deepEqual({ push: hooksOf("push"), fetch: hooksOf("fetch") }, expected);
+    assert.equal(git(origin, "rev-parse", CARD), git(folder, "rev-parse", "HEAD"), "the branch is on origin");
+    assert.equal(git(folder, "rev-parse", "refs/remotes/origin/main"), git(origin, "rev-parse", "main"), "the fetch went through");
+    assert.equal(readFileSync(path.join(places.outside, "own"), "utf8"), ownSettings ? "yes\n" : "", "the user's settings in the environment still count");
   });
 }
 
