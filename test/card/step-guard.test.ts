@@ -374,7 +374,7 @@ for (const [what, set, whose, { inMain = false, env = {}, first = ":", anyCase =
     if (value !== null) git(checkout, "config", "core.hooksPath", value);
     for (const name of ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_PARAMETERS", "HIVE_HOOKS_ENTRY"]) setEnv(t, name, env[name]);
 
-    // It runs git as Claude Code runs an agent's command outside the sandbox: with the environment that it was given. hive's own git may have run hooks before it.
+    // It runs git as Claude Code runs an agent's command outside the sandbox: with the environment that it was given.
     const ran = path.join(places.outside, "ran");
     const keep = (as: string) => `sort -u "${ran}" > "${ran}-${as}"\nrm -f "${ran}"`;
     const answer = answered("s1", { status: "done", handoff: "Done." });
@@ -412,7 +412,7 @@ END`,
 test("a session doesn't start, and says why, when git can't say what core.hooksPath is", async (t) => {
   const { checkout } = clonedRepo(t);
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "Done." })]);
-  commands(t, { git: `case "$*" in *core.hooksPath*) echo 'fatal: bad config line 3' >&2; exit 128 ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
+  commands(t, { git: `case "$*" in *"--get core.hooksPath") echo 'fatal: bad config line 3' >&2; exit 128 ;; esac\nPATH="${process.env.PATH}" exec git "$@"` });
   await assert.rejects(runStep(factory, factory.steps.build!, newRun("A card", checkout)), { message: `the session can't start, since hive can't tell where git takes the hooks of ${checkout} from: fatal: bad config line 3` });
   assert.deepEqual(claude.calls(), []);
 });

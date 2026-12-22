@@ -6,9 +6,9 @@
 // Claude Code's temporary folders, aren't looked at here, and neither is a hook
 // that git's config defines by itself, as `hook.<name>.command`.
 
-import { execFileSync } from "node:child_process";
 import { readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { settingOf } from "../git/git.ts";
 
 /** The variable that says which of git's settings in the environment is hive's, by its number, for withoutHooksEntry. */
 const ENTRY = "HIVE_HOOKS_ENTRY";
@@ -27,12 +27,12 @@ const entry = (n: number) => ({ key: `GIT_CONFIG_KEY_${n}`, value: `GIT_CONFIG_V
  */
 export function hooksFor(folder: string, shared: string, env: NodeJS.ProcessEnv): string | null {
   const hooks = path.join(shared, "hooks");
-  const set = hooksPath(folder, env, ["--type=path"]);
-  const written = hooksPath(folder, env);
+  const set = settingOf(folder, env, "core.hooksPath", "--type=path");
+  const written = settingOf(folder, env, "core.hooksPath");
   if (written === "") return null; // It names no folder, so git runs no hooks from one, and someone may have wanted that.
   const from = [set || hooks];
   if (written?.startsWith(OPTIONAL)) {
-    const behind = hooksPath(folder, withHooksEntry(env, written.slice(OPTIONAL.length)), ["--type=path"]) ?? "";
+    const behind = settingOf(folder, withHooksEntry(env, written.slice(OPTIONAL.length)), "core.hooksPath", "--type=path") ?? "";
     // When nothing is there, git has no path for it, or gives an earlier core.hooksPath, and can use the shared `hooks` until something is.
     if (set !== behind) from.push(behind, hooks);
   }
@@ -42,17 +42,6 @@ export function hooksFor(folder: string, shared: string, env: NodeJS.ProcessEnv)
 
 /** What a newer git takes before a path in its settings, to go by the path only when something is there. An older one takes it as a part of the path. */
 const OPTIONAL = ":(optional)";
-
-/** The core.hooksPath that git in `folder` goes by with the environment `env`, which can hold settings too, or undefined when git gives none. It is as it is written, or with `--type=path` in `how` as the path that git makes of it. It starts git itself, so that no setting that hive gives its own git counts. */
-function hooksPath(folder: string, env: NodeJS.ProcessEnv, how: string[] = []): string | undefined {
-  try {
-    const printed = execFileSync("git", ["config", "--null", ...how, "--get", "core.hooksPath"], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env });
-    return printed.replace(/\0$/, "");
-  } catch (error) {
-    if ((error as { status?: number | null }).status === 1) return undefined; // It isn't set, or git has no path for it. Any other status is a failure.
-    throw error;
-  }
-}
 
 /**
  * Whether what is at `written`, which counts from `folder`, is in `folder` or in
