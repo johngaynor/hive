@@ -316,6 +316,24 @@ test("hive imports follows what an imported factory imports, at any depth, each 
   assert.deepEqual(kept(), [old, tip, strict, team].sort());
 });
 
+/** Each row is what is a link in the user's own factory, by its path from there. It leads to the same path in another folder. */
+const OWN_LINKS: [what: string, link: string][] = [
+  ["an import file", "imports/base.yaml"],
+  ["an imports", "imports"],
+];
+for (const [what, link] of OWN_LINKS) {
+  test(`hive imports follows ${what} that is a link in the folder that it is given`, (t) => {
+    const { old, fetched, kept } = fakeGithub(t);
+    const elsewhere = withImports(tempFolder(t), { "base.yaml": `source: acme/parts@${old}\n` });
+    const folder = tempFolder(t);
+    mkdirSync(path.dirname(path.join(folder, link)), { recursive: true });
+    symlinkSync(path.join(elsewhere, link), path.join(folder, link));
+    const { status, stdout, stderr } = hive(folder, "imports", folder);
+    assert.deepEqual([status, stdout, stderr], [0, `imports/base.yaml: acme/parts at ${old}, in ${fetched}/${old}\n`, ""]);
+    assert.deepEqual(kept(), [old]);
+  });
+}
+
 /** What a row of INNER makes: the outer import file, the commits of acme/parts that are fetched on the way, the problems, and what it closed, by its mode, for the test to open again. */
 interface Inner {
   base: string;
@@ -344,6 +362,17 @@ const INNER: [what: string, make: (github: ReturnType<typeof fakeGithub>, aside:
       const linked = commit((work) => symlinkSync("../../README.md", path.join(withImports(path.join(work, "strict"), { "aside.yaml": aside }), "imports/more.yaml")));
       const sha = commit((work) => withImports(work, { "next.yaml": `source: acme/parts@${linked}\npath: strict\n` }));
       return { base: `source: acme/parts@${sha}\n`, fetched: [linked, sha], problems: [`imports/base.yaml: acme/parts at ${sha}: imports/next.yaml: imports/more.yaml in strict is a link, and hive takes only files`] };
+    },
+  ],
+  [
+    "an imports that is a link",
+    ({ commit }, aside) => {
+      const sha = commit((work) => {
+        withImports(path.join(work, "elsewhere"), { "aside.yaml": aside });
+        mkdirSync(path.join(work, "strict"));
+        symlinkSync("../elsewhere/imports", path.join(work, "strict/imports"));
+      });
+      return { base: `source: acme/parts@${sha}\npath: strict\n`, fetched: [sha], problems: ["imports/base.yaml: imports in strict is a link, and hive takes only files"] };
     },
   ],
   [
