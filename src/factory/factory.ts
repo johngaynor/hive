@@ -555,19 +555,24 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * What OFS lets a factory have and hive can't carry out yet: hooks, and the
  * shared settings, blueprints and workers that `extends` names. Each is refused
  * rather than passed over, since a hook that went unread could be one that was
- * meant to refuse something. `agentDefaults` is refused too, since hive reads
- * only `workerDefaults`. So is a forge other than GitHub, for a repo or in
- * `codeForges`, since hive works with GitHub alone, and a card would find that out
- * only partway. With `follows`, the `extends` of the blueprint and of the workers
- * are left out, for the one that follows them.
+ * meant to refuse something. So is a `runner` that isn't null, since an agent
+ * that was meant for a sandbox elsewhere would run on this computer.
+ * `agentDefaults` is refused too, since hive reads only `workerDefaults`. So is a
+ * forge other than GitHub, for a repo or in `codeForges`, since hive works with
+ * GitHub alone, and a card would find that out only partway. With `follows`, the
+ * `extends` of the blueprint and of the workers are left out, for the one that
+ * follows them.
  */
 export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], follows = false): string[] {
   const problems: string[] = [];
   const has = (from: Record<string, unknown> | null, key: string) => from !== null && Object.hasOwn(from, key);
   const hooks = "it has hooks, which hive can't run yet";
+  const runner = "it names a runner, and hive runs every agent on this computer";
   const factory = mapping(spec);
+  const defaults = mapping(factory?.workerDefaults);
   if (has(factory, "hooks")) problems.push(`${SPEC}: ${hooks}`);
-  if (has(mapping(factory?.workerDefaults), "hooks")) problems.push(`${SPEC} workerDefaults: ${hooks}`);
+  if (has(defaults, "hooks")) problems.push(`${SPEC} workerDefaults: ${hooks}`);
+  if (defaults?.runner != null) problems.push(`${SPEC} workerDefaults: ${runner}`);
   // What isn't as OFS shapes it has a problem from the schema already.
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
   const isText = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
@@ -588,6 +593,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   }
   for (const { name, settings } of workers) {
     if (has(mapping(settings), "hooks")) problems.push(`workers/${name}: ${hooks}`);
+    if (mapping(settings)?.runner != null) problems.push(`workers/${name}: ${runner}`);
     if (!follows && has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
   }
   return problems;
