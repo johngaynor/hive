@@ -503,6 +503,37 @@ const GUARDED: [command: string, says: string][] = [
   ["env GIT_DIR\\=../x git log", "refused"],
   ["timeout 5 xargs git log", "refused"],
   ["timeout 5 cd .. \\; git diff outside.txt card/README.md", "refused"],
+  // A redirection before the program, or among its words, hides neither.
+  ["2>/dev/null git push origin main", "refused"],
+  ["2>/dev/null git fetch origin", "refused"],
+  ["2>/dev/null gh pr merge 1", "refused"],
+  ["2>/dev/null hive test", "refused"],
+  ["2>/dev/null security dump-keychain", "refused"],
+  ["2>/dev/null git commit --allow-empty -F ../outside.txt", "refused"],
+  ["2>/dev/null git restore --pathspec-from-file=../outside.txt", "refused"],
+  ["2>/dev/null git diff --no-index ../outside.txt /dev/null", "refused"],
+  ["2>/dev/null git diff ../outside.txt README.md", "refused"],
+  ["2>/dev/null git diff outside-link README.md", "refused"],
+  ["2>/dev/null git -C .. log", "refused"],
+  ["< ../outside.txt git commit --allow-empty -F -", "refused"],
+  ["{fd}>/dev/null git commit -F ../outside.txt", "refused"],
+  ["git 2>/dev/null push origin main", "refused"],
+  // As zsh spells a redirection. bash takes the `!` for the file, and so runs the push of the second.
+  ["2>! /dev/null git push origin main", "refused"],
+  ["2>! git push origin main", "refused"],
+  ["2>! /dev/null g'i't push origin main", "refused"],
+  ["git 2>! /dev/null push origin main", "refused"],
+  ["2>>| /dev/null git push origin main", "refused"],
+  // What a redirection's target runs, and a here-string that a shell runs.
+  ["echo x > $(git push origin main)", "refused"],
+  ["echo x > $(git commit -F ../outside.txt)", "refused"],
+  ["sh -c 'echo x > $(git push origin main)'", "refused"],
+  ["bash <<< 'git push origin main'", "refused"],
+  ["bash <<< 'git commit -F ../outside.txt'", "refused"],
+  ["2>/dev/null git status --short", "nothing"],
+  ["{fd}>/dev/null git status", "nothing"],
+  ["git log > log.txt", "nothing"],
+  ["git diff 2>&1", "nothing"],
 ];
 
 test("only the safe forms of the commands that run outside the sandbox are taken, in each spelling that git and gh take", async (t) => {
