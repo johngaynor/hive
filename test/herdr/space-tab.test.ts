@@ -1,9 +1,10 @@
 // Starts hive: none
 // Herdr's Space tab: what its script, herdr/mods/hive/space.ts, prints of the
-// hive space that you are in, and how the tab, space.js, draws that.
+// hive space that you are in, how the tab, space.js, draws that, and how the tab
+// adds a repo to the space through repo.ts.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import type { TestContext } from "node:test";
 import path from "node:path";
@@ -320,7 +321,7 @@ const UNREADABLE = { space: { ...BROKEN.space, designs: [{ kind: "system", link:
 /** What the tab says of ACME before its repos, then of its one repo, and then of its designs. */
 const ABOVE = ["Space", "Change…", "acme", "Space/acme", "/spaces/acme", "Has a CLAUDE.md, which each step of its cards is given", "Factory", "hive's factory default", "small", "the space's", "can't be used", "- factory.yaml: isn't YAML", "- steps: has none", "●", "default", "hive's", "in use", "Repos"];
 const API_SAYS = ["api", "LAB", "watch on", "/code/api"];
-const BELOW = ["Designs", "system", LINK, "Saved 2026-12-19 16:46 UTC", "prototypes", EARLIER, "Not saved"];
+const BELOW = ["Add", "Designs", "system", LINK, "Saved 2026-12-19 16:46 UTC", "prototypes", EARLIER, "Not saved"];
 const ACME_SAYS = [...ABOVE, ...API_SAYS, ...BELOW];
 const ACME_RED = ["can't be used", "- factory.yaml: isn't YAML", "- steps: has none"];
 /** ACME with these repos instead. */
@@ -352,19 +353,19 @@ async function tab(more: object = {}) {
     await settle();
   };
   const tick = () => start.timers[0]!.tick(context());
-  return { see, texts, answer, tick, start };
+  return { see, texts, answer, tick, start, view };
 }
 
 /** Each row is what differs in the world, how the reads end one after the other, what the tab then says, and which of that is in red. */
 const DRAWS: [what: string, more: object, reads: object[], texts: string[], red: string[]][] = [
   ["a space whose cards start", {}, [says(ACME)], ACME_SAYS, ACME_RED],
-  ["a space that starts no card", {}, [says(BROKEN)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Repos", "No repos.", "Designs", "system", "None named", "prototypes", "None named"], [REASON]],
+  ["a space that starts no card", {}, [says(BROKEN)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Repos", "No repos.", "Add", "Designs", "system", "None named", "prototypes", "None named"], [REASON]],
   ["a space with several repos, each with its label", {}, having([{ ...ONE_REPO[0], label: "Repo/api" }, { name: "web", main: "/code/web", team: null, watch: watchIs("web", false), label: "Repo/web" }]), [...ABOVE, "api", "Repo/api", "LAB", "watch on", "/code/api", "web", "Repo/web", "no team", "watch off", "/code/web", ...BELOW], ACME_RED],
   ["links that can't be used beside a repo", {}, having([...ONE_REPO, { name: "gone", problem: "It leads to /code/gone, which isn't there" }, { name: "web", main: "/code/web", problem: "fatal: not a git repository" }]), [...ABOVE, ...API_SAYS, "gone", "It leads to /code/gone, which isn't there", "web", "/code/web", "fatal: not a git repository", ...BELOW], [...ACME_RED, "gone", "It leads to /code/gone, which isn't there", "web", "fatal: not a git repository"]],
   ["a repo whose team can't be read", {}, having([{ ...ONE_REPO[0], team: null, teamProblem: "issues is wrong" }]), [...ABOVE, "api", "watch on", "/code/api", "Couldn't read the team: issues is wrong", ...BELOW], [...ACME_RED, "Couldn't read the team: issues is wrong"]],
   ["a repo whose watch can't be read", {}, having([{ ...ONE_REPO[0], watch: watchIs("api", null, "EISDIR") }]), [...ABOVE, "api", "LAB", "/code/api", "Couldn't read the watch of api: EISDIR", ...BELOW], [...ACME_RED, "Couldn't read the watch of api: EISDIR"]],
   ["a space whose repos/ can't be read", {}, having([], { reposProblem: "EACCES" }), [...ABOVE, "Couldn't read the repos: EACCES", ...BELOW], [...ACME_RED, "Couldn't read the repos: EACCES"]],
-  ["a design whose files can't be read", {}, [says(UNREADABLE)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Repos", "No repos.", "Designs","system", LINK, "Can't be read", "- EACCES: permission denied, scandir '/spaces/acme/design/system'", "prototypes", "None named"], [REASON, "Can't be read", "- EACCES: permission denied, scandir '/spaces/acme/design/system'"]],
+  ["a design whose files can't be read", {}, [says(UNREADABLE)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Repos", "No repos.", "Add", "Designs", "system", LINK, "Can't be read", "- EACCES: permission denied, scandir '/spaces/acme/design/system'", "prototypes", "None named"], [REASON, "Can't be read", "- EACCES: permission denied, scandir '/spaces/acme/design/system'"]],
   ["a folder in no space", { kept: told("s1", null) }, [says({ space: null })], ["This folder is in no hive space.", "New space…"], []],
   ["a read that hasn't ended", {}, [], ["Looking…"], []],
   ["a failed read with nothing shown before", {}, [FAILS], [FAILED], [FAILED]],
@@ -425,7 +426,7 @@ test("when the design of the space's hive.yaml can't be used, the Space tab says
   see();
   await answer(says(said));
   const { texts } = see();
-  assert.deepEqual(texts.map(({ text }) => text), ["Space", "Change…", "acme", "Space/acme", space, "Has no CLAUDE.md", "Factory", "hive's factory default", "●", "default", "hive's", "in use", "docs", "hive's", "Repos", path.basename(path.dirname(checkout)), "no team", "watch off", checkout, "Designs", designsProblem]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Space", "Change…", "acme", "Space/acme", space, "Has no CLAUDE.md", "Factory", "hive's factory default", "●", "default", "hive's", "in use", "docs", "hive's", "Repos", path.basename(path.dirname(checkout)), "no team", "watch off", checkout, "Add", "Designs", designsProblem]);
   assert.deepEqual(texts.filter(({ color }) => color === "ansi1").map(({ text }) => text), [designsProblem]);
 });
 
@@ -497,7 +498,7 @@ test("an answer that comes after you went to another Herdr space isn't shown the
 
 test("the Space tab reads every 5 seconds, but not while another view shows or the window can't be seen", async () => {
   const { texts, answer, tick, start } = await tab();
-  assert.deepEqual(start.timers.map(({ ms }: { ms: number }) => ms), [5000]);
+  assert.deepEqual(start.timers.map(({ ms }: { ms: number }) => ms), [5000, 440], "the second is for the square of a button at work");
   texts();
   await answer(says(ACME));
   texts();
@@ -583,3 +584,300 @@ for (const [button, id, said, folder, first] of BUTTONS) {
     assert.deepEqual(world.written, [], "the tab writes nothing");
   });
 }
+
+/** What repo.ts prints when it is given `args`. */
+const added = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/repo.ts"), ...args], { encoding: "utf8" }));
+/** Each link in the repos/ of `space`, with where it leads. */
+const linksIn = (space: string) => Object.fromEntries(readdirSync(path.join(space, "repos")).sort().map((name) => [name, readlinkSync(path.join(space, "repos", name))]));
+
+for (const inHome of [false, true]) {
+  test(`repo.ts says what adding a repo would change and makes no link, and with --apply makes it beside the others, for a folder given ${inHome ? "from ~" : "whole"}`, (t) => {
+    const had = clonedRepo(t, { space: false }).checkout;
+    const space = inSpace(t, had);
+    let main = clonedRepo(t, { space: false }).checkout;
+    if (inHome) {
+      const from = main;
+      main = path.join(realpathSync(homedir()), "zebra");
+      renameSync(from, main);
+      t.after(() => rmSync(main, { recursive: true }));
+    }
+    const [name, other] = [path.basename(main), path.basename(path.dirname(had))];
+    const change = (written: boolean) => ({
+      space: "acme",
+      folder: space,
+      written,
+      hiveYaml: { removed: [], added: [] },
+      links: { made: [{ link: `repos/${name}`, to: main }], removed: [] },
+      untouched: [`The space acme now has several repos, so each of its issues needs the label of its repo to start: Repo/${other} for ${had}, Repo/${name} for ${main}`],
+      repoLabels: [`Repo/${other}`, `Repo/${name}`],
+    });
+    const given = inHome ? "~/zebra" : main;
+    assert.deepEqual(added("acme", given), change(false));
+    assert.deepEqual(linksIn(space), { [other]: had });
+    assert.deepEqual(added("acme", given, "--apply"), change(true));
+    assert.deepEqual(linksIn(space), { [other]: had, [name]: main });
+  });
+}
+
+const TAKES = "Give a space and the main folder of a repo, and --apply to add it, or nothing after them to see what that would change.";
+/** Each row is what repo.ts is given that it refuses, from the repo that the space acme has and one that it hasn't, and how the reason that it gives ends. */
+const REFUSED: [what: string, args: (t: TestContext, had: string, other: string) => string[], why: string | ((had: string, other: string) => string)][] = [
+  ["a folder that isn't there", (_, had) => ["acme", `${had}/gone`, "--apply"], (had) => `since ${had}/gone, which hive space repo names, isn't there.`],
+  ["a folder that isn't there, with a control character in its name", (_, had) => ["acme", `${had}/go\u001bne`, "--apply"], (had) => `since ${had}/go␛ne, which hive space repo names, isn't there.`],
+  ["a folder in no checkout", (_, had) => ["acme", path.dirname(had), "--apply"], (had) => `since ${path.dirname(had)} is in no git checkout, and hive space repo has to name the main folder of a git checkout.`],
+  ["the home folder, which is no repo", () => ["acme", "~", "--apply"], () => `since ${homedir()} is in no git checkout, and hive space repo has to name the main folder of a git checkout.`],
+  ["a repo that the space has", (_, had) => ["acme", had, "--apply"], (had) => `since the space acme has the repo ${had} already, as repos/${path.basename(path.dirname(had))}`],
+  ["a repo that another space has", (t, _, other) => {
+    inSpace(t, other, { name: "shop" });
+    return ["acme", other, "--apply"];
+  }, (_, other) => `since the repo ${other} is in the space shop already, and no card starts in a repo that is in more than one:\n  ${path.join(homedir(), ".hive/spaces/shop")}`],
+  ["a repo whose name a link has", (t, _, other) => {
+    symlinkSync(clonedRepo(t, { space: false }).checkout, path.join(homedir(), ".hive/spaces/acme/repos/repo"));
+    return ["acme", other, "--apply"];
+  }, "A repo is named after its folder, so rename one of the two folders."],
+  ["a space that isn't there", (_t, _, other) => ["nosuch", other, "--apply"], "hive factories lists the spaces there are."],
+  ["an empty folder", () => ["acme", "", "--apply"], "since it names no folder."],
+  ["a folder that isn't a whole path", () => ["acme", "code/web", "--apply"], "Give the whole path of the repo's main folder, or one that starts with ~/, and not code/web."],
+  ["another user's home folder", () => ["acme", "~you/web", "--apply"], "Give the whole path of the repo's main folder, or one that starts with ~/, and not ~you/web."],
+  ["no arguments", () => [], TAKES],
+  ["no folder", () => ["acme"], TAKES],
+  ["--remove", (_t, _, other) => ["acme", other, "--remove"], TAKES],
+  ["a flag that it doesn't know", (_t, _, other) => ["acme", other, "--replace"], TAKES],
+  ["one argument too many", (_t, _, other) => ["acme", other, "--apply", other], TAKES],
+];
+for (const [what, args, why] of REFUSED) {
+  test(`repo.ts refuses ${what}, says why, and leaves the space's repos as they were`, (t) => {
+    const [had, other] = [clonedRepo(t, { space: false }).checkout, clonedRepo(t, { space: false }).checkout];
+    const space = inSpace(t, had);
+    const given = args(t, had, other);
+    const before = linksIn(space);
+    const { refused, ...rest } = added(...given);
+    const end = typeof why === "string" ? why : why(had, other);
+    assert.ok(refused.endsWith(end), `${refused}\ndoesn't end with\n${end}`);
+    assert.deepEqual(rest, {});
+    assert.deepEqual(linksIn(space), before);
+  });
+}
+
+/** Each row is what is typed in the box, and the folder that Add takes it for, or null when it does nothing. */
+const TYPED: [typed: string, folder: string | null][] = [["", null], ["   ", null], ["\t ", null], [" ~/code/web ", "~/code/web"], ["/code/my web", "/code/my web"]];
+test("Add takes what is typed without the spaces around it, and nothing when it is blank", async () => {
+  fakeHerdr();
+  await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it.
+  const { folderIn }: any = await import("../../herdr/mods/hive/space.js");
+  for (const [typed, folder] of TYPED) assert.equal(folderIn(typed), folder, JSON.stringify(typed));
+});
+
+const REPO_SCRIPT = "/home/herdr/mods/hive/repo.ts";
+const AGAIN = "A running hive watch of these repos has to be started again.";
+const WOULD = { space: "acme", folder: "/spaces/acme", written: false, hiveYaml: { removed: [], added: [] }, links: { made: [{ link: "repos/web", to: "/code/web" }], removed: [] }, untouched: [], repoLabels: ["Repo/api", "Repo/web"] };
+const DONE = says({ ...WOULD, written: true });
+const LABELS_SAY = "Each Linear issue then needs the label of its repo to start from Todo: Repo/api, Repo/web";
+const LOOK_SAYS = ["repos/web → /code/web", LABELS_SAY];
+const REFUSES = "The repo of the space acme can't be changed, since /code/web is in no git checkout.";
+const WITH_WEB = { space: { ...ACME.space, repos: [...ONE_REPO, { ...ONE_REPO[0], name: "web", main: "/code/web" }] } };
+
+/** The open tab once it has read ACME, with ~/code/web typed in its box. */
+async function adding() {
+  const it = await tab();
+  it.see();
+  await it.answer(says(ACME));
+  it.view.box.set_value("~/code/web");
+  const section = () => drawn(it.see().ids.get("space-repos"));
+  /** What the section Repos says beside its label and the row of api. */
+  const under = () => section().texts.map(({ text }) => text).filter((text) => text !== "Repos" && !API_SAYS.includes(text));
+  /** Which elements of the section take a click. */
+  const clicks = () => [...section().ids].filter(([, element]) => "click" in element).map(([id]) => id);
+  const click = (id: string, ids = it.see().ids) => {
+    const cx = context();
+    ids.get(id).click({}, cx);
+    cx.open = false; // The call has returned, as it does before repo.ts ends.
+    return cx;
+  };
+  /** What repo.ts was given, each time. */
+  const runs = () => world.asked.filter(([, [script]]: [string, string[]]) => script === REPO_SCRIPT).map(([, [, ...args]]: [string, string[]]) => args);
+  return { ...it, under, clicks, click, runs };
+}
+
+/** The same with the look open at what adding ~/code/web would change. */
+async function opened() {
+  const it = await adding();
+  it.click("space-add");
+  await it.answer(says(WOULD));
+  return it;
+}
+
+test("Add asks repo.ts what would change, and Apply has it make that change once and reads the space again at once", async () => {
+  const it = await adding();
+  const { ids: first } = it.see(); // As drawn before the click.
+  const looked = it.click("space-add");
+  assert.equal(looked.notified, 1, "it is drawn again");
+  assert.deepEqual([it.under(), it.clicks()], [["Looking…"], []]);
+  it.click("space-add", first);
+  assert.deepEqual(it.runs(), [["acme", "~/code/web"]], "one at a time");
+  await it.answer(says(WOULD));
+  assert.equal(looked.later.notified, 1);
+  assert.deepEqual([it.under(), it.clicks()], [["Add", ...LOOK_SAYS, "Apply", "Cancel"], ["space-add", "space-look-apply", "space-look-close"]]);
+  assert.equal(world.asked.length, 2, "the space isn't read again");
+
+  it.view.box.set_value(" /code/other ");
+  const { ids: before } = it.see();
+  it.click("space-look-apply");
+  assert.deepEqual([it.under(), it.clicks()], [["Add", ...LOOK_SAYS, "Applying…", "Cancel"], []]);
+  for (const id of ["space-add", "space-look-apply", "space-look-close"]) it.click(id, before);
+  assert.deepEqual(it.under(), ["Add", ...LOOK_SAYS, "Applying…", "Cancel"]);
+  assert.deepEqual(it.runs(), [["acme", "~/code/web"], ["acme", "~/code/web", "--apply"]], "what the look was of, and not what is typed by then");
+  await it.answer(DONE);
+  assert.deepEqual(it.under(), ["Add", AGAIN]);
+  assert.equal(it.view.box.value(), " /code/other ", "what was typed meanwhile stays");
+  assert.deepEqual(world.asked.at(-1), ["node", [SCRIPT, "acme", "/code/s1"]], "it reads at once");
+  await it.answer(says(WITH_WEB));
+  const texts = it.texts();
+  assert.ok(texts.includes("/code/web") && texts.includes(AGAIN), "the repo has a row, and the line stays");
+});
+
+test("the box is empty after a change when nothing else was typed, and Add then does nothing", async () => {
+  const it = await opened();
+  it.click("space-look-apply");
+  await it.answer(DONE);
+  assert.equal(it.view.box.value(), "");
+  it.click("space-add");
+  assert.equal(it.runs().length, 2);
+});
+
+test("Cancel closes the look and asks for nothing, and Add closes an open look for its own", async () => {
+  const it = await opened();
+  const asked = world.asked.length;
+  it.click("space-look-close");
+  assert.deepEqual(it.under(), ["Add"]);
+  assert.equal(world.asked.length, asked);
+
+  it.click("space-add");
+  await it.answer(says(WOULD));
+  it.view.box.set_value("/code/gone");
+  it.click("space-add");
+  assert.deepEqual(it.under(), ["Looking…"]);
+  await it.answer(says({ refused: REFUSES }));
+  assert.deepEqual(it.under(), ["Add", REFUSES, "Nothing was changed.", "Close"]);
+});
+
+/** Each row is what else repo.ts can say would change, and the lines of the look. */
+const LOOKS: [what: string, change: object, lines: string[]][] = [
+  ["a space that then has one repo, with no word of labels", { repoLabels: undefined }, ["repos/web → /code/web"]],
+  ["a link that goes and lines of hive.yaml", { links: { made: WOULD.links.made, removed: [{ link: "repos/old", to: "/code/old" }] }, hiveYaml: { removed: ["factory: a"], added: ["factory: b"] } }, ["repos/web → /code/web", "repos/old → /code/old, removed", "- factory: a", "+ factory: b", LABELS_SAY]],
+];
+for (const [what, change, lines] of LOOKS) {
+  test(`a look in the Space tab says what would change for ${what}`, async () => {
+    const it = await adding();
+    it.click("space-add");
+    await it.answer(says({ ...WOULD, ...change }));
+    assert.deepEqual(it.under(), ["Add", ...lines, "Apply", "Cancel"]);
+  });
+}
+
+const CRASHED = { code: 1, stdout: "", stderr: "node:fs:1\n\nError: EIO: i/o error\n    at symlinkSync" };
+/** Each row is what ends repo.ts, whether that is at Apply, why nothing came of it, in red, and what the look says after that. */
+const FAILURES: [what: string, end: object, apply: boolean, why: string, after: string[]][] = [
+  ["hive refuses it", says({ refused: REFUSES }), false, REFUSES, ["Nothing was changed."]],
+  ["hive refuses it at Apply", says({ refused: REFUSES }), true, REFUSES, ["Nothing was changed."]],
+  ["repo.ts fails", CRASHED, false, "EIO: i/o error", ["Nothing was changed."]],
+  ["repo.ts fails at Apply, which leaves open whether the link was made", CRASHED, true, "EIO: i/o error", []],
+];
+for (const [what, end, apply, why, after] of FAILURES) {
+  test(`the Space tab says why in red when ${what}, with Close`, async () => {
+    const it = apply ? await opened() : await adding();
+    it.click(apply ? "space-look-apply" : "space-add");
+    await it.answer(end);
+    assert.deepEqual(it.under(), ["Add", why, ...after, "Close"]);
+    assert.deepEqual(drawn(it.see().ids.get("space-look")).texts.filter(({ color }) => color === "ansi1").map(({ text }) => text), [why]);
+    assert.equal(world.asked.at(-1)[1][0], apply ? SCRIPT : REPO_SCRIPT, "it reads the space again after Apply");
+    assert.equal(it.view.box.value(), "~/code/web", "to put right");
+    it.click("space-look-close");
+    assert.deepEqual(it.under(), ["Add"]);
+  });
+}
+
+test("a read of the space that began before the change is dropped, and the one after it shows", async () => {
+  const it = await opened();
+  it.tick();
+  it.click("space-look-apply");
+  const [stale, apply] = world.reads.splice(0);
+  apply(DONE);
+  await new Promise(setImmediate);
+  assert.equal(world.reads.length, 1, "it reads at once, also while the other read runs");
+  stale(says({ space: { ...ACME.space, folder: "/stale" } }));
+  await new Promise(setImmediate);
+  assert.ok(!it.texts().includes("/stale"));
+  await it.answer(says(WITH_WEB));
+  assert.ok(it.texts().includes("/code/web"));
+});
+
+/** Each row is a way to leave the tab as it is, and the way back. */
+const LEAVES: [what: string, leave: () => void, back: () => void][] = [
+  ["the tab is left", () => (world.layout = { id: "right-body", active: "dashboard", children: [] }), () => (world.layout = { id: "right-body", active: "space", children: [] })],
+  ["you go to another Herdr space", () => Object.assign(world, { spaces: [herdrSpace("s2")], kept: told("s2", "Space/shop") }), () => Object.assign(world, { spaces: [herdrSpace("s1")], kept: told("s1", "Space/acme") })],
+];
+for (const [what, leave, back] of LEAVES) {
+  /** Leaves and comes back, with each read of the space answered. */
+  const away = async (it: Awaited<ReturnType<typeof adding>>) => {
+    leave();
+    it.texts();
+    back();
+    it.texts();
+    while (world.reads.length > 0) {
+      await it.answer(says(ACME));
+      it.texts();
+    }
+  };
+
+  test(`a look and the line after a change are gone once ${what}`, async () => {
+    const it = await opened();
+    await away(it);
+    assert.deepEqual(it.under(), ["Add"]);
+    it.click("space-add");
+    await it.answer(says(WOULD));
+    it.click("space-look-apply");
+    await it.answer(DONE);
+    await it.answer(says(ACME));
+    assert.deepEqual(it.under(), ["Add", AGAIN]);
+    await away(it);
+    assert.deepEqual(it.under(), ["Add"]);
+  });
+
+  test(`what repo.ts says isn't shown when ${what} meanwhile, and Add waits until it has ended`, async () => {
+    const it = await opened();
+    it.click("space-look-apply");
+    const [end] = world.reads.splice(0);
+    await away(it);
+    assert.deepEqual([it.under(), it.clicks()], [["Add"], []]);
+    end(DONE);
+    await new Promise(setImmediate);
+    await it.answer(says(ACME));
+    assert.deepEqual([it.under(), it.clicks()], [["Add"], ["space-add"]]);
+    assert.equal(it.runs().length, 2);
+  });
+}
+
+test("a look closes when the tab comes to show another hive space, since its change is of the one before", async () => {
+  const it = await opened();
+  it.tick();
+  await it.answer(says({ space: { ...ACME.space, name: "shop" } }));
+  assert.deepEqual(it.under(), ["Add"]);
+});
+
+test("the square of a button at work blinks only while repo.ts runs and the tab can be seen", async () => {
+  const it = await adding();
+  const blink = () => {
+    const cx = context();
+    it.start.timers[1]!.tick(cx);
+    return cx.notified;
+  };
+  assert.equal(blink(), 0);
+  it.click("space-add");
+  assert.equal(blink(), 1);
+  world.visible = false;
+  assert.equal(blink(), 0);
+  world.visible = true;
+  await it.answer(says(WOULD));
+  assert.equal(blink(), 0);
+});

@@ -18,15 +18,14 @@ import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } fr
 import { samples as runsSamples } from "./runs.js";
 import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTabSamples } from "./services-tab.js";
-import { samples as spaceSamples } from "./space.js";
 import { samples as testsSamples } from "./tests.js";
 import { samples as viewsSamples } from "./views.js";
 import { samples as workSamples } from "./work.js";
 
 /**
  * Each group's samples, in the order they are drawn, from the theme `t` and the
- * agents, issues and settings sections, which main.js makes before drawing, since their
- * boxes can't be made while drawing.
+ * agents, issues and settings sections and the Space tab, as `spaceTab`, which main.js
+ * makes before drawing, since their boxes can't be made while drawing.
  */
 export const GROUPS = {
   agents: (t, { agents }) => agents.samples(t),
@@ -39,7 +38,7 @@ export const GROUPS = {
   chat: chatSamples,
   pixel: () => pixelSamples(),
   dashboard: dashboardSamples,
-  space: spaceSamples,
+  space: (t, { spaceTab }) => spaceTab.samples(t),
   "all-spaces": allSpacesSamples,
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,
