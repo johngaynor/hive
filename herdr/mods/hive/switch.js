@@ -7,7 +7,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { appHome, exec } from "herdr";
 import { presses, tellPresses } from "./seen.js";
-import { keyOf } from "./watching.js";
+import { keyOf, spaceWatch } from "./watching.js";
 
 /** Notes that `of` was told to start, for the Services tab: the repo of a watch, `dispatcher` or `notifier`. */
 export function noteStart(of) {
@@ -46,6 +46,10 @@ export async function stopRunning(running) {
 function look(t, at) {
   if (at === null) return { color: t.dim, word: "Looking…" };
   if (at.problem) return { color: at.away ? t.dim : t.ansi1, word: "Unknown" }; // Nothing is wrong when the space is on another computer.
+  if (at.watches) {
+    const { color, words } = spaceWatch(at.watches);
+    return { color: t[color], word: words };
+  }
   if (at.repo === null) return { color: t.dim, word: "No repo" };
   if (at.running) return { color: t.ansi2, word: "Running" };
   if (at.starting) return { color: t.ansi3, word: "Starting…" };
@@ -55,7 +59,9 @@ function look(t, at) {
 /** The icon that stands for a service, in the colour of how it stands, with a tip that says which it is and how it stands. `words` and `at` are as services.js has them. */
 export function statusIcon(t, words, at) {
   const { color, word } = look(t, at);
-  return div().id(`${words.title.toLowerCase()}-icon`).flex_none().text_color(color).tooltip(`${words.title}: ${word}. ${words.tip(at)}`)
+  const tip = words.tip(at);
+  const says = at?.watches && tip === "" ? word : `${word}. ${tip}`; // The words for a space's watches say it all.
+  return div().id(`${words.title.toLowerCase()}-icon`).flex_none().text_color(color).tooltip(`${words.title}: ${says}`)
     .child(svg(`mods/hive/${words.icon}.svg`).size(16));
 }
 
