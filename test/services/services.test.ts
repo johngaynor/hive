@@ -1,7 +1,7 @@
 // Starts hive: none
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { parse } from "yaml";
@@ -53,6 +53,47 @@ test("the Compose file leaves each host port to Docker, checks each service's he
   for (const one of [db, web]) assert.deepEqual(one.labels, { "hive.worktree": "/repos/shop" }, "each service is labelled with the checkout it is for");
   assert.deepEqual(serviceLines(services), ["db: postgres 17, port 5432", "web: command, port 3000, health /, depends on db"]);
 });
+
+/** Whether the disk that the tests' folders are on takes .GIT for .git, as a Mac's does unless it was set up otherwise. */
+function ignoresCapitals(folder: string): boolean {
+  return existsSync(path.join(folder, ".GIT"));
+}
+
+/** Each row is a checkout, what makes its other spellings of .git, or gives false where this disk can't hold them, and each spelling that is mounted read-only. */
+const SPELLED: [what: string, make: (folder: string) => boolean, mounted: string[]][] = [
+  [
+    "where every spelling of .git in capitals leads to the same file",
+    (folder) => {
+      // On a disk that minds capitals, as CI's Linux has, a hard link is the same file under another name.
+      if (!ignoresCapitals(folder)) for (const name of [".giT", ".gIt", ".gIT", ".Git", ".GiT", ".GIt", ".GIT"]) linkSync(path.join(folder, ".git"), path.join(folder, name));
+      return true;
+    },
+    [".git", ".giT", ".gIt", ".gIT", ".Git", ".GiT", ".GIt", ".GIT"],
+  ],
+  [
+    "with a .GIT that is a file of its own, and no other spelling",
+    (folder) => {
+      if (ignoresCapitals(folder)) return false;
+      writeFileSync(path.join(folder, ".GIT"), "");
+      return true;
+    },
+    [".git"],
+  ],
+];
+
+for (const [what, make, mounted] of SPELLED) {
+  test(`in a checkout ${what}, a command service gets ${mounted.join(", ")} read-only`, (t) => {
+    const folder = mkdtempSync(path.join(tmpdir(), "hive-"));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    writeFileSync(path.join(folder, ".git"), "gitdir: /repos/shop/.git/worktrees/one\n");
+    if (!make(folder)) return t.skip("this disk takes .GIT for .git");
+    const { services: compose } = parse(composeFile(parseHiveFile(EXAMPLE).services, folder, ["127.0.0.1"]));
+    assert.deepEqual(compose.web.volumes, [
+      { type: "bind", source: folder, target: "/app" },
+      ...mounted.map((name) => ({ type: "bind", source: path.join(folder, name), target: `/app/${name}`, read_only: true })),
+    ]);
+  });
+}
 
 /** Each row is what ~/.hive/address holds, or null where there is no such file, the addresses that each command service's port is published on, while a data service's is on 127.0.0.1 alone, and what is said of why the file's address was left out, or null where nothing is. */
 const ADDRESSES: [held: string | null, hosts: string[], why: RegExp | null][] = [
