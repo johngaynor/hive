@@ -309,7 +309,7 @@ for (const [what, make, says, unread = []] of NO_ONE_REPO) {
 /** Has git fail with `says` in the main folder `checkout`, for the arguments that start with `args`. */
 function failGit(t: TestContext, checkout: string, args: string, says: string): void {
   const { PATH } = process.env;
-  commands(t, { git: `case "$(pwd -P) $*" in "${checkout} --no-replace-objects ${args}"*) echo '${says}' >&2; exit 128 ;; esac\nPATH="${PATH}" exec git "$@"` });
+  commands(t, { git: `case "$(pwd -P) $*" in "${checkout} --no-replace-objects -c core.fsmonitor=false -c core.hooksPath=/dev/null ${args}"*) echo '${says}' >&2; exit 128 ;; esac\nPATH="${PATH}" exec git "$@"` });
 }
 
 /** Each row is why the cards of the repo api can't be read, how it comes to that, given its main folder, why the panel says that is, whether git opens the repo, whether its watch can still be read, which then runs, and whether what its watches did can't be read either. When git doesn't open it, the space has one repo that opens. */
