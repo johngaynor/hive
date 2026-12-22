@@ -367,7 +367,7 @@ const FACTORIES: [what: string, label: string | null, said: object, texts: strin
   [
     "the current space uses hive's default, drawn with each step, badge, way in and when",
     "Space/acme",
-    says({ spaces: [space("acme", { factories: [factory("default", "hive", { used: true, graph: graphOf(readFactory("factories/default")) })] })] }),
+    says({ spaces: [space("acme", { factories: [factory("default", "hive", { used: true, graph: graphOf(readFactory("test/fixture/factory")) })] })] }),
     [
       ...plain("acme"),
       NEW,

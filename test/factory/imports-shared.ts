@@ -55,7 +55,7 @@ export function sharedRepo(t: TestContext, { ownHome = true }: { ownHome?: boole
   return { repo, commit, sources, fetched, kept };
 }
 
-/** The repo of sharedRepo with a copy of hive's default factory in factories/default, which `change` changes. `sha` is its commit. */
+/** The repo of sharedRepo with a copy of the test factory in factories/default, which `change` changes. `sha` is its commit. */
 export function sharedDefault(t: TestContext, change: (factory: string) => void = () => {}, options: { ownHome?: boolean } = {}) {
   const shared = sharedRepo(t, options);
   const sha = shared.commit((work) => {
@@ -68,11 +68,11 @@ export function sharedDefault(t: TestContext, change: (factory: string) => void 
 /** The factory.yaml of a factory whose blueprint extends `from`. */
 export const extending = (from = "base/default") => `schemaVersion: "0.2.0"\nname: Strict\nrepositories: []\nworkerDefaults: { harness: { type: claude-code, model: "" } }\nblueprint: { extends: ${from} }\n`;
 
-/** An import file that takes hive's default factory, as sharedDefault has it at `sha`. */
+/** An import file that takes the factory in that repo, as sharedDefault has it at `sha`. */
 export const importing = (sha: string, blueprints = "default", workers = "foreman, reviewer") =>
   `source: acme/parts@${sha}\npath: factories/default\nblueprints: { include: [${blueprints}] }\nworkers: { include: [${workers}] }\n`;
 
-/** Makes a factory in `folder` that takes its blueprint and its workers from the default factory at `sha`, in place of what is there, and gives back `folder`. */
+/** Makes a factory in `folder` that takes its blueprint and its workers from the factory in that repo at `sha`, in place of what is there, and gives back `folder`. */
 export function strict(folder: string, sha: string): string {
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });

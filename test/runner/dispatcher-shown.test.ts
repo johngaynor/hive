@@ -13,7 +13,7 @@ import { setTimeout } from "node:timers/promises";
 import { hiveFolder, save } from "../../src/files.ts";
 import { OWN } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
-import { AGAIN, LIMIT, NAMED, TAKES, didFor, didIn, dispatchHere, dispatcherIn, finish, hasBegun, keepBusy, letEnd, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, statuses, tokenOf, until } from "../dispatching.ts";
+import { AGAIN, LIMIT, NAMED, TAKES, didFor, didIn, dispatchHere, dispatcherIn, finish, hasBegun, keepBusy, letEnd, network, otherComputer, ownHome, portOf, repoWithFile, rowsIn, runsOn, startDispatcher, startNamed, startTest, startWorker, statuses, tokenOf, until } from "../dispatching.ts";
 import type { Computer, Dispatching } from "../dispatching.ts";
 import { SAYS_VERSION, setEnv } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
@@ -397,8 +397,13 @@ const ENDS: [what: string, set: (t: TestContext) => Promise<{ home: string; mean
     async (t) => {
       const dispatcher = await startDispatcher(t, FAILS);
       const { home, said } = dispatcher;
-      const { process: worker } = startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini");
-      await until("mini takes runs", () => said().includes(TAKES));
+      let hasAsked = false;
+      const net = await network(t, portOf(home), (text) => {
+        hasAsked ||= text.includes("ready=yes");
+        return text;
+      });
+      const { process: worker } = startWorker(otherComputer(t, tokenOf(home)), net.port, "mini");
+      await until("mini has asked for a run", () => hasAsked); // It takes runs a moment before that, when it has no connection that could break.
       worker.kill("SIGKILL");
       await until("it has gone", () => said().includes("The connection to the worker on mini broke."));
       return dispatcher;

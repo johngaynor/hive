@@ -8,7 +8,7 @@ import { SessionError } from "../../src/agent/claude.ts";
 import { clock as resetClock } from "../../src/agent/resets.ts";
 import { readFactory } from "../../src/factory/factory.ts";
 import { runStep } from "../../src/card/step.ts";
-import { API_KEY, KEY, answered, breakPs, clonedRepo, copyWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setAccount, setApiKey, setBilling, setEnv, swap } from "../fake-claude.ts";
+import { API_KEY, KEY, answered, breakPs, clonedRepo, copyOfFactoryWithNoModels, event, fakeClaude, fakeKeychain, fakeLinear, linearIssue, newRun, setAccount, setApiKey, setBilling, setEnv, swap } from "../fake-claude.ts";
 import { factory } from "./step-shared.ts";
 
 test("when Claude Code no longer has the main agent's session, a new one takes its place, and the steps after that carry it on", async (t) => {
@@ -37,7 +37,7 @@ echo '${answered("new", { status: "done", handoff: "Done." })}'
 });
 
 test("each step runs on its own model, and the main agent carries on one session when that changes", async (t) => {
-  const folder = copyWithNoModels(t);
+  const folder = copyOfFactoryWithNoModels(t);
   swap(folder, "factory.yaml", "to: build\n", "to: build\n      x-model: opus\n");
   swap(folder, "factory.yaml", "to: review\n", "to: review\n      x-model: sonnet\n");
   const mixed = readFactory(folder);

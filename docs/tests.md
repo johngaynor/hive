@@ -42,7 +42,7 @@ To run only some of the tests, name their areas, as a card's agent does. With no
 hive test runner card/run
 ```
 
-hive hands the names to `just test`, each once, and the repo says what an area is. In hive's own repo it is a path under `test/`, either a folder or a file without `.test.ts`. So this runs every test file under `test/runner/` and `test/card/run.test.ts`, `hive test watch` runs every test file under `test/watch/`, and `hive test watch/watch-main` runs only `test/watch/watch-main.test.ts`. An area with no such folder and no such file fails the run there, with a line that names both, before any test runs.
+hive hands the names to `just test`, each once, and the repo says what an area is. In hive's own repo it is a path under `test/`, either a folder or a file without `.test.ts`. So this runs every test file under `test/runner/` and `test/card/run.test.ts`, `hive test watch` runs every test file under `test/watch/`, and `hive test watch/watch-main` runs only `test/watch/watch-main.test.ts`. A name that is both, such as `fixture`, runs the folder's test files and the file. An area with no such folder and no such file fails the run there, with a line that names both, before any test runs.
 
 That is so wherever hive runs the tests: in the checkout, through [the dispatcher](#taking-turns-with-the-tests), and on [other machines](#running-the-tests-on-other-machines).
 
@@ -121,6 +121,17 @@ Several test runners can add to the same file, each with a total of its own, whi
 - **Runners that go one after another** should all have their totals in the file before the first test ends. Otherwise, the first one's tests look like all there are while the next one starts.
 
 Most test runners can do it with a small reporter. hive's own is [`test/report.ts`](../test/report.ts), which [`test/run.sh`](../test/run.sh) gives to Node's. It also gives each test 2 minutes, so that one that hangs fails by its name and the others go on. Node's can't say how many tests there are before it runs them, so [`test/count.ts`](../test/count.ts) counts them first.
+
+## The factory that hive's own tests use
+
+A test of hive's engine that only needs some factory to run a card through uses a small one made for the tests, in [`test/fixture/factory/`](../test/fixture/factory/factory.yaml), and not one that hive ships. So a change to `factories/default` doesn't break it:
+
+- **It has the shape that the default factory had when it was copied:** the same steps, workers, starts, gate and edges. The two are changed apart from then on. [`test/fixture.test.ts`](../test/fixture.test.ts) lists the test factory's by name.
+- **Its prompts are a line or two each.** A test that needs a prompt to say something has the words in the test factory's prompt, and says so in a comment.
+- **A test reaches it by `FACTORY` of `test/fake-claude.ts`,** or by `newRun` and `copyOfFactory` there.
+- **A card that starts through a space whose `hive.yaml` says `factory: default` still goes through the shipped factory,** as in `test/watch/watch-space.test.ts`. A change to the shipped factory's steps, such as another name for the first one, can break such a test.
+- **The files under `test/` that name a shipped factory are on a list in `test/fixture.test.ts`,** each with why. The tests of the shipped factories themselves are among them. A file names one when its text has `factories/default` or `factories/docs`, or what hive prints of one, such as `hive's factory default`. That test fails when another file does so, and when one on the list no longer does. It looks only at the text, so a test that reaches a shipped factory without naming it, as `test/watch/watch-space.test.ts` does, isn't on the list.
+- **A change to a file under `test/fixture/` runs all the tests** with [`hive test --changed`](#test-areas), since hive can't tell by its path which tests use it.
 
 ## How hive's own tests are dealt out to shards
 
