@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startWith } from "../../herdr/mods/hive/starting.js";
 import { THEME, context, fakeHerdr, newWorld, read, world } from "../fake-herdr.ts";
 
 const TEAMS = { "hive-teams": { s1: "LAB", s2: "OPS" } };
@@ -39,25 +38,6 @@ async function panel() {
     },
     /** A minute goes by: each timer that is for one is called. */
     minute: () => start.timers.filter(({ ms }: { ms: number }) => ms === 60_000).forEach(({ tick }: { tick: (cx: object) => void }) => call(tick)),
-    /** A click on an issue's Start as it was `drawn`, or on the rest of its row, which goes on to what it is in until something stops it, as Herdr's does. It gives back what that opened. */
-    click: (name: string, drawn = draw(), from: "start" | "row" = "start") => {
-      const opened: string[] = [];
-      call((cx) => {
-        cx.open_url = (url: string) => opened.push(url);
-        for (const id of [...(from === "start" ? [`start-${name}`, `start-box-${name}`] : []), `issue-ready-${name}`]) {
-          const element = drawn.ids.get(id);
-          assert.ok(element !== undefined, `there is a ${id}`);
-          if (!cx.stopped && "click" in element) element.click({}, cx);
-        }
-      });
-      return opened;
-    },
-    /** A click on Start all as it was `drawn`, which does nothing when it is dimmed. */
-    startAll: (drawn = draw()) => {
-      const button = drawn.ids.get("start-all");
-      assert.ok(button !== undefined, "there is a Start all");
-      if ("click" in button) call((cx) => button.click({}, cx));
-    },
     /** The pointer comes onto the card of an issue in Dependencies, as it was `drawn`, or leaves it. */
     point: (name: string, hovered: boolean, drawn = draw()) => {
       const card = drawn.ids.get(`dep-${name}`);
@@ -66,9 +46,7 @@ async function panel() {
     },
     /** Types the words in the search box, in place of any there. */
     search: (words: string) => section.search.set_value(words),
-    /** How long each wait was for that the panel began once, and not for every so often. */
-    waits: () => start.timers.map(({ ms }: { ms: number }) => ms).filter((ms: number) => ![30_000, 60_000].includes(ms)),
-    /** Linear, or the hive run of a Start, answers the one read that is under way. It ends once all is done that can be before another answer. */
+    /** Linear answers the one read that is under way. It ends once all is done that can be before another answer. */
     answer: async (said: object) => {
       assert.equal(world.reads.length, 1, "one read is under way");
       world.reads.shift()(said);
@@ -107,46 +85,42 @@ test("the issues are read again every minute, whichever tab shows, one read at a
   assert.deepEqual(pill(), ["Issues", "3"], "the count is kept up to date with the Agents tab showing too");
 });
 
-test("the Block Chains tab, before Issues, shows what the one read found, those ready to start over the blocked issues under their blockers over the unblocked ones, and those with sub-issues under both, dulled", async () => {
-  newWorld({ kept: { ...TEAMS } });
-  const { minute, pick, answer, draw, pill } = await panel();
-  /** The texts of the list itself, under the row of tabs. */
-  const listed = (id: string) => read(draw().ids.get(id)).texts.map(({ text }) => text);
-  pick("Issues");
-  await answer(LISTS(ISSUE("LAB-4", "LAB-3", "closed", "LAB-1"), { ...ISSUE("LAB-3"), parent: { id: "LAB-0" } }, ISSUE("LAB-2", "LAB-1"), { ...ISSUE("LAB-1"), state: { name: "Backlog", type: "backlog", position: 0 } }, ISSUE("LAB-0")));
-  assert.deepEqual([...draw().ids.keys()].filter((id) => String(id).startsWith("tab-")), ["tab-Agents", "tab-Block Chains", "tab-Issues", "tab-Dependencies"]);
-  const rows = (...names: string[]) => names.flatMap((name) => [name, `About ${name}`, "Todo"]);
-  const ready = ["LAB-1", "About LAB-1", "Backlog"];
-  /** The colours of an issue's identifier, title and status. */
-  const colours = (name: string) => read(draw().ids.get(`issue-${name}`)).texts.map(({ color }) => color);
-  assert.deepEqual(listed("issues"), ["Todo", ...rows("LAB-4", "LAB-2", "LAB-0", "LAB-3"), "Backlog", ...ready]);
-  assert.deepEqual(colours("LAB-0"), ["dim", "foreground", "muted"], "a parent isn't dulled in Issues");
-
-  pick("Block Chains");
-  const blocked = [...rows("LAB-3"), "LAB-4", "About LAB-4", "by LAB-3 +1", "Todo", ...ready, "LAB-2", "About LAB-2", "by LAB-1", "Todo"];
-  assert.deepEqual(listed("chains"), ["Ready to start", "Start all", ...ready, "Start", "Blocked", ...blocked, "Unblocked", ...rows("LAB-3"), ...ready, "Has sub-issues, never built", ...rows("LAB-0")], "the list is there before the click's own read ends");
-  assert.deepEqual(pill(), ["Issues", "5"], "one that is in several sections counts once");
-  assert.deepEqual(colours("LAB-0"), ["muted", "muted", "muted"]);
-  assert.deepEqual(colours("LAB-1"), ["dim", "foreground", "muted"]);
-  const { ids } = draw();
-  const bold = [...ids].filter(([id, el]) => String(id).startsWith("issue-title-") && el.bold === true).map(([id]) => id);
-  assert.deepEqual(bold, ["issue-title-head-LAB-3", "issue-title-head-LAB-1"], "only the unblocked ones in Blocked stand out");
-  assert.equal(ids.get("issue-blockers-LAB-4").tip, "Blocked by LAB-3 and LAB-1");
-  const opened: string[] = [];
-  for (const id of ["issue-LAB-2", "issue-ready-LAB-1", "issue-head-LAB-1", "issue-LAB-1"]) ids.get(id).click({}, { open_url: (url: string) => opened.push(url) });
-  assert.deepEqual(opened, ["LAB-2", "LAB-1", "LAB-1", "LAB-1"].map((name) => `https://linear.app/acme/issue/${name}`));
-
-  await answer(OK("LAB-4")); // The click reads the issues again, as one on Issues does.
-  assert.deepEqual(listed("chains"), ["Unblocked", ...rows("LAB-4")]);
-  minute();
-  await answer(OK("LAB-5")); // It says that the minute started one read, and not one for each tab.
-  assert.deepEqual(listed("chains"), ["Unblocked", ...rows("LAB-5")]);
-});
-
 const READY = (name: string) => ({ ...ISSUE(name), state: { name: "Backlog", type: "backlog", position: 0 } });
 /** What the panel last read of the repo, as main.js tells it. */
-const SEEN = { space: "s1", repo: "/code/api", cards: [] as object[], start: ["node", "cli.ts", "run"] };
-const STARTED = { code: 0, stdout: "The card runs in /code/api-worktrees/lab-1.\n", stderr: "" };
+const SEEN = { space: "s1", repo: "/code/api", cards: [] as object[] };
+
+test("the panel has the tabs Agents, Dependencies and Issues, in that order, and none of them has a way to start an issue", async () => {
+  newWorld({ kept: { ...TEAMS, "hive-seen": SEEN } });
+  const { pick, answer, draw, texts } = await panel();
+  const names = ["LAB-4", "LAB-3", "LAB-2", "LAB-1"];
+  // LAB-4 is in the backlog, with no card and nothing that blocks it. LAB-3 is blocked by it, and LAB-1 is the parent of LAB-2.
+  const issues = LISTS(READY("LAB-4"), ISSUE("LAB-3", "LAB-4"), { ...ISSUE("LAB-2"), parent: { id: "LAB-1" } }, ISSUE("LAB-1"));
+  draw();
+  await answer(issues);
+  for (const [tab, lists] of [["Agents", false], ["Dependencies", true], ["Issues", true]] as const) {
+    pick(tab);
+    if (lists) await answer(issues);
+    assert.deepEqual(names.filter((name) => texts().includes(name)), lists ? names : [], tab);
+    const tabs = [...draw().ids.keys()].filter((id) => String(id).startsWith("tab-"));
+    const gone = texts().filter((text) => /^(Block\sChains|Ready to start|Start|Start all)$/.test(text));
+    assert.deepEqual({ tabs, gone }, { tabs: ["tab-Agents", "tab-Dependencies", "tab-Issues"], gone: [] }, tab);
+  }
+});
+
+test("the Issues tab lists the issues by status, a parent as any other with its sub-issue under it, and a click on a row opens the issue in Linear", async () => {
+  newWorld({ kept: { ...TEAMS } });
+  const { pick, answer, draw, pill } = await panel();
+  pick("Issues");
+  await answer(LISTS(ISSUE("LAB-4", "LAB-3", "closed", "LAB-1"), { ...ISSUE("LAB-3"), parent: { id: "LAB-0" } }, ISSUE("LAB-2", "LAB-1"), READY("LAB-1"), ISSUE("LAB-0")));
+  const { ids } = draw();
+  const rows = (...names: string[]) => names.flatMap((name) => [name, `About ${name}`, "Todo"]);
+  assert.deepEqual(read(ids.get("issues")).texts.map(({ text }) => text), ["Todo", ...rows("LAB-4", "LAB-2", "LAB-0", "LAB-3"), "Backlog", "LAB-1", "About LAB-1", "Backlog"]);
+  assert.deepEqual(read(ids.get("issue-LAB-0")).texts.map(({ color }) => color), ["dim", "foreground", "muted"], "a parent isn't dulled");
+  assert.deepEqual(pill(), ["Issues", "5"]);
+  const opened: string[] = [];
+  ids.get("issue-LAB-2").click({}, { open_url: (url: string) => opened.push(url) });
+  assert.deepEqual(opened, ["https://linear.app/acme/issue/LAB-2"]);
+});
 
 /** An issue with the labels `labels`, as openIssues gives them. */
 const LABELLED = (issue: object, ...labels: string[]) => ({ ...issue, labels });
@@ -167,30 +141,17 @@ async function spacesPanel(seen: object, tab: string) {
   return made;
 }
 
-test("both tabs leave out the issues of another space, and count only those they list, but Block Chains shows another space's blocker over what it blocks, only there, tagged with its space", async () => {
-  const { pick, draw, pill } = await spacesPanel({ ...SEEN, label: "Space/api" }, "Issues");
+test("the Issues tab leaves out the issues of another space, and counts only those it lists", async () => {
+  const { draw, pill } = await spacesPanel({ ...SEEN, label: "Space/api" }, "Issues");
   const listed = (id: string) => read(draw().ids.get(id)).texts.map(({ text }) => text);
   const rows = (name: string, status = "Backlog") => [name, `About ${name}`, status];
   /** The row of an issue with no Space label, which says so. */
   const bare = (name: string, status = "Backlog") => [name, `About ${name}`, "no space", status];
   assert.deepEqual(listed("issues"), ["Todo", ...bare("LAB-1", "Todo"), "Backlog", ...rows("LAB-4"), ...bare("LAB-2")]);
   assert.deepEqual(pill(), ["Issues", "3"]);
-
-  pick("Block Chains");
-  assert.deepEqual(listed("chains"), [
-    "Ready to start", "Start all", ...bare("LAB-2"), "Start",
-    "Blocked", "LAB-3", "About LAB-3", "web", "Todo", "LAB-4", "About LAB-4", "by LAB-3", "Backlog",
-    "Unblocked", ...bare("LAB-2"), ...bare("LAB-1", "Todo"),
-  ], "the one with no label is ready to start, and the one that another space's issue blocks stays blocked, under that one");
-  const { ids } = draw();
-  assert.ok(ids.has("start-LAB-2") && !ids.has("start-LAB-4"));
-  const tag = ids.get("issue-space-head-LAB-3");
-  assert.deepEqual([read(tag).texts.map(({ text }) => text), tag.tip], [["web"], "Of the space web, not this one"]);
-  assert.deepEqual(["start-LAB-3", "issue-ready-LAB-3", "issue-LAB-3"].filter((id) => ids.has(id)), [], "it is only a blocker, with no Start");
-  assert.deepEqual(pill(), ["Issues", "3"]);
 });
 
-test("the Dependencies tab, after Issues, places what the one read found as cards in columns by how many steps they wait, with another space's blocker, the free-standing ones under No relations, and the search of the other tabs", async () => {
+test("the Dependencies tab, before Issues, places what the one read found as cards in columns by how many steps they wait, with another space's blocker, the free-standing ones under No relations, and the search of the other tabs", async () => {
   newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
   const { minute, pick, answer, draw, search } = await panel();
   /** The texts of the graph itself, under the row of tabs. */
@@ -211,11 +172,14 @@ test("the Dependencies tab, after Issues, places what the one read found as card
 
   pick("Agents");
   pick("Dependencies");
-  assert.equal(world.reads.length, 1, "a click on it reads the issues again, as one on the other issue tabs does");
+  assert.equal(world.reads.length, 1, "a click on it reads the issues again, as one on Issues does");
   await answer(DEPS);
 
-  pick("Block Chains");
+  pick("Issues");
   search("lab-4");
+  assert.deepEqual(read(draw().ids.get("issues")).texts.map(({ text }) => text), ["Backlog", "LAB-4", "About LAB-4", "Backlog"]);
+  pick("Agents");
+  assert.ok(draw().ids.has("agents-clear"), "what is typed stays in Agents too");
   pick("Dependencies");
   assert.deepEqual(listed(), ["Nothing blocks it", "Waits for 1 step", "LAB-4", "Backlog", "LAB-3", "Todo"], "what is typed stays, and keeps another space's blocker of what it finds");
   await answer(DEPS);
@@ -436,8 +400,8 @@ test("sub-issues move and resize no card in Dependencies, and an issue whose sub
   assert.deepEqual(after.card, { texts: [{ text: "LAB-3", color: "foreground" }, { text: "Todo", color: "muted" }], tip: "About LAB-3\nOn build, step 2 of 4", steps: ["dim", "working", "border", "border"] });
 });
 
-test("both tabs tag each issue with no Space label, and say that the watch won't start it from Todo until it has the space's", async () => {
-  const { pick, draw } = await spacesPanel({ ...SEEN, label: "Space/api" }, "Issues");
+test("the Issues tab tags each issue with no Space label, and says that the watch won't start it from Todo until it has the space's", async () => {
+  const { draw } =await spacesPanel({ ...SEEN, label: "Space/api" }, "Issues");
   const TIP = "The watch won't start it from Todo until it has the label Space/api";
   const tags = (...keys: string[]) => {
     const { ids } = draw();
@@ -448,12 +412,9 @@ test("both tabs tag each issue with no Space label, and say that the watch won't
     });
   };
   /** The ids of the tags on the issues that have a Space label. */
-  const others = () => [...draw().ids.keys()].filter((id) => /^issue-no-space-(.*-)?LAB-[34]$/.test(String(id)));
+  const others = () => [...draw().ids.keys()].filter((id) => /^issue-no-space-LAB-[34]$/.test(String(id)));
   assert.deepEqual(tags("LAB-2", "LAB-1"), [[["no space"], TIP], [["no space"], TIP]]);
   assert.deepEqual(others(), []);
-  pick("Block Chains");
-  assert.deepEqual(tags("ready-LAB-2", "LAB-2", "LAB-1"), [[["no space"], TIP], [["no space"], TIP], [["no space"], TIP]]);
-  assert.deepEqual(others(), [], "neither the space's own issue nor another space's blocker is tagged");
 });
 
 /** Each row is what was read of the repo when the space's label can't be told. */
@@ -462,34 +423,28 @@ const UNKNOWN: [what: string, seen: object][] = [
   ["what was read is of the space you just left", { ...SEEN, space: "s2", label: "Space/api" }],
 ];
 for (const [what, seen] of UNKNOWN) {
-  test(`both tabs list every issue, and tag none as having no space, when ${what}`, async () => {
-    const { pick, texts, pill, draw } = await spacesPanel(seen, "Issues");
-    const tagged = () => [...draw().ids.keys()].filter((id) => String(id).startsWith("issue-no-space-"));
+  test(`the Issues tab lists every issue, and tags none as having no space, when ${what}`, async () => {
+    const { texts, pill, draw } = await spacesPanel(seen, "Issues");
     assert.ok(["LAB-4", "LAB-3", "LAB-2", "LAB-1"].every((name) => texts().includes(name)));
-    assert.deepEqual(tagged(), []);
-    pick("Block Chains");
-    assert.ok(["LAB-4", "LAB-3", "LAB-2", "LAB-1"].every((name) => texts().includes(name)));
-    assert.deepEqual(tagged(), []);
+    assert.deepEqual([...draw().ids.keys()].filter((id) => String(id).startsWith("issue-no-space-")), []);
     assert.deepEqual(pill(), ["Issues", "4"]);
   });
 }
 
-for (const tab of ["Issues", "Block Chains"]) {
-  test(`in ${tab}, a long number shows whole, in a column as wide as it needs, and a short one lines up with it`, async () => {
-    newWorld({ kept: { ...TEAMS } });
-    const { pick, answer, draw } = await panel();
-    const numberWidth = await numberWidthOf();
-    pick(tab);
-    await answer(OK("LAB-12345", "LAB-9"));
-    const { ids } = draw();
-    const [long, short] = [ids.get("issue-id-LAB-12345"), ids.get("issue-id-LAB-9")];
-    assert.deepEqual(read(long).texts.map(({ text }) => text), ["LAB-12345"]);
-    assert.deepEqual(read(short).texts.map(({ text }) => text), ["LAB-9"]);
-    assert.equal(long.wide, numberWidth(["LAB-12345"]));
-    assert.ok(long.wide > 64, "wider than the column that would cut it off");
-    assert.equal(short.wide, long.wide, "the numbers line up");
-  });
-}
+test("in Issues, a long number shows whole, in a column as wide as it needs, and a short one lines up with it", async () => {
+  newWorld({ kept: { ...TEAMS } });
+  const { pick, answer, draw } = await panel();
+  const numberWidth = await numberWidthOf();
+  pick("Issues");
+  await answer(OK("LAB-12345", "LAB-9"));
+  const { ids } = draw();
+  const [long, short] = [ids.get("issue-id-LAB-12345"), ids.get("issue-id-LAB-9")];
+  assert.deepEqual(read(long).texts.map(({ text }) => text), ["LAB-12345"]);
+  assert.deepEqual(read(short).texts.map(({ text }) => text), ["LAB-9"]);
+  assert.equal(long.wide, numberWidth(["LAB-12345"]));
+  assert.ok(long.wide > 64, "wider than the column that would cut it off");
+  assert.equal(short.wide, long.wide, "the numbers line up");
+});
 
 test("the number column is as wide as the longest number needs, in the monospace font, and none without numbers", async () => {
   fakeHerdr();
@@ -506,141 +461,6 @@ test("the number column is as wide as the longest number needs, in the monospace
   assert.equal(nine, Math.ceil(9 * 0.6 * 12) + 2);
 });
 
-/** The panel with Block Chains showing, and the issues `names` ready to start there. */
-async function readyPanel(seen: object = SEEN, names = ["LAB-1", "LAB-2"]) {
-  newWorld({ kept: { ...TEAMS, "hive-seen": seen } });
-  const made = await panel();
-  made.pick("Block Chains");
-  await made.answer(LISTS(...names.map(READY)));
-  world.asked = []; // Only what Start runs is of interest from here on.
-  const { draw } = made;
-  return {
-    ...made,
-    /** Whether an issue's Start can be clicked, or Start all, as `all`. */
-    can: (name = "LAB-1") => "click" in draw().ids.get(`start-${name}`),
-    /** What the row says between the title and the status, and in which colour. */
-    says: (name = "LAB-1") => read(draw().ids.get(`issue-ready-${name}`)).texts.slice(2, -2),
-  };
-}
-const STARTING = [{ text: "Starting…", color: "working" }];
-
-test("a click on Start runs hive run for that issue once, in the repo's folder, and opens nothing, and one on the rest of the row opens the issue", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
-  const { draw, click, can, says, answer, waits } = await readyPanel();
-  const before = draw();
-  assert.deepEqual([can(), says()], [true, []]);
-  assert.deepEqual(click("LAB-1", before, "row"), ["https://linear.app/acme/issue/LAB-1"]);
-  assert.equal(world.asked.length, 0);
-
-  assert.deepEqual(click("LAB-1", before), []);
-  assert.deepEqual(click("LAB-1", before), [], "it can come before the button is drawn as dimmed");
-  assert.deepEqual(click("LAB-1"), [], "nor does a click on the dimmed button open it");
-  assert.equal(world.asked.length, 1);
-  const [file, args, { cwd, timeout }] = world.asked[0];
-  assert.deepEqual([file, args, cwd, timeout], [...startWith([...SEEN.start, "LAB-1"], "/code/api"), "/code/api", 120_000]);
-  assert.deepEqual([can(), says()], [false, STARTING]);
-  assert.deepEqual([can("LAB-2"), says("LAB-2")], [true, []], "another issue can be started meanwhile");
-
-  await answer(STARTED);
-  assert.deepEqual([can(), says()], [false, STARTING], "the panel has yet to read its card");
-  assert.deepEqual(waits(), [20_000], "it is drawn again then");
-  t.mock.timers.setTime(1_000_000 + 20_000);
-  assert.deepEqual([can(), says()], [true, []], "no card has come");
-
-  world.kept["hive-seen"] = { ...SEEN, cards: [{ id: "LAB-1", title: "About LAB-1", status: "Working" }] };
-  const { ids } = draw();
-  assert.deepEqual([ids.has("issue-ready-LAB-1"), ids.has("issue-ready-LAB-2")], [false, true]);
-});
-
-test("an issue that is starting still says so once its repo shows again, and not in another repo", async () => {
-  const { click, can, says } = await readyPanel();
-  click("LAB-1");
-  world.kept["hive-seen"] = { ...SEEN, repo: "/code/web" };
-  assert.deepEqual([can(), says()], [true, []]);
-  world.kept["hive-seen"] = { ...SEEN, problem: "node ended with 1" };
-  assert.deepEqual([can(), says()], [false, STARTING]);
-});
-
-/** Each row is how hive run ends when it fails, and what the row then says. */
-const FAILED: [what: string, ends: () => object, says: string][] = [
-  ["says why", () => ({ code: 1, stdout: "", stderr: "LAB-1 About LAB-1 is blocked.\nIt waits for:\n- LAB-3\n" }), "LAB-1 About LAB-1 is blocked.\nIt waits for:\n- LAB-3"],
-  ["says nothing", () => ({ code: 127, stdout: "", stderr: "" }), "Couldn't start it: hive run ended with 127"],
-  ["takes too long", () => Promise.reject(new Error("timed out")), "Couldn't see whether it started: timed out. Look for its card in Agents before you start it again."],
-];
-for (const [what, ends, why] of FAILED) {
-  test(`a row says why in red when hive run ${what}, until Start is clicked again`, async () => {
-    const { click, can, says, answer } = await readyPanel();
-    click("LAB-1");
-    await answer(ends());
-    assert.deepEqual([can(), says()], [true, [{ text: why, color: "ansi1" }]]);
-    click("LAB-1");
-    assert.deepEqual([can(), says(), world.asked.length], [false, STARTING, 2]);
-  });
-}
-
-/** What hive run was asked for an issue, as a Start in the repo of SEEN asks it. */
-const RUN = (name: string) => [...startWith([...SEEN.start, name], "/code/api"), { cwd: "/code/api", timeout: 120_000 }];
-
-test("a click on Start all runs hive run for each issue that isn't starting yet, one after the other, and all say at once that they are starting", async () => {
-  const { draw, click, startAll, can, says, answer } = await readyPanel(SEEN, ["LAB-1", "LAB-2", "LAB-3"]);
-  click("LAB-2");
-  await answer(STARTED);
-  const before = draw();
-  assert.equal(can("all"), true, "two can still be started");
-
-  startAll(before);
-  assert.deepEqual(["LAB-1", "LAB-2", "LAB-3"].map((name) => says(name)), [STARTING, STARTING, STARTING]);
-  assert.equal(can("all"), false);
-  startAll(before); // It can come before the button is drawn as dimmed.
-  assert.deepEqual(world.asked, ["LAB-2", "LAB-1"].map(RUN), "the last one waits for its turn");
-  await answer(STARTED);
-  assert.deepEqual(world.asked, ["LAB-2", "LAB-1", "LAB-3"].map(RUN));
-  await answer(STARTED);
-  assert.deepEqual([world.asked.length, world.reads.length], [3, 0]);
-});
-
-test("with a search, Start all starts only the issues that it finds", async () => {
-  const { draw, search, startAll, says, answer } = await readyPanel(SEEN, ["LAB-1", "LAB-2", "LAB-12"]);
-  search("lab-1");
-  assert.equal(draw().ids.has("issue-ready-LAB-2"), false);
-  startAll();
-  await answer(STARTED);
-  await answer(STARTED);
-  assert.deepEqual(world.asked, ["LAB-1", "LAB-12"].map(RUN));
-  search("");
-  assert.deepEqual(says("LAB-2"), []);
-});
-
-test("an issue that Start all couldn't start says why in its own row, and the next one still starts", async () => {
-  const { startAll, can, says, answer } = await readyPanel();
-  startAll();
-  await answer({ code: 1, stdout: "", stderr: "LAB-1 About LAB-1 is blocked.\n" });
-  assert.deepEqual([says("LAB-1"), says("LAB-2")], [[{ text: "LAB-1 About LAB-1 is blocked.", color: "ansi1" }], STARTING]);
-  assert.deepEqual(world.asked, ["LAB-1", "LAB-2"].map(RUN));
-  assert.equal(can("all"), true, "the one that failed can be started again");
-  await answer(STARTED);
-  assert.deepEqual(says("LAB-2"), STARTING);
-});
-
-/** Each row is what the panel has read when no issue can be started, and what the dimmed Start and Start all say of that. */
-const CANT: [what: string, seen: object, tip: string][] = [
-  ["there is no repo", { space: "s1", repo: null, cards: [], start: null }, "Open a terminal in a repo to see its cards."],
-  ["the space can't be used", { space: "s1", repo: null, cards: [], start: null, noRepo: "The space /s has no repo." }, "The space /s has no repo."],
-  ["the cards couldn't be read", { space: "s1", repo: "/code/api", cards: [], problem: "node ended with 1" }, "Couldn't read the cards: node ended with 1"],
-  ["nothing is read yet", {}, "Looking for cards."],
-  ["the cards are of the space you just left", { ...SEEN, space: "s2" }, "Looking for cards."],
-];
-for (const [what, seen, tip] of CANT) {
-  test(`Start and Start all are dimmed and say why when ${what}`, async () => {
-    const { draw, click, startAll, can } = await readyPanel(seen);
-    assert.deepEqual([can(), draw().ids.get("start-LAB-1").tip], [false, tip]);
-    assert.deepEqual([can("all"), draw().ids.get("start-all").tip], [false, tip]);
-    assert.deepEqual(click("LAB-1"), []);
-    startAll();
-    assert.equal(world.asked.length, 0);
-  });
-}
-
 /** What the panel last read in the folder of the space shop, whose repos are api, which is linked as api-too as well, and web, of the teams LAB and WEB. */
 const SHOP = {
   ...SEEN, repo: null, label: "Space/shop", noRepo: "The space /s/shop has more than one repo.",
@@ -654,7 +474,7 @@ test("in the folder of a space with several repos, when the team of one can't be
   for (const kept of [TEAMS, {}]) {
     newWorld({ kept: { ...kept, "hive-seen": broken } });
     const { minute, pick, draw, pill } = await panel();
-    for (const tab of ["Issues", "Block Chains", "Dependencies"]) {
+    for (const tab of ["Dependencies", "Issues"]) {
       pick(tab);
       assert.deepEqual(draw().texts.filter(({ color }) => color === "ansi1"), [note], tab);
       assert.ok(!draw().texts.some(({ text }) => text.startsWith("This space has no Linear team")), tab);
@@ -738,13 +558,11 @@ const REPO_TAGS: [name: string, labels: string[], says: string, color: string][]
   ["LAB-4", ["Space/shop", "Area/web"], "no repo", "blocked"],
 ];
 
-test("in the folder of a space with several repos, each row of both tabs has its issue's repo as a Tag, by the repo's first link, or no repo in the colour of a warning", async () => {
+test("in the folder of a space with several repos, each row of Issues has its issue's repo as a Tag, by the repo's first link, or no repo in the colour of a warning", async () => {
   newWorld({ kept: { ...TEAMS, "hive-seen": SHOP } });
   const { pick, answer, draw } = await panel();
   const issues = LISTS(
     ...REPO_TAGS.map(([name, labels]) => LABELLED(READY(name), ...labels)),
-    LABELLED(ISSUE("LAB-5", "LAB-6"), "Space/shop", "Repo/web"),
-    LABELLED(ISSUE("LAB-6"), "Space/other", "Repo/api-too"),
     LABELLED(ISSUE("LAB-7")),
   );
   const shows = (id: string, says: string, color: string) => {
@@ -756,42 +574,9 @@ test("in the folder of a space with several repos, each row of both tabs has its
   await answer(issues);
   for (const [name, , says, color] of REPO_TAGS) shows(name, says, color);
   assert.deepEqual(read(draw().ids.get("issue-LAB-7")).texts.map(({ text }) => text), ["LAB-7", "About LAB-7", "no repo", "no space", "Todo"]);
-  pick("Block Chains");
-  await answer(issues);
-  for (const [name, , says, color] of REPO_TAGS) for (const id of [name, `ready-${name}`]) shows(id, says, color);
-  shows("LAB-5", "web", "muted");
-  shows("head-LAB-6", "api-too", "muted"); // Another space's blocker, whose repos this space doesn't know.
 
   world.kept["hive-seen"] = { ...SEEN, label: "Space/shop" };
   assert.deepEqual([...draw().ids.keys()].filter((id) => String(id).startsWith("issue-repo-")), [], "in one repo there is none");
-});
-
-test("in the folder of a space with several repos, Start and Start all run hive run in the space's folder, and a refusal shows in red and doesn't stop the next", async () => {
-  const { click, startAll, can, says, answer, draw } = await readyPanel(SHOP, ["LAB-1", "LAB-2", "LAB-3"]);
-  /** What the row says of its start, without its tags. */
-  const said = (name: string) => says(name).filter(({ text }) => !["no repo", "no space"].includes(text));
-  const run = (name: string) => [...startWith([...SHOP.start, name], "/s/shop"), { cwd: "/s/shop", timeout: 120_000 }];
-  click("LAB-3");
-  assert.deepEqual(world.asked, [run("LAB-3")]);
-  await answer(STARTED);
-  startAll();
-  const refusal = "LAB-1 has no Repo label, and the space shop has several repos, so hive can't tell which one it is for:\n  repos/api → /code/api\n  repos/web → /code/web";
-  await answer({ code: 1, stdout: "", stderr: `${refusal}\n` });
-  assert.deepEqual(world.asked, ["LAB-3", "LAB-1", "LAB-2"].map(run));
-  assert.deepEqual([can("LAB-1"), said("LAB-1"), said("LAB-2")], [true, [{ text: refusal, color: "ansi1" }], STARTING]);
-
-  world.kept["hive-seen"] = { ...SHOP, across: { ...SHOP.across, folder: "/s/other" } };
-  assert.deepEqual(said("LAB-2"), [], "another space's folder has starts of its own");
-  world.kept["hive-seen"] = { ...SHOP, problem: "node ended with 1" };
-  assert.deepEqual([can("LAB-1"), draw().ids.get("start-LAB-1").tip], [false, "Couldn't read the cards: node ended with 1"]);
-});
-
-test("a click on Start as it was drawn before you went to another space starts nothing", async () => {
-  const { draw, click } = await readyPanel();
-  const before = draw();
-  world.space = "s2";
-  click("LAB-1", before);
-  assert.equal(world.asked.length, 0);
 });
 
 /** Each row is a way for the space you are in to have another team. */

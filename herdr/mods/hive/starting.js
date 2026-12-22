@@ -1,32 +1,16 @@
-// How Start on an issue runs hive run, and what a press of it means for the
-// issue's row. It imports nothing of Herdr's, so that the tests can run it.
+// How Start on a routine runs hive do, and what tells its presses apart. It
+// imports nothing of Herdr's, so that the tests can run it.
 
-/** How long a row still says that it is starting once hive run has ended well, in ms. The panel sees the card within about five seconds. */
-export const SHOWS_MS = 20_000;
-
-/** The key of a press of Start, which is of one issue from one `folder`, a repo's or that of a space with several, since you can go to another space meanwhile. */
-export function pressKey(folder, identifier) {
-  return `${folder} ${identifier}`;
-}
-
-/**
- * Whether the issue can be started, whether it is starting, and why its last
- * start failed, or null. `press` is the last press of its Start, if there was
- * one: once hive run has ended, it has when that `ended`, and `why` if it
- * failed. The row goes by itself once the issue has a card.
- */
-export function startOf(press, now) {
-  if (press === undefined) return { can: true, starting: false, why: null };
-  const why = press.why ?? null;
-  const starting = press.ended === undefined || (why === null && now - press.ended < SHOWS_MS);
-  return { can: !starting, starting, why };
+/** The key of a press of Start, which is of the routine called `name` in one repo, whose main folder is `folder`, since you can go to another space meanwhile. */
+export function pressKey(folder, name) {
+  return `${folder} ${name}`;
 }
 
 /** The text as one word of an sh command. */
 const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 
 /**
- * The program and its arguments that run `command`, a hive run, in `folder`.
+ * The program and its arguments that run `command`, a hive do, in `folder`.
  * It exits as hive does, and prints on stderr only what hive does.
  *
  * By way of your shell, since an app opened from the Dock has none of what the
@@ -35,7 +19,7 @@ const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
  * syntax, such as fish. Those files may go to another folder, so the sh goes
  * back to this one.
  *
- * HIVE_CHAT has hive end once the card is under way, which then runs on by
+ * HIVE_CHAT has hive end once the routine is under way, which then runs on by
  * itself, also when Herdr is closed.
  *
  * What hive says goes through a file. What the shell's files print goes
