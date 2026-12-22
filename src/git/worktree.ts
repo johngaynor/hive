@@ -162,15 +162,17 @@ function workIn(folder: string, branch: string): string {
  * Where the worktree may have work in a submodule, or in a repo that is staged
  * as one, or null when it can't. hive's status starts no git inside it, as
  * git.ts says, so hive can't tell whether there are edits or commits that are
- * only there. One that can't be opened counts too. One that was never checked
- * out has nothing to lose, and git removes the worktree with it.
+ * only there. One that can't be opened counts too, and so does a modules folder
+ * with no repo in it, since git refuses to remove the worktree for that alone.
+ * With a submodule that no one tried to check out, there is nothing to lose, and
+ * git removes the worktree.
  */
 function submoduleIn(folder: string): string | null {
   const staged = gitRaw(folder, { maxBuffer: Infinity }, "ls-files", "--stage", "-z").split("\0");
   const isOut = staged.some((entry) => entry.startsWith("160000 ") && !hasGone(path.join(folder, entry.slice(entry.indexOf("\t") + 1))));
   if (isOut) return "it has a submodule that is checked out, which may have work in it";
-  // Git leaves it there after git submodule deinit and git rm.
-  return existsSync(fileOf(folder, "modules")) ? "its git folder has the repo of a submodule that was checked out, which may have commits that are only there" : null;
+  // Git leaves it there after git submodule deinit and git rm, with the repo in it, and after a clone that failed, with none.
+  return existsSync(fileOf(folder, "modules")) ? "its git folder has a modules folder, where git keeps the repos of submodules, which may have commits that are only there" : null;
 }
 
 /** Why a worktree with no changes and no commits of its own is kept all the same, or null when it isn't. Git refuses to remove it then too, unless it is forced. */

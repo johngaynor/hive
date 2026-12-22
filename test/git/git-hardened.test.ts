@@ -312,10 +312,31 @@ function neverOut(sub: string): void {
   rmSync(plain(path.dirname(sub), "rev-parse", "--path-format=absolute", "--git-path", "modules"), { recursive: true });
 }
 
+/** Has git fail to check out the submodule in `sub`, where it never was, since what it clones is gone. */
+function failOut(sub: string): void {
+  neverOut(sub);
+  rmSync(path.resolve(sub, "../../../from"), { recursive: true });
+  assert.throws(() => plain(path.dirname(sub), "submodule", "--quiet", "update", "--init"), /from/);
+}
+
+/** Takes the submodule in `sub` out of the repo, in a commit that is on origin, in the card's branch and in the default one. */
+function takeOutOfRepo(sub: string): void {
+  const folder = path.dirname(sub);
+  plain(folder, "rm", "--quiet", "sub");
+  plain(folder, "commit", "--quiet", "--message=No submodule");
+  assert.doesNotMatch(plain(folder, "ls-files", "--stage"), /^160000 /m);
+  plain(folder, "push", "--quiet", "origin", "HEAD", "HEAD:main");
+}
+
+/** Why hive keeps a worktree whose git folder has a modules folder. */
+const MODULES = "its git folder has a modules folder, where git keeps the repos of submodules, which may have commits that are only there";
+
 /** Each row is a worktree with no changes that hive's status shows, which git refuses to remove all the same, and why hive says that it is kept. */
 const KEPT: [how: string, change: (sub: string) => void, why: string][] = [
   ["whose submodule has edits that aren't committed", (sub) => writeFileSync(path.join(sub, "a.txt"), "Mine\n"), "it has a submodule that is checked out, which may have work in it"],
-  ["whose submodule was taken out again", takeOut, "its git folder has the repo of a submodule that was checked out, which may have commits that are only there"],
+  ["whose submodule was taken out again", takeOut, MODULES],
+  ["whose submodule was taken out of the repo", takeOutOfRepo, MODULES],
+  ["whose submodule couldn't be cloned", failOut, MODULES],
   ["that is locked", (sub) => (neverOut(sub), plain(path.dirname(sub), "worktree", "lock", path.dirname(sub))), "it is locked, as by git worktree lock"],
 ];
 
@@ -349,6 +370,8 @@ const LOSES: [how: string, change: (sub: string) => void, loses: RegExp][] = [
   ["is at another commit", (sub) => plain(sub, "commit", "--quiet", "--allow-empty", "--message=Two"), /start the card again, but that loses its changes that aren't committed and work in submodules, if there is any$/],
   ["can't be opened", (sub) => chmodSync(sub, 0), /but that loses its .*work in submodules, if there is any$/],
   ["was taken out again", takeOut, /start the card again, but that loses its work in submodules, if there is any$/],
+  ["was taken out of the repo", takeOutOfRepo, /start the card again, but that loses its work in submodules, if there is any$/],
+  ["couldn't be cloned", failOut, /start the card again, but that loses its work in submodules, if there is any$/],
   ["was never checked out", neverOut, /start the card again$/],
 ];
 
@@ -357,7 +380,7 @@ for (const [how, change, loses] of LOSES) {
     const { checkout, worktree, sub } = withSubmodule(t);
     change(sub);
     const { text } = cutOffStart(checkout, worktree)!;
-    chmodSync(sub, 0o755); // Or the folder couldn't be cleared away.
+    if (existsSync(sub)) chmodSync(sub, 0o755); // Or the folder couldn't be cleared away.
     assert.match(text, loses);
   });
 }
