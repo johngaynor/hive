@@ -4,12 +4,12 @@
 // worker-*.test.ts files.
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { NAMED, TAKES, dispatchHere, finish, hasBegun, keepBusy, letEnd, network, otherComputer, ownHome, portOf, startNamed, startWorker, test, tokenOf, until } from "../dispatching.ts";
+import { NAMED, TAKES, dispatchHere, finish, hasBegun, keepBusy, letEnd, network, otherComputer, ownHome, portOf, runsOn, startNamed, startWorker, test, tokenOf, until } from "../dispatching.ts";
 
 const noteIn = (home: string) => path.join(home, ".hive/answered");
 
@@ -51,19 +51,40 @@ test("a worker notes when the dispatcher last answered it, while it waits for a 
   assert.equal(await b.ended, 0, b.said());
 });
 
-/** Each row is what a worker's requests are answered with, and whether that is noted. */
-const ANSWERED: [status: number, what: string, isNoted: boolean][] = [
-  [401, "a dispatcher that refuses its token", true],
-  [409, "a dispatcher that refuses its hive", true],
-  [500, "something that isn't a dispatcher", false],
+test("a worker that can't write the note does a run all the same, and goes on after it", async (t) => {
+  const home = ownHome(t, NAMED);
+  const { said } = await dispatchHere(t, { hold: 1000, lease: 3000 });
+  const a = await keepBusy(t, home);
+  const mini = otherComputer(t, tokenOf(home));
+  mkdirSync(noteIn(mini.home)); // No file can take the place of a folder.
+  const worker = startWorker(mini, portOf(home), "mini");
+  await until("it takes runs", () => said().includes(TAKES));
+  const b = startNamed(t, "b");
+  await until("b runs there", () => hasBegun(mini.home, "b"));
+  await setTimeout(3000); // Until some heartbeats have been answered.
+  await finish(b, mini.home);
+  assert.ok(b.said().endsWith(`${runsOn("mini")}b is done\n`), b.said());
+  assert.equal(worker.process.exitCode, null);
+  assert.ok(!worker.said().includes("can't be reached"), worker.said());
+  await finish(a, home);
+});
+
+/** Each row is what each of a worker's requests is answered with, what that is, and whether it is noted. */
+const ANSWERED: [status: number, headers: Record<string, string>, what: string, isNoted: boolean][] = [
+  [200, { "x-take": "1" }, "a dispatcher that gives it a run", true],
+  [401, {}, "a dispatcher that refuses its token", true],
+  [409, {}, "a dispatcher that refuses its hive", true],
+  [410, {}, "a dispatcher that has given its run to another", true],
+  [200, {}, "something that isn't a dispatcher", false],
+  [500, {}, "something that isn't a dispatcher", false],
 ];
 
-for (const [status, what, isNoted] of ANSWERED) {
+for (const [status, headers, what, isNoted] of ANSWERED) {
   test(`a worker ${isNoted ? "notes" : "doesn't note"} an answer with ${status}, from ${what}`, async (t) => {
     let asked = 0;
     const server = createServer((_, to) => {
       asked++;
-      to.writeHead(status, { connection: "close" }).end("no");
+      to.writeHead(status, { connection: "close", ...headers }).end("no");
     });
     t.after(() => {
       server.closeAllConnections();

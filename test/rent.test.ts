@@ -250,8 +250,10 @@ const TOO_LONG = "This machine ends itself: it has been up for 12 hours.\n";
 const NO_ANSWER = "This machine ends itself: the dispatcher hasn't answered for 30 minutes.\n";
 const [HALF_AN_HOUR, HALF_A_DAY] = [30 * 60, 12 * 60 * 60];
 const ago = (seconds: number) => `${NOW - seconds}\n`;
+/** In place of a note, a folder that has its name, which nobody can read as a file. */
+const UNREADABLE = Symbol("a folder");
 /** Each row is a machine, for how many seconds it is up, the worker's note of when the dispatcher last answered or null for none, and what the log has then, or "" when the machine goes on. */
-const ENDS: [what: string, up: number, note: string | null, says: string][] = [
+const ENDS: [what: string, up: number, note: string | typeof UNREADABLE | null, says: string][] = [
   ["is up for 12 hours, with an answer just now", HALF_A_DAY, ago(0), TOO_LONG],
   ["is up for a second less than 12 hours, with an answer just now", HALF_A_DAY - 1, ago(0), ""],
   ["is up for 12 hours and had no answer either", HALF_A_DAY, null, TOO_LONG],
@@ -261,6 +263,7 @@ const ENDS: [what: string, up: number, note: string | null, says: string][] = [
   ["never had an answer, and is up for a second less than 30 minutes", HALF_AN_HOUR - 1, null, ""],
   ["has a note that is no number", HALF_AN_HOUR, "08x\n", NO_ANSWER],
   ["has a note that is empty", HALF_AN_HOUR, "", NO_ANSWER],
+  ["has a note that can't be read", HALF_AN_HOUR, UNREADABLE, NO_ANSWER],
   ["has a note from before it was started again", HALF_AN_HOUR - 1, ago(HALF_A_DAY), ""],
 ];
 
@@ -271,7 +274,8 @@ for (const [what, up, note, says] of ENDS) {
     mkdirSync(path.dirname(log));
     writeFileSync(log, "from before\n");
     writeFileSync(at("uptime"), `${up}.99 12345.67\n`);
-    if (note !== null) writeFileSync(at("home/.hive/answered"), note);
+    if (note === UNREADABLE) mkdirSync(at("home/.hive/answered"));
+    else if (note !== null) writeFileSync(at("home/.hive/answered"), note);
     const { status, stdout, stderr, calls } = run("end.sh");
     assert.deepEqual([status, stdout, stderr, calls], [0, "", "", says === "" ? [] : SHUTS]);
     assert.equal(readFileSync(log, "utf8"), `from before\n${says}`);

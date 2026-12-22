@@ -138,7 +138,7 @@ hive machine price ubuntu@rent-1 0.16
 aws ec2 run-instances --launch-template LaunchTemplateName=hive-rent-arm64 --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=rent-1}]'
 ```
 
-**When it takes no runs,** sign in over SSH, with the key that you used for the machine that became the image. `~/.hive/rent-boot.log` there says what the boot did, and why it stopped. It tries each step for 5 minutes, but for the last, the install of the worker, which it tries once. A wrong `Name` tag, or none, stops it at once. To have it try again, run `~/projects/hive/rent/boot.sh`. You have until the machine has been up for 30 minutes, since it [ends itself](#when-a-machine-ends-itself) then if no worker there has reached the dispatcher.
+**When it takes no runs,** sign in over SSH, with the key that you used for the machine that became the image. `~/.hive/rent-boot.log` there says what the boot did, and why it stopped. It tries each step for 5 minutes, but for the last, the install of the worker, which it tries once. A wrong `Name` tag, or none, stops it at once. To have it try again, run `~/projects/hive/rent/boot.sh`. You have until the machine has been up for 30 minutes, since it [ends itself](#when-a-machine-ends-itself) then if no worker there has reached the dispatcher. To look for longer, stop the timer, and try again with a reboot, as [below](#when-a-machine-ends-itself).
 
 ## When a machine ends itself
 
@@ -151,9 +151,10 @@ A machine [from an image](#make-an-image) looks once a minute whether it is to e
 
 It doesn't wait for a run that it has. The worker stops as the machine shuts down, so the run goes back in its queue.
 
-- **The last line of `~/.hive/rent-boot.log` says why,** as `This machine ends itself: it has been up for 12 hours.` or `This machine ends itself: the dispatcher hasn't answered for 30 minutes.` The log goes with the machine.
+- **`~/.hive/rent-boot.log` says why,** as `This machine ends itself: it has been up for 12 hours.` or `This machine ends itself: the dispatcher hasn't answered for 30 minutes.` The log goes with the machine.
 - **`rent/boot.sh` sets this up before anything else at each boot,** as the timer `hive.rent-end.timer` of your own systemd there, which runs `rent/end.sh`. The worker keeps the time of the dispatcher's last answer in `~/.hive/answered`.
-- **To keep a machine up for longer,** such as to look at what went wrong, run `systemctl --user stop hive.rent-end.timer` there. It then runs until you give it back, or until its next boot starts the timer again.
+- **To keep a machine up for longer,** such as to look at what went wrong, run `systemctl --user stop hive.rent-end.timer` there. It then runs until you give it back, or until something starts the timer again: its next boot, `rent/boot.sh` or `hive install worker`.
+- **To try again on a machine that has been up for 30 minutes,** run `sudo reboot` there, and neither of those two commands. They start the timer at once, and it can end the machine before its worker has reached the dispatcher. A reboot doesn't terminate the machine. It runs `rent/boot.sh` again, and the machine's uptime starts from 0, so its worker has another 30 minutes. That goes for the 12 hours too.
 - **The machine that became the image ends itself too** once you start it again, 30 minutes after that, since it boots as the others do. It was launched without the template, so AWS only stops it.
 
 ## Join it to Tailscale
