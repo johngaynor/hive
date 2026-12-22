@@ -1,4 +1,4 @@
-source: johngaynor/hive-factories@4705123ccc26c6e194a67c613ea9080d21f06e42
+source: johngaynor/hive-factories@2431b934bddaedb9a8a2234792069a9610a19a65
 path: factories/default
 blueprints: { include: [default] }
 workers: { include: [foreman, reviewer] }
