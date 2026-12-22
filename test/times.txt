@@ -47,7 +47,8 @@
 0.0 test/herdr/flow.test.ts
 0.0 test/herdr/graph.test.ts
 0.0 test/herdr/groups.test.ts
-72.4 test/herdr/herdr.test.ts
+42.9 test/herdr/herdr-space.test.ts
+36.9 test/herdr/herdr.test.ts
 0.1 test/herdr/hive-v2.test.ts
 0.1 test/herdr/issues.test.ts
 7.1 test/herdr/limits.test.ts
@@ -80,8 +81,9 @@
 9.7 test/log.test.ts
 0.0 test/node.test.ts
 0.0 test/notify/brief.test.ts
+40.8 test/notify/notifier-acts.test.ts
 39.2 test/notify/notifier-brief.test.ts
-123.5 test/notify/notifier-events.test.ts
+48.6 test/notify/notifier-events.test.ts
 38.7 test/notify/notifier-merges.test.ts
 15.0 test/notify/notifier.test.ts
 0.0 test/plain.test.ts
@@ -138,7 +140,10 @@
 29.1 test/runner/worker-updates.test.ts
 18.1 test/services/services-cap.test.ts
 0.1 test/services/services.test.ts
-165.4 test/space/space-commands.test.ts
+70.9 test/space/space-commands.test.ts
+42.5 test/space/space-links.test.ts
+64.0 test/space/space-rename.test.ts
+53.2 test/space/space-repo.test.ts
 47.9 test/space/space.test.ts
 6.1 test/watch/watch-answers.test.ts
 4.5 test/watch/watch-archives.test.ts
