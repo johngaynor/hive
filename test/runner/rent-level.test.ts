@@ -166,6 +166,14 @@ const sorted = (all: string[]) => [...all].sort();
 const allEnded = (runs: HandedIn[]) => until("every run has ended", () => runs.every(({ hasEnded }) => hasEnded()));
 const isFree = (name: string) => async () => (await standsHere())!.machines.some((one) => one.name === name && one.state === "idle");
 
+/** Waits until the machine, which has no run any more, is given back by the rules of off: within a minute by the test's clock, where low takes 3. The first look can come before its worker has asked for another run. */
+async function givenBackAtOnce({ cloud, look }: Scene, name: string): Promise<void> {
+  let leaving: string[] = [];
+  for (let looks = 0; looks < 4 && leaving.length === 0; looks++) leaving = await look();
+  assert.deepEqual(leaving, [name], "it is given back within a minute");
+  await until("it is terminated", () => cloud.terminated().length > 0);
+}
+
 /** Each row is a level, or null when none was set, how many runs wait, how many machines are rented for them, and how long each has no run before it is given back. */
 const AT_LEVELS: [level: string | null, waiting: number, rents: number, idle: number][] = [
   ["low", 7, 5, 3 * MINUTE],
@@ -429,7 +437,8 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
   [
     "with no level set, a machine that was rented by hand is given back as soon as it has no run, and one without the tag stays",
     null,
-    async ({ cloud, look, works, handsIn }) => {
+    async (scene) => {
+      const { cloud, look, works, handsIn } = scene;
       for (const [name, isTagged] of [["rent-1", true], ["rent-2", false]] as const) cloud.add(name, isTagged);
       writeFileSync(dispatcherFile("prices"), "0.16 ubuntu@rent-1\n0.16 ubuntu@rent-2\n");
       const machine = await works("ubuntu@rent-1");
@@ -443,10 +452,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
       machine.passAll();
       await allEnded([run]);
       await until("it has no run", isFree("ubuntu@rent-1"));
-      await until("it is terminated", async () => {
-        await look(); // The first can come before the worker has asked for another run.
-        return cloud.terminated().length > 0;
-      });
+      await givenBackAtOnce(scene, "rent-1");
       await machine.leave();
       await look();
       await look();
@@ -510,10 +516,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene) => Promi
       machine.passAll();
       await allEnded([run]);
       await until("it has no run", isFree("ubuntu@rent-1"));
-      await until("it is terminated", async () => {
-        await look(); // The first can come before the worker has asked for another run.
-        return cloud.terminated().length > 0;
-      });
+      await givenBackAtOnce(scene, "rent-1");
       assert.deepEqual([cloud.launched(), cloud.terminated()], [["rent-1"], ["rent-1"]]);
     },
   ],
@@ -780,10 +783,11 @@ const SAYS: [what: string, around: Around, given: string | string[] | null, ends
   ["says until when off holds", { file: `off ${AT_1602}\nlow\n` }, null, { status: 0, stdout: `${until1602(OFF, "low")}No machine is rented.\n${NO_DISPATCHER}`, stderr: "" }, `off ${AT_1602}\nlow\n`, 0],
   ["says which level for a while is next", { file: `low ${AT_1602}\nmoderate 2099-12-23T10:32:00.000Z\noff\n`, aws: NONE }, null, { status: 0, stdout: `${until1602(LOW, "moderate")}No machine is rented.\n${NO_DISPATCHER}`, stderr: "" }, `low ${AT_1602}\nmoderate 2099-12-23T10:32:00.000Z\noff\n`, 1],
   ["says no time once that of a level for a while is over", { file: "low 2020-12-22T10:32:00.000Z\noff\n" }, null, { status: 0, stdout: `${OFF}No machine is rented.\n${NO_DISPATCHER}`, stderr: "" }, "low 2020-12-22T10:32:00.000Z\noff\n", 0],
-  ...[`low ${AT_1602}\n`, "low soon\noff\n", "low\noff\n"].map((file): (typeof SAYS)[number] => [`says so when the file has ${JSON.stringify(file)}`, { file }, null, { status: 1, stdout: "", stderr: NO_LEVEL }, file, 0]),
+  ...[`low ${AT_1602}\n`, "low soon\noff\n", "low\noff\n", `fast ${AT_1602}\noff\n`, `low ${AT_1602} more\noff\n`, "low 2099-12-22\noff\n", ""].map((file): (typeof SAYS)[number] => [`says so when the file has ${JSON.stringify(file)}`, { file }, null, { status: 1, stdout: "", stderr: NO_LEVEL }, file, 0]),
   ["sets a level with no end over one for a while", { file: `low ${AT_1602}\noff\n` }, "moderate", { status: 0, stdout: MODERATE + NO_DISPATCHER, stderr: "" }, "moderate\n", 0],
   ...["0m", "-1h", "1.5h", "2", "2d", "h", "02h", `${"9".repeat(20)}h`].map((time): (typeof SAYS)[number] => [`refuses the time ${time}`, { file: "moderate\n" }, ["low", "--for", time], { status: 1, stdout: "", stderr: `hive rent level can't be set for ${time}. Give a whole number from 1 up with m or h, as in 30m or 2h.\n` }, "moderate\n", 0]),
   ["refuses a level that is none before its time", { file: "low\n" }, ["fast", "--for", "0m"], { status: 1, stdout: "", stderr: "There is no level called fast. The levels are low, moderate and off.\n" }, "low\n", 0],
+  ["sets no level for a while when the file can't be read, since what holds after it isn't known", { file: "a folder" }, ["low", "--for", "2h"], { status: 1, stdout: "", stderr: "The level at which the dispatcher rents can't be read from ~/.hive/dispatcher/rent-level: EISDIR: illegal operation on a directory, read\n" }, "a folder", 0],
   ["sets no level for a while over a word that is none, since what holds after it isn't known", { file: "fast\n" }, ["low", "--for", "2h"], { status: 1, stdout: "", stderr: NO_LEVEL }, "fast\n", 0],
   ...[["--for"], ["low", "--for"], ["low", "--for", ""], ["--for", "2h"], ["--for", "2h", "low"], ["low", "2h"], ["low", "for", "2h"], ["low", "--for", "2h", "more"]].map((args): (typeof SAYS)[number] => [`${args.map((arg) => arg || '""').join(" ")} prints the usage`, { file: "moderate\n" }, args, { status: 2, stdout: "", stderr: `${USAGE}\n` }, "moderate\n", 0]),
   ["sets low", { dispatcher: { renting: { rented: 0, why: null } } }, "low", { status: 0, stdout: LOW, stderr: "" }, "low\n", 0],
