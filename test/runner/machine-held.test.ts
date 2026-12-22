@@ -17,7 +17,7 @@ import { CLI, LIMIT, NAMED, TAKES, didFor, didIn, dispatcherIn, finish, keepBusy
 import type { Computer, Dispatching } from "../dispatching.ts";
 import { fakeGh } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
-import { BACK, FAILS, WHY, heldLine, joins, namesOf, ofRoutine, put, ranOn, stop, take } from "./dispatcher-shared.ts";
+import { BACK, FAILS, WHY, heldLine, joins, namesOf, ofRoutine, put, ranOn, stop, take, untilGone } from "./dispatcher-shared.ts";
 
 /** A test that fails when it isn't done in time. Each one here starts many processes. */
 const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: 2 * LIMIT }, work);
@@ -129,7 +129,7 @@ test("a held machine can't take runs, as the panel and the watch say, also when 
   remember();
   process.kill(-worker.process.pid!, "SIGKILL");
   await worker.ended;
-  await until("mini has gone", () => first.said().includes("The connection to the worker on mini broke.\n"));
+  await untilGone(first.said);
   assert.deepEqual(await row(), [["unreachable", UNABLE, false]]);
 
   await stop(first);

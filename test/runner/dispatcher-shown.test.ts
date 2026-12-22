@@ -16,7 +16,7 @@ import { AGAIN, LIMIT, NAMED, TAKES, didFor, didIn, dispatchHere, dispatcherIn, 
 import type { Computer } from "../dispatching.ts";
 import { setEnv } from "../fake-claude.ts";
 import { remember } from "../leftovers.ts";
-import { BACK, FAILS, WHY, heldLine, joins, namesOf, ofRoutine, put, ranOn, stop, take } from "./dispatcher-shared.ts";
+import { BACK, FAILS, WHY, heldLine, joins, namesOf, ofRoutine, put, ranOn, stop, take, untilGone } from "./dispatcher-shared.ts";
 
 /** A test that fails when it isn't done in time. Each one here starts many processes. */
 const test = (name: string, work: (t: TestContext) => Promise<void>) => anyTest(name, { timeout: 2 * LIMIT }, work);
@@ -363,7 +363,7 @@ const ENDS: [what: string, set: (t: TestContext) => Promise<{ home: string; mean
       const { process: worker } = startWorker(otherComputer(t, tokenOf(home)), portOf(home), "mini");
       await until("mini takes runs", () => said().includes(TAKES));
       worker.kill("SIGKILL");
-      await until("it has gone", () => said().includes("The connection to the worker on mini broke."));
+      await untilGone(said);
       return dispatcher;
     },
   ],

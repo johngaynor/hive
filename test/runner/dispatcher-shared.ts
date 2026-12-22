@@ -72,6 +72,9 @@ export async function joins(t: TestContext, { home, said }: Pick<Dispatching, "h
   return mini;
 }
 
+/** Waits until the dispatcher has mini as gone, once its worker was killed. One that was killed before it had asked for a run has no connection that breaks, and has gone only after the lease of 30 seconds. */
+export const untilGone = (said: () => string) => until("mini has gone", () => ["The connection to the worker on mini broke.\n", "The worker on mini hasn't been heard from for 30 seconds.\n"].some((line) => said().includes(line)), 60);
+
 /** Stops the dispatcher as Ctrl-C does, and waits until it has ended. */
 export async function stop({ process: dispatcher }: Pick<Dispatching, "process">): Promise<void> {
   remember();
