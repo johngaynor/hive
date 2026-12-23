@@ -24,6 +24,58 @@ factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change
 
 hive reads no older version beside it. A factory of 0.1 needs only that first line changed, unless it has keys that 0.2.0 doesn't, which the schema then names.
 
+## Steps inside a step
+
+A step of a factory has either a `prompt`, which an agent does, or steps of its own inside it, with a `start` and `stages` as the `blueprint` has them. Those can have steps inside them in turn, at any depth. Here `ship` has `build` and `check` inside it:
+
+```yaml
+blueprint:
+  worker: lead
+  start: { to: triage }
+  stages:
+    triage: { worker: lead, prompt: { file: stages/triage.md }, to: ship }
+    ship:
+      worker: shipper
+      start: { to: build }
+      stages:
+        build: { worker: lead, prompt: { file: stages/build.md }, to: check }
+        check: { worker: checker, prompt: { file: stages/check.md }, to: end }
+      to: release
+    release: { worker: lead, prompt: { file: stages/release.md }, to: end }
+```
+
+A card goes through triage, build, check and release.
+
+- **The outer step runs no agent.** A card that goes to it goes to the first step inside it. When a step inside goes to `end`, the card goes by the outer step's `to`.
+- **Each step inside goes by its own name,** with nothing before it, in `hive show`, the Dashboard, the events file and the log. None of them has the outer step. So each name can be used only once in the whole blueprint, whatever step it is in.
+- **A step goes only to one beside it, or to `end`.** So `build` can go to `check`, and not to `release` or `ship`.
+- **Where both edges have a `when`, the agent chooses among the joined ways.** When `check` goes to `end` with `It holds.`, and `ship` goes to `release` with `It is big.` and to `end` with `It is small.`, the agent of `check` has the ways `It holds. And: It is big.` to `release` and `It holds. And: It is small.` to the end. With a `when` on only one of the two edges, the way has that one.
+- **A step inside takes all that any other step does,** such as gates and [hive's own `x-` keys](step-keys.md#setting-a-steps-model). Only a step of the blueprint's worker may change files, inside a step too.
+- **The outer step's worker does nothing itself,** since hive moves the card. The spec has that worker run the steps inside, and those with the same worker share its session. In hive, the blueprint's worker carries on its session through all of its steps, inside a step or not, and each step of any other worker starts a fresh one.
+- **`inputs` and `outputs` of an outer step pass,** but no agent is given them. So does another tool's `x-` key.
+
+A card under way when its factory comes to have steps inside a step goes on, as long as the factory still has each step that the card has been at or goes to. Otherwise it is left as it was, and `hive resume` and the watch's list say `<name> has no step <step> any more, so this run can't go on. Start it again.` That is so for a card at a step that now has others inside it.
+
+Each of these is a problem of the factory, listed with the others of its steps:
+
+| When | Problem |
+| -- | -- |
+| Two steps have the same name, at any depth | `factory.yaml build: more than one step has this name, and each needs one of its own, also inside a step` |
+| A step goes to one that isn't beside it | `factory.yaml check: it goes to release, which isn't a step beside it` |
+| The `start` inside a step leads to a step that isn't right inside it | `factory.yaml ship start: it goes to release, which isn't a step right inside ship` |
+| The blueprint's own `start` leads to a step inside another | `factory.yaml start: it goes to build, which is a step inside another` |
+| A `start` leads to `end` | `factory.yaml ship start: it goes to end, which isn't a step`, or `factory.yaml start: ` for the blueprint's own |
+| No way leads from a `start` to `end`, also among the blueprint's own steps | `factory.yaml ship: no way leads from its start to end inside it`, or `factory.yaml blueprint: no way leads from its start to end` |
+| An outer step has the blueprint's worker | `factory.yaml ship: its worker is lead, the blueprint's own, which can't be the worker of a step with steps inside it` |
+| An outer step has the worker of an outer step that it is in, at any depth | `factory.yaml make: its worker is shipper, which is that of ship around it too, and a step with steps inside it needs another worker than those around it` |
+| An outer step has `gates`, or one of hive's own `x-` keys, whatever its value | `factory.yaml ship: it has steps inside it, so no agent runs at it: put its x-model on a step inside it`, one for each |
+| The `start` inside a step has an `x-label` | `factory.yaml ship start: it has an x-label, which hive can't read yet inside a step` |
+| The `start` inside a step has more than one edge | `factory.yaml ship start: it has 2 edges, and hive can follow only one yet inside a step` |
+
+**hive takes two things that the spec doesn't.** The spec says that the blueprint's worker must not do anything inside a step. In hive it can do steps there, as `lead` does `build` above, since no other worker may change files. And the spec lets no two workers hold each other's steps in a circle. hive refuses that only where one of a worker's outer steps is inside another of its own, and not where `shipper` has an outer step of `checker` inside one step, and `checker` one of `shipper` inside another.
+
+**Only a factory that imports nothing can have steps inside a step yet.** In one that imports or extends anything, and in one that is imported, also for its workers alone, each outer step is a problem: `factory.yaml ship: it has steps inside it, which hive can't read yet in a factory that imports or extends anything, or that is imported`. hive reads no more of such an imported factory, so that is the only problem told of it. [A routine](routines.md#what-a-routine-does-and-keeps) can't have them either.
+
 ## What hive refuses of 0.2.0
 
 The spec 0.2.0 has hooks, a `networkPolicy`, shared settings, blueprints and workers that a factory takes in with `extends`, and `harness.auth`, which says where a harness gets its credentials. Of these, hive carries out only a blueprint and workers, of a factory or of [a routine](routines.md#a-routine-that-extends-an-import), that [extend what it imports](#what-a-factory-can-extend). A hook that went unread could be one that was meant to refuse something, and an `auth` that went unread would have you think that a run is paid for as the factory says. So hive doesn't pass over the rest: each is a problem of the factory, and the factory, or routine, can't be used. A key in the table below, a problem of the schema or its version, or a `factory.yaml`, `workers` or `worker.md` that [can't be read](#files-that-cant-be-read) ends the read before hive checks the factory's own steps, its prompts and the parameters that these declare. What those checks find is listed only once that is put right. In a factory that imports or extends something, the list can still have what is wrong with an import, or with how the factory extends it, and that holds back the same checks.
@@ -49,7 +101,8 @@ The spec also lets a factory say where its repos are hosted. hive works with Git
 | `factory.yaml`, in `workerDefaults` | `runner`, unless it is `null` | `factory.yaml workerDefaults: it names a runner, and hive runs every agent on this computer` |
 | `workers/<name>/worker.md` | `runner`, unless it is `null` | `workers/<name>: it names a runner, and hive runs every agent on this computer` |
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
-| `factory.yaml`, in a step | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
+| `factory.yaml`, in a step, also one inside another | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
+| `factory.yaml` of a factory that imports or extends anything, or that is imported, in a step | `stages` | `factory.yaml <step>: it has steps inside it, which hive can't read yet in a factory that imports or extends anything, or that is imported` |
 | `factory.yaml`, in a `blueprint` that extends | `staffing.foreman` | `factory.yaml blueprint: it has staffing.foreman, which hive can't read yet` |
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
 | `factory.yaml` | An entry of `codeForges` other than `github` | `factory.yaml: its codeForges has gitlab, and hive can only work with github`, one for each |
@@ -358,7 +411,7 @@ Send back any change that has no test.
 - **A worker that the inner factory imports can be selected too,** as one of the inner factory's own. The blueprint still goes by the last folder of the import's `path`.
 - **An inner import file goes by [the same rules](#imports) as an outer one,** such as a commit by its 40-character SHA. What is wrong with it is a problem of the outer factory, after the chain that leads to it: `imports/base.yaml: acme/parts at <sha>: imports/more.yaml: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`.
 - **A chain can't come back to a factory that it has already been through,** which is the same repo, commit and `path`, with the owner and the repo in any capitals. hive looks for that before it fetches any import of a factory, and fetches none of them when one comes back.
-- **What hive can't read yet, it refuses in an inner factory too:** a step that extends, `extends` for settings, and the spec's own parts under `warp/` and `team/`.
+- **What hive can't read yet, it refuses in an inner factory too:** [steps inside a step](#steps-inside-a-step), a step that extends, `extends` for settings, and the spec's own parts under `warp/` and `team/`.
 
 #### The expanded factory
 

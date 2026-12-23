@@ -34,6 +34,7 @@ import { lockWatch, saveSeen } from "../../src/watch/file.ts";
 import { underWayThrough } from "../../src/space/edit.ts";
 import { newWatch, pass } from "../../src/watch/watch.ts";
 import { sharedDefault, sharedRoutine, strict } from "../factory/imports-shared.ts";
+import { nested } from "../factory/nested-shared.ts";
 import { PLAN_GATE, all, clonedRepo, commands, copyOfFactory, fakeGh, fakeLinear, ghLink, ghPull, inSpace, leaveSpace, setEnv, spoilRecords } from "../fake-claude.ts";
 import { fakeDispatcher } from "../fake-dispatcher.ts";
 import { BROKEN, CAN, DO, HUNDRED, cardAt, ends, handoff, holding, printed, record, routineAt, worker } from "./herdr-shared.ts";
@@ -447,6 +448,14 @@ for (const [what, handoffs, at, start] of PLACES) {
     assert.deepEqual([card!.steps, card!.at], [[...(start === "research" ? ["research"] : []), "plan", "build", "review", "qa", "pr"], at]);
   });
 }
+
+test("the panel has the steps inside a step of a card's factory by their own names, and the card at the one that it stands on", (t) => {
+  const { checkout } = clonedRepo(t);
+  const { run } = cardAt(checkout, "A card", [handoff("triage", "build"), handoff("build", "check")]);
+  saveRun({ ...run, factory: nested(copyOfFactory(t)) });
+  const [card] = cardsOf([checkout]).cards;
+  assert.deepEqual([card!.steps, card!.at, card!.text], [["triage", "build", "check", "release"], 2, "stopped before check was done"]);
+});
 
 const MODELS: [what: string, handoffs: Handoff[], model: string][] = [
   ["on a step with a model has that model", [], "fable"],

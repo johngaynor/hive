@@ -601,6 +601,13 @@ const closedOnceFetched = (file: string) => (folder: string, sha: string) => {
 const inPlace = (prompt: string) => [`factory.yaml plan: its prompt ${prompt} is where the expanded factory keeps a file of its own`];
 const planIs = (prompt: string) => swapped("prompt: { file: stages/plan.md }", `prompt: { file: ${prompt} }`);
 
+/** Gives the factory a blueprint whose step wrap has plan inside it, with its prompt in stages/plan.md, and `more` beside plan. */
+const wrapped = (more = "") => (folder: string) =>
+  writeFileSync(path.join(folder, "factory.yaml"), `${extending().replace(/^blueprint.*\n/m, "")}blueprint: { worker: foreman, start: { to: wrap }, stages: { wrap: { worker: reviewer, start: { to: plan }, stages: { plan: { worker: foreman, prompt: { file: stages/plan.md }, to: end }${more} }, to: end } } }\n`);
+const NOT_INSIDE = "factory.yaml wrap: it has steps inside it, which hive can't read yet in a factory that imports or extends anything, or that is imported";
+/** The problems of a factory whose import of `sha` is of one with wrapped's blueprint, which imports and extends nothing. */
+const insideTheirs = (sha: string) => [`${BASE}: the factory in ${IN} of acme/parts at ${sha} can't be used:`, `${BASE}: ${NOT_INSIDE}`];
+
 const WRONG: [what: string, wrong: Wrong][] = [
   // What hive checks of the import, in the order of the card's table.
   ["selects a blueprint with no path", { local: (folder, sha) => void withImports(folder, { "base.yaml": importing(sha).replace(/^path.*\n/m, "") }), problems: () => [`${BASE}: it selects a blueprint and has no path, and hive takes a blueprint by the name of its folder`] }],
@@ -888,6 +895,19 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["has a prompt of its own that is an import file", { local: ownBlueprint(planIs(BASE)), problems: () => inPlace(BASE) }],
   ["has a prompt of its own that is a folder", { local: ownBlueprint(asFolder("stages/plan.md")), problems: () => [`factory.yaml plan: its prompt stages/plan.md ${IS_FOLDER}`] }],
   ["has a prompt of its own that isn't there", { local: ownBlueprint((folder) => rmSync(path.join(folder, "stages/plan.md"))), problems: () => ["factory.yaml plan: its prompt stages/plan.md doesn't exist"] }],
+  // Steps inside a step, which only a factory that imports nothing, and that nothing imports, can have yet.
+  ["imports workers and has steps inside a step", { local: ownBlueprint(wrapped()), problems: () => [NOT_INSIDE] }],
+  ["imports a factory with steps inside a step", { shared: wrapped(), problems: (sha) => insideTheirs(sha) }],
+  ["imports only the workers of a factory with steps inside a step", { shared: wrapped(), local: ownBlueprint(() => {}), problems: (sha) => insideTheirs(sha) }],
+  ["imports a factory with steps inside a step whose prompt is a link", { shared: (factory) => { wrapped()(factory); linked(factory, "stages/plan.md"); }, problems: (sha) => insideTheirs(sha) }],
+  ["imports a factory that imports workers and has steps inside a step", { shared: (factory) => { wrapped()(factory); withImports(factory, { "more.yaml": importing("0".repeat(40)) }); }, problems: (sha) => inner(sha, NOT_INSIDE) }],
+  [
+    "imports a factory with steps inside a step, one of which extends, whose prompt is a link",
+    {
+      shared: (factory) => { wrapped(", more: { extends: base/default, to: end }")(factory); linked(factory, "stages/plan.md"); },
+      problems: (sha) => inner(sha, NOT_INSIDE),
+    },
+  ],
   // Two of them at once, each listed.
   ["has hooks and selects a worker that isn't there", { local: (folder, sha) => { write("factory.yaml", `${extending()}hooks: []\n`)(folder); imports("default", "foreman, reviewer, auditor")(folder, sha); }, problems: () => ["factory.yaml: it has hooks, which hive can't run yet", `${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`] }],
 ];

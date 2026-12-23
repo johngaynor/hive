@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
 import { hiveFolder, writeOwn } from "../files.ts";
-import { FactoryError, LABEL, LEADS, ROUTINE_KEYS, SPEC, notYet, readFactory, readSpec, readWorkers } from "./factory.ts";
+import { FactoryError, LABEL, LEADS, ROUTINE_KEYS, SPEC, notYet, readFactory, readSpec, readWorkers, stagesIn } from "./factory.ts";
 import type { Worker } from "./factory.ts";
 import { fetchImport, folderOf, importLinks, leadTo, linkProblems, linkTo, loopsOf, readImports, unreadable, whereOf } from "./imports.ts";
 import type { Import } from "./imports.ts";
@@ -31,7 +31,7 @@ import { mapping } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "9";
+const RECORDS = "10";
 
 /** The parameter of a shared worker that the own text of a worker that extends it fills. */
 const OWN_TEXT = "additional_instructions";
@@ -109,6 +109,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
     ...without(ofSpec, `${SPEC} blueprint.extends`, taken),
     ...[...extending].reduce((left, [name, extended]) => without(left, `workers/${name}/worker.md extends`, extended), ofWorkers),
     ...notYet(data, workers, true),
+    ...withInside(blueprint),
     ...prompts.problems,
     ...(taken !== null && "problem" in taken ? [`${SPEC} blueprint: ${taken.problem}`] : []),
     ...staffing.problems,
@@ -369,17 +370,21 @@ function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { pr
     if (links.size > 0) return areLinks(links);
 
     const its = readImports(root);
-    const parts = [written, itsBlueprint, ...stagesOf(itsBlueprint), ...(readWorkers(root).workers ?? []).map(({ settings }) => mapping(settings) ?? {})];
+    const parts = [written, itsBlueprint, ...stagesIn(itsBlueprint).map(({ stage }) => stage), ...(readWorkers(root).workers ?? []).map(({ settings }) => mapping(settings) ?? {})];
     const isPlain = its.imports.length === 0 && its.problems.length === 0 && !parts.some((part) => Object.hasOwn(part, "extends"));
     let from = root;
-    let unusable: string[] = [];
-    try {
-      if (!isPlain) from = expandedAfter(root, [...chain, one], fetch);
-      readFactory(from); // Also for one that isn't plain, since one that only extends settings, or in a step, comes back as it is.
-    } catch (error) {
-      if (!(error instanceof FactoryError)) throw error;
-      unusable = isPlain ? wrong(`the factory in ${where} of ${repo} ${LEADS}`, ...error.problems).problems : error.problems.map((problem) => `${leadTo(one)}${problem}`);
+    let itsProblems = withInside(itsBlueprint);
+    // One with steps inside a step is read no further: the prompt of such an inner step could be a link, which nothing above looks for and readFactory would follow.
+    if (itsProblems.length === 0) {
+      try {
+        if (!isPlain) from = expandedAfter(root, [...chain, one], fetch);
+        readFactory(from); // Also for one that isn't plain, since one that only extends settings, or in a step, comes back as it is.
+      } catch (error) {
+        if (!(error instanceof FactoryError)) throw error;
+        itsProblems = error.problems;
+      }
     }
+    const unusable = itsProblems.length === 0 ? [] : isPlain ? wrong(`the factory in ${where} of ${repo} ${LEADS}`, ...itsProblems).problems : itsProblems.map((problem) => `${leadTo(one)}${problem}`);
 
     const files: Files = new Map();
     const reader = keeping(from, files);
@@ -406,12 +411,10 @@ function readShared(one: Import, chain: Import[], fetch: boolean): Shared | { pr
   }
 }
 
-/** The stages of a blueprint that may not have passed its schema, and those inside them. */
-function stagesOf(blueprint: Record<string, unknown>): Record<string, unknown>[] {
-  return Object.values(mapping(blueprint.stages) ?? {}).flatMap((stage) => {
-    const read = mapping(stage);
-    return read === null ? [] : [read, ...stagesOf(read)];
-  });
+/** A problem for each stage of `blueprint` with stages inside it. What is here goes by the outer stages alone, so a factory that imports or extends something, or that is imported, can have none. */
+function withInside(blueprint: Record<string, unknown> | null): string[] {
+  const outer = stagesIn(blueprint).filter(({ stage }) => Object.hasOwn(stage, "stages"));
+  return outer.map(({ name }) => `${SPEC} ${name}: it has steps inside it, which hive can't read yet in a factory that imports or extends anything, or that is imported`);
 }
 
 /** Each stage of `blueprint` whose prompt is in a file, with that file as it is written and by its path from `root`. One outside `root` is left out, for readFactory to refuse. */
