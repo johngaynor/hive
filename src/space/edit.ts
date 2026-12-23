@@ -43,7 +43,7 @@ export interface SpaceChange {
   links: { made: { link: string; to: string }[]; removed: { link: string; to: string }[] };
   /** What it left as it was, that the person may expect it to have changed. */
   untouched: string[];
-  /** With hive space new and hive space factory, why no card starts through the factory in each repo that it isn't for, as whyNotFor says it. It isn't there when there is no such repo. */
+  /** With hive space new and hive space factory, why no card starts through the factory in each repo that it isn't for, as whyNotFor says it. It isn't there when hive found no such repo. A repo for which hive can't tell has a note in `untouched`. */
   notFor?: string[];
   /** The space's folder before and after, when it was renamed. */
   renamed?: { from: string; to: string };
@@ -58,7 +58,7 @@ export interface SpaceChange {
 /** The factory that a new space names when it is given none. */
 const NEW_FACTORY = "hive:default";
 
-/** Makes the space `name` in ~/.hive/spaces, with a hive.yaml that names `factory` and a link in its repos to each repo whose main folder is in `repos`, named after its folder. It refuses a name that is taken or that is no folder's name, a folder that is no repo's main folder, a repo that is named twice, one that another space has, two whose folders have one name, and a factory that hive has none of or that can't be used. With several repos, it notes the label that an issue of each needs to start from Todo or by a merge. It names each repo that the factory isn't for in `notFor`, and makes the space all the same. */
+/** Makes the space `name` in ~/.hive/spaces, with a hive.yaml that names `factory` and a link in its repos to each repo whose main folder is in `repos`, named after its folder. It refuses a name that is taken or that is no folder's name, a folder that is no repo's main folder, a repo that is named twice, one that another space has, two whose folders have one name, and a factory that hive has none of or that can't be used. With several repos, it notes the label that an issue of each needs to start from Todo or by a merge. It names each repo that the factory isn't for in `notFor`, notes each for which it can't tell, and makes the space all the same. */
 export function newSpace({ name, repos, factory = NEW_FACTORY, dryRun = false }: { name: string; repos: string[]; factory?: string; dryRun?: boolean }): SpaceChange {
   const all = path.join(homedir(), ".hive/spaces");
   const folder = path.join(all, name);
@@ -78,7 +78,7 @@ export function newSpace({ name, repos, factory = NEW_FACTORY, dryRun = false }:
     linked.push({ name: called, folder: main });
   }
 
-  const usable = checkFactory(folder, factory, refuse, { given: "--factory", list: listed() });
+  const { unsure, ...told } = notForAny(checkFactory(folder, factory, refuse, { given: "--factory", list: listed() }), linked.map((one) => one.folder));
 
   const yaml = parseDocument("");
   yaml.set("factory", factory);
@@ -94,8 +94,9 @@ export function newSpace({ name, repos, factory = NEW_FACTORY, dryRun = false }:
     untouched: [
       `The label Space/${name} isn't made in Linear here. A hive watch of ${several ? "each" : "the"} repo makes it, in the team that the repo's hive.yaml names in issues, and an issue in Todo needs it to start.`,
       ...(several ? [repoLabelsNeeded(name, linked)] : []),
+      ...unsure,
     ],
-    ...notForAny(usable, linked.map((one) => one.folder)),
+    ...told,
   };
   if (dryRun) return change;
 
@@ -592,11 +593,11 @@ export function changeRepo({ space: name, repo: given, only, add = false, dryRun
   return change;
 }
 
-/** Sets the factory that the hive.yaml of the space `space` in ~/.hive/spaces names to `factory`, as it is written: a bare name, hive:<name> or space:<name>. The file's comments and other keys stay as they were, and a space with no hive.yaml gets one. It refuses a space that isn't there, a hive.yaml that hive can't edit, and a factory that neither the space nor hive has or that can't be used. Cards under way keep the factory that they started with, since each run keeps its factory's folder. It names each repo of the space that the factory isn't for in `notFor`, also one that `repo-factories` names another for, and sets it all the same. */
+/** Sets the factory that the hive.yaml of the space `space` in ~/.hive/spaces names to `factory`, as it is written: a bare name, hive:<name> or space:<name>. The file's comments and other keys stay as they were, and a space with no hive.yaml gets one. It refuses a space that isn't there, a hive.yaml that hive can't edit, and a factory that neither the space nor hive has or that can't be used. Cards under way keep the factory that they started with, since each run keeps its factory's folder. It names each repo of the space that the factory isn't for in `notFor`, also one that `repo-factories` names another for, notes each for which it can't tell, and sets it all the same. */
 export function setFactory({ space, factory, dryRun = false }: { space: string; factory: string; dryRun?: boolean }): SpaceChange {
   const refuse = (why: string) => new HiveError(`The factory of the space ${space === "" ? "with no name" : space} can't be set, since ${why}`);
   const { folder, file, before, doc } = spaceYaml(space, refuse);
-  const usable = checkFactory(folder, factory, refuse, { given: null, list: listed(folder) });
+  const { unsure, ...told } = notForAnyIn(folder, checkFactory(folder, factory, refuse, { given: null, list: listed(folder) }));
 
   doc.set("factory", factory);
   const after = String(doc);
@@ -606,20 +607,20 @@ export function setFactory({ space, factory, dryRun = false }: { space: string; 
     written: !dryRun,
     hiveYaml: lineDiff(before, after),
     links: { made: [], removed: [] },
-    untouched: [`Cards under way keep the factory that they started with. Only the cards that start from now on go through ${factory}.`],
-    ...notForAny(usable, usable.repos.length === 0 ? [] : usableRepos(folder)),
+    untouched: [`Cards under way keep the factory that they started with. Only the cards that start from now on go through ${factory}.`, ...unsure],
+    ...told,
   };
   if (!dryRun) writeSpaceYaml(folder, file, after);
   return change;
 }
 
-/** Sets the factory that the hive.yaml of the space `space` in ~/.hive/spaces names under repo-factories for its repo `repo`, by the name of any of the repo's links, to `factory`, as setFactory does, or with a null factory takes the repo out, and repo-factories with it when it is left empty. A repo that is named there already, also by another of its links, has that entry changed, the first by name when there are several, since hive goes by that one. Taking it out takes out all of them, so that none takes its place, and says why no card of the repo starts then when the space's own factory is missing or can't be used. It refuses what setFactory does, a name that is no repo of the space or whose link can't be used, as repoCalled says, and a repo-factories that isn't a mapping. Taking out a repo that isn't named there writes nothing, and says so. When the factory that the repo's cards then go by isn't for the repo, `notFor` says so, and the change is made all the same. */
+/** Sets the factory that the hive.yaml of the space `space` in ~/.hive/spaces names under repo-factories for its repo `repo`, by the name of any of the repo's links, to `factory`, as setFactory does, or with a null factory takes the repo out, and repo-factories with it when it is left empty. A repo that is named there already, also by another of its links, has that entry changed, the first by name when there are several, since hive goes by that one. Taking it out takes out all of them, so that none takes its place, and says why no card of the repo starts then when the space's own factory is missing or can't be used. It refuses what setFactory does, a name that is no repo of the space or whose link can't be used, as repoCalled says, and a repo-factories that isn't a mapping. Taking out a repo that isn't named there writes nothing, and says so. When the factory that the repo's cards then go by isn't for the repo, `notFor` says so, a note says when hive can't tell, and the change is made all the same. */
 export function setRepoFactory({ space, repo, factory, dryRun = false }: { space: string; repo: string; factory: string | null; dryRun?: boolean }): SpaceChange {
   const verb = factory === null ? "taken out" : "set";
   const refuse = (why: string) => new HiveError(`The factory of the repo ${repo} of the space ${space === "" ? "with no name" : space} can't be ${verb}, since ${why}`);
   const { folder, file, before, doc } = spaceYaml(space, refuse);
   const { links, folder: main } = repoCalled(folder, repo);
-  let notFor = factory === null ? {} : notForAny(checkFactory(folder, factory, refuse, { given: null, list: listed(folder) }), [main]);
+  let told: Told = factory === null ? { unsure: [] } : notForAny(checkFactory(folder, factory, refuse, { given: null, list: listed(folder) }), [main]);
 
   const named = doc.get("repo-factories", true);
   const blank = named === undefined || named === null || (isScalar(named) && named.value === null) || (isMap(named) && named.items.length === 0);
@@ -638,8 +639,10 @@ export function setRepoFactory({ space, repo, factory, dryRun = false }: { space
     const back = factoryOrWhy(folder);
     if ("why" in back) next = `No card of the repo ${repo} starts from now on, until the space's factory can be used:\n${back.why}`;
     else {
-      notFor = notForAny(back, [main]);
-      next = notFor.notFor === undefined ? `The cards of the repo ${repo} that start from now on go through the space's factory again.` : `No card of the repo ${repo} starts from now on, since the space's factory isn't for it.`;
+      told = notForAny(back, [main]);
+      if (told.notFor !== undefined) next = `No card of the repo ${repo} starts from now on, since the space's factory isn't for it.`;
+      else if (told.unsure.length > 0) next = `The cards of the repo ${repo} that start from now on go by the space's factory again, if that is for the repo.`;
+      else next = `The cards of the repo ${repo} that start from now on go through the space's factory again.`;
     }
   } else if (blank || !isMap(named)) {
     // A new mapping, since a key with no value takes no entry, and {} would stay on one line. It keeps the comments of what was there.
@@ -648,14 +651,15 @@ export function setRepoFactory({ space, repo, factory, dryRun = false }: { space
     doc.set("repo-factories", fresh);
   } else named.set(entries[0] ?? repo, factory);
   const after = String(doc);
+  const { unsure, ...rest } = told;
   const change: SpaceChange = {
     space,
     folder,
     written: !dryRun,
     hiveYaml: lineDiff(before, after),
     links: { made: [], removed: [] },
-    untouched: [`Cards under way keep the factory that they started with. ${next}`],
-    ...notFor,
+    untouched: [`Cards under way keep the factory that they started with. ${next}`, ...unsure],
+    ...rest,
   };
   if (!dryRun) writeSpaceYaml(folder, file, after);
   return change;
@@ -667,20 +671,39 @@ interface UsableFactory {
   repos: string[];
 }
 
-/** The `notFor` of a change that has the repos whose main folders are in `mains` go by the factory: why no card starts through it in each that it isn't for, or nothing when it is for them all. Two checkouts of one repo on GitHub give one reason. */
-function notForAny({ folder, repos }: UsableFactory, mains: string[]): Pick<SpaceChange, "notFor"> {
-  const whys = new Set(mains.flatMap((main) => whyNotFor(folder, repos, main) ?? []));
-  return whys.size === 0 ? {} : { notFor: [...whys] };
+/** Which repos a factory isn't for, as a change has it in `notFor`, and a note for each repo or link for which hive can't tell. */
+interface Told extends Pick<SpaceChange, "notFor"> {
+  unsure: string[];
 }
 
-/** The main folder of each repo of the space in `space` that can be used. A link that can't be is passed over, and so are all of them when `repos` can't be read, since the factory is set all the same. */
-function usableRepos(space: string): string[] {
-  try {
-    return eachLink(space).flatMap((link) => (link.why === null ? [link.main] : []));
-  } catch (error) {
-    if (error instanceof SpacesUnread) return [];
-    throw error;
+/** What a change that has the repos whose main folders are in `mains` go by the factory says of them: why no card starts through it in each that it isn't for, with no `notFor` when there is none. Two checkouts of one repo on GitHub give one reason. A repo whose remotes git can't list stops nothing, and gets a note. */
+function notForAny({ folder, repos }: UsableFactory, mains: string[]): Told {
+  const whys = new Set<string>();
+  const unsure: string[] = [];
+  for (const main of new Set(mains)) {
+    try {
+      const why = whyNotFor(folder, repos, main);
+      if (why !== null) whys.add(why);
+    } catch (error) {
+      unsure.push(`hive can't tell whether the factory is for the repo in ${main}: ${saidBy(error)}`);
+    }
   }
+  return { ...(whys.size === 0 ? {} : { notFor: [...whys] }), unsure };
+}
+
+/** What notForAny gives for all the repos of the space in `space`. A link that can't be used stops nothing, and gets a note, and so does `repos` when it can't be read. For a factory that is for any repo, nothing is looked at. */
+function notForAnyIn(space: string, factory: UsableFactory): Told {
+  if (factory.repos.length === 0) return { unsure: [] };
+  let links;
+  try {
+    links = eachLink(space);
+  } catch (error) {
+    if (!(error instanceof SpacesUnread)) throw error;
+    return { unsure: [`hive can't read ${path.join(space, "repos")}, so it can't tell which of the space's repos the factory isn't for: ${error.why}`] };
+  }
+  const { unsure, ...told } = notForAny(factory, links.flatMap((link) => (link.why === null ? [link.main] : [])));
+  const unused = links.flatMap(({ name, why }) => (why === null ? [] : [`hive can't use repos/${name}, so it doesn't say whether the factory is for it: ${why}`]));
+  return { ...told, unsure: [...unsure, ...unused] };
 }
 
 /** The factory that `factory` of the space in `space` names, or why no card can go through it, in the words that hive run gives. */
