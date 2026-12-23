@@ -1,0 +1,240 @@
+// Starts hive: none
+// The This Mac tile of the layout hive-v3, drawn from what the test says that
+// machine.ts printed, and read by the fake's timers.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
+
+const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
+
+const GB = 1024 ** 3;
+const START = 1_000_000_000_000;
+const ok = (value: unknown) => ({ value });
+const memory = (percent: number, pressure = "normal") => ok({ used: (percent / 100) * 48 * GB, total: 48 * GB, pressure });
+const disk = (percent: number) => ok({ total: 1000e9, free: (100 - percent) * 10e9 });
+
+/** What machine.ts prints, for a Mac at ease, with `more` on top. */
+const mac = (more: object = {}) => ({
+  model: "Mac mini", chip: "M4 Pro", cores: 12, memory: 48 * GB, up: 60, diskSize: 994e9,
+  cpu: ok(34), gpu: ok({ use: 6, cores: 16 }), mem: memory(44), swap: ok({ used: 0, total: 0 }),
+  disk: ok({ total: 994e9, free: 582e9 }), os: ok("27.1"), update: ok(null),
+  ...more,
+});
+
+/** The tile in hive-v3, as the clock of the test says START, with what else the world has. */
+async function start(t: TestContext, more: object = {}) {
+  t.mock.timers.enable({ apis: ["Date"], now: START });
+  newWorld({ layout: layoutOf("hive-v3"), ...more });
+  fakeHerdr();
+  const { MacTile }: any = await import("../../herdr/mods/hive/mac-tile.js");
+  const cx = context();
+  const tile = new MacTile(cx);
+  let now = START;
+  /** Ends the read that was asked for last with what machine.ts prints, or with how it failed. */
+  const answer = async (data: unknown) => {
+    world.reads.at(-1)({ code: 0, stdout: JSON.stringify(data), stderr: "" });
+    await new Promise(setImmediate);
+  };
+  /** The next round of the timer, `ms` later. */
+  const round = (ms = 5000) => {
+    t.mock.timers.setTime((now += ms));
+    for (const { tick } of cx.timers) tick(context());
+  };
+  /** `count` rounds, each of whose reads, if there is one, ends with `data`. */
+  const rounds = async (count: number, data: unknown) => {
+    for (let i = 0; i < count; i++) {
+      const before = world.asked.length;
+      round();
+      if (world.asked.length > before) await answer(data);
+    }
+  };
+  return { cx, answer, round, rounds, asked: (): number => world.asked.length, draw: () => drawn(tile.draw(THEME, false, 420, 158, context())) };
+}
+
+type Drawn = ReturnType<typeof drawn>;
+const words = (found: Drawn, id: string) => drawn(found.ids.get(id)).texts.map(({ text }) => text);
+/** The bars of a chart, each as its height and colours, without the places that are empty. */
+const bars = (found: Drawn, cell: string) => found.ids.get(`mac-tile-${cell}-chart`).kids.filter((bar: any) => "fill" in bar).map((bar: any) => [bar.high, bar.fill, bar.alpha]);
+/** The places of a chart, each as its height, or null for an empty one. */
+const places = (found: Drawn, cell: string) => found.ids.get(`mac-tile-${cell}-chart`).kids.map((bar: any) => ("fill" in bar ? bar.high : null));
+
+test("the tile has the head row, and under it CPU, Memory and Disk in one row, in the design's frame", async (t) => {
+  const { answer, rounds, draw } = await start(t);
+  await answer(mac({ cpu: ok(50), mem: memory(40) }));
+  await rounds(6, mac());
+  const found = draw();
+  assert.deepEqual([found.ids.get("mac-tile").edge, found.ids.get("mac-tile").corner], ["border", 8]);
+  assert.deepEqual(words(found, "mac-tile-head"), ["This Mac", "Mac mini · M4 Pro · 12 cores", "all fine"]);
+  assert.equal(found.ids.get("mac-tile-spec").cut, true, "what it is is cut short to fit");
+  assert.deepEqual(found.ids.get("mac-tile-cells").kids.map(({ elementId }: any) => elementId), ["mac-tile-cpu", "mac-tile-memory", "mac-tile-disk"]);
+  assert.deepEqual(words(found, "mac-tile-cpu"), ["CPU", "4 of 12 cores", "34%", "10 min ago", "now"]);
+  assert.deepEqual(words(found, "mac-tile-memory"), ["MEMORY", "21/48 GB", "44%", "pressure normal", "now"]);
+  assert.deepEqual(words(found, "mac-tile-disk"), ["DISK", "582 GB free", "41%", "412 GB used"]);
+
+  assert.deepEqual(bars(found, "cpu"), [["50%", "muted", 0.7], ["34%", "foreground", 1]], "the newest is the last, and brighter");
+  assert.deepEqual(bars(found, "memory"), [["40%", "muted", 0.7], ["44%", "foreground", 1]]);
+  assert.equal(places(found, "cpu").length, 20);
+  assert.deepEqual(places(found, "cpu").slice(-2), ["50%", "34%"], "at the right");
+  const [used, free] = found.ids.get("mac-tile-disk-bar").kids;
+  assert.deepEqual([Math.round(parseFloat(used.wide)), used.fill, used.alpha, free.fill], [41, "muted", 0.7, "selected"]);
+});
+
+// Each row is a Mac's cores, how busy they are in percent, and what the CPU cell says at its top right.
+for (const [cores, use, said] of [[12, 37, "4 of 12 cores"], [12, 38, "5 of 12 cores"], [10, 100, "10 of 10 cores"], [null, 34, null]] as const) {
+  test(`${use}% of ${cores ?? "an unknown number of"} cores is ${said ?? "no count of them"}`, async (t) => {
+    const { answer, draw } = await start(t);
+    await answer(mac({ cores, cpu: ok(use) }));
+    const found = draw();
+    assert.deepEqual(words(found, "mac-tile-cpu"), ["CPU", ...(said === null ? [] : [said]), `${use}%`, "10 min ago", "now"]);
+    assert.deepEqual(words(found, "mac-tile-spec"), [`Mac mini · M4 Pro${cores === null ? "" : ` · ${cores} cores`}`]);
+  });
+}
+
+// Each row is a share in percent, the colour of the digits, and that of the disk's used part, by the figure as it shows.
+for (const [share, ink, used] of [[74, "foreground", "muted"], [75, "blocked", "blocked"], [89, "blocked", "blocked"], [90, "ansi1", "ansi1"]] as const) {
+  test(`a share of ${share}% is drawn in ${ink}, in all three cells`, async (t) => {
+    const { answer, draw } = await start(t);
+    await answer(mac({ cpu: ok(share), mem: memory(share, "warning"), disk: disk(share) }));
+    const found = draw();
+    for (const cell of ["cpu", "memory", "disk"]) {
+      assert.deepEqual(drawn(found.ids.get(`mac-tile-${cell}-share`)).texts, [{ text: `${share}%`, color: ink }], cell);
+    }
+    for (const cell of ["cpu", "memory"]) assert.deepEqual(bars(found, cell).map(([, fill]: string[]) => fill), [ink], cell);
+    assert.equal(found.ids.get("mac-tile-disk-bar").kids[0].fill, used);
+    assert.ok(words(found, "mac-tile-memory").includes("pressure warning"));
+  });
+}
+
+// Each row is a Mac, or null before it was read, the verdict, its colour, and that of the light.
+const VERDICTS: [what: string, data: object | null, text: string, color: string, light: string][] = [
+  ["that is fine", mac(), "all fine", "dim", "done"],
+  ["with a reading to watch", mac({ cpu: ok(80) }), "1 to watch", "blocked", "blocked"],
+  ["with an update ready", mac({ update: ok("27.2") }), "1 to watch", "blocked", "blocked"],
+  ["with a critical reading", mac({ disk: disk(95) }), "1 to do", "ansi1", "ansi1"],
+  ["whose GPU can't be read", mac({ gpu: { problem: "no" } }), "can't tell", "dim", "dim"],
+  ["that wasn't read yet", null, "reading…", "dim", "dim"],
+];
+for (const [what, data, text, color, light] of VERDICTS) {
+  test(`the head says ${text} of a Mac ${what}`, async (t) => {
+    const { answer, draw } = await start(t);
+    if (data !== null) await answer(data);
+    const found = draw();
+    assert.deepEqual(drawn(found.ids.get("mac-tile-verdict")).texts, [{ text, color }]);
+    assert.equal(found.ids.get("mac-tile-light").fill, light);
+    if (data === null) assert.deepEqual(["cpu", "memory", "disk"].map((cell) => [words(found, `mac-tile-${cell}-share`)[0], "tip" in found.ids.get(`mac-tile-${cell}`)]), Array(3).fill(["–", false]));
+  });
+}
+
+const NO = { problem: "no luck" };
+const FULL = { cpu: ["CPU", "4 of 12 cores", "34%", "10 min ago", "now"], memory: ["MEMORY", "21/48 GB", "44%", "pressure normal", "now"], disk: ["DISK", "582 GB free", "41%", "412 GB used"] };
+const NONE = { cpu: ["CPU", "–", "10 min ago", "now"], memory: ["MEMORY", "–", "now"], disk: ["DISK", "–"] };
+// Each row is what couldn't be read, and the cells that then have no figure.
+for (const [what, data, gone] of [
+  ["the processors", mac({ cpu: NO }), ["cpu"]],
+  ["the memory", mac({ mem: NO }), ["memory"]],
+  ["the disk", mac({ disk: NO }), ["disk"]],
+  ["anything", NO, ["cpu", "memory", "disk"]],
+] as [string, object, string[]][]) {
+  test(`when ${what} can't be read, the cell has no figure and says why when you hover it, and any other is as ever`, async (t) => {
+    const { answer, rounds, draw } = await start(t);
+    await answer(mac());
+    await rounds(6, data);
+    const found = draw();
+    for (const cell of ["cpu", "memory", "disk"] as const) {
+      const isGone = gone.includes(cell);
+      assert.deepEqual(words(found, `mac-tile-${cell}`), (isGone ? NONE : FULL)[cell]);
+      const box = found.ids.get(`mac-tile-${cell}`);
+      assert.equal("tip" in box ? box.tip : null, isGone ? "no luck" : null);
+      if (cell === "disk") assert.equal(found.ids.has("mac-tile-disk-bar"), !isGone);
+      else assert.deepEqual(places(found, cell).slice(-2).map((place: string | null) => place === null), [false, isGone], "its place in the chart stays empty");
+    }
+  });
+}
+
+test("a chart gets a bar at the first read and one each 30 seconds after it, and keeps the newest 20", async (t) => {
+  const { cx, answer, rounds, draw } = await start(t);
+  assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [5000], "as often as the Machines tab reads this Mac");
+  const heights = () => bars(draw(), "cpu").map(([high]: string[]) => high);
+  await answer(mac({ cpu: ok(1) }));
+  assert.deepEqual(heights(), ["1%"]);
+  await rounds(5, mac({ cpu: ok(70) }));
+  assert.deepEqual(heights(), ["1%"]);
+  assert.equal(words(draw(), "mac-tile-cpu-share")[0], "70%", "though the figure is that of the last read");
+  await rounds(1, mac({ cpu: ok(2) }));
+  assert.deepEqual(heights(), ["1%", "2%"]);
+  for (let i = 3; i <= 21; i++) await rounds(6, mac({ cpu: ok(i) }));
+  assert.deepEqual(heights(), Array.from({ length: 20 }, (_, i) => `${i + 2}%`), "the oldest is gone");
+});
+
+test("a read that still runs when a bar is due gives that bar, and one that runs past two leaves the first empty", async (t) => {
+  const { answer, round, rounds, asked, draw } = await start(t);
+  await answer(mac({ cpu: ok(1) }));
+  await rounds(5, mac());
+  round();
+  for (let i = 0; i < 6; i++) round();
+  assert.equal(asked(), 7, "no second read starts while one runs");
+  await answer(mac({ cpu: ok(9) }));
+  assert.deepEqual(places(draw(), "cpu").slice(-3), ["1%", null, "9%"]);
+});
+
+for (const bar of [false, true]) {
+  test(`with the bottom bar ${bar ? "on" : "off"}, the figures are those of the last read`, async (t) => {
+    const { answer, round, draw } = await start(t, { kept: { "hive-bar": bar } });
+    for (const share of [10, 20, 30]) {
+      await answer(mac({ cpu: ok(share), mem: memory(share), disk: disk(share) }));
+      assert.deepEqual(["cpu", "memory", "disk"].map((cell) => words(draw(), `mac-tile-${cell}-share`)[0]), Array(3).fill(`${share}%`));
+      round();
+    }
+    assert.deepEqual(world.asked.map(([, args]: [string, string[]]) => args.map((arg) => path.basename(arg))), Array(4).fill(["machine.ts"]));
+  });
+}
+
+for (const name of ["hive", "hive-v2"]) {
+  test(`nothing is read while ${name} is on, and once hive-v3 is back, the tile reads at once and starts its charts anew`, async (t) => {
+    const { answer, round, asked, draw } = await start(t);
+    await answer(mac({ cpu: ok(50) }));
+    round();
+    const old = world.reads.at(-1);
+    world.layout = layoutOf(name);
+    for (let i = 0; i < 7; i++) round();
+    assert.equal(asked(), 2);
+
+    world.layout = layoutOf("hive-v3");
+    assert.deepEqual(words(draw(), "mac-tile-cpu-share"), ["–"], "no old figure passes for the one now");
+    assert.equal(asked(), 3, "it doesn't wait for the timer");
+    old({ code: 0, stdout: JSON.stringify(mac({ cpu: ok(60) })), stderr: "" }); // Of before, so it counts for nothing.
+    await answer(mac());
+    assert.deepEqual([words(draw(), "mac-tile-cpu-share"), bars(draw(), "cpu").length], [["34%"], 1]);
+  });
+}
+
+test("a tile that starts while another layout is on reads nothing", async (t) => {
+  const { round, asked } = await start(t, { layout: layoutOf("hive") });
+  round();
+  assert.equal(asked(), 0);
+});
+
+test("after more than a minute with no round, as when the Mac slept, the charts start anew", async (t) => {
+  const { answer, round, draw } = await start(t);
+  await answer(mac({ cpu: ok(50) }));
+  round(61_000);
+  assert.deepEqual([words(draw(), "mac-tile-cpu-share"), bars(draw(), "cpu")], [["–"], []]);
+  await answer(mac());
+  assert.equal(bars(draw(), "cpu").length, 1);
+});
+
+test("while the window can't be seen, only the reads for a bar go on", async (t) => {
+  const { answer, rounds, asked, draw } = await start(t);
+  await answer(mac());
+  world.visible = false;
+  await rounds(5, mac());
+  assert.equal(asked(), 1);
+  await rounds(7, mac());
+  assert.deepEqual([asked(), bars(draw(), "cpu").length], [3, 3]);
+  world.visible = true;
+  await rounds(1, mac());
+  assert.equal(asked(), 4);
+});

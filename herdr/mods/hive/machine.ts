@@ -1,5 +1,5 @@
-// Prints what a Mac is and how it stands, as JSON, for the Machines tab to
-// draw: its chip and cores, and its use of processors, GPU, memory, swap and disk,
+// Prints what a Mac is and how it stands, as JSON, for the Machines tab and the
+// tile This Mac of the layout hive-v3 to draw: its model, chip and cores, and its use of processors, GPU, memory, swap and disk,
 // the version of macOS it runs and the update that is ready for it. That is this
 // Mac, or the machine that it is given the name of, which it asks over SSH.
 //
@@ -17,6 +17,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { onMachine } from "../../../src/runner/tests.ts";
 import { cpu, memory, usedOf } from "./load.ts";
+import type { Pressure } from "./reading.ts";
 
 const run = promisify(execFile);
 
@@ -52,13 +53,22 @@ export interface Facts {
   up: number | null;
 }
 
+/** In bytes. macOS's word for the pressure on it is there only for this Mac. */
+export interface Memory {
+  used: number;
+  total: number;
+  pressure?: Pressure;
+}
+
 export interface Machine extends Facts {
+  /** What the Mac is sold as, such as Mac mini, or null when that can't be told, as for another machine. */
+  model: string | null;
   /** In bytes, as the disk itself is sold, or null when that can't be told. */
   diskSize: number | null;
   /** In percent. */
   cpu: Tried<number>;
   gpu: Tried<Gpu>;
-  mem: Tried<{ used: number; total: number }>;
+  mem: Tried<Memory>;
   swap: Tried<Swap>;
   disk: Tried<Disk>;
   os: Tried<string>;
@@ -69,6 +79,7 @@ export interface Machine extends Facts {
 /** What it takes to read a Mac, most as the text that its tool prints. The tests give others. */
 export interface Tools {
   facts: () => Promise<Facts>;
+  model: () => Promise<string>;
   ioreg: () => Promise<string>;
   profiler: () => Promise<string>;
   swap: () => Promise<string>;
@@ -78,7 +89,7 @@ export interface Tools {
   defaults: () => Promise<string>;
   /** In percent. */
   cpu: () => Promise<number>;
-  memory: () => Promise<{ used: number; total: number }>;
+  memory: () => Promise<Memory>;
 }
 
 const out = (file: string, ...args: string[]) => async () => (await run(file, args)).stdout;
@@ -89,6 +100,7 @@ const chipOf = (name: string) => name.replace(/^Apple /, "");
 /** Those of this Mac. */
 export const TOOLS: Tools = {
   facts: async () => ({ chip: chipOf(cpus()[0]?.model ?? ""), cores: cpus().length, memory: totalmem(), up: uptime() }),
+  model: out("/usr/sbin/system_profiler", "SPHardwareDataType"),
   ioreg: out("/usr/sbin/ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"),
   profiler: out("/usr/sbin/system_profiler", "SPDisplaysDataType"),
   swap: out("/usr/sbin/sysctl", "vm.swapusage"),
@@ -101,8 +113,8 @@ export const TOOLS: Tools = {
     return user + sys;
   },
   memory: async () => {
-    const { used, total } = await memory();
-    return { used, total };
+    const { used, total, pressure } = await memory();
+    return { used, total, pressure };
   },
 };
 
@@ -197,8 +209,9 @@ async function gpuIn(tools: Tools): Promise<Gpu> {
 /** Reads a Mac. The processors take a second, which is kept free of the rest of the reading. */
 export async function look(tools: Tools = TOOLS): Promise<Machine> {
   const os = tools.swVers().then((text) => text.trim());
-  const [facts, gpu, mem, swap, disk, size, osRead, update] = await Promise.all([
+  const [facts, model, gpu, mem, swap, disk, size, osRead, update] = await Promise.all([
     tried(tools.facts),
+    tried(async () => found(await tools.model(), /^\s*Model Name:\s*(.*\S)/m, "which model it is")),
     tried(() => gpuIn(tools)),
     tried(tools.memory),
     tried(async () => swapOf(await tools.swap())),
@@ -210,6 +223,7 @@ export async function look(tools: Tools = TOOLS): Promise<Machine> {
   const sold = "value" in size ? size.value : null;
   return {
     ...("value" in facts ? facts.value : { chip: null, cores: null, memory: null, up: null }),
+    model: "value" in model ? model.value : null,
     diskSize: sold ?? ("value" in disk ? disk.value.total : null),
     cpu: await tried(tools.cpu),
     gpu,
@@ -257,6 +271,7 @@ function toolsOf(stdout: string, stderr: string): Tools {
   const facts = async () => factsOf(await said("facts")(), Number(await said("now")()));
   return {
     facts,
+    model: async () => "", // Only the tile of this Mac shows it.
     ioreg: said("ioreg"),
     profiler: said("profiler"),
     swap: said("swap"),

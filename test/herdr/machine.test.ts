@@ -84,8 +84,18 @@ test("a Mac that has no list of updates has none ready, and any other failure of
   await assert.rejects(readUpdate(fails("permission denied"), "27.1"), /Command failed/);
 });
 
+const HARDWARE = `Hardware:
+
+    Hardware Overview:
+
+      Model Name: Mac mini
+      Model Identifier: Mac16,11
+      Chip: Apple M4 Pro
+`;
+
 const TOOLS: Tools = {
   facts: HERE.facts,
+  model: async () => HARDWARE,
   ioreg: async () => IOREG,
   profiler: async () => "",
   swap: async () => SWAP,
@@ -104,12 +114,13 @@ test("each reading of the Mac is taken by itself, so that one that fails leaves 
   ]);
   assert.deepEqual([whole.swap, whole.disk], [{ value: { used: 1536 * 1024 ** 2, total: 2048 * 1024 ** 2 } }, { value: { total: 482746452 * 1024, free: 367601464 * 1024 } }]);
   assert.equal(whole.diskSize, 500277792768);
-  assert.equal(whole.memory, totalmem());
+  assert.deepEqual([whole.model, whole.memory], ["Mac mini", totalmem()]);
+  assert.equal((await look({ ...TOOLS, model: async () => "Hardware:\n" })).model, null, "one that doesn't say its model");
 
-  const broken = await look({ ...TOOLS, ioreg: () => Promise.reject(new Error("ioreg isn't there")), df: async () => "", diskutil: () => Promise.reject(new Error("no")) });
+  const broken = await look({ ...TOOLS, model: () => Promise.reject(new Error("no")), ioreg: () => Promise.reject(new Error("ioreg isn't there")), df: async () => "", diskutil: () => Promise.reject(new Error("no")) });
   assert.deepEqual(broken.gpu, { problem: "ioreg isn't there" });
   assert.deepEqual(broken.disk, { problem: "macOS didn't say how big the disk is" });
-  assert.equal(broken.diskSize, null);
+  assert.deepEqual([broken.model, broken.diskSize], [null, null]);
   assert.deepEqual([broken.cpu, broken.mem, broken.swap, broken.os, broken.update].map((reading) => "value" in reading), [true, true, true, true, true]);
 });
 
@@ -123,6 +134,8 @@ test("this Mac tells what it is and how it stands, as JSON, on a Mac", { skip: p
   const said = JSON.stringify(read);
   assert.equal(read.memory, totalmem());
   assert.ok(read.cores! > 0 && read.up! > 0 && read.chip && !read.chip.startsWith("Apple "), said);
+  assert.match(read.model ?? "", /Mac/, said);
+  assert.ok("value" in read.mem && ["normal", "warning", "critical"].includes(read.mem.value.pressure!), said);
   assertSane(read);
 });
 
@@ -177,6 +190,7 @@ const MAC_TOOLS = {
 };
 
 const MINI = {
+  model: null, // Only this Mac says it.
   chip: "M4", cores: 10, memory: 24 * GB, up: 3600, diskSize: 500277792768,
   cpu: { value: 18.75 }, gpu: { value: { use: 9, cores: 32 } }, mem: { value: { used: 20 * GB, total: 24 * GB } },
   swap: { value: { used: 1536 * 1024 ** 2, total: 2048 * 1024 ** 2 } }, disk: { value: { total: 482746452 * 1024, free: 367601464 * 1024 } },
