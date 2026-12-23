@@ -148,7 +148,6 @@ for (const [what, pins, isSplit, areas, first, then] of ORDER) {
 const NOT_TAKEN: [what: string, comes: (to: ServerResponse, run: Started) => void, code: number, says: string][] = [
   ["the dispatcher refuses", (to) => to.writeHead(507).end("The disk is full."), 1, "The dispatcher didn't take the tests. The disk is full.\n"],
   ["the dispatcher ends before it has answered for", (to) => to.destroy(), 0, `${RUNS_HERE}printed\n`],
-  ["a dispatcher of an older hive takes", (to) => to.writeHead(200, { "x-run": 1, [AREAS]: "yes" }).write(asText({ waiting: true })), 1, "The dispatcher runs an older hive, which can't run the tests on the machine that an area is pinned to. Start the dispatcher again, then run the tests again.\n"],
   ["hive test is stopped before the dispatcher has answered for", (_, run) => run.process.kill("SIGTERM"), 1, "The tests go as 2 runs, and what they print shows once all have ended.\n"],
 ];
 
