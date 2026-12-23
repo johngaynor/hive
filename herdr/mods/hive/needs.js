@@ -43,7 +43,7 @@ const NAME = 110;
 /** How big each pixel of the pixel hive is, whose picture is too high for the tile at its own size. */
 const SCALE = 0.5;
 /** What stands for a figure that isn't known. */
-const UNKNOWN = "–";
+export const UNKNOWN = "–";
 /** How often it looks for an answer to send. */
 const SEND_MS = 300;
 
@@ -113,19 +113,34 @@ export function samples(t) {
   ].map(([at, failures = {}], i) => div().id(`needs-sample-${i}`).h(240).flex_none().child(tile(t, at, failures)));
 }
 
+/** A count of cards as it shows. When not all of the cards could be read, `known` is false. A 0 could then hide a card, so a dash stands for it. */
+export const figureOf = (count, known) => (count > 0 || known ? String(count) : UNKNOWN);
+
+/**
+ * The cards that need you, for this tile and the head row of hive-v3, so that the two can't differ. `at` is what the
+ * panel last read, as seen.js has it, and `answers` what was answered, as its `sent` gives it. It gives the `cards` as they
+ * show, the `rows`, which are those that need you, in their order, whether all of the cards could be read, as `known`, and
+ * how many need you, as its `figure` and the name of that one's `color`.
+ */
+export function needsOf(at, answers) {
+  const answered = new Map(Object.entries(answers));
+  const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
+  const rows = NEEDS.flatMap((status) => cards.filter((card) => card.status === status).sort((a, b) => a.since - b.since));
+  const known = noCardsNote(at) === null && unreadRepos(at).length === 0;
+  return { cards, rows, known, figure: figureOf(rows.length, known), color: rows.length > 0 ? "blocked" : "muted" };
+}
+
 /** `at` is what the panel last read, as seen.js has it, and `failures` the answers that hive didn't get, as `unsent` there has them. Those that were sent from another place aren't shown. */
 function tile(t, at, failures = unsent()) {
   const lost = Object.entries(failures).filter(([, { place }]) => place === placeOf(at));
-  const answered = new Map(Object.entries(sent()));
-  const cards = (at.cards ?? []).map((card) => shownAs(card, answered));
-  const rows = NEEDS.flatMap((status) => cards.filter((card) => card.status === status).sort((a, b) => a.since - b.since));
+  const needs = needsOf(at, sent());
+  const { rows, known } = needs;
   const note = noCardsNote(at);
   const unread = unreadRepos(at);
-  const known = note === null && unread.length === 0;
   const none = known && rows.length === 0;
   const width = nameWidth(rows);
   return frame(t).gap(8)
-    .child(head(t, cards, rows, known))
+    .child(head(t, needs))
     // The notes scroll with the rows, since why a space can't be used can be longer than the tile.
     .when(!none || lost.length > 0, (el) => el.child(v_flex().id("needs-rows").flex_1().min_h(0).pr(8).overflow_y_scrollbar()
       .when(note !== null, (el) => el.child(line(at.problem ? t.ansi1 : t.muted, note)))
@@ -162,13 +177,12 @@ function notSent(t, key, failure) {
 }
 
 /**
- * The title, how many of the `cards` are under way and how many need you, which have the `rows`, and how many of those for each reason.
- * When not all of the cards could be read, `known` is false. A 0 could then hide a card that waits for you, so a dash stands for it.
- * It wraps where the tile is narrow, so that no count is cut off.
+ * The title, how many of the `cards` are under way and how many need you, which have the `rows`, and how many of those for each reason,
+ * from what needsOf gives. It wraps where the tile is narrow, so that no count is cut off.
  */
-function head(t, cards, rows, known) {
+function head(t, { cards, rows, known, figure: need, color: needColor }) {
   const under = cards.filter(({ status }) => status !== "Finished").length;
-  const said = (count) => (count > 0 || known ? String(count) : UNKNOWN);
+  const said = (count) => figureOf(count, known);
   const all = `${under} ${under === 1 ? "card" : "cards"} under way, ${rows.length} of them need you`;
   const tip = known ? all : cards.length > 0 ? `Of the cards that were read: ${all}` : "Not known, since no cards were read";
   const figure = (color, text) => div().flex_none().font_family(MONO).font_semibold().text_size(18).line_height(1).text_color(color).child(text);
@@ -177,7 +191,7 @@ function head(t, cards, rows, known) {
     .child(h_flex().id("needs-figures").flex_none().gap(4).items_baseline().tooltip(tip)
       .child(figure(t.dim, said(under)))
       .child(figure(t.dim, "/"))
-      .child(figure(rows.length > 0 ? t.blocked : t.muted, said(rows.length)))
+      .child(figure(t[needColor], need))
       .child(div().text_size(11).text_color(t.muted).child("need you")))
     .children(COUNTS.map(([word, statuses, color]) => {
       const count = rows.filter(({ status }) => statuses.includes(status)).length;
