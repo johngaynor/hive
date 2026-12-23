@@ -14,7 +14,7 @@ import type { Offer } from "./merge.ts";
 import type { Button, Sending } from "./notifier.ts";
 
 /** The events that the human is pinged for, with sound. The others come with none. */
-const PINGS: EventName[] = ["needs-human", "failed", "waiting-on-you"];
+const PINGS: EventName[] = ["needs-human", "failed", "waiting-on-you", "cant-rent"];
 
 /** What a button does, by the letter that its data ends with. No button of an event's message is made with `g` or `x` any more: they are the Merge and Cancel under the question that Merge asked before it merged in one tap, which older messages may still show. The brief's Help all is `h`, which asks first, and the Help all under that question is `d`, beside its Cancel, `x`. */
 const ACTIONS = { y: "Yes", a: "Approve", r: "Resume", s: "Stop", m: "Merge", g: "Merge", x: "Cancel", h: "Help all", d: "Help all" } as const;
@@ -93,11 +93,18 @@ export async function standOf(worktree: string): Promise<Card | null> {
   }
 }
 
+/** The first line of the message of `event`: its card, its routine, or that the dispatcher can't rent, which is about neither. */
+function headOf(event: Event): string {
+  if (event.event === "cant-rent") return "The dispatcher can't rent";
+  if (event.card !== undefined) return `${event.card}: ${event.title ?? ""}`.trim();
+  if (event.routine !== undefined) return `Routine ${event.routine}`;
+  return event.repo?.split("/").at(-1) ?? "hive";
+}
+
 /** What is sent of `event`, given how its card stands now and what it offers to merge, as the message with number `n`: its text, how it is sent, its links, its keys and its buttons that act. Only a message of a pull request that waits for the human offers a merge. */
 export function messageOf(event: Event, card: Card | null, n: number, offer: Offer | null = null): { text: string; sending: Sending; links: Button[]; keys: Keys; actions: Letter[]; merge?: Omit<Offer, "held"> } {
-  const head = event.card !== undefined ? `${event.card}: ${event.title ?? ""}`.trim() : event.routine !== undefined ? `Routine ${event.routine}` : event.repo.split("/").at(-1)!;
   const merges = event.event === "waiting-on-you" ? offer : null;
-  const text = `${head}\n${event.summary}${merges === null ? "" : `\n\n${heldLines(merges)}`}`;
+  const text = `${headOf(event)}\n${event.summary}${merges === null ? "" : `\n\n${heldLines(merges)}`}`;
   const links: Button[] = [
     ...(event.pull === undefined ? [] : [{ text: "Open PR", url: event.pull }]),
     ...(event.issue === undefined ? [] : [{ text: /^https:\/\/linear\.app\//.test(event.issue) ? "Open in Linear" : "Open issue", url: event.issue }]),
