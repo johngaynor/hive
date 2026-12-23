@@ -165,7 +165,7 @@
 29.0 test/runner/worker-silent.test.ts
 29.6 test/runner/worker-stop.test.ts
 29.4 test/runner/worker-updates.test.ts
-7.8 test/runner/worker-user.test.ts
+50.7 test/runner/worker-user.test.ts
 18.3 test/services/services-cap.test.ts
 0.3 test/services/services.test.ts
 4.1 test/shards.test.ts

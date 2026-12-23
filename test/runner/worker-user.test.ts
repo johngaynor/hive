@@ -1,18 +1,18 @@
 // Starts hive: none
 // How worker.sh runs the tests on a rented machine whose image has a user for
-// them, with stand-ins for sudo, id and pgrep. All is one user here, so what only a
-// second one shows, such as that it can't read the workers' token, isn't tested.
+// them, with stand-ins for sudo, id, pgrep and that user's bash. All is one user
+// here, so what only a second one shows, such as that it can't read the workers'
+// token, isn't tested.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
-import { setTimeout } from "node:timers/promises";
 import { runScript } from "../../src/runner/worker.ts";
 import { isGoing, ownHome, repoWithFile, test, until } from "../dispatching.ts";
-import { commands } from "../fake-claude.ts";
+import { commands, setEnv } from "../fake-claude.ts";
 import { clock } from "../fake-machines.ts";
 import { remember } from "../leftovers.ts";
 
@@ -21,8 +21,9 @@ const RUNNING = 'for pid in $(cat "$BOX/started" 2> /dev/null); do ! kill -0 "$p
 
 /**
  * Notes each call, and does it as this user. pkill reaches only what is noted in
- * $BOX/started, where each shell that it starts as the tests' user is too. That
- * one has a home folder of its own, and no login shell, which could change the PATH.
+ * $BOX/started, where each shell that it starts as the tests' user is too, and
+ * nothing when there is a file $BOX/survives. What it starts as that user gets a
+ * home folder of its own and nothing of the environment, as with the real one.
  */
 const SUDO = `echo "$*" | head -n 1 >> "$BOX/calls"
 [ ! -e "$BOX/refuses" ] || { echo "sudo: a password is required" >&2; exit 1; }
@@ -30,16 +31,24 @@ const SUDO = `echo "$*" | head -n 1 >> "$BOX/calls"
 shift
 case $1 in
   install) while [ "$1" != -m ]; do shift; done; exec mkdir -m "$2" "$3" ;;
-  pkill) for pid in $(${RUNNING}); do kill "$2" "$pid"; done; exit ;;
+  pkill)
+    [ "$3 $4" = "-U tester" ] || exit 2
+    [ ! -e "$BOX/survives" ] || exit 0
+    for pid in $(${RUNNING}); do kill "$2" "$pid"; done
+    exit ;;
   rm) exec "$@" ;;
 esac
-[ "$1" != -H ] || { export HOME="$BOX/tester"; shift; }
+[ "$1" != -H ] || shift
 [ "$1 $2" = "-u tester" ] || exit 1
 shift 2
-export RUNS_AS=tester
-[ "$1" != bash ] || echo $$ >> "$BOX/started"
-[ "$1 $2" != "bash -lc" ] || exec sh -c "$3"
-exec "$@"`;
+case $1 in bash | env) echo $$ >> "$BOX/started" ;; esac
+exec env -i RUNS_AS=tester BOX="$BOX" HOME="$BOX/tester" PATH="$BOX/bin:$PATH" "$@"`;
+
+/** The bash of the tests' user. As a login shell, it reads the user's profile, but not the system's, which could change the PATH, and sets a key that a profile may set. */
+const BASH = `[ "$1" = -lc ] || exec /bin/bash "$@"
+[ ! -e "$HOME/.bash_profile" ] || . "$HOME/.bash_profile"
+export GH_TOKEN=from-a-profile
+exec sh -c "$2"`;
 
 interface Machine {
   at: (...parts: string[]) => string;
@@ -56,15 +65,30 @@ interface Running {
   ended: Promise<number | null>;
 }
 
-/** A rented machine whose tests do `just`, and whose mark says `mark`, or that has none when that is null. With a shard, such as 2/4, its runs are that one. */
-function machine(t: TestContext, just: string, mark: string | null = "tester\n", shard = ""): Machine {
+interface Made {
+  /** What the mark says, or null for none. */
+  mark?: string | null;
+  /** Which shard its runs are, such as 2/4. */
+  shard?: string;
+  /** How many more bytes the archive of a run is said to have than come, for which its unpacking waits. */
+  missing?: number;
+}
+
+/** A rented machine whose tests do `just`. */
+function machine(t: TestContext, just: string, { mark = "tester\n", shard = "", missing = 0 }: Made = {}): Machine {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-box-")));
   t.after(() => rmSync(box, { recursive: true, force: true }));
   const at = (...parts: string[]) => path.join(box, ...parts);
-  for (const folder of ["runs", "tester"]) mkdirSync(at(folder));
+  for (const folder of ["runs", "tester", "bin"]) mkdirSync(at(folder));
+  writeFileSync(at("bin/bash"), `#!/bin/sh\n${BASH}\n`, { mode: 0o755 });
   if (mark !== null) writeFileSync(at("mark"), mark);
   const home = ownHome(t, `BOX='${box}'\n${just}`);
-  commands(t, { sudo: `BOX='${box}'\n${SUDO}`, id: '[ "$2" != tester ] || set -- "$1"; exec /usr/bin/id "$@"', pgrep: `BOX='${box}'\nleft=$(${RUNNING})\n[ -n "$left" ]` });
+  setEnv(t, "GH_TOKEN", "from-the-worker");
+  commands(t, {
+    sudo: `BOX='${box}'\n${SUDO}`,
+    id: '[ "$2" != tester ] || set -- "$1"; exec /usr/bin/id "$@"',
+    pgrep: `BOX='${box}'\n[ "$*" = "-U tester" ] || exit 2\nleft=$(${RUNNING})\n[ -n "$left" ] && echo "$left"`,
+  });
   let text = `shard=${shard}\n${runScript()}`; // As worker.ts gives it.
   for (const [real, own] of [["/usr/bin/sandbox-exec", "no-sandbox"], ["/etc/hive-tests-user", "mark"], ["/var/lib/hive-tests", "runs"]] as const) {
     assert.ok(text.includes(`=${real}\n`), `the script names ${real}`);
@@ -76,7 +100,7 @@ function machine(t: TestContext, just: string, mark: string | null = "tester\n",
     let said = "";
     for (const output of [script.stdout, script.stderr]) output.on("data", (chunk: Buffer) => (said += chunk));
     script.stdin.on("error", () => {}); // It may end without reading it all.
-    script.stdin.write(`${files.length}\n`);
+    script.stdin.write(`${files.length + missing}\n`);
     script.stdin.write(files); // It stays open, since the script stops the tests when it ends.
     return { said: () => said, stop: () => script.stdin.end(), ended: once(script, "close").then(([code]) => code as number | null) };
   };
@@ -96,12 +120,12 @@ test("the tests run as the user that the image made for them, with the output, c
   const results: string[] = [];
   const ranAs: string[] = [];
   for (const mark of ["tester\n", null, `${userInfo().username}\n`]) {
-    const { at, start, calls } = machine(t, REPORTS, mark, "2/4");
+    const { at, start, calls } = machine(t, REPORTS, { mark, shard: "2/4" });
     const run = start("run", "card", "watch");
     assert.equal(await run.ended, 3, run.said());
     results.push(steady(run.said()));
     ranAs.push(readFileSync(at("ran-as"), "utf8").trim());
-    const asTester = calls().filter((call) => /^-n -H -u tester bash -lc .*just test card watch$/.test(call));
+    const asTester = calls().filter((call) => /^-n -H -u tester env HOME=\/ bash -lc .*just test card watch$/.test(call));
     assert.equal(asTester.length, mark === "tester\n" ? 1 : 0);
     if (mark !== "tester\n") assert.deepEqual(calls(), [], "sudo isn't called with no mark, or when the script runs as that user already");
   }
@@ -112,46 +136,75 @@ test("the tests run as the user that the image made for them, with the output, c
   assert.deepEqual(results.slice(1), [results[0], results[0]]);
 });
 
+test("nothing that hive starts as the tests' user reads a profile that tests left in the user's home folder, which the tests still have as theirs", async (t) => {
+  const { at, start, calls } = machine(t, 'echo "$HOME" > "$BOX/home"');
+  writeFileSync(at("tester/.bash_profile"), 'touch "$BOX/profile-ran"\n');
+  for (const what of ["check", "tools", "run"]) {
+    const before = calls().length;
+    const script = start(what);
+    assert.equal(await script.ended, 0, script.said());
+    assert.equal(existsSync(at("profile-ran")), false, what);
+    if (what === "tools") assert.match(script.said(), /, just 1\.0, git version /);
+    assert.ok(calls().slice(before).some((call) => call.startsWith("-n -H -u tester env HOME=/ bash -lc ")), `${what} starts its login shell as the tests' user`);
+  }
+  assert.equal(readFileSync(at("home"), "utf8"), `${at("tester")}\n`);
+});
+
+/** Starts a process that goes on after a TERM, and notes it in the file $1. */
+const stubborn = (seconds: number, file: string) => `(trap "" TERM; exec sleep ${seconds}) < /dev/null > /dev/null 2>&1 & echo $! >> "${file}"`;
+
 /** Starts a process in a group of its own, whose parent has ended by the time that the tests go on. */
-const LEAVES = `"${process.execPath}" -e 'const left = require("node:child_process").spawn("sleep", ["300"], { detached: true, stdio: "ignore" }); left.unref(); console.log(left.pid)' > "$BOX/left.new"
+const LEAVES = `"${process.execPath}" -e 'const left = require("node:child_process").spawn("sleep", ["300"], { detached: true, stdio: "ignore" }); left.unref(); console.log(left.pid)' >> "$BOX/left.new"
 cat "$BOX/left.new" >> "$BOX/started"
 mv "$BOX/left.new" "$BOX/left"`;
 
-/** Each row is how a run ends, what its tests do for that once they have left a process, how it exits, and whether it is stopped from outside. */
-const ENDS: [how: string, then: string, code: number, isStopped: boolean][] = [
-  ["passes", "exit 0", 0, false],
-  ["fails", "exit 1", 1, false],
-  ["is stopped", "while :; do sleep 0.05; done", 143, true],
+/** Each row is how a run ends, what its tests do before they leave a process and after it, how many they leave, how it exits, and whether it is stopped from outside. */
+const ENDS: [how: string, first: string, then: string, leaves: number, code: number, isStopped: boolean][] = [
+  ["passes", "", "exit 0", 1, 0, false],
+  ["fails, and leaves a process that goes on after a TERM", stubborn(300, "$BOX/left.new"), "exit 1", 2, 1, false],
+  ["is stopped", "", "while :; do sleep 0.05; done", 1, 143, true],
 ];
 
-for (const [how, then, code, isStopped] of ENDS) {
-  test(`when a run of the tests' user ${how}, all that the user still runs is stopped, and its folder goes`, async (t) => {
-    const { at, home, start } = machine(t, `${LEAVES}\n${then}`);
+for (const [how, first, then, leaves, code, isStopped] of ENDS) {
+  test(`when a run of the tests' user ${how}, all that the user still runs is stopped, and root removes its folder`, async (t) => {
+    const { at, home, start, calls } = machine(t, `${first}\n${LEAVES}\n${then}`);
     const run = start("run");
-    await until("the tests have left a process", () => existsSync(at("left")));
-    const left = readFileSync(at("left"), "utf8").trim();
-    remember(Number(left));
+    await until("the tests have left what they leave", () => existsSync(at("left")));
+    const left = readFileSync(at("left"), "utf8").trim().split("\n");
+    assert.equal(left.length, leaves);
+    remember(...left.map(Number));
     if (isStopped) run.stop();
     assert.equal(await run.ended, code, run.said());
-    await until("it has stopped", () => !isGoing(left), 5);
+    await until("all has stopped", () => !left.some(isGoing), 5);
     for (const folder of [at("runs"), path.join(home, ".hive/test-runs")]) assert.deepEqual(readdirSync(folder), []);
+    assert.match(calls().at(-1)!, new RegExp(`^-n rm -rf -- ${at("runs")}/\\d+-\\d+$`)); // Here, this user could remove it too.
   });
 }
 
-test("a run that still goes on after its last test is ended through sudo, as the tests' user", async (t) => {
-  const { start, calls } = machine(t, 'printf "total 1\\npassed one\\n" >> "$HIVE_TESTS_REPORT"; sleep 1001 & echo $! >> "$BOX/started"; wait');
+test("a run that still goes on after its last test is ended through sudo, as the tests' user, also what goes on after a TERM", async (t) => {
+  const { home, start, calls } = machine(t, `${stubborn(1002, "$BOX/started")}
+sleep 1001 & echo $! >> "$BOX/started"
+printf "total 1\\npassed one\\n" >> "$HIVE_TESTS_REPORT"
+wait`);
   const setAhead = clock(t);
   const run = start("run");
   await until("its test has reported", () => run.said().includes("\x1e1 0 1\x1e"));
-  await setTimeout(2500); // It has looked again, and so noted since when nothing has changed.
+  // The script writes this file anew at the end of each look, once it has noted since when nothing has changed.
+  const looked = () => {
+    const books = path.join(home, ".hive/test-runs");
+    const file = statSync(path.join(books, readdirSync(books)[0]!, "ours"), { throwIfNoEntry: false });
+    return file && `${file.ino} ${file.mtimeMs}`;
+  };
+  const before = looked();
+  await until("it has looked again", () => looked() !== before);
   setAhead(61);
   assert.equal(await run.ended, 254, run.said());
-  assert.match(run.said(), /^ {2}\d+ sleep 1001$/m);
-  assert.ok(calls().some((call) => call.startsWith("-n -u tester kill -TERM ")), calls().join("\n"));
+  for (const seconds of [1001, 1002]) assert.match(run.said(), new RegExp(`^ {2}\\d+ sleep ${seconds}$`, "m"));
+  for (const signal of ["TERM", "KILL"]) assert.ok(calls().some((call) => call.startsWith(`-n -u tester kill -${signal} `)), `${signal}: ${calls().join("\n")}`);
 });
 
-test("what a run whose worker was killed has left is stopped, and its folder goes, before the next one starts", async (t) => {
-  const { at, home, start } = machine(t, 'ls "$BOX/runs" > "$BOX/listed"; ! kill -0 "$(cat "$BOX/before")" 2> /dev/null');
+test("what a run whose worker was killed has left is stopped, and root removes its folder, before the next one starts", async (t) => {
+  const { at, home, start, calls } = machine(t, 'ls "$BOX/runs" > "$BOX/listed"; ! kill -0 "$(cat "$BOX/before")" 2> /dev/null');
   const before = spawn("sleep", ["300"], { stdio: "ignore" });
   for (const name of ["before", "started"]) writeFileSync(at(name), `${before.pid}\n`);
   const dead = "1000000000-1";
@@ -160,6 +213,38 @@ test("what a run whose worker was killed has left is stopped, and its folder goe
   const run = start("run");
   assert.equal(await run.ended, 0, run.said());
   assert.doesNotMatch(readFileSync(at("listed"), "utf8"), new RegExp(dead));
+  assert.ok(calls().includes(`-n rm -rf -- ${at("runs", dead)}`), calls().join("\n"));
+});
+
+test("a run doesn't start beside what can't be stopped of an earlier one, and says so", async (t) => {
+  const { at, start } = machine(t, 'touch "$BOX/ran"');
+  const before = spawn("sleep", ["300"], { stdio: "ignore" });
+  writeFileSync(at("started"), `${before.pid}\n`);
+  writeFileSync(at("survives"), "");
+  const run = start("run");
+  assert.deepEqual([await run.ended, run.said()], [255, `mini: what tester still runs can't be stopped, which is process ${before.pid}\n`]);
+  assert.equal(existsSync(at("ran")), false);
+});
+
+test("a run whose tests leave what can't be stopped says so after their output, and ends as they did", async (t) => {
+  const { at, start } = machine(t, `${LEAVES}; touch "$BOX/survives"; exit 3`);
+  const run = start("run");
+  assert.equal(await run.ended, 3, run.said());
+  const left = readFileSync(at("left"), "utf8").trim();
+  remember(Number(left));
+  assert.ok(run.said().endsWith(`mini: what tester still runs can't be stopped, which is process ${left}. No run starts here until it has ended\n`), run.said());
+});
+
+test("a run that is stopped as it unpacks stops what does that", async (t) => {
+  const { at, start, calls } = machine(t, 'touch "$BOX/ran"', { missing: 1 });
+  const run = start("run");
+  await until("it unpacks", () => calls().some((call) => call.startsWith("-n -H -u tester bash -c ")));
+  const stops = () => calls().filter((call) => call === "-n pkill -TERM -U tester").length;
+  assert.equal(stops(), 1, "it has stopped what was there before");
+  run.stop();
+  assert.equal(await run.ended, 143, run.said());
+  assert.ok(stops() > 1, calls().join("\n"));
+  assert.deepEqual([existsSync(at("ran")), readdirSync(at("runs"))], [false, []]);
 });
 
 test("a run that waits for its turn and is stopped stops nothing of the run ahead of it", async (t) => {
@@ -185,17 +270,21 @@ test("the tests can add to their report, but not put a link in its place, since 
 });
 
 const CANT = "mini: its tests can't run as the user that rent/image.sh made for them: ";
-/** Each row is why the tests can't run as their user, what the mark says, what is done to the machine for that, and what the script says after CANT. */
-const CANTS: [why: string, mark: string, spoil: (at: Machine["at"]) => void, says: (at: Machine["at"]) => string][] = [
+const NO_NAME = (at: Machine["at"]) => `${at("mark")} doesn't have the name of a user`;
+const NO_FOLDER = (at: Machine["at"]) => `there is no folder ${at("runs")} that this user can write`;
+/** Each row is why the tests can't run as their user, what the mark says or null for none, what is done to the machine for that, and what the script says after CANT. */
+const CANTS: [why: string, mark: string | null, spoil: (at: Machine["at"]) => void, says: (at: Machine["at"]) => string][] = [
   ["sudo refuses", "tester\n", (at) => writeFileSync(at("refuses"), ""), () => "sudo: a password is required"],
-  ["the mark is empty", "", () => {}, (at) => `${at("mark")} doesn't have the name of a user`],
-  ["the mark has no name in it", "-u root\n", () => {}, (at) => `${at("mark")} doesn't have the name of a user`],
-  ["the folder of the runs is missing", "tester\n", (at) => rmSync(at("runs"), { recursive: true }), (at) => `there is no folder ${at("runs")} that this user can write`],
+  ["the mark can't be read, as a folder can't", null, (at) => mkdirSync(at("mark")), (at) => `cat: ${at("mark")}: Is a directory`],
+  ["the mark is empty", "", () => {}, NO_NAME],
+  ["the mark has no name in it", "-u root\n", () => {}, NO_NAME],
+  ["the folder of the runs is missing", "tester\n", (at) => rmSync(at("runs"), { recursive: true }), NO_FOLDER],
+  ["the folder of the runs can't be written", "tester\n", (at) => chmodSync(at("runs"), 0o555), NO_FOLDER],
 ];
 
 for (const [why, mark, spoil, says] of CANTS) {
   test(`a machine takes no runs, says why and never runs the tests as the worker's user when ${why}`, async (t) => {
-    const { at, start } = machine(t, 'touch "$BOX/ran"', mark);
+    const { at, start } = machine(t, 'touch "$BOX/ran"', { mark });
     spoil(at);
     for (const what of ["check", "run"]) {
       const run = start(what);

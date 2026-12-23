@@ -72,7 +72,10 @@ id -u "$tests_user" > /dev/null 2>&1 || sudo useradd --create-home --user-group 
 sudo usermod --groups "" "$tests_user"
 chmod o= ~
 sudo install -d -o "$user" -m 711 /var/lib/hive-tests # Where the runs have their folders.
-# Or a test could have cron or at start something once its run has ended.
+# Or a test could have cron, at or a systemd of the user's own start something once its
+# run has ended. With lingering, which a user may be able to turn on for itself, that
+# systemd would also start at boot.
+sudo systemctl mask "user@$(id -u "$tests_user").service"
 for denies in /etc/cron.deny /etc/at.deny; do
   sudo grep -qxF "$tests_user" "$denies" 2> /dev/null || sudo tee -a "$denies" <<< "$tests_user" > /dev/null
 done

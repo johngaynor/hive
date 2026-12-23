@@ -91,7 +91,7 @@ const STAND_IN = `#!/bin/bash
 me=\${0##*/} call="\${0##*/} $*"
 case $me in
   id)
-    if [ "$#" = 2 ]; then [ -e "$BOX/tests-user" ]; exit; fi # Whether the tests' user is there.
+    if [ "$#" = 2 ]; then [ -e "$BOX/tests-user" ] && echo 1001; exit; fi # The tests' user, once that is there.
     if [ "$1" = -un ]; then echo ubuntu; else echo "$USER_ID"; fi
     exit
     ;;
@@ -372,6 +372,8 @@ const asksUser = (isNew: boolean) => [
   ...(isNew ? [MAKES_USER] : []),
   "sudo usermod --groups  hive-tests",
   "sudo install -d -o ubuntu -m 711 /var/lib/hive-tests",
+  "sudo systemctl mask user@1001.service",
+  "systemctl mask user@1001.service",
   ...DENIES.flatMap(([asks, adds]) => (isNew ? [asks, adds] : [asks])),
   "sudo -n -u hive-tests true",
   "sudo -n -u hive-tests sudo -n true",

@@ -164,8 +164,10 @@ aws ec2 run-instances --launch-template LaunchTemplateName=hive-rent-arm64 --tag
 
 - **The mark `/etc/hive-tests-user` has the worker do so.** It holds the user's name, and only root can write it. The script leaves it last, and refuses the machine when `hive-tests` can use `sudo` after all.
 - **The runs have their folders in `/var/lib/hive-tests`,** not in `~/hive-tests`. In a run's folder, the tests own only the checkout. They can add to their report beside it, but can't put a link in its place.
-- **They get the environment of a login shell of `hive-tests`,** and none of the worker's.
-- **When a run ends or is stopped, all that `hive-tests` still runs is stopped,** and the run's folder goes. The user is also kept from `cron` and `at`, so that no test can have something start later. What tests leave in their user's home folder or in `/tmp` stays, as on any other computer.
+- **They get the environment of a login shell that reads only the system's profile,** and none of the worker's. Tests can write a profile in the home folder of `hive-tests`, so the shells that the worker starts as that user don't read it.
+- **When a run ends or is stopped, all that `hive-tests` still runs is stopped,** and the run's folder goes. When something can't be stopped, such as what starts new processes faster than they can be killed, the run says so. The next run stops it first, and when it can't, doesn't start and says why.
+- **The user can't use `cron` or `at`, and has no systemd of its own,** also with lingering, so a test can't have one of these start something later.
+- **What tests leave in the home folder of `hive-tests` or in `/tmp` stays,** as on any other computer. So a test can still change how a later run there goes, such as with a config that its tools read.
 - **When the tests can't run as `hive-tests`,** such as when `sudo` refuses, the machine takes no runs, and says `can't run the tests: its tests can't run as the user that rent/image.sh made for them:` with why. They never run as the machine's own user instead.
 
 ## When a machine ends itself

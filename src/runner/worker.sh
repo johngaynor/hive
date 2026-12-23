@@ -92,6 +92,7 @@ sandboxing=
 tester_mark=/etc/hive-tests-user
 tester_runs=/var/lib/hive-tests
 tester=
+tester_home=
 turn= # Whether this run's turn has come, so that all that runs as $tester is its own.
 
 say() {
@@ -131,10 +132,12 @@ elsewhere() {
 }
 
 # Runs the command $1 in the login shell that the tests get. sudo gives them none of
-# this script's environment, and passes on how it exits.
+# this script's environment, and passes on how it exits. $tester's shell reads only the
+# system's profile, as if / were its home folder, and gets its own only then: tests can
+# leave a profile there, which would start something of theirs also when no run goes on.
 login() {
   if [ -n "$tester" ]; then
-    sudo -n -H -u "$tester" bash -lc "$1"
+    sudo -n -H -u "$tester" env HOME=/ bash -lc "export HOME='$tester_home'; $1"
   else
     "${SHELL:-bash}" -lc "$1"
   fi
@@ -142,20 +145,25 @@ login() {
 
 # Stops all that runs as $tester, with TERM, and with KILL for what is still there 10
 # seconds later. root sends it, so that nothing of theirs can stop what stops them.
-# pgrep exits with 1 when it finds none.
+# It fails, and says what is left, when there still is something 5 seconds after the first
+# KILL, such as when sudo refuses, or when they start new processes faster than pkill
+# finds them. Only when pgrep exits with 1 has it found none.
 stop_tester() {
-  sudo -n pkill -TERM -U "$tester"
-  for _ in {1..100}; do
-    pgrep -U "$tester"
+  local left said tries
+  said=$(sudo -n pkill -TERM -U "$tester" 2>&1)
+  for tries in {1..151}; do
+    left=$(pgrep -U "$tester" 2>&1)
     [ $? != 1 ] || return 0
+    [ "$tries" -le 100 ] || said=$(sudo -n pkill -KILL -U "$tester" 2>&1)
     sleep 0.1
   done
-  for _ in {1..50}; do
-    sudo -n pkill -KILL -U "$tester"
-    sleep 0.1
-    pgrep -U "$tester"
-    [ $? != 1 ] || return 0
-  done
+  echo "what $tester still runs can't be stopped, which is process ${left//$'\n'/ }${said:+: ${said%%$'\n'*}}"
+  return 1
+}
+
+# Whether the process group $1 has a process that hasn't ended.
+is_group() {
+  processes | awk -v group="$1" '$3 == group && $4 !~ /^Z/ { found = 1 } END { exit !found }'
 }
 
 # Removes the folders of the run called $1. Only root can remove all that $tester made.
@@ -168,13 +176,25 @@ finish() {
   trap "" TERM INT HUP
   set +u # Before the first job, there is no $!.
   local job=$! # Kept by the shell itself, as a signal can come before this script could note it.
-  exec > /dev/null 2>&1 # There may be no one left to write to.
+  local left
+  exec 6>&2 > /dev/null 2>&1 # There may be no one left to write to.
   [ -z "$watcher" ] || kill -KILL -- "-$watcher"
   [ -z "$counter" ] || kill -KILL -- "-$counter"
   ours=
   if [ -n "$tester" ]; then
     # Also when it is stopped as it unpacks, but not as it waits, when what runs is another run's.
-    [ -z "$turn" ] || stop_tester
+    if [ -n "$turn" ]; then
+      trap "" PIPE # Or a message with no one left to read it would end this here.
+      left=$(stop_tester) || echo "$name: $left. No run starts here until it has ended" >&6
+      # A sudo that has only just started is still root's, and has started nothing as
+      # $tester yet, so nothing above has found it. Once it has, this stops that.
+      kill -KILL -- "-$job"
+      for _ in {1..50}; do
+        [ -z "$left" ] && is_group "$job" || break
+        sleep 0.1
+        left=$(stop_tester)
+      done
+    fi
   elif [ -n "$testing" ]; then
     # At every end of the run, whether the tests passed, failed, were overdue or
     # were stopped, what has left for a group of its own goes too. The counter
@@ -351,7 +371,8 @@ choose_tester() {
   [ "$said" != "$(id -un)" ] || return 0
   tester=$said
   cd / # $tester may not be able to enter the folder that this was started in.
-  said=$(sudo -n -u "$tester" true 2>&1) || fail "$cant: ${said%%$'\n'*}"
+  tester_home=$(sudo -n -H -u "$tester" printenv HOME 2>&1) || fail "$cant: ${tester_home%%$'\n'*}"
+  tester_home=${tester_home##*$'\n'} # sudo may have warned of something first.
   [ -d "$tester_runs" ] && [ -w "$tester_runs" ] || fail "$cant: there is no folder $tester_runs that this user can write"
   runs=$tester_runs
   own=$runs/$this_run
@@ -424,8 +445,10 @@ while count=$(ahead) && [ "$count" != 0 ]; do
 done
 
 if [ -n "$tester" ]; then
+  # What an earlier run has left, such as one whose worker was killed. This one doesn't
+  # start beside it, since it could change this one's checkout or report.
+  left=$(stop_tester) || fail "$left"
   turn=yes
-  stop_tester > /dev/null 2>&1 # What a run whose worker was killed has left.
   sudo -n install -d -o "$tester" -g "$tester" -m 700 "$own/repo" || fail "couldn't make a folder in $runs"
 fi
 run unpack > "$book/said" 2>&1 || fail "couldn't unpack the checkout: $(cat "$book/said")"
