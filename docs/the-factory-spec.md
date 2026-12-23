@@ -50,7 +50,6 @@ The spec also lets a factory say where its repos are hosted. hive works with Git
 | `workers/<name>/worker.md` | `runner`, unless it is `null` | `workers/<name>: it names a runner, and hive runs every agent on this computer` |
 | `factory.yaml` | `extends` | `factory.yaml: it extends shared settings, which hive can't read yet` |
 | `factory.yaml`, in a step | `extends` | `factory.yaml <step>: it extends a shared blueprint, which hive can't read yet` |
-| `factory.yaml`, in a `blueprint` that extends | `staffing.foreman` | `factory.yaml blueprint: it has staffing.foreman, which hive can't read yet` |
 | `factory.yaml` | `agentDefaults` | `factory.yaml: agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults` |
 | `factory.yaml` | An entry of `codeForges` other than `github` | `factory.yaml: its codeForges has gitlab, and hive can only work with github`, one for each |
 | `factory.yaml`, in an entry of `repositories` | A `codeForge` other than `github` | `factory.yaml: its repository acme/api is on gitlab, and hive can only work with github`, one for each |
@@ -256,7 +255,20 @@ blueprint:
 - **A worker is named in one of two ways:** by its plain name, such as `strict-reviewer`, for one of the factory's own or one that an import selects, or as `<alias>/<name>`, such as `base/foreman`, for the worker `foreman` that `imports/base.yaml` selects. The expanded factory has the plain name in the step, and no `staffing`.
 - **All else in the step stays as the import has it,** its `x-` keys too, but for the gates that `gateOverrides`, below, changes. A step with no `x-may` goes by the worker that it then has: `change` for the blueprint's worker, and `read` for any other. A step whose `x-may` is `edit` or `change` can't go to any worker but the blueprint's.
 - **A new reviewer needs `workerRole: review`** at the top of its `worker.md`, since that is how hive tells a reviewer. One that extends a shared reviewer has it from there, unless it sets another `workerRole`.
-- **`staffing.foreman`,** which is for the blueprint's own worker, hive can't read yet. `workers`, as follows, can put another in that one's place.
+
+**`staffing.foreman` names the blueprint's own worker,** which is the main agent, and is no step. With this one, the factory's own `lead` is the main agent and does the build step:
+
+```yaml
+blueprint:
+  extends: base/default
+  staffing:
+    foreman: lead
+    build: lead
+```
+
+- **Each step keeps the worker that it had,** unless `staffing` or `workers` changes that one too. So the steps of the shared blueprint's own worker stay with that one, which is then no longer the main agent.
+- **Such a step may then only read.** One with no `x-may` becomes `read`, and one whose `x-may` is `edit` or `change` is a problem of the factory. So `staffing` has to give each step that changes files to the new worker as well.
+- **To change the worker in all of its places at once,** use `workers`, as follows.
 
 **A factory can put another worker in the place of a shared one,** in every step that has it, with `workers`. With this one, the factory's own `lead` does all that the shared `foreman` did:
 
@@ -268,7 +280,7 @@ blueprint:
 ```
 
 - **It changes the blueprint's own worker too,** when that is the one named. So the new one is then the main agent, and the steps that change files stay with it.
-- **It comes after `staffing`.** So it changes a step that `staffing` gave to the worker named, and not one that `staffing` took from it.
+- **It comes after `staffing`.** So it changes a step that `staffing` gave to the worker named, and not one that `staffing` took from it. In the same way, it changes the blueprint's own worker that `staffing.foreman` put there only when it names that one.
 - **All are replaced at once,** so `{ foreman: reviewer, reviewer: foreman }` swaps the two.
 - **The worker to replace goes by its plain name,** as the shared blueprint has it. The new one is named in either of the two ways above, and the expanded factory has its plain name, and no `workers` in its blueprint.
 - **The new worker doesn't have to extend the one that it replaces.** One that takes the place of a reviewer needs `workerRole: review`, as above.
@@ -279,7 +291,7 @@ What a card gets comes from here:
 | -- | -- |
 | The whole blueprint but for what `staffing` and `workers` change, with hive's own `x-` keys, such as `x-may`, with its gates as `gateOverrides` changes them, and with its prompts as `params` fills them | `name`, `repositories`, `workerDefaults` and every other key of `factory.yaml`, but for a routine's `x-pulls` and `x-uses`, as below |
 | Each prompt file that the blueprint's steps name | The workers in its own `workers/` |
-| The workers that it selects | The worker of each step that its `staffing` names, and the one in the place of each worker that its `workers` names |
+| The workers that it selects | The worker of each step that its `staffing` names, the blueprint's own when that has `foreman`, and the one in the place of each worker that its `workers` names |
 
 The import's own `workerDefaults` don't come with it. So a shared worker with no model of its own runs on the one in the factory's `workerDefaults`.
 
@@ -400,7 +412,7 @@ These are problems of the factory, beside those of its import files above. `<rep
 | There is no `factory.yaml` in the import's folder, also when it selects only workers | `<file>: <repo> has no factory.yaml in <path>` |
 | The factory there can't be used itself, and imports and extends nothing | `<file>: the factory in <path> of <repo> can't be used:`, and then each of its problems as `<file>: <problem>` |
 | hive can't look into its folder, such as when it was closed after it was fetched | `<file>: the factory in <path> of <repo> can't be read: `, and then why |
-| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it has staffing.foreman, which hive can't read yet`. At each depth, one more `<file>: <repo>: ` comes before it |
+| It can't be used, and has an import file, or an `extends` anywhere | `<file>: <repo>: <problem>`, one for each problem that it would have as a card's own factory, as in `imports/base.yaml: acme/parts at <sha>: factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml`. At each depth, one more `<file>: <repo>: ` comes before it |
 | An import leads back to a factory that the chain has already been through | `<file>: it comes back to a factory that it has already been through: acme/one at <sha>, its folder factories/a, then acme/two at <sha>, its folder factories/b, then acme/one at <sha>, its folder factories/a`, after the `<file>: <repo>: ` of each factory on the way, as above |
 | The import selects a blueprint of another name than its folder's | `<file>: it selects the blueprint strict, and <path> gives only default` |
 | It selects a worker that isn't there | `<file>: it selects the worker auditor, and <path> has no workers/auditor/worker.md` |
@@ -416,7 +428,7 @@ These are problems of the factory, beside those of its import files above. `<rep
 | It gives a step to a name that is no worker | `factory.yaml blueprint: its staffing gives review to strict, and there is no worker strict` |
 | It gives one to a worker of an import that isn't there | `factory.yaml blueprint: its staffing gives review to other/strict, and there is no imports/other.yaml` |
 | It gives one to a worker that the import doesn't select | `factory.yaml blueprint: its staffing gives review to base/strict, and imports/base.yaml doesn't select the worker strict` |
-| It gives a step whose `x-may` is `edit` or `change` to a worker other than the blueprint's | `factory.yaml build: its x-may can only be read for a step of strict, since only foreman, the blueprint's worker, may change files` |
+| It gives a step whose `x-may` is `edit` or `change` to a worker other than the blueprint's, or its `foreman` leaves such a step with one | `factory.yaml build: its x-may can only be read for a step of strict, since only foreman, the blueprint's worker, may change files` |
 | `workers` names a worker that no step of the import has, after `staffing`, and that isn't the blueprint's | `factory.yaml blueprint: its workers names auditor, which no stage of base/default has as its worker` |
 | It names one of the spec's own, under `warp/` | `factory.yaml blueprint: its workers names warp/acme/reviewer, and hive has none of the spec's own parts` |
 | It puts in a name that is no worker | `factory.yaml blueprint: its workers puts strict in the place of reviewer, and there is no worker strict` |
