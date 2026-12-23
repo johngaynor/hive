@@ -457,16 +457,28 @@ test("the panel has the steps inside a step of a card's factory by their own nam
   assert.deepEqual([card!.steps, card!.at, card!.text], [["triage", "build", "check", "release"], 2, "stopped before check was done"]);
 });
 
-/** Each row is the labels that a card's run kept, and the steps that the panel has for it at triage, before a step whose start leads to fast by the label Flow/fast. */
-const AT_TRIAGE: [labels: string[] | undefined, steps: string[]][] = [
-  [["Flow/fast"], ["triage", "fast", "plan", "release"]],
-  [undefined, ["triage", "plan", "release"]],
+/** A blueprint whose start leads to fast by the label Flow/fast, and to plan for any other card. check, which comes only after fast, can go back to it. */
+const FAST_START = `blueprint:
+  worker: lead
+  start: { to: [{ stage: fast, when: Fast., x-label: Flow/fast }, { stage: plan, when: Any other. }] }
+  stages:
+    plan: { worker: lead, prompt: Plan it., to: end }
+    fast: { worker: lead, prompt: Do it fast., to: check }
+    check: { worker: lead, prompt: Check it., to: [{ stage: end, when: It holds. }, { stage: fast, when: It fails. }] }
+`;
+/** Each row is what the blueprint of a card's factory has, the labels that its run kept, the steps that the panel has for it at its first one, and the blueprint. */
+const AT_FIRST: [what: string, labels: string[] | undefined, steps: string[], blueprint: string][] = [
+  ["fast inside a step, by a label", ["Flow/fast"], ["triage", "fast", "plan", "release"], BY_LABEL],
+  ["fast inside a step, by a label", undefined, ["triage", "plan", "release"], BY_LABEL],
+  ["fast inside a step, by a label and from itself", undefined, ["triage", "plan", "release"], BY_LABEL.replace("Do it fast., to: end", "Do it fast., to: [{ stage: end, when: It holds. }, { stage: fast, when: It fails. }]")],
+  ["fast inside a step, by a label and from plan", undefined, ["triage", "fast", "plan", "release"], BY_LABEL.replace("Plan it., to: end", "Plan it., to: [{ stage: end, when: It is big. }, { stage: fast, when: It is small. }]")],
+  ["fast at the start, by a label and from a step after it", undefined, ["plan", "check"], FAST_START],
 ];
-for (const [labels, steps] of AT_TRIAGE) {
-  test(`the panel has a card at triage with ${labels?.join() ?? "no labels"} with ${steps.includes("fast") ? "" : "out "}the step inside a step that only a label leads to`, (t) => {
+for (const [what, labels, steps, blueprint] of AT_FIRST) {
+  test(`with ${what}, the panel has a card with ${labels?.join() ?? "no labels"} ${steps.includes("fast") ? "with" : "without"} fast`, (t) => {
     const { checkout } = clonedRepo(t);
     const { run } = cardAt(checkout, "A card", []);
-    saveRun({ ...run, factory: nested(copyOfFactory(t), BY_LABEL), ...(labels === undefined ? {} : { labels }) });
+    saveRun({ ...run, factory: nested(copyOfFactory(t), blueprint), ...(labels === undefined ? {} : { labels }) });
     const [card] = cardsOf([checkout]).cards;
     assert.deepEqual([card!.steps, card!.at], [steps, 0]);
   });

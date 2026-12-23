@@ -119,6 +119,22 @@ for (const [labels, start, outputs, answers, steps] of LABELLED) {
 
 /** A blueprint whose start is the only way to the step that has a start by labels inside it. */
 const ONLY_FROM_START = BY_LABEL.replace("start: { to: triage }", "start: { to: ship }").replace("Triage it., to: ship", "Triage it., to: end");
+/** A blueprint where only a start two levels down goes by a label. */
+const ONLY_DEEPER = `blueprint:
+  worker: lead
+  start: { to: ship }
+  stages:
+    ship:
+      worker: shipper
+      start: { to: make }
+      stages:
+        make:
+          worker: checker
+          start: { to: [{ stage: rush, when: Fast., x-label: Flow/fast }, { stage: walk, when: Any other. }] }
+          stages: { rush: { worker: lead, prompt: Rush., to: end }, walk: { worker: lead, prompt: Walk., to: end } }
+          to: end
+      to: end
+`;
 /** Each row is the labels of a card as it starts, the step that it starts at, the labels that its run keeps, which are only those that a gate or a start inside a step asks for, and the blueprint of its factory when that isn't the test factory. */
 const KEPT: [labels: string[], start: string, kept: string[] | undefined, blueprint?: string][] = [
   [["Flow/approve-plan", "Bug", "Flow/research"], "research", ["Flow/approve-plan"]],
@@ -128,6 +144,7 @@ const KEPT: [labels: string[], start: string, kept: string[] | undefined, bluepr
   [["Bug", "Flow/fast"], "triage", ["Flow/fast"], BY_LABEL],
   [["Bug"], "triage", undefined, BY_LABEL],
   [["Bug", "Flow/fast"], "fast", ["Flow/fast"], ONLY_FROM_START],
+  [["Bug", "Flow/fast"], "rush", ["Flow/fast"], ONLY_DEEPER],
 ];
 for (const [labels, start, kept, blueprint] of KEPT) {
   test(`a card that starts with ${labels.join(", ") || "no labels"} starts at ${start} and keeps ${kept?.join(", ") ?? "no labels"} with its run${blueprint === undefined ? "" : ", where a start inside a step goes by Flow/fast"}`, (t) => {
