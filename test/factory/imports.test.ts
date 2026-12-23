@@ -137,6 +137,9 @@ for (const [what, read, from, text, spec, problems] of REFUSED) {
 /** Has the step of the routine in `folder` end as in `rest`. */
 const ending = (rest: string) => (folder: string) => swap(folder, "factory.yaml", "to: end", rest);
 
+/** Puts `key` at the top of the factory.yaml of the routine in `folder`. */
+const topped = (key: string) => (folder: string) => swap(folder, "factory.yaml", "repositories: []", `repositories: []\n${key}`);
+
 /** Each row is what is wrong with a routine that extends an import, what makes it so in the import or in the routine's own folder, and the problem. */
 const FROM_IMPORT: [what: string, change: { shared?: (routine: string) => void; own?: (folder: string) => void }, problem: string][] = [
   ["two steps from its import", { shared: ending("to: tell\n    tell: { worker: finder, prompt: Tell., to: end }") }, "factory.yaml: it has 2 steps, and hive runs only one in a routine"],
@@ -145,7 +148,10 @@ const FROM_IMPORT: [what: string, change: { shared?: (routine: string) => void; 
   ["x-may from its import", { shared: ending("to: end\n      x-may: read") }, "factory.yaml find: it has x-may, and what a routine's agent may do is fixed"],
   ["a blueprint that its import doesn't select", { own: (folder) => swap(folder, "factory.yaml", "base/dead-code", "base/other") }, "factory.yaml blueprint: it extends base/other, and imports/base.yaml doesn't select the blueprint other"],
   ["a worker that extends one that its import doesn't select", { own: (folder) => writeWorker(folder, "mine", "extends: base/other", "") }, "workers/mine: it extends base/other, and imports/base.yaml doesn't select the worker other"],
-  ["an x-pulls of its own that hive can't take", { own: (folder) => swap(folder, "factory.yaml", "repositories: []", "repositories: []\nx-pulls: 0") }, "factory.yaml: its x-pulls must be a whole number from 1 to 1000"],
+  ["an x-pulls of its own that hive can't take", { own: topped("x-pulls: 0") }, "factory.yaml: its x-pulls must be a whole number from 1 to 1000"],
+  ["an x-pulls from its import that hive can't take", { shared: topped("x-pulls: 1001") }, "factory.yaml: its x-pulls must be a whole number from 1 to 1000"],
+  ["an x-uses from its import that hive can't take", { shared: topped("x-uses: 366") }, "factory.yaml: its x-uses must be a whole number from 1 to 365"],
+  ["x-test-runs from its import", { shared: topped("x-test-runs: 2") }, "factory.yaml: x-test-runs is gone, and the prompt of its step says how many runs of the tests to make"],
 ];
 
 for (const [what, { shared, own }, problem] of FROM_IMPORT) {
