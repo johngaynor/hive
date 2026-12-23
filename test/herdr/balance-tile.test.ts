@@ -23,6 +23,7 @@ const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(ROOT, `herd
 /** The tile's views, in the order of its switch: what that calls each, its time in words, and how many bars it has. */
 const VIEWS = {
   "30m": { word: "30 m", span: "30 minutes", bars: 30 },
+  "1h": { word: "1 h", span: "hour", bars: 60 },
   "2h": { word: "2 h", span: "2 hours", bars: 120 },
   "8h": { word: "8 h", span: "8 hours", bars: 96 },
 };
@@ -48,9 +49,10 @@ const textOfLines = (lines: object[]) => lines.map((line) => `${JSON.stringify(l
 
 /** Each row is the lines that are kept, as `linesAt` takes them, and the mean of each view's chart, or null for a view with no chart. */
 const PRINTED: [what: string, figures: number[][], means: Record<View, string | null>][] = [
-  ["the charts of all views, each from the lines of its own time", [[300, 1, 0, 1, 0], [60, 1, 3, 1, 0], [20, 4, 6, 7, 2], [1, 2, 1, 3, 9]], { "30m": "3.5", "2h": "3.3", "8h": "2.5" }],
-  ["null for the 30 minutes alone, when all the lines are older than those", [[300, 1, 0, 1, 0], [60, 4, 3, 7, 2]], { "30m": null, "2h": "3.0", "8h": "1.5" }],
-  ["the chart of the 8 hours, and null for the others, when all the lines are older than 2 hours", [[300, 1, 0, 1, 0], [180, 4, 3, 7, 2]], { "30m": null, "2h": null, "8h": "1.5" }],
+  ["the charts of all views, each from the lines of its own time", [[300, 1, 0, 1, 0], [60, 1, 3, 1, 0], [45, 1, 5, 1, 0], [20, 4, 6, 7, 2], [1, 2, 1, 3, 9]], { "30m": "3.5", "1h": "4.0", "2h": "3.8", "8h": "3.0" }],
+  ["null for the 30 minutes alone, when all the lines are older than those", [[300, 1, 0, 1, 0], [45, 4, 3, 7, 2]], { "30m": null, "1h": "3.0", "2h": "3.0", "8h": "1.5" }],
+  ["null for the 30 minutes and the hour, when all the lines are older than the hour", [[300, 1, 0, 1, 0], [60, 4, 3, 7, 2]], { "30m": null, "1h": null, "2h": "3.0", "8h": "1.5" }],
+  ["the chart of the 8 hours, and null for the others, when all the lines are older than 2 hours", [[300, 1, 0, 1, 0], [180, 4, 3, 7, 2]], { "30m": null, "1h": null, "2h": null, "8h": "1.5" }],
 ];
 for (const [what, figures, means] of PRINTED) {
   test(`balance.ts prints ${what}, without a damaged line`, async (t) => {
@@ -81,6 +83,7 @@ const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr
 const tipsAt = (...times: [string, string, string, string]) => ["2 running, 0 in the queue · 4 machines up (3 rented) · 2 idle", "5 running, 2 in the queue · 4 machines up (1 rented) · 3 waiting", "4 running, 0 in the queue · 4 machines up (1 rented)", "1 running, 0 in the queue · 4 machines up (1 rented) · 3 idle"].map((tip, i) => `${times[i]} · ${tip}`);
 const TIPS = {
   "30m": tipsAt("13:47", "13:48", "13:49", "13:50"),
+  "1h": tipsAt("13:47", "13:48", "13:49", "13:50"),
   "2h": tipsAt("13:47", "13:48", "13:49", "13:50"),
   "8h": tipsAt("13:45", "13:50", "13:55", "14:00"),
 };
@@ -96,6 +99,7 @@ const MARKS = ["+4", "+2", "0", "−2", "−4"];
 /** What balance.ts prints: the chart of each view, whose bars, times, mean and waiting time differ, and the level. */
 const SAID = {
   "30m": { bars: barsOf(26, TIPS["30m"]), marks: MARKS, times: ["13:21", "13:31", "13:41", "now"], rented: 1, mean: "1.2", waited: 7 },
+  "1h": { bars: barsOf(56, TIPS["1h"]), marks: MARKS, times: ["12:51", "13:06", "13:21", "13:36", "now"], rented: 1, mean: "1.1", waited: 9 },
   "2h": { bars: barsOf(116, TIPS["2h"]), marks: MARKS, times: ["11:51", "12:21", "12:51", "13:21", "now"], rented: 1, mean: "0.9", waited: 12 },
   "8h": { bars: barsOf(92, TIPS["8h"]), marks: MARKS, times: ["06:05", "08:05", "10:05", "12:05", "now"], rented: 1, mean: "0.6", waited: 135 },
   level: { level: "moderate", most: 8, ends: null as number | null },
@@ -147,13 +151,16 @@ const UNREADABLE = says({ problem: "EACCES: permission denied" });
 type Drawn = [what: string, said: object, view: View, texts: [text: string, color: string][]];
 const DRAWN: Drawn[] = [
   ["there is a chart", says(SAID), "30m", chartTexts("30m", "/ 1.2", "7 min")],
+  ["there is a chart", says(SAID), "1h", chartTexts("1h", "/ 1.1", "9 min")],
   ["there is a chart", says(SAID), "2h", chartTexts("2h", "/ 0.9", "12 min")],
   ["there is a chart", says(SAID), "8h", chartTexts("8h", "/ 0.6", "135 min")],
   ...EVERY.map((view): Drawn => ["no dispatcher ran", says(null), view, [[`No dispatcher ran in the last ${VIEWS[view].span}.`, "muted"], ...switchOf(view)]]),
   ["one ran only before the 30 minutes", says({ ...SAID, "30m": null }), "30m", [["No dispatcher ran in the last 30 minutes.", "muted"], ...switchOf("30m")]],
-  ["one ran only before the 30 minutes", says({ ...SAID, "30m": null }), "2h", chartTexts("2h", "/ 0.9", "12 min")],
-  ["one ran only before the 2 hours", says({ ...SAID, "30m": null, "2h": null }), "2h", [["No dispatcher ran in the last 2 hours.", "muted"], ...switchOf("2h")]],
-  ["one ran only before the 2 hours", says({ ...SAID, "30m": null, "2h": null }), "8h", chartTexts("8h", "/ 0.6", "135 min")],
+  ["one ran only before the 30 minutes", says({ ...SAID, "30m": null }), "1h", chartTexts("1h", "/ 1.1", "9 min")],
+  ["one ran only before the hour", says({ ...SAID, "30m": null, "1h": null }), "1h", [["No dispatcher ran in the last hour.", "muted"], ...switchOf("1h")]],
+  ["one ran only before the hour", says({ ...SAID, "30m": null, "1h": null }), "2h", chartTexts("2h", "/ 0.9", "12 min")],
+  ["one ran only before the 2 hours", says({ ...SAID, "30m": null, "1h": null, "2h": null }), "2h", [["No dispatcher ran in the last 2 hours.", "muted"], ...switchOf("2h")]],
+  ["one ran only before the 2 hours", says({ ...SAID, "30m": null, "1h": null, "2h": null }), "8h", chartTexts("8h", "/ 0.6", "135 min")],
   ...EVERY.map((view): Drawn => ["the file can't be read", UNREADABLE, view, [[`Couldn't read the last ${VIEWS[view].span}: EACCES: permission denied`, "ansi1"], ...switchOf(view)]]),
   ["balance.ts fails", { code: 1, stdout: "", stderr: "file:///load.ts:1\n\nError: it broke\n    at readLoads" }, "2h", [["Couldn't read the last 2 hours: it broke", "ansi1"], ...switchOf("2h")]],
   ["balance.ts ends without a word", { code: 137, stdout: "", stderr: "" }, "2h", [["Couldn't read the last 2 hours: node ended with 137", "ansi1"], ...switchOf("2h")]],
@@ -474,7 +481,7 @@ for (const [what, text, level, marked, caption] of FILES) {
 /** Where the times of a chart with five of them stand, but for the first and the last: their middles are at 25%, 50% and 75%. */
 const QUARTERS: [left: string, wide: string][] = [["12.5%", "25%"], ["37.5%", "25%"], ["62.5%", "25%"]];
 /** Each row is a view, and where its times between the first and the last stand, and how wide each is, to a hundredth. Those of the 30 minutes have their middles at a third and two thirds. */
-const PLACED: [view: View, between: [left: string, wide: string][]][] = [["30m", [["16.67%", "33.33%"], ["50%", "33.33%"]]], ["2h", QUARTERS], ["8h", QUARTERS]];
+const PLACED: [view: View, between: [left: string, wide: string][]][] = [["30m", [["16.67%", "33.33%"], ["50%", "33.33%"]]], ["1h", QUARTERS], ["2h", QUARTERS], ["8h", QUARTERS]];
 for (const [view, between] of PLACED) {
   test(`the Test balance tile has each time where its bar starts, and the design's room between the figures and the chart, when ${view} shows`, async (t) => {
     const { see, answer, show } = await tile();
