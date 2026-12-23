@@ -33,10 +33,13 @@ Under the filters are two sections, **Yours**, with your Mac first, and **Rented
 
 - **An icon,** a computer for one of yours and a cloud for a rented one, and the machine's name, shortened as in the bottom bar at Thin. Your Mac has the name you gave it, or `Mac`. Point at the name for the whole of it.
 - **Its state,** with a light: `Running`, `Idle`, `Lost`, in red, for one that can't be reached or can't run the tests, or `Off`, greyed.
+- **CPU and Memory,** how much of each is in use, as a bar and a percentage, both orange from 75% and red from 90%. They are a dash beside an empty bar for a machine with no reading, such as one that is lost.
 - **What it runs,** with its shard, such as `1/3`, when it has one, or for how long it has been idle, such as `idle 6m`. For one that is lost it says why, in red, cut short to fit. Point at it for the whole of it. One that is off has a dash.
 - **Give back,** a button, only on a machine under Rented that is idle. What it does, and which machines it can't give back, is told below.
 - **Up,** for how long a rented machine has been up, such as `38m` or `1h 12m`. It is a dash for yours, and for a rented one that isn't connected.
 - **Per hour,** the price of a rented machine, such as `$0.17`, and a dash for yours.
+
+When the tile is less than 1100 pixels wide, as in a window less than 1718 wide, the rows leave out **Up** and **Per hour**, and the bars of CPU and Memory are shorter, so that what a machine runs has room. Pick a rented machine to see both in the pane.
 
 Click a row to pick its machine. The row is then marked, and the pane at the right of the filters and the list has the machine's icon, name and state, over these lines:
 
@@ -70,7 +73,9 @@ The runs come from [`~/.hive/compute.jsonl`](tests.md#what-the-tests-use), so on
 - **It can't give back a machine that `hive rent` doesn't list,** such as one of your own that you gave a price, or one launched at AWS without the tag `hive-rent=yes`. The button is there all the same, since any machine with a price counts as rented here. A click then changes nothing, and the tile says `No rented machine is called mini-1.`, or why AWS couldn't be asked.
 - **After a restart of Herdr, the tile no longer knows of one that was on its way.** Give the machine back again if it is still there. If it is still `Off`, switch it on again in the Machines tab first.
 
-Fleet goes by what the tile Test runs reads every 2 seconds, also while Compute shows. Before the first read it says `Looking…`, and when the dispatcher can't say how its machines stand, it says why, in red. With no dispatcher it has only your Mac, and says that none is running and how to have other machines run tests. When the file with the prices can't be read, a rented machine that isn't connected shows under Yours. So does one that you gave back, as Lost, for as long as the dispatcher still lists it, since it has no price any more.
+Fleet reads the CPU and memory itself, this Mac's and those of the other machines over SSH. It does so as Compute comes on and then every 5 seconds, whether or not the bottom bar shows, but only while Compute shows and Herdr's window can be seen. It shows the others' new figures once all of them have answered, so while one is slow they come later, after about half a minute at most, and this Mac's still come every 5 seconds. A read that fails leaves a dash. So does a pause in the reads, until the next read ends: when you were in another view, the window couldn't be seen, or the Mac slept for more than a minute. When the window can be seen again or the Mac wakes, the figures from before can still show for up to 2 seconds, and after a sleep of less than a minute until the next read ends. Memory goes by how much is in use alone, so it can have another colour than in the bottom bar, which goes by how macOS finds the pressure on a Mac's memory.
+
+For all else Fleet goes by what the tile Test runs reads every 2 seconds, also while Compute shows. Before the first read it says `Looking…`, and when the dispatcher can't say how its machines stand, it says why, in red. With no dispatcher it has only your Mac, and says that none is running and how to have other machines run tests. When the file with the prices can't be read, a rented machine that isn't connected shows under Yours. So does one that you gave back, as Lost, for as long as the dispatcher still lists it, since it has no price any more.
 
 **Autoscaler** in hive-v3's Compute says at its top how hive [rents machines by itself](rented-machines.md#let-hive-rent-by-itself) now:
 

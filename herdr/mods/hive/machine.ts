@@ -225,7 +225,7 @@ export async function look(tools: Tools = TOOLS): Promise<Machine> {
     ...("value" in facts ? facts.value : { chip: null, cores: null, memory: null, up: null }),
     model: "value" in model ? model.value : null,
     diskSize: sold ?? ("value" in disk ? disk.value.total : null),
-    cpu: await tried(tools.cpu),
+    cpu: await tried(async () => Math.min(100, await tools.cpu())), // The two shares that it adds up can come to more on a Mac that is all busy, as those that top prints.
     gpu,
     mem,
     swap,

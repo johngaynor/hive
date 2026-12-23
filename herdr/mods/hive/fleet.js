@@ -1,10 +1,11 @@
 // What the tile Fleet of the layout hive-v3 shows, worked out from how the machines
-// stand: the figures of its head row, how many machines each filter keeps, a row for
-// each machine that the picked filter keeps, in a section for the user's own and one
-// for the rented ones, and what the pane says of the picked machine. It imports
-// nothing of Herdr's, so that the tests can run it. fleet-tile.js draws what this gives.
+// stand and how busy they are: the figures of its head row, how many machines each
+// filter keeps, a row for each machine that the picked filter keeps, in a section for
+// the user's own and one for the rented ones, and what the pane says of the picked
+// machine. It imports nothing of Herdr's, so that the tests can run it. fleet-tile.js
+// draws what this gives.
 import { age, short, shortName } from "./cells.js";
-import { upFor } from "./readings.js";
+import { levelOf, upFor } from "./readings.js";
 
 /** What stands where there is nothing to say. */
 const NONE = "–";
@@ -35,20 +36,28 @@ const priceOf = (price) => ((String(price).split(".")[1] ?? "").length > 2 ? `$$
  * `filters` has how many machines each of FILTERS keeps. The sections have only the
  * rows that `filter`, a key of FILTERS, keeps, and one with none isn't there.
  *
- * @typedef {{ name: string, full: string, state: string, word: string, runs: string, shard: string, tip: string, up: string, price: string, canGiveBack: boolean }} FleetRow
+ * `readings` has how busy each machine is now, as fleet-reads.js reads it: this
+ * computer as `here`, and the `others` by name, each null when it gave none.
+ *
+ * @typedef {{ cpu: number, memory: number }} Reading
+ * @typedef {{ text: string, share: number, level: string }} Load
+ * @typedef {{ name: string, full: string, state: string, word: string, cpu: Load, memory: Load, runs: string, shard: string, tip: string, up: string, price: string, canGiveBack: boolean }} FleetRow
  * @param {any[]} rows
  * @param {string | null} own
  * @param {number} now
  * @param {string} filter
+ * @param {{ here: Reading | null, others: Record<string, Reading | null> }} [readings]
  * @returns {{ counts: { machines: number, running: number, idle: number, trouble: number, rented: number, hour: string }, filters: Record<string, number>, sections: { key: string, title: string, note: string, rows: FleetRow[] }[] }}
  */
-export function fleetOf(rows, own, now, filter = "all") {
+export function fleetOf(rows, own, now, filter = "all", readings = { here: null, others: {} }) {
   const filters = Object.fromEntries(Object.entries(FILTERS).map(([key, { keeps }]) => [key, rows.filter(keeps).length]));
-  // Named before any is left out, since this computer is known by being the first.
-  const named = namedOf(rows, own).filter(({ row }) => FILTERS[filter].keeps(row));
+  // Another machine that is lost can't be read, so what it gave before that is old. This computer is read also while it can't run the tests.
+  const readingOf = (row, i) => (i === 0 ? readings.here : row.state === "unreachable" ? null : (readings.others[row.name] ?? null));
+  // Named and given its reading before any is left out, since this computer is known by being the first.
+  const named = namedOf(rows, own).map((its, i) => ({ ...its, reading: readingOf(its.row, i) })).filter(({ row }) => FILTERS[filter].keeps(row));
   const yours = named.filter(({ row }) => FILTERS.yours.keeps(row));
   const rented = named.filter(({ row }) => FILTERS.rented.keeps(row)).sort((a, b) => short(a.row.name).localeCompare(short(b.row.name), "en", { numeric: true }));
-  const section = (key, title, note, its) => (its.length === 0 ? [] : [{ key, title: `${title} · ${its.length}`, note, rows: its.map(({ row, name }) => rowOf(row, name, now)) }]);
+  const section = (key, title, note, its) => (its.length === 0 ? [] : [{ key, title: `${title} · ${its.length}`, note, rows: its.map(({ row, name, reading }) => rowOf(row, name, reading, now)) }]);
   return {
     counts: {
       machines: filters.all, running: filters.running, idle: filters.idle, trouble: filters.trouble,
@@ -57,6 +66,25 @@ export function fleetOf(rows, own, now, filter = "all") {
     filters,
     sections: [...section("yours", "Yours", "no cost", yours), ...section("rented", "Rented", "", rented)],
   };
+}
+
+/** How much is in use, in percent, as it shows and as a share of a bar, with its level: `ok`, `warning`, `critical`, or `none` with no reading. */
+const loadOf = (share) => (share === undefined ? { text: NONE, share: 0, level: "none" } : { text: `${Math.round(share)}%`, share, level: levelOf(share) });
+
+/** How long a machine's readings are kept. */
+const KEPT_MS = 30 * 60_000;
+
+/**
+ * The readings of one machine, the oldest first, each with its time, with `reading`
+ * added, or nothing when it is null, and without those of over 30 minutes ago.
+ *
+ * @param {{ time: number, cpu: number, memory: number }[]} history
+ * @param {Reading | null} reading
+ * @param {number} now
+ */
+export function withReading(history, reading, now) {
+  const kept = history.filter(({ time }) => now - time <= KEPT_MS);
+  return reading === null ? kept : [...kept, { time: now, cpu: reading.cpu, memory: reading.memory }];
 }
 
 /**
@@ -76,7 +104,7 @@ export function pickedOf(rows, picked, own, now) {
   const its = namedOf(rows, own).find(({ row }) => row.name === picked);
   if (its === undefined) return null;
   const { row } = its;
-  const { name, full, state, word, runs, up, price, canGiveBack } = rowOf(row, its.name, now);
+  const { name, full, state, word, runs, up, price, canGiveBack } = rowOf(row, its.name, null, now);
   const isRented = row.rented !== undefined;
   /** @type {[label: string, text: string][]} */
   const lines = [["Kind", isRented ? "rented" : "yours"]];
@@ -113,11 +141,11 @@ function countOf(tests) {
 /** Each row with the machine's short name, this computer first. */
 const namedOf = (rows, own) => rows.map((row, i) => ({ row, name: i === 0 ? (own ?? "Mac") : shortName(row.name, own) }));
 
-/** A machine's row: its short name and that in full, its state and the word for it, what it runs, with the shard of that or "", more on that for a tooltip, how long a rented one is up and its price for an hour, or a dash, and whether it can be given back, which is a rented one that is idle. */
-function rowOf({ name: full, state, text, more, since, shard = "", rented }, name, now) {
+/** A machine's row: its short name and that in full, its state and the word for it, how much of its CPU and memory is in use, what it runs, with the shard of that or "", more on that for a tooltip, how long a rented one is up and its price for an hour, or a dash, and whether it can be given back, which is a rented one that is idle. */
+function rowOf({ name: full, state, text, more, since, shard = "", rented }, name, reading, now) {
   const runs = { busy: text, idle: ["idle", age(since, now)].filter(Boolean).join(" "), unreachable: more ?? text, off: NONE }[state];
   return {
-    name, full, state, word: WORDS[state], runs, shard,
+    name, full, state, word: WORDS[state], cpu: loadOf(reading?.cpu), memory: loadOf(reading?.memory), runs, shard,
     tip: state === "off" ? (more ?? text) : runs,
     // No one knows since when one that isn't connected was up. One that is connected but can't run the tests is Lost too, and has it.
     up: typeof rented?.since === "number" ? upFor(Math.max(0, (now - rented.since) / 1000)) : NONE,

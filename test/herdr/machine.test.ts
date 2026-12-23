@@ -204,6 +204,7 @@ const THERE: [what: string, tools: Record<string, string>, change: object][] = [
   ["ioreg has no count of the GPU's cores", { ioreg: prints(IOREG.replace(/.*gpu-core-count.*\n/, "")) }, { gpu: { value: { use: 9, cores: 40 } } }],
   ["it has never looked for updates", { defaults: 'echo "The domain/default pair of (x, RecommendedUpdates) does not exist" >&2; exit 1' }, { update: { value: null } }],
   ["top fails", { top: FAILS }, { cpu: NO_LUCK }],
+  ["top's shares of the processors come to more than all of them", { top: prints("CPU usage: 60.24% user, 40.25% sys, 0.0% idle\n") }, { cpu: { value: 100 } }],
   ["top says nothing of the processors", { top: "echo Processes" }, { cpu: { problem: "macOS didn't say how busy the processors are" } }],
   ["ioreg fails", { ioreg: FAILS }, { gpu: NO_LUCK }],
   ["vm_stat fails", { vm_stat: FAILS }, { mem: NO_LUCK }],

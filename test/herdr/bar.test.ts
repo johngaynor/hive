@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
+
+// Ends the reads that a test left running, since tests.js has the next one wait for a run of macs.ts that goes on.
+afterEach(async () => {
+  for (let i = 0; i < (world.reads ?? []).length; i++) {
+    world.reads[i]({ code: 1, stdout: "", stderr: "" });
+    await new Promise(setImmediate);
+  }
+});
 
 const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
 
@@ -152,7 +160,8 @@ const BUTTONS: [what: string, seen: object, word: "Start" | "Stop", does: unknow
 ];
 for (const [what, seen, word, does] of BUTTONS) {
   test(`at Regular, while ${what}, the Services widget's button is ${word}, as the sidebar's is, and a click on it does what a click on the sidebar's does`, async () => {
-    newWorld({ kept: { "hive-bar": true, "hive-bar-size": "regular", "hive-seen": seen } });
+    // Machines is off, since a click here forgets the reads that run, and one of macs.ts that never ends would hold up the tests after this one.
+    newWorld({ kept: { "hive-bar": true, "hive-bar-size": "regular", "hive-bar-off": ["machines"], "hive-seen": seen } });
     fakeHerdr();
     const { BarSection }: any = await import("../../herdr/mods/hive/bar.js");
     const { ServicesSection }: any = await import("../../herdr/mods/hive/services.js");
