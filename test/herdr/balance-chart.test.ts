@@ -27,9 +27,8 @@ const BARS: [what: string, lines: Line[], bars: Record<number, [ownBusy: number,
   ["5 minutes from their first moment up to the next ones'", [line(13, 55, 1, 0), line(13, 59, 2, 0, 0, 0, 59), line(14, 0, 3, 0)], { 0: [0, 3, 0, 0, 0], 1: [0, 2, 0, 0, 0] }],
   ["nothing from before the first bar, nor from after now", [line(6, 4, 9, 0, 0, 0, 59), line(6, 5, 1, 0), line(14, 4, 9, 0)], { 95: [0, 1, 0, 0, 0] }],
   ["the minute that goes on at the right, and no bar for a minute with no line", [line(14, 0, 1, 0), line(14, 3, 2, 0)], { 0: [0, 2, 0, 0, 0], 3: [0, 1, 0, 0, 0] }, "2h"],
-  ["no bar yet for the minute that goes on, before its line is there", [line(14, 2, 1, 0)], { 1: [0, 1, 0, 0, 0] }, "2h"],
   ["the last line of a minute, wherever it is in the list", [line(14, 1, 4, 0, 0, 0, 5), line(14, 1, 1, 0, 0, 0, 40), line(14, 1, 3, 0, 0, 0, 20)], { 2: [0, 1, 0, 0, 0] }, "2h"],
-  ["a minute from its first moment up to the next one's", [line(14, 1, 1, 0), line(14, 0, 2, 0, 0, 0, 59), line(14, 2, 3, 0)], { 1: [0, 3, 0, 0, 0], 2: [0, 1, 0, 0, 0], 3: [0, 2, 0, 0, 0] }, "2h"],
+  ["a minute from its first moment up to the next one's, and no bar yet for the one that goes on, before its line is there",[line(14, 1, 1, 0), line(14, 0, 2, 0, 0, 0, 59), line(14, 2, 3, 0)], { 1: [0, 3, 0, 0, 0], 2: [0, 1, 0, 0, 0], 3: [0, 2, 0, 0, 0] }, "2h"],
   ["nothing from before the first minute, nor from after now", [line(12, 3, 9, 0, 0, 0, 59), line(12, 4, 1, 0), line(14, 3, 9, 0, 0, 0, 1)], { 119: [0, 1, 0, 0, 0] }, "2h"],
 ];
 for (const [what, lines, has, view = "8h"] of BARS) {

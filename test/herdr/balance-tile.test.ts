@@ -31,17 +31,33 @@ async function printed(t: TestContext, fill: (file: string) => void) {
   return JSON.parse(stdout);
 }
 
-test("balance.ts prints the charts of both views from the lines that are kept, without a damaged one", async (t) => {
-  const before = Date.now();
-  const lines = [[300, 1, 0, 1, 0], [20, 4, 6, 7, 2], [1, 2, 1, 3, 9]].map(([ago, own, rented, running, waiting]) => ({ time: new Date(before - ago! * 60_000).toISOString(), own: own!, rented: rented!, running: running!, waiting: waiting! }));
-  const said = await printed(t, (file) => writeFileSync(file, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n{"time":"20`));
-  const level = { level: "off", most: 0, ends: null }; // As for a hive that never had one set.
-  const either = [before, Date.now()].map((now) => ({ "2h": balanceChart(lines, now, "2h"), "8h": balanceChart(lines, now, "8h"), level })); // Another minute may have begun meanwhile.
-  assert.ok(either.some((one) => isDeepStrictEqual(one, said)), JSON.stringify(said));
-  assert.deepEqual([said["2h"].mean, said["8h"].mean], ["3.5", "2.3"], "the oldest line is only of the 8 hours");
-});
+/** Lines from so many minutes before `now`, each with its figures. */
+const linesAt = (now: number, figures: number[][]) => figures.map(([ago, own, rented, running, waiting]) => ({ time: new Date(now - ago! * 60_000).toISOString(), own: own!, rented: rented!, running: running!, waiting: waiting! }));
+const textOfLines = (lines: object[]) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
 
-test("balance.ts prints null with no file", async (t) => assert.equal(await printed(t, () => {}), null));
+/** Each row is the lines that are kept, as `linesAt` takes them, and the mean of each view's chart, or null for a view with no chart. */
+const PRINTED: [what: string, figures: number[][], means: { "2h": string | null; "8h": string | null }][] = [
+  ["the charts of both views, each from the lines of its own hours", [[300, 1, 0, 1, 0], [20, 4, 6, 7, 2], [1, 2, 1, 3, 9]], { "2h": "3.5", "8h": "2.3" }],
+  ["the chart of the 8 hours, and null for the 2, when all the lines are older than those", [[300, 1, 0, 1, 0], [180, 4, 3, 7, 2]], { "2h": null, "8h": "1.5" }],
+];
+for (const [what, figures, means] of PRINTED) {
+  test(`balance.ts prints ${what}, without a damaged line`, async (t) => {
+    const before = Date.now();
+    const lines = linesAt(before, figures);
+    const said = await printed(t, (file) => writeFileSync(file, `${textOfLines(lines)}{"time":"20`));
+    const level = { level: "off", most: 0, ends: null }; // As for a hive that never had one set.
+    const either = [before, Date.now()].map((now) => ({ "2h": balanceChart(lines, now, "2h"), "8h": balanceChart(lines, now, "8h"), level })); // Another minute may have begun meanwhile.
+    assert.ok(either.some((one) => isDeepStrictEqual(one, said)), JSON.stringify(said));
+    assert.deepEqual({ "2h": said["2h"]?.mean ?? null, "8h": said["8h"]?.mean ?? null }, means);
+  });
+}
+
+for (const [what, fill] of [
+  ["no file", () => {}],
+  ["only a line older than the 8 hours", (file: string) => writeFileSync(file, textOfLines(linesAt(Date.now(), [[600, 1, 0, 1, 0]])))],
+] as const) {
+  test(`balance.ts prints null with ${what}`, async (t) => assert.equal(await printed(t, fill), null));
+}
 
 test("balance.ts prints why the file can't be read", async (t) => {
   const { problem } = await printed(t, (file) => mkdirSync(file)); // Which no one can read as a file.
@@ -62,7 +78,7 @@ const barsOf = (before: number, tips: string[]) => [
   { ownBusy: 25, ownIdle: 50, rentedBusy: 0, rentedIdle: 25, waiting: 0, tip: tips[3] },
 ];
 const MARKS = ["+4", "+2", "0", "−2", "−4"];
-/** What balance.ts prints: the chart of each view, whose figures and times differ, and the level. */
+/** What balance.ts prints: the chart of each view, whose bars, times, mean and waiting time differ, and the level. */
 const SAID = {
   "2h": { bars: barsOf(116, TIPS["2h"]), marks: MARKS, times: ["11:51", "12:21", "12:51", "13:21", "now"], rented: 1, mean: "0.9", waited: 12 },
   "8h": { bars: barsOf(92, TIPS["8h"]), marks: MARKS, times: ["06:05", "08:05", "10:05", "12:05", "now"], rented: 1, mean: "0.6", waited: 135 },
@@ -111,7 +127,7 @@ const chartTexts = (view: View, mean: string, waited: string): [text: string, co
   ...switchOf(view), ...[...MARKS, ...SAID[view].times].map((text): [string, string] => [text, "dim"]), ...SCALER,
 ];
 const UNREADABLE = says({ problem: "EACCES: permission denied" });
-/** Each row is how balance.ts ended, the view that shows, and all that the tile says then, with the colour of each, but for the switch where there is no chart. */
+/** Each row is how balance.ts ended, the view that shows, and all that the tile says then, the switch with it, with the colour of each. */
 const DRAWN: [what: string, said: object, view: View, texts: [text: string, color: string][]][] = [
   ["there is a chart", says(SAID), "2h", chartTexts("2h", "/ 0.9", "12 min")],
   ["there is a chart", says(SAID), "8h", chartTexts("8h", "/ 0.6", "135 min")],
@@ -155,9 +171,22 @@ function isMarked(choice: any): boolean {
   return false;
 }
 
-test("the Test balance tile shows the last 2 hours first, and a click on the choice of its switch that isn't marked shows the other view at once, with no read", async (t) => {
+test("the Test balance tile shows the last 2 hours when Herdr starts, before any click on its switch", async () => {
+  fakeHerdr();
+  newWorld({ layout: layoutOf("hive-v3") });
+  const file: string = "../../herdr/mods/hive/balance.js?as-herdr-starts"; // Loaded anew, since the other tests click the switch of the one that main.js has.
+  const { BalanceTile } = await import(file);
+  const start = context();
+  const fresh = new BalanceTile(start);
+  world.reads.shift()(says(SAID));
+  await new Promise(setImmediate);
+  const { texts } = drawn(fresh.draw(THEME, false, 480, 220, context()));
+  assert.deepEqual(texts.map(({ text, color }) => [text, color]), chartTexts("2h", "/ 0.9", "12 min"));
+});
+
+test("a click on the choice of the Test balance tile's switch that isn't marked shows the other view at once, with no read, and one on the marked choice does nothing", async (t) => {
   const { see, answer, side, show, start } = await tile();
-  show(t, "2h"); // Which does nothing, but for having it put back after the test.
+  show(t, "2h"); // It starts from there, whatever another test left, and is put back there.
   await answer(says(SAID));
   const [asked, drawnAgain] = [world.asked.length, start.later.notified];
   /** Which view the tile shows, by its switch, its figures and its bars. */

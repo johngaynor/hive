@@ -95,7 +95,7 @@ async function take() {
 }
 
 export class BalanceTile {
-  /** What balance.ts last said, with the chart of each view, which is null when there is no line of the 8 hours, and undefined before the first read. */
+  /** What balance.ts last said: the chart of each view, or null for one with no line of its hours, and the level. It is null as a whole when there is no line of the 8 hours, `{ problem }` when they can't be read, and undefined before the first read. */
   data = undefined;
   busy = false;
   /** Whether hive-v3 was on when last looked. */
@@ -158,7 +158,7 @@ export class BalanceTile {
 
 /** The moment at which the samples are drawn. */
 const SAMPLED = 1000 * MINUTE;
-/** What `take` gives at SAMPLED with that level, and in that view a line for each bar for which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others. */
+/** That level and the chart of that view alone at SAMPLED, in the form in which `take` gives both views', with a line for each bar for which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others. */
 function sampleOf(view, isKept, level) {
   const { period, count } = VIEWS[view];
   const lines = Array.from({ length: count }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * period).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11 }));
@@ -176,7 +176,7 @@ const SAMPLES = [
   ["8h", sampleOf("8h", (i) => i < 5, { level: "moderate", most: 8, ends: null }), { busy: true, why: null }],
   ["8h", sampleOf("8h", (i) => i < 5, { level: "off", most: 0, ends: null }), { busy: false, why: "The level can't be saved to /Users/you/.hive/dispatcher/rent-level: EACCES: permission denied" }],
   ["2h", sampleOf("2h", (i) => i > 0 && i < 12, { level: "moderate", most: 8, ends: null })],
-  ["2h", { "2h": null, "8h": null, level: null }],
+  ["2h", { ...sampleOf("8h", (i) => i > 30, { level: "moderate", most: 8, ends: null }), "2h": null }],
 ];
 
 export function samples(t) {
