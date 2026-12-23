@@ -386,7 +386,7 @@ echo 100.101.102.103 > ~/.hive/address
 Until you do, it listens on `127.0.0.1` alone, so no other machine can reach it, and it says so at its start, with how to name an address. Other machines then reach it only by that address, and it refuses a connection to any other one of the computer. It says at its start which address that is. Name an address of a network that encrypts what crosses it, as Tailscale does. An address on a network that you don't trust doesn't help, since the token and your code would still cross that as plain HTTP.
 
 - **Start each worker with that address,** as in `hive worker 100.101.102.103`. A name such as `mac.local` may lead to another address of the computer, which refuses it.
-- **Nothing changes on the computer itself.** The dispatcher also listens on `127.0.0.1`, which no other machine can reach, for `hive test`, its own worker, the watch and the Herdr panel there.
+- **Nothing changes on the computer itself.** The dispatcher also listens on `127.0.0.1`, which no other machine can reach, for `hive test`, its own worker, the watch and the Herdr panel there. It takes the name of its own worker, `this Mac`, from this computer alone, also when another one has the right token.
 - **The dispatcher doesn't start without the address.** When the computer doesn't have it just then, such as while Tailscale is off, or when the file has something that isn't an IP address, such as a name, it says so and ends. It never listens on every network instead.
 
 Remove the file, or empty it, and start the dispatcher again, to have it listen on `127.0.0.1` alone, where no other machine reaches it.
