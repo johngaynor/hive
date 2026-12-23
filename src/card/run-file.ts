@@ -7,7 +7,7 @@
 // run, and takes no run that differs from its record.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { HiveError } from "../error.ts";
@@ -96,8 +96,18 @@ function recordedOf(file: string): string[] | null {
   try {
     return recorded(record);
   } catch (error) {
-    throw new ChangedRun(`hive can't tell whether the run in ${file} is as it saved it, so this card can't go on, since its record ${record} can't be read. ${(error as Error).message}. Let hive read the record, and go on with the card if the run is as hive saved it. If the run is there and right as it is, you can delete the record instead, and go on with the card. Otherwise, start the card again once its worktree and branch, and then the record, are gone.`);
+    throw new ChangedRun(`hive can't tell whether the run in ${file} is as it saved it, so this card can't go on, since its record ${record} can't be read. ${(error as Error).message}. ${unreadAdvice(path.dirname(record))}`);
   }
+}
+
+/** What to do about a record in the folder `records` that can't be read. While hive can't open that folder or write in it, no record there can be deleted and no card started, so only putting the folder right helps. */
+function unreadAdvice(records: string): string {
+  try {
+    accessSync(`${records}/.`, constants.W_OK | constants.X_OK); // With the dot, a file in the folder's place fails too.
+  } catch {
+    return `Put the folder ${records} right first, such as what is in its place, or who may open it and write in it, since hive needs that for every card. Then go on with the card, if the run is as hive saved it.`;
+  }
+  return "Let hive read the record, and go on with the card if the run is as hive saved it. If the run is there and right as it is, you can delete the record instead, and go on with the card. Otherwise, start the card again once its worktree and branch, and then the record, are gone.";
 }
 
 /**
