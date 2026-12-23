@@ -16,7 +16,7 @@ Anonymous pages:                             1000000.
 Pages stored in compressor:                   900000.
 Pages occupied by compressor:                 160720.
 `;
-const sysctl = (level: number) => `kern.memorystatus_vm_pressure_level: ${level}\nvm.swapusage: total = 2048.00M  used = 1536.00M  free = 512.00M  (encrypted)\n`;
+const sysctl = (level: number) => `kern.memorystatus_vm_pressure_level: ${level}\n`;
 
 test("the processors' use is the share of the time between two readings, with no split into user and sys", () => {
   assert.equal(usedBetween({ user: 1000, sys: 500, idle: 9000 }, { user: 1300, sys: 600, idle: 9600 }), 40);

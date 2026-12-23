@@ -906,14 +906,14 @@ function unknown(problem) {
   return { linear: { problem }, admin: { problem }, apiKeys: { problem }, telegram: { problem } };
 }
 
-/** What is said of the API spend this month, as `spend` is in Settings, or null for no line. That is the spend of the API key that hive's agents are billed to when spend.ts names one, and else the organization's. `now` is when it is drawn. */
-export function spendLine(spend, now = Date.now()) {
+/** What is said of the API spend this month, as `spend` is in Settings, or null for no line. That is the spend of the API key that hive's agents are billed to when spend.ts names one, and else the organization's. */
+export function spendLine(spend) {
   if (spend === null) return null;
   if (spend.reading) return { text: "Reading the API spend this month…", bad: false };
   if (spend.problem !== undefined) return { text: `hive can't show the API spend this month: ${spend.problem}`, bad: true };
   const { cents, refreshedAt, used } = spend.spend;
   const at = refreshedAt === null ? NaN : Date.parse(refreshedAt);
-  const hours = Math.floor((now - at) / 3_600_000);
+  const hours = Math.floor((Date.now() - at) / 3_600_000);
   const age = Number.isNaN(at) ? "" : `, as of ${hours < 1 ? "under 1h" : `${hours}h`} ago`;
   if (spend.key !== undefined) {
     // The credit is the organization's, so it only says where the period starts.
