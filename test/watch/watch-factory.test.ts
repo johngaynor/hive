@@ -5,11 +5,12 @@ import path from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { lockRun, readRun, saveRun, savedAt } from "../../src/card/run-file.ts";
-import type { Run } from "../../src/card/run-types.ts";
+import type { Handoff, Run } from "../../src/card/run-types.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
 import { pass } from "../../src/watch/watch.ts";
 import { readImports } from "../../src/factory/imports.ts";
 import { sharedDefault, strict } from "../factory/imports-shared.ts";
+import { nested } from "../factory/nested-shared.ts";
 import { unfetchShipped } from "../factory/shipped-shared.ts";
 import { DEFAULT, commands, copyOfFactory, newRun } from "../fake-claude.ts";
 import { asks } from "../fake-cli.ts";
@@ -69,6 +70,31 @@ test("a card whose factory has come to expand to one without its step stays as i
   await idle(watch);
   wentOn(readRun(folder)!, factory);
 });
+
+/** Each row is where a card stands as its factory, whose steps were all beside each other, comes to have some inside its step ship, and whether the card goes on. */
+const MOVED: [what: string, handoffs: Handoff[], goesOn: boolean][] = [
+  ["at a step that is inside another now goes on there", [handoff("triage", "build")], true],
+  ["at a step that has steps inside it now stays as it was", [handoff("triage", "ship")], false],
+];
+for (const [what, handoffs, goesOn] of MOVED) {
+  test(`a card ${what}`, async (t) => {
+    const { folder, calls, watch } = watched(t, handoffs, [asks]);
+    const factory = nested(copyOfFactory(t), "blueprint: { worker: lead, start: { to: triage }, stages: { triage: { worker: lead, prompt: Triage it., to: build }, build: { worker: lead, prompt: Build it., to: ship }, ship: { worker: lead, prompt: Ship it., to: end } } }\n");
+    saveRun({ ...readRun(folder)!, factory, byWatch: true });
+    nested(factory);
+    const before = readFileSync(runFile(folder), "utf8");
+    const [status] = await pass(watch);
+    await idle(watch);
+    if (goesOn) {
+      assert.match(status!.text, /^build is running, since /);
+      assert.deepEqual(readRun(folder)!.handoffs.map(({ step }) => step), ["triage", "build"]);
+    } else {
+      assert.deepEqual([status!.text, status!.needsYou], ["Nested has no step ship any more, so this run can't go on. Start it again.", true]);
+      assert.equal(readFileSync(runFile(folder), "utf8"), before);
+    }
+    assert.equal(calls().length, goesOn ? 1 : 0);
+  });
+}
 
 test("the list says what a card that a hive runs does by what its factory has come to expand to, or why that can't be expanded, and leaves its run as it was", async (t) => {
   const { folder, watch, factory } = extendedSince(t);

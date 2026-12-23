@@ -50,7 +50,7 @@ export function routines(): string[] {
  * or with `fetch` false, is a problem.
  */
 export function readOwnRoutine(folder: string, { fetch = true }: { fetch?: boolean } = {}): Routine {
-  const plain = expanded(folder, { fetch });
+  const plain = expanded(folder, { fetch, ofRoutine: true });
   try {
     return { ...readRoutine(plain), name: path.basename(folder) };
   } catch (error) {
