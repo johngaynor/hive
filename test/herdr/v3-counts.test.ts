@@ -8,6 +8,8 @@ import { test } from "node:test";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
 const V3 = JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", "herdr/layouts/hive-v3.json"), "utf8"));
+/** The node `id` in `node`, or undefined. */
+const find = (node: any, id: string): any => (node.id === id ? node : (node.children ?? []).map((kid: any) => find(kid, id)).find(Boolean));
 
 type Ended = { code: number; stdout: string; stderr: string };
 const says = (data: object | null): Ended => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
@@ -108,7 +110,7 @@ for (const [waiting, bar, words] of WAITS) {
 test("in hive-v3, the head row has the same counts while Compute shows, and goes on with what is read then", async (t) => {
   const { draw, tick, rounds } = await v3({}, { ...ZERO, "cards.ts": [cardsOf(CARDS)] });
   world.answer = (what: string, asked: any) => {
-    if (what === "layout.select") world.layout.children[0].children.find(({ id }: any) => id === asked.stack).active = asked.child;
+    if (what === "layout.select") find(world.layout, asked.stack).active = asked.child;
   };
   const pick = (view: string) => draw("views").ids.get(`v3-view-${view}`).click({}, context());
   t.after(() => pick("overview")); // The mod keeps the choice for as long as it runs.

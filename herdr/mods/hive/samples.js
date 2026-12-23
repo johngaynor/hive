@@ -8,7 +8,7 @@ import { CHECKED } from "./checked.js";
 import { samples as allSpacesSamples } from "./all-spaces.js";
 import { samples as askSamples } from "./ask-dialog.js";
 import { samples as autoscalerTileSamples } from "./autoscaler-tile.js";
-import { samples as balanceSamples, shortSamples as balanceShortSamples } from "./balance.js";
+import { samples as balanceSamples, moreSamples as balanceMoreSamples } from "./balance.js";
 import { samples as barSamples } from "./bar.js";
 import { samples as cardTimelineTileSamples } from "./card-timeline-tile.js";
 import { samples as chatSamples } from "./chat.js";
@@ -76,7 +76,7 @@ export const GROUPS = {
   stands: standsSamples,
   "test-runs": runsTileSamples,
   balance: balanceSamples,
-  "balance-short": balanceShortSamples,
+  "balance-more": balanceMoreSamples,
   "mac-tile": macTileSamples,
   pipeline: pipelineTileSamples,
   "card-timeline": cardTimelineTileSamples,
