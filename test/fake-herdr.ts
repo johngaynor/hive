@@ -11,7 +11,7 @@ export const world: any = {};
 
 /** Starts a test with nothing read or kept, in the space s1, with a window that can be seen, in full screen. `more` is what differs. */
 export function newWorld(more: object = {}): void {
-  Object.assign(world, { reads: [], asked: [], hcs: [], hcEnds: null, written: [], unwritable: null, runs: [], answer: null, sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, layouts: ["hive", "hive-v2", "hive-v3"], posted: [], props: null, visible: true, fullscreen: true, zoom: 1, elements: 0, calls: 0 }, more);
+  Object.assign(world, { reads: [], asked: [], hcs: [], hcEnds: null, written: [], unwritable: null, runs: [], answer: null, sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, layouts: ["hive", "hive-v3"], posted: [], props: null, visible: true, fullscreen: true, zoom: 1, elements: 0, calls: 0 }, more);
 }
 
 /** `method`, counted in `world.calls` each time it is called. */
