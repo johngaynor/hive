@@ -363,6 +363,21 @@ for (const [what, rule] of IDLE) {
   });
 }
 
+/** Each row is what the test-analysis routine is told of the shards in the history, and the rule that says so. */
+const SHARDS: [what: string, rule: RegExp][] = [
+  ["to leave every shard out of both headings on the history", /\bFor this heading and the next, leave out every line with `shard`/],
+  ["to count only from the first marked shard on, since an earlier line can be a shard with no mark", /When the history has a line with `shard`, also leave out every line whose `time` is before that of the first of those, since an earlier one can be a shard with no mark\./],
+  ["to report from which time it counted, and how many shards it left out", /Say under both headings from which time you counted, and how many lines with `shard` you left out\./],
+  ["to count all the lines when none is marked", /When no line has `shard`, count all the lines\b/],
+  ["to take the full runs from the lines that are left", /\n### The machines\n[^#]*\nTake the full runs that passed from the lines that are left: /],
+  ["to take the waits from the lines that are left", /\n### Waiting in line\n\nTake every line that is left, as under The machines, and that has `waited`\./],
+];
+for (const [what, rule] of SHARDS) {
+  test(`the test-analysis routine is told ${what}`, () => {
+    assert.match(readFactory(path.join(import.meta.dirname, "../../routines/test-analysis")).steps.analyse!.prompt, rule);
+  });
+}
+
 /** Each row is what the test-analysis routine is told of how a machine compares with the others, and the rule that says so. */
 const MACHINES: [what: string, rule: RegExp][] = [
   ["not to hold the medians of all of a machine's runs against another machine's", /\bDon't hold these medians of two machines against each other\b/],

@@ -62,7 +62,9 @@ A file is a finding when its median seconds are 20% or more of the median of the
 
 This and the next heading come from the history in `.hive-uses/uses.jsonl`, as you were told above, and not from your 3 runs. Say first how many lines it has, and the days of the first and the last.
 
-Take the full runs that passed: the lines with no `areas` and with `passed` true. Group them by `on`, where a line with no `on` ran on the computer that runs hive. For each machine, give how many such runs it has, the median of their `seconds`, and the median of their `cpu` over `seconds`, which is how many processors a run kept busy. Don't hold these medians of two machines against each other, since their runs can be from other days and of other numbers of tests.
+A line with `shard` is one part of a split run, and not a full run. For this heading and the next, leave out every line with `shard`. When the history has a line with `shard`, also leave out every line whose `time` is before that of the first of those, since an earlier one can be a shard with no mark. Say under both headings from which time you counted, and how many lines with `shard` you left out. When no line has `shard`, count all the lines.
+
+Take the full runs that passed from the lines that are left: those with no `areas` and with `passed` true. Group them by `on`, where a line with no `on` ran on the computer that runs hive. For each machine, give how many such runs it has, the median of their `seconds`, and the median of their `cpu` over `seconds`, which is how many processors a run kept busy. Don't hold these medians of two machines against each other, since their runs can be from other days and of other numbers of tests.
 
 Compare each of these runs only with its **peers**: the full runs that passed on other machines, that ended on the same UTC day, which is the date in `time`, and whose `tests` is within 10% of its own, with exactly 10% still counted. Leave a run with no `tests`, or with fewer than 3 peers, out of the comparison. The others are the **compared runs**.
 
@@ -74,7 +76,7 @@ Name each machine with fewer than 10 compared runs, with how many it has, also w
 
 ### Waiting in line
 
-Take every line of the history that has `waited`. Give how many, the share of them whose `waited` is 60 or more, and the median and the 90th percentile of `waited`. The 90th percentile is the lowest `waited` that 90% of those lines are at or under.
+Take every line that is left, as under The machines, and that has `waited`. Give how many, the share of them whose `waited` is 60 or more, and the median and the 90th percentile of `waited`. The 90th percentile is the lowest `waited` that 90% of those lines are at or under.
 
 It is a finding when that share is 10% or more. Its cost is the median of `waited` over the lines whose `waited` is 60 or more.
 
