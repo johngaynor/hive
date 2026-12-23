@@ -19,7 +19,7 @@ import { routineIn } from "../routine/routine-note.ts";
 import { AREA, takesAreas } from "./tests.ts";
 
 /** The file that lists what needs all the tests, the modules of each hive command and the helpers that start the CLI, by its path from the repo's root. */
-export const CHANGED_FILE = "test/changed.yaml";
+const CHANGED_FILE = "test/changed.yaml";
 
 /** The command line, which tests start as a process of its own. A change to it picks every test that starts it. */
 const CLI = "src/cli.ts";
@@ -34,7 +34,7 @@ const DOCS = "docs/";
 const DOCS_TEST = "test/docs.test.ts";
 
 /** What begins the line near the top of a test file that names the hive commands it starts, after which they come with commas between. */
-export const HEADER = "// Starts hive:";
+const HEADER = "// Starts hive:";
 
 /** What test/changed.yaml says: the files that need all the tests, the modules that handle each command, by its one or two words, and the helpers in test/ that start the CLI. */
 export interface Listed {
@@ -47,13 +47,13 @@ export interface Listed {
 const COMMAND = /^[a-z][\w-]*( [a-z][\w-]*)?$/;
 
 /** What hive test --changed runs: the areas, or none for all the tests, and what it says of that before it runs them. */
-export interface Picked {
+interface Picked {
   areas: string[];
   says: string;
 }
 
 /** A changed file, by its path from the repo's root, and whether it is gone. */
-export interface Change {
+interface Change {
   file: string;
   deleted: boolean;
 }
@@ -177,7 +177,7 @@ function isPaths(list: unknown): list is string[] {
 }
 
 /** The commands that the header of a test file's text names, with none for `// Starts hive: none`, or null when it has no header. The header is among the comment lines at its top. */
-export function headerOf(text: string): string[] | null {
+function headerOf(text: string): string[] | null {
   for (const line of text.split("\n")) {
     const trimmed = line.trim();
     if (trimmed === "") continue;
@@ -298,7 +298,7 @@ function placed(checkout: string, { file, deleted }: Change): string | null | un
 const IMPORT = /\b(?:import|export)\s[^"';]*?\bfrom\s*["'](\.\.?\/[^"']+)["']|\bimport\s*\(?\s*["'](\.\.?\/[^"']+)["']/g;
 
 /** The .ts and .js files under src/, herdr/ and test/, and for each that another one imports by a relative path, the files that import it. */
-export interface Walk {
+interface Walk {
   files: string[];
   importers: Map<string, Set<string>>;
 }

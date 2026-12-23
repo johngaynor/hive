@@ -11,7 +11,7 @@ import type { EventName } from "../card/events.ts";
 import { hiveFolder, save } from "../files.ts";
 
 /** Whether each event is sent when the file isn't there, or can't be told. A Record, so that the compiler checks that every event is here. */
-export const DEFAULTS: Record<EventName, boolean> = {
+const DEFAULTS: Record<EventName, boolean> = {
   "started": false,
   "needs-human": true,
   "failed": true,
@@ -26,12 +26,12 @@ export const DEFAULTS: Record<EventName, boolean> = {
 export const EVENT_NAMES = Object.keys(DEFAULTS) as EventName[];
 
 /** The file in which the user can say which events are sent, by hand. */
-export function notifyFile(): string {
+function notifyFile(): string {
   return path.join(homedir(), ".hive", "notify");
 }
 
 /** The events that are on, and why the file couldn't be followed, or null when it could. */
-export interface Switches {
+interface Switches {
   on: Set<EventName>;
   problem: string | null;
 }

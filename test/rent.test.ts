@@ -90,7 +90,11 @@ const NOW = 1_798_000_000;
 const STAND_IN = `#!/bin/bash
 me=\${0##*/} call="\${0##*/} $*"
 case $me in
-  id) if [ "$1" = -un ]; then echo ubuntu; else echo "$USER_ID"; fi; exit ;;
+  id)
+    if [ "$#" = 2 ]; then [ -e "$BOX/tests-user" ] && echo 1001; exit; fi # The tests' user, once that is there.
+    if [ "$1" = -un ]; then echo ubuntu; else echo "$USER_ID"; fi
+    exit
+    ;;
   uname) echo "$PROCESSOR"; exit ;;
   date) [ "$*" = +%s ] && echo "$NOW"; exit ;;
 esac
@@ -122,6 +126,11 @@ case $call in
   "sudo sh "*) [ "$(cat "$2")" = "the install script" ] && ln -s "$BOX/stand-in" "$BOX/bin/tailscale" ;;
   "sudo test -e /var/lib/tailscale/tailscaled.state") [ -e "$BOX/state" ] ;;
   "sudo rm -f /var/lib/tailscale/tailscaled.state") rm -f "$BOX/state" ;;
+  "sudo useradd "*) echo > "$BOX/tests-user" ;;
+  "sudo -n -u hive-tests sudo "*) exit 1 ;;
+  "sudo grep "*) [ -e "$BOX/etc/\${call##*/}" ] ;;
+  "sudo tee "*) cat >> "$BOX/etc/\${call##*/}" ;;
+  "sudo rm -f /etc/hive-tests-user") rm -f "$BOX/etc/hive-tests-user" ;;
   "sudo tailscale "* | "sudo snap "* | "sudo loginctl "* | "sudo systemctl "*) exec "$@" ;;
   "snap install "*) ln -s "$BOX/stand-in" "$BOX/bin/aws" ;;
   "tailscale up "*) file=\${2#--auth-key=file:}; cp -p "$file" "$BOX/key-given" ;;
@@ -135,7 +144,7 @@ function machine(t: TestContext, missing: string[] = []) {
   const box = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
   t.after(() => rmSync(box, { recursive: true, force: true }));
   const at = (...parts: string[]) => path.join(box, ...parts);
-  for (const folder of ["bin", "home", "run", "100% hive/bin"]) mkdirSync(at(folder), { recursive: true });
+  for (const folder of ["bin", "etc", "home", "run", "100% hive/bin"]) mkdirSync(at(folder), { recursive: true });
   cpSync(RENT, at("100% hive/rent"), { recursive: true });
   writeFileSync(at("stand-in"), STAND_IN, { mode: 0o755 });
   writeFileSync(at("os-release"), UBUNTU);
@@ -355,7 +364,25 @@ test("rent/boot.sh removes the file with the key also when it is stopped, and in
 
 const TESTS_STATE = "sudo test -e /var/lib/tailscale/tailscaled.state";
 const ASKS_STATUS = "tailscale status --json";
-const READY = [
+const MAKES_USER = "sudo useradd --create-home --user-group --shell /bin/bash hive-tests";
+const DENIES = ["/etc/cron.deny", "/etc/at.deny"].map((file) => [`sudo grep -qxF hive-tests ${file}`, `sudo tee -a ${file}`] as const);
+/** What the script calls for the tests' user, up to where it asks whether that one can use sudo, when `isNew` says that the user isn't there yet. */
+const asksUser = (isNew: boolean) => [
+  "sudo rm -f /etc/hive-tests-user",
+  ...(isNew ? [MAKES_USER] : []),
+  "sudo usermod --groups  hive-tests",
+  "sudo install -d -o ubuntu -m 711 /var/lib/hive-tests",
+  "sudo systemctl mask user@1001.service",
+  "systemctl mask user@1001.service",
+  ...DENIES.flatMap(([asks, adds]) => (isNew ? [asks, adds] : [asks])),
+  "sudo -n -u hive-tests true",
+  "sudo -n -u hive-tests sudo -n true",
+];
+/** All that it calls once the machine has what it installs. */
+const ready = (isNew: boolean) => [
+  ...asksUser(isNew),
+  "sudo tee /etc/hive-tests-user",
+  "sudo chmod 644 /etc/hive-tests-user",
   "sudo systemctl stop tailscaled",
   "systemctl stop tailscaled",
   "sudo rm -f /var/lib/tailscale/tailscaled.state",
@@ -377,8 +404,11 @@ test("rent/image.sh installs what is missing and has rent/boot.sh run at each bo
     "sudo sh <file>",
     "sudo snap install aws-cli --classic",
     "snap install aws-cli --classic",
-    ...READY,
+    ...ready(true),
   ]);
+  const inEtc = () => ["cron.deny", "at.deny", "hive-tests-user"].map((name) => readFileSync(at("etc", name), "utf8"));
+  assert.deepEqual(inEtc(), Array(3).fill("hive-tests\n"));
+  assert.equal(mode(at("home")) & 0o007, 0, "the tests' user can't enter the home folder of the worker's user");
   const unit = readFileSync(at("home/.config/systemd/user/hive.rent-boot.service"), "utf8");
   assert.equal(unit, `[Unit]
 Description=hive: has this rented machine take test runs
@@ -398,8 +428,18 @@ WantedBy=default.target
   writeFileSync(at("state"), ""); // As when Tailscale has run since, and nobody has joined it.
   const second = run("image.sh", { STATUS: '{\n  "BackendState": "NeedsLogin"\n}' });
   assert.deepEqual([second.status, second.stdout, second.stderr], [0, done, ""]);
-  assert.deepEqual(second.calls, ["sudo true", TESTS_STATE, ASKS_STATUS, ...READY]);
+  assert.deepEqual(second.calls, ["sudo true", TESTS_STATE, ASKS_STATUS, ...ready(false)]);
+  assert.deepEqual(inEtc(), Array(3).fill("hive-tests\n"));
   assert.deepEqual([existsSync(at("state")), mode(log)], [false, 0o600]);
+});
+
+test("rent/image.sh refuses when the tests' user can use sudo after all, and leaves no mark, also none from before", (t) => {
+  const { at, run } = machine(t);
+  writeFileSync(at("etc/hive-tests-user"), "hive-tests\n");
+  const { status, stdout, stderr, calls } = run("image.sh", { ANSWERS: "sudo -n -u hive-tests sudo*" });
+  assert.deepEqual([status, stdout.trim(), stderr], [1, "", "The tests' user hive-tests can use sudo on this machine, so tests could take it over. Look in /etc/sudoers and /etc/sudoers.d for what lets it, and run this again.\n"]);
+  assert.deepEqual(calls, ["sudo true", TESTS_STATE, ...asksUser(true)]);
+  assert.equal(existsSync(at("etc/hive-tests-user")), false);
 });
 
 const UBUNTU = "ID=ubuntu\nVERSION_ID=24.04\n";
@@ -419,7 +459,7 @@ for (const [what, release, user, processor, takes] of MACHINES) {
     if (release === null) rmSync(at("os-release"));
     else writeFileSync(at("os-release"), release);
     const { status, stderr, calls } = run("image.sh", { USER_ID: user, PROCESSOR: processor });
-    if (takes) assert.deepEqual([status, stderr, calls], [0, "", ["sudo true", TESTS_STATE, ...READY]]);
+    if (takes) assert.deepEqual([status, stderr, calls], [0, "", ["sudo true", TESTS_STATE, ...ready(true)]]);
     else assert.deepEqual([status, stderr, calls, readdirSync(at("home"))], [1, "This script gets Ubuntu 24.04 ready to become an image, for a user who isn't root.\n", [], []]);
   });
 }

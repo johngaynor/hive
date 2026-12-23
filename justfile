@@ -7,8 +7,9 @@ test *areas: setup
     npm run typecheck
     npm test -- {{areas}}
 
-# Show your cards in Herdr: link the hive panel and its layouts, hive and hive-v2, into its folder.
+# Show your cards in Herdr: link the hive panel and its layouts, hive, hive-v2 and hive-v3, into its folder.
 herdr home=(home_directory() / ".config/herdr-app"):
     ln -sfn "{{justfile_directory()}}/herdr/mods/hive" "{{home}}/mods/hive"
     ln -sfn "{{justfile_directory()}}/herdr/layouts/hive.json" "{{home}}/layouts/hive.json"
     ln -sfn "{{justfile_directory()}}/herdr/layouts/hive-v2.json" "{{home}}/layouts/hive-v2.json"
+    ln -sfn "{{justfile_directory()}}/herdr/layouts/hive-v3.json" "{{home}}/layouts/hive-v3.json"

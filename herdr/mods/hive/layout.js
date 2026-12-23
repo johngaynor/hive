@@ -21,6 +21,19 @@
 // It isn't kept with Vibe or Work: going to V2 keeps whichever of those was on,
 // and going back to Vibe or Work from V2 has Herdr switch to the layout hive, then
 // applies that choice there.
+//
+// The layout hive-v3 is a third layout file, and the buttons' fourth choice, V3. It
+// has no sidebar, so the space can't be changed in it: a head row with only the
+// buttons and the gear, and under it Chat on the left, below the tile Needs you, and
+// on the right the tiles Test runs and Test balance over Issues, This Mac and
+// Services. Chat and Issues are Vibe's, and the other tiles, which tile.js draws,
+// have only a title for now. hive tells it by a hidden empty row too, whose id is
+// hive-v3. It has none of the blocks that are hidden and shown here, no other view
+// and no terminals, so nothing is applied in it. You switch to it with a click on
+// V3 in any layout, which keeps the choice of Vibe or Work as going to V2 does, and
+// from it with a click on Vibe, Work or V2. What the word's view in the sidebar
+// reads for the other parts, the block at the left of the head row reads there, and
+// the limits of the Claude accounts too, which the Usage section reads in Vibe.
 import { layout, run, setShared, shared } from "herdr";
 import { find } from "./chat.js";
 import { openTerminals } from "./terminals.js";
@@ -34,32 +47,43 @@ const BLOCKS = {
   work: ["hive-work"],
 };
 /** The choices, and what the row's buttons call each. */
-export const LAYOUTS = { vibe: "Vibe", work: "Work" };
-/** What the buttons of the row offer: the two choices, and V2, the layout hive-v2. */
-export const CHOICES = { ...LAYOUTS, v2: "V2" };
+const LAYOUTS = { vibe: "Vibe", work: "Work" };
+/** What the buttons of the row offer: the two choices, V2, the layout hive-v2, and V3, the layout hive-v3. */
+export const CHOICES = { ...LAYOUTS, v2: "V2", v3: "V3" };
 /** The id of the hidden row that only the layout hive-v2 has. */
 const V2_MARK = "hive-v2";
+/** The id of the hidden row that only the layout hive-v3 has. */
+const V3_MARK = "hive-v3";
 
 /** Whether the layout hive-v2 is on: it has the row that only it has. */
 export function isV2() {
   return find(layout(), V2_MARK) !== null;
 }
 
-/** The layout on: v2, or else vibe or work. */
-export function layoutOn() {
-  return isV2() ? "v2" : layoutChoice();
+/** Whether the layout hive-v3 is on, as isV2 says it of hive-v2. */
+export function isV3() {
+  return find(layout(), V3_MARK) !== null;
 }
 
-/** Switches to `choice` of CHOICES, unless it is on. V2 has Herdr switch to hive-v2, keeps the choice of Vibe or Work, shows Vibe's sidebar and Work's body there, and opens the terminals. From V2, Vibe or Work is kept, Herdr switches to hive, and the choice is applied there, since the word's view, which is in both layouts, may not start again. */
+/** The layout on: v2 or v3, or else vibe or work. */
+export function layoutOn() {
+  return isV2() ? "v2" : isV3() ? "v3" : layoutChoice();
+}
+
+/** Switches to `choice` of CHOICES, unless it is on. V2 has Herdr switch to hive-v2, keeps the choice of Vibe or Work, shows Vibe's sidebar and Work's body there, and opens the terminals. V3 has Herdr switch to hive-v3, and keeps that choice too. From V2 or V3, Vibe or Work is kept, Herdr switches to hive, and the choice is applied there, since the word's view, which is in both hive and hive-v2, may not start again. */
 export async function switchLayout(choice) {
   if (!(choice in CHOICES) || choice === layoutOn()) return;
+  if (choice === "v3") {
+    await run("layout.switch", { name: "hive-v3" });
+    return;
+  }
   if (choice === "v2") {
     await run("layout.switch", { name: "hive-v2" });
     apply("v2");
     openTerminals();
     return;
   }
-  if (!isV2()) {
+  if (!isV2() && !isV3()) {
     setLayout(choice);
     return;
   }
@@ -70,13 +94,13 @@ export async function switchLayout(choice) {
 }
 
 /** vibe or work, as kept. With nothing chosen, it is vibe. */
-export function layoutChoice() {
+function layoutChoice() {
   return shared(KEY) === "work" ? "work" : "vibe";
 }
 
-/** Whether Work is on, with its sidebar: it is kept, and the layout isn't hive-v2, whose sidebar is Vibe's. */
+/** Whether Work is on, with its sidebar: it is kept, and the layout isn't hive-v2, whose sidebar is Vibe's, or hive-v3, which has none. */
 export function isWork() {
-  return layoutChoice() === "work" && !isV2();
+  return layoutOn() === "work";
 }
 
 /** Whether the body is Work's, with only the terminals: in Work, and in hive-v2. */
@@ -92,9 +116,9 @@ export function setLayout(choice) {
   openTerminals(); // Only in Work, and at once rather than at the next look.
 }
 
-/** Has Herdr hide the blocks of the other choice and show those of this one, or in hive-v2 those of V2. Work and V2 then show the terminals. Vibe leaves the view that shows as it is. */
+/** Has Herdr hide the blocks of the other choice and show those of this one, or in hive-v2 those of V2. Work and V2 then show the terminals. Vibe leaves the view that shows as it is. V3 has none of the blocks. */
 export function applyLayout() {
-  apply(isV2() ? "v2" : isWork() ? "work" : "vibe");
+  if (!isV3()) apply(layoutOn());
 }
 
 /** Has Herdr show the blocks of `on`, vibe or work, and hide those of the other. V2 shows Vibe's sidebar, with the middle and the side hidden as in Work. */

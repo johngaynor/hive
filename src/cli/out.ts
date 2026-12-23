@@ -70,7 +70,7 @@ function found(folder: string | null): string {
 }
 
 /** What checkout gives, or null where it would throw. */
-export function checkoutHere(): string | null {
+function checkoutHere(): string | null {
   try {
     return checkout();
   } catch (error) {

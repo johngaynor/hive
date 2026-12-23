@@ -18,7 +18,7 @@ import { hasOwnBranch, offBranch, ownBranch, worktreesOf, wrongWith } from "../g
 import type { OffBranch, Worktree } from "../git/worktree.ts";
 
 /** How a card stands once it is stopped. */
-export interface Stopped {
+interface Stopped {
   /** Whether it has been through all its steps, so that only its pull request is left. */
   atEnd: boolean;
   /** What is wrong with its run, which something other than hive changed or removed as the card ran, so that it can't go on, or null when nothing is. */

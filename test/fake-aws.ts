@@ -197,7 +197,7 @@ export interface Launching {
 }
 
 /** A try to launch a machine: the arguments of aws, and the dispatcher's tiers, its prices and the machines that are switched off and held as they were then. */
-export interface Launch {
+interface Launch {
   args: string;
   tiers: string;
   prices: string;
