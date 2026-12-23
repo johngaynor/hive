@@ -193,8 +193,27 @@ function folderOf(name: string): string {
 }
 
 /** Whether `folder` is that of an account, right in `~/.hive/accounts`. A `CLAUDE_CONFIG_DIR` that is one comes from a chat on that account, or another session there, and not from the user's own settings. */
-export function isAccountFolder(folder: string): boolean {
+function isAccountFolder(folder: string): boolean {
   return path.dirname(path.resolve(folder)) === path.dirname(folderOf("any"));
+}
+
+/** What hands the user's own `CLAUDE_CONFIG_DIR` on beside an account's folder, which takes its place. `claudeWith` in `herdr/mods/hive/chats.js` sets it for a chat, and inAccount for an agent. */
+const OWN_FOLDER = "HIVE_OWN_CLAUDE_CONFIG_DIR";
+
+/** The user's own `CLAUDE_CONFIG_DIR` by `env`, also in a chat or an agent's session on an account, or undefined when they have none. */
+export function ownClaudeFolder(env: NodeJS.ProcessEnv): string | undefined {
+  return [env.CLAUDE_CONFIG_DIR, env[OWN_FOLDER]].find((folder) => folder !== undefined && !isAccountFolder(folder));
+}
+
+/** `env` with Claude Code in the account's folder `folder`, and the user's own `CLAUDE_CONFIG_DIR`, if any, handed on beside it. When `folder` is null, it is in the user's own, or in its usual one when they have none, also when `env` is that of a chat on an account. */
+export function inAccount(env: NodeJS.ProcessEnv, folder: string | null): NodeJS.ProcessEnv {
+  const own = ownClaudeFolder(env);
+  const moved = { ...env };
+  delete moved.CLAUDE_CONFIG_DIR;
+  delete moved[OWN_FOLDER];
+  if (folder !== null) moved.CLAUDE_CONFIG_DIR = folder;
+  if (own !== undefined) moved[folder === null ? "CLAUDE_CONFIG_DIR" : OWN_FOLDER] = own;
+  return moved;
 }
 
 /** Whether `name` can only be that of a folder right in `~/.hive/accounts`. */

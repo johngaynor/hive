@@ -149,35 +149,40 @@ const ACCOUNTS = path.join(process.env.HOME!, ".hive/accounts");
 const SECOND = path.join(ACCOUNTS, "second");
 const WORK = path.join(ACCOUNTS, "my work");
 
-/** Each row is a step that starts after the one above it: what ~/.hive/account has then, or null when it isn't there, what ~/.hive/billing has, the CLAUDE_CONFIG_DIR of hive's own environment, and the one that the agent gets, or null when it gets none. */
-const ON_ACCOUNT: [account: string | null, billing: string | null, own: string | undefined, gets: string | null][] = [
+/** Each row is a step that starts after the one above it: what ~/.hive/account has then, or null when it isn't there, what ~/.hive/billing has, the CLAUDE_CONFIG_DIR of hive's own environment, the one that the agent gets, or null when it gets none, the user's own that a chat on an account handed on beside its folder, if any, and the user's own that the agent is handed on beside an account's folder, if any. */
+const ON_ACCOUNT: [account: string | null, billing: string | null, own: string | undefined, gets: string | null, handed?: string, handsOn?: string][] = [
   [null, null, undefined, null],
   [null, null, "/own", "/own"],
   ["", null, "/own", "/own"],
   ["\n", "subscription", undefined, null],
-  ["second\n", null, "/own", SECOND],
+  ["second\n", null, "/own", SECOND, undefined, "/own"],
   ["my work", "subscription", undefined, WORK],
   ["second", "api", "/own", "/own"],
   ["../nope", "api", undefined, null],
   [null, null, SECOND, null],
   [null, null, `${SECOND}/`, null],
-  ["", "subscription", SECOND, null],
   ["second", "api", SECOND, null],
   ["my work", null, SECOND, WORK],
   [null, null, `${ACCOUNTS}-own`, `${ACCOUNTS}-own`],
+  [null, null, SECOND, "/own", "/own"],
+  ["second", "api", SECOND, "/own", "/own"],
+  ["my work", null, SECOND, WORK, "/own", "/own"],
+  [null, null, SECOND, null, WORK],
 ];
 
 test("each step runs on the account that ~/.hive/account names as it starts, whatever sign-in hive's own environment has, also that of a chat on another account, and in API mode the file isn't read", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
   fakeKeychain(t, API_KEY);
   for (const name of TOKENS) setEnv(t, name, "a-token");
-  for (const [i, [account, billing, own, gets]] of ON_ACCOUNT.entries()) {
+  for (const [i, [account, billing, own, gets, handed, handsOn]] of ON_ACCOUNT.entries()) {
     setAccount(t, account, "second", "my work");
     setBilling(t, billing);
     setEnv(t, "CLAUDE_CONFIG_DIR", own);
+    setEnv(t, "HIVE_OWN_CLAUDE_CONFIG_DIR", handed);
     await runStep(factory, factory.steps.plan!, newRun("A card", claude.folder));
-    const { configDir, tokens } = claude.calls()[i]!;
+    const { configDir, ownConfigDir, tokens } = claude.calls()[i]!;
     assert.equal(configDir, gets, `row ${i}`);
+    assert.equal(ownConfigDir, handsOn ?? null, `row ${i}: the tests that the agent runs couldn't tell what to hide`);
     assert.deepEqual(tokens, gets === SECOND || gets === WORK ? [] : TOKENS, `row ${i}: Claude Code would go by a token and not by the folder's sign-in`);
   }
 });

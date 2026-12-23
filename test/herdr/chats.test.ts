@@ -93,7 +93,7 @@ for (const [what, env, profile, security, key, asked, prompt, about, first, acco
     const fake = (name: string, script: string) => writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
     // Of a token or a key it notes only the name, when it is set, since the shell's own files may set a real one, and a failed test prints what was noted.
     const kept = ["HIVE_TELEGRAM_TOKEN", "ANTHROPIC_API_KEY", "HIVE_CHAT_ACCOUNT", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"].map((name) => `\${${name}+${name} }`).join("");
-    fake("claude", `printf '%s\\0' "\${LINEAR_API_KEY-unset}" "\${HIVE_CHAT-unset}" "$@" > "$HOME/claude"; printf '%s' "${kept}\${CLAUDE_CONFIG_DIR-unset}" > "$HOME/kept"`);
+    fake("claude", `printf '%s\\0' "\${LINEAR_API_KEY-unset}" "\${HIVE_CHAT-unset}" "$@" > "$HOME/claude"; printf '%s' "${kept}\${CLAUDE_CONFIG_DIR-unset} \${HIVE_OWN_CLAUDE_CONFIG_DIR-unset}" > "$HOME/kept"`);
     fake("sleep", ""); // So that no row waits for the second that the terminal outlives Claude.
     if (security !== null) fake("security", `echo asked > "$HOME/asked"\n${security}`);
     // A login shell on macOS puts the system's folders first, and the real keychain with them.
@@ -113,8 +113,9 @@ for (const [what, env, profile, security, key, asked, prompt, about, first, acco
     const whole = [prompt, about].filter(Boolean).join("\n\n");
     const added = whole ? [`--append-system-prompt=${whole}`] : [];
     assert.deepEqual(readFileSync(path.join(home, "claude"), "utf8").split("\0").slice(0, -1), [key, "1", "--permission-mode=auto", ...added, ...(first ? [first] : [])]);
-    const signIn = folder ?? (profile === SIGNS_IN ? "CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN /own" : "unset");
-    assert.equal(readFileSync(path.join(home, "kept"), "utf8"), signIn, "no chat gets the Telegram token or an ANTHROPIC_API_KEY, and one on an account's folder gets no token either");
+    const own = profile === SIGNS_IN;
+    const signIn = folder !== null ? `${folder} ${own ? "/own" : "unset"}` : own ? "CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN /own unset" : "unset unset";
+    assert.equal(readFileSync(path.join(home, "kept"), "utf8"), signIn, "no chat gets the Telegram token or an ANTHROPIC_API_KEY, and one on an account's folder gets no token either, and hands your own CLAUDE_CONFIG_DIR on to hive under another name");
     assert.equal(existsSync(path.join(home, "asked")), asked);
     assert.ok(output.includes(ENDED));
     assert.doesNotMatch(output, /lin_api|security/); // It can have other lines, such as that sh has no terminal.
@@ -124,27 +125,29 @@ for (const [what, env, profile, security, key, asked, prompt, about, first, acco
 /** What a file in ~/.hive is when it can't be read. */
 const A_FOLDER = { isFolder: true };
 /** Each row is what ~/.hive/billing and ~/.hive/account have, each null when it isn't there, and what chat-account.ts then gives: the name of the folder in ~/.hive/accounts that a new chat runs on, null for claude's own sign-in, or why no chat may start. */
-const CHOSEN: [what: string, billing: string | null, account: string | null | typeof A_FOLDER, gives: string | null | RegExp][] = [
+const CHOSEN: [what: string, billing: string | null | typeof A_FOLDER, account: string | null | typeof A_FOLDER, gives: string | null | RegExp][] = [
   ["with nothing set up", null, null, null],
   ["with nothing in ~/.hive/account", "subscription\n", "\n", null],
   ["with an account chosen", null, "second\n", "second"],
   ["with an account chosen, and Subscription mode too", "subscription\n", "second\n", "second"],
   ["in API mode with an account chosen", "api\n", "second\n", null],
-  ["in API mode with an account whose folder is missing", "api\n", "nope\n", null],
   ["in API mode with a path in ~/.hive/account", "api\n", "../x\n", null],
   ["with an account whose folder is missing", null, "nope\n", /\.hive\/account names an account that has no folder here, ~\/\.hive\/accounts\/nope\. [^\n]*\n {2}CLAUDE_CONFIG_DIR=~\/\.hive\/accounts\/nope claude auth login\n$/],
   ["with a path in ~/.hive/account", null, "/tmp\n", /\.hive\/account has something other than the name of a folder in it/],
   ["with an account that can't be read", null, A_FOLDER, /can't be read from \/.*\.hive\/account: EISDIR/],
   ["with something else in ~/.hive/billing", "sk-ant-secret\n", "second\n", /\.hive\/billing has neither api nor subscription in it/],
+  ["with ~/.hive/billing that can't be read", A_FOLDER, "second\n", /can't be read from \/.*\.hive\/billing: EISDIR/],
 ];
 for (const [what, billing, account, gives] of CHOSEN) {
   test(`${what}, chat-account.ts ${gives === null ? "gives a new chat no folder" : typeof gives === "string" ? "gives a new chat that account's folder" : "says why no chat may start"}, and asks for no key`, (t) => {
     const home = mkdtempSync(path.join(tmpdir(), "hive-"));
     t.after(() => rmSync(home, { recursive: true }));
     mkdirSync(path.join(home, ".hive/accounts/second"), { recursive: true });
-    if (billing !== null) writeFileSync(path.join(home, ".hive/billing"), billing);
-    if (account === A_FOLDER) mkdirSync(path.join(home, ".hive/account"));
-    else if (typeof account === "string") writeFileSync(path.join(home, ".hive/account"), account);
+    for (const [name, has] of [["billing", billing], ["account", account]] as const) {
+      const file = path.join(home, ".hive", name);
+      if (typeof has === "string") writeFileSync(file, has);
+      else if (has !== null) mkdirSync(file);
+    }
     writeFileSync(path.join(home, "security"), '#!/bin/sh\necho asked > "$HOME/asked"\necho sk-ant-keychain\n', { mode: 0o755 });
 
     const { status, stdout, stderr } = spawnSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/chat-account.ts")], { encoding: "utf8", env: { HOME: home, PATH: home } });
@@ -189,16 +192,16 @@ const PRESSES: [what: string, ends: object, about: string][] = [
   ["starts anyway when cards.ts fails", { code: 1, stdout: "", stderr: "Error: no node\n" }, ""],
   ["starts anyway when cards.ts gives what isn't JSON", { code: 0, stdout: "{", stderr: "" }, ""],
 ];
-/** The page in the space's folder that Start a chat is on, and what presses that, with how the reads of `cards.ts` and of `chat-account.ts` end. */
+/** The page in the space's folder that Start a chat is on, and what presses that, or another button that starts a chat, with how the reads of `cards.ts` and of `chat-account.ts` end. */
 async function startPage() {
   newWorld({ spaces: [{ id: "s1", name: "acme", active: true, folder: SPACE, tabs: [] }] });
   fakeHerdr();
   const { NoChat }: any = await import("../../herdr/mods/hive/chat.js");
   const page = new NoChat();
-  const press = async (cards: object, account: object) => {
+  const press = async (cards: object, account: object, on = page, button = "chat-start") => {
     const cx = context();
     world.asked = [];
-    read(page.draw(THEME)).ids.get("chat-start").click({}, cx);
+    read(on.draw(THEME)).ids.get(button).click({}, cx);
     cx.open = false;
     assert.deepEqual(world.asked, [["node", ["/home/herdr/mods/hive/cards.ts", SPACE], { timeout: 10_000 }], ["node", ["/home/herdr/mods/hive/chat-account.ts"], { timeout: 10_000 }]]);
     for (const ends of [cards, account]) world.reads.shift()(ends);
@@ -223,10 +226,18 @@ for (const [what, ends, about] of PRESSES) {
 
 test("each chat starts on the account that is chosen by then, and one that runs is left as it is", async () => {
   const { press } = await startPage();
+  const { ChatHead }: any = await import("../../herdr/mods/hive/chat.js");
+  const head = new ChatHead(context());
   const folders = ["/Users/jo/.hive/accounts/second", "/Users/jo/.hive/accounts/third", null];
-  for (const folder of folders) await press(PRESSES[0]![1], onAccount(folder));
-  assert.deepEqual(world.hcs, folders.map((folder) => started(ONE_REPO, folder)));
-  assert.deepEqual(world.runs, [], "nothing is asked of the chats that run");
+  for (const [i, folder] of folders.entries()) {
+    const running = Array.from({ length: i }, (_, n) => terminal(`t${n + 1}`, { created_ms: n, labels: { [LABEL]: SPACE } }));
+    world.terminals = running;
+    world.hcEnds = { code: 0, stdout: JSON.stringify({ address: `t${i + 1}` }), stderr: "" };
+    // With a chat running, the + beside the row of chats starts another.
+    await (i === 0 ? press(PRESSES[0]![1], onAccount(folder)) : press(PRESSES[0]![1], onAccount(folder), head, "chat-add"));
+    assert.deepEqual(world.hcs.at(-1), started(ONE_REPO, folder));
+    assert.deepEqual([world.hcs.length, world.runs], [i + 1, []], `nothing is asked of the ${running.length} chats that run`);
+  }
 });
 
 const NO_FOLDER = "/Users/jo/.hive/account names an account that has no folder here, ~/.hive/accounts/nope. Name another one there, or sign in to it with:\n  CLAUDE_CONFIG_DIR=~/.hive/accounts/nope claude auth login";
@@ -234,6 +245,7 @@ const NO_FOLDER = "/Users/jo/.hive/account names an account that has no folder h
 const UNTOLD: [what: string, ends: object, why: string][] = [
   ["the account's folder is missing", { code: 1, stdout: "", stderr: `${NO_FOLDER}\n` }, NO_FOLDER],
   ["chat-account.ts fails with no word of why", { code: 7, stdout: "", stderr: "" }, "node ended with 7"],
+  ["chat-account.ts ends well but prints nothing", { code: 0, stdout: "", stderr: "" }, "Unexpected end of JSON input"],
   ["node can't be run", Promise.reject(new Error("no node")), "no node"],
 ];
 for (const [, ends] of UNTOLD) if (ends instanceof Promise) ends.catch(() => {}); // It is only awaited in its test.
