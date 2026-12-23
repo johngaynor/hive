@@ -94,7 +94,7 @@ test("in Vibe, with too little room for the row of tabs, the tabs that are words
   const inside = (part: any) => [...drawn(part).ids.keys()].filter((id) => typeof id === "string");
   const tabs = drawn(row).ids.get("view-tabs");
   assert.ok(tabs !== undefined, "the words are in a box of their own");
-  assert.deepEqual(inside(tabs), ["view-tabs", "view-dashboard", "view-space", "view-services-tab", "view-rented"]);
+  assert.deepEqual(inside(tabs), ["view-tabs", "view-dashboard", "view-space", "view-rented"]);
   assert.deepEqual([tabs.leastWide, tabs.scrollsX, "fixed" in tabs], [0, true, false]);
   const end = row.kids.at(-1);
   assert.deepEqual(inside(end), [...BUTTONS, "view-routines", "view-machines", "view-factories","view-work", "view-pixel", "view-settings"]);
