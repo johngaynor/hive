@@ -270,8 +270,8 @@ test("when the spaces can't be read, the paired chat and the notifier's output a
     await until("the answer is sent", () => sentOf(telegram).length === 1);
     const said = textOf(sentOf(telegram)[0]!);
     assert.match(said, /^hive can't read your spaces, so it can't brief you on your cards: EACCES: permission denied, scandir '.*\/repos'$/);
+    assert.equal(await notifier.stop(), 130); // Before its output is read, since that can arrive here after the message is in what the fake was asked. Once it has stopped, all of it has.
     assert.ok(notifier.said().includes(said), notifier.said());
-    assert.equal(await notifier.stop(), 130);
   } finally {
     chmodSync(repos, 0o755); // So that the space can be cleared away.
   }
