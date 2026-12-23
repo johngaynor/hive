@@ -110,24 +110,44 @@ test("when a sub-issue can't be started, the watch says why, starts the others, 
   assert.deepEqual([said.length, calls().length, besidesStatuses(requests).length], before, "nothing is tried, and Linear is asked only for statuses");
 });
 
-test("a sub-issue that Linear says someone other than the owner of hive's key made isn't started, and the watch says why", async (t) => {
-  const { checkout, watch, said, calls, go } = chain(t, [NEXT], { claude: [slicing, asks] });
-  const inner = globalThis.fetch;
-  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-    const response = await inner(url, init);
-    const { query, variables } = JSON.parse(init.body as string) as { query: string; variables: Record<string, string> };
-    if (!query.includes("history(") || variables.id !== "LAB-14") return response;
-    const { data } = (await response.json()) as { data: { issue: object } };
-    return new Response(JSON.stringify({ data: { ...data, issue: { ...data.issue, history: all([]), creator: { id: SOMEONE } } } }));
+const OTHERS = "someone other than the owner of hive's Linear key moved it to Todo or made it there";
+const NO_START = "after LAB-13 was broken down, since it is in no status that the watch starts an issue in, so start it with hive run";
+
+/** Each row is a sub-issue that nothing blocks, what Linear's answer on its history has in place of the usual, the watch's line on it, and its note in the Watch tab. */
+const LEFT: [what: string, answer: object, line: string, did: string][] = [
+  [
+    "that Linear says someone other than the owner of hive's key made",
+    { history: all([]), creator: { id: SOMEONE } },
+    `hive didn't start LAB-14, since ${OTHERS}. Only that owner starts it: move it to Todo with that account, or start it with hive run: https://linear.app/acme/issue/LAB-14`,
+    `LAB-14: Not started, since ${OTHERS}`,
+  ],
+  [
+    "in the backlog, as in a team with no status to do,",
+    { history: all([]), state: { name: "Backlog", type: "backlog" } },
+    `hive didn't start LAB-14 ${NO_START}: https://linear.app/acme/issue/LAB-14`,
+    `LAB-14: Not started ${NO_START}`,
+  ],
+];
+
+for (const [what, answer, line, did] of LEFT) {
+  test(`a sub-issue ${what} isn't started, and the watch says why`, async (t) => {
+    const { checkout, watch, said, calls, go } = chain(t, [NEXT], { claude: [slicing, asks] });
+    const inner = globalThis.fetch;
+    t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+      const response = await inner(url, init);
+      const { query, variables } = JSON.parse(init.body as string) as { query: string; variables: Record<string, string> };
+      if (!query.includes("history(") || variables.id !== "LAB-14") return response;
+      const { data } = (await response.json()) as { data: { issue: object } };
+      return new Response(JSON.stringify({ data: { ...data, issue: { ...data.issue, ...answer } } }));
+    });
+    await pass(watch);
+    await go();
+    assert.ok(said.includes(line), said.join("\n"));
+    assert.deepEqual(didFor(checkout, "LAB-14"), [did]);
+    assert.deepEqual(worktreesOf(checkout).worktrees, []);
+    assert.equal(calls().length, 1, "only the step that broke the card down ran");
   });
-  await pass(watch);
-  await go();
-  const why = "someone other than the owner of hive's Linear key moved it to Todo or made it there";
-  assert.ok(said.includes(`hive didn't start LAB-14, since ${why}. Only that owner starts it: move it to Todo with that account, or start it with hive run: https://linear.app/acme/issue/LAB-14`), said.join("\n"));
-  assert.deepEqual(didFor(checkout, "LAB-14"), [`LAB-14: Not started, since ${why}`]);
-  assert.deepEqual(worktreesOf(checkout).worktrees, []);
-  assert.equal(calls().length, 1, "only the step that broke the card down ran");
-});
+}
 
 test("in a repo that is in no space by then, the watch breaks a card down and clears it away, and says why it starts no sub-issue", async (t) => {
   const { checkout, watch, said, calls, changes, go } = chain(t, [NEXT], { claude: [slicingApart, asks] });

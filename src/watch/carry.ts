@@ -260,7 +260,9 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
  * of hive's key put it in its status, by a move or by making it there. Why one
  * isn't started for that is said once, whatever led to it, and one that someone
  * else put there is noted, by when it was last changed, `updatedAt`, so that
- * startTodo doesn't read it again until it changes. It is here with carryOn,
+ * startTodo doesn't read it again until it changes. One that is in no status
+ * that the watch starts an issue in is left alone too, and nothing is said of
+ * one that has left Todo since the list was read. It is here with carryOn,
  * since each calls the other.
  */
 async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" | "from">, issue: IssueName & { parked?: string | null; readsLabels?: boolean; updatedAt?: string }, cause: Cause, halted: () => Promise<boolean>, stop?: AbortSignal): Promise<"started" | "left" | "halted"> {
@@ -301,7 +303,11 @@ async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" |
       leaveIssue(watch, issue, cause, `it is in ${issue.parked}: ${free}, and a move to Todo starts it`);
       return "left";
     }
-    if (put === null) return "left"; // It has left its status meanwhile, and what it went to says what becomes of it.
+    // It has left its status meanwhile. Or it is a sub-issue that was never in one to start in, as in a team with no status to do.
+    if (put === null) {
+      if (!once) leaveIssue(watch, issue, cause, "it is in no status that the watch starts an issue in, so start it with hive run");
+      return "left";
+    }
     if (put !== "unchecked" && put.by !== "owner") {
       notOwners(watch, issue, put);
       return "left";

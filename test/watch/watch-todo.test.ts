@@ -484,6 +484,15 @@ test("when who put an issue in Todo can't be read, the watch doesn't start it, s
   assert.equal(histories(asked()).length, 3);
 });
 
+test("an issue that the list has in Todo, and that has left it by the time that its history is read, is left with no line", async (t) => {
+  const { checkout, watch, said } = todoRepo(t);
+  const { asked } = fakeTodo(t, [{ told: { ...FREE, state: "backlog" } }]);
+  await pass(watch);
+  await idle(watch);
+  assert.equal(histories(asked()).length, 1);
+  assert.deepEqual([said, didFor(checkout, "LAB-5"), worktreesOf(checkout).worktrees], [[], [], []]);
+});
+
 /** The group Space, as the whole workspace's. */
 const WORKSPACE_GROUP: InLinear = { id: "group-all", name: "Space", isGroup: true };
 /** The line that the watch says when it made `label`, the space's by default, and its group too when `group` is so. */
