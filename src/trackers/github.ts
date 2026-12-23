@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { HiveError } from "../error.ts";
 import { checkPlace } from "../git/place.ts";
 import { hasLine } from "./tracker.ts";
-import type { ClosedAs, Issue, IssueName, Tracker } from "./tracker.ts";
+import type { ClosedAs, Issue, IssueName, PutThere, Tracker } from "./tracker.ts";
 
 export const github: Tracker = {
   example: "https://github.com/acme/api/issues/12",
@@ -61,6 +61,11 @@ export const github: Tracker = {
   async close(issue) {
     gh(`close ${issue.name}`, CAN_CHANGE, ...graphql(CLOSE, { issue: issue.id }));
   },
+  goesBy: "text",
+  whoPutThere(link) {
+    const at = partsOf(link);
+    return at && writerOf(at.number, ...at.repo);
+  },
   async dependents({ id, name }) {
     const found: Dependents["nodes"] = [];
     let after: string | undefined; // The first page has no cursor.
@@ -102,6 +107,15 @@ ${NAME}
 fragment blockers on Issue { blockedBy(first: 50) { nodes { ...name } } }`;
 const REASON = `query ($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) { issue(number: $number) { stateReason } }
+}`;
+/** Who wrote an issue, who was the last to edit its text, and when, which is null when no one has. A change of its title isn't an edit. */
+const WRITER = `query ($owner: String!, $repo: String!, $number: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $repo) {
+    issueOrPullRequest(number: $number) {
+      ... on Issue { viewerDidAuthor author { login } editor { login } lastEditedAt }
+    }
+  }
 }`;
 /** One page of the issues that an issue blocks: the first page, or the one after the cursor `after`. */
 const DEPENDENTS = `query ($id: ID!, $after: String) {
@@ -170,6 +184,12 @@ interface Whole extends Blocked {
   parent: (Blocked & { body: string }) | null;
   subIssues: { nodes: Blocked[] };
 }
+interface Written {
+  viewerDidAuthor: boolean;
+  author: { login: string } | null;
+  editor: { login: string } | null;
+  lastEditedAt: string | null;
+}
 /** One page of the issues that an issue blocks, and where the next one goes on from. */
 interface Dependents {
   nodes: (Name & { repository: { id: string } })[];
@@ -209,6 +229,20 @@ async function closedAs(number: string, ...repo: string[]): Promise<ClosedAs> {
   const answer = gh("read why the issue is closed", CAN_SEE, ...graphql(REASON), ...repo, "-F", `number=${number}`);
   const { issue } = (JSON.parse(answer) as { data: { repository: { issue: { stateReason: string | null } } } }).data.repository;
   return issue.stateReason === "COMPLETED" ? "done" : "dropped";
+}
+
+/**
+ * Who wrote the issue `number`, in the repo that the arguments `repo` tell gh of,
+ * or, when that is the account that gh is signed in as, who was the last to edit
+ * its text. GitHub names no one whose account is gone.
+ */
+async function writerOf(number: string, ...repo: string[]): Promise<PutThere> {
+  const answer = gh(`read who wrote #${number} and who edited it last`, CAN_SEE, ...graphql(WRITER), ...repo, "-F", `number=${number}`);
+  const { viewer, repository } = (JSON.parse(answer) as { data: { viewer: { login: string }; repository: { issueOrPullRequest: Written } } }).data;
+  const { viewerDidAuthor, author, editor, lastEditedAt } = repository.issueOrPullRequest;
+  if (!viewerDidAuthor) return { by: author === null ? "unnamed" : "other", did: "wrote" };
+  if (lastEditedAt === null) return { by: "owner", did: "wrote" };
+  return { by: editor === null ? "unnamed" : editor.login === viewer.login ? "owner" : "other", did: "edited" };
 }
 
 /** Reads the issue `number` of the repo that the arguments `repo` tell gh of. */
