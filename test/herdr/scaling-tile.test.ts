@@ -268,11 +268,12 @@ test("the Scaling trends tile has 5 parts of 9 above its middle line, a mark and
   assert.deepEqual(ids.get("scaling-ticks").kids.map((tick: any) => its(tick,"atLeft", "padLeft", "atRight")), [["0%", 4, null], ["50%", 4, null], [null, null, 0]], "each is 4 right of its line, as in the design, but for the last, which would be cut off there");
 });
 
-test("the Scaling trends tile's grid is 456 wide at the right of the chart, with its marks over the hours they name, and its cells are orange by how many runs waited, or faint, and say their figures under the pointer", async () => {
+test("the Scaling trends tile's grid is 456 wide at the right of the chart, after a line, with its marks over the hours they name, and its cells are orange by how many runs waited, or faint, and say their figures under the pointer", async () => {
   const { see, answer } = await tile();
   await answer(says(CHARTS));
   const { ids } = see();
-  const [chart, grid] = ids.get("scaling-parts").kids;
+  const { apart, grows, kids: [chart, divider, grid] } = ids.get("scaling-parts");
+  assert.deepEqual([apart, grows, ...its(divider, "fixed", "wide", "fill")], [18, true, true, 1, "border"], "a line stands between the two, down to the tile's end, with 18 on each side");
   assert.deepEqual([its(chart, "grows", "leastWide"), its(grid, "elementId", "fixed", "wide")], [[true, 0], ["scaling-waits", true, 456]]);
   const [beside, ...marks] = ids.get("scaling-waits-marks").kids;
   const rows = ids.get("scaling-waits-rows").kids;

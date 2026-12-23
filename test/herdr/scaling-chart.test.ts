@@ -147,7 +147,8 @@ const GRIDS: [what: string, range: Range, lines: Line[], cells: Record<string, R
   ["0 for an hour in which no run waited, which isn't one with no line", WEEK, [waits(22, 9, 0, 0), waits(22, 10, 0, 1)], { "Tue 22": { 9: 0, 10: 1 } }],
   ["only 0 when no run waited at all", MONTH, [waits(22, 9, 0, 0)], { Tue: { 9: 0 } }],
   ["nothing from before its first day, nor from after now", WEEK, [waits(15, 23, 59, 9, 59), waits(16, 0, 0, 1), waits(22, 14, 4, 9)], { "Wed 16": { 0: 1 } }],
-  ["nothing from before the 30 times 24 hours, nor from after now", MONTH, [waits(-8, 14, 2, 9, 59), waits(-8, 14, 3, 1), waits(22, 14, 4, 9)], { Sun: { 14: 1 } }],
+  ["nothing from before the 30 times 24 hours, nor from after now", MONTH, [waits(-8, 13, 0, 9), waits(-8, 14, 2, 9, 59), waits(-8, 14, 3, 1), waits(22, 9, 0, 2), waits(22, 14, 4, 9)], { Tue: { 9: 1 }, Sun: { 14: 0.65 } }],
+  ["its rows with a line of just 24 hours ago", DAY, [waits(21, 14, 3, 1)], { "Mon 21": { 14: 1 } }],
   ["no cell with a line when the only ones are of before its first day", WEEK, [waits(15, 14, 3, 1)], {}],
   ["no rows with no line", WEEK, [], null],
   ["no rows with only lines of before and after the 24 hours", DAY, [waits(21, 14, 2, 1), waits(22, 14, 4, 1)], null],
@@ -175,8 +176,18 @@ for (const [range, days] of [[DAY, ["Thu 17", "Tue 22"]], [WEEK, ["Thu 17", "Tue
   });
 }
 
-test("the grid of when runs wait has one cell for an hour that the clock has twice", (t) => {
-  setEnv(t, "TZ", "America/New_York");
-  const lines = ["2026-11-01T05:31:00Z", "2026-11-01T06:31:00Z"].map((time, i) => ({ time, own: 1, rented: 0, running: 0, waiting: 1 + 2 * i }));
-  assert.deepEqual(tipsOf(lines, Date.parse("2026-11-01T06:33:00Z"), WEEK), ["Sun 1 01:00 · 2.0 runs waiting on average"]);
-});
+const TO_NOVEMBER = ["Mon 26", "Tue 27", "Wed 28", "Thu 29", "Fri 30", "Sat 31", "Sun 1"];
+/** Each row is now, the lines as when each is of and how many runs waited, the names of the grid's rows at 7 days in New York, and what pointing at the cells that have a line says, up to the mean. */
+const NEW_YORK: [what: string, now: string, lines: [time: string, waiting: number][], names: string[], tips: string[]][] = [
+  ["one cell for an hour that the clock has twice", "2026-11-01T06:33:00Z", [["2026-11-01T05:31:00Z", 1], ["2026-11-01T06:31:00Z", 3]], TO_NOVEMBER, ["Sun 1 01:00 · 2.0"]],
+  ["a row for each day, late on a day with an hour more", "2026-11-02T04:30:00Z", [["2026-10-26T05:00:00Z", 1]], TO_NOVEMBER, ["Mon 26 01:00 · 1.0"]],
+  ["nothing of the day a month before that has the name of one of its rows", "2027-03-16T18:03:00Z", [["2027-02-16T14:00:00Z", 9], ["2027-03-16T13:00:00Z", 1]], ["Wed 10", "Thu 11", "Fri 12", "Sat 13", "Sun 14", "Mon 15", "Tue 16"], ["Tue 16 09:00 · 1.0"]],
+];
+for (const [what, now, lines, names, tips] of NEW_YORK) {
+  test(`the grid of when runs wait has ${what}`, (t) => {
+    setEnv(t, "TZ", "America/New_York");
+    const all = lines.map(([time, waiting]) => ({ time, own: 1, rented: 0, running: 0, waiting }));
+    assert.deepEqual(waitsGrid(all, Date.parse(now), WEEK)!.map(({ name }) => name), names);
+    assert.deepEqual(tipsOf(all, Date.parse(now), WEEK), tips.map((tip) => `${tip} runs waiting on average`));
+  });
+}

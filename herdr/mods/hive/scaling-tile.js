@@ -44,7 +44,7 @@ const IDLE = 0.5;
 const TICK_GAP = 4;
 /** A time that starts after this much of the chart's width, in percent, has its name end at the right edge, or that would be cut off. */
 const LATE = 95;
-/** The room between the parts of the tile, as in the design. */
+/** The room on each side of the line between two parts of the tile, as in the design. */
 const PARTS_GAP = 18;
 /** The grid as in the design: its width, that of the names of its rows, the height of a cell, how round its corners are, and the gap between cells. */
 const GRID = 456;
@@ -133,8 +133,10 @@ function tile(t, id, data, range, pick) {
       .child(div().flex_none().text_size(11).child(range))
       .child(div().flex_1())
       .child(choices(t, id, range, pick)))
-    .child(h_flex().id(`${id}-parts`).flex_none().w_full().gap(PARTS_GAP).items_start()
+    // They take the height that is left, so that the line between them goes down to the tile's end.
+    .child(h_flex().id(`${id}-parts`).flex_1().min_h(0).w_full().gap(PARTS_GAP).items_stretch()
       .child(v_flex().flex_1().min_w(0).gap(GAP).children(chartPart(t, id, data, range)))
+      .child(div().flex_none().w(1).bg(t.border))
       .child(gridPart(t, `${id}-waits`, data, range)));
 }
 
