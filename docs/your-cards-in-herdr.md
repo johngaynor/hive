@@ -25,11 +25,14 @@ A figure that isn't known is a dash, such as `– tests`: before the first read,
 
 - **An icon,** a computer for one of yours and a cloud for a rented one, and the machine's name, shortened as in the bottom bar at Thin. Your Mac has the name you gave it, or `Mac`. Point at the name for the whole of it.
 - **Its state,** with a light: `Running`, `Idle`, `Lost`, in red, for one that can't be reached or can't run the tests, or `Off`, greyed.
+- **CPU and Memory,** how much of each is in use, as a bar and a percentage, both orange from 75% and red from 90%. They are a dash beside an empty bar for a machine with no reading, such as one that is lost.
 - **What it runs,** with its shard, such as `1/3`, when it has one, or for how long it has been idle, such as `idle 6m`. For one that is lost it says why, in red, cut short to fit. Point at it for the whole of it. One that is off has a dash.
 - **Up,** for how long a rented machine has been up, such as `38m` or `1h 12m`. It is a dash for yours, and for a rented one that isn't connected.
 - **Per hour,** the price of a rented machine, such as `$0.17`, and a dash for yours.
 
-Fleet goes by what the tile Test runs reads every 2 seconds, also while Compute shows. Before the first read it says `Looking…`, and when the dispatcher can't say how its machines stand, it says why, in red. With no dispatcher it has only your Mac, and says that none is running and how to have other machines run tests. When the file with the prices can't be read, a rented machine that isn't connected shows under Yours. So does one that you gave back, as Lost, for as long as the dispatcher still lists it, since it has no price any more.
+Fleet reads the CPU and memory itself, this Mac's and those of the other machines over SSH. It does so as Compute comes on and then every 5 seconds, whether or not the bottom bar shows, but only while Compute shows and Herdr's window can be seen. It shows the others' new figures once all of them have answered, so while one is slow they come later, after up to half a minute, and this Mac's still come every 5 seconds. A read that fails leaves a dash. So does a pause in the reads, as when you were in another view or the Mac slept, until the next read ends, so an old figure never shows. Memory goes by how much is in use alone, so it can have another colour than in the bottom bar, which goes by how macOS finds the pressure on a Mac's memory.
+
+For all else Fleet goes by what the tile Test runs reads every 2 seconds, also while Compute shows. Before the first read it says `Looking…`, and when the dispatcher can't say how its machines stand, it says why, in red. With no dispatcher it has only your Mac, and says that none is running and how to have other machines run tests. When the file with the prices can't be read, a rented machine that isn't connected shows under Yours. So does one that you gave back, as Lost, for as long as the dispatcher still lists it, since it has no price any more.
 
 **Autoscaler** in hive-v3's Compute says at its top how hive [rents machines by itself](rented-machines.md#let-hive-rent-by-itself) now:
 

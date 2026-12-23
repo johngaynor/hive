@@ -35,7 +35,8 @@
 // none, the tile Test runs. How busy they are the
 // bar reads itself, only while it shows Machines and the window can be seen: this
 // computer with reading.ts every two seconds, and the other machines over SSH, with
-// macs.ts, every five seconds, in both layouts, since nothing else asks them.
+// macs.ts, every five seconds, in both layouts. The tile Fleet of hive-v3 reads them
+// too, for itself, and the two share a run of macs.ts that goes on.
 //
 // Wi-Fi is this Mac's, which wifi-reads.js reads with wifi.ts every five seconds,
 // only while the bar shows the widget and the window can be seen. Each time it
@@ -248,7 +249,7 @@ export class BarSection {
     });
   }
 
-  /** The other machines, in both layouts, since nothing else asks them. */
+  /** The other machines, in both layouts, since nothing else shares their readings. */
   ask(cx) {
     if (!this.readsMachines()) {
       dropReadings(); // As readHere does for this computer.

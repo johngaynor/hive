@@ -2,20 +2,21 @@
 // many machines there are and how they stand, what the rented ones cost for an hour,
 // and a row for each machine, the user's own first and then the rented ones.
 //
-// It reads nothing itself. The tile Test runs reads tests.ts every two seconds, also
-// while Compute shows, and tests.js shares what it says. That has all of Herdr drawn
+// It doesn't read how they stand. The tile Test runs reads tests.ts every two seconds,
+// also while Compute shows, and tests.js shares what it says. That has all of Herdr drawn
 // again when it changes, but not as time goes by, so the tile looks by itself whether
-// a time that it shows has changed. fleet.js works out what the rows say.
+// a time that it shows has changed. How busy the machines are it reads itself, every 5
+// seconds while Compute shows, with fleet-reads.js. fleet.js works out what the rows say.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, window } from "herdr";
+import { checking } from "herdr";
+import { FleetReads, READ_MS } from "./fleet-reads.js";
 import { fleetOf } from "./fleet.js";
 import { figure } from "./runs-tile.js";
 import { ALONE, hereName, light, machines, standing } from "./tests.js";
 import { frame } from "./tile.js";
-import { v3View } from "./v3-view.js";
 
-/** How often it looks whether a time has changed. */
+/** How often it looks whether a time has changed, or Compute has come on. */
 const LOOK_MS = 2000;
 const MONO = "JetBrains Mono";
 /** The sizes of the figures in its head row, as the design has them: the counts, and what the rented ones cost. */
@@ -25,6 +26,9 @@ const SUM = 16;
 const ICON = 15;
 const NAME = 66;
 const STATE = 74;
+const LOAD = 80;
+/** The bar in the columns CPU and Memory, beside the figure. */
+const TRACK = 46;
 const UP = 52;
 const PRICE = 58;
 const GAP = 10;
@@ -32,28 +36,40 @@ const GAP = 10;
 const BAR = 8;
 
 export class FleetTile {
-  /** The times that were last drawn. */
+  /** What `ownOf` gave of the rows that were last drawn. */
   drawn = "";
+  /** How busy the machines are. */
+  reads = new FleetReads((cx) => this.redraw(cx));
 
   constructor(cx) {
     if (checking()) return;
-    cx.timer.every(LOOK_MS, (cx) => this.look(cx));
+    cx.timer.every(LOOK_MS, (cx) => {
+      this.reads.look(cx, false);
+      this.redraw(cx);
+    });
+    cx.timer.every(READ_MS, (cx) => this.reads.look(cx, true));
+    this.reads.look(cx, false);
   }
 
-  look(cx) {
-    if (v3View() !== "compute" || window()?.visible === false) return;
-    if (timesOf(fleetOf(machines(), hereName(), Date.now())) !== this.drawn) cx.notify(); // A redraw draws the whole window again.
+  fleet() {
+    return fleetOf(machines(), hereName(), Date.now(), this.reads.now);
   }
 
-  draw(t) {
-    const fleet = fleetOf(machines(), hereName(), Date.now());
-    this.drawn = timesOf(fleet);
+  /** Has Herdr draw the tile again when it shows and would say something else. */
+  redraw(cx) {
+    if (this.reads.on && ownOf(this.fleet()) !== this.drawn) cx.notify(); // A redraw draws the whole window again.
+  }
+
+  draw(t, _narrow, _width, _height, cx) {
+    this.reads.look(cx, false); // It is also drawn while it doesn't show.
+    const fleet = this.fleet();
+    this.drawn = ownOf(fleet);
     return tile(t, standing(), fleet);
   }
 }
 
-/** All in the rows that changes as time goes by. */
-const timesOf = ({ sections }) => JSON.stringify(sections.map(({ rows }) => rows.map(({ runs, up }) => [runs, up])));
+/** All in the rows that changes without tests.js having Herdr draw again: what changes as time goes by, and the figures that the tile reads. */
+const ownOf = ({ sections }) => JSON.stringify(sections.map(({ rows }) => rows.map(({ runs, up, cpu, memory }) => [runs, up, cpu.text, memory.text])));
 
 /** The tile, for how the dispatcher stands, as `standing` of tests.js has it, and what fleetOf gives. */
 function tile(t, stands, { counts, sections }) {
@@ -74,6 +90,8 @@ function tile(t, stands, { counts, sections }) {
       .child(div().flex_none().w(ICON))
       .child(div().flex_none().w(NAME).child("Machine"))
       .child(div().flex_none().w(STATE).child("State"))
+      .child(div().flex_none().w(LOAD).child("CPU"))
+      .child(div().flex_none().w(LOAD).child("Memory"))
       .child(div().flex_1().min_w(0).child("Running"))
       .child(atRight(UP).child("Up"))
       .child(atRight(PRICE).child("Per hour")))
@@ -93,8 +111,17 @@ function head(t, key, title, note) {
     .when(note !== "", (el) => el.child(div().flex_none().child(note)));
 }
 
-/** A machine's row, as fleetOf gives it. All of one that is off is greyed, but for the price of a rented one, which it still costs. */
-function machine(t, id, isRented, { name, full, state, word, runs, shard, tip, up, price }) {
+/** How much of a machine's CPU or memory is in use, as a bar and the figure, in the design system's colours of a meter. With no reading the bar is empty, beside a dash. */
+function load(t, id, { text, share, level }, isOff) {
+  const past = { warning: t.blocked, critical: t.ansi1 }[level]; // Herdr has no name of its own for a warning. The colour of what needs you is the same orange.
+  return h_flex().id(id).flex_none().w(LOAD).gap(6).items_center()
+    .child(div().flex_none().w(TRACK).h(4).rounded(2).overflow_hidden().bg(t.surface)
+      .when(level !== "none", (el) => el.child(div().h_full().w(`${share}%`).rounded(2).bg(past ?? (isOff ? t.dim : t.accent)))))
+    .child(div().flex_none().font_family(MONO).text_size(11).text_color(past ?? (isOff || level === "none" ? t.dim : t.muted)).child(text));
+}
+
+/** A machine's row, as fleetOf gives it. All of one that is off is greyed, but for a CPU or memory past a limit and the price of a rented one, which it still costs. */
+function machine(t, id, isRented, { name, full, state, word, cpu, memory, runs, shard, tip, up, price }) {
   const isOff = state === "off";
   const color = { busy: t.accent, idle: t.foreground, unreachable: t.ansi1, off: t.dim }[state];
   const its = div().id(`${id}-runs`).min_w(0).truncate().tooltip(tip).text_color({ busy: t.foreground, idle: t.muted, unreachable: t.ansi1, off: t.dim }[state]);
@@ -105,6 +132,8 @@ function machine(t, id, isRented, { name, full, state, word, runs, shard, tip, u
     .child(h_flex().id(`${id}-state`).flex_none().w(STATE).gap(6).items_center().text_size(11).font_semibold().text_color(color)
       .child(light(t, { state }))
       .child(word))
+    .child(load(t, `${id}-cpu`, cpu, isOff))
+    .child(load(t, `${id}-memory`, memory, isOff))
     .child(h_flex().flex_1().min_w(0).gap(8).items_center()
       .child(state === "busy" ? its.font_semibold().child(runs) : its.text_size(11).child(runs))
       .when(shard !== "", (el) => el.child(div().id(`${id}-shard`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).tooltip(`Shard ${shard.replace("/", " of ")}`).child(shard))))
@@ -112,7 +141,7 @@ function machine(t, id, isRented, { name, full, state, word, runs, shard, tip, u
     .child(figure(PRICE, price, t.accent));
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, and a machine in each state, yours and rented. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, and a machine in each state, yours and rented, with a CPU and a memory at each level and with no reading. */
 const NOW = 1_000_000_000;
 const row = (name, state, more = {}) => ({ name, state, text: state, more: null, since: NOW - 360_000, ...more });
 const EACH = [
@@ -122,6 +151,11 @@ const EACH = [
   row("off", "off", { more: "switched off for test runs" }),
 ];
 const rented = EACH.map((row, i) => ({ ...row, name: `you@rent-${i + 8}`, rented: { price: 0.17, since: row.state === "unreachable" ? null : NOW - 4_320_000, cost: null } }));
+/** The other machines that aren't here have no reading. */
+const READINGS = {
+  here: { cpu: 34, memory: 44 },
+  others: { busy: { cpu: 88, memory: 61 }, idle: { cpu: 3, memory: 75 }, off: { cpu: 12, memory: 90 }, "you@rent-8": { cpu: 100, memory: 74 } },
+};
 const SAMPLES = [
   [null, []],
   [{ problem: "The dispatcher gave no answer in 5 seconds." }, []],
@@ -130,5 +164,5 @@ const SAMPLES = [
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([stands, rows], i) => div().id(`fleet-tile-sample-${i}`).h(i === SAMPLES.length - 1 ? 400 : 160).flex_none().child(tile(t, stands, fleetOf(rows, null, NOW))));
+  return SAMPLES.map(([stands, rows], i) => div().id(`fleet-tile-sample-${i}`).h(i === SAMPLES.length - 1 ? 400 : 160).flex_none().child(tile(t, stands, fleetOf(rows, null, NOW, READINGS))));
 }
