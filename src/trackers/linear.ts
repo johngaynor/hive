@@ -306,6 +306,7 @@ export const linear: Tracker = {
     const at = partsOf(link);
     return at && moverOf(at.id);
   },
+  goesBy: "status",
   whoPutThere(link) {
     const at = partsOf(link);
     return at && putterOf(at.id);
