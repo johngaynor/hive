@@ -21,9 +21,9 @@
 // click elsewhere can change that too.
 //
 // The layout hive-v3 has none of these views, but two of its own, Overview and Compute, as v3-view.js
-// has them. Its row, which is over the whole window, has at the left the word hive, the space
-// selector, which space-menu.js draws, and a switch between those two, and at the right the
-// layout buttons, with V3 lit, and the gear.
+// has them. Its row, which is over the whole window, has at the left the word hive with the
+// version of hive beside it, once that is read, the space selector, which space-menu.js draws,
+// and a switch between those two, and at the right the layout buttons, with V3 lit, and the gear.
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, run } from "herdr";
@@ -34,7 +34,7 @@ import { seen, sent, verdict } from "./seen.js";
 import { openSettings } from "./settings.js";
 import { activeName, spaceSelector } from "./space-menu.js";
 import { V3_VIEWS, applyV3View, pickV3View, v3View } from "./v3-view.js";
-import { WORD } from "./wordmark.js";
+import { WORD, pixelsOf, versionBeside } from "./wordmark.js";
 
 const STACK = "right-body";
 /** How wide the word hive is in the row of hive-v3. */
@@ -60,7 +60,7 @@ export class ViewsHead {
     const on = layoutOn();
     if (on === "v3") {
       applyV3View();
-      return bareHead(t, on, activeName(), v3View());
+      return bareHead(t, on, seen().version, activeName(), v3View());
     }
     const answered = new Set(Object.keys(sent()));
     const { cards = [], watch } = seen();
@@ -68,25 +68,36 @@ export class ViewsHead {
   }
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines count at each level, also while its icon is lit, and the row of hive-v3 with a space, with one whose name is too long for the selector, and with none active, and with each of its views shown. They are few, since the check stops a drawing that takes too long. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: each view shown, the Machines count at each level, also while its icon is lit, and the row of hive-v3 with a space, with one whose name is too long for the selector, and with none active, with each of its views shown, and with a version and with none. They are few, since the check stops a drawing that takes too long. */
 export function samples(t) {
   const none = { count: 0, level: "pending" };
   const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none]), ["routines", 0, none], ["machines", 0, { count: 2, level: "warning" }], ["factories", 0, none], ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
-  const v3 = [["api", "overview"], ["a-space-with-a-name-that-is-too-long-for-the-selector", "compute"], [null, "overview"]];
+  const v3 = [["10.23.456789", "api", "overview"], [null, "a-space-with-a-name-that-is-too-long-for-the-selector", "compute"], [null, null, "overview"]];
   return [
     ...states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines, "vibe"))),
-    ...v3.map(([space, view], i) => div().id(`views-sample-v3-layout-${i}`).h(40).flex_none().child(bareHead(t, "v3", space, view))),
+    ...v3.map(([version, space, view], i) => div().id(`views-sample-v3-layout-${i}`).h(40).flex_none().child(bareHead(t, "v3", version, space, view))),
   ];
 }
 
-/** The row of hive-v3: the word hive, the space selector, with `space` as the active space's name, or null, and the switch, with `view` lit, and at its end the layout buttons, with `on` lit, and the gear. */
-function bareHead(t, on, space, view) {
+/** The row of hive-v3: the word hive, with `version` beside it when there is one to draw, the space selector, with `space` as the active space's name, or null, and the switch, with `view` lit, and at its end the layout buttons, with `on` lit, and the gear. */
+function bareHead(t, on, version, space, view) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
-    .child(div().id("v3-logo").flex_none().child(image("mods/hive/hive.svg").w(LOGO).h(LOGO * WORD.height / WORD.width)))
+    .child(logo(version))
     .child(spaceSelector(t, space))
     .child(viewSwitch(t, view))
     .child(div().flex_1())
     .child(h_flex().flex_none().gap(4).child(layoutButtons(t, on)).child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
+}
+
+/** The word hive and, right of it, the version, as pixels. The version's box is as high as the word, and its digits stand at the bottom of it. With no version that `pixelsOf` can draw, there is only the word. */
+function logo(version) {
+  const height = LOGO * WORD.height / WORD.width;
+  const pixels = pixelsOf(version);
+  const word = h_flex().id("v3-logo").flex_none().gap(6).child(image("mods/hive/hive.svg").w(LOGO).h(height));
+  if (pixels === null) return word;
+  const { width, rectangles } = versionBeside(pixels, height);
+  return word.child(div().id("v3-version").relative().flex_none().w(width).h(height)
+    .children(rectangles.map((r) => div().absolute().left(r.left).top(r.top).w(r.width).h(r.height).bg(r.color))));
 }
 
 /** The switch between the views of hive-v3, which looks like the design system's Toggle: a side for each in one frame, the one that shows lit. A click on the lit one does nothing. */

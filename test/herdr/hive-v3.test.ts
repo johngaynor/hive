@@ -162,6 +162,48 @@ for (const kept of ["vibe", "work"]) {
   });
 }
 
+/** The ids in the row of V3 after those of the word and the version. */
+const AFTER_LOGO = ["space-selector", "space-selector-face", "v3-switch", ...SWITCH, ...BUTTONS, "view-settings"];
+
+test("in hive-v3, with the version 1.2.3 read, it stands 6 after the word hive, in pixels whose bottom is level with the word's", async () => {
+  start("hive-v3", "vibe");
+  world.kept["hive-seen"] = { version: "1.2.3" };
+  const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
+  const { pixelsOf, versionBeside } = await import("../../herdr/mods/hive/wordmark.js");
+  const row = new ViewsHead().draw(THEME);
+  const { ids } = drawn(row);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "v3-version", ...AFTER_LOGO]);
+  const [logo, selector, toggle, , end] = row.kids;
+  assert.deepEqual([row.kids.length, row.apart, logo.apart, logo.kids.length], [5, 16, 6, 2]);
+  const [picture, version] = logo.kids;
+  assert.deepEqual([picture.file, version.elementId], ["mods/hive/hive.svg", "v3-version"], "the word is first");
+  assert.deepEqual([logo, version, selector, toggle, end].map(({ fixed }) => fixed), [true, true, true, true, true], "which all stay whole");
+  assert.deepEqual([version.holds, version.wide, version.high], [true, 38, picture.high], "as high as the word, so that their bottoms are level");
+  const rectangles = version.kids.map((r: any) => ({ left: r.atLeft, top: r.atTop, width: r.wide, height: r.high, color: r.fill }));
+  assert.deepEqual(rectangles, versionBeside(pixelsOf("1.2.3")!, picture.high).rectangles);
+  assert.ok(version.kids.every((r: any) => r.apartFromFlow === true), "each is placed by its corner");
+  assert.equal(Math.min(...rectangles.map(({ top }: { top: number }) => top)), picture.high - 10);
+  assert.equal(Math.max(...rectangles.map(({ top, height }: { top: number; height: number }) => top + height)), picture.high);
+});
+
+/** Each row is what the panel has read when there is no version to draw. */
+const VERSIONLESS: [what: string, seen: object | undefined][] = [
+  ["nothing read yet", undefined],
+  ["a version that isn't known", { version: "unknown" }],
+];
+for (const [what, seen] of VERSIONLESS) {
+  test(`in hive-v3, with ${what}, only the word hive stands before the space selector`, async () => {
+    start("hive-v3", "vibe");
+    world.kept["hive-seen"] = seen;
+    const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
+    const row = new ViewsHead().draw(THEME);
+    assert.deepEqual([...drawn(row).ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", ...AFTER_LOGO]);
+    const [logo, selector] = row.kids;
+    assert.deepEqual([row.kids.length, row.apart, selector.elementId], [5, 16, "space-selector"]);
+    assert.deepEqual(logo.kids.map(({ file }: { file: string }) => file), ["mods/hive/hive.svg"]);
+  });
+}
+
 /** The head row of V3 or Vibe, drawn as the layout now is: its elements by id. */
 async function headRow(): Promise<Map<string, any>> {
   const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
