@@ -218,7 +218,7 @@ function notACard(t, { kind, name, text }) {
     .child(div().id(`need-text-${kind}-${name}`).text_color(t.muted).tooltip(text).child(text));
 }
 
-/** A box on the page, also for the Routines and Space tabs and the All spaces view. */
+/** A box on the page, also for the Routines tab, the All spaces view and the tile Space of V3. */
 export const panel = (t, id) => v_flex().id(id).flex_none().w_full().p(14).gap(10).rounded(8).border_1().border_color(t.border).bg(t.chrome);
 
 /** An answer that hive didn't get, with what it said, so that you can use it elsewhere. */
