@@ -2,7 +2,8 @@
 // runs, in ~/.hive/dispatcher/load.jsonl, such as
 // {"time":"2026-12-22T14:15:00.000Z","own":4,"rented":6,"running":6,"waiting":3}.
 // Only the dispatcher writes the file, and it keeps the last 30 days of it. The
-// Rented tab in Herdr draws its chart from it.
+// Rented tab in Herdr and hive-v3's tiles Test balance and Scaling trends draw their
+// charts from it.
 
 import { linesIn } from "../card/log.ts";
 import { read, writeOwn } from "../files.ts";

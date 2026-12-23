@@ -64,10 +64,10 @@ async function setTo(level) {
   }
 }
 
-/** What balance.ts says, or `{ problem }` when it couldn't be run. Old figures would pass for those now. */
-async function take() {
+/** What `script` says, such as balance.ts, or `{ problem }` when it couldn't be run. Old figures would pass for those now. scaling-tile.js has it too. */
+export async function take(script) {
   try {
-    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/balance.ts`]);
+    const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/${script}`]);
     if (code !== 0) throw new Error(stderr.split("\n").find((line) => line.includes("Error: "))?.split("Error: ")[1] ?? `node ended with ${code}`);
     return JSON.parse(stdout);
   } catch (error) {
@@ -105,7 +105,7 @@ export class BalanceTile {
     this.busy = true;
     const { sets } = this;
     cx.spawn(async (cx) => {
-      const data = await take();
+      const data = await take("balance.ts");
       if (sets !== this.sets) return; // The read that the set started goes on in its place.
       const isOver = this.set.why !== null && !followsSet && Boolean(data?.level);
       const isNew = JSON.stringify(data) !== JSON.stringify(this.data);
@@ -230,21 +230,23 @@ function captionOf(holds) {
  * The part of a bar in one half of the chart, from the middle up or down. It is as
  * wide as its share of the chart, and empty for one with no line, or with nothing on
  * that side. Each of its parts leaves 1 free on the side of the middle, so that the
- * line at zero shows and the parts don't touch, but always shows.
+ * line at zero shows and the parts don't touch, but always shows. `parts` has the key,
+ * the colour and, for one that isn't opaque, the opacity of each. scaling-tile.js has
+ * it too, as it has `place`.
  */
-function column(bar, isUp, parts) {
+export function column(bar, isUp, parts) {
   const box = div().flex_1().min_w(0);
   const its = bar === null ? [] : parts.filter(([key]) => bar[key] > 0);
   if (its.length === 0) return box;
   return box.h_full().pr(1).flex().when(isUp, (el) => el.flex_col_reverse()).when(!isUp, (el) => el.flex_col()).overflow_hidden()
-    .children(its.map(([key, color]) => {
+    .children(its.map(([key, color, alpha = 1]) => {
       const part = v_flex().flex_none().w_full().h(`${bar[key]}%`);
-      return (isUp ? part.pb(1) : part.pt(1)).child(div().flex_1().min_h(1).w_full().bg(color));
+      return (isUp ? part.pb(1) : part.pt(1)).child(div().flex_1().min_h(1).w_full().bg(color).opacity(alpha));
     }));
 }
 
 /** The place of a bar, which takes the pointer over the whole height of the chart, also at zero. One with no line says nothing. */
-function place(t, id, bar) {
+export function place(t, id, bar) {
   const box = div().id(id).flex_1().min_w(0);
   return bar === null ? box : box.h("100%").hover((s) => s.bg(t.hover)).tooltip(bar.tip);
 }
