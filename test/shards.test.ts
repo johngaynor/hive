@@ -31,11 +31,11 @@ test("each of hive's own test files has a line in test/times.txt, and one with n
   assert.deepEqual(unlisted(["test/a.test.ts", "test/b.test.ts"], new Map([["test/a.test.ts", 1]])), ["test/b.test.ts"]);
 });
 
-test("the workflow of hive's own pull requests runs every shard of the tests, and its check waits for them", () => {
+test("the workflow of hive's own pull requests and pushes to main runs every shard of the tests, and its check waits for them", () => {
   const file = ".github/workflows/tests.yml";
   const { on, jobs } = parse(readFileSync(path.join(import.meta.dirname, "..", file), "utf8"));
-  // Only the plain form, since a filter such as paths: would leave the tests out of some pull requests.
-  assert.equal(on, "pull_request", `${file} has to run on pull_request, with no filter, not on ${JSON.stringify(on)}`);
+  // Only these forms, since a filter such as paths: would leave the tests out of some pull requests, or of some commits on main.
+  assert.deepEqual(on, { pull_request: null, push: { branches: ["main"] } }, `${file} has to run on pull_request, with no filter, and on push to main alone, with no other filter, not on ${JSON.stringify(on)}`);
   const shards: string[] = jobs.shard.strategy.matrix.shard;
   assert.ok(shards.length > 0, `${file} lists no shards`);
   assert.deepEqual(shards, shardsOf(shards.length), `the list of shards in ${file} isn't whole, from 1/N to N/N with each there once: ${shards.join(", ")}`);

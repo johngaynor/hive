@@ -5,7 +5,7 @@ A software factory, built from scratch and kept as simple as it can be.
 It has two parts:
 
 - **The spec** says what the steps are, in plain [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec).
-  Each one is a folder in `factories/`. A step can have [steps of its own inside it](docs/the-factory-spec.md#steps-inside-a-step).
+  Each one is a folder in `factories/`. A step can have [steps inside it](docs/the-factory-spec.md#steps-inside-a-step).
 - **The engine** reads a spec, runs cards through it, and watches their pull requests.
   It knows nothing about any one spec, so it runs others too, such as [the docs factory](docs/the-docs-factory.md#the-docs-factory).
 
@@ -25,7 +25,7 @@ Or print its steps, the ways a card comes in and the edges between them as a Mer
 hive show factories/default --mermaid
 ```
 
-It prints a `flowchart LR`, one edge to a line, from `start((start))` to `done((end))`, with each edge's `when` as its label. Paste it into a ```` ```mermaid ```` block in a README, a pull request or an issue, wherever Markdown draws Mermaid, and the factory's flow is drawn there, with no drawing to keep by hand.
+It prints a `flowchart LR`, one edge to a line, from `start((start))` to `done((end))`, with each edge's `when` as its label. Paste it into a ```` ```mermaid ```` block in a README, a pull request or an issue, wherever Markdown draws Mermaid, and the factory's flow is drawn there.
 
 Put your repo in [a space](docs/spaces.md#spaces), which names the factory that its cards go through. Then run a card, from any checkout of the repo, or from [its space's folder](docs/spaces.md#spaces):
 
@@ -223,7 +223,8 @@ Each subject has a doc of its own in `docs/`:
 - [What an agent can do](docs/what-an-agent-can-do.md): what each step's agent may read, run and change.
 - [Designs on claude.ai](docs/designs-on-claude-ai.md): designs that a card, a repo or a space names.
 - [Local services](docs/local-services.md): the services that a repo's cards need, such as a database or its app.
-- [The factory spec](docs/the-factory-spec.md): the version of the Open Factory Spec that hive reads, its schemas, steps inside a step, what of it hive refuses, how a prompt declares parameters, how hive fetches what a factory imports, and what a factory can extend.
+- [The factory spec](docs/the-factory-spec.md): the version of the Open Factory Spec that hive reads, what of it hive refuses, a prompt's parameters, and what a factory can import and extend.
+- [The default factory](docs/the-default-factory.md): the steps that hive's own factory takes a card through, and the labels that change them.
 - [The docs factory](docs/the-docs-factory.md): hive's factory for a card that changes only docs, its steps and how to use it.
 - [A step's keys](docs/step-keys.md): the keys of a step or a gate in `factory.yaml`: `x-model`, `x-web`, `x-subagents`, `x-may`, `x-findings`, `x-services` and `x-label`. Also a worker's effort.
 - [The code](docs/the-code.md): how hive's own code is laid out.
@@ -233,30 +234,20 @@ Each subject has a doc of its own in `docs/`:
 [`factories/default`](factories/default/factory.yaml) takes a card from its title to a pull request, in five steps:
 
 1. **plan** says what is wanted and how it will be built, or [breaks down a card](docs/breaking-a-card-down.md#breaking-a-card-down) that holds more than one thin slice.
-2. **build** makes the change the plan says. Before its last run of the tests, which is `hive test --changed`, it merges origin's default branch into the card's, never by a rebase, and settles each conflict so that it keeps both sides, so that the tests run on the merged code. When settling one would change what the card asks for, it asks you instead.
-3. **review** checks it, in a separate agent with none of the build's context, and sends it back when something must be fixed: from round 2 on, only what is still open, a Critical finding or what the fix broke. After its own pass, it starts three [subagents](docs/step-keys.md#letting-a-step-start-subagents) that read the change, for defects, security and tests. What they report is a finding only once review confirms it in the code, and the Review says how many new ones each gave. It also checks how build settled a conflict in that merge, and how pr settled one, fixed a failed check or made the changes your review asked for, before the push. In a repo with [designs named by it or its space](docs/designs-on-claude-ai.md#designs-that-a-space-or-a-repo-names), it checks each change to what the user sees against the design system and an artboard the card links, and reports each difference as an Important finding.
-4. **qa** tries the change in the running app as a user would, with the card's whole stack up. It writes a Playwright check for each Done when item that shows in the app, driving the app at its `127.0.0.1` URL from `.hive-services.env` with a screenshot at each item, runs them with `hive test`, so that hive [keeps what they leave](docs/tests.md#taking-turns-with-the-tests), and then removes them, so that it makes no commit. It hands off each item, seen to work or not, with the folder that hive kept, and sends the card back to build, with what failed, when one didn't work. It changes no source file. In a repo with no `.hive-services.env` in the worktree, no `command` service up, or no Playwright in its tests, it goes on to pr at once, and says why.
-5. **pr** opens the pull request, and runs again when `hive watch` sees a conflict, or a failed check that [an update of the branch](docs/watching-the-cards.md#watching-the-cards) doesn't put right, or [your review that asks for changes](docs/watching-the-cards.md#reviewing-a-pull-request-on-github). It makes the changes your review asks for, and has review check them before the push. When the card's change doesn't explain the failed check, as for a flaky test, it changes nothing and asks you, with a card for each test that failed. hive puts each [in an issue](docs/routines.md#where-the-pr-steps-cards-go) where the repo says to, and the hand-off ends with the link. The card waits for those issues, goes on once they are done, and asks you only if one is closed with nothing merged. Elsewhere the hand-off ends with the card, to make an issue of as it is, and the card asks you at once. A human merges the pull request, or where the repo [asks for that](docs/merging-without-you.md#merging-without-you), GitHub does, or the watch itself when the default branch requires no check. Agents never do. In a repo with [local services](docs/local-services.md#local-services), the card's stack [stays up](docs/step-keys.md#bringing-up-a-steps-services) after pr, so that you can try the change meanwhile, and [gives up its slot](docs/step-keys.md#how-many-cards-have-their-services-up-at-once) to a card that needs one.
+2. **build** makes the change the plan says, test first, and brings the branch up to date with origin's default branch.
+3. **review** checks it, in a separate agent with none of the build's context, and sends it back when something must be fixed.
+4. **qa** tries the change in the running app as a user would, in a repo whose app and Playwright tests let it, and sends it back when something didn't work.
+5. **pr** opens the pull request, and runs again when `hive watch` sees a conflict, a failed check or your review that asks for changes.
 
-**A card that asks a question can be researched first,** such as how something works or which way to go. Put the label `research` of the label group `Flow` on its issue in Linear before you start it. [A chat in Herdr](docs/your-cards-in-herdr.md#your-cards-in-herdr) does that for a card that it makes. hive makes neither the label nor the group. The card then starts at one more step, before plan:
+A human merges the pull request, or where the repo [asks for that](docs/merging-without-you.md#merging-without-you), GitHub or the watch does. Agents never do.
 
-- **research** answers the question from the repo, and from the web where the repo doesn't settle it, with what the answer rests on, such as links with quotes. When the question has several lines of inquiry, parts that don't depend on each other, it reads up to 4 of them at once, with a reader for each, which is a [subagent](docs/step-keys.md#letting-a-step-start-subagents). It checks what the answer rests on itself. It lists what is worth doing, and changes nothing. No other step can use the web, and plan starts a session of its own, with only what research handed off. Research has [`x-may: edit`](docs/step-keys.md#what-a-steps-agent-may-do), so it can't commit, push or open a pull request.
-- **It always asks you which of those things to do:** all, some by number, or none. `hive answer "Do 1 and 3"` has plan go on with those alone. You can also have it look further, as often as you like.
-- **With nothing approved the run ends there,** with no pull request, so the card shows as **No PR**. Its worktree and its issue are then yours to clear away and close.
+A label of the label group `Flow`, put on a card's issue in Linear before you start it, changes its way through the steps:
 
-**You can sign off on a card's plan before anything is built.** Put the label `approve-plan` of the label group `Flow` on its issue in Linear before you start it. hive makes neither the label nor the group. After plan, the card then stops at [a gate](docs/step-keys.md#asking-at-a-gate-only-by-a-label) that asks you to approve the plan, with the question on its issue and the Approve button in Herdr and Telegram. `hive answer approve` goes on to build, or breaks the card down when plan cut it into slices, and any other answer runs plan again with it. A card without the label goes from plan to build with no stop. One that has both `Flow/research` and `Flow/approve-plan` is researched first, and then stops after plan.
+- **`research`** is for a card that asks a question: one more step, before plan, answers it and asks you which of the things it found to do.
+- **`approve-plan`** has the card stop after plan, until you approve the plan.
+- **`fast`** is for a small, urgent card: one step takes the place of plan, build, review and qa, and you merge its pull request yourself.
 
-**A small, urgent card can take the fast track** straight to its pull request. Put the label `fast` of the label group `Flow` on its issue in Linear before you start it. [A chat in Herdr](docs/your-cards-in-herdr.md#your-cards-in-herdr) does that only when you ask for the fast track for that card. The cards that pr gives for a failed check [take it too](docs/routines.md#where-the-pr-steps-cards-go), each for one test. hive makes neither the label nor the group. Like `Flow/research`, the label counts only [as the card starts](docs/step-keys.md#starting-at-another-step-by-a-label): one put on the issue of a card that is under way moves nothing. A card with this label alone starts at one step in place of plan, build, review and qa, and goes from it to pr. One that has `Flow/research` too is researched, and then goes on from plan through every step, as any other card does, so its `Flow/fast` counts for nothing:
-
-- **fast** writes a short Plan of what changes, in which files and how each Done when item is shown, and asks you only when the card can't be built as it is written. It makes the change with its tests and commits it, by the build step's rules, brings the branch up to date with origin's default branch, and is done once `hive test --changed` passes. It runs on Opus, with the repo's data services up, as build has. Its stage says `x-tests: first`, so its runs of the tests [go out before every other run](docs/tests.md#taking-turns-with-the-tests) that waits in the dispatcher's queue, and get the next worker that is free. No run that is running is stopped for them.
-- **It leaves out** the run of all the tests, which the pull request's checks are instead, and the review and qa steps. Its hand-off says so, and pr says so in the pull request's description. When pr settles a conflict or fixes a failed check, that goes to review as on any card.
-- **Its pull request waits for you to merge it,** even where the repo [asks for auto-merge](docs/merging-without-you.md#merging-without-you), since no review step saw its commits: the watch lists it as `hive has no record of which commit was reviewed, so it waits for you to merge it`.
-
-Each step [names its model](docs/step-keys.md#setting-a-steps-model): research runs on Fable, pr on Sonnet, and fast, plan, build, review and qa on Opus.
-The session that plan, build, qa and pr share changes its model only once, from qa to pr, and so does the one that fast and pr share, from fast to pr.
-
-The prompts come from the skills of [Ocnus](https://github.com/johngaynor/ocnus-ai), in its own words wherever they fit. Steps, workers and prompts are in `johngaynor/hive-factories`, at the commit that [the import file](factories/default/imports/base.yaml) names.
-Each change is built test first, and the reviewer sends it back when a new test was not seen to fail. A fix for a test that never ends is the exception: when the card says which test hangs and how that was seen, that counts as the failure, and the test first runs after the change. All the tests run as a check on the pull request.
+[The default factory](docs/the-default-factory.md#the-default-factory) has the rest: what each step does in full, the labels, the models and where the prompts come from.
 
 ## License
 
