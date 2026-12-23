@@ -35,7 +35,7 @@ import { mapping, parseYaml } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "21";
+const RECORDS = "22";
 
 /** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
 const STEP_PROMPTS = "extended";
@@ -45,6 +45,9 @@ const OWN_TEXT = "additional_instructions";
 
 /** The key of `staffing` that names the blueprint's own worker. Every other is a stage, and the schema lets no stage have this name. */
 const FOREMAN = "foreman";
+
+/** The `extends` of a step, and the keys beside it that change what that brings. */
+const EXTENDS_KEYS = ["extends", "staffing", "workers", "gateOverrides", "params"];
 
 /** The files of a factory, by their paths from its folder. */
 type Files = Map<string, Buffer>;
@@ -74,6 +77,19 @@ interface Shared {
 interface Prompted {
   blueprint: Record<string, unknown>;
   prompts: Files;
+}
+
+/** What a blueprint or a step that extends changes of the blueprint that it extends. */
+interface Changes {
+  /** How a problem with them starts, before its colon: `factory.yaml` and then `blueprint`, or the step's name. */
+  where: string;
+  /** The plain name of the worker that each stage gets, and for FOREMAN the one of the blueprint itself. */
+  staffing: Map<string, string>;
+  /** The plain name of the worker that takes the place of each. */
+  workers: Map<string, string>;
+  /** As they are written, as `params` are. */
+  gateOverrides: unknown;
+  params: unknown;
 }
 
 /** What an `extends`, or a name as `<alias>/<name>`, names: a part that an import selects, or why it names none. It is null when its import file has a problem, or `imports` can't be read, which is told already. */
@@ -134,9 +150,9 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
 
   const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}), { reader });
   const taken = extendsBlueprint ? follow(blueprint.extends, "blueprint", read) : null;
-  const steps = stepsThatExtend.map(({ name, at, stage }) => ({ name, at, extended: follow(stage.extends, "blueprint", read) }));
-  const staffing = extendsBlueprint ? readStaffing(blueprint.staffing, found, read) : { given: new Map<string, string>(), problems: [] };
-  const replacing = extendsBlueprint ? readReplacing(blueprint.workers, ofSpec, found, read) : { given: new Map<string, string>(), problems: [] };
+  const changesOf = (written: Record<string, unknown>, name: string, at: string) => readChanges(written, { where: `${SPEC} ${name}`, at: `${SPEC} ${at}` }, ofSpec, found, read);
+  const changing = extendsBlueprint ? changesOf(blueprint, "blueprint", "blueprint") : null;
+  const steps = stepsThatExtend.map(({ name, at, stage }) => ({ name, at, extended: follow(stage.extends, "blueprint", read), ...changesOf(stage, name, `blueprint.${at}`) }));
   const extending = new Map(workers.filter(extendsWorker).map((worker) => [worker.name, follow((worker.settings as { extends?: unknown }).extends, "worker", read)]));
   const loops = loopsOf(read.imports, chain);
   const problems = [
@@ -146,8 +162,8 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
     ...prompts.problems,
     ...(taken !== null && "problem" in taken ? [`${SPEC} blueprint: ${taken.problem}`] : []),
     ...steps.flatMap(({ name, extended }) => (extended !== null && "problem" in extended ? [`${SPEC} ${name}: ${extended.problem}`] : [])),
-    ...staffing.problems,
-    ...replacing.problems,
+    ...(changing?.problems ?? []),
+    ...steps.flatMap((step) => step.problems),
     ...[...extending].flatMap(([name, extended]) => (extended !== null && "problem" in extended ? [`workers/${name}: ${extended.problem}`] : [])),
     ...read.problems,
     ...loops,
@@ -167,26 +183,26 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
     if ("problems" in found) problems.push(...found.problems);
     else shared.set(one, found);
   }
-  const part = taken !== null && "from" in taken ? taken : null;
-  const theirs = part === null ? undefined : shared.get(part.from);
+  /** The import that `extended` is a part of, with the name of that part, or undefined when what is wrong with either is told already. */
+  const sharedBy = (extended: Extended): { theirs: Shared; name: string } | undefined => {
+    if (extended === null || "problem" in extended) return undefined;
+    const theirs = shared.get(extended.from);
+    return theirs === undefined ? undefined : { theirs, name: `${extended.from.alias}/${extended.name}` };
+  };
+  const whole = sharedBy(taken);
   let changed: Prompted | null = null;
-  if (!extendsBlueprint && blueprint !== null) {
-    const stepped = withSteps(folder, withParams(folder, { blueprint, prompts: prompts.files }, undefined, ""), (written) => {
-      const extended = follow(written, "blueprint", read);
-      return extended !== null && "from" in extended ? shared.get(extended.from) : undefined;
-    });
-    problems.push(...stepped.problems);
-    changed = stepped;
+  if (whole !== undefined && changing !== null) {
+    const made = withChanges(whole.theirs, whole.name, changing.changes);
+    problems.push(...made.problems);
+    changed = made;
   }
-  if (part !== null && theirs !== undefined) {
-    const name = `${part.from.alias}/${part.name}`;
-    const staffed = withStaffing(theirs.blueprint, staffing.given, name);
-    const replaced = withReplaced(staffed.blueprint, replacing.given, name);
-    const gated = withGates(replaced.blueprint, blueprint?.gateOverrides, name);
-    const its = readPrompts(theirs.root, gated.blueprint);
-    const filled = withParams(theirs.root, { blueprint: gated.blueprint, prompts: its.files }, blueprint?.params, name);
-    problems.push(...staffed.problems, ...replaced.problems, ...gated.problems, ...its.problems, ...filled.problems);
-    changed = filled;
+  if (!extendsBlueprint && blueprint !== null) {
+    const brought = steps.map(({ extended, changes }) => {
+      const its = sharedBy(extended);
+      return its === undefined ? undefined : { root: its.theirs.root, ...withChanges(its.theirs, its.name, changes, { apart: true }) };
+    });
+    problems.push(...brought.flatMap((its) => its?.problems ?? []));
+    changed = withSteps(folder, withParams(folder, { blueprint, prompts: prompts.files }), brought);
   }
   const merging = new Map<string, Buffer>();
   for (const worker of workers) {
@@ -201,7 +217,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
   if (problems.length > 0) throw new FactoryError(folder, problems);
 
   // With no problem, each `extends` names what an import selects, each import is read, and `staffing`, `workers` and `params` name only what is there.
-  const plain = result(own, changed, theirs?.keys ?? {}, merging, shared);
+  const plain = result(own, changed, whole?.theirs.keys ?? {}, merging, shared);
   try {
     return keep(plain, folder, record!, ofRoutine);
   } catch (error) {
@@ -347,8 +363,23 @@ function inImport(written: string, kind: Kind, { imports, problems }: ReturnType
 }
 
 /**
- * What `written`, the `staffing` of a blueprint that extends, says. `workers` are
- * the factory's own, or null when `workers/` can't be read.
+ * What `written`, a blueprint or a step that extends, changes of what it extends,
+ * and what is wrong with that before the import is read. `where` is as in Changes,
+ * `at` is where it is in factory.yaml as a problem of the schema starts with that,
+ * such as `factory.yaml blueprint.stages.ship`, and the rest is as readReplacing
+ * has it.
+ */
+function readChanges(written: Record<string, unknown>, { where, at }: { where: string; at: string }, ofSpec: string[], workers: Worker[] | null, read: ReturnType<typeof readImports>): { changes: Changes; problems: string[] } {
+  const staffing = readStaffing(written.staffing, where, workers, read);
+  const replacing = readReplacing(written.workers, { where, at }, ofSpec, workers, read);
+  const { gateOverrides, params } = written;
+  return { changes: { where, staffing: staffing.given, workers: replacing.given, gateOverrides, params }, problems: [...staffing.problems, ...replacing.problems] };
+}
+
+/**
+ * What `written`, the `staffing` of a blueprint or a step that extends, says.
+ * `where` is as in Changes. `workers` are the factory's own, or null when
+ * `workers/` can't be read.
  *
  * - `foreman`, for the blueprint's own worker, is read as a stage is.
  * - A stage whose worker is blank or no text is passed over, since the schema's
@@ -360,23 +391,23 @@ function inImport(written: string, kind: Kind, { imports, problems }: ReturnType
  * - Stage names aren't checked here, so one that the shared blueprint doesn't
  *   have, or that the schema refuses, is in `given` too.
  */
-function readStaffing(written: unknown, workers: Worker[] | null, read: ReturnType<typeof readImports>): { given: Map<string, string>; problems: string[] } {
+function readStaffing(written: unknown, where: string, workers: Worker[] | null, read: ReturnType<typeof readImports>): { given: Map<string, string>; problems: string[] } {
   const given = new Map<string, string>();
   const problems: string[] = [];
   for (const [stage, worker] of Object.entries(mapping(written) ?? {})) {
     if (typeof worker !== "string" || worker.trim() === "") continue;
     const named = workerNamed(worker, workers, read);
     given.set(stage, plainName(worker));
-    if (named !== null && "problem" in named) problems.push(`${SPEC} blueprint: its staffing gives ${stage} to ${worker}, and ${named.problem}`);
+    if (named !== null && "problem" in named) problems.push(`${where}: its staffing gives ${stage} to ${worker}, and ${named.problem}`);
   }
   return { given, problems };
 }
 
 /**
- * What `written`, the `workers` of a blueprint that extends, says: in `given`, the
- * plain name of the worker that takes the place of each that it names. `ofSpec`
- * is what the schema finds wrong with factory.yaml, and `workers` are as
- * readStaffing has them.
+ * What `written`, the `workers` of a blueprint or a step that extends, says: in
+ * `given`, the plain name of the worker that takes the place of each that it
+ * names. `where` and `at` are as in readChanges, `ofSpec` is what the schema finds
+ * wrong with factory.yaml, and `workers` are as readStaffing has them.
  *
  * - One of the spec's own always gets a problem, and isn't in `given`.
  * - Any other whose new worker the schema refuses is passed over, since that is
@@ -386,18 +417,18 @@ function readStaffing(written: unknown, workers: Worker[] | null, read: ReturnTy
  * - Whether the shared blueprint has the worker that is replaced, withReplaced
  *   checks.
  */
-function readReplacing(written: unknown, ofSpec: string[], workers: Worker[] | null, read: ReturnType<typeof readImports>): { given: Map<string, string>; problems: string[] } {
+function readReplacing(written: unknown, { where, at }: { where: string; at: string }, ofSpec: string[], workers: Worker[] | null, read: ReturnType<typeof readImports>): { given: Map<string, string>; problems: string[] } {
   const given = new Map<string, string>();
   const problems: string[] = [];
   for (const [name, other] of Object.entries(mapping(written) ?? {})) {
     if (name.startsWith("warp/")) {
-      problems.push(`${SPEC} blueprint: its workers names ${name}, and hive has none of the spec's own parts`);
+      problems.push(`${where}: its workers names ${name}, and hive has none of the spec's own parts`);
       continue;
     }
-    if (typeof other !== "string" || ofSpec.some((problem) => problem.startsWith(`${SPEC} blueprint.workers.${name}:`))) continue;
+    if (typeof other !== "string" || ofSpec.some((problem) => problem.startsWith(`${at}.workers.${name}:`))) continue;
     const named = workerNamed(other, workers, read);
     given.set(name, plainName(other));
-    if (named !== null && "problem" in named) problems.push(`${SPEC} blueprint: its workers puts ${other} in the place of ${name}, and ${named.problem}`);
+    if (named !== null && "problem" in named) problems.push(`${where}: its workers puts ${other} in the place of ${name}, and ${named.problem}`);
   }
   return { given, problems };
 }
@@ -594,31 +625,46 @@ function readPrompts(root: string, blueprint: Record<string, unknown>, { reader 
 }
 
 /**
- * `blueprint`, an import's, with the workers of its stages, at any depth, and for
- * `foreman` its own, changed as `given`, from the staffing of the factory that
- * extends it as `name`, says, and a problem for each stage of `given` that it
- * doesn't have. A stage that `given` doesn't name keeps its worker. `blueprint`
- * stays as it is, as withStages has it.
+ * The blueprint of `shared` and its prompts, changed as `changes`, those of the
+ * blueprint or the step that extends it as `name`, say, and what is wrong with
+ * them. With no `params`, each parameter of a prompt gets its default. `apart` is as
+ * for readPrompts. `shared` stays as it is.
  */
-function withStaffing(blueprint: Record<string, unknown>, given: Map<string, string>, name: string): { blueprint: Record<string, unknown>; problems: string[] } {
+function withChanges(shared: Shared, name: string, { where, staffing, workers, gateOverrides, params }: Changes, { apart = false }: { apart?: boolean } = {}): Prompted & { problems: string[] } {
+  const staffed = withStaffing(shared.blueprint, staffing, name, where);
+  const replaced = withReplaced(staffed.blueprint, workers, name, where);
+  const gated = withGates(replaced.blueprint, gateOverrides, name, where);
+  const its = readPrompts(shared.root, gated.blueprint, { apart });
+  const filled = withParams(shared.root, { blueprint: gated.blueprint, prompts: its.files }, { params, name, where });
+  return { ...filled, problems: [...staffed.problems, ...replaced.problems, ...gated.problems, ...its.problems, ...filled.problems] };
+}
+
+/**
+ * `blueprint`, an import's, with the workers of its stages, at any depth, and for
+ * `foreman` its own, changed as `given`, from the staffing of what extends it as
+ * `name`, says, and a problem for each stage of `given` that it doesn't have.
+ * `where` is as in Changes. A stage that `given` doesn't name keeps its worker.
+ * `blueprint` stays as it is, as withStages has it.
+ */
+function withStaffing(blueprint: Record<string, unknown>, given: Map<string, string>, name: string, where: string): { blueprint: Record<string, unknown>; problems: string[] } {
   const names = new Set(stagesIn(blueprint).map((one) => one.name));
   const unmet = [...given.keys()].filter((stage) => stage !== FOREMAN && !names.has(stage));
   const staffed = withStages(blueprint, (stage, its) => (given.has(stage) ? { ...its, worker: given.get(stage) } : its));
   return {
     blueprint: { ...staffed, worker: given.get(FOREMAN) ?? blueprint.worker },
-    problems: unmet.map((stage) => `${SPEC} blueprint: its staffing names the stage ${stage}, which ${name} doesn't have`),
+    problems: unmet.map((stage) => `${where}: its staffing names the stage ${stage}, which ${name} doesn't have`),
   };
 }
 
 /**
  * `blueprint`, an import's once its staffing is changed, with each worker that
  * `given` names replaced by the one that it gives, in every stage, at any depth, and
- * as the blueprint's own. `given` is from the `workers` of the factory that extends
- * it as `name`. There is a problem for each worker that is in none of those places.
- * All go by the worker that was there before, so two can take each other's place.
- * `blueprint` stays as it is, as withStages has it.
+ * as the blueprint's own. `given` is from the `workers` of what extends it as
+ * `name`, and `where` is as in Changes. There is a problem for each worker that is
+ * in none of those places. All go by the worker that was there before, so two can
+ * take each other's place. `blueprint` stays as it is, as withStages has it.
  */
-function withReplaced(blueprint: Record<string, unknown>, given: Map<string, string>, name: string): { blueprint: Record<string, unknown>; problems: string[] } {
+function withReplaced(blueprint: Record<string, unknown>, given: Map<string, string>, name: string, where: string): { blueprint: Record<string, unknown>; problems: string[] } {
   const unmet = new Set(given.keys());
   const replaced = (part: Record<string, unknown>): Record<string, unknown> => {
     const worker = typeof part.worker === "string" ? given.get(part.worker) : undefined;
@@ -627,19 +673,20 @@ function withReplaced(blueprint: Record<string, unknown>, given: Map<string, str
     return { ...part, worker };
   };
   const changed = withStages(replaced(blueprint), (_, stage) => replaced(stage));
-  return { blueprint: changed, problems: [...unmet].map((worker) => `${SPEC} blueprint: its workers names ${worker}, which no stage of ${name} has as its worker`) };
+  return { blueprint: changed, problems: [...unmet].map((worker) => `${where}: its workers names ${worker}, which no stage of ${name} has as its worker`) };
 }
 
 /**
  * `blueprint`, an import's, with the gates of its stages, at any depth, changed as
- * `overrides`, the gateOverrides of the factory that extends it as `name`, says, and
- * what is wrong with those. A value that the schema refuses is passed over, since
- * that is told already, and a gate on a stage with others inside it is left for
- * readFactory to refuse. `blueprint` stays as it is, as withStages has it.
+ * `overrides`, the gateOverrides of what extends it as `name`, says, and what is
+ * wrong with those. `where` is as in Changes. A value that the schema refuses is
+ * passed over, since that is told already, and a gate on a stage with others inside
+ * it is left for readFactory to refuse. `blueprint` stays as it is, as withStages
+ * has it.
  */
-function withGates(blueprint: Record<string, unknown>, overrides: unknown, name: string): { blueprint: Record<string, unknown>; problems: string[] } {
+function withGates(blueprint: Record<string, unknown>, overrides: unknown, name: string, where: string): { blueprint: Record<string, unknown>; problems: string[] } {
   const problems: string[] = [];
-  const wrong = (why: string) => problems.push(`${SPEC} blueprint: its gateOverrides ${why}`);
+  const wrong = (why: string) => problems.push(`${where}: its gateOverrides ${why}`);
   const stages = new Map(stagesIn(blueprint).map((one) => [one.name, one.stage]));
   const overridden = new Map<string, Record<string, unknown>>();
   for (const [stage, changes] of Object.entries(mapping(overrides) ?? {})) {
@@ -676,40 +723,39 @@ function withGates(blueprint: Record<string, unknown>, overrides: unknown, name:
 /**
  * `from`, the own blueprint of the factory in `root` and its prompts, with each
  * step that extends, at any depth, made one with the worker, the start and the
- * steps of the import's blueprint inside it. `sharedBy` gives the import that an
- * `extends` names, or undefined when what is wrong with it is told already, and
- * such a step stays as it is. Every other key of the step stays, such as its `to`.
+ * steps of the import's blueprint inside it. `brought` has, for each such step in
+ * the order of stagesIn, that blueprint and its prompts, as withChanges gives them,
+ * and the `root` that the paths of these go from, or undefined when what is wrong
+ * with the import is told already, and such a step stays as it is. It goes by the
+ * step's place and not its name, since two can have one name, which only
+ * readFactory refuses. Every other key of the step stays, such as its `to`, but for
+ * EXTENDS_KEYS.
  *
- * - The import's prompts have each parameter filled with its default.
- * - They go in a folder for that step alone, by its place among those that
- *   extend, since a step's name or an alias can be `..`. So none takes the place
- *   of another, or of one of the factory's own.
+ * - The import's prompts go in a folder for that step alone, by its place among
+ *   those that extend, since a step's name or an alias can be `..`. So none takes
+ *   the place of another, or of one of the factory's own.
  * - `from` stays as it is, as withStages has it.
  */
-function withSteps(root: string, from: Prompted, sharedBy: (written: unknown) => Shared | undefined): Prompted & { problems: string[] } {
-  const problems: string[] = [];
+function withSteps(root: string, from: Prompted, brought: ((Prompted & { root: string }) | undefined)[]): Prompted {
   const prompts: Files = new Map(from.prompts);
   const all = freeName(STEP_PROMPTS, promptsOf(root, from.blueprint).map(({ file }) => file));
   let count = 0;
-  // withStages goes on to the steps that come from the import, and none of those extends, since `sharedBy` gives them expanded.
+  // withStages goes on to the steps that come from the import, and none of those extends, since `brought` has them expanded.
   const blueprint = withStages(from.blueprint, (_, step) => {
     if (!Object.hasOwn(step, "extends")) return step;
+    const its = brought[count];
     count += 1;
-    const theirs = sharedBy(step.extends);
-    if (theirs === undefined) return step;
-    const its = readPrompts(theirs.root, theirs.blueprint, { apart: true });
-    problems.push(...its.problems);
-    const filled = withParams(theirs.root, { blueprint: theirs.blueprint, prompts: its.files }, undefined, "");
+    if (its === undefined) return step;
     const folder = `${all}/${count}`;
-    for (const [file, bytes] of filled.prompts) prompts.set(`${folder}/${file}`, bytes);
-    const { worker, start, stages } = withStages(filled.blueprint, (_, stage) => {
-      const prompt = promptFile(theirs.root, stage);
+    for (const [file, bytes] of its.prompts) prompts.set(`${folder}/${file}`, bytes);
+    const { worker, start, stages } = withStages(its.blueprint, (_, stage) => {
+      const prompt = promptFile(its.root, stage);
       return prompt === null ? stage : { ...stage, prompt: { ...mapping(stage.prompt), file: `${folder}/${prompt.file}` } };
     });
-    const { extends: _extends, ...own } = step;
+    const own = Object.fromEntries(Object.entries(step).filter(([key]) => !EXTENDS_KEYS.includes(key)));
     return { worker, start, stages, ...own };
   });
-  return { blueprint, prompts, problems };
+  return { blueprint, prompts };
 }
 
 /** `name`, of a file or folder right in a factory's folder, or that with a number when one of `files` has it or is in a folder of that name, also on a Mac. */
@@ -754,9 +800,9 @@ function misgiven(pieces: Piece[], values: Map<string, Given>, of: string, undec
 /**
  * The blueprint of `from`, an import's once its gates are changed, and its
  * prompts, whose paths go from `root`, with each parameter that these declare, at
- * any depth, filled as `params`, those of the factory that extends it as `name`,
- * says, or else with its default. So no prompt declares any after that. It gives
- * what is wrong with `params` too, and with a problem, nothing is filled.
+ * any depth, filled as `params`, those of what extends it as `name`, says, or else
+ * with its default. `where` is as in Changes. So no prompt declares any after that.
+ * It gives what is wrong with `params` too, and with a problem, nothing is filled.
  *
  * - A value that the schema refuses is passed over, since that is told already.
  * - So is a prompt file that `from` doesn't have, and a prompt with a wrong
@@ -772,9 +818,9 @@ function misgiven(pieces: Piece[], values: Map<string, Given>, of: string, undec
  * - `from` stays as it is, as withStages has it. Its blueprint is given back itself
  *   when nothing in it changes.
  */
-function withParams(root: string, from: Prompted, params: unknown, name: string): Prompted & { problems: string[] } {
+function withParams(root: string, from: Prompted, { params, name, where }: { params?: unknown; name: string; where: string } = { name: "", where: "" }): Prompted & { problems: string[] } {
   const problems: string[] = [];
-  const wrong = (why: string) => problems.push(`${SPEC} blueprint: its params ${why}`);
+  const wrong = (why: string) => problems.push(`${where}: its params ${why}`);
   const stages = new Map(stagesIn(from.blueprint).map((one) => [one.name, one.stage]));
   const files = promptsOf(root, from.blueprint).map(({ file }) => file);
   const fileOf = (stage: Record<string, unknown>): string | undefined => promptFile(root, stage)?.file;
