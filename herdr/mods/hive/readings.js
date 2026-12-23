@@ -1,7 +1,7 @@
 // What the panel says of a machine. For the tile This Mac of hive-v3 that is its
 // five readings, with their figures and limits, and the verdict that counts those
-// past a limit and a ready update. For the Rented tab it is what a machine is
-// doing, in words. The names and the times here are what other parts use too.
+// past a limit and a ready update. The names and the times here are what other
+// parts use too.
 // It imports nothing of Herdr's, so that the tests can run it. machine.ts takes
 // the readings, and mac-tile.js draws three of them, CPU, MEM and DISK, and the verdict.
 //
@@ -92,15 +92,3 @@ export function age(since, now = Date.now()) {
 
 /** Without the account that you@mini.local starts with. */
 export const short = (name) => name.split("@").at(-1);
-
-/**
- * Another machine as the Rented tab draws it: its name, and that in full, its
- * light as `state`, and the line for what it is doing and for how long, as
- * `about`, with more on that as `tip`. `stand` is how the dispatcher has it, as
- * tests.ts says that: it also says whether the machine can be reached, and `off`
- * while it is switched off for test runs and has no run.
- */
-export function otherMac(stand, now) {
-  const about = [stand.text, age(stand.since, now)].filter(Boolean).join(" · ");
-  return { name: short(stand.name), full: stand.name, state: stand.state, about, tip: stand.more ?? about };
-}

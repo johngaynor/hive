@@ -95,7 +95,7 @@ export function small(t, id, label, tip, click) {
 
 /** The small button at work, which takes no click: its label says what is happening, after a square that is `faint` for half of each blink. */
 export function smallAtWork(t, id, label, faint) {
-  return frame(t, id).gap(6).bg(t.raised).text_color(t.muted).child(mark(t, true).opacity(faint ? BLINKED : 1)).child(label);
+  return frame(t, id).gap(6).bg(t.raised).text_color(t.muted).child(mark(t).opacity(faint ? BLINKED : 1)).child(label);
 }
 
 /** A Tag, as the design system has it: one fact, `ui-xs` in `fg-2` on `surface`, 18px high, with a `border` hairline and square corners. It is no control. `color` is for one whose fact is a warning. */

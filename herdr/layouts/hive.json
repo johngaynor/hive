@@ -500,17 +500,6 @@
                       }
                     },
                     {
-                      "id": "rented",
-                      "type": "block",
-                      "background": "background",
-                      "content": {
-                        "mod": "hive",
-                        "props": {
-                          "part": "rented"
-                        }
-                      }
-                    },
-                    {
                       "id": "factories",
                       "type": "block",
                       "background": "background",

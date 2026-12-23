@@ -13,16 +13,16 @@ const stack = (active: string) => ({ id: "right-body", active, children: [] });
 
 const asksFor = (view: string) => ["layout.select", { stack: "right-body", child: view }];
 
-test("the row has the tabs Dashboard with its count and Rented, and none for All spaces, then the icons of the routines, with no count while routines run and have ended, the factories, the terminals, the pixel hive and the settings, and none for the machines, and each part of the layout but All spaces has one that asks for it", async () => {
+test("the row has the tab Dashboard with its count, and none for All spaces, then the icons of the routines, with no count while routines run and have ended, the factories, the terminals, the pixel hive and the settings, and none for the machines, and each part of the layout but All spaces has one that asks for it", async () => {
   fakeHerdr();
   const routines = { running: [{ name: "flaky-tests", pid: 7, since: 1, ended: 4, waiting: 2 }], ended: [{ id: "flaky-tests-1", name: "flaky-tests", how: "stopped", runs: 4 }] };
   newWorld({ layout: stack("dashboard"), kept: { "hive-seen": { cards: [{ asks: { key: "q1" } }, { asks: { key: "q2" } }], routines } } });
   const { ViewsHead }: any = await import("../../herdr/mods/hive/views.js");
   const draw = () => drawn(new ViewsHead().draw(THEME));
   const { texts, ids } = draw();
-  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Rented", "Vibe", "V3"]);
+  assert.deepEqual(texts.map(({ text }) => text), ["Dashboard", "2", "Vibe", "V3"]);
   const icons = ["view-routines", "view-factories", "view-work", "view-pixel", "view-settings"];
-  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-tabs", "view-dashboard", "view-rented", "view-layout-vibe", "view-layout-v3", ...icons]);
+  assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["view-tabs", "view-dashboard", "view-layout-vibe", "view-layout-v3", ...icons]);
   assert.deepEqual(icons.map((id) => ids.get(id).tip), ["Routines", "Factories", "Terminals", "Hive", "Settings"]);
   for (const [id, file] of [["view-routines", "cycle"], ["view-factories", "factory"]]) {
     const [picture] = ids.get(id!).kids;
@@ -35,8 +35,8 @@ test("the row has the tabs Dashboard with its count and Rented, and none for All
   const { active, children } = find(layout, "right-body");
   const parts = children.map(({ id }: { id: string }) => id);
   assert.equal(active, "dashboard", "Herdr opens on it");
-  assert.deepEqual(parts, ["work", "dashboard", "all-spaces", "routines", "pixel", "rented", "factories"]);
-  for (const part of ["all-spaces", "routines", "rented", "factories"]) assert.deepEqual(find(layout, part).content, { mod: "hive", props: { part } });
+  assert.deepEqual(parts, ["work", "dashboard", "all-spaces", "routines", "pixel", "factories"]);
+  for (const part of ["all-spaces", "routines", "factories"]) assert.deepEqual(find(layout, part).content, { mod: "hive", props: { part } });
   assert.equal(ids.get("view-all-spaces"), undefined, "the All spaces view is still in the layout, with no tab");
   for (const part of parts.filter((part: string) => part !== active && part !== "all-spaces")) {
     world.runs = [];
@@ -55,7 +55,7 @@ test("the row has the tabs Dashboard with its count and Rented, and none for All
       return isLit;
     });
   };
-  assert.deepEqual(parts.map(lit), [["view-work"], [], [], ["view-routines"], ["view-pixel"], [], ["view-factories"]]);
+  assert.deepEqual(parts.map(lit), [["view-work"], [], [], ["view-routines"], ["view-pixel"], ["view-factories"]]);
 });
 
 test("Herdr's first draws, before it knows its spaces and tabs, leave the Dashboard, and going to another tab then shows the terminals", async () => {
@@ -90,7 +90,6 @@ const says = (data: object) => ({ code: 0, stdout: JSON.stringify(data), stderr:
 /** Each row is a view, its part of the stack, and the file and the class that draw it. The Dashboard has a case of its own above. */
 const VIEWS: [what: string, part: string, file: string, name: string][] = [
   ["the Routines tab", "routines", "routineview.js", "RoutinesView"],
-  ["the Rented tab", "rented", "rented.js", "RentedView"],
   ["the Factories tab", "factories", "factories.js", "FactoriesView"],
   ["the pixel hive", "pixel", "pixel.js", "PixelHive"],
 ];

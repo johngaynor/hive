@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { otherMac, readingsOf, upFor, verdictOf } from "../../herdr/mods/hive/readings.js";
+import { age, readingsOf, upFor, verdictOf } from "../../herdr/mods/hive/readings.js";
 
 const GB = 1024 ** 3;
 const ok = (value: unknown) => ({ value });
@@ -85,19 +85,6 @@ const UPS: [seconds: number, text: string][] = [[30, "0m"], [59 * 60, "59m"], [7
 for (const [seconds, text] of UPS) test(`${seconds} seconds up is ${text}`, () => assert.equal(upFor(seconds), text));
 
 const NOON = new Date(2026, 0, 5, 12, 13).getTime();
-const MINUTE = 60_000;
-const idle = { state: "idle", text: "idle", more: null, since: NOON - 9 * MINUTE };
-
-// Each row is how the dispatcher has a machine, and what is said of it: the line of what it does, and more on that. Its light is by its state.
-const DOES: [what: string, stand: { state: string; text: string; more: string | null; since: number | null }, about: string, tip: string][] = [
-  ["runs a card's tests", { state: "busy", text: "a-card · build", more: "a-card · build, in /code/a-card", since: NOON - 4 * MINUTE }, "a-card · build · 4m", "a-card · build, in /code/a-card"],
-  ["is idle", idle, "idle · 9m", "idle · 9m"],
-  ["is idle since no one knows when", { ...idle, since: null }, "idle", "idle"],
-  ["is switched off", { state: "off", text: "off", more: "switched off for test runs", since: NOON - 9 * MINUTE }, "off · 9m", "switched off for test runs"],
-  ["can't be reached", { state: "unreachable", text: "unreachable", more: "can't run the tests: the connection to its worker broke", since: NOON - 2 * MINUTE }, "unreachable · 2m", "can't run the tests: the connection to its worker broke"],
-];
-for (const [what, stand, about, tip] of DOES) {
-  test(`a machine that ${what} says ${about}, with its name without the user in front, and more on it`, () => {
-    assert.deepEqual(otherMac({ name: "you@mini", ...stand }, NOON), { name: "mini", full: "you@mini", state: stand.state, about, tip });
-  });
-}
+// Each row is how long ago something was, in seconds, or null when no one knows, and what is said of it.
+const AGES: [ago: number | null, text: string][] = [[null, ""], [12, "12s"], [4 * 60, "4m"], [2 * 3600, "2h"], [3 * 86400, "3d"]];
+for (const [ago, text] of AGES) test(`what was ${ago} seconds ago is "${text}" old`, () => assert.equal(age(ago === null ? null : NOON - 1000 * ago, NOON), text));
