@@ -49,7 +49,7 @@ async function v3(cards: object[], kept: object = {}) {
   const inDialog = () => read(dialog.draw(THEME));
   return {
     inDialog,
-    inTile: () => read(shown.tile.draw(THEME)),
+    inTile: () => read(shown.tile.draw(THEME, false, Infinity)), // Before it has a width, so with no scene.
     says: () => inDialog().texts.map(({ text }) => text),
     has: (id: string) => inDialog().ids.has(id),
     box: () => dialog.box,
