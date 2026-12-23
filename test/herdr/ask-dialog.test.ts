@@ -22,8 +22,8 @@ const working = () => asking("q1", { status: "Working", text: "build", at: 1, as
 /** The same card once it is stuck. */
 const stuck = () => asking("q1", { status: "Stuck", text: "build failed", asks: null, resume: { key: "r1", command: ["node", "cli.ts", "resume"] } });
 
-/** What the panel last read, in the repo at `repo`. */
-const tells = (cards: object[], repo = "/code/api") => (world.kept["hive-seen"] = { repo, cards, watch: null });
+/** What the panel last read, in the repo at `repo`, for the Herdr space with the id `space`. */
+const tells = (cards: object[], repo = "/code/api", space = "s1") => (world.kept["hive-seen"] = { repo, cards, watch: null, space });
 
 /** V3 with these cards, whose tile Needs you is drawn, and the dialog of the card in /code/export over it. */
 async function v3(cards: object[], kept: object = {}) {
@@ -265,23 +265,27 @@ test("two cards answered at once are both sent, and each dialog has only the fai
   assert.deepEqual(failed(inTile().ids, "needs-unsent"), ["needs-unsent-q1"]);
 });
 
-test("an answer goes to the space and the repo that it was given in, though you go to another right after", async () => {
-  const { inTile, click, starts, looks, checks, done } = await v3([asking()]);
-  click("ask-yes");
-  world.spaces = ["s1", "s2"].map((id) => ({ id, name: id, active: id === "s2", tabs: [] }));
-  tells([], "/code/web");
-  starts();
-  await looks([asking()]);
-  await looks([], 1);
-  await done();
-  assert.deepEqual(tabs().map(({ space }: { space: string }) => space), ["s1"]);
-  checks();
-  await looks([asking()]);
-  await done();
-  assert.ok(!inTile().ids.has("needs-unsent-q1"));
-  tells([asking()]);
-  assert.ok(inTile().ids.has("needs-unsent-q1"));
-});
+for (const when of ["right after", "just before, while the cards of the first still show"]) {
+  test(`an answer goes to the space and the repo that its card was read in, though you go to another ${when}`, async () => {
+    const { inTile, click, starts, looks, checks, done } = await v3([asking()]);
+    const goes = () => (world.spaces = ["s1", "s2"].map((id) => ({ id, name: id, active: id === "s2", tabs: [] })));
+    if (when !== "right after") goes();
+    click("ask-yes");
+    goes();
+    tells([], "/code/web", "s2");
+    starts();
+    await looks([asking()]);
+    await looks([], 1);
+    await done();
+    assert.deepEqual(tabs().map(({ space }: { space: string }) => space), ["s1"]);
+    checks();
+    await looks([asking()]);
+    await done();
+    assert.ok(!inTile().ids.has("needs-unsent-q1"));
+    tells([asking()]);
+    assert.ok(inTile().ids.has("needs-unsent-q1"));
+  });
+}
 
 /** Each row is how a card stops asking, what the panel then reads, and what the dialog says. */
 const STOPS: [what: string, reads: () => void, says: string][] = [
