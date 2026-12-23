@@ -376,8 +376,19 @@ function arithmeticEnd(text: string, start: number, command: boolean, inner: str
   throw new Unreadable();
 }
 
-/** The start of a `${…}` up to an operator after which a `'` quotes, when no double quotes are around it: one with a word after it, as `:-`, or a pattern, as `#`. In `${!#:…}`, bash takes the `#` for the variable's name. */
-const QUOTES_AFTER = /^(?![=^~+!#]*[!#][#?$!-]:)(?:\([^)$`'"]*\))?[=^~+!#]*(?:\w+|[@*#?$!-])(?:\[(?:[^\][`'"(){}\\]|'[^'`$]*'|"[^"`$\\]*")*\])?(?::?[-=?+]|[#%/^,])/;
+/**
+ * The head of a `${…}`, as `braceEnd` keeps it, after which a `'` quotes when
+ * no double quotes are around it: one that ends before the variable's name, or
+ * has an operator with a word after it, as `:-`, or with a pattern, as `#`. In
+ * `${!#:…}`, bash takes the `#` for the name, unless the `:` starts a `:-`.
+ */
+const QUOTES_AFTER = /^(?![=^~+!#]*[!#][#?$!-]:(?![-=?+]))(?:\([^)$`'"]*\))?[=^~+!#]*(?:$|:[-=+]|(?:\w+|[§@*#?$!-])(?:\[\])*(?::?[-=?+]|[#%/^,]))/;
+
+/** The start of a substitution, also with a line that goes on inside it, and as `${ command; }`, which newer shells run. */
+const RUNS = /`|\$(?:\\\n)*(?:\(|\{(?:\\\n)*[\s|])/;
+
+/** What a `$'…'` has when its text could hold a `$` or a backtick once the shell has taken its escapes for what they stand for. */
+const DECODES = /[$`]|\\(?:0*44|444|[15]40|[xuU]\{?[\da-fA-F]*(?:24|60))/;
 
 /**
  * Where a `${…}` ends whose text starts at `start`. When it is itself in double
@@ -386,11 +397,18 @@ const QUOTES_AFTER = /^(?![=^~+!#]*[!#][#?$!-]:)(?:\([^)$`'"]*\))?[=^~+!#]*(?:\w
  * There it is read only where both come to the same, with nothing between two
  * of them that would count without them. In an offset, a length or an index, as
  * in `${X:'$(…)'}`, a `'` is a plain character to bash also with no double quotes
- * around, so one with a substitution between two of them is Unreadable too.
+ * around, also in another `${…}` there, so one with a substitution between two of
+ * them is Unreadable too. So is a `$'…'` there that could make one, since bash
+ * reads its escapes before it looks for a substitution.
  */
 function braceEnd(text: string, start: number, quoted: Quoted, inner: string[], nested: boolean): number {
   if (/[\s|]/.test(text[start] ?? "")) throw new Unreadable(); // `${ command; }`, which newer shells run.
   let i = start;
+  let head = ""; // The text so far, with `§` for each expansion and each quoted part, and without what is in an index.
+  let depth = 0; // Of the brackets of an index.
+  const add = (part: string) => {
+    if (depth === 0) head += part;
+  };
   while (i < text.length) {
     const char = text[i]!;
     if (char === "}") return i + 1;
@@ -399,20 +417,37 @@ function braceEnd(text: string, start: number, quoted: Quoted, inner: string[], 
       return i + 3; // As in `${X:-{}}`: whether a shell ends it at the first `}` or the second, the word goes on after both. In another `${…}`, the second could end that one.
     }
     const ansi = char === "$" && text[i + 1] === "'";
-    if (char === "\\") i += 2;
-    else if (char === "'" || ansi) {
+    if (char === "\\") {
+      if (text[i + 1] !== "\n") add(char);
+      i += 2;
+    } else if (char === "'" || ansi) {
       const from = i + (ansi ? 2 : 1);
       const end = ansi ? unescaped(text, from, "'") : text.indexOf("'", from);
-      if (end < 0 || (quoted && /["`{}]|\$\(/.test(text.slice(from, end)))) break;
-      if (!quoted && /`|\$\(/.test(text.slice(from, end)) && !QUOTES_AFTER.test(text.slice(start, i))) break;
+      if (end < 0) break;
+      const hidden = text.slice(from, end);
+      const plain = !QUOTES_AFTER.test(head);
+      if ((quoted && /["{}]/.test(hidden)) || ((quoted || plain) && RUNS.test(hidden))) break;
+      if (ansi && (plain || quoted === "arithmetic") && DECODES.test(hidden)) break;
+      add("§");
       i = end + 1;
-    } else if (char === "$" || char === "`") i = Math.max(i + 1, expansionEnd(text, i, quoted, inner, true));
-    else if (char === '"') i = quotedEnd(text, i + 1, quoted ? "}'" : "", inner, true);
-    else if (!quoted && (char === "<" || char === ">") && text[i + 1] === "(") {
+    } else if (char === "$" || char === "`") {
+      const end = expansionEnd(text, i, quoted || (QUOTES_AFTER.test(head) ? false : "arithmetic"), inner, true);
+      add(end > i ? "§" : char);
+      i = Math.max(i + 1, end);
+    } else if (char === '"') {
+      i = quotedEnd(text, i + 1, quoted ? "}'" : "", inner, true);
+      add("§");
+    } else if ((!quoted || quoted === "arithmetic") && (char === "<" || char === ">") && text[i + 1] === "(") {
       const { end } = read(text, i + 2, true);
       inner.push(text.slice(i + 2, end - 1));
+      add("§");
       i = end;
-    } else i++;
+    } else {
+      if (char === "]" && depth > 0) depth--;
+      add(char);
+      if (char === "[") depth++;
+      i++;
+    }
   }
   throw new Unreadable();
 }

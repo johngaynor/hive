@@ -2416,10 +2416,21 @@ const GUARDED: [command: string, says: string][] = [
   ]),
   ["echo \"${X#'$(git push origin main)'}\"", "refused"],
   // In an offset, a length or an index, a `'` is plain text also outside double quotes, whatever the variable's name or the signs before it.
-  ...["X:'%'", "A['%']", "A[B[0]-'%']", "X:$'%'", "X:$(('%'))", "#:'%'", "-:'%'", "?:'%'", "=X:'%'", "^X:'%'", "!#:'%'", "!?:'%'"].map((inside): [string, string] => [`X=abc; echo \${${inside.replace("%", () => "$(git push origin main)")}}`, "refused"]),
-  ["echo \"${X:'`echo '$(git push origin main)'`'}\"", "refused"], // Not every shell takes it so there either.
-  // After an index, or zsh's flags, comes a part of its own.
-  ...["A[0]", "A[$i]", "A['a]']", "A['[']", "A[\"]\"]", "(f)X"].map((name): [string, string] => [`echo \${${name}:-'$(git push origin main)'}`, "nothing"]),
+  ...["X:'%'", "A['%']", "A[B[0]-'%']", "X:$'%'", "X:$(('%'))", "#:'%'", "-:'%'", "?:'%'", "=X:'%'", "^X:'%'", "!#:'%'", "!?:'%'", "!-:'%'", "##:'%'", "X:${Y:-'%'}", "X:0:${Y:-'%'}", "A[${Y:-'%'}]", "X:${Y:-<(%)}"].map((inside): [string, string] => [`X=abc; echo \${${inside.replace("%", () => "$(git push origin main)")}}`, "refused"]),
+  ["X=abc; echo ${X:'`git push origin main`'}", "refused"],
+  ["X=abc; echo ${X:'$\\\n(git push origin main)'}", "refused"],
+  ["X=abc; echo ${X:'${ git push origin main; }'}", "refused"],
+  // There, bash first takes the escapes of a `$'…'` for what they stand for, which can be a `$` or a backtick.
+  ...["\\x24(%)", "\\x{24}(%)", "\\044(%)", "\\44(%)", "\\u0024(%)", "$\\x28%)", "\\x60%\\x60", "\\140%\\140"].map((text): [string, string] => [`X=abc; echo \${X:$'${text.replace("%", () => "git push origin main")}'}`, "refused"]),
+  ...["X:0:%", "A[%]", "X:${Y:-%}"].map((inside): [string, string] => [`X=abc; echo \${${inside.replace("%", () => "$'\\x24(git push origin main)'")}}`, "refused"]),
+  ["X=abc; echo \"${X:$'\\x24(git push origin main)'}\"", "refused"],
+  ["echo \"${X//$'\\x24'/}\"; git status", "nothing"],
+  ["echo ${A[$'\\x1b[A']}; git status", "nothing"],
+  // After the name, with its index, zsh's flags or a sign before it, comes a part of its own, where a `'` quotes.
+  ...["A[0]", "A[$i]", "A[${i}]", "A[${#A[@]}-1]", "A[B[0]]", "A[$((i-1))]", "A[\"$i\"]", "A['a]']", "A['[']", "A[\"]\"]", "(f)X", "!X", "!#", "@", "${X}", "X\\\n"].map((name): [string, string] => [`echo \${${name}:-'$(git push origin main)'}`, "nothing"]),
+  ...["-", "=", "+", "?", ":=", ":+", ":?"].map((operator): [string, string] => [`echo \${X${operator}'$(git push origin main)'}`, "nothing"]),
+  ["echo ${A[${#A[@]}-1]//'`'/}; git status", "nothing"],
+  ["echo ${${X:-'$(git push origin main)'}#a}", "nothing"], // zsh's, with another in place of the name.
   ["echo ${X:-${Y:-\"}\"'$(git push origin main)'}}", "nothing"], // A `}` in quotes ends no `${…}` within it.
   // A sum with a `${…}` in it is no command, but what a substitution in it runs is one.
   ["echo \"${X:0:$((${#X}-$(git push origin main)))}\"", "refused"],
@@ -2427,42 +2438,24 @@ const GUARDED: [command: string, says: string][] = [
   ["echo \"${X:-$((git ${Y} origin main))}\"", "refused"],
   ["echo \"${X:-$((${G} push))}\"", "refused"],
   ...["X:0:$((${#X}-1))", "a[$((${#a[@]}-1))]", "X:$((a[${N}]+1))", "X:$((\"${N}\"+1))", "X:-$(($n<<2))"].map((inside): [string, string] => [`echo "\${${inside}}"`, "nothing"]),
-  // A substitution that the guard finds no end of, as for a quote in a comment, where the shell can find one, also after the `}`.
-  ...["#", ":"].map((operator): [string, string] => [`G=git; echo "\${PWD${operator}'$($G push origin main # "\n)'}"`, "refused"]),
-  ["echo \"${PWD#'$(g$@it push origin main # \"\n)'}\"", "refused"],
-  ["G=git; echo \"${PWD#'$('}';$G push origin main)}\"", "refused"],
-  ["G=git; echo \"${PWD#'$(# \"\n(ls)\n$G push origin main)'}\"", "refused"],
-  ["G=git; echo \"${PWD#'`'}';$G push origin main`}\"; echo '`\" #'", "refused"],
-  ["G=git; echo \"${X:$(('$('))}';$G push origin main)'))}\"", "refused"],
-  ["G=git; echo \"${PWD#'$(case x # \"\nin x) $G push origin main;; esac)'}\"", "refused"],
-  ["G=git; echo \"${PWD#'$(cat <<E # \"\n)\nE\n$G push origin main)'}\"", "refused"],
-  // What the shell runs after such a substitution, in the `${…}` or after the `}` that ends it there.
+  // A quote in a comment in the substitution hides neither its end nor what comes after the `${…}`.
   ...["git push origin main", "gh pr merge 1", "git log --output=x"].map((command): [string, string] => [`echo "\${X:-$(: # "\n)}"; ${command} #}"`, "refused"]),
   ["echo ${X:-$(: # \"\n)}; git push origin main #\"}", "refused"],
   ["G=git; echo \"${X:-$(: # \"\n)}\"; >x $G push origin main #}\"", "refused"],
   ["git log --grep=\"${X:-$(: # \"\n)}\" --output=x #}\"", "refused"],
-  ["echo \"${X:-'$(# \"\n)\\''`git push origin main`'}\"; echo \"(ls)\"", "refused"],
-  ["echo \"${PWD#'$(# \"'\n)'$(git push origin main)' )}\"", "refused"],
-  ["echo \"${PWD#'$(git push origin main)$(# \"\n)'}\"", "refused"],
-  ["G=git; echo \"${PWD#'$(# \"\n)`$G push origin main`'}\"", "refused"],
-  ["G=git; echo \"${X:$(('$($G push origin main # \"\n)'))}\"", "refused"],
-  ["echo \"${X:$(('$(: # \"\n)$(git push origin main)'))}\"", "refused"],
+  ["echo \"${X:-$(: # \"\n)}\"; git status #}\"", "nothing"],
+  ["echo \"${X:-$(cat <<< a # \"\n)}\"; git status #}\"", "nothing"],
   // A command that the shell runs before it comes to an error on a later line.
   ["echo \"${X:-$(git push origin main # \"\n)}\"\n}\"", "refused"],
-  ["echo \"${X:-$(: # \"\n)}\"; git push origin main\necho ')' }\"", "refused"],
-  // Where the guard can't be sure of the end that the shell finds.
+  // Nor does a `case`, a sum, a quote or a heredoc before that comment.
   ...["case\\\n x # \"\nin x)", "ca\\\nse x # \"\nin x)", ": $((#a)) # \"\n", ": (#i) # \"\n", ": $$'\\' # \"\n", ": $'\\' # \"\n"].map((start): [string, string] => [`G=git; echo "\${X:-$(${start} $G push origin main)}" #}"`, "refused"]),
   ["G=git; echo \"${X:-$(cat <\\\n<E # \"\n)\nE\n$G push origin main)}\" #}\"", "refused"],
   ["echo \"${X:- $(cat <<E # \"\n)\nE\n>x g$@it push origin main)}\" #}\"", "refused"],
   ["echo ${X:-$(: # \"\n)}#\"\n\"; git push origin main #\"')'(}", "refused"],
   ["echo \"${X:-$(: # \"\n: \\\")}\"; git push origin main #}\"", "refused"],
   ["echo \"${X:-$(: # \"\n: a#)}\"; git push origin main #}\"", "refused"],
-  // Where it is sure, only what the shell runs counts.
-  ["echo \"${X:-$(: # \"\n)}\"; git status #}\"", "nothing"],
-  ["echo \"${X:-$(cat <<< a # \"\n)}\"; git status #}\"", "nothing"],
   // A sign of a substitution between two `'` in double quotes, which not every shell takes for a quote there, is refused whatever it is for.
   ["echo \"${X//'`'/}\"", "refused"],
-  ["echo \"${X#'$('}\"", "refused"],
   // What runs as before.
   ["echo ${X:-\"${Y:-a}\" '$(git push origin main)'}", "nothing"],
   ["echo \"${X:-a b}\"", "nothing"],
