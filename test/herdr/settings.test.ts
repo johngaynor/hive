@@ -172,7 +172,7 @@ for (const [was, other, spaces] of CHOICES) {
     assert.equal(opened.later.notified, 5, "the dialog is drawn again after each of its five reads");
     const before = billing(settings);
     assert.deepEqual([before.on, before.dimmed, before.red], [[was], [false, false], []]);
-    assert.ok(before.texts.some((text) => /cards and routines on this computer, from their next step on, and not chats/.test(text)));
+    assert.ok(before.texts.some((text) => /cards and routines on this computer, from their next step on\. A chat never gets the key: one that starts in API mode runs on the account that claude is signed in to\.$/.test(text)));
     assert.equal(world.kept["hive-billing"], was);
     before.click(was);
     assert.equal(world.asked.length, 1, "a click on the one that is on does nothing");

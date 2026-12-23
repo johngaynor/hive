@@ -57,7 +57,7 @@ const UNREAD_KEYS: [what: string, from: string, to: string, problem: string][] =
     "a misspelt x-may",
     "x-may: edit ",
     "x-mya: edit ",
-    "factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings",
+    "factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings, each flat or under x-hive",
   ],
   [
     "x-label on an edge from one step to another",
