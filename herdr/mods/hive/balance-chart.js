@@ -1,26 +1,32 @@
-// What the Test balance tile of the layout hive-v3 shows of the last 8 hours: a bar
-// for each 5 minutes, up for the machines that were up, with the idle ones at the
-// top, and down for the runs beyond the machines, with what pointing at it says, the
-// marks of the scale, the times below, and the figures over the chart. While runs
-// wait, a bar can go up and down at once. It imports nothing of Herdr's, so that the
-// tests can run it. balance.ts reads the lines that the dispatcher keeps, and
+// What the Test balance tile of the layout hive-v3 shows in each of its two views, the
+// last 2 hours with a bar for each minute, and the last 8 hours with one for each 5
+// minutes. A bar goes up for the machines that were up, with the idle ones at the
+// top, and down for the runs beyond the machines, with what pointing at it says. With
+// them are the marks of the scale, the times below, and the figures over the chart.
+// While runs wait, a bar can go up and down at once. It imports nothing of Herdr's, so
+// that the tests can run it. balance.ts reads the lines that the dispatcher keeps, and
 // balance.js draws.
 import { timeOf } from "./chart.js";
 
-/** How long a bar is, in milliseconds. */
-const PERIOD = 5 * 60_000;
-const BARS = 96;
-/** How many bars there are from one of the times below the chart to the next. */
-const BARS_APART = 24;
+const MINUTE = 60_000;
+/**
+ * The views, in the order of the tile's switch: what that calls each, its hours in
+ * words, how long a bar is, in milliseconds, how many bars there are, and how many of
+ * them from one of the times below the chart to the next.
+ */
+export const VIEWS = {
+  "2h": { word: "2 h", hours: "2 hours", period: MINUTE, count: 120, apart: 30 },
+  "8h": { word: "8 h", hours: "8 hours", period: 5 * MINUTE, count: 96, apart: 24 },
+};
 /** The least that the scale goes to, above and below the middle. */
 const LEAST = 4;
 
 /**
- * The chart of the 8 hours up to `now`, from the lines as src/runner/load.ts reads
- * them, or null when none of them is of that time. The bars go by the clock's 5
- * minutes, and the last one is of the 5 minutes that go on. Each goes by its last
- * line, and is null when it has none. Its parts are in percent of the scale, which
- * is half of the chart's height. Up from the middle go, in this order, your own
+ * The chart of the view's hours up to `now`, from the lines as src/runner/load.ts
+ * reads them, or null when none of them is of that time. The bars go by the clock,
+ * and the last one is of the minute, or the 5 minutes, that go on. Each goes by its
+ * last line, and is null when it has none. Its parts are in percent of the scale,
+ * which is half of the chart's height. Up from the middle go, in this order, your own
  * machines with a run and idle, as `ownBusy` and `ownIdle`, and the rented ones with a
  * run and idle, as `rentedBusy` and `rentedIdle`, which together are all that were up.
  * `waiting` goes down from it. All are 0 only when no machine was up and no run waited.
@@ -36,30 +42,33 @@ const LEAST = 4;
  * bar, or to the most runs beyond the machines when those are more, rounded up to an
  * even number, and to LEAST at least.
  *
- * `marks` are those of the scale, from the top down, and `times` are 2 hours apart,
- * from the first bar's on. `rented` is how many rented machines the newest line has,
- * `mean` the mean of all the lines, and `waited` for how many minutes runs waited,
- * added up over the runs, as each line counts for one minute. A run in shards is one
- * there, and only while no machine has any of its shards.
+ * `marks` are those of the scale, from the top down, and `times` are 30 minutes apart
+ * in the 2 hours and 2 hours apart in the 8, from the first bar's on. `rented` is how
+ * many rented machines the newest line has, `mean` the mean of all the lines of the
+ * view's hours, and `waited` for how many minutes runs waited in them, added up over
+ * the runs, as each line counts for one minute. A run in shards is one there, and only
+ * while no machine has any of its shards.
  *
  * @param {{ time: string, own: number, rented: number, running: number, waiting: number }[]} lines
  * @param {number} now
+ * @param {keyof typeof VIEWS} view
  * @returns {{ bars: ({ ownBusy: number, ownIdle: number, rentedBusy: number, rentedIdle: number, waiting: number, tip: string } | null)[], marks: string[], times: string[], rented: number, mean: string, waited: number } | null}
  */
-export function balanceChart(lines, now) {
-  const first = Math.floor(now / PERIOD) - BARS + 1;
+export function balanceChart(lines, now, view) {
+  const { period, count, apart } = VIEWS[view];
+  const first = Math.floor(now / period) - count + 1;
   // A line can be of later than now when the clock was set back, and then the list isn't in order either.
   const its = lines.map((line) => ({ ...line, at: Date.parse(line.time) }))
-    .filter(({ at }) => at >= first * PERIOD && at <= now)
+    .filter(({ at }) => at >= first * period && at <= now)
     .sort((a, b) => a.at - b.at);
   const newest = its.at(-1);
   if (newest === undefined) return null;
   /** @type {(typeof newest | null)[]} */
-  const last = Array.from({ length: BARS }, () => null);
-  for (const line of its) last[Math.floor(line.at / PERIOD) - first] = line;
+  const last = Array.from({ length: count }, () => null);
+  for (const line of its) last[Math.floor(line.at / period) - first] = line;
   const largest = Math.max(...last.map((line) => (line === null ? 0 : Math.max(line.own + line.rented, -balanceOf(line)))));
   const scale = Math.max(LEAST, 2 * Math.ceil(largest / 2));
-  const share = (/** @type {number} */ count) => (100 * count) / scale;
+  const share = (/** @type {number} */ many) => (100 * many) / scale;
   /** @param {(line: typeof newest) => number} figure */
   const sum = (figure) => its.reduce((total, line) => total + figure(line), 0);
   return {
@@ -74,11 +83,11 @@ export function balanceChart(lines, now) {
         rentedBusy: share(line.rented - rentedIdle),
         rentedIdle: share(rentedIdle),
         waiting: share(Math.max(0, -balanceOf(line))),
-        tip: tipOf((first + i) * PERIOD, line),
+        tip: tipOf((first + i) * period, line),
       };
     }),
     marks: [`+${scale}`, `+${scale / 2}`, "0", `−${scale / 2}`, `−${scale}`],
-    times: Array.from({ length: BARS / BARS_APART + 1 }, (_, i) => (i * BARS_APART === BARS ? "now" : timeOf((first + i * BARS_APART) * PERIOD))),
+    times: Array.from({ length: count / apart + 1 }, (_, i) => (i * apart === count ? "now" : timeOf((first + i * apart) * period))),
     rented: newest.rented,
     mean: (sum(({ rented }) => rented) / its.length).toFixed(1),
     waited: sum(({ waiting }) => waiting),

@@ -5,12 +5,13 @@ import { balanceChart } from "../../herdr/mods/hive/balance-chart.js";
 /** A line of 22 Dec by the local time, or of the day before for an hour below 0. */
 const line = (hour: number, minute: number, own: number, rented: number, running = 0, waiting = 0, second = 0) => ({ time: new Date(2026, 11, 22, hour, minute, second).toISOString(), own, rented, running, waiting });
 type Line = ReturnType<typeof line>;
-/** 3 minutes into the last bar, which is from 14:00, so that the first is from 06:05. */
+/** 3 minutes into the last bar of the 8 hours, which is from 14:00, so that their first is from 06:05. The last bar of the 2 hours is from this very moment, and their first from 12:04. */
 const NOW = new Date(2026, 11, 22, 14, 3).getTime();
+type View = Parameters<typeof balanceChart>[2];
 const near = (figure: number) => Number(figure.toFixed(6));
 
-/** Each row is the lines, and the bars that there are, by how many each is before the last, as the machines of your own with a run and idle, the rented ones with a run and idle, and the runs beyond the machines. */
-const BARS: [what: string, lines: Line[], bars: Record<number, [ownBusy: number, ownIdle: number, rentedBusy: number, rentedIdle: number, waiting: number]>][] = [
+/** Each row is the lines, and the bars that there are, by how many each is before the last, as the machines of your own with a run and idle, the rented ones with a run and idle, and the runs beyond the machines. The view is that of the 8 hours where a row names none. */
+const BARS: [what: string, lines: Line[], bars: Record<number, [ownBusy: number, ownIdle: number, rentedBusy: number, rentedIdle: number, waiting: number]>, view?: View][] = [
   ["only your own machines with none rented", [line(14, 1, 3, 0, 1)], { 0: [1, 2, 0, 0, 0] }],
   ["all of your own machines as idle with no run", [line(14, 1, 4, 0)], { 0: [0, 4, 0, 0, 0] }],
   ["the rented machines as the first of the idle ones", [line(14, 1, 3, 2, 1)], { 0: [1, 2, 0, 2, 0] }],
@@ -25,13 +26,18 @@ const BARS: [what: string, lines: Line[], bars: Record<number, [ownBusy: number,
   ["the last line of 5 minutes, wherever it is in the list", [line(14, 0, 4, 0), line(14, 2, 1, 0), line(14, 1, 3, 0)], { 0: [0, 1, 0, 0, 0] }],
   ["5 minutes from their first moment up to the next ones'", [line(13, 55, 1, 0), line(13, 59, 2, 0, 0, 0, 59), line(14, 0, 3, 0)], { 0: [0, 3, 0, 0, 0], 1: [0, 2, 0, 0, 0] }],
   ["nothing from before the first bar, nor from after now", [line(6, 4, 9, 0, 0, 0, 59), line(6, 5, 1, 0), line(14, 4, 9, 0)], { 95: [0, 1, 0, 0, 0] }],
+  ["the minute that goes on at the right, and no bar for a minute with no line", [line(14, 0, 1, 0), line(14, 3, 2, 0)], { 0: [0, 2, 0, 0, 0], 3: [0, 1, 0, 0, 0] }, "2h"],
+  ["no bar yet for the minute that goes on, before its line is there", [line(14, 2, 1, 0)], { 1: [0, 1, 0, 0, 0] }, "2h"],
+  ["the last line of a minute, wherever it is in the list", [line(14, 1, 4, 0, 0, 0, 5), line(14, 1, 1, 0, 0, 0, 40), line(14, 1, 3, 0, 0, 0, 20)], { 2: [0, 1, 0, 0, 0] }, "2h"],
+  ["a minute from its first moment up to the next one's", [line(14, 1, 1, 0), line(14, 0, 2, 0, 0, 0, 59), line(14, 2, 3, 0)], { 1: [0, 3, 0, 0, 0], 2: [0, 1, 0, 0, 0], 3: [0, 2, 0, 0, 0] }, "2h"],
+  ["nothing from before the first minute, nor from after now", [line(12, 3, 9, 0, 0, 0, 59), line(12, 4, 1, 0), line(14, 3, 9, 0, 0, 0, 1)], { 119: [0, 1, 0, 0, 0] }, "2h"],
 ];
-for (const [what, lines, has] of BARS) {
-  test(`the balance chart has ${what}`, () => {
-    const { bars, marks } = balanceChart(lines, NOW)!;
-    assert.equal(bars.length, 96);
+for (const [what, lines, has, view = "8h"] of BARS) {
+  test(`the balance chart of ${view} has ${what}`, () => {
+    const { bars, marks } = balanceChart(lines, NOW, view)!;
+    assert.equal(bars.length, { "2h": 120, "8h": 96 }[view]);
     const count = (percent: number) => near((percent * Number(marks[0])) / 100);
-    assert.deepEqual(Object.fromEntries(bars.flatMap((bar, i) => (bar === null ? [] : [[95 - i, [bar.ownBusy, bar.ownIdle, bar.rentedBusy, bar.rentedIdle, bar.waiting].map(count)]]))), has);
+    assert.deepEqual(Object.fromEntries(bars.flatMap((bar, i) => (bar === null ? [] : [[bars.length - 1 - i,[bar.ownBusy, bar.ownIdle, bar.rentedBusy, bar.rentedIdle, bar.waiting].map(count)]]))), has);
   });
 }
 
@@ -45,36 +51,52 @@ const SCALES: [what: string, lines: Line[], marks: string[]][] = [
   ["36 machines, of which 27 are idle, and 5 runs beyond the 4 machines of another bar", [line(9, 5, 4, 32, 9), line(9, 10, 3, 1, 3, 6)], ["+36", "+18", "0", "−18", "−36"]],
 ];
 for (const [what, lines, marks] of SCALES) {
-  test(`the balance chart's scale for ${what} goes to ${marks[0]} and ${marks.at(-1)}`, () => assert.deepEqual(balanceChart([line(9, 0, 0, 0), ...lines], NOW)!.marks, marks));
+  test(`the balance chart's scale for ${what} goes to ${marks[0]} and ${marks.at(-1)}`, () => assert.deepEqual(balanceChart([line(9, 0, 0, 0), ...lines], NOW, "8h")!.marks, marks));
 }
 
 /** Each row is a line of the first bar, and what pointing at that says. */
-const TIPS: [what: string, line: Line, tip: string][] = [
+const TIPS: [what: string, line: Line, tip: string, view?: View][] = [
   ["how many are idle above zero", line(6, 9, 3, 0, 1), "06:05 · 1 running, 0 in the queue · 3 machines up (0 rented) · 2 idle"],
   ["how many wait below zero", line(6, 9, 3, 1, 3, 6), "06:05 · 3 running, 6 in the queue · 4 machines up (1 rented) · 5 waiting"],
   ["neither at zero", line(6, 9, 0, 1, 1), "06:05 · 1 running, 0 in the queue · 1 machine up (1 rented)"],
+  ["the bar's own minute", line(12, 4, 1, 3, 2, 0, 30), "12:04 · 2 running, 0 in the queue · 4 machines up (3 rented) · 2 idle", "2h"],
 ];
-for (const [what, its, tip] of TIPS) {
-  test(`pointing at a bar of the balance chart says ${what}`, () => assert.equal(balanceChart([its], NOW)!.bars[0]!.tip, tip));
+for (const [what, its, tip, view = "8h"] of TIPS) {
+  test(`pointing at a bar of the balance chart of ${view} says ${what}`, () => assert.equal(balanceChart([its], NOW, view)!.bars[0]!.tip, tip));
 }
 
-test("the balance chart names five times, 2 hours apart, from the first bar's to now", () => {
-  assert.deepEqual(balanceChart([line(14, 1, 1, 0)], NOW)!.times, ["06:05", "08:05", "10:05", "12:05", "now"]);
-});
+/** Each row is a view, how far apart its times are, and those. */
+const TIMES: [view: View, apart: string, times: string[]][] = [
+  ["8h", "2 hours", ["06:05", "08:05", "10:05", "12:05", "now"]],
+  ["2h", "30 minutes", ["12:04", "12:34", "13:04", "13:34", "now"]],
+];
+for (const [view, apart, times] of TIMES) {
+  test(`the balance chart of ${view} names five times, ${apart} apart, from the first bar's to now`, () => assert.deepEqual(balanceChart([line(14, 1, 1, 0)], NOW, view)!.times, times));
+}
 
+/** Lines of the 8 hours, of which only the last two are of the 2 hours. */
+const OLD_AND_NEW = [line(8, 0, 1, 6, 0, 5), line(12, 3, 1, 3, 0, 2, 59), line(12, 4, 1, 1, 0, 1), line(14, 3, 1, 2)];
 /** Each row is the lines, the rented machines of the newest one, their mean and the minutes that runs waited. */
-const FIGURES: [what: string, lines: Line[], figures: { rented: number; mean: string; waited: number }][] = [
+const FIGURES: [what: string, lines: Line[], figures: { rented: number; mean: string; waited: number }, view?: View][] = [
   ["every line, not only the last of each 5 minutes", [line(14, 0, 1, 4, 0, 2), line(14, 1, 1, 0, 0, 3), line(14, 2, 1, 1, 0, 0)], { rented: 1, mean: "1.7", waited: 5 }],
   ["the newest line, wherever it is in the list", [line(14, 2, 1, 3), line(14, 1, 1, 1)], { rented: 3, mean: "2.0", waited: 0 }],
   ["only the lines of the 8 hours", [line(6, 4, 1, 9, 0, 9), line(6, 5, 1, 1, 0, 1), line(14, 4, 1, 9, 0, 9)], { rented: 1, mean: "1.0", waited: 1 }],
+  ["all the lines of the 8 hours, also those older than 2", OLD_AND_NEW, { rented: 2, mean: "3.0", waited: 8 }],
+  ["only the lines of the 2 hours", OLD_AND_NEW, { rented: 2, mean: "1.5", waited: 1 }, "2h"],
 ];
-for (const [what, lines, figures] of FIGURES) {
-  test(`the balance chart's figures are of ${what}`, () => {
-    const { rented, mean, waited } = balanceChart(lines, NOW)!;
+for (const [what, lines, figures, view = "8h"] of FIGURES) {
+  test(`the figures of the balance chart of ${view} are of ${what}`, () => {
+    const { rented, mean, waited } = balanceChart(lines, NOW, view)!;
     assert.deepEqual({ rented, mean, waited }, figures);
   });
 }
 
 for (const [what, lines] of [["no line", []], ["only lines of before and after the 8 hours", [line(5, 0, 1, 1), line(15, 0, 1, 1)]]] as const) {
-  test(`there is no balance chart with ${what}`, () => assert.equal(balanceChart([...lines], NOW), null));
+  test(`there is no balance chart with ${what}`, () => assert.equal(balanceChart([...lines], NOW, "8h"), null));
 }
+
+test("there is no balance chart of 2h with only lines that are older, while there is one of 8h", () => {
+  const older = [line(8, 0, 1, 6), line(12, 3, 1, 3, 0, 0, 59)];
+  assert.equal(balanceChart(older, NOW, "2h"), null);
+  assert.equal(balanceChart(older, NOW, "8h")!.bars.filter((bar) => bar !== null).length, 2);
+});
