@@ -44,15 +44,23 @@ Click a row to pick its machine. The row is then marked, and the pane at the rig
 - **Kind,** `rented` or `yours`.
 - **Up,** only for a rented one: for how long it has been up, what it has cost in that time, and its price, such as `52m · $0.15 so far at $0.17 an hour`. One that isn't connected has only its price, such as `$0.17 an hour`.
 
+At the foot of the pane, a rented machine has a button that gives it back:
+
+- **Give back** when it is idle, as in its row.
+- **Give back when done** when it has a run. The machine gets no new runs, and goes once that one ends, so you needn't wait for it. Its row has no button until you click this one.
+
+One that is lost, or off with no run, has neither, and nor has a machine of yours.
+
 Point at a line that is cut short for the whole of it. A filter that leaves your picked machine out of the list doesn't change the pane, which goes on showing it. With no machine picked, or once the picked one is no longer listed, the pane says `Pick a machine.` Your pick lasts while Herdr runs, so a machine that comes back is picked again.
 
-**A click on Give back returns a machine that `hive rent` lists to AWS,** as [`hive rent down`](rented-machines.md#rent-and-give-back-with-hive) does. The machine gets no new runs, and one that began just before the click ends first. The machine leaves the list once the dispatcher no longer has it.
+**A click on Give back or Give back when done returns a machine that `hive rent` lists to AWS,** as [`hive rent down`](rented-machines.md#rent-and-give-back-with-hive) does. The machine gets no new runs, and one that it has ends first. The machine leaves the list once the dispatcher no longer has it.
 
-- **While it is on its way, the button says `Giving back…`** and can't be clicked, also when the machine shows as `Off` meanwhile, and after a visit to Vibe. One that is `Off` isn't under the filter **Idle**, so pick **All** or **Rented** to see it.
-- **When it fails, why is in red under the machine's row,** cut short to fit. Point at it for the whole of it. It goes with your next click on **Give back**, and once the dispatcher no longer has the machine. The button is there again once the machine is idle.
+- **While it is on its way, its row and the pane both say `Giving back…`** and can't be clicked there, also once its run has ended and the machine shows as `Off`, and after a visit to Vibe. One that is `Off` isn't under the filter **Idle**, so pick **All** or **Rented** to see its row.
+- **Herdr has to stay open until the machine is gone.** If it closes while hive waits for the run to end, hive keeps the machine and switches it on again for test runs.
+- **When it fails, why is in red under the machine's row,** cut short to fit, and in full in the pane. Point at the one under the row for the whole of it. It goes with your next click on either button, and once the dispatcher no longer has the machine. The row has its button again once the machine is idle, and the pane also while it has a run.
 - **It has 2 hours.** After that Herdr ends it, and the tile says so. If the machine is still `Off` then, switch it on again in the Machines tab, and the button comes back.
 - **It can't give back a machine that `hive rent` doesn't list,** such as one of your own that you gave a price, or one launched at AWS without the tag `hive-rent=yes`. The button is there all the same, since any machine with a price counts as rented here. A click then changes nothing, and the tile says `No rented machine is called mini-1.`, or why AWS couldn't be asked.
-- **After a restart of Herdr, the tile no longer knows of one that was on its way.** Click **Give back** again if the machine is still there and idle. If it is still `Off`, switch it on again in the Machines tab first.
+- **After a restart of Herdr, the tile no longer knows of one that was on its way.** Give the machine back again if it is still there. If it is still `Off`, switch it on again in the Machines tab first.
 
 Fleet goes by what the tile Test runs reads every 2 seconds, also while Compute shows. Before the first read it says `Looking…`, and when the dispatcher can't say how its machines stand, it says why, in red. With no dispatcher it has only your Mac, and says that none is running and how to have other machines run tests. When the file with the prices can't be read, a rented machine that isn't connected shows under Yours. So does one that you gave back, as Lost, for as long as the dispatcher still lists it, since it has no price any more.
 

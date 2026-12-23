@@ -277,7 +277,7 @@ test("a filter of the Fleet tile that leaves out the picked machine keeps it in 
   const now = draw();
   assert.ok(!now.ids.has("fleet-rented-0"), "the filter leaves it out");
   assert.equal(words(now.ids.get("fleet-picked"))[0], "hidden-rent:foreground");
-  const up = () => words(draw().ids.get("fleet-picked")).at(-1);
+  const up = () => words(draw().ids.get("fleet-picked-line-2")).at(-1);
   assert.equal(up(), "38m · $0.10 so far at $0.17 an hour:foreground");
   assert.equal(tick(), 0, "no time has changed");
   t.mock.timers.setTime(NOW + MINUTE);
@@ -351,12 +351,22 @@ for (const [what, rows, ms, view, visible, again, filter] of LATER) {
 }
 
 const STATES = ["busy", "idle", "unreachable", "off"];
+/** What the pane's button says for a rented machine in each state that has one. */
+const OFFERS: Record<string, string> = { busy: "Give back when done", idle: "Give back" };
 for (const state of STATES) {
-  test(`of a machine of yours and a rented one that are ${state}, ${state === "idle" ? "only the rented one" : "neither"} has Give back in the Fleet tile`, async (t) => {
-    const { draw } = await fleet(t, says([row("this Mac", state), row("mini-1", state), row("rent-1", state, rented(0.17))]));
+  test(`of a machine of yours and a rented one that are ${state}, ${state === "idle" ? "only the rented one" : "neither"} has Give back in its row, and ${state in OFFERS ? `only the rented one has ${OFFERS[state]}` : "neither has a button"} in the pane`, async (t) => {
+    // Names of its own for each state, since the pick outlasts a test.
+    const { draw } = await fleet(t, says([row("this Mac", state), row(`mini-${state}`, state), row(`rent-${state}`, state, rented(0.17))]));
     const { ids } = draw();
-    assert.deepEqual(["yours-0", "yours-1", "rented-0"].map((id) => words(ids.get(`fleet-${id}`)).includes("Give back:foreground")), [false, false, state === "idle"]);
+    const MACHINES = ["yours-0", "yours-1", "rented-0"];
+    assert.deepEqual(MACHINES.map((id) => words(ids.get(`fleet-${id}`)).includes("Give back:foreground")), [false, false, state === "idle"]);
     assert.deepEqual([...ids.keys()].filter((id) => /-back$/.test(id)), state === "idle" ? ["fleet-rented-0-back"] : []);
+    const offered = MACHINES.map((id) => {
+      draw().ids.get(`fleet-${id}`).click({}, context());
+      const back = draw().ids.get("fleet-picked-back");
+      return back === undefined ? null : words(back).join(" ");
+    });
+    assert.deepEqual(offered, [null, null, state in OFFERS ? `${OFFERS[state]}:foreground` : null]);
   });
 }
 
@@ -373,11 +383,18 @@ async function giving(t: TestContext) {
     const [id] = [...ids].find(([, el]) => el.tip === `ubuntu@${which}`) ?? assert.fail("it has no row");
     return Object.assign((what: string) => ids.get(id.replace(/-name$/, what && `-${what}`)), { list: ids.get("fleet-list").kids as any[] });
   };
-  /** Its button: what it says, and whether it takes a click. */
-  const button = (which = aws) => {
-    const el = its(which)("back");
-    return el === undefined ? null : [words(el).join(" "), "click" in el, "pointer" in el];
+  /** What a button says, and whether it takes a click, or null for none. */
+  const told = (el: any) => (el === undefined ? null : [words(el).join(" "), "click" in el, "pointer" in el]);
+  /** The button in its row. */
+  const button = (which = aws) => told(its(which)("back"));
+  /** The button in the pane, as an element, and why the picked machine couldn't be given back, as the pane has it: what shows, its colour, and whether that is cut short. */
+  const paneBack = () => it.draw().ids.get("fleet-picked-back");
+  const paneFailure = () => {
+    const el = it.draw().ids.get("fleet-picked-failed");
+    return el === undefined ? null : [...words(el), "cut" in el];
   };
+  /** The buttons in its row and in the pane. */
+  const buttons = () => [button(), told(paneBack())];
   /** Runs what a click on that button does, as it was drawn then. */
   const run = (el: any) => {
     const cx = context();
@@ -422,7 +439,7 @@ async function giving(t: TestContext) {
     world.reads[world.asked.lastIndexOf(given().findLast(([, [, name]]: [string, string[]]) => name === which))](ended);
     await new Promise(setImmediate);
   };
-  return { ...it, aws, other, saying, its, button, run, press, picked, click: (which = aws) => run(its(which)("back")), failure, given, end };
+  return { ...it, aws, other, saying, its, button, buttons, paneBack, paneFailure, run, press, picked, click: (which = aws) => run(its(which)("back")), failure, given, end };
 }
 const IDLE_BUTTON = ["Give back:foreground", true, true];
 const AT_WORK = ["Giving back…:muted", false, false];
@@ -465,6 +482,30 @@ test("Giving back… stays and takes no click whatever state the machine has mea
   assert.equal(it.tick(), 1, "the new tile, which wasn't clicked, sees that it has ended");
   assert.equal(it.button(), null);
 });
+
+for (const [state, label] of Object.entries(OFFERS)) {
+  test(`a click on ${label} in the pane gives that machine back, once, and the pane and its row both say Giving back… and take no click until that has ended, whatever state it has meanwhile`, async (t) => {
+    const it = await giving(t);
+    await it.readAgain(it.saying(state));
+    it.press("name");
+    assert.deepEqual(it.buttons(), [state === "idle" ? IDLE_BUTTON : null, [`${label}:foreground`, true, true]]);
+    const before = it.paneBack();
+    const click = it.run(before);
+    assert.equal(click.notified, 1);
+    it.run(before); // The second of a double click.
+    assert.deepEqual(it.given(), [["node", ["/home/herdr/mods/hive/give-back.ts", it.aws], { timeout: 7_200_000 }]]);
+    assert.deepEqual(it.buttons(), [AT_WORK, AT_WORK]);
+    for (const said of [...STATES.map((state) => it.saying(state)), it.saying("unreachable", {})]) {
+      await it.readAgain(said);
+      assert.deepEqual(it.buttons(), [AT_WORK, AT_WORK]);
+    }
+    it.remake();
+    assert.deepEqual(it.buttons(), [AT_WORK, AT_WORK]);
+    await it.end(DONE);
+    assert.equal(click.later.notified, 1);
+    assert.deepEqual(it.buttons(), [null, null], "it was last listed as lost, with no price");
+  });
+}
 
 test("each rented machine has its own Give back, Giving back… and failure, and two can be on their way at once", async (t) => {
   const it = await giving(t);
@@ -519,6 +560,24 @@ test("a machine on its way back that the picked filter leaves out has nothing dr
   await it.end(DONE);
 });
 
+test("the square in the pane blinks while the picked machine is on its way back, also when the picked filter leaves its row out", async (t) => {
+  const it = await giving(t);
+  it.press("name");
+  it.click();
+  await it.readAgain(it.saying("off"));
+  it.pick("Idle");
+  assert.deepEqual(names(it.draw()), ["Mac", it.other]);
+  const square = () => it.paneBack().kids[0].alpha;
+  const seen = [square()];
+  for (let i = 0; i < 2; i++) {
+    assert.equal(it.blink(), 1);
+    seen.push(square());
+  }
+  assert.deepEqual(seen, [1, 0.25, 1]);
+  await it.end(DONE);
+  assert.equal(it.blink(), 0);
+});
+
 test("a give-back that ends while the tile isn't there leaves no Giving back… for when it is made anew", async (t) => {
   const it = await giving(t);
   const el = it.its()("back");
@@ -562,19 +621,23 @@ const FAILED: [what: string, ended: () => object, why: string][] = [
   ["ends without a word, as when it is killed", () => ({ code: 137, stdout: "", stderr: "" }), "Couldn't give it back: node ended with 137"],
 ];
 for (const [what, ended, why] of FAILED) {
-  test(`when give-back.ts ${what}, the Fleet tile says why in red under the machine's row, and the machine can be given back again`, async (t) => {
+  test(`when give-back.ts ${what}, the Fleet tile says why in red under the machine's row and in the pane, and the machine can be given back again`, async (t) => {
     const it = await giving(t);
+    it.press("name");
     const click = it.click();
-    assert.equal(it.failure(), null);
+    assert.deepEqual([it.failure(), it.paneFailure()], [null, null]);
     await it.end(ended());
     assert.equal(click.later.notified, 1);
-    assert.deepEqual(it.failure(), [`${why.replace("\n", " ")}:ansi1`, true, why]);
-    await it.readAgain(it.saying("off"));
-    assert.deepEqual([it.button(), it.failure()?.at(-1)], [null, why], "until the dispatcher has it as idle again");
-    await it.readAgain(it.saying("idle"));
-    assert.deepEqual([it.button(), it.failure()?.at(-1)], [IDLE_BUTTON, why]);
-    it.click();
-    assert.deepEqual([it.given().length, it.button(), it.failure()], [2, AT_WORK, null], "the next click takes it away");
+    const shown = `${why.replace("\n", " ")}:ansi1`;
+    assert.deepEqual(it.failure(), [shown, true, why]);
+    /** Each row is a state that the machine has then, and the buttons in its row and in the pane. */
+    const AGAIN: [state: string, row: unknown, pane: unknown][] = [["off", null, null], ["busy", null, ["Give back when done:foreground", true, true]], ["idle", IDLE_BUTTON, IDLE_BUTTON]];
+    for (const [state, row, pane] of AGAIN) {
+      await it.readAgain(it.saying(state));
+      assert.deepEqual([it.buttons(), it.failure()?.at(-1), it.paneFailure()], [[row, pane], why, [shown, false]], state);
+    }
+    it.run(it.paneBack());
+    assert.deepEqual([it.given().length, it.buttons(), it.failure(), it.paneFailure()], [2, [AT_WORK, AT_WORK], null, null], "the next click takes it away");
   });
 }
 
