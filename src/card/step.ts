@@ -10,13 +10,13 @@ import type { SessionSpec } from "../agent/claude.ts";
 import { COMMANDS_FILE, readRepo } from "../repo/commands.ts";
 import { DESIGN_FOLDER, artboardFiles, artboardPrompt, copyDesigns, copyKeptDesign, copyOwnDesign, designLinks, designPrompt, designReviewPrompt, keptDesignPrompt, keptLinks, linksOfNamed, repoDesignPrompt, splitDesignLinks } from "../repo/design.ts";
 import { designsOf } from "../repo/designs-of.ts";
-import { END, REVIEW_ROLE } from "../factory/factory.ts";
+import { END, REVIEW_ROLE, sharedWithin } from "../factory/factory.ts";
 import type { Agent, Factory, Step } from "../factory/factory.ts";
 import { hasOrigin, latestOf, readLinkedAt } from "../git/origin.ts";
 import { git, ignoreFolder, works } from "../git/git.ts";
 import type { CardStart, CaseCard, Finding, Handoff, Run, Slice, Told } from "./run-types.ts";
 import { freeKeptSlot } from "./kept.ts";
-import { gatesOf } from "./position.ts";
+import { gatesOf, stayIn } from "./position.ts";
 import { appLine, servicesFor, servicesPrompt, takeSlot, wantedServices } from "../services/services.ts";
 import { otherReposOf, spaceGuidance } from "../space/space.ts";
 import type { OtherRepo, SpaceGuidance } from "../space/space.ts";
@@ -27,7 +27,7 @@ export function isSeenTo({ put }: CaseCard): boolean {
   return put !== undefined && !("how" in put && put.how === "made" && put.start === undefined);
 }
 
-/** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web. Any other agent starts a fresh one. */
+/** Runs `step` next in `run`, tells `doing` what its agent does, and `waiting` when its session starts to wait for a usage limit. The main agent carries on the session of its last step, unless that was another step and had the web. So does the worker of a step with steps inside it, at its own steps right there, from when the card came into that step. Any other agent starts a fresh one. */
 export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing, waiting }: Pick<SessionSpec, "doing" | "waiting"> = {}): Promise<Handoff> {
   // Only the gates that ask in this run count, for what the agent is told and whether its brief is kept.
   const step: Step = { ...inSpec, gates: gatesOf(inSpec, run) };
@@ -42,7 +42,12 @@ export async function runStep(factory: Factory, inSpec: Step, run: Run, { doing,
   // The main agent may push the card's branch at a step that may change, and never the default one. Only the main agent's step can be one.
   const branch = step.may === "change" && latest !== undefined ? git(folder, "branch", "--show-current") : "";
   const push = branch === "" || branch === latest?.branch ? undefined : branch;
-  const last = isMain ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent) : undefined;
+  const outer = sharedWithin(inSpec);
+  const last = isMain
+    ? handoffs.findLast((handoff) => factory.steps[handoff.step]!.agent === factory.mainAgent)
+    : outer === undefined
+      ? undefined
+      : stayIn(factory, handoffs, outer).findLast((handoff) => sharedWithin(factory.steps[handoff.step]!) === outer);
   // What a web page said stays in the session that read it, and out of the one that writes and pushes code.
   const before = last !== undefined && last.step !== step.name && factory.steps[last.step]!.web ? undefined : last;
   // A session that is carried on keeps the model it had, so going back to Claude Code's own choice has to be asked for.
