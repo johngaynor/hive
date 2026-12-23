@@ -12,7 +12,7 @@ import type { StoppedBy } from "./run-file.ts";
 import { servicesDown } from "../services/services.ts";
 import { watchOf } from "../watch/file.ts";
 
-/** How long a hive and its agent get to end. Herdr's Watch tab gives a watch as long. */
+/** How long a hive and its agent get to end. Herdr's panel gives the watches of a space with several repos as long. */
 const MOST_SECONDS = 20;
 
 /** Sends SIGINT to the process group that `pid` is in, so that the sessions it runs hear it too. It throws when there is no such process. */

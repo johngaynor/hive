@@ -1,7 +1,7 @@
 // What the parts of the panel share that start, stop or show something of
 // hive's: the notes of what was pressed, the interrupt that Stop sends, the icon
 // of the watch, the dispatcher and the notifier, which services.js has in the sidebar, and
-// the small button, and the choice in its form that the Services tab's toggle has.
+// the small button, and the choice in its form that the Machines tab has.
 // Also the Tag, for the repo of a card, an issue or a routine and the watch of a space.
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -9,13 +9,13 @@ import { appHome, exec } from "herdr";
 import { presses, tellPresses } from "./seen.js";
 import { keyOf, spaceWatch } from "./watching.js";
 
-/** Notes that `of` was told to start, for the Services tab: the repo of a watch, the folder of a space with several repos, `dispatcher` or `notifier`. */
+/** Notes that `of` was told to start, for the sidebar's Services section, the bar's Services widget and the settings: the repo of a watch, the folder of a space with several repos, `dispatcher` or `notifier`. */
 export function noteStart(of) {
   const { starts, stops } = presses();
   tellPresses({ starts: { ...starts, [of]: Date.now() }, stops });
 }
 
-/** Interrupts what runs for `of`, as noteStart has that, and notes it for those tabs. It gives back why it couldn't, or null. */
+/** Interrupts what runs for `of`, as noteStart has that, and notes it for those too. It gives back why it couldn't, or null. */
 export function stopNoted(of, running) {
   forgetStart(of);
   return stopRunning(running);

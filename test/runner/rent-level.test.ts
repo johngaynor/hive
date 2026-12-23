@@ -103,6 +103,12 @@ const NOT_THERE = { isRuledOut: (name: string) => name === "ubuntu@rent-1" };
 const worker = (stands: WorkerFact["stands"], minutes: number): WorkerFact => ({ name: "ubuntu@rent-1", stands, since: NOW - minutes * MINUTE });
 const machine = (minutes: number, isLeaving = false): Machine => ({ name: "rent-1", since: NOW - minutes * MINUTE, isLeaving });
 
+/** What is decided, without for how many runs, which scaler-log.test.ts checks by the lines that the dispatcher keeps. */
+function decided(...facts: Parameters<typeof decide>): Omit<Decision, "left"> {
+  const { rent, idle, silent } = decide(...facts);
+  return { rent, idle, silent };
+}
+
 /** Each row is a run that waits, the one machine that is rented, how its worker stands, or null when none is connected, whether it gets no runs once it is, and what to do at low, or at the level that the row ends with. */
 const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: WorkerFact | null, getsNone: boolean, does: Partial<Decision>, level?: "off" | "aggressive" | "max"][] = [
   ["rents for a run whose hive test is connected", run(), null, null, false, { rent: 1 }],
@@ -142,7 +148,7 @@ const DECIDES: [what: string, run: RunFact, machine: Machine | null, worker: Wor
 for (const [what, one, its, stands, getsNone, does, level = "low"] of DECIDES) {
   test(`the level ${level} ${what}`, async () => {
     const facts = { runs: [one], workers: stands === null ? [] : [stands], getsNone: () => getsNone };
-    assert.deepEqual(decide(level, facts, its === null ? [] : [its], NOW), { rent: 0, idle: [], silent: [], ...does });
+    assert.deepEqual(decided(level, facts, its === null ? [] : [its], NOW), { rent: 0, idle: [], silent: [], ...does });
   });
 }
 
@@ -172,7 +178,7 @@ for (const [what, runs, seconds, stands, level, rent] of WAITS) {
   test(`the level ${level} ${what}`, async () => {
     const facts = { runs, workers: stands === null ? [] : [stands], getsNone: () => false };
     const waitsSince = new Map(runs.map(({ of }) => [of, NOW - seconds * 1000]));
-    assert.deepEqual(decide(level, facts, stands === null ? [] : [machine(60)], NOW, 0, new Map(), waitsSince), { rent, idle: [], silent: [] });
+    assert.deepEqual(decided(level, facts, stands === null ? [] : [machine(60)], NOW, 0, new Map(), waitsSince), { rent, idle: [], silent: [] });
   });
 }
 
@@ -191,7 +197,7 @@ for (const [what, isLeaving, idle] of SPARES) {
   test(`the level aggressive keeps ${what}, while a third has a run`, async () => {
     const workers = (["free", "free", "busy"] as const).map((stands, i): WorkerFact => ({ name: `ubuntu@rent-${i + 1}`, stands, since: NOW - [10, 30, 1][i]! * MINUTE }));
     const machines = names(3).map((name): Machine => ({ name, since: NOW - 60 * MINUTE, isLeaving: isLeaving && name === "rent-2" }));
-    assert.deepEqual(decide("aggressive", { runs: [], workers, getsNone: () => false }, machines, NOW), { rent: 0, idle, silent: [] });
+    assert.deepEqual(decided("aggressive", { runs: [], workers, getsNone: () => false }, machines, NOW), { rent: 0, idle, silent: [] });
   });
 }
 

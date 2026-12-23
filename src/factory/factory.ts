@@ -747,11 +747,13 @@ function isOuter(stage: OfsStage): stage is OuterStage {
 /** The keys of a stage that say something of the agent that does it, or of what comes right after that: OFS's gates, and hive's own keys. */
 const LEAF_KEYS = ["gates", "x-model", "x-web", "x-subagents", "x-may", "x-card", "x-services", "x-keep-services", "x-tests", "x-findings"];
 
-/** Each stage of `blueprint`, which may not have passed its schema, by its name, followed by those inside it, at any depth. What is no mapping is left out. */
-export function stagesIn(blueprint: unknown): { name: string; stage: Record<string, unknown> }[] {
+/** Each stage of `blueprint`, which may not have passed its schema, by its name, followed by those inside it, at any depth. `at` is where it is in the blueprint, as a problem of the schema has that, such as `stages.ship.stages.build`. What is no mapping is left out. */
+export function stagesIn(blueprint: unknown): { name: string; at: string; stage: Record<string, unknown> }[] {
   return Object.entries(mapping(mapping(blueprint)?.stages) ?? {}).flatMap(([name, read]) => {
     const stage = mapping(read);
-    return stage === null ? [] : [{ name, stage }, ...stagesIn(stage)];
+    if (stage === null) return [];
+    const at = `stages.${name.replaceAll("~", "~0").replaceAll("/", "~1")}`; // Ajv's path is a JSON Pointer.
+    return [{ name, at, stage }, ...stagesIn(stage).map((inner) => ({ ...inner, at: `${at}.${inner.at}` }))];
   });
 }
 
@@ -853,11 +855,14 @@ function only<T extends object, K extends keyof T>(from: T, ...keys: K[]): Pick<
  * promise it, but not when they are empty, which promises nothing. `agentDefaults`
  * is refused too, since hive reads only `workerDefaults`. So is a forge other than
  * GitHub, for a repo or in `codeForges`, since hive works with GitHub alone, and a
- * card would find that out only partway. And so is one of hive's own `x-` keys in
- * these places, where hive reads none: the blueprint, its start, an edge of a stage,
- * `workerDefaults` and a worker. That is checked here, since those of a blueprint
- * that extends are gone once it is expanded. With `follows`, the `extends` of the
- * blueprint and of the workers are left out, for the one that follows them.
+ * card would find that out only partway. So is a model that names a shared router,
+ * as `router:<alias>/<name>`, also in a step's `x-model`, since Claude Code has no
+ * such model, and the step would fail partway through a card. And so is one of
+ * hive's own `x-` keys in these places, where hive reads none: the blueprint, its
+ * start, an edge of a stage, `workerDefaults` and a worker. That is checked here,
+ * since those of a blueprint that extends are gone once it is expanded. With
+ * `follows`, the `extends` of the blueprint, of its steps and of the workers are
+ * left out, for the one that follows them.
  */
 export function notYet(spec: unknown, workers: { name: string; settings: unknown }[], follows = false): string[] {
   const problems: string[] = [];
@@ -878,12 +883,16 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   const hasPolicy = (from: Record<string, unknown> | null) => has(from, "networkPolicy") && from?.networkPolicy !== null;
   const policy = "it has a networkPolicy, which hive can't carry out yet";
   const runner = "it names a runner, and hive runs every agent on this computer";
+  const isRouter = (model: unknown) => typeof model === "string" && model.startsWith("router:");
+  const hasRouter = (from: Record<string, unknown> | null) => isRouter(from?.model) || isRouter(mapping(from?.harness)?.model);
+  const router = "is a router, which hive can't read yet";
   const factory = mapping(spec);
   const defaults = mapping(factory?.workerDefaults);
   if (has(factory, "hooks")) problems.push(`${SPEC}: ${hooks}`);
   if (has(defaults, "hooks")) problems.push(`${SPEC} workerDefaults: ${hooks}`);
   if (hasAuth(defaults)) problems.push(`${SPEC} workerDefaults: ${auth}`);
   if (defaults?.runner != null) problems.push(`${SPEC} workerDefaults: ${runner}`);
+  if (hasRouter(defaults)) problems.push(`${SPEC} workerDefaults: its model ${router}`);
   if (hasPolicy(factory)) problems.push(`${SPEC}: ${policy}`);
   promised(factory, SPEC, "mcpServers", "secrets", "cloudProviders");
   promised(defaults, `${SPEC} workerDefaults`, "mcpServers", "secrets");
@@ -905,7 +914,8 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
   if (!follows && has(blueprint, "extends")) problems.push(`${SPEC} blueprint: ${EXTENDS}`);
   problems.push(...misplacedKeys(blueprint ?? {}, `${SPEC} blueprint: it`), ...misplacedKeys(mapping(blueprint?.start) ?? {}, `${SPEC} start: it`));
   for (const { name, stage } of stagesIn(blueprint)) {
-    if (has(stage, "extends")) problems.push(`${SPEC} ${name}: ${EXTENDS}`);
+    if (!follows && has(stage, "extends")) problems.push(`${SPEC} ${name}: ${EXTENDS}`);
+    if (isRouter(stage["x-model"])) problems.push(`${SPEC} ${name}: its x-model ${router}`);
     for (const edge of list(stage.to)) {
       const to = mapping(edge)?.stage;
       if (isText(to)) problems.push(...misplacedKeys(edge as object, `${SPEC} ${name}: its edge to ${to}`));
@@ -916,6 +926,7 @@ export function notYet(spec: unknown, workers: { name: string; settings: unknown
     if (hasAuth(mapping(settings))) problems.push(`workers/${name}: ${auth}`);
     if (hasPolicy(mapping(settings))) problems.push(`workers/${name}: ${policy}`);
     if (mapping(settings)?.runner != null) problems.push(`workers/${name}: ${runner}`);
+    if (hasRouter(mapping(settings))) problems.push(`workers/${name}: its model ${router}`);
     promised(mapping(settings), `workers/${name}`, "mcpServers", "secrets");
     problems.push(...misplacedKeys(mapping(settings) ?? {}, `workers/${name}: it`));
     if (!follows && has(mapping(settings), "extends")) problems.push(`workers/${name}: it extends a shared worker, which hive can't read yet`);
