@@ -96,7 +96,7 @@ for (const [what, says, more, has] of OF_RUN) {
 }
 
 /** Each row is how what listens on the dispatcher's port answers, or null when it doesn't, and what is said then. */
-const ANSWERS: [what: string, answer: { status: number; body?: string } | null, says: RegExp][] = [
+const ANSWERS: [what: string, answer: { status: number } | null, says: RegExp][] = [
   ["is of an older hive", { status: 404 }, /^The dispatcher is of an older hive, so it can't say which machines run the tests\. Stop it, then start it again\.$/],
   ["refuses the token", { status: 401 }, /^The dispatcher didn't say how its machines stand\. It answered with 401\.$/],
   ["gives no answer", null, /^The dispatcher gave no answer in 0\.5 seconds\.$/],
@@ -104,7 +104,7 @@ const ANSWERS: [what: string, answer: { status: number; body?: string } | null, 
 
 for (const [what, answer, says] of ANSWERS) {
   test(`a dispatcher that ${what} is told of, and the watch goes on`, async (t) => {
-    await fakeDispatcher(t, (to) => answer !== null && to.writeHead(answer.status).end(answer.body));
+    await fakeDispatcher(t, (to) => answer !== null && to.writeHead(answer.status).end());
     // Only the case that waits for the limit has a short one. The fake runs in this process, so a stall of it could use up a short limit before the answer comes.
     await assert.rejects(standsHere(answer === null ? 500 : undefined), (error: Error) => says.test(error.message));
     if (answer === null) return; // The watch would wait for 5 seconds.
