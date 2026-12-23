@@ -256,7 +256,9 @@ function stillBlocks({ repo }: Watch, name: string): boolean {
  * say that it is for no one repo or not for this one, as repoOfIssue has it.
  * startTodo has checked that of its own already. One whose
  * status `parked` names is left alone once it is read in full, so that one that
- * is still blocked, say, gives that reason. Any other starts only when the owner
+ * is still blocked, say, gives that reason. One that turns out to be in no status
+ * that the watch starts an issue in is left alone with that reason, or with none
+ * when it came from Todo. Any other starts only when the owner
  * of hive's key put it in its status, by a move or by making it there. Why one
  * isn't started for that is said once, whatever led to it, and one that someone
  * else put there is noted, by when it was last changed, `updatedAt`, so that
@@ -301,7 +303,11 @@ async function startIssue(watch: Watch, { factory, from }: Pick<Run, "factory" |
       leaveIssue(watch, issue, cause, `it is in ${issue.parked}: ${free}, and a move to Todo starts it`);
       return "left";
     }
-    if (put === null) return "left"; // It has left its status meanwhile, and what it went to says what becomes of it.
+    if (put === null) {
+      // One from Todo has left it meanwhile, and what it went to says what becomes of it. A sub-issue may have been made in such a status, in a team that has none of the type unstarted.
+      if (!once) leaveIssue(watch, issue, cause, "it is in no status that the watch starts an issue in, so start it with hive run");
+      return "left";
+    }
     if (put !== "unchecked" && put.by !== "owner") {
       notOwners(watch, issue, put);
       return "left";

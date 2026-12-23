@@ -110,24 +110,33 @@ test("when a sub-issue can't be started, the watch says why, starts the others, 
   assert.deepEqual([said.length, calls().length, besidesStatuses(requests).length], before, "nothing is tried, and Linear is asked only for statuses");
 });
 
-test("a sub-issue that Linear says someone other than the owner of hive's key made isn't started, and the watch says why", async (t) => {
-  const { checkout, watch, said, calls, go } = chain(t, [NEXT], { claude: [slicing, asks] });
-  const inner = globalThis.fetch;
-  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-    const response = await inner(url, init);
-    const { query, variables } = JSON.parse(init.body as string) as { query: string; variables: Record<string, string> };
-    if (!query.includes("history(") || variables.id !== "LAB-14") return response;
-    const { data } = (await response.json()) as { data: { issue: object } };
-    return new Response(JSON.stringify({ data: { ...data, issue: { ...data.issue, history: all([]), creator: { id: SOMEONE } } } }));
+const OTHERS = "someone other than the owner of hive's Linear key moved it to Todo or made it there";
+const NO_START = "after LAB-13 was broken down, since it is in no status that the watch starts an issue in, so start it with hive run";
+/** Each row is what Linear says of a sub-issue when it is asked who put it in its status, and what the watch then says of it in the terminal, before the link, and in Herdr's Watch tab. */
+const UNSTARTED: [what: string, differs: object, line: string, did: string][] = [
+  ["someone other than the owner of hive's key made", { history: all([]), creator: { id: SOMEONE } }, `hive didn't start LAB-14, since ${OTHERS}. Only that owner starts it: move it to Todo with that account, or start it with hive run`, `Not started, since ${OTHERS}`],
+  ["is in the backlog, as in a team with no status of the type unstarted,", { state: { name: "Backlog", type: "backlog" } }, `hive didn't start LAB-14 ${NO_START}`, `Not started ${NO_START}`],
+];
+
+for (const [what, differs, line, did] of UNSTARTED) {
+  test(`a sub-issue that Linear says ${what} isn't started, and the watch says why`, async (t) => {
+    const { checkout, watch, said, calls, go } = chain(t, [NEXT], { claude: [slicing, asks] });
+    const inner = globalThis.fetch;
+    t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+      const response = await inner(url, init);
+      const { query, variables } = JSON.parse(init.body as string) as { query: string; variables: Record<string, string> };
+      if (!query.includes("history(") || variables.id !== "LAB-14") return response;
+      const { data } = (await response.json()) as { data: { issue: object } };
+      return new Response(JSON.stringify({ data: { ...data, issue: { ...data.issue, ...differs } } }));
+    });
+    await pass(watch);
+    await go();
+    assert.deepEqual(said.filter((one) => one.includes("LAB-14")), [`${line}: https://linear.app/acme/issue/LAB-14`]);
+    assert.deepEqual(didFor(checkout, "LAB-14"), [`LAB-14: ${did}`]);
+    assert.deepEqual(worktreesOf(checkout).worktrees, []);
+    assert.equal(calls().length, 1, "only the step that broke the card down ran");
   });
-  await pass(watch);
-  await go();
-  const why = "someone other than the owner of hive's Linear key moved it to Todo or made it there";
-  assert.ok(said.includes(`hive didn't start LAB-14, since ${why}. Only that owner starts it: move it to Todo with that account, or start it with hive run: https://linear.app/acme/issue/LAB-14`), said.join("\n"));
-  assert.deepEqual(didFor(checkout, "LAB-14"), [`LAB-14: Not started, since ${why}`]);
-  assert.deepEqual(worktreesOf(checkout).worktrees, []);
-  assert.equal(calls().length, 1, "only the step that broke the card down ran");
-});
+}
 
 test("in a repo that is in no space by then, the watch breaks a card down and clears it away, and says why it starts no sub-issue", async (t) => {
   const { checkout, watch, said, calls, changes, go } = chain(t, [NEXT], { claude: [slicingApart, asks] });
