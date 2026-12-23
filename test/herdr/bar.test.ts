@@ -689,33 +689,89 @@ for (const [what, kept, shows, leftover] of TILE_READS) {
   });
 }
 
-test("the Test runs tile reads nothing in another layout, nor while the window can't be seen but for its first read, and shows no old figures once hive-v3 is on again", async () => {
-  newWorld({ layout: layoutOf("hive") });
+/** The Test runs tile in a new world with the layout `name`. `tick` ticks its timers, `ends` ends its read with `data`, `redraws` says how often it has asked to be drawn again, and `says` is what it draws. */
+async function runsTile(name: string) {
+  newWorld({ layout: layoutOf(name) });
   fakeHerdr();
+  (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) }; // Herdr's own, for the stripes.
   const { RunsTile }: any = await import("../../herdr/mods/hive/runs-tile.js");
   const cx = context();
   const tile = new RunsTile(cx);
-  tickAll(cx);
-  assert.deepEqual(scripts(), []);
-  world.layout = layoutOf("hive-v3");
-  world.visible = false;
-  tickAll(cx);
-  assert.deepEqual(scripts(), ["tests.ts"], "the first look is never put off");
-  answer("tests.ts", { name: null, dispatcher: true, waiting: 7, rows: [row("this Mac")] });
-  await settle();
-  tickAll(cx);
-  assert.deepEqual(scripts(), ["tests.ts"]);
-  const says = () => drawn(tile.draw(THEME, false, 640)).texts.map(({ text }) => text);
-  assert.ok(says().includes("7 waiting"));
+  return {
+    tick: () => cx.timers.forEach(({ tick }: any) => tick(cx)),
+    ends: async (data: object) => {
+      answer("tests.ts", data);
+      await settle();
+    },
+    redraws: () => cx.later.notified,
+    says: () => drawn(tile.draw(THEME, false, 640)).texts.map(({ text }) => text),
+  };
+}
+const LOOKING = ["Test runs", "Looking…"];
 
-  world.visible = true;
+/** Each row is what tests.ts says each time, which stays the same, and some of what the tile then says. */
+const RETURNS: [what: string, line: object, words: string][] = [
+  ["the same figures", { name: null, dispatcher: true, waiting: 7, rows: [row("this Mac")] }, "7 waiting"],
+  ["the same problem", { name: null, problem: "The dispatcher gave no answer." }, "The dispatcher gave no answer."],
+];
+for (const [what, line, words] of RETURNS) {
+  test(`the Test runs tile reads nothing in another layout, nor while the window can't be seen but for its first read, and once hive-v3 is on again it shows nothing old, and then ${what} as before`, async () => {
+    const { tick, ends, redraws, says } = await runsTile("hive");
+    tick();
+    assert.deepEqual(scripts(), []);
+    world.layout = layoutOf("hive-v3");
+    world.visible = false;
+    tick();
+    assert.deepEqual(scripts(), ["tests.ts"], "the first look is never put off");
+    await ends(line);
+    tick();
+    assert.deepEqual(scripts(), ["tests.ts"]);
+    assert.ok(says().includes(words));
+
+    world.visible = true;
+    world.layout = layoutOf("hive");
+    tick();
+    world.layout = layoutOf("hive-v3");
+    assert.deepEqual(says(), LOOKING);
+    tick();
+    assert.deepEqual(scripts(), ["tests.ts", "tests.ts"]);
+    const before = redraws();
+    await ends(line);
+    assert.equal(redraws(), before + 1, "it is drawn again, though the read says what the last one said");
+    assert.ok(says().includes(words));
+  });
+}
+
+test("a read of the Test runs tile that ends once another layout is on shows nothing once hive-v3 is on again", async () => {
+  const { tick, ends, redraws, says } = await runsTile("hive-v3");
   world.layout = layoutOf("hive");
-  tickAll(cx);
+  tick();
+  await ends({ name: null, dispatcher: true, waiting: 7, rows: [row("this Mac")] });
+  assert.equal(redraws(), 0);
   world.layout = layoutOf("hive-v3");
-  assert.deepEqual(says(), ["Test runs", "Looking…"]);
-  tickAll(cx);
-  assert.deepEqual(scripts(), ["tests.ts", "tests.ts"]);
+  assert.deepEqual(says(), LOOKING);
 });
+
+/** Each row is the machine's row, which stays the same, how long after the first read the next one ends, how often the tile is then drawn again, and a time that it shows. */
+const REDRAWS: [what: string, machine: object, later: number, redraws: number, time: string | null][] = [
+  ["a run with no counts, 2 seconds later", row("mini-1", "busy", { since: NOW_MS - 35_000 }), 2000, 1, "0m 37s"],
+  ["a run with no counts, at the same time", row("mini-1", "busy", { since: NOW_MS - 35_000 }), 0, 0, "0m 35s"],
+  ["an idle machine, 2 seconds later", row("mini-1", "idle", { since: NOW_MS - 35_000 }), 2000, 0, null],
+];
+for (const [what, machine, later, times, time] of REDRAWS) {
+  test(`when tests.ts says the same of ${what}, the Test runs tile is ${times === 0 ? "not drawn again" : "drawn again, with the new time"}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: NOW_MS });
+    const { tick, ends, redraws, says } = await runsTile("hive-v3");
+    const line = { name: null, dispatcher: true, waiting: 0, rows: [machine] };
+    await ends(line);
+    const before = redraws();
+    t.mock.timers.setTime(NOW_MS + later);
+    tick();
+    await ends(line);
+    assert.equal(redraws() - before, times);
+    if (time !== null) assert.ok(says().includes(time), says().join(" "));
+  });
+}
 
 /** What is kept for a bar at Thin that shows only Machines, of this Mac and mini-1, with what else is `kept`. */
 const ONLY_MACHINES = (kept: object = {}) => ({ "hive-bar": true, "hive-bar-off": ["services", "wifi", "usage"], "hive-machines": [row("this Mac"), row("mini-1")], ...kept });

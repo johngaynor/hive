@@ -1,7 +1,7 @@
 // The tile Test runs of the layout hive-v3: how many machines run tests, how many
-// runs wait and how many machines are idle, then a row for each run, with how far
-// it is, and under those how many wait. A machine that can't be reached, or that is
-// switched off and has no run, is in none of it.
+// runs wait and how many machines are idle, then a row for each machine that runs
+// tests, with how far its run is, and under those how many wait. A machine that
+// can't be reached, or that is switched off and has no run, is in none of it.
 //
 // It draws what tests.ts prints. The tile is always there in hive-v3, whether or not
 // the bar along the bottom shows, so there it alone reads tests.ts, every two
@@ -16,8 +16,8 @@ import { frame } from "./tile.js";
 
 const READ_MS = 2000;
 const MONO = "JetBrains Mono";
-/** From this width on, all of a run fits on one line, with some room for its bar. */
-const ONE_LINE = 560;
+/** From this width of the tile on, a run's row is one line, which then has some room for its bar. */
+const ONE_LINE = 600;
 
 export class RunsTile {
   /** What tests.ts last said, or null before that, and what of it was last drawn. */
@@ -34,6 +34,7 @@ export class RunsTile {
   read(cx) {
     if (!isV3()) {
       this.at = null; // Old figures would pass for the ones now once hive-v3 is on again.
+      this.drawn = ""; // So that the next read is drawn, also when it says what the last one said.
       return;
     }
     const hidden = this.drawn !== "" && window()?.visible === false; // The first look is never put off.
@@ -44,7 +45,7 @@ export class RunsTile {
       this.busy = false;
       if (!isV3()) return;
       this.at = at;
-      const now = JSON.stringify([at, at.rows?.map(({ since }) => ranFor(since, Date.now()))]);
+      const now = JSON.stringify([at, busyOf(at.rows ?? []).map(({ since }) => ranFor(since, Date.now()))]); // Only a busy machine's time shows.
       if (now === this.drawn) return;
       this.drawn = now;
       cx.notify();
@@ -55,6 +56,9 @@ export class RunsTile {
     return tile(t, this.at, width, Date.now());
   }
 }
+
+/** The machines that run tests, which are those with a row. */
+const busyOf = (rows) => rows.filter(({ state }) => state === "busy");
 
 /** How long a run has run, such as 0m 35s, 5m 08s or 1h 05m, and nothing when no one knows since when. */
 function ranFor(since, now) {
@@ -70,7 +74,7 @@ function tile(t, at, width, now) {
   const title = div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Test runs");
   if (at === null) return box.child(title).child("Looking…");
   if (at.problem !== undefined) return box.child(title).child(div().id("runs-problem").flex_none().truncate().text_color(t.ansi1).tooltip(at.problem).child(at.problem));
-  const runs = at.rows.filter(({ state }) => state === "busy");
+  const runs = busyOf(at.rows);
   const idle = at.rows.filter(({ state }) => state === "idle").length;
   // The names share a column that the longest one fits in, up to a limit.
   const nameWidth = Math.min(84, Math.max(54, ...runs.map(({ name }) => 7 * short(name).length)));
@@ -83,7 +87,7 @@ function tile(t, at, width, now) {
       .child(figure(t, "idle", [idle, t.foreground])))
     .child(runs.length === 0
       ? div().flex_1().min_h(0).child("No tests are running.")
-      : v_flex().id("runs-list").flex_1().min_h(0).overflow_y_scrollbar().children(runs.map((run, i) => row(t, partsOf(t, run, i, nameWidth, now), i))))
+      : v_flex().id("runs-list").flex_1().min_h(0).pr(8).overflow_y_scrollbar().children(runs.map((run, i) => row(t, partsOf(t, run, i, nameWidth, now), i))))
     .when(at.waiting > 0, (el) => el.child(h_flex().id("runs-waiting").flex_none().gap(8).pt(6).items_center().border_t(1).border_color(t.border).text_size(11).text_color(t.blocked)
       .child(div().flex_none().size(7).rounded(4).border_1().border_color(t.blocked))
       .child(div().font_semibold().child(`${at.waiting} waiting`))));
@@ -102,7 +106,7 @@ function partsOf(t, { name, text, since, tests, shard = "" }, i, nameWidth, now)
   const count = tests === null ? "" : tests.all === null ? String(tests.ended) : `${tests.ended}/${tests.all}`;
   return {
     text: div().id(`run-${i}-text`).truncate().font_semibold().text_color(t.foreground).tooltip(text).child(text),
-    shard: shard === "" ? null : div().id(`run-${i}-shard`).flex_none().px(4).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).tooltip(`Shard ${shard.replace("/", " of ")}`).child(shard),
+    shard: shard === "" ? null : div().id(`run-${i}-shard`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).tooltip(`Shard ${shard.replace("/", " of ")}`).child(shard),
     name: div().id(`run-${i}-name`).flex_none().w(nameWidth).truncate().text_size(11).text_color(t.muted).tooltip(name).child(short(name)),
     bar: h_flex().id(`run-${i}-bar`).flex_1().min_w(24).child(bar(t, "busy", tests)),
     failed: failed === 0 ? null : div().flex_none().font_semibold().text_color(t.ansi1).child(`${failed} failed`),
@@ -117,11 +121,11 @@ const present = (...parts) => parts.filter((part) => part !== null);
 function oneLine(t, { text, shard, name, bar, failed, count, time }, i) {
   return h_flex().id(`run-${i}`).flex_none().w_full().h(26).gap(8).items_center().border_t(1).border_color(t.border)
     .child(text.flex_none().w(190))
-    .child(h_flex().flex_none().min_w(28).children(present(shard)))
+    .child(h_flex().flex_none().min_w(32).children(present(shard)))
     .children(present(name, bar, failed, count, time));
 }
 
-/** A run on two lines, in a tile that is too narrow for one. Each wraps where even that doesn't fit, so that no part is cut off. */
+/** A run on two lines, in a tile that is too narrow for one. Each wraps where even that doesn't fit. */
 function twoLines(t, { text, shard, name, bar, failed, count, time }, i) {
   const line = () => h_flex().w_full().flex_wrap().gap_x(8).items_center();
   return v_flex().id(`run-${i}`).flex_none().w_full().py(4).gap(2).border_t(1).border_color(t.border)
