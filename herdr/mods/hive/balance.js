@@ -13,12 +13,15 @@
 // on average, and for how long runs waited. Pointing at a bar says its figures.
 //
 // At the right of the chart is the Scaler column, with the level at which hive rents
-// machines marked, and how many it rents at most or until when it holds. It takes no
-// click.
+// machines marked, and how many it rents at most or until when it holds. A click on
+// another choice sets that level from now on, through level.ts, as hive rent level
+// does. The tile then reads again at once. Why it was refused shows in red under the
+// choices, until the next set or a later read of the level.
 //
 // balance.ts reads that from the lines that the dispatcher keeps, a line a minute,
-// and from its file of the level, and balance-chart.js works out the chart. The tile reads once a minute, only while
-// hive-v3 is on. Its frame is that of the other tiles, from tile.js.
+// and from its file of the level, and balance-chart.js works out the chart. The tile
+// reads once a minute, only while hive-v3 is on, and after each set. Its frame is that
+// of the other tiles, from tile.js.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec } from "herdr";
@@ -46,6 +49,20 @@ const SCALER = 82;
 const SCALER_GAP = 12;
 /** The levels that the Scaler column has a choice for, each with its word. Max has none, since it needs a time. */
 const CHOICES = [["off", "Off"], ["low", "Low"], ["moderate", "Moderate"], ["aggressive", "Aggressive"]];
+/** How faint the choices are while a level is set, as the design's opacity-waiting has it. */
+const WAITING = 0.45;
+/** How setting a level stands at first: level.ts doesn't run, and there is no reason why it failed. */
+const AT_REST = { busy: false, why: null };
+
+/** Has level.ts set the level from now on, and gives back why it couldn't, or null. */
+async function setTo(level) {
+  try {
+    const { code, stderr } = await exec("node", [`${appHome()}/mods/hive/level.ts`, level]);
+    return code === 0 ? null : stderr.trim() || `node ended with ${code}`;
+  } catch (error) {
+    return error.message;
+  }
+}
 
 /** What `script` says, such as balance.ts, or `{ problem }` when it couldn't be run. Old figures would pass for those now. scaling-tile.js has it too. */
 export async function take(script) {
@@ -64,6 +81,10 @@ export class BalanceTile {
   busy = false;
   /** Whether hive-v3 was on when last looked. */
   on = false;
+  /** How setting a level stands: whether level.ts runs, and why the last set failed, or null. */
+  set = AT_REST;
+  /** How many sets have ended. A read that began before the last of them did may have the old level. */
+  sets = 0;
 
   constructor(cx) {
     if (checking()) return;
@@ -78,20 +99,41 @@ export class BalanceTile {
     if (this.on && (timed || !wasOn)) this.read(cx);
   }
 
-  read(cx) {
+  /** One that `followsSet` leaves why the set failed, which would else be gone before anyone could read it. Any other takes that away once it has the level. */
+  read(cx, followsSet = false) {
     if (this.busy) return;
     this.busy = true;
+    const { sets } = this;
     cx.spawn(async (cx) => {
-      const before = JSON.stringify(this.data);
-      this.data = await take("balance.ts");
+      const data = await take("balance.ts");
+      if (sets !== this.sets) return; // The read that the set started goes on in its place.
+      const isOver = this.set.why !== null && !followsSet && Boolean(data?.level);
+      const isNew = JSON.stringify(data) !== JSON.stringify(this.data);
+      this.data = data;
       this.busy = false;
-      if (JSON.stringify(this.data) !== before) cx.notify(); // A redraw draws the whole window again.
+      if (isOver) this.set = AT_REST;
+      if (isNew || isOver) cx.notify(); // A redraw draws the whole window again.
+    });
+  }
+
+  /** Sets that level from now on, once at a time, and then reads again at once. It looks here too whether it may, since a click can come before the choices are drawn anew. */
+  apply(level, cx) {
+    if (this.set.busy || level === this.data?.level?.level) return;
+    this.set = { busy: true, why: null };
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const why = await setTo(level);
+      this.set = { busy: false, why };
+      this.sets += 1;
+      this.busy = false;
+      this.read(cx, true);
+      cx.notify();
     });
   }
 
   draw(t, _narrow, _width, _height, cx) {
     this.look(cx, false);
-    return tile(t, "balance", this.data);
+    return tile(t, "balance", this.data, this.set, (level, cx) => this.apply(level, cx));
   }
 }
 
@@ -99,29 +141,31 @@ export class BalanceTile {
 const SAMPLED = 1000 * MINUTE;
 /** The chart at SAMPLED with a line for each 5 minutes in which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others. */
 const chartWhere = (isKept) => balanceChart(Array.from({ length: 96 }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * 5 * MINUTE).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11 })), SAMPLED);
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, one with gaps and a level for a while, two with few bars, while Max holds and with no level that can be read, no line at all, and lines that can't be read. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, one with gaps and a level for a while, two with few bars, while Max holds and with no level that can be read, no line at all, and lines that can't be read. Last with how setting a level stands, where that isn't as at first: while level.ts runs, and after it failed. */
 const SAMPLES = [
-  undefined,
-  { ...chartWhere(() => true), level: { level: "moderate", most: 8, ends: null } },
-  { ...chartWhere((i) => i < 20 || i === 35 || i > 50), level: { level: "low", most: 5, ends: SAMPLED + 60 * MINUTE } },
-  { ...chartWhere((i) => i < 5), level: { level: "max", most: 32, ends: SAMPLED + 120 * MINUTE } },
-  { ...chartWhere((i) => i < 5), level: null },
-  null,
-  { problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" },
+  [undefined],
+  [{ ...chartWhere(() => true), level: { level: "moderate", most: 8, ends: null } }],
+  [{ ...chartWhere((i) => i < 20 || i === 35 || i > 50), level: { level: "low", most: 5, ends: SAMPLED + 60 * MINUTE } }],
+  [{ ...chartWhere((i) => i < 5), level: { level: "max", most: 32, ends: SAMPLED + 120 * MINUTE } }],
+  [{ ...chartWhere((i) => i < 5), level: null }],
+  [null],
+  [{ problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" }],
+  [{ ...chartWhere((i) => i < 5), level: { level: "moderate", most: 8, ends: null } }, { busy: true, why: null }],
+  [{ ...chartWhere((i) => i < 5), level: { level: "off", most: 0, ends: null } }, { busy: false, why: "The level can't be saved to /Users/you/.hive/dispatcher/rent-level: EACCES: permission denied" }],
 ];
 
 export function samples(t) {
-  return SAMPLES.map((data, i) => div().id(`balance-sample-${i}`).w(480).h(220).flex_none().child(tile(t, `balance-sample-${i}-tile`, data)));
+  return SAMPLES.map(([data, set = AT_REST], i) => div().id(`balance-sample-${i}`).w(480).h(220).flex_none().child(tile(t, `balance-sample-${i}-tile`, data, set, () => {})));
 }
 
-/** `data` is what `take` gives, or undefined before the first read. */
-function tile(t, id, data) {
+/** `data` is what `take` gives, or undefined before the first read. `set` is how setting a level stands, and `pick` what a click on a choice does with its level. */
+function tile(t, id, data, set, pick) {
   const box = v_flex().id(id).size_full().overflow_hidden().rounded(CORNER).border_1().border_color(t.border).px(12).py(10).gap(GAP).bg(t.background).text_size(12).text_color(t.muted);
   if (data === undefined) return box.child("Looking…");
   if (data === null) return box.child(NONE_RAN);
   if (data.problem !== undefined) return box.child(div().text_color(t.ansi1).child(`Couldn't read the last 8 hours: ${data.problem}`));
   return box.child(head(t, data))
-    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, data)).child(scaler(t, `${id}-scaler`, data.level)));
+    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, data)).child(scaler(t, `${id}-scaler`, data.level, set, pick)));
 }
 
 /** The two figures over the chart, each with its words under it. */
@@ -160,19 +204,22 @@ function plot(t, id, { bars, marks, times }) {
       }))));
 }
 
-/** The Scaler column: the choices, with the one for the level that holds marked, over what that level does. `holds` is that level as balance.ts has it, or null when it can't be read. The choices take no click, so nothing about them looks as if they did. */
-function scaler(t, id, holds) {
+/** The Scaler column: the choices, with the one for the level that holds marked, over what that level does, or why the last set failed. `holds` is that level as balance.ts has it, or null when it can't be read. A click on a choice that isn't marked runs `pick` with its level. While level.ts runs, all are dimmed and take none. */
+function scaler(t, id, holds, { busy, why }, pick) {
   const choice = ([level, word]) => h_flex().id(`${id}-${level}`).h(21).px(8).items_center().rounded(4).text_size(11)
     .when(level === holds?.level, (el) => el.bg(t.foreground).text_color(t.background).font_semibold())
     .when(level !== holds?.level, (el) => el.text_color(t.muted))
+    .when(level !== holds?.level && !busy, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_event, cx) => pick(level, cx)))
+    .when(busy, (el) => el.opacity(WAITING))
     .child(word);
+  const caption = div().id(`${id}-caption`).text_size(10);
   return v_flex().id(id).flex_none().w(SCALER).gap(4)
     .child(div().text_size(11).text_color(t.muted).child("Scaler"))
     .child(v_flex().w_full().p(2).gap(1).rounded(6).border_1().border_color(t.input).children(CHOICES.map(choice)))
-    .child(div().id(`${id}-caption`).text_size(10).text_color(t.dim).child(captionOf(holds)));
+    .child(why === null ? caption.text_color(t.dim).child(captionOf(holds)) : caption.w_full().truncate().text_color(t.ansi1).tooltip(why).child(why));
 }
 
-/** What is under the choices. Max is named there, since it has no choice that could be marked, and it always has an end. */
+/** What is under the choices, but for why a set failed. Max is named there, since it has no choice that could be marked, and it always has an end. */
 function captionOf(holds) {
   if (holds === null) return "No level set";
   if (holds.ends === null) return `up to ${holds.most} rented`;
