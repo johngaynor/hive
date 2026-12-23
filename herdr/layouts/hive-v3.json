@@ -462,6 +462,170 @@
               ]
             },
             {
+              "id": "v3-cards",
+              "type": "column",
+              "resizable": false,
+              "children": [
+                {
+                  "id": "v3-cards-top",
+                  "type": "row",
+                  "size": {
+                    "px": 6
+                  },
+                  "children": []
+                },
+                {
+                  "id": "v3-cards-body",
+                  "type": "row",
+                  "resizable": false,
+                  "children": [
+                    {
+                      "id": "v3-cards-left",
+                      "type": "row",
+                      "size": {
+                        "px": 6
+                      },
+                      "children": []
+                    },
+                    {
+                      "id": "v3-cards-tiles",
+                      "type": "column",
+                      "size": {
+                        "weight": 1
+                      },
+                      "resizable": false,
+                      "divider": {
+                        "width": 6,
+                        "color": "chrome"
+                      },
+                      "children": [
+                        {
+                          "id": "v3-pipeline",
+                          "type": "column",
+                          "size": {
+                            "weight": 1
+                          },
+                          "resizable": false,
+                          "background": "background",
+                          "corners": {
+                            "radii": [
+                              8,
+                              8,
+                              8,
+                              8
+                            ],
+                            "outside": "chrome"
+                          },
+                          "children": [
+                            {
+                              "id": "v3-pipeline-tile",
+                              "type": "block",
+                              "content": {
+                                "mod": "hive",
+                                "props": {
+                                  "part": "pipeline"
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        {
+                          "id": "v3-cards-lower",
+                          "type": "row",
+                          "size": {
+                            "px": 400
+                          },
+                          "resizable": false,
+                          "divider": {
+                            "width": 6,
+                            "color": "chrome"
+                          },
+                          "children": [
+                            {
+                              "id": "v3-card-timeline",
+                              "type": "column",
+                              "size": {
+                                "weight": 1
+                              },
+                              "resizable": false,
+                              "background": "background",
+                              "corners": {
+                                "radii": [
+                                  8,
+                                  8,
+                                  8,
+                                  8
+                                ],
+                                "outside": "chrome"
+                              },
+                              "children": [
+                                {
+                                  "id": "v3-card-timeline-tile",
+                                  "type": "block",
+                                  "content": {
+                                    "mod": "hive",
+                                    "props": {
+                                      "part": "card-timeline"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            {
+                              "id": "v3-flow",
+                              "type": "column",
+                              "size": {
+                                "px": 560
+                              },
+                              "resizable": false,
+                              "background": "background",
+                              "corners": {
+                                "radii": [
+                                  8,
+                                  8,
+                                  8,
+                                  8
+                                ],
+                                "outside": "chrome"
+                              },
+                              "children": [
+                                {
+                                  "id": "v3-flow-tile",
+                                  "type": "block",
+                                  "content": {
+                                    "mod": "hive",
+                                    "props": {
+                                      "part": "flow"
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "id": "v3-cards-right",
+                      "type": "row",
+                      "size": {
+                        "px": 6
+                      },
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "id": "v3-cards-bottom",
+                  "type": "row",
+                  "size": {
+                    "px": 6
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
               "id": "v3-compute",
               "type": "column",
               "resizable": false,
