@@ -74,11 +74,12 @@ for (const [how, hasAgent] of AGENTS) {
 /** What sandbox.sh's places gives for `place`: the real path of its folder with its own name, and its own real path, which differ where it is a link. */
 const placesOf = (place: string) => [path.join(realOf(path.dirname(place)), path.basename(place)), realOf(place)];
 
-/** Each row is whose run it is, and the folders that it makes writable for the tests, under `base`, each a link to a folder elsewhere or a folder itself, by name. */
-const WRITABLES: [whose: string, folders: [name: string, isLink: boolean][]][] = [
-  ["a worker's run, whose own folder is a link", [["hive-tests/1000000000-1", true]]],
+/** Each row is whose run it is, whether TMPDIR is a link to a folder elsewhere, and the folders that it makes writable for the tests, under `base`, each a link to a folder elsewhere or a folder itself, by name. */
+const WRITABLES: [whose: string, isTmpLink: boolean, folders: [name: string, isLink: boolean][]][] = [
+  ["a worker's run, whose own folder and TMPDIR are links", true, [["hive-tests/1000000000-1", true]]],
   [
     "a run in the checkout, whose shared git folder is a link",
+    false,
     [
       ["checkout", false],
       ["checkout/.git/worktrees/card", false],
@@ -87,8 +88,8 @@ const WRITABLES: [whose: string, folders: [name: string, isLink: boolean][]][] =
   ],
 ];
 
-for (const [whose, folders] of WRITABLES) {
-  test(`for ${whose}, the sandbox is given what the tests can write, by real paths, those of the links and of where they lead: the run's own folders, the temporary ones, /dev and the package caches in the home folder`, (t) => {
+for (const [whose, isTmpLink, folders] of WRITABLES) {
+  test(`for ${whose}, the sandbox is given what the tests can write, by real paths, those of the links and of where they lead: the run's own folders, the temporary ones, /dev and the package caches in the home folder, and of these only the run's own and TMPDIR as the folders whose sockets they can connect to`, (t) => {
     const home = ownFolder(t, "hive-home-");
     const base = ownFolder(t, "hive-run-");
     const elsewhere = ownFolder(t, "hive-elsewhere-");
@@ -104,13 +105,18 @@ for (const [whose, folders] of WRITABLES) {
     });
     const settings = `sandbox_profile=profile\nhive_checkout=${quoted(path.join(home, "hive"))}\nsealed=${quoted(path.join(home, "sealed"))}\nwritable=${quoted(writable.join("\n"))}\n${scriptText("sandbox.sh")}`;
     const tmp = path.join(home, "tmp");
-    const said = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_args\nfor arg in "\${args[@]}"; do case $arg in WRITABLE=*) printf '%s' "\${arg#WRITABLE=}" ;; esac; done`], {
+    if (isTmpLink) {
+      mkdirSync(path.join(elsewhere, "tmp"));
+      symlinkSync(path.join(elsewhere, "tmp"), tmp);
+    }
+    const said = spawnSync("/bin/bash", ["-c", `${settings}\nsandbox_args\nfor arg in "\${args[@]}"; do case $arg in WRITABLE=* | SOCKET_FOLDERS=*) printf '%s\\n--\\n' "$arg" ;; esac; done`], {
       encoding: "utf8",
       env: { HOME: home, PATH: process.env.PATH, TMPDIR: `${tmp}/` },
     });
     assert.equal(said.status, 0, said.stderr);
-    const fixed = [tmp, "/private/tmp", "/private/var/tmp", "/private/var/folders", "/dev", ...[".npm", ".cache", "Library/Caches"].map((cache) => path.join(home, cache))];
-    assert.deepEqual(said.stdout.split("\n"), [...writable, ...fixed].flatMap(placesOf));
+    const own = [...writable, tmp];
+    const fixed = ["/private/tmp", "/private/var/tmp", "/private/var/folders", "/dev", ...[".npm", ".cache", "Library/Caches"].map((cache) => path.join(home, cache))];
+    assert.deepEqual(said.stdout.split("\n--\n"), [`SOCKET_FOLDERS=${own.flatMap(placesOf).join("\n")}`, `WRITABLE=${[...own, ...fixed].flatMap(placesOf).join("\n")}`, ""]);
   });
 }
 

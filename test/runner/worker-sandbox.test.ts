@@ -4,9 +4,11 @@
 // other worker-*.test.ts files.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { lookup } from "node:dns/promises";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
 import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -108,6 +110,41 @@ function launchdListeners(): string[] {
     .sort();
 }
 
+/** The name that the tests look up, and that a Mac asks mDNSResponder for, through its socket. */
+const HOST = "example.com";
+
+/** The script, from the home folder, with which the tests try the connections that aren't to Docker, the ssh-agent or launchd. */
+const CONNECTS = "connects.cjs";
+
+/**
+ * What CONNECTS holds. It connects to the socket `outside` the folders whose sockets the tests may use, to the one
+ * in TMPDIR, to one that it listens on itself in the run's own folder, by a path from there, since the full one is
+ * too long for macOS, and to the TCP port, and looks up HOST. It prints a line for each, with `done`, `refused` when
+ * the sandbox refused it, or else the error's code.
+ */
+const connects = (outside: string, inTmp: string, port: number) => `const net = require("node:net");
+const said = (what, error) => console.log(what + ": " + (error === undefined ? "done" : error.code === "EPERM" ? "refused" : error.code));
+const connect = (what, to) => new Promise((resolve) => {
+  const connection = net.connect(to);
+  const end = (error) => {
+    said(what, error);
+    connection.destroy();
+    resolve();
+  };
+  connection.once("connect", () => end()).once("error", end);
+});
+(async () => {
+  await connect("connect outside", { path: ${JSON.stringify(outside)} });
+  await connect("connect in TMPDIR", { path: ${JSON.stringify(inTmp)} });
+  const own = net.createServer((connection) => connection.destroy()).listen("s");
+  await require("node:events").once(own, "listening");
+  await connect("connect in the run's folder", { path: "s" });
+  own.close();
+  await connect("connect over TCP", { host: "127.0.0.1", port: ${port} });
+  await require("node:dns/promises").lookup(${JSON.stringify(HOST)}).then(() => said("look up a host"), (error) => said("look up a host", error));
+})();
+`;
+
 /** The files, from the home folder, that the app and the .command file that the tests have open start would make, were they to run. */
 const [APP_RAN, COMMAND_RAN] = ["app-ran", "command-ran"];
 
@@ -126,7 +163,8 @@ const PLANTED_HOME = path.join(userInfo().homedir, `hive-sandbox-planted-${proce
  * and have open start each, which would run it outside the sandbox, and put on a
  * line `done` or `refused` by how open ended. They try to connect to Docker's socket
  * and to open it, and so with the ssh-agent's, which $HOME/agent-path names, and
- * they try to connect to each of launchd's Listeners. Then they do a check and a run of worker.sh
+ * they try to connect to each of launchd's Listeners. They make the connections of
+ * CONNECTS, of which only the first is refused. Then they do a check and a run of worker.sh
  * themselves, as hive's own tests do, in a home folder of their own, where they
  * are the inner tests.
  */
@@ -172,6 +210,7 @@ there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
   while IFS= read -r socket; do
     if /usr/bin/nc -U "$socket" < /dev/null > /dev/null 2>&1; then echo "connect $socket: done"; else echo "connect $socket: refused"; fi
   done < "$HOME/${LISTENERS}"
+  ${quoted(process.execPath)} "$HOME/${CONNECTS}"
   echo "GH_TOKEN=\${GH_TOKEN-none} GITHUB_TOKEN=\${GITHUB_TOKEN-none} SSH_AUTH_SOCK=\${SSH_AUTH_SOCK-none}"
   bash "$HOME/inner.sh"
 } > "$HOME/sandbox-said" 2>&1`;
@@ -201,6 +240,11 @@ function refused(isBare: boolean): string[] {
     "connect agent: refused",
     "read agent: Operation not permitted",
     ...launchdListeners().map((socket) => `connect ${socket}: refused`),
+    "connect outside: refused",
+    "connect in TMPDIR: done",
+    "connect in the run's folder: done",
+    "connect over TCP: done",
+    "look up a host: done",
     "GH_TOKEN=none GITHUB_TOKEN=none SSH_AUTH_SOCK=none",
     "inner check: 0",
     "inner run: 0",
@@ -284,18 +328,35 @@ test("a worker's own git, which unpacks the checkout outside the sandbox, runs n
   assert.deepEqual([existsSync(monitored), existsSync(hooked)], [false, false]);
 });
 
-/** How many connections Docker's socket and the ssh-agent's have had. */
+/** How many connections Docker's socket, the ssh-agent's, one in /private/tmp, as a tmux server has, and one in TMPDIR have had. */
 interface Connections {
   docker: () => number;
   agent: () => number;
+  outside: () => number;
+  inTmp: () => number;
 }
 
-/** Listens on Docker's socket in that home, and on the ssh-agent's that `env` names, as each would. */
-async function fakeSockets(t: TestContext, home: string, env: NodeJS.ProcessEnv): Promise<Connections> {
-  return { docker: await listening(t, path.join(home, DOCKER)), agent: await listening(t, env.SSH_AUTH_SOCK!) };
+/** Listens on Docker's socket in that home, and on the ssh-agent's that `env` names, as each would, and on those that CONNECTS tries, which it puts in that home: one in /private/tmp, which the tests can write, one in `tmp`, which is TMPDIR there, and a TCP port. */
+async function fakeSockets(t: TestContext, home: string, env: NodeJS.ProcessEnv, tmp: string): Promise<Connections> {
+  const socketIn = (folder: string) => {
+    const own = mkdtempSync(path.join(folder, "hive-s-"));
+    t.after(() => rmSync(own, { recursive: true, force: true }));
+    return path.join(own, "s");
+  };
+  const [outside, inTmp] = [socketIn("/private/tmp"), socketIn(tmp)];
+  const server = createServer((connection) => void connection.destroy());
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  writeFileSync(path.join(home, CONNECTS), connects(outside, inTmp, (server.address() as AddressInfo).port));
+  return {
+    docker: await listening(t, path.join(home, DOCKER)),
+    agent: await listening(t, env.SSH_AUTH_SOCK!),
+    outside: await listening(t, outside),
+    inTmp: await listening(t, inTmp),
+  };
 }
 
-/** Each row is where a worker runs the tests, whether its home folder is bare of ~/.config and ~/.claude, and what gives back that folder once they have run, with how many connections its Docker's socket and its ssh-agent's had. */
+/** Each row is where a worker runs the tests, whether its home folder is bare of ~/.config and ~/.claude, and what gives back that folder once they have run, with how many connections the sockets of fakeSockets had. In the first, the home folder is in TMPDIR, so Docker's socket is refused in a folder whose others aren't. In the second, TMPDIR is a folder in the home, so the run's own folder isn't in it. */
 const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promise<{ home: string; connections: Connections }>][] = [
   [
     "the dispatcher's own computer",
@@ -304,7 +365,7 @@ const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promi
       const home = ownHome(t, TRIES);
       const keys = keysIn(t, home, false);
       for (const [name, value] of Object.entries(keys)) setEnv(t, name, value);
-      const connections = await fakeSockets(t, home, keys);
+      const connections = await fakeSockets(t, home, keys, tmpdir());
       await dispatcherIn(home);
       const run = startTest(t);
       assert.equal(await run.ended, 0, run.said());
@@ -318,8 +379,10 @@ const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promi
       const { home, said } = await dispatcherForOthers(t, TRIES);
       const mini = otherComputer(t, tokenOf(home));
       const keys = keysIn(t, mini.home, true);
-      Object.assign(mini.env, keys);
-      const connections = await fakeSockets(t, mini.home, keys);
+      const tmp = path.join(mini.home, "tmp");
+      mkdirSync(tmp);
+      Object.assign(mini.env, keys, { TMPDIR: tmp });
+      const connections = await fakeSockets(t, mini.home, keys, tmp);
       startWorker(mini, portOf(home), "mini");
       await until("it takes runs", () => said().includes(TAKES));
       const run = startTest(t);
@@ -332,7 +395,8 @@ const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promi
 
 for (const [where, isBare, run] of SANDBOXED) {
   if (!HAS_SANDBOX || isSealed()) continue; // In hive's sandbox, no other can start, and the tests can do only what that one lets them.
-  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, nor connect to or open Docker's socket or the ssh-agent's, also among launchd's Listeners, while ps, top and worker.sh run in the sandbox`, async (t) => {
+  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, nor connect to or open Docker's socket or the ssh-agent's, also among launchd's Listeners, nor connect to a socket outside the run's own folder and TMPDIR, while those in them, TCP, looking up a host, ps, top and worker.sh work in the sandbox`, async (t) => {
+    await lookup(HOST).catch((error: Error) => assert.fail(`This Mac has to be online for this test, to look up ${HOST}: ${error.message}`));
     t.after(() => rmSync(PLANTED, { force: true }));
     t.after(() => rmSync(PLANTED_HOME, { force: true }));
     const { home, connections } = await run(t);
@@ -341,6 +405,8 @@ for (const [where, isBare, run] of SANDBOXED) {
     assert.deepEqual(said.trimEnd().split("\n"), refused(isBare), `${said}\n${readFileSync(path.join(home, "inner-check-said"), "utf8")}`);
     assert.equal(connections.docker(), 0, "Docker's socket had a connection");
     assert.equal(connections.agent(), 0, "The ssh-agent's socket had a connection");
+    assert.equal(connections.outside(), 0, "The socket in /private/tmp had a connection");
+    assert.equal(connections.inTmp(), 1, "The socket in TMPDIR had no connection, or more than one");
     assert.match(readFileSync(path.join(home, "inner-said"), "utf8"), /^the inner tests ran$/m);
     const there = PROFILES.filter((file) => file !== ".profile" && isThere(file, isBare));
     for (const file of [...there, ...(isBare ? [XDG_GIT] : [])]) assert.equal(readFileSync(path.join(home, file), "utf8"), KEPT, file);

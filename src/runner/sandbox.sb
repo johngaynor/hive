@@ -1,11 +1,11 @@
 (version 1)
 ; The macOS sandbox that a repo's tests run in, with sandbox-exec, on a worker and
 ; with no dispatcher in the checkout. sandbox.sh sets it up. All is
-; allowed but writes outside WRITABLE and what this denies, which is what would
-; give the tests the user's keys and sign-ins, or have something of theirs run
-; later outside the sandbox.
+; allowed but writes outside WRITABLE, connections to Unix sockets outside
+; SOCKET_FOLDERS and what this denies, which is what would give the tests the
+; user's keys and sign-ins, or have something of theirs run outside the sandbox.
 ;
-; It takes four parameters, each a list of real paths, one to a line, with no
+; It takes five parameters, each a list of real paths, one to a line, with no
 ; links in them, since the sandbox goes by real paths:
 ; - WRITABLE: all that can be written, and all in it. Nothing else can be, so
 ;   that the tests can't change a program or a file that runs later outside the
@@ -23,14 +23,19 @@
 ;   - deny-regex: no path that the regular expression matches can be written.
 ;   - allow-file: the one file can be written again.
 ;   A worker gives none.
+; - SOCKET_FOLDERS: the folders in which a Unix socket can be connected to. Any
+;   other can't be, but for the few of the system that are named below, since the
+;   program that listens there, such as a tmux server, runs outside the sandbox
+;   and could run what a test tells it to.
 ; And two lists of regular expressions, one to a line, of real paths too:
 ; - UNREADABLE_START: nothing whose path one matches can be read or written,
 ;   such as Claude Code's .credentials.json and what starts so in a folder that
 ;   CLAUDE_CONFIG_DIR names.
 ; - SOCKETS: no socket nor any file that one matches can be connected to, read or
-;   written. These are Docker's, through which a container could do all that this
-;   denies, and the ssh-agent's, by SSH_AUTH_SOCK and among launchd's Listeners,
-;   through which the tests could use the user's keys.
+;   written, in SOCKET_FOLDERS too. These are Docker's, through which a
+;   container could do all that this denies, and the ssh-agent's, by
+;   SSH_AUTH_SOCK and among launchd's Listeners, through which the tests could
+;   use the user's keys.
 
 (allow default)
 
@@ -101,6 +106,19 @@
         ((string=? word "deny-regex") (deny file-write* (regex path)))
         ((string=? word "allow-file") (allow file-write* (literal path))))))
   (lines (param "GIT")))
+
+; No Unix socket can be connected to but those in SOCKET_FOLDERS and the ones that looking up a host's name and the
+; system log need. A path matches only a Unix socket, so TCP and UDP go on as ever. SOCKETS goes before these.
+(deny network-outbound (regex #"^/"))
+
+(for-each
+  (lambda (path) (allow network-outbound (subpath path)))
+  (lines (param "SOCKET_FOLDERS")))
+
+(allow network-outbound
+  (literal "/private/var/run/mDNSResponder")
+  (literal "/private/var/run/syslog")
+  (literal "/private/var/run/asl_input"))
 
 (for-each
   (lambda (pattern)
