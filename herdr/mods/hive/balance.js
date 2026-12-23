@@ -1,16 +1,24 @@
 // The Test balance tile of the layout hive-v3: whether there were too many machines
-// for the test runs of the last 8 hours, or too few. Its bars go up from the middle
-// for the machines that were up: your own, in brown with a run and in grey when idle,
-// and on them the rented ones, which cost more, in the accent colour with a run and
-// in a pale yellow when idle. So the light top of a bar is the idle ones. They go down
-// for the runs beyond the machines, so one can go up and down at once while runs
-// wait. There is no bar for 5 minutes with no line, or when no machine was up and no
-// run waited. The scale is the same up and down, and goes to the most machines up or
+// for the test runs, or too few, in the last 2 hours with a bar for each minute, or in
+// the last 8 hours with one for each 5 minutes. Its bars go up from the middle for the
+// machines that were up: your own, in brown with a run and in grey when idle, and on
+// them the rented ones, which cost more, in the accent colour with a run and in a pale
+// yellow when idle. So the light top of a bar is the idle ones. They go down for the
+// runs beyond the machines, so one can go up and down at once while runs wait. There
+// is no bar for a minute, or 5 minutes, with no line, or when no machine was up and
+// no run waited. The scale is the same up and down, and goes to the most machines up or
 // the most runs beyond the machines, whichever is more, rounded up to an even number,
 // and to 4 at least. How many machines had a run, how many were idle and how many runs
 // waited is an estimate in a bar, which is mostly so: balance-chart.js has when it
 // isn't. Over the chart is how many machines are rented, by the newest line, and were
 // on average, and for how long runs waited. Pointing at a bar says its figures.
+//
+// At the right end of the top row, in every state of the tile, is the switch between
+// the two views, 2 h and 8 h. The average, the time that runs waited and the words
+// where there is no chart are of the hours of the view that shows. A click on the
+// other one shows it at once, since each read gives both. The choice is kept only
+// here, as v3-view.js keeps its own, so it lasts while Herdr runs, and 2 h shows when
+// it starts.
 //
 // At the right of the chart is the Scaler column, with the level at which hive rents
 // machines marked, and how many it rents at most or until when it holds. A click on
@@ -19,18 +27,17 @@
 // choices, until the next set or a later read of the level.
 //
 // balance.ts reads that from the lines that the dispatcher keeps, a line a minute,
-// and from its file of the level, and balance-chart.js works out the chart. The tile
+// and from its file of the level, and balance-chart.js works out the charts. The tile
 // reads once a minute, only while hive-v3 is on, and after each set. Its frame is that
 // of the other tiles, from tile.js.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec } from "herdr";
-import { balanceChart } from "./balance-chart.js";
+import { VIEWS, balanceChart } from "./balance-chart.js";
 import { timeOf } from "./chart.js";
 import { isV3 } from "./layout.js";
 
 const MINUTE = 60_000;
-const NONE_RAN = "No dispatcher ran in the last 8 hours.";
 const MONO = "JetBrains Mono";
 /** How round the corners are, as the layout cuts them. */
 const CORNER = 8;
@@ -47,12 +54,24 @@ const RENTED_IDLE = "#ffd787";
 /** The width of the Scaler column, and the gap between the chart and it. */
 const SCALER = 82;
 const SCALER_GAP = 12;
+/** The room over the words where there is no chart, so that they are level with those of the switch. */
+const WORDS_TOP = 4;
 /** The levels that the Scaler column has a choice for, each with its word. Max has none, since it needs a time. */
 const CHOICES = [["off", "Off"], ["low", "Low"], ["moderate", "Moderate"], ["aggressive", "Aggressive"]];
 /** How faint the choices are while a level is set, as the design's opacity-waiting has it. */
 const WAITING = 0.45;
 /** How setting a level stands at first: level.ts doesn't run, and there is no reason why it failed. */
 const AT_REST = { busy: false, why: null };
+
+/** The view that shows, by its name in VIEWS. */
+let chosen = "2h";
+
+/** Shows `view` from now on. It looks here too whether it shows already, since a click can come before the switch is drawn anew. */
+function choose(view, cx) {
+  if (view === chosen) return;
+  chosen = view;
+  cx.notify();
+}
 
 /** Has level.ts set the level from now on, and gives back why it couldn't, or null. */
 async function setTo(level) {
@@ -76,7 +95,7 @@ export async function take(script) {
 }
 
 export class BalanceTile {
-  /** What balance.ts last said, which is null when there is no line of the 8 hours, and undefined before the first read. */
+  /** What balance.ts last said: the chart of each view, or null for one with no line of its hours, and the level. It is null as a whole when there is no line of the 8 hours, `{ problem }` when they can't be read, and undefined before the first read. */
   data = undefined;
   busy = false;
   /** Whether hive-v3 was on when last looked. */
@@ -133,49 +152,68 @@ export class BalanceTile {
 
   draw(t, _narrow, _width, _height, cx) {
     this.look(cx, false);
-    return tile(t, "balance", this.data, this.set, (level, cx) => this.apply(level, cx));
+    return tile(t, "balance", chosen, this.data, this.set, (level, cx) => this.apply(level, cx));
   }
 }
 
 /** The moment at which the samples are drawn. */
 const SAMPLED = 1000 * MINUTE;
-/** The chart at SAMPLED with a line for each 5 minutes in which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others. */
-const chartWhere = (isKept) => balanceChart(Array.from({ length: 96 }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * 5 * MINUTE).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11 })), SAMPLED);
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, one with gaps and a level for a while, two with few bars, while Max holds and with no level that can be read, no line at all, and lines that can't be read. Last with how setting a level stands, where that isn't as at first: while level.ts runs, and after it failed. */
+/** That level and the chart of that view alone at SAMPLED, in the form in which `take` gives both views', with a line for each bar for which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others. */
+function sampleOf(view, isKept, level) {
+  const { period, count } = VIEWS[view];
+  const lines = Array.from({ length: count }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * period).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11 }));
+  return { [view]: balanceChart(lines, SAMPLED, view), level };
+}
+/** What `herdr-app check` draws, each with its view, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, one with gaps and a level for a while, two with few bars, while Max holds and with no level that can be read, no line at all, and lines that can't be read. Then with how setting a level stands, where that isn't as at first: while level.ts runs, and after it failed. Last a chart of the 2 hours, with few bars, since a full one is too much for the check, and no line in those while there is one in the 8. */
 const SAMPLES = [
-  [undefined],
-  [{ ...chartWhere(() => true), level: { level: "moderate", most: 8, ends: null } }],
-  [{ ...chartWhere((i) => i < 20 || i === 35 || i > 50), level: { level: "low", most: 5, ends: SAMPLED + 60 * MINUTE } }],
-  [{ ...chartWhere((i) => i < 5), level: { level: "max", most: 32, ends: SAMPLED + 120 * MINUTE } }],
-  [{ ...chartWhere((i) => i < 5), level: null }],
-  [null],
-  [{ problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" }],
-  [{ ...chartWhere((i) => i < 5), level: { level: "moderate", most: 8, ends: null } }, { busy: true, why: null }],
-  [{ ...chartWhere((i) => i < 5), level: { level: "off", most: 0, ends: null } }, { busy: false, why: "The level can't be saved to /Users/you/.hive/dispatcher/rent-level: EACCES: permission denied" }],
+  ["2h", undefined],
+  ["8h", sampleOf("8h", () => true, { level: "moderate", most: 8, ends: null })],
+  ["8h", sampleOf("8h", (i) => i < 20 || i === 35 || i > 50, { level: "low", most: 5, ends: SAMPLED + 60 * MINUTE })],
+  ["8h", sampleOf("8h", (i) => i < 5, { level: "max", most: 32, ends: SAMPLED + 120 * MINUTE })],
+  ["8h", sampleOf("8h", (i) => i < 5, null)],
+  ["8h", null],
+  ["2h", { problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" }],
+  ["8h", sampleOf("8h", (i) => i < 5, { level: "moderate", most: 8, ends: null }), { busy: true, why: null }],
+  ["8h", sampleOf("8h", (i) => i < 5, { level: "off", most: 0, ends: null }), { busy: false, why: "The level can't be saved to /Users/you/.hive/dispatcher/rent-level: EACCES: permission denied" }],
+  ["2h", sampleOf("2h", (i) => i > 0 && i < 12, { level: "moderate", most: 8, ends: null })],
+  ["2h", { ...sampleOf("8h", (i) => i > 30, { level: "moderate", most: 8, ends: null }), "2h": null }],
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([data, set = AT_REST], i) => div().id(`balance-sample-${i}`).w(480).h(220).flex_none().child(tile(t, `balance-sample-${i}-tile`, data, set, () => {})));
+  return SAMPLES.map(([view, data, set = AT_REST], i) => div().id(`balance-sample-${i}`).w(480).h(220).flex_none().child(tile(t, `balance-sample-${i}-tile`, view, data, set, () => {})));
 }
 
-/** `data` is what `take` gives, or undefined before the first read. `set` is how setting a level stands, and `pick` what a click on a choice does with its level. */
-function tile(t, id, data, set, pick) {
+/** `view` is the one that shows, and `data` what `take` gives, or undefined before the first read. `set` is how setting a level stands, and `pick` what a click on a choice of the Scaler column does with its level. */
+function tile(t, id, view, data, set, pick) {
+  const { hours } = VIEWS[view];
+  const chart = data?.[view];
+  const top = (left) => h_flex().id(`${id}-head`).flex_none().w_full().gap(SCALER_GAP).items_start().child(left.flex_1().min_w(0)).child(viewSwitch(t, `${id}-view`, view));
+  const words = (text, color) => top(div().pt(WORDS_TOP).text_color(color).child(text));
   const box = v_flex().id(id).size_full().overflow_hidden().rounded(CORNER).border_1().border_color(t.border).px(12).py(10).gap(GAP).bg(t.background).text_size(12).text_color(t.muted);
-  if (data === undefined) return box.child("Looking…");
-  if (data === null) return box.child(NONE_RAN);
-  if (data.problem !== undefined) return box.child(div().text_color(t.ansi1).child(`Couldn't read the last 8 hours: ${data.problem}`));
-  return box.child(head(t, data))
-    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, data)).child(scaler(t, `${id}-scaler`, data.level, set, pick)));
+  if (data === undefined) return box.child(words("Looking…", t.muted));
+  if (data?.problem !== undefined) return box.child(words(`Couldn't read the last ${hours}: ${data.problem}`, t.ansi1));
+  if (!chart) return box.child(words(`No dispatcher ran in the last ${hours}.`, t.muted));
+  return box.child(top(figures(t, view, chart)))
+    .child(h_flex().id(`${id}-body`).flex_none().w_full().gap(SCALER_GAP).items_start().child(plot(t, id, chart)).child(scaler(t, `${id}-scaler`, data.level, set, pick)));
+}
+
+/** The switch between the views, with the one that shows marked. Only the other takes a click. */
+function viewSwitch(t, id, shown) {
+  return h_flex().id(id).flex_none().p(2).gap(2).rounded(7).border_1().border_color(t.input).children(Object.entries(VIEWS).map(([view, { word }]) => {
+    const choice = h_flex().id(`${id}-${view}`).flex_none().px(9).py(2).rounded(5).text_size(11).child(word);
+    if (view === shown) return choice.bg(t.foreground).text_color(t.background).font_semibold();
+    return choice.text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_event, cx) => choose(view, cx));
+  }));
 }
 
 /** The two figures over the chart, each with its words under it. */
-function head(t, { rented, mean, waited }) {
+function figures(t, view, { rented, mean, waited }) {
   const number = (text, color) => div().flex_none().text_color(color).child(text);
   const figure = (words, ...numbers) => v_flex().flex_none().gap(1)
     .child(h_flex().gap(5).font_family(MONO).font_semibold().text_size(18).line_height(1).children(numbers))
     .child(div().text_size(11).child(words));
-  return h_flex().flex_none().gap(20).items_end()
-    .child(figure("rented · 8 h avg", number(String(rented), t.foreground), number(`/ ${mean}`, t.dim)))
+  return h_flex().gap(20).items_end()
+    .child(figure(`rented · ${VIEWS[view].word} avg`, number(String(rented), t.foreground), number(`/ ${mean}`, t.dim)))
     .child(figure("runs spent waiting", number(`${waited} min`, t.blocked)));
 }
 

@@ -12,16 +12,16 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout hive has this mod eighteen times: for the word, the Agents section, which agents.js draws, the section of
+// The layout hive has this mod seventeen times: for the word, the Agents section, which agents.js draws, the section of
 // Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Services section, which services.js draws, the
-// Usage section, which limits.js draws, the Dashboard, which dashboard.js draws, the Space tab, which space.js draws, the All spaces
+// Usage section, which limits.js draws, the Dashboard, which dashboard.js draws, the All spaces
 // view, which all-spaces.js draws, the Routines tab, which
 // routineview.js draws, the pixel hive, which
 // pixel.js draws, the Machines tab, which
 // machines.js draws, the Rented tab, which rented.js draws, the Factories tab, which
-// factories.js draws, and the row of tabs and icons that switches between those eight and your terminals, which views.js draws.
-// The Dashboard, Space and Rented have a word there, the All spaces view has nothing there, and the others an icon.
+// factories.js draws, and the row of tabs and icons that switches between those seven and your terminals, which views.js draws.
+// The Dashboard and Rented have a word there, the All spaces view has nothing there, and the others an icon.
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
 //
@@ -48,7 +48,7 @@
 // view Compute in their place, with the parts `fleet`, `autoscaler` and
 // `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw,
 // the last two of which also read for their own while Compute shows,
-// or the view Settings, with the part `settings-space`, which settings-space-tile.js draws,
+// or the view Settings, with the part `settings-space`, which settings-space-tile.js draws with what space.js has of the space you are in,
 // and `settings`, the tiles Linear, Bottom bar, Claude and Notifications, which settings.js draws.
 // The part `space-menu` is in no layout: Herdr shows it as a dialog too, the menu of
 // the space selector of the head row, which space-menu.js draws.
@@ -106,7 +106,6 @@ const SECTIONS = {
   chat: (cx) => new ChatHead(cx),
   "no-chat": () => new NoChat(),
   dashboard: (cx) => new Dashboard(cx),
-  space: (cx) => new SpaceView(cx),
   "all-spaces": (cx) => new AllSpacesView(cx),
   routines: () => new RoutinesView(),
   pixel: () => new PixelHive(),
@@ -115,7 +114,7 @@ const SECTIONS = {
   factories: (cx) => new FactoriesView(cx),
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
-  "settings-space": () => new SettingsSpaceTile(),
+  "settings-space": (cx) => new SettingsSpaceTile(cx),
   bar: (cx) => new BarSection(cx),
   needs: (cx) => new NeedsSection(cx),
   ask: (cx) => new AskDialog(cx),
@@ -124,7 +123,7 @@ const SECTIONS = {
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
   "services-tile": () => new ServicesTile(),
-  fleet: () => new FleetTile(),
+  fleet: (cx) => new FleetTile(cx),
   autoscaler: (cx) => new AutoscalerTile(cx),
   "scaling-trends": (cx) => new ScalingTile(cx),
   "space-menu": () => new SpaceMenu(),
@@ -178,10 +177,10 @@ export default class Hive extends View {
     this.busy = false;
     if (checking()) {
       this.version = "10.23.456789";
-      this.agents = new AgentsSection(cx); // It has a search box, which can't be made while drawing. Nor can that of the issues, or the boxes of the settings and the Space tab.
+      this.agents = new AgentsSection(cx); // It has a search box, which can't be made while drawing. Nor can that of the issues, or the boxes of the settings and the tile Space.
       this.issues = new IssuesSection(cx);
       this.settings = new Settings(cx);
-      this.spaceTab = new SpaceView(cx); // `space` is the Herdr space that was last looked at.
+      this.spaceView = new SpaceView(cx); // `space` is the Herdr space that was last looked at.
       return;
     }
     applyLayout(); // Only for what an older hive hid.
