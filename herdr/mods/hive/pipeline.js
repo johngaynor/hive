@@ -10,7 +10,7 @@ const PILE = 3;
 /**
  * @typedef {{ id: string | null, name: string, status: string, since: number, steps: string[], at: number, factory: string | null }} Card
  * @typedef {{ steps: { name: string }[], starts: { step: string, label?: string }[], edges: { from: string, to: string, label?: string }[] }} Graph
- * @typedef {{ name: string, uses?: { folder: string }, repos?: { uses?: { folder: string } }[] }} Space
+ * @typedef {{ name: string, uses?: { folder: string }, repos?: { name: string, uses?: { folder: string } }[] }} Space
  */
 
 /** @param {{ status: string }} card */
@@ -23,29 +23,32 @@ export const needsYou = ({ status }) => NEEDS.includes(status);
 
 /**
  * The folders of the factories that the space called `name` uses, for all of its repos and for one, from the
- * `spaces` that factories.ts lists.
- * @param {Space[]} spaces
+ * `spaces` that factories.ts lists, or null before it has. `all` is false when there may be others: while the spaces
+ * or which one it is aren't known, and when hive can't tell the factory of the space or of a repo.
+ * @param {Space[] | null} spaces
  * @param {string | null} name
  */
 export function usedIn(spaces, name) {
-  const space = spaces.find((one) => one.name === name);
-  return space === undefined ? [] : [space, ...(space.repos ?? [])].flatMap(({ uses }) => (uses === undefined ? [] : [uses.folder]));
+  const space = spaces?.find((one) => one.name === name);
+  const named = space === undefined ? [] : [space, ...(space.repos ?? [])];
+  return { folders: named.flatMap(({ uses }) => (uses === undefined ? [] : [uses.folder])), all: space !== undefined && named.every(({ uses }) => uses !== undefined) };
 }
 
 /**
  * The folder of the factory to show, or null with none: `kept`, the one that showed last, while it is still one that
  * the space uses or a card under way has, or else the one of those with the most cards under way, and the first by the
- * folder's name when they have the same. `used` has those that the space uses, or null while that isn't known, when
- * `kept` stays.
+ * folder's name when they have the same. `used` has those that the space uses. `sure` says whether `cards` and `used`
+ * are surely all of them. While they may not be, `kept` stays, since what has it may be missing.
  * @param {Card[]} cards
- * @param {string[] | null} used
+ * @param {string[]} used
  * @param {string | null} kept
+ * @param {boolean} sure
  */
-export function factoryToShow(cards, used, kept) {
+export function factoryToShow(cards, used, kept, sure) {
   /** @type {Map<string, number>} */
-  const counts = new Map((used ?? []).map((folder) => [folder, 0]));
+  const counts = new Map(used.map((folder) => [folder, 0]));
   for (const { factory } of cards.filter(isUnderWay)) if (factory !== null) counts.set(factory, (counts.get(factory) ?? 0) + 1);
-  if (kept !== null && (used === null || counts.has(kept))) return kept;
+  if (kept !== null && (!sure || counts.has(kept))) return kept;
   const nameOf = (/** @type {string} */ folder) => folder.split("/").at(-1) ?? "";
   const compare = (/** @type {string} */ a, /** @type {string} */ b) => (a < b ? -1 : a > b ? 1 : 0);
   const [first] = [...counts].sort(([a, m], [b, n]) => n - m || compare(nameOf(a), nameOf(b)) || compare(a, b));
@@ -55,9 +58,10 @@ export function factoryToShow(cards, used, kept) {
 /**
  * What the tile shows of the factory in `folder`, whose `graph` is as factories.ts gives it, or null when it isn't
  * known. `cards` are all of the space's, as `shownAs` gives them. A step that only a label leads to has a column only
- * while a card is on it, and one that the factory no longer has gets one after the others while a card is on it. With
- * no graph, the steps are those that the cards have. `unplaced` names the cards that stand on no step, since their
- * factory can't be read. They count too.
+ * while a card is on it. So has one that isn't in the graph, after the others, as when the run goes through a copy of
+ * the factory from before it lost the step, or the factories were read before it got it. With no graph, the steps are
+ * those that the cards have. `unplaced` has the cards with no steps, since cards.ts couldn't tell where they stand, and
+ * their `text` says why. They count too. A card of no factory, which has no run or one that can't be read, does not.
  * @template {Card} C
  * @param {C[]} cards
  * @param {string | null} folder
@@ -67,11 +71,11 @@ export function pipelineOf(cards, folder, graph) {
   const its = cards.filter((card) => isUnderWay(card) && card.factory !== null && card.factory === folder);
   /** @type {Map<string, C[]>} */
   const on = new Map();
-  /** @type {string[]} */
+  /** @type {C[]} */
   const unplaced = [];
   for (const card of its) {
     const step = card.at === card.steps.length ? card.steps.at(-1) : card.steps[card.at];
-    if (step === undefined) unplaced.push(card.id ?? card.name);
+    if (step === undefined) unplaced.push(card);
     else on.set(step, [...(on.get(step) ?? []), card]);
   }
   const all = graph === null ? stepsOf(its) : graph.steps.map(({ name }) => name);

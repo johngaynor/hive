@@ -78,6 +78,11 @@ const words = (tree: any): string[] => drawn(tree).texts.map(({ text }) => text)
 const steps = ({ ids }: Drawn): string[] => ids.get("pipeline-columns").kids.map(({ elementId }: any) => elementId.slice("pipeline-step-".length));
 /** The names of the cards in the column of `step`, in order. */
 const cardsOf = ({ ids }: Drawn, step: string): string[] => ids.get(`pipeline-step-${step}-cards`).kids.map(({ elementId }: any) => elementId.slice("pipeline-card-/code/".length));
+/** The colour of a card's light, and whether it is hollow. */
+const lightOf = (ids: Drawn["ids"], name: string): string => {
+  const light = ids.get(`pipeline-light-/code/${name}`);
+  return "fill" in light ? light.fill : `${light.edge}, hollow`;
+};
 const scripts = (): string[] => world.asked.map(([, [script]]: [string, [string]]) => path.basename(script));
 
 const LONG = "Sort the orders by the date on which the customer paid for the last of them, and not by the first";
@@ -108,10 +113,10 @@ test("the Pipeline tile has its head row, a column as wide as the others for eac
   assert.deepEqual(STEPS.map((step) => words(ids.get(`pipeline-step-${step}`).kids[0])), [["plan", "0"], ["build", "3", "2 need you"], ["review", "0"], ["pr", "1"]]);
   assert.deepEqual(cardsOf(its, "build"), ["asking", "stuck", "working"]);
   assert.deepEqual(cardsOf(its, "pr"), ["on-pr"]);
-  assert.deepEqual(words(ids.get("pipeline-pile")), ["build is where cards pile up", "3 cards"]);
+  assert.deepEqual([words(ids.get("pipeline-pile")), ids.get("pipeline-pile").kids[0].fill], [["build is where cards pile up", "3 cards"], "ansi1"]);
 });
 
-test("a card in the Pipeline tile has a light in its status's colour, its title on two lines at most, its name, its time and its text, and a frame in that colour only when it needs you", async (t) => {
+test("a card in the Pipeline tile has a light in its status's colour, which is hollow only while it works, its title on two lines at most, its name, its time and its text, and a frame in that colour only when it needs you", async (t) => {
   const { ids } = (await pipeline(t, { repo: "/code/api", cards: EACH })).draw();
   /** Each row is a card, the colour of its light, of its frame and of its text, and what it says. */
   const CARDS: [name: string, light: string, frame: string, text: string | null, says: string[]][] = [
@@ -122,8 +127,9 @@ test("a card in the Pipeline tile has a light in its status's colour, its title 
   ];
   for (const [name, light, frame, text, says] of CARDS) {
     const box = ids.get(`pipeline-card-/code/${name}`);
-    assert.deepEqual([ids.get(`pipeline-light-/code/${name}`).fill, box.edge, words(box)], [light, frame, says], name);
-    assert.equal(ids.get(`pipeline-text-/code/${name}`)?.color ?? null, text, name);
+    assert.deepEqual([lightOf(ids, name), box.edge, box.fill, words(box)], [name === "working" ? `${light}, hollow` : light, frame, "chrome", says], name);
+    const line = ids.get(`pipeline-text-/code/${name}`);
+    assert.deepEqual([line?.color ?? null, line?.tip ?? null], [text, text === null ? null : says.at(-1)], name);
     assert.ok(!("click" in box), "a click does nothing yet");
   }
   assert.equal(ids.get("pipeline-light-/code/stuck").tip, "Stuck", "the state isn't told by the colour alone");
@@ -140,11 +146,18 @@ test("40 cards on one step of the Pipeline tile scroll by themselves under the n
   assert.deepEqual([its.ids.get("pipeline-columns").leastHigh, its.ids.get("pipeline-step-build").leastHigh], [0, 0], "nor is the tile made higher");
 });
 
-test("a card whose answer is on its way counts as Working in the Pipeline tile, and one whose factory can't be read is counted, and named in the count's tooltip", async (t) => {
-  const { ids } = (await pipeline(t, { repo: "/code/api", cards: [card("asks", "Asking", 0, 0, { asks: { key: "q1" } }), card("gone", "Stuck", 0, 0, { steps: [] })] }, LISTED, { answers: { q1: "Yes" } })).draw();
-  assert.deepEqual(words(ids.get("pipeline-head")), ["Pipeline", "2", "cards under way", "1", "need you"]);
-  assert.equal(ids.get("pipeline-under").tip, "In no column, since its factory can't be read: gone");
-  assert.deepEqual([ids.get("pipeline-light-/code/asks").fill, ids.get("pipeline-card-/code/asks").edge], ["working", "border"]);
+test("a card whose answer is on its way counts as Working in the Pipeline tile, and says so, and one whose step can't be told is counted, and is in the count's tooltip with why", async (t) => {
+  const lost = "main has no step qa any more, so this run can't go on. Start it again.";
+  const unread = "The factory in /hive/factories/main can't be read.";
+  const { ids } = (await pipeline(t, { repo: "/code/api", cards: [
+    card("asks", "Asking", 0, 0, { text: "plan asks: Which?", asks: { key: "q1" } }),
+    card("lost", "Stuck", 0, 0, { id: "LAB-7", steps: [], text: lost }),
+    card("gone", "Stuck", 0, 0, { steps: [], text: unread }),
+  ] }, LISTED, { answers: { q1: "Yes" } })).draw();
+  assert.deepEqual(words(ids.get("pipeline-head")), ["Pipeline", "3", "cards under way", "2", "need you"]);
+  assert.equal(ids.get("pipeline-under").tip, `In no column, since hive can't tell the step:\nLAB-7: ${lost}\ngone: ${unread}`);
+  assert.deepEqual([lightOf(ids, "asks"), ids.get("pipeline-card-/code/asks").edge], ["working, hollow", "border"]);
+  assert.deepEqual(words(ids.get("pipeline-text-/code/asks")), ["your answer is on its way"]);
 });
 
 const FAILED = { text: "Couldn't read the cards: node ended with 1", color: "ansi1" };
@@ -154,7 +167,7 @@ const COLUMNS = ["plan –", "build 1", "review –", "pr –"];
 /** Each row is what the panel read, how factories.ts ended, the two counts, what the tile says over the columns, and each column with its count. */
 const NOTES: [what: string, seen: object | undefined, said: object, counts: string, notes: object[], columns: string[]][] = [
   ["nothing read yet", undefined, LISTED, "– –", [{ text: "Looking for cards.", color: "muted" }], []],
-  ["a first read that failed", { repo: null, cards: [], problem: "node ended with 1" }, LISTED, "– –", [FAILED], STEPS.map((step) => `${step} –`)],
+  ["a first read that failed", { repo: null, label: null, cards: [], problem: "node ended with 1" }, LISTED, "– –", [FAILED], []],
   ["a read that failed after one that worked", { repo: "/code/api", cards: ONE, problem: "node ended with 1" }, LISTED, "1 –", [FAILED], COLUMNS],
   ["a repo of several that can't be read", { repo: null, repos: REPOS, cards: ONE, unread: [{ name: "web", why: "It is broken." }] }, LISTED, "1 –", [{ text: "Couldn't read the cards of web: It is broken.", color: "ansi1" }], COLUMNS],
   ["no repo", { repo: null, label: null, cards: [], noRepo: null }, LISTED, "– –", [{ text: "Open a terminal in a repo to see its cards.", color: "muted" }], []],
@@ -165,8 +178,8 @@ for (const [what, seen, said, counts, notes, columns] of NOTES) {
   test(`the Pipeline tile, with ${what}, says ${notes.length > 0 ? "so" : "nothing"} over ${columns.length > 0 ? "its columns" : "no columns"}, and has no 0 for what it doesn't know`, async (t) => {
     const its = (await pipeline(t, seen, said)).draw();
     const { ids } = its;
-    const [, under, , need] = words(ids.get("pipeline-head"));
-    assert.equal(`${under} ${need}`, counts);
+    const [, under, cards, need] = words(ids.get("pipeline-head"));
+    assert.deepEqual([`${under} ${need}`, cards], [counts, under === "1" ? "card under way" : "cards under way"]);
     const between = ids.get("tile").kids.slice(1, -1);
     assert.deepEqual(between.flatMap((note: any) => drawn(note).texts), notes);
     assert.equal(ids.get("tile").kids.at(-1).elementId, "pipeline-columns");
@@ -251,8 +264,44 @@ test("the Pipeline tile is drawn again after a read that says something new, as 
   assert.equal(its.tick(30_000), 0);
 });
 
-test("the Pipeline tile shows the factory with the most cards at first and stays with it, also in a tile made anew, until neither the space nor a card has it", async (t) => {
-  const others = (count: number) => Array.from({ length: count }, (_, i) => card(`o${i}`, "Working", 0, 0, { factory: OTHER, steps: ["write", "check"] }));
+const others = (count: number) => Array.from({ length: count }, (_, i) => card(`o${i}`, "Working", 0, 0, { factory: OTHER, steps: ["write", "check"] }));
+
+test("the Pipeline tile stays with its factory while the space uses it, with no card on it, and while the space, a repo's cards or the factories can't be told, and goes to another once it is surely gone", async (t) => {
+  const its = await pipeline(t, { repo: "/code/api", cards: [] });
+  assert.deepEqual(steps(its.draw()), STEPS);
+  /** Each row is what is read next, while only another factory has cards, or none has. */
+  const READS: [what: string, seen: object][] = [
+    ["the space uses it", { repo: "/code/api", cards: others(2) }],
+    ["hive can't tell the space", { repo: "/code/api", label: null, cards: others(2) }],
+    ["nor is there a card", { repo: "/code/api", label: null, cards: [] }],
+    ["the cards can't be read", { repo: null, label: null, cards: [], problem: "node ended with 1" }],
+  ];
+  for (const [what, seen] of READS) {
+    its.tell(seen);
+    assert.deepEqual(steps(its.draw()), STEPS, what);
+  }
+
+  its.tick(60_000);
+  await its.end(FAILS);
+  its.tell({ repo: "/code/api", cards: [...ONE, ...others(2)] });
+  assert.deepEqual(steps(its.draw()), STEPS, "the factories can't be read");
+  its.tick(60_000);
+  await its.end(ends({ spaces: [{ name: "acme", uses: { folder: OTHER }, factories: [factory(FOLDER, STEPS), factory(OTHER, ["write", "check"])] }] }));
+  its.tell({ repo: null, repos: REPOS, cards: others(2), unread: [{ name: "web", why: "It is broken." }] });
+  assert.deepEqual(steps(its.draw()), STEPS, "the repo that can't be read may have its cards");
+  its.tell({ repo: null, repos: REPOS, cards: others(2) });
+  assert.deepEqual(steps(its.draw()), ["write", "check"], "neither the space nor a card has it");
+});
+
+test("the Pipeline tile doesn't stay with a factory that it showed while the cards couldn't be read", async (t) => {
+  // As after a read that worked and found no card, before the factories were read. main.js keeps the repo and the label of that one.
+  const its = await pipeline(t, { repo: "/code/api", cards: [], problem: "node ended with 1" });
+  assert.deepEqual(steps(its.draw()), STEPS, "the space uses it");
+  its.tell({ repo: "/code/api", cards: others(1) });
+  assert.deepEqual(steps(its.draw()), ["write", "check"], "it has the most cards");
+});
+
+test("the Pipeline tile shows the factory with the most cards at first and stays with it, also in a tile made anew, until the last card on it has ended, when the space doesn't use it", async (t) => {
   const mine = "/spaces/acme/factories/mine";
   const its = await pipeline(t, { repo: "/code/api", cards: [card("a", "Working", 0, 0, { factory: mine }), card("b", "Working", 0, 0, { factory: mine }), ...others(1)] }, null);
   assert.deepEqual(cardsOf(its.draw(), "plan"), ["a", "b"], "before the factories are read");

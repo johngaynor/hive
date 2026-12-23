@@ -11,7 +11,8 @@
 //
 // The factory that shows is the one with the most cards under way when the cards of the
 // Herdr space are first read. It is kept only here, so it lasts while Herdr runs, and the
-// tile goes to another only once neither the space nor a card has that one any more.
+// tile goes to another only once neither the space nor a card has that one any more. While
+// that can't be told, as when hive can't tell the space or not all cards could be read, it stays.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
@@ -35,6 +36,8 @@ const COUNT = 16;
 /** How high a line of a card's title is, and how many it has at most. */
 const LINE = 15;
 const LINES = 2;
+/** The size of a light. */
+const LIGHT = 7;
 
 /** The folder of the factory that shows, by the id of the Herdr space. */
 const kept = new Map();
@@ -93,8 +96,9 @@ const isSeen = () => v3View() === "cards" && window()?.visible !== false;
 /** The tile, for `at`, what the panel last read, as seen.js has it, what needsOf gives for it, `data`, what factories.ts last said, or null, the name of the hive space that you are in as `name`, and the factory that shows in each Herdr space as `kept`, where it keeps the one that it picks once cards were read. */
 function tile(t, at, { cards, known }, data, name, now, kept) {
   const spaces = Array.isArray(data?.spaces) ? data.spaces : null;
-  const folder = factoryToShow(cards, spaces && usedIn(spaces, name), kept.get(at.space) ?? null);
-  if (folder !== null && at.cards !== undefined && !at.problem) kept.set(at.space, folder);
+  const used = usedIn(spaces, name);
+  const folder = factoryToShow(cards, used.folders, kept.get(at.space) ?? null, known && used.all);
+  if (folder !== null && !at.problem) kept.set(at.space, folder);
   const graph = spaces?.flatMap(({ factories }) => factories).find((factory) => factory.folder === folder)?.graph ?? null;
   const { under, needs, unplaced, columns, pile } = pipelineOf(cards, folder, graph);
   const note = noCardsNote(at);
@@ -103,7 +107,7 @@ function tile(t, at, { cards, known }, data, name, now, kept) {
     ...unreadRepos(at).map((why) => [t.ansi1, why]),
     ...(data?.problem === undefined ? [] : [[t.ansi1, `Couldn't read the factories: ${data.problem}`]]),
   ];
-  const tip = `In no column, since its factory can't be read: ${unplaced.join(", ")}`;
+  const tip = ["In no column, since hive can't tell the step:", ...unplaced.map(({ id, name, text }) => `${id ?? name}: ${text}`)].join("\n");
   return frame(t).gap(8)
     .child(h_flex().id("pipeline-head").flex_none().w_full().flex_wrap().gap_x(14).gap_y(4).items_baseline()
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Pipeline"))
@@ -114,6 +118,7 @@ function tile(t, at, { cards, known }, data, name, now, kept) {
     .child(h_flex().id("pipeline-columns").flex_1().min_h(0).w_full().gap(6).items_stretch()
       .children(columns.map((one) => column(t, one, known, now))))
     .when(pile !== null, (el) => el.child(h_flex().id("pipeline-pile").flex_none().w_full().gap(6).pt(7).items_center().border_t(1).border_color(t.border).text_size(11)
+      .child(div().flex_none().size(LIGHT).bg(t.ansi1))
       .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground).child(`${pile.step} is where cards pile up`))
       .child(div().flex_none().text_color(t.muted).child(`${pile.count} cards`))));
 }
@@ -130,14 +135,15 @@ function column(t, { step, cards, needs }, known, now) {
       .children(cards.map((one) => card(t, one, now))));
 }
 
-/** A card: its light, whose tooltip has the status, since a state is never told by its colour alone, and its title, then its name and how long it has stood so, and its text, if any. */
+/** A card: its light, which is hollow while it works, as in the design, and whose tooltip has the status, since a state is never told by its colour alone, and its title, then its name and how long it has stood so, and its text, if any. */
 function card(t, { id, name, title, folder, status, since, text }, now) {
   const color = t[COLORS[status]];
   const needs = needsYou({ status });
-  return v_flex().id(`pipeline-card-${folder}`).flex_none().w_full().gap(3).px(9).py(7).rounded(7).border_1().border_color(needs ? color : t.border)
+  const light = div().id(`pipeline-light-${folder}`).flex_none().size(LIGHT).tooltip(status);
+  return v_flex().id(`pipeline-card-${folder}`).flex_none().w_full().gap(3).px(9).py(7).rounded(7).bg(t.chrome).border_1().border_color(needs ? color : t.border)
     .child(h_flex().w_full().gap(6).items_start()
       .child(h_flex().flex_none().h(LINE).items_center()
-        .child(div().id(`pipeline-light-${folder}`).flex_none().size(7).bg(color).tooltip(status)))
+        .child(status === "Working" ? light.border_1().border_color(color) : light.bg(color)))
       .child(div().id(`pipeline-title-${folder}`).flex_1().min_w(0).max_h(LINES * LINE).overflow_hidden().text_size(12).line_height(LINE / 12).font_semibold().text_color(t.foreground).tooltip(title).child(title)))
     .child(h_flex().w_full().gap(6).items_center().font_family(MONO).text_size(10)
       .child(div().id(`pipeline-name-${folder}`).flex_1().min_w(0).truncate().text_color(t.dim).tooltip(id ?? name).child(id ?? name))
