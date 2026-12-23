@@ -15,6 +15,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, exec, focused, hc, home, layout, run, setShared, settings, shared, spaces, terminals, window } from "herdr";
 import { LABEL, aboutSpace, besideOf, chatsOf, claudeWith, nameOf } from "./chats.js";
+import { overviewHidden } from "./v3-view.js"; // Which has `find` from here, so neither uses the other while it loads.
 
 const PICKED = "hive-chats"; // The address of the chat that each folder shows.
 const LOOK_MS = 1000;
@@ -145,8 +146,12 @@ export class ChatHead {
    * pane or space, and may have the block show the agent you went to. So once
    * the block shows the chat again, the page takes its place for a moment,
    * which gives the keyboard back to where you went.
+   *
+   * While V3 shows Compute, nothing is asked for, since the block would take the
+   * keyboard to a chat that can't be seen.
    */
   show(chat) {
+    if (overviewHidden()) return;
     const body = find(layout(), "chat-body");
     if (body === null) return;
     const { agent, pane } = focused() ?? {};

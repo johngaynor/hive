@@ -32,7 +32,8 @@
 // its two pills, each with a search box of its own. V3 has only the second of them,
 // with a third pill there, Agents, for the cards.
 //
-// The layout hive-v3 has no sidebar, and so no word. The word's view is there as
+// The layout hive-v3 has no sidebar, and the word is only a small picture in its
+// head row, which views.js draws. The word's view is there as
 // the part `reader`, the 80 pixels at the left of the head row that are left free
 // for the window's own buttons. It reads and applies all that it does in the
 // sidebar, and draws only the row's background. It also reads the limits of the
@@ -43,20 +44,26 @@
 // tile Test runs, which runs-tile.js draws, `balance` is the tile Test balance, which
 // balance.js draws and reads for, `mac` is the tile This Mac, which mac-tile.js
 // draws and reads for, and `services-tile` is the tile Services, which
-// services-tile.js draws. The part `space-menu` is in no layout: Herdr shows it as a
-// dialog too, the menu of the space selector of the head row, which space-menu.js draws.
+// services-tile.js draws. Those, Chat and the issues are its view Overview. The
+// switch in its head row, which views.js draws as the rest of that row, shows the
+// view Compute in their place, with the parts `fleet`, `autoscaler` and
+// `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw.
+// The part `space-menu` is in no layout: Herdr shows it as a dialog too, the menu of
+// the space selector of the head row, which space-menu.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
 import { AgentsSection } from "./agents.js";
 import { AllSpacesView } from "./all-spaces.js";
 import { AskDialog } from "./ask-dialog.js";
+import { AutoscalerTile } from "./autoscaler-tile.js";
 import { BalanceTile } from "./balance.js";
 import { BarSection, applyBar } from "./bar.js";
 import { beeIn } from "./bee.js";
 import { ChatHead, NoChat } from "./chat.js";
 import { Dashboard } from "./dashboard.js";
 import { FactoriesView } from "./factories.js";
+import { FleetTile } from "./fleet-tile.js";
 import { IssuesSection } from "./issues-section.js";
 import { LimitsSection } from "./limits.js";
 import { MacTile } from "./mac-tile.js";
@@ -66,6 +73,7 @@ import { PixelHive, togglePixel } from "./pixel.js";
 import { RentedView } from "./rented.js";
 import { RoutinesView } from "./routineview.js";
 import { RunsTile } from "./runs-tile.js";
+import { ScalingTile } from "./scaling-tile.js";
 import { tell } from "./seen.js";
 import { ServicesSection } from "./services.js";
 import { ServicesTile } from "./services-tile.js";
@@ -110,6 +118,9 @@ const SECTIONS = {
   balance: (cx) => new BalanceTile(cx),
   mac: (cx) => new MacTile(cx),
   "services-tile": () => new ServicesTile(),
+  fleet: () => new FleetTile(),
+  autoscaler: () => new AutoscalerTile(),
+  "scaling-trends": () => new ScalingTile(),
   "space-menu": () => new SpaceMenu(),
 };
 

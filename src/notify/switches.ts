@@ -18,6 +18,7 @@ const DEFAULTS: Record<EventName, boolean> = {
   "pr-opened": false,
   "waiting-on-you": true,
   "limit-wait": true,
+  "cant-rent": true,
   "merged": false,
   "routine-ended": false,
 };
