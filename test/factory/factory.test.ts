@@ -469,6 +469,12 @@ const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ]),
   ["steps inside its step, which has the blueprint's worker", withInside({ worker: "one" }), INSIDE],
   ["steps inside its step, whose start has an x-label", withInside({ start: "[{ stage: read, when: Always., x-label: Bug }]" }), INSIDE],
+  ["steps inside its step, which has a key that hive doesn't know", withInside({ more: ", x-mya: edit" }), `${INSIDE}\nfactory.yaml look: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own`],
+  [
+    "steps inside its step, whose start has a key that hive doesn't know",
+    withInside({ start: "[{ stage: read, when: Always., x-lable: Bug }]" }),
+    `${INSIDE}\nfactory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads no key of its own`,
+  ],
   ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
   ["the web", blueprint("to: end, x-web: true"), "factory.yaml look: it has x-web, and a routine's agent can't use the web"],
   ...["read", "edit", "change"].map((value): [string, string, string] => [`x-may: ${value}`, blueprint(`to: end, x-may: ${value}`), "factory.yaml look: it has x-may, and what a routine's agent may do is fixed"]),
@@ -662,9 +668,16 @@ test("a factory with no steps inside a step and no way to end is refused", (t) =
   });
 });
 
-test("another tool's settings, inputs and outputs on a step with steps inside it are let through", (t) => {
-  assert.deepEqual(Object.keys(readFactory(nested(copyOfFactory(t), shipping(", x-other: { team: ours }, inputs: What came, outputs: What went"))).steps), ["build", "check"]);
-});
+/** Each row is a blueprint whose step ship has build inside it, with what hive reads nothing from. */
+const NESTED_PASSED: [what: string, blueprint: string][] = [
+  ["another tool's settings, inputs and outputs on the outer step", shipping(", x-other: { team: ours }, inputs: What came, outputs: What went")],
+  ["another tool's settings on an inner start", root(`ship: ${outer(`build: ${leaf("check")}, check: ${leaf("end")}`, "[{ stage: build, when: Always., x-other: { team: ours } }]", "end")}`)],
+];
+for (const [what, blueprint] of NESTED_PASSED) {
+  test(`a factory with steps inside a step and ${what} is let through`, (t) => {
+    assert.deepEqual(Object.keys(readFactory(nested(copyOfFactory(t), blueprint)).steps), ["build", "check"]);
+  });
+}
 
 /** The end of a routine's spec with a step called look, which has one called read inside it. `more` is on look and `inner` on read. */
 function withInside({ worker = "other", start = "read", more = "", inner = "" }: { worker?: string; start?: string; more?: string; inner?: string }): string {

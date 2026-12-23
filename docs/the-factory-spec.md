@@ -68,9 +68,9 @@ Each of these is a problem of the factory, listed with the others of its steps:
 | No way leads from a `start` to `end`, also among the blueprint's own steps | `factory.yaml ship: no way leads from its start to end inside it`, or `factory.yaml blueprint: no way leads from its start to end` |
 | An outer step has the blueprint's worker | `factory.yaml ship: its worker is lead, the blueprint's own, which can't be the worker of a step with steps inside it` |
 | An outer step has the worker of an outer step that it is in, at any depth | `factory.yaml make: its worker is shipper, which is that of ship around it too, and a step with steps inside it needs another worker than those around it` |
-| An outer step has `gates`, or one of hive's own `x-` keys, whatever its value | `factory.yaml ship: it has steps inside it, so no agent runs at it: put its x-model on a step inside it`, one for each |
+| An outer step has `gates`, or one of the `x-` keys that [hive reads on a step](step-keys.md#every-key-that-hive-reads), whatever its value | `factory.yaml ship: it has steps inside it, so no agent runs at it: put its x-model on a step inside it`, one for each |
 | An outer step has `x-push`, which no step can have any more | `factory.yaml ship: x-push is gone: write x-may: edit on a step inside it in place of x-push: false, and take out x-push: true` |
-| An outer step, or an edge of the `start` inside it, has [an `x-` key that hive doesn't know](#an-x--key-that-hive-doesnt-know) | `factory.yaml ship: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own`, or for an edge `factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads no key of its own` |
+| An outer step, or an edge of the `start` inside it, has an `x-` key that hive doesn't know | As [the part on such keys](#an-x--key-that-hive-doesnt-know) says |
 | The `start` inside a step has an `x-label` | `factory.yaml ship start: it has an x-label, which hive can't read yet inside a step` |
 | The `start` inside a step has more than one edge | `factory.yaml ship start: it has 2 edges, and hive can follow only one yet inside a step` |
 
@@ -140,7 +140,7 @@ Every other key of the spec that hive doesn't read, such as `integrations` or `r
 
 ### An `x-` key that hive doesn't know
 
-The spec leaves keys that start with `x-` to each tool, so its schema lets any of them through. hive refuses one that it doesn't know in the four places where it reads [keys of its own](step-keys.md#every-key-that-hive-reads). Otherwise a misspelt [`x-may`](step-keys.md#what-a-steps-agent-may-do), such as `x-mya: edit`, would leave its step at `change`, able to push, and nobody would be told. The problem names the key and those that hive reads there:
+The spec leaves keys that start with `x-` to each tool, so its schema lets any of them through. hive refuses one that it doesn't know in the four places where it reads [keys of its own](step-keys.md#every-key-that-hive-reads), and in two where it reads none: on a step with [steps inside it](#steps-inside-a-step), and on an edge of the `start` inside such a step. Otherwise a misspelt [`x-may`](step-keys.md#what-a-steps-agent-may-do), such as `x-mya: edit`, would leave its step at `change`, able to push, and nobody would be told. The problem names the key and those that hive reads there:
 
 | Where | Problem |
 | -- | -- |
@@ -148,8 +148,10 @@ The spec leaves keys that start with `x-` to each tool, so its schema lets any o
 | An edge of the start | `factory.yaml start: its edge to research has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label, and not in a routine` |
 | A gate | `factory.yaml plan: its gate approve-plan has x-lable, which hive doesn't know. On a gate, hive reads only x-label, and not in a routine` |
 | The top of `factory.yaml` | `factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine` |
+| A step with steps inside it | `factory.yaml ship: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own` |
+| An edge of the `start` inside a step | `factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads no key of its own` |
 
-- **It holds for a factory and a routine alike,** and for one that is imported. hive makes this check before it knows which of the two it has, so the problem is the same in both, and says which keys are for only one of them. What follows from that is checked after it: [a routine](routines.md#what-a-routine-does-and-keeps) has refusals of its own for the keys that only a card's factory has a use for, and [a factory that cards go through](#what-hive-refuses-of-020) for those that only a routine has.
+- **It holds for a factory and a routine alike,** and for one that is imported. The problem is the same in both, and says which keys are for only one of them, since hive doesn't always know which of the two it has when it makes this check. Where [an import is involved](#steps-inside-a-step), steps inside a step are refused before it. What follows from that is checked after it: [a routine](routines.md#what-a-routine-does-and-keeps) has refusals of its own for the keys that only a card's factory has a use for, and [a factory that cards go through](#what-hive-refuses-of-020) for those that only a routine has.
 - **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused.
 - **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another. So does one of hive's own keys in a place where hive reads it in neither a factory nor a routine, such as `x-may` at the top.
 

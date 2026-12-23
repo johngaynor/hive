@@ -199,6 +199,10 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
         problems.push(`${where}: ${lost(step, "which isn't a step beside it")}`);
       }
       if (isOuter(stage)) {
+        problems.push(...unknownKeys(stage, `${where}: it`, "On a step with steps inside it, hive reads no key of its own"));
+        for (const edge of typeof stage.start.to === "string" ? [] : stage.start.to) {
+          problems.push(...unknownKeys(edge, `${where} start: its edge to ${edge.stage}`, "On an edge of a start inside a step, hive reads no key of its own"));
+        }
         if (!ofRoutine) checkOuter(name, stage, scope);
         readScope({ ...stage, name, around: scope });
       } else steps[name] = readStep(name, stage);
@@ -220,10 +224,8 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     for (const key of LEAF_KEYS) if (Object.hasOwn(stage, key)) problems.push(`${where}: it has steps inside it, so no agent runs at it: put its ${key} on a step inside it`);
     // No step can have it, so what takes its place is what goes on a step inside.
     if (Object.hasOwn(stage, "x-push")) problems.push(`${where}: x-push is gone: write x-may: edit on a step inside it in place of x-push: false, and take out x-push: true`);
-    problems.push(...unknownKeys(stage, `${where}: it`, "On a step with steps inside it, hive reads no key of its own"));
     const { to } = stage.start;
     if (typeof to === "string") return;
-    for (const edge of to) problems.push(...unknownKeys(edge, `${where} start: its edge to ${edge.stage}`, "On an edge of a start inside a step, hive reads no key of its own"));
     if (to.some((edge) => LABEL in edge)) problems.push(`${where} start: it has an ${LABEL}, which hive can't read yet inside a step`);
     if (to.length > 1) problems.push(`${where} start: it has ${to.length} edges, and hive can follow only one yet inside a step`);
   };
@@ -703,7 +705,7 @@ const CARD_KEYS = ["x-services", "x-keep-services", "x-tests", "x-findings"];
 /** hive's own key on an edge of the start, for the label of the cards that take it, and on a gate, for that of the cards that it asks. */
 export const LABEL = "x-label";
 
-/** hive's own keys in each of the four places where it reads some, in the order that a refusal names them: on a step, also those that a routine's step can't have, on an edge of the start, on a gate, and at the top. readFactory can't tell a routine from a factory, so its refusal says which keys are for only one of the two. */
+/** hive's own keys in each of the four places where it reads some, in the order that a refusal names them: on a step, also those that a routine's step can't have, on an edge of the start, on a gate, and at the top. readFactory isn't told on every read whether it has a routine, such as when it reads an import, so its refusal is the same for both and says which keys are for only one of the two. */
 const STEP_KEYS = ["x-model", "x-subagents", "x-card"];
 const CARD_STEP_KEYS = ["x-web", "x-may", ...CARD_KEYS];
 const START_KEYS = [LABEL];

@@ -204,6 +204,15 @@ const INSIDE_ROUTINE: [what: string, worker: string, keys: string, start: string
   ["the blueprint's worker", "finder", "", "read"],
   ["an x-label on its start", "other", "", "[{ stage: read, when: Always., x-label: Bug }]"],
   ["two edges on its start", "other", "", "[{ stage: read, when: Now. }, { stage: read, when: Later. }]"],
+  // Such a key is wrong on any step, so it is told here too.
+  ["a key that hive doesn't know", "other", ", x-mya: edit", "read", "factory.yaml look: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own"],
+  [
+    "a key that hive doesn't know on its start",
+    "other",
+    "",
+    "[{ stage: read, when: Always., x-lable: Bug }]",
+    "factory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads no key of its own",
+  ],
 ];
 for (const [what, worker, keys, start, ...problems] of INSIDE_ROUTINE) {
   test(`a routine that imports nothing, with an automation that is on and steps inside its step, which has ${what}, gets no advice on those steps`, (t) => {
