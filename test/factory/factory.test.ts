@@ -348,6 +348,21 @@ for (const [what, rule] of LINKS) {
   });
 }
 
+/** Each row is what the test-analysis routine is told of the shards in the history, and the rule that says so. */
+const SHARDS: [what: string, rule: RegExp][] = [
+  ["to leave every shard out of both headings on the history", /\bFor this heading and the next, leave out every line with `shard`/],
+  ["to count only from the first marked shard on, since an earlier line can be a shard with no mark", /When the history has a line with `shard`, also leave out every line whose `time` is before that of the first of those, since an earlier one can be a shard with no mark\./],
+  ["to report from which time it counted, and how many shards it left out", /Say under both headings from which time you counted, and how many lines with `shard` you left out\./],
+  ["to count all the lines when none is marked", /When no line has `shard`, count all the lines\b/],
+  ["to take the full runs from the lines that are left", /\n### The machines\n[^#]*\nTake the full runs that passed from the lines that are left: /],
+  ["to take the waits from the lines that are left", /\n### Waiting in line\n\nTake every line that is left, as under The machines, and that has `waited`\./],
+];
+for (const [what, rule] of SHARDS) {
+  test(`the test-analysis routine is told ${what}`, () => {
+    assert.match(readFactory(path.join(import.meta.dirname, "../../routines/test-analysis")).steps.analyse!.prompt, rule);
+  });
+}
+
 /** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
 const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["x-test-runs", `x-test-runs: 2\n${blueprint("to: end")}`, "factory.yaml: x-test-runs is gone, and the prompt of its step says how many runs of the tests to make"],

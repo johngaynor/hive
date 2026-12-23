@@ -58,13 +58,15 @@ A file is a finding when its median seconds are 20% or more of the median of the
 
 This and the next heading come from the history in `.hive-uses/uses.jsonl`, as you were told above, and not from your 3 runs. Say first how many lines it has, and the days of the first and the last.
 
-Take the full runs that passed: the lines with no `areas` and with `passed` true. Group them by `on`, where a line with no `on` ran on the computer that runs hive. For each machine with 10 or more such runs, give how many, the median of their `seconds`, and the median of their `cpu` over `seconds`, which is how many processors a run kept busy. Name each machine with fewer than 10, with how many, and leave it out of the rest.
+A line with `shard` is one part of a split run, and not a full run. For this heading and the next, leave out every line with `shard`. When the history has a line with `shard`, also leave out every line whose `time` is before that of the first of those, since an earlier one can be a shard with no mark. Say under both headings from which time you counted, and how many lines with `shard` you left out. When no line has `shard`, count all the lines.
+
+Take the full runs that passed from the lines that are left: those with no `areas` and with `passed` true. Group them by `on`, where a line with no `on` ran on the computer that runs hive. For each machine with 10 or more such runs, give how many, the median of their `seconds`, and the median of their `cpu` over `seconds`, which is how many processors a run kept busy. Name each machine with fewer than 10, with how many, and leave it out of the rest.
 
 The fastest machine is the one with the lowest median seconds. It is a finding for each machine whose median seconds are 25% or more over the fastest machine's. Its cost is its median seconds less the fastest machine's. With fewer than 2 machines that have 10 or more, there is nothing to compare, and it is no finding.
 
 ### Waiting in line
 
-Take every line of the history that has `waited`. Give how many, the share of them whose `waited` is 60 or more, and the median and the 90th percentile of `waited`. The 90th percentile is the lowest `waited` that 90% of those lines are at or under.
+Take every line that is left, as under The machines, and that has `waited`. Give how many, the share of them whose `waited` is 60 or more, and the median and the 90th percentile of `waited`. The 90th percentile is the lowest `waited` that 90% of those lines are at or under.
 
 It is a finding when that share is 10% or more. Its cost is the median of `waited` over the lines whose `waited` is 60 or more.
 
