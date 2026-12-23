@@ -1917,7 +1917,7 @@ const GUARDED: [command: string, says: string][] = [
   ["{ trap \"git blame \\\\$X README.md\" EXIT; }", "refused"],
   ["cd src; { trap \"git log \\\\`echo -p` --output=../x \\\\`echo HEAD`\" EXIT; }", "refused"],
   ["{ true } always { sh -c \"git commit \\\\$(echo -a) -F ../outside.txt\" }", "refused"],
-  ["eval git commit \"\\\\$(echo -a) -F ../outside.txt\"", "refused"],
+  ["{ true } always { eval git commit \"\\\\$(echo -a) -F ../outside.txt\" }", "refused"],
   ["{ true } always { sh <<< \"git commit \\\\$(echo -a) -F ../outside.txt\" }", "refused"],
   ["{ echo \"C:\\\\$(git status)\"; }", "nothing"],
   ["{ echo \"\\\\\\\\$(git log -Oorder.txt) git\"; }", "nothing"],
