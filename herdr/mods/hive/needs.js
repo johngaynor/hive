@@ -3,8 +3,9 @@
 // cell for each card under way, and a row for each card that needs you, with its
 // steps and how long it has stood so. A click on the row of a card that asks
 // something opens the dialog that ask-dialog.js draws, where you answer it, and one
-// on a See PR or No PR row the dialog that stands-dialog.js draws, on how the card
-// stands. A click on a Stuck row does nothing yet.
+// on that of a stuck card the one that stuck-dialog.js draws, where you get it going
+// again. One on a See PR or No PR row opens the dialog that stands-dialog.js draws,
+// on how the card stands.
 //
 // The scene is drawn as big as the tile's width lets it. The tile asks Herdr to be
 // higher when that is bigger than its own size, so that the rows keep their room.
@@ -13,9 +14,9 @@
 // words of the Agents section. A card whose answer or resume is on its way counts
 // as Working, as it does there.
 //
-// This also sends the answers that the dialog took, as sending.js says, since the
-// dialog can be closed by then. Why one wasn't sent is over the rows, until you
-// clear it or answer again, but only while the cards of the place that it was sent
+// This also sends the answers and resumes that the dialogs took, as sending.js says,
+// since a dialog can be closed by then. Why one wasn't sent is over the rows, until
+// you clear it or try again, but only while the cards of the place that it was sent
 // from show, and not in another space that you go to. A tile made anew, as when
 // Herdr restarts or you come from Vibe, looks at what became of the answers and
 // resumes still under way then.
@@ -32,6 +33,7 @@ import { MONO } from "./issues.js";
 import { seen, sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
 import { Sending, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
 import { openStands } from "./stands-dialog.js";
+import { openStuck } from "./stuck-dialog.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
 
@@ -45,7 +47,7 @@ const STATUS = 54;
 const NAME = 110;
 /** What stands for a figure that isn't known. */
 export const UNKNOWN = "–";
-/** How often it looks for an answer to send. */
+/** How often it looks for an answer or a resume to send. */
 const SEND_MS = 300;
 
 export class NeedsSection {
@@ -87,12 +89,12 @@ export class NeedsSection {
   }
 }
 
-/** Drops what an earlier tile left, which Herdr may have kept over a restart: an answer that it never started to send, which would come late now, and why others weren't sent. */
+/** Drops what an earlier tile left, which Herdr may have kept over a restart: an answer or a resume that it never started to send, which would come late now, and why others weren't sent. */
 function forget() {
   const left = toSend();
   if (left.length > 0) {
     tellToSend([]);
-    letGo(...left.map(({ card }) => card.asks.key));
+    letGo(...left.map(({ card, of = "asks" }) => card[of].key)); // One of the panel before dialogs could resume a card has no `of`, and is an answer.
   }
   if (Object.keys(unsent()).length > 0) tellUnsent({});
 }
@@ -238,7 +240,7 @@ function textWidth(text) {
 function row(t, card, width) {
   const { id, name, title, folder, status, since, steps, at, asks } = card;
   const color = t[COLORS[status]];
-  const open = asks ? openAsk : ["See PR", "No PR"].includes(status) ? openStands : null;
+  const open = asks ? openAsk : status === "Stuck" ? openStuck : ["See PR", "No PR"].includes(status) ? openStands : null;
   return h_flex().id(`needs-card-${folder}`).flex_none().w_full().h(26).gap(8).items_center().border_t(1).border_color(t.border)
     .when(open !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => open(card)))
     .child(div().id(`needs-light-${folder}`).flex_none().size(7).rounded_full().bg(color))

@@ -143,14 +143,13 @@ test("the tile Needs you has the cards under way and those that need you, each r
   const asking = ["asks", "approve-old", "approve-new"];
   for (const name of rows) {
     const row = ids.get(`needs-card-/code/${name}`);
-    const opens = !name.startsWith("stuck");
-    assert.deepEqual(["click" in row, "hovered" in row], [opens, opens], `${name}: every row but a stuck one takes a click, and only those say so`);
-    if (opens) row.click({}, context());
+    assert.deepEqual(["click" in row, "hovered" in row], [true, true], `${name}: every row takes a click, and says so`);
+    row.click({}, context());
   }
-  assert.deepEqual(world.overlays, rows.filter((name) => !name.startsWith("stuck")).map((name) => {
-    const [part, height] = asking.includes(name) ? ["ask", 480] : ["stands", 260];
+  assert.deepEqual(world.overlays, rows.map((name) => {
+    const [part, height] = asking.includes(name) ? ["ask", 480] : name.startsWith("stuck") ? ["stuck", 480] : ["stands", 260];
     return { mod: "hive", props: { part, folder: `/code/${name}` }, kind: "dialog", width: 540, height };
-  }), "it opens the dialog of its card, where you answer it or see how it stands");
+  }), "it opens the dialog of its card, where you answer it, get it going or see how it stands");
 
   assert.deepEqual(cx.timers.map(({ ms }: { ms: number }) => ms), [30_000, 300], "the times, and the answers of the dialog");
   const redraws = () => {

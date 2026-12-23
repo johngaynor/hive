@@ -8,7 +8,7 @@ import type { TestContext } from "node:test";
 import { saveRun } from "../../src/card/run-file.ts";
 import { HiveError } from "../../src/error.ts";
 import { checkoutOf, git, gitAside, gitIndexed, gitRaw, gitUnasked, settingOf, works } from "../../src/git/git.ts";
-import { worktreesIn } from "../../src/git/place.ts";
+import { NoGitThere, worktreesIn } from "../../src/git/place.ts";
 import { readPull } from "../../src/git/pulls.ts";
 import { dropWorktree, makeThrowaway, makeWorktree, removeThrowaway, removeWorktree } from "../../src/git/worktree.ts";
 import { github } from "../../src/trackers/github.ts";
@@ -329,7 +329,9 @@ for (const [what, spoil] of UNREAD) {
     const file = path.join(NOTES, notes().find(([name]) => !before.has(name))![0]!);
     const undo = spoil(file);
     try {
-      assert.throws(() => works(folder, "status"), (error) => error instanceof HiveError && error.message.startsWith(`hive runs no git in ${folder}, since its note of where the git folder is, ${file}, can't be read: `));
+      const below = path.join(folder, "below");
+      mkdirSync(below);
+      assert.throws(() => works(below, "status"), (error) => error instanceof NoGitThere && error.folder === folder && !error.gone && error.message.startsWith(`hive runs no git in ${folder}, since its note of where the git folder is, ${file}, can't be read: `));
       assert.equal(checkoutOf(checkout), checkout);
     } finally {
       undo();

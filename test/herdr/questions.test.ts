@@ -147,16 +147,18 @@ const PLACES: [where: string, here: (cards: object[]) => object, elsewhere: obje
   ["in a space with several repos", (cards) => several("s1", cards), several("s2", [])],
   ["in one repo", (cards) => inRepo("/code/api", cards), inRepo("/code/web", [])],
 ];
-/** Each row is what you do, the card, the clicks that do it, the key it goes by, whether the look just before finds the card gone, or else the look a while after finds it as it was, and what the Dashboard then says. */
-const UNSENT: [what: string, card: object, clicks: string[], key: string, gone: boolean, says: string][] = [
-  ["an answer to a card that is gone", ASKING, ["question-q1", "quick-q1"], "q1", true, "Your answer to The card export wasn't sent. The card is gone."],
-  ["an answer that hive hasn't taken", ASKING, ["question-q1", "quick-q1"], "q1", false, "Your answer to The card export wasn't sent. hive hasn't taken the answer. Its tab, hive: export, says why."],
-  ["a resume of a card that is gone", STUCK, ["resume-/code/sort"], "r1", true, "Your resume of The card sort wasn't sent. The card is gone."],
-  ["a resume that hive hasn't done", STUCK, ["resume-/code/sort"], "r1", false, "Your resume of The card sort wasn't sent. hive hasn't resumed the card. Its tab, hive: sort, says why."],
+/** Each row is what you do, the card, the clicks that do it, the key it goes by, whether the look just before finds the card gone, or else the look a while after finds it as it was or fails, and what the Dashboard then says. */
+const UNSENT: [what: string, card: object, clicks: string[], key: string, found: "gone" | "as it was" | "fails", says: string][] = [
+  ["an answer to a card that is gone", ASKING, ["question-q1", "quick-q1"], "q1", "gone", "Your answer to The card export wasn't sent. The card is gone."],
+  ["an answer that hive hasn't taken", ASKING, ["question-q1", "quick-q1"], "q1", "as it was", "Your answer to The card export wasn't sent. hive hasn't taken the answer. Its tab, hive: export, says why."],
+  ["an answer that hive may have taken", ASKING, ["question-q1", "quick-q1"], "q1", "fails", "Your answer to The card export may not have arrived. Couldn't see whether hive took the answer: node ended with 1"],
+  ["a resume of a card that is gone", STUCK, ["resume-/code/sort"], "r1", "gone", "Your resume of The card sort wasn't sent. The card is gone."],
+  ["a resume that hive hasn't done", STUCK, ["resume-/code/sort"], "r1", "as it was", "Your resume of The card sort wasn't sent. hive hasn't resumed the card. Its tab, hive: sort, says why."],
+  ["a resume that hive may have done", STUCK, ["resume-/code/sort"], "r1", "fails", "Your resume of The card sort may not have arrived. Couldn't see whether hive resumed the card: node ended with 1"],
 ];
 for (const [where, here, elsewhere] of PLACES) {
-  for (const [what, one, clicks, key, gone, why] of UNSENT) {
-    test(`${where}, ${what} says that it wasn't sent, and only there`, async () => {
+  for (const [what, one, clicks, key, found, why] of UNSENT) {
+    test(`${where}, the Dashboard says what became of ${what}, and only there`, async () => {
       const { draw, says, click, timers } = await dashboard([]);
       /** The command that the panel waits for ends. */
       const ends = async (code: number, cards: object[]) => {
@@ -166,14 +168,14 @@ for (const [where, here, elsewhere] of PLACES) {
       };
       world.kept["hive-seen"] = here([one]);
       const { spawned } = clicks.map(click).at(-1)!;
-      await ends(0, gone ? [] : [one]);
-      if (!gone) {
+      await ends(0, found === "gone" ? [] : [one]);
+      if (found !== "gone") {
         await ends(1, []); // Which tabs are idle can't be told.
         await Promise.all(spawned);
         const cx = context();
         timers.at(-1)!.tick(cx);
         spawned.push(...cx.spawned);
-        await ends(0, [one]);
+        await ends(found === "fails" ? 1 : 0, [one]);
       }
       await Promise.all(spawned);
       world.kept["hive-seen"] = here([]);
