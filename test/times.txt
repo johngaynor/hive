@@ -86,6 +86,7 @@
 2.9 test/herdr/space-set.test.ts
 5.3 test/herdr/space-tab.test.ts
 3.4 test/herdr/spend.test.ts
+0.1 test/herdr/stands-dialog.test.ts
 1.2 test/herdr/stop.test.ts
 0.2 test/herdr/switches.test.ts
 0.2 test/herdr/tabs.test.ts

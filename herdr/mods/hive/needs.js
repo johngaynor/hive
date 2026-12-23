@@ -1,8 +1,9 @@
 // The tile Needs you of the layout hive-v3, over Chat: how many cards are under
 // way, how many of them need you and why, and a row for each that does, with its
 // steps and how long it has stood so. A click on the row of a card that asks
-// something opens the dialog that ask-dialog.js draws, where you answer it. A click
-// on any other row does nothing yet.
+// something opens the dialog that ask-dialog.js draws, where you answer it, and one
+// on a See PR or No PR row the dialog that stands-dialog.js draws, on how the card
+// stands. A click on a Stuck row does nothing yet.
 //
 // main.js reads the cards. This draws them, and says why there are none in the
 // words of the Agents section. A card whose answer or resume is on its way counts
@@ -21,6 +22,7 @@ import { openAsk } from "./ask-dialog.js";
 import { MONO } from "./issues.js";
 import { seen, sent, tellToSend, tellUnsent, toSend, unsent } from "./seen.js";
 import { Sending, letGo, placeOf, sharedFailures, unsentLine } from "./sending.js";
+import { openStands } from "./stands-dialog.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
 
@@ -185,8 +187,9 @@ function textWidth(text) {
 function row(t, card, width) {
   const { id, name, title, folder, status, since, steps, at, asks } = card;
   const color = t[COLORS[status]];
+  const open = asks ? openAsk : ["See PR", "No PR"].includes(status) ? openStands : null;
   return h_flex().id(`needs-card-${folder}`).flex_none().w_full().h(26).gap(8).items_center().border_t(1).border_color(t.border)
-    .when(Boolean(asks), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => openAsk(card)))
+    .when(open !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => open(card)))
     .child(div().id(`needs-light-${folder}`).flex_none().size(7).rounded_full().bg(color))
     .child(div().flex_none().w(STATUS).truncate().text_size(11).font_semibold().text_color(color).child(status))
     .child(div().id(`needs-name-${folder}`).flex_none().w(width).truncate().text_color(t.dim).tooltip(id ?? name).child(id ?? name))
