@@ -27,7 +27,7 @@ An answer is sent as the Dashboard sends one, told below: once, after a fresh lo
 - **Open PR** opens the card's pull request in the browser. hive knows its link only while a `hive watch` runs that has seen the pull request, since the panel asks GitHub nothing. Otherwise the button isn't there.
 - **Linear** opens the card's issue in the browser, and is **Open issue** for an issue elsewhere, such as on GitHub. A card with no issue has neither.
 
-The dialog follows its card: when the card stands otherwise, it says how, and once the card is gone, as after its pull request has merged and it was cleared away, it says that.
+The dialog follows its card: when the card stands otherwise, it says how, and once the card is gone, as after its pull request has merged and it was cleared away, it says that. When the cards can't be read, it says why, as the tile does, with how the card stood when it was last read. When only those of the card's repo can't be, or the space can't be used any more, it says why in place of how the card stands.
 
 **Test balance** in hive-v3 shows whether there were too many machines for the test runs of the last 8 hours, or too few:
 

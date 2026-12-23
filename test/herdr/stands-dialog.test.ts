@@ -17,13 +17,9 @@ const seePr = (more: object = {}) => ({
 });
 const noPr = (more: object = {}) => seePr({ id: null, status: "No PR", text: "ended after pr, with no pull request", cost: null, ...more });
 
-/** What the panel last read, in the repo at `repo`. */
-const tells = (cards: object[], repo = "/code/api") => (world.kept["hive-seen"] = { repo, cards, watch: null });
-
-/** The dialog of the card in /code/total, over V3 with these cards. */
-async function dialog(cards: object[]) {
-  newWorld({ props: { part: "stands", folder: FOLDER, overlay: "o1" } });
-  tells(cards);
+/** The dialog of the card in /code/total, over V3 with these cards, or with all that the panel last read as `seen`. */
+async function dialog(cards: object[], seen: object = { repo: "/code/api", space: "s1", cards }) {
+  newWorld({ props: { part: "stands", folder: FOLDER, overlay: "o1" }, kept: { "hive-seen": seen } });
   fakeHerdr();
   await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { StandsDialog }: any = await import("../../herdr/mods/hive/stands-dialog.js");
@@ -90,18 +86,42 @@ for (const [what, links, buttons] of LINKS) {
 
 const HEAD = ["LAB-126", "Show an order's total", "×", "plan · build · review · pr"];
 const UNWATCHED = "ended after pr. Only hive watch can say how its pull request stands.";
-/** Each row is what becomes of the card, whether it was there as the dialog opened, what the panel then reads, and what the dialog says. */
-const CHANGES: [what: string, there: boolean, reads: () => void, says: string[]][] = [
-  ["stands otherwise, with no link known any more", true, () => tells([seePr({ status: "On PR", text: UNWATCHED })]), ["On PR", ...HEAD, UNWATCHED, "It has stood so for 3h", "Steps", "Past all 4 steps", "Cost", "$6.20"]],
-  ["is gone", true, () => tells([]), ["See PR", ...HEAD, "The card is gone.", "Open PR"]],
-  ["is of another repo than the panel's", true, () => tells([], "/code/web"), ["See PR", ...HEAD, "The panel has the cards of another place now, so how this one stands isn't known here.", "Open PR"]],
-  ["was gone before the dialog could read it", false, () => {}, ["×", "The card is gone."]],
+/** What the panel read in the Herdr space s1: of one repo, or of a space with the repos api and web, whose folder s1 is. */
+const ONE = { repo: "/code/api", space: "s1" };
+const SEVERAL = { repo: null, space: "s1", repos: ["api", "web"].map((name) => ({ name, folder: `/code/${name}` })), noRepo: "The space /s has more than one repo.", unread: [] };
+const PULLED = seePr({ link: PULL });
+const OF_WEB = { ...PULLED, repo: "web" };
+const NO_WEB = { ...SEVERAL, cards: [], unread: [{ name: "web", why: "It is broken." }] };
+const NO_API = { ...SEVERAL, cards: [], unread: [{ name: "api", why: "It is broken." }] };
+const UNUSABLE = { repo: null, space: "s1", repos: null, cards: [], noRepo: "The link docs in /s/repos can't be followed.", unread: [] };
+const GONE = "The card is gone.";
+const ELSEWHERE = "The panel has the cards of another place now, so how this one stands isn't known here.";
+const FAILED = "Couldn't read the cards: node ended with 1";
+const WEB = "Couldn't read the cards of web: It is broken.";
+const FACTS = ["Steps", "Past all 4 steps", "Cost", "$6.20"];
+/** Each row is what becomes of the card, what the panel had read as the dialog opened, what it reads then, what the dialog says, and which of that is why the card's state isn't known, with its colour, if any is. */
+const CHANGES: [what: string, before: object, then: object, says: string[], note?: [text: string, color: string]][] = [
+  ["stands otherwise, with no link known any more", { ...ONE, cards: [PULLED] }, { ...ONE, cards: [seePr({ status: "On PR", text: UNWATCHED })] }, ["On PR", ...HEAD, UNWATCHED, "It has stood so for 3h", ...FACTS]],
+  ["is gone", { ...ONE, cards: [PULLED] }, { ...ONE, cards: [] }, ["See PR", ...HEAD, GONE, "Open PR"], [GONE, "muted"]],
+  ["is of another repo than the panel's", { ...ONE, cards: [PULLED] }, { ...ONE, repo: "/code/web", cards: [] }, ["See PR", ...HEAD, ELSEWHERE, "Open PR"], [ELSEWHERE, "muted"]],
+  ["is of another space with several repos than the panel's, of which one can't be read", { ...SEVERAL, cards: [OF_WEB] }, { ...NO_WEB, space: "s2" }, ["See PR", ...HEAD, ELSEWHERE, "Open PR"], [ELSEWHERE, "muted"]],
+  ["was gone before the dialog could read it", { ...ONE, cards: [] }, { ...ONE, cards: [] }, ["×", GONE], [GONE, "muted"]],
+  ["is of a repo that can't be read any more", { ...SEVERAL, cards: [OF_WEB] }, NO_WEB, ["See PR", ...HEAD, WEB, "Open PR"], [WEB, "ansi1"]],
+  ["is of a repo that can't be read any more, which leaves the space with one", { ...SEVERAL, cards: [OF_WEB] }, { ...NO_WEB, repo: "/code/api", repos: null, noRepo: null }, ["See PR", ...HEAD, WEB, "Open PR"], [WEB, "ansi1"]],
+  ["is gone, and another repo of the space can't be read", { ...SEVERAL, cards: [OF_WEB] }, NO_API, ["See PR", ...HEAD, GONE, "Open PR"], [GONE, "muted"]],
+  ["wasn't read as the dialog opened, since a repo of the space can't be", NO_WEB, NO_WEB, ["×", WEB], [WEB, "ansi1"]],
+  ["is of a space with several repos that can't be used any more", { ...SEVERAL, cards: [OF_WEB] }, UNUSABLE, ["See PR", ...HEAD, UNUSABLE.noRepo, "Open PR"], [UNUSABLE.noRepo, "muted"]],
+  ["is of a space with one repo that can't be used any more", { ...ONE, cards: [PULLED] }, UNUSABLE, ["See PR", ...HEAD, UNUSABLE.noRepo, "Open PR"], [UNUSABLE.noRepo, "muted"]],
+  ["wasn't read as the dialog opened, since the space can't be used", UNUSABLE, UNUSABLE, ["×", UNUSABLE.noRepo], [UNUSABLE.noRepo, "muted"]],
+  ["is one of an earlier read, since a later one failed", { ...ONE, cards: [PULLED] }, { ...ONE, cards: [PULLED], problem: "node ended with 1" }, ["See PR", ...HEAD, FAILED, PULLED.text, "It stood so when it was last read.", ...FACTS, "Open PR"], [FAILED, "ansi1"]],
+  ["wasn't read as the dialog opened, since that read failed", { ...ONE, cards: [], problem: "node ended with 1" }, { ...ONE, cards: [], problem: "node ended with 1" }, ["×", FAILED], [FAILED, "ansi1"]],
 ];
-for (const [what, there, reads, said] of CHANGES) {
+for (const [what, before, then, said, note] of CHANGES) {
   test(`when the card ${what}, the open dialog says so`, async () => {
-    const { says } = await dialog(there ? [seePr({ link: PULL })] : []);
+    const { drawn, says } = await dialog([], before);
     says(); // Drawn once, before the card changes.
-    reads();
+    world.kept["hive-seen"] = then;
     assert.deepEqual(says(), said);
+    if (note !== undefined) assert.equal(drawn().texts.find(({ text }) => text === note[0])!.color, note[1]);
   });
 }
