@@ -250,27 +250,42 @@ test("the Dependencies tab, before Issues, places what the one read found as car
   assert.deepEqual(listed(), []);
 });
 
-/** The two paths of a relation's element, its line and its chevron, each solid, 1.5 thick and painted over the whole of it: the colours they have, each once, and the points of each, in the graph's own pixels. */
-function relation(link: any): { colors: string[]; line: number[][]; chevron: number[][] } {
+/** How a path is painted: its colour, how thick it is, and its dashes, or null when it is solid. */
+type Stroke = [color: string, thick: number, dashes: number[] | null];
+/** The stroke of a line by how its blocker stands, with no pointer on a card. */
+const STROKES: Record<"stuck" | "worked" | "waits", Stroke> = { stuck: ["ansi1", 1.5, null], worked: ["accent", 2, null], waits: ["dim", 1.5, [4, 4]] };
+/** How a relation looks whose blocker stands as `stands`: as it is by itself, `lit` as the pointer is on a card at one of its ends, or `faded` as it is on another. */
+function looks(stands: keyof typeof STROKES, pointer: "none" | "lit" | "faded" = "none") {
+  const [color, thick, dashes] = STROKES[stands];
+  return { line: [color, pointer === "lit" ? thick + 0.5 : thick, dashes], chevron: [color, thick, null], opacity: pointer === "faded" ? 0.18 : 1 };
+}
+/** How the relation of the element `link` looks, as `looks` has it. */
+function lookOf(link: any) {
+  const { line, chevron, opacity } = relation(link);
+  return { line: line.stroke, chevron: chevron.stroke, opacity };
+}
+
+/** The two paths of a relation's element, its line and its chevron, each painted over the whole of it: the stroke and the points of each, in the graph's own pixels, and the element's opacity. */
+function relation(link: any): { line: { stroke: Stroke; points: number[][] }; chevron: { stroke: Stroke; points: number[][] }; opacity: number | undefined } {
   const [line, chevron, ...more] = link.kids.map((box: any) => {
     const { atLeft, atTop, kids: [{ painted, path, whole }] } = box;
     // The box's own are looked for by name, since any name that isn't there reads as a method of the kit's.
     assert.deepEqual(
-      { atLeft, atTop, apart: "apartFromFlow" in box, whole: "whole" in box, pathWhole: whole, thick: path.thick, dashed: "dashes" in path },
-      { atLeft: 0, atTop: 0, apart: true, whole: true, pathWhole: true, thick: 1.5, dashed: false },
-      `${link.elementId} is painted over the whole of its element, solid and 1.5 thick`,
+      { atLeft, atTop, apart: "apartFromFlow" in box, whole: "whole" in box, pathWhole: whole },
+      { atLeft: 0, atTop: 0, apart: true, whole: true, pathWhole: true },
+      `${link.elementId} is painted over the whole of its element`,
     );
     const part = (at: string) => {
       assert.match(at, /^[\d.]+%$/, "a place is a share of the element");
       return Number(at.slice(0, -1)) / 100;
     };
-    return { painted, points: path.through.map(([x, y]: [string, string]) => [part(x) * link.wide, part(y) * link.high]) };
+    return { stroke: [painted, path.thick, "dashes" in path ? path.dashes : null], points: path.through.map(([x, y]: [string, string]) => [part(x) * link.wide, part(y) * link.high]) };
   });
   assert.equal(more.length, 0, `${link.elementId} has only a line and a chevron`);
-  return { colors: [...new Set<string>([line.painted, chevron.painted])], line: line.points, chevron: chevron.points };
+  return { line, chevron, opacity: "alpha" in link ? link.alpha : undefined };
 }
 
-test("the Dependencies tab joins each blocker to what it blocks with a line in the dim colour that ends in a chevron, behind the cards, and none to a card that the search hides", async () => {
+test("the Dependencies tab joins each blocker to what it blocks with a line that ends in a chevron, behind the cards, and none to a card that the search hides", async () => {
   newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
   const { pick, answer, draw, search } = await panel();
   // LAB-5 waits for LAB-4 and for another space's LAB-3, and LAB-4 for LAB-2.
@@ -301,11 +316,10 @@ test("the Dependencies tab joins each blocker to what it blocks with a line in t
     const link = ids.get(id);
     assert.deepEqual(["apartFromFlow" in link, link.atLeft, link.atTop, link.wide, link.high], [true, 0, 0, graph.width, graph.height], `${id} is as big as the graph, and moves no card`);
     const painted = relation(link);
-    assert.deepEqual(painted.colors, ["dim"], `${id} is drawn in the dim colour`);
     /** To a millionth of a pixel, since the shares of the element that are painted are rounded. */
     const places = (some: number[][]) => some.map((point) => point.map((at) => at.toFixed(6)));
-    assert.deepEqual(places(painted.line), places(points), `${id} goes through each point of its line`);
-    assert.deepEqual(places(painted.chevron), places(chevron), `${id} ends in its chevron`);
+    assert.deepEqual(places(painted.line.points), places(points), `${id} goes through each point of its line`);
+    assert.deepEqual(places(painted.chevron.points), places(chevron), `${id} ends in its chevron`);
   }
   assert.ok(order.indexOf(links.at(-1)!) < order.findIndex((id) => id.startsWith("dep-")), "the lines are behind the cards");
 
@@ -313,31 +327,52 @@ test("the Dependencies tab joins each blocker to what it blocks with a line in t
   assert.deepEqual(drawn().order.filter((id) => id.startsWith("link-")), ["link-LAB-3-LAB-5"], "a card that the search hides has no line");
 });
 
-test("pointing at a card in Dependencies lights it, its lines and the cards at their other ends in the accent colour, and nothing else, until the pointer leaves it", async () => {
-  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
+/** Each row is a blocker: the status of its card, or null when it has none, the type of its Linear status, and how the line that starts at it says that it stands. */
+const BLOCKERS: [what: string, card: string | null, type: string, stands: keyof typeof STROKES][] = [
+  ["a card that is Stuck, though Linear has it started", "Stuck", "started", "stuck"],
+  ["a card that is Working, though Linear has it unstarted", "Working", "unstarted", "worked"],
+  ["a card that is On PR, though Linear has it unstarted", "On PR", "unstarted", "worked"],
+  ["no card and a started status", null, "started", "worked"],
+  ["no card and an unstarted status", null, "unstarted", "waits"],
+];
+for (const [what, status, type, stands] of BLOCKERS) {
+  test(`a line in Dependencies from a blocker with ${what} has the colour, thickness and dashes of "${stands}"`, async () => {
+    // What it blocks has a card of its own, which says nothing of the line.
+    const cards = [CARD("LAB-2", stands === "stuck" ? "Working" : "Stuck", 0), ...(status === null ? [] : [CARD("LAB-1", status, 0)])];
+    newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards } } });
+    const { pick, answer, draw } = await panel();
+    pick("Dependencies");
+    await answer(LISTS(LABELLED(ISSUE("LAB-2", "LAB-1"), "Space/api"), LABELLED({ ...ISSUE("LAB-1"), state: { name: "Its status", type, position: 1 } }, "Space/api")));
+    assert.deepEqual(lookOf(draw().ids.get("link-LAB-1-LAB-2")), looks(stands));
+  });
+}
+
+test("pointing at a card in Dependencies lights it and the cards at the other ends of its lines in the accent colour, makes those lines thicker and fades the others, until the pointer leaves it", async () => {
+  newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards: [CARD("LAB-4", "Working", 0, [])] } } });
   const { pick, answer, draw, point } = await panel();
-  // LAB-5 waits for LAB-4, which waits for LAB-3. Apart from them, LAB-1 waits for LAB-2.
+  // LAB-5 waits for LAB-4, which is being worked on and waits for LAB-3. Apart from them, LAB-1 waits for LAB-2.
   pick("Dependencies");
   await answer(LISTS(...[ISSUE("LAB-5", "LAB-4"), ISSUE("LAB-4", "LAB-3"), ISSUE("LAB-3"), ISSUE("LAB-2"), ISSUE("LAB-1", "LAB-2")].map((issue) => LABELLED(issue, "Space/api"))));
   const cards = ["LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"];
-  const links = ["link-LAB-4-LAB-5", "link-LAB-3-LAB-4", "link-LAB-2-LAB-1"];
-  /** The colours of each card, as its border and its identifier, and of each line with its chevron, by its id, with what lights in `lit`. */
+  const links = [["link-LAB-4-LAB-5", "worked"], ["link-LAB-3-LAB-4", "waits"], ["link-LAB-2-LAB-1", "waits"]] as const;
+  /** The colours of each card, as its border and its identifier, and the look of each line with its chevron, by its id. */
   const colours = () => {
     const { ids } = draw();
     return Object.fromEntries([
       ...cards.map((name) => [`dep-${name}`, [ids.get(`dep-${name}`).edge, read(ids.get(`dep-${name}`)).texts[0]?.color]]),
-      ...links.map((id) => [id, relation(ids.get(id)).colors]),
+      ...links.map(([id]) => [id, lookOf(ids.get(id))]),
     ]);
   };
+  /** Those with what lights in `lit`, which has nothing while the pointer is on no card. */
   const expected = (...lit: string[]) => Object.fromEntries([
     ...cards.map((name) => [`dep-${name}`, lit.includes(`dep-${name}`) ? ["accent", "accent"] : ["border", "foreground"]]),
-    ...links.map((id) => [id, [lit.includes(id) ? "accent" : "dim"]]),
+    ...links.map(([id, stands]) => [id, looks(stands, lit.length === 0 ? "none" : lit.includes(id) ? "lit" : "faded")]),
   ]);
-  assert.deepEqual(colours(), expected(), "nothing lights before the pointer is on a card");
+  assert.deepEqual(colours(), expected(), "nothing lights or fades before the pointer is on a card");
 
   point("LAB-4", true);
   const middle = expected("dep-LAB-5", "dep-LAB-4", "dep-LAB-3", "link-LAB-4-LAB-5", "link-LAB-3-LAB-4");
-  assert.deepEqual(colours(), middle, "the card, both of its lines and both cards at their ends light, and the pair apart doesn't");
+  assert.deepEqual(colours(), middle, "the card, both of its lines and both cards at their ends light, and the line of the pair apart fades");
   const { ids } = draw();
   assert.deepEqual(read(ids.get("dep-LAB-4")).texts[1], { text: "Todo", color: "muted" }, "the status stays muted");
   assert.equal(ids.get("dep-LAB-4").tip, "About LAB-4", "the tooltip is as it was");
@@ -360,24 +395,27 @@ test("pointing at a card in Dependencies lights it, its lines and the cards at t
 test("pointing at a parent in Dependencies also lights the cards of its sub-issues that show, but no line for them, and pointing at a sub-issue doesn't light its parent", async () => {
   newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api" } } });
   const { pick, answer, draw, point, search } = await panel();
-  // LAB-6 blocks LAB-5, and has the sub-issues LAB-4, which blocks LAB-3, and LAB-2, which has no relations, as LAB-1 has none.
+  // LAB-6 blocks LAB-5, and has the sub-issues LAB-4, which blocks LAB-3, and LAB-2, which has no relations, as LAB-1 has none. Only LAB-4 and LAB-3 are about invoices.
   const SUB = (issue: object) => ({ ...issue, parent: { id: "LAB-6" } });
+  const INVOICES = (issue: object) => ({ ...issue, title: "Send the invoices" });
   pick("Dependencies");
-  await answer(LISTS(...[ISSUE("LAB-6"), ISSUE("LAB-5", "LAB-6"), SUB(ISSUE("LAB-4")), ISSUE("LAB-3", "LAB-4"), SUB(ISSUE("LAB-2")), ISSUE("LAB-1")].map((issue) => LABELLED(issue, "Space/api"))));
-  /** The colours of each card that shows, as its border and its identifier, and of each line with its chevron, by its id. */
+  await answer(LISTS(...[ISSUE("LAB-6"), ISSUE("LAB-5", "LAB-6"), SUB(INVOICES(ISSUE("LAB-4"))), INVOICES(ISSUE("LAB-3", "LAB-4")), SUB(ISSUE("LAB-2")), ISSUE("LAB-1")].map((issue) => LABELLED(issue, "Space/api"))));
+  /** The colours of each card that shows, as its border and its identifier, and the look of each line with its chevron, by its id. */
   const colours = () => Object.fromEntries([...draw().ids].filter(([id]) => /^(dep|link)-LAB-/.test(String(id)))
-    .map(([id, element]) => [id, String(id).startsWith("dep-") ? [element.edge, read(element).texts[0]?.color] : relation(element).colors]));
-  /** Those colours with all six cards and the only two lines there are, with what lights in `lit`. */
+    .map(([id, element]) => [id, String(id).startsWith("dep-") ? [element.edge, read(element).texts[0]?.color] : lookOf(element)]));
+  /** Those with all six cards and the only two lines there are, with what lights in `lit`, which has nothing while the pointer is on no card. */
   const expected = (...lit: string[]) => Object.fromEntries([
     ...["LAB-6", "LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"].map((name) => [`dep-${name}`, lit.includes(`dep-${name}`) ? ["accent", "accent"] : ["border", "foreground"]]),
-    ...["link-LAB-6-LAB-5", "link-LAB-4-LAB-3"].map((id) => [id, [lit.includes(id) ? "accent" : "dim"]]),
+    ...["link-LAB-6-LAB-5", "link-LAB-4-LAB-3"].map((id) => [id, looks("waits", lit.length === 0 ? "none" : lit.includes(id) ? "lit" : "faded")]),
   ]);
-  assert.deepEqual(colours(), expected(), "nothing lights before the pointer is on a card");
+  assert.deepEqual(colours(), expected(), "nothing lights or fades before the pointer is on a card");
 
   point("LAB-6", true);
   assert.deepEqual(colours(), expected("dep-LAB-6", "dep-LAB-5", "link-LAB-6-LAB-5", "dep-LAB-4", "dep-LAB-2"), "both sub-issues light, and neither the line of one nor the card at its end does");
   search("lab-2");
   assert.deepEqual(colours(), { "dep-LAB-2": ["border", "foreground"] }, "a sub-issue isn't lit when the search hides its parent");
+  search("invoices");
+  assert.deepEqual(colours(), { "dep-LAB-4": ["border", "foreground"], "dep-LAB-3": ["border", "foreground"], "link-LAB-4-LAB-3": looks("waits") }, "no line fades when the search hides the card that the pointer is on");
   search("");
   point("LAB-6", false);
   assert.deepEqual(colours(), expected(), "all is as it was once the pointer leaves");
@@ -386,7 +424,7 @@ test("pointing at a parent in Dependencies also lights the cards of its sub-issu
   assert.deepEqual(colours(), expected("dep-LAB-4", "dep-LAB-3", "link-LAB-4-LAB-3"), "a sub-issue lights its own line and the card at its end, and not its parent");
   point("LAB-4", false);
   point("LAB-2", true);
-  assert.deepEqual(colours(), expected("dep-LAB-2"), "a sub-issue with no relations lights alone");
+  assert.deepEqual(colours(), expected("dep-LAB-2"), "a sub-issue with no relations lights alone, and every line fades");
 });
 
 /** A card of the repo, for the issue `id`, on the step `at` of `steps`. */
