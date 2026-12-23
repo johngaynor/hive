@@ -104,7 +104,7 @@ test("with a dispatcher running, the runs that a routine's agent starts at once 
   const machines = lines.map((line, i) => new RegExp(`^- Run ${i + 1} passed, in \\d+ seconds?, on (mini|this Mac): run-${i + 1}\\.txt$`).exec(line)?.[1]);
   assert.ok(machines.includes("mini") && machines.includes("this Mac"), report.text);
   const given = path.join(folder, "given");
-  assert.equal(readFileSync(path.join(given, "runs.txt"), "utf8"), lines.map((line) => `${line.slice("- ".length)}\n`).join(""));
+  assert.equal(readFileSync(path.join(given, "runs.txt"), "utf8").replace(/, with \d+\.\d\d processor seconds$/gm, ""), lines.map((line) => `${line.slice("- ".length)}\n`).join(""));
   const said = readFileSync(path.join(folder, "said"), "utf8").trim().split("\n").sort();
   assert.deepEqual(said, lines.map((line, i) => `${line.slice("- ".length).replace(/: run-\d+\.txt$/, "")}. All that it printed is in .hive-runs/run-${i + 1}.txt.`));
   const outputs = machines.map((machine, i) => {

@@ -93,7 +93,7 @@ jq -rs 'map(select(.tree and (.areas | not) and (.event == "failed" or .event ==
 
 ## Judging the review's readers
 
-The three readers that [the default factory](../README.md#the-default-factory)'s review step starts are on trial for 20 cards. After those, three numbers from the log say whether they are worth keeping: on how many of the cards a reader found a fault that the reviewer hadn't, and the median cost of a card's review with the readers and before them.
+The three readers that [the default factory](the-default-factory.md#the-default-factory)'s review step starts are on trial for 20 cards. After those, three numbers from the log say whether they are worth keeping: on how many of the cards a reader found a fault that the reviewer hadn't, and the median cost of a card's review with the readers and before them.
 
 First set two times, in UTC: `readers`, when your hive began to run with the readers, and `trial`, when it began to log who found each finding first. Each is when the checkout of hive that you run took in the change, which can be later than its merge. In that checkout, `TZ=UTC git reflog --date=iso-local main` lists when `main` moved, and to what. For `readers`, give that time itself. For `trial`, a card that a hive was running at that time went on with the older code until it stopped, such as to ask you something or with its pull request open, so give a time by which each such card had stopped. Then run this, with your own times, in the shell that you run the commands below in:
 

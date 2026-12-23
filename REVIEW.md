@@ -14,4 +14,5 @@ The kinds of fault that recur in hive. The review step reads this file from the 
 - A test fails when the behaviour that its name gives is broken: its data tells right from wrong, such as figures that differ and aren't 0, and it checks the result itself. From #655, #673, #675, #678 and #680.
 - What hive checked or showed before it acts, such as where a path leads or whether a run waits, is checked again right before the act when it can change in between, or the doc names the gap. From #638, #666, #671 and #680.
 - A message that hive prints or shows stays true after the change, also one that was there before it: in every state that leads to it, and with the real cause. From #655, #663, #670 and #680.
+- Code or a test that goes by git's own words, options or path forms holds for older and newer versions of git, such as an error's wording or `:(optional)` before a path. From #638, #640 and #651.
 - A change leaves `README.md` no bigger in bytes than on the default branch, but for one line in its `## Docs` list for a new doc in `docs/`: what it has to say goes in the doc of its subject. From #698 and LAB-1618.

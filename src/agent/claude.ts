@@ -426,7 +426,7 @@ export const TESTS = "hive test";
 
 /**
  * The rules that keep the Read tool, the only tool of these sessions that reads
- * files, since Grep and Glob aren't in them, from the keys and sign-ins: those
+ * files, since hive refuses SEARCH_TOOLS, from the keys and sign-ins: those
  * of ssh and gh, the dispatcher's and the notifier's, and Claude Code's sign-in
  * of every account. Claude Code itself refuses a Read outside the session's
  * working folders. These rules count where one of those folders holds the
@@ -634,6 +634,14 @@ const EDIT_TOOLS = ["Edit", "Write", "NotebookEdit"];
 /** Claude Code's tools that start subagents. */
 const SUBAGENT_TOOLS = ["Agent", "Workflow"];
 
+/**
+ * Claude Code's tools that search files, which no agent may use. By its docs, a
+ * Grep from a folder above a file isn't stopped by the `Read(…)` rules that
+ * shield the file. Claude Code leaves both out by default, but brings them back
+ * when the repo's own rules deny Bash.
+ */
+const SEARCH_TOOLS = ["Grep", "Glob"];
+
 function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
   const { resume, model, effort, prompt, answer, may, web, subagents, commands, settings: repo } = spec;
   const settings = sessionSettings(repo, spec, folders);
@@ -642,7 +650,7 @@ function sessionArgs(spec: SessionSpec, folders: GitFolders): string[] {
   const mayEdit = may === "change" || may === "edit";
   // No agent may schedule a wakeup: its session would stay open after it hands off, and a later turn would come after its answer.
   // The web tools are refused by name too, since Claude Code lets WebFetch read some documentation sites that nobody allowed.
-  const disallowed = [...(mayEdit ? [] : EDIT_TOOLS), "ScheduleWakeup", ...(subagents ? [] : SUBAGENT_TOOLS), ...(web ? [] : WEB_TOOLS)];
+  const disallowed = [...(mayEdit ? [] : EDIT_TOOLS), "ScheduleWakeup", ...SEARCH_TOOLS, ...(subagents ? [] : SUBAGENT_TOOLS), ...(web ? [] : WEB_TOOLS)];
   return [
     "--print",
     ...(resume === undefined ? [] : [`--resume=${resume}`]),
