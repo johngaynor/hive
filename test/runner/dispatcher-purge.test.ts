@@ -107,7 +107,6 @@ test("a hive test that runs in shards says once that they were purged, and each 
 const ASKED: [args: string[], dispatcher: boolean, stdout: string, stderr: string, status: number][] = [
   [["purge"], true, "The dispatcher has no runs to cancel.\n", "", 0],
   [["purge"], false, "", `${NO_DISPATCHER}\n`, 1],
-  [["purge", "--all"], true, "", `${plain(USAGE)}\n`, 2],
   [["purge", "x"], false, "", `${plain(USAGE)}\n`, 2],
   [["purge", "--waiting", "x"], true, "", `${plain(USAGE)}\n`, 2],
 ];

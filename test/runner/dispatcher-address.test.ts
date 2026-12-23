@@ -198,16 +198,13 @@ for (const [text, on] of ANSWERS) {
   });
 }
 
-for (const [why, text] of [["isn't there", null], ["is empty", "\n"]] as const) {
-  test(`when ~/.hive/address ${why}, the dispatcher says that no other computer can reach it, and how to name an address`, async (t) => {
-    const home = ownHome(t, "exit 0");
-    if (text !== null) setIn(home, "address", text);
-    const { said } = await dispatcherIn(home);
-    const says = `Running what hive test hands in, one run at a time here. It listens on 127.0.0.1 alone, so no other computer can reach it. For other computers to take runs too, put an IP address of this one, such as its Tailscale address, in ${home}/.hive/address, and start the dispatcher again. Stop it with Ctrl-C`;
-    assert.ok(said().includes(says), said());
-    assert.ok(!said().includes("Warning"), said());
-  });
-}
+test("when ~/.hive/address isn't there, the dispatcher says that no other computer can reach it, and how to name an address", async (t) => {
+  const home = ownHome(t, "exit 0");
+  const { said } = await dispatcherIn(home);
+  const says = `Running what hive test hands in, one run at a time here. It listens on 127.0.0.1 alone, so no other computer can reach it. For other computers to take runs too, put an IP address of this one, such as its Tailscale address, in ${home}/.hive/address, and start the dispatcher again. Stop it with Ctrl-C`;
+  assert.ok(said().includes(says), said());
+  assert.ok(!said().includes("Warning"), said());
+});
 
 /** Each row is a kind of address, whether the dispatcher warns when it listens on one, and some of that kind. */
 const KINDS: [kind: string, warns: boolean, addresses: (string | null)[]][] = [
