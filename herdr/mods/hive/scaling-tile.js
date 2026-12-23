@@ -10,8 +10,12 @@
 // time with no line, or when no machine was up and no run waited. Pointing at a bar
 // says its figures.
 //
-// scaling.ts reads that from the lines that the dispatcher keeps, a line a minute, and
-// scaling-chart.js works it out, for all the ranges at once, so that a click on one
+// Its head row also has figures over that time: how long runs usually waited for a
+// machine, how many machines hive rented and how many rents were refused. Why one of
+// them can't be read is a red line under that row.
+//
+// scaling.ts reads all that from the lines that hive keeps, those of the chart being
+// the dispatcher's, one a minute, and scaling-chart.js works it out, for all the ranges at once, so that a click on one
 // only draws. The tile reads as Compute comes on and once a minute while that shows.
 // What runs the script and draws a bar is Test balance's, in balance.js.
 import { div } from "gpui-kit";
@@ -31,6 +35,8 @@ const PLOT = 184;
 const MARKS = 20;
 const MARKS_GAP = 6;
 const TEXT = 14;
+/** The line height with which text of 11 fits in TEXT. */
+const LINE = 1.25;
 /** How much of the bars' height is above the middle, in percent, as in the design. */
 const UP = 500 / 9;
 /** How faint the idle machines are: the design system's opacity of a second series. */
@@ -44,7 +50,7 @@ const LATE = 95;
 const kept = { range: "7 days" };
 
 export class ScalingTile {
-  /** What scaling.ts last said, with a key for each part of the tile, or `{ problem }` when it couldn't be run, and undefined before the first read. */
+  /** What scaling.ts last said, with a key for each file that it reads, or `{ problem }` when it couldn't be run, and undefined before the first read. */
   data = undefined;
   busy = false;
   /** Whether Compute showed when last looked. */
@@ -85,15 +91,23 @@ export class ScalingTile {
 
 /** The moment at which the samples are drawn. */
 const SAMPLED = 1000 * 60 * MINUTE;
-/** What scaling.ts gives of that range alone: a chart with machines that come and go, runs that wait at times, and a stretch with no line. */
-function sampled(range) {
+/** What scaling.ts gives of that range alone: a chart with machines that come and go, runs that wait at times, and a stretch with no line, and these figures. */
+function sampled(range, wait, rents, refused) {
   const lines = RANGES[range].starts(SAMPLED).filter((_, i) => i < 60 || i > 70).map((at, i) => ({ time: new Date(at).toISOString(), own: 3, rented: i % 7, running: i % 8, waiting: i % 5 }));
-  return { chart: { [range]: scalingChart(lines, SAMPLED, range) } };
+  return { chart: { [range]: scalingChart(lines, SAMPLED, range) }, waits: { [range]: wait }, scaled: { [range]: { rents, refused } } };
 }
+/** What scaling.ts gives of a file that can't be read. */
+const denied = (file) => ({ problem: `EACCES: permission denied, open '/Users/you/.hive/${file}'` });
 /** One sample, of `data` at that range. */
 const sample = (t, name, data, range) => div().id(`scaling-sample-${name}`).w(1200).h(320).flex_none().child(tile(t, `scaling-sample-${name}-tile`, data, range, () => {}));
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a chart, no line at all, and lines that can't be read. */
-const SAMPLES = [undefined, sampled("7 days"), { chart: { "7 days": null } }, { chart: { problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" } }];
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a chart with its figures, no line at all, files that can't be read, and a script that failed. */
+const SAMPLES = [
+  undefined,
+  sampled("7 days", "48s", 74, 3),
+  { chart: { "7 days": null }, waits: { "7 days": null }, scaled: { "7 days": null } },
+  { chart: denied("dispatcher/load.jsonl"), waits: denied("compute.jsonl"), scaled: denied("dispatcher/scaler.jsonl") },
+  { problem: "node ended with 1" },
+];
 
 export function samples(t) {
   return SAMPLES.map((data, i) => sample(t, i, data, "7 days"));
@@ -101,11 +115,11 @@ export function samples(t) {
 
 /** The chart of 24 hours. It and that of 30 days are apart from the other samples, since one more chart would go over what a check may draw. */
 export function daySamples(t) {
-  return [sample(t, "day", sampled("24 hours"), "24 hours")];
+  return [sample(t, "day", sampled("24 hours", "0s", 5, 0), "24 hours")];
 }
 
 export function monthSamples(t) {
-  return [sample(t, "month", sampled("30 days"), "30 days")];
+  return [sample(t, "month", sampled("30 days", "2m 05s", 310, 9), "30 days")];
 }
 
 /** `data` is what `take` gives, or undefined before the first read. `range` is the one that is picked, and `pick` what a click on another does with that. */
@@ -115,8 +129,30 @@ function tile(t, id, data, range, pick) {
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Scaling trends"))
       .child(div().flex_none().text_size(11).child(range))
       .child(div().flex_1())
+      .child(figures(t, id, data, range))
       .child(choices(t, id, range, pick)))
+    .children(unread(t, id, data))
     .children(chartPart(t, id, data, range));
+}
+
+/** The figures of that range, each over its words. One with nothing to count from, or that isn't read, is a dash. */
+function figures(t, id, data, range) {
+  const wait = data?.waits?.[range];
+  const { rents, refused } = data?.scaled?.[range] ?? {};
+  const figure = (value, color, words) => v_flex().flex_none().gap(1)
+    .child(div().flex_none().font_family(MONO).text_size(16).line_height(1).font_semibold().text_color(value === undefined || value === null ? t.muted : color).child(String(value ?? "–")))
+    .child(div().flex_none().h(TEXT).text_size(11).line_height(LINE).child(words));
+  return h_flex().id(`${id}-figures`).flex_none().gap(18).items_end()
+    .child(figure(wait, t.blocked, "median wait"))
+    .child(figure(rents, t.foreground, "rents"))
+    .child(figure(refused, refused > 0 ? t.ansi1 : t.foreground, "refused"));
+}
+
+/** Why figures can't be read, on one line as low as the tile has room for over the chart, or nothing when they can. When scaling.ts itself failed, the chart's part says so. */
+function unread(t, id, data) {
+  const why = [["waits", data?.waits?.problem], ["rents", data?.scaled?.problem]].filter(([, problem]) => problem !== undefined).map(([what, problem]) => `Couldn't read the ${what}: ${problem}`).join(" · ");
+  if (why === "") return [];
+  return [div().id(`${id}-unread`).flex_none().w_full().h(TEXT).truncate().text_size(11).line_height(LINE).text_color(t.ansi1).tooltip(why).child(why.replace(/\s+/g, " "))];
 }
 
 /** The choice of range, with the picked one filled, in a thin border as the design has it. Only the others take a click. */

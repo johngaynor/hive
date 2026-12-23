@@ -1,9 +1,10 @@
 // Starts hive: none
 // The chart of the Scaling trends tile of hive-v3, for each of its ranges: its bars,
-// scales, marks of the time and what pointing at a bar says.
+// scales, marks of the time and what pointing at a bar says. Also the figures of the
+// tile's head row: the median wait, the rents and the refusals.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { scalingChart } from "../../herdr/mods/hive/scaling-chart.js";
+import { medianWait, rentsOf, scalingChart } from "../../herdr/mods/hive/scaling-chart.js";
 import { setEnv } from "../fake-claude.ts";
 
 const [DAY, WEEK, MONTH] = ["24 hours", "7 days", "30 days"] as const;
@@ -131,4 +132,52 @@ const NONE: [what: string, range: Range, lines: Line[]][] = [
 ];
 for (const [what, range, lines] of NONE) {
   test(`there is no scaling chart of ${range} with ${what}`, () => assert.equal(scalingChart(lines, NOW, range), null));
+}
+
+const HOUR = 60 * 60_000;
+/** How long each range is. */
+const LENGTHS = { [DAY]: 24 * HOUR, [WEEK]: 7 * 24 * HOUR, [MONTH]: 30 * 24 * HOUR };
+/** The time that is this long before NOW. */
+const ago = (ms: number) => new Date(NOW - ms).toISOString();
+/** A run that waited for so many seconds, or that doesn't say, and that ended an hour ago, or so long before NOW. */
+const run = (waited?: number, before = HOUR) => ({ time: ago(before), ...(waited === undefined ? {} : { waited }) });
+
+/** Each row is the range, the runs and their median wait. */
+const WAITS: [what: string, range: Range, uses: ReturnType<typeof run>[], median: string | null][] = [
+  ["the one in the middle, by size and not as text, wherever it is in the list", WEEK, [run(10), run(100), run(9)], "10s"],
+  ["the mean of the two in the middle, in whole seconds", WEEK, [run(50), run(1), run(45), run(900)], "48s"],
+  ["that of the runs that say how long they waited", WEEK, [run(), run(7), run(), run()], "7s"],
+  ["0s when most runs didn't wait", WEEK, [run(0), run(0), run(30)], "0s"],
+  ["seconds up to a minute", WEEK, [run(59)], "59s"],
+  ["a minute that the mean is rounded up to", WEEK, [run(59), run(60)], "1m 00s"],
+  ["minutes with two digits of seconds", WEEK, [run(125)], "2m 05s"],
+  ["hours with two digits of minutes", WEEK, [run(3900)], "1h 05m"],
+  ["none with no run", WEEK, [], null],
+  ["none when no run says how long it waited", WEEK, [run()], null],
+  ...([DAY, WEEK, MONTH] as const).flatMap((range): typeof WAITS => [
+    ["that of the runs in the range, up to now", range, [run(5, LENGTHS[range] - 1), run(7, 0), run(500, LENGTHS[range]), run(600, LENGTHS[range]), run(700, -1), run(800, -1)], "6s"],
+    ["none with only runs of before and after it", range, [run(5, LENGTHS[range]), run(7, -1)], null],
+  ]),
+];
+for (const [what, range, uses, median] of WAITS) {
+  test(`the median wait of ${range} is ${what}`, () => assert.equal(medianWait(uses, NOW, range), median));
+}
+
+/** What the scaler did an hour ago, or so long before NOW, to these machines. */
+const did = (what: string, machines?: unknown, before = HOUR) => ({ time: ago(before), did: what, ...(machines === undefined ? {} : { machines }) });
+
+/** Each row is the range, what the scaler did, and the rents and the refusals. */
+const RENTS: [what: string, range: Range, lines: ReturnType<typeof did>[], figures: { rents: number; refused: number } | null][] = [
+  ["each machine of a rent", WEEK, [did("rented", ["rent-1", "rent-2"]), did("rented", ["rent-3"])], { rents: 3, refused: 0 }],
+  ["each refusal once, also one that names no machine", WEEK, [did("refused", []), did("refused", ["rent-1"])], { rents: 0, refused: 2 }],
+  ["no machine that was given back and no change of the level", WEEK, [did("gave-back", ["rent-1"]), did("level")], { rents: 0, refused: 0 }],
+  ["no rent whose machines aren't a list", WEEK, [did("rented"), did("rented", "rent-1"), did("rented", ["rent-2"])], { rents: 1, refused: 0 }],
+  ["nothing at all when nothing was kept", WEEK, [], null],
+  ...([DAY, WEEK, MONTH] as const).flatMap((range): typeof RENTS => [
+    ["only what is in the range, up to now", range, [LENGTHS[range] - 1, 0, LENGTHS[range], -1].flatMap((before, i) => [did("rented", Array.from({ length: 10 ** i }, () => "rent-1"), before), did("refused", [], before)]), { rents: 11, refused: 2 }],
+    ["0 when all that was kept is of before it", range, [did("rented", ["rent-1"], LENGTHS[range]), did("refused", [], LENGTHS[range])], { rents: 0, refused: 0 }],
+  ]),
+];
+for (const [what, range, lines, figures] of RENTS) {
+  test(`the rents and refusals of ${range} count ${what}`, () => assert.deepEqual(rentsOf(lines, NOW, range), figures));
 }

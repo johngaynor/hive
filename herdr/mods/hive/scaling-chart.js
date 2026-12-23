@@ -2,8 +2,10 @@
 // hours, 7 days or 30 days: a bar for each 10 minutes, hour or 4 hours, up for the
 // machines that were up, with the idle ones at the top, and down for the runs that
 // waited, with what pointing at it says, the marks of both scales and those of the
-// time. It imports nothing of Herdr's, so that the tests can run it. scaling.ts reads
-// the lines that the dispatcher keeps, and scaling-tile.js draws.
+// time. Also the figures of the tile's head row over that time: how long runs usually
+// waited, how many machines were rented and how many rents were refused. It imports
+// nothing of Herdr's, so that the tests can run it. scaling.ts reads the lines that
+// hive keeps, and scaling-tile.js draws.
 import { timeOf } from "./chart.js";
 
 const HOUR = 60 * 60_000;
@@ -12,18 +14,19 @@ const LEAST = 2;
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /**
- * The ranges that the tile has a choice of, in its order, each by its words. `each` is
- * how long a bar is, in words, and `starts` gives when each bar starts, up to the one
- * that goes on at `now`. `mark` gives the moment of a mark under the chart, by how many
- * marks it is before the newest, and `nameOf` its name.
+ * The ranges that the tile has a choice of, in its order, each by its words. `days` is
+ * how many times 24 hours it is. `each` is how long a bar is, in words, and `starts`
+ * gives when each bar starts, up to the one that goes on at `now`. `mark` gives the
+ * moment of a mark under the chart, by how many marks it is before the newest, and
+ * `nameOf` its name.
  *
  * @typedef {"24 hours" | "7 days" | "30 days"} Range
- * @type {Record<Range, { each: string, starts: (now: number) => number[], mark: (now: number, back: number) => number, nameOf: (at: number) => string }>}
+ * @type {Record<Range, { days: number, each: string, starts: (now: number) => number[], mark: (now: number, back: number) => number, nameOf: (at: number) => string }>}
  */
 export const RANGES = {
-  "24 hours": { each: "each 10 minutes", starts: (now) => evenStarts(now, 144, HOUR / 6), mark: (now, back) => now - intoHour(now) - back * 4 * HOUR, nameOf: timeOf },
-  "7 days": { each: "each hour", starts: (now) => evenStarts(now, 168, HOUR), mark: midnight, nameOf: dayOf },
-  "30 days": { each: "each 4 hours", starts: (now) => fourHourStarts(now, 180), mark: (now, back) => midnight(now, 5 * back), nameOf: dayOf },
+  "24 hours": { days: 1, each: "each 10 minutes", starts: (now) => evenStarts(now, 144, HOUR / 6), mark: (now, back) => now - intoHour(now) - back * 4 * HOUR, nameOf: timeOf },
+  "7 days": { days: 7, each: "each hour", starts: (now) => evenStarts(now, 168, HOUR), mark: midnight, nameOf: dayOf },
+  "30 days": { days: 30, each: "each 4 hours", starts: (now) => fourHourStarts(now, 180), mark: (now, back) => midnight(now, 5 * back), nameOf: dayOf },
 };
 
 /**
@@ -84,6 +87,69 @@ export function scalingChart(lines, now, range) {
     down: [0, down / 2, down],
     ticks,
   };
+}
+
+/**
+ * How long the runs of the `range` up to `now` usually waited for their machine, as the
+ * median, such as 48s, or null when none of them says how long it waited. `uses` is the
+ * runs as src/runner/compute.ts reads them.
+ *
+ * @param {{ time: string, waited?: number | undefined }[]} uses
+ * @param {number} now
+ * @param {Range} range
+ * @returns {string | null}
+ */
+export function medianWait(uses, now, range) {
+  const waits = uses.flatMap(({ time, waited }) => (waited !== undefined && isIn(range, now, time) ? [waited] : [])).sort((a, b) => a - b);
+  if (waits.length === 0) return null;
+  // Of an even number, there are two in the middle.
+  const middle = waits.slice(Math.ceil(waits.length / 2) - 1, Math.floor(waits.length / 2) + 1);
+  return lengthOf(Math.round(middle.reduce((sum, waited) => sum + waited, 0) / middle.length));
+}
+
+/**
+ * How many machines were rented in the `range` up to `now`, and how many rents were
+ * refused, or null when nothing at all was kept. `lines` is what the scaler did, as
+ * src/runner/scaler-log.ts reads it, which checks no `machines`.
+ *
+ * @param {{ time: string, did: string, machines?: unknown }[]} lines
+ * @param {number} now
+ * @param {Range} range
+ * @returns {{ rents: number, refused: number } | null}
+ */
+export function rentsOf(lines, now, range) {
+  if (lines.length === 0) return null;
+  const figures = { rents: 0, refused: 0 };
+  for (const { time, did, machines } of lines) {
+    if (!isIn(range, now, time)) continue;
+    if (did === "rented" && Array.isArray(machines)) figures.rents += machines.length;
+    if (did === "refused") figures.refused++;
+  }
+  return figures;
+}
+
+/**
+ * Whether that time is in the range up to `now`, by its exact length, where the first bar of the chart starts by the clock.
+ *
+ * @param {Range} range
+ * @param {number} now
+ * @param {string} time
+ */
+function isIn(range, now, time) {
+  const at = Date.parse(time);
+  return at > now - RANGES[range].days * 24 * HOUR && at <= now;
+}
+
+/**
+ * 48s, 2m 05s or 1h 05m.
+ *
+ * @param {number} seconds
+ */
+function lengthOf(seconds) {
+  const two = (/** @type {number} */ figure) => String(figure).padStart(2, "0");
+  const minutes = Math.floor(seconds / 60);
+  if (minutes === 0) return `${seconds}s`;
+  return minutes < 60 ? `${minutes}m ${two(seconds % 60)}s` : `${Math.floor(minutes / 60)}h ${two(minutes % 60)}m`;
 }
 
 /** How long the clock's hour has gone on. It is taken off and the minutes aren't set to 0, which would go to the first of an hour that the clock has twice. */
