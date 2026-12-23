@@ -369,7 +369,6 @@ const AFTER: [what: string, first: object, name: string | null | undefined, late
   ["from a terminal in its repo, which has left one of hive's spaces since, whose folder then can't be used", IN_WEB, null, [[{ ...IN_WEB, labels: ["Space/s"] }, null]], BAD_T, ELSEWHERE],
   ["from a terminal in its repo, while hive couldn't tell all of its spaces, and can't be read back in the first", SEVERAL, "web", [[{ ...IN_WEB, labels: [], allLabels: false }, null]], NO_REPO, `Couldn't read the cards of web: ${CLOSED}`],
   ["for the first time, in another Herdr space, and can't be read back where the dialog opened, as it couldn't then", NO_WEB, undefined, [[{ ...IN_WEB, space: "s2" }, null]], NO_WEB, `Couldn't read the cards of web: ${CLOSED}`],
-  ["for the first time, in another Herdr space, and the panel is back in the folder of hive's space that the dialog opened in, where the card never was", { ...NOT_IN_T, space: "s2" }, undefined, [[SEVERAL, "web"]], { ...NOT_IN_T, space: "s2" }, ELSEWHERE],
   ["for the first time, and the panel is back in the space of hive's that the dialog opened in, where the card never was", NOT_IN_T, undefined, [[SEVERAL, "web"]], { ...BAD_T, unread: NOT_IN_T.unread }, ELSEWHERE],
   ["for the first time, by a look that failed, and the panel is back in the repo that the dialog opened in, where the card never was", { repo: "/code/docs", hiveSpace: null }, undefined, [[{ repo: null, ...FAILED }, "web"]], { repo: "/code/docs", hiveSpace: null }, ELSEWHERE],
 ];

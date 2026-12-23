@@ -475,8 +475,8 @@ export function spaceLabel(checkout: string): string {
 }
 
 /**
- * The labels of all the spaces that a repo is in, or may be in, in order. `checkouts` are its main folder and its
- * worktrees. A link to any of them, or to a folder in one, leads to the repo, and a space may have it when hive can't
+ * The labels of all the spaces that a repo is in, or may be in, in order. `checkouts` are its main folder and all
+ * of its worktrees that git lists. A link to any of them, or to a folder in one, leads to the repo, and a space may have it when hive can't
  * list the space's links or follow one of them. When hive can't list the spaces themselves, `all` is false, and the
  * labels are only of those whose folder is among `folders`.
  */
@@ -490,18 +490,36 @@ export function spaceLabels(checkouts: string[], folders: string[]): { labels: s
   const all = path.join(homedir(), ".hive/spaces");
   const names = orUnread(() => (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".")), null);
   const spaces = names?.map((name) => path.join(all, name)) ?? folders.flatMap((folder) => orUnread(() => spaceAt(folder), null) ?? []);
-  const labels = spaces.filter(mayHave).map((space) => `Space/${path.basename(space)}`);
+  const labels = spaces.filter(mayHave).map((space) => `Space/${path.basename(asOnDisk(space))}`);
   return { labels: [...new Set(labels)].sort(), all: names !== null };
 }
 
-/** Whether the folder `at`, which is in one of the checkouts `own` of a repo, is of that repo, and not of another one that is in there. It counts as the repo's when git can't tell. */
+/** The folder `space` of a space, by the name that it has on the disk, since a Mac finds it by a name in other capitals too. It is as given when that can't be told. */
+export function asOnDisk(space: string): string {
+  const given = path.resolve(space);
+  const all = path.dirname(given);
+  try {
+    const entry = lstatSync(given);
+    if (!entry.isSymbolicLink()) return path.join(all, path.basename(realpathSync.native(given)));
+    // The real path of a link is where it leads, so its own name is only in the list.
+    const name = readdirSync(all).find((name) => lstatSync(path.join(all, name)).ino === entry.ino);
+    return name === undefined ? given : path.join(all, name);
+  } catch {
+    return given;
+  }
+}
+
+/** Whether the folder `at`, which is in one of the checkouts `own` of a repo, is of that repo, and not of another one that is in there. When git can't tell, it goes by the nearest folder upwards that is a checkout of the repo, or has a git folder that isn't the repo's. It throws a SpacesUnread when it can't look there. */
 function ownsFolder(own: string[], at: string): boolean {
   try {
     const checkout = checkoutOf(at);
-    return checkout === null || own.includes(realpathSync.native(checkout));
-  } catch {
-    return true; // hive runs no git there, or the folder has just gone.
+    if (checkout !== null) return own.includes(realpathSync.native(checkout));
+  } catch {} // hive runs no git there, or the folder has just gone.
+  const has = (folder: string, name: string) => ifThere(() => lstatSync(path.join(folder, name))) !== null;
+  for (let folder = at; !own.includes(folder); folder = path.dirname(folder)) {
+    if (has(folder, ".git") || (has(folder, "HEAD") && has(folder, "objects"))) return false; // The second is a bare repo.
   }
+  return true;
 }
 
 /** What `read` gives, or `otherwise` when it throws a SpacesUnread. */

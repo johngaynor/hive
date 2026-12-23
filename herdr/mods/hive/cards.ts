@@ -36,7 +36,7 @@ import { readRuns } from "../../../src/runner/runs.ts";
 import { standsHere } from "../../../src/runner/stands.ts";
 import { HiveError, saidBy } from "../../../src/error.ts";
 import { plain } from "../../../src/plain.ts";
-import { SpacesUnread, linkedRepos, openedRepos, repoOfSpace, spaceAt, spaceLabel, spaceLabels } from "../../../src/space/space.ts";
+import { SpacesUnread, asOnDisk, linkedRepos, openedRepos, repoOfSpace, spaceAt, spaceLabel, spaceLabels } from "../../../src/space/space.ts";
 import type { LinkedRepo, OtherRepo } from "../../../src/space/space.ts";
 import { checkoutOf, git, works } from "../../../src/git/git.ts";
 import { routineRunning } from "../../../src/routine/routine-note.ts";
@@ -264,7 +264,7 @@ export interface Dispatcher {
  * In a space's folder, `unread` has the space's repos that git can't open, and of several also those whose cards can't be read, each with why. Their cards are missing from `cards`. A link that can't be followed is in neither: hive then can't use the space, so there are no cards at all, and `noRepo` says why.
  * `watches` says whether a watch runs for each repo of a space with several, and as which process, by name, also for one that git can't open or whose cards can't be read. It is null wherever `repos` is.
  * `did` has what the watches of each repo of such a space did, by repo and then the newest first, whether or not one runs now, without those of a repo whose lines can't be read, or that git can't open, which `didUnread` has, each with why. Both are null wherever `repos` is.
- * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, or null when none is. When hive can't tell whether a folder is one, since it can't open ~/.hive, say, that counts as one too, and `spaceUnsure` is true.
+ * The label is null when the repo is in no space or in several, so that the panel can't tell which issues are its own. `space` is the first of the folders that is a space's folder, by the name that it has on the disk, as the labels have it, or null when none is. When hive can't tell whether a folder is one, since it can't open ~/.hive, say, that counts as one too, and `spaceUnsure` is true.
  * `labels` has the labels of the spaces that the cards are or may be of, in order: with one repo, of each space that it is in, and of each where hive can't tell, since it can't list its links or follow one of them, and with those of a space with several, of that space. `allLabels` says whether these are all of them. It is false with several repos, as each may be in other spaces too, with none, and while hive can't list its spaces, when only the spaces among the folders are looked at.
  * `noGitIn` is the worktree that `noRepo` says hive runs no git in, and whether that has no .git at all, as while hive clears it away. It is null when `noRepo` says anything else.
  */
@@ -284,15 +284,16 @@ export function cardsOf(folders: string[]): { repo: string | null; label: string
     }
   };
   if (folders.length > 1 && whole !== null && whole.repo === null && whole.repos !== null && !isInCheckout(own)) return cardsOf([own]);
-  const space = folders.find((_, i) => spaces[i] !== null) ?? null;
-  const spaceUnsure = space !== null && !canTellSpace(space);
+  const found = folders.find((_, i) => spaces[i] !== null) ?? null;
+  const spaceUnsure = found !== null && !canTellSpace(found);
+  const space = found === null || spaceUnsure ? found : asOnDisk(found);
   const none = { repo: null, label: null, labels: [], allLabels: false, cards: [], watch: null, space, spaceUnsure, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
   for (const [i, folder] of folders.entries()) {
     if (isInCheckout(folder)) return { ...cardsIn(folder, folders), space, spaceUnsure, noRepo: null, noGitIn: null, repos: null, across: null, unread: [], watches: null, did: null, didUnread: null };
     const found = spaces[i] ?? null;
     if (found === null) continue;
     // Not by spaceLabel, which can't tell the space of a repo that is in another one too.
-    const label = `Space/${path.basename(path.resolve(folder))}`;
+    const label = `Space/${path.basename(asOnDisk(folder))}`;
     if (found.repo !== null) return { ...cardsIn(found.repo, folders), space, spaceUnsure, noRepo: null, noGitIn: null, repos: null, across: null, unread: found.unread, watches: null, did: null, didUnread: null };
     if (found.repos === null) return { ...none, noRepo: found.noRepo, unread: found.unread };
     const { cards, unread } = cardsAcross(found.repos);
@@ -425,12 +426,12 @@ function byNeed(a: Card, b: Card): number {
 
 /** All that cardsOf gives of the repo that `checkout` is of, where `folders` are those that cardsOf looks in. */
 function cardsIn(checkout: string, folders: string[] = []) {
-  const closed: string[] = [];
-  const { repo, worktrees } = worktreesOf(checkout, ({ folder }) => closed.push(folder));
+  const others: string[] = []; // Those that can't be opened, or have lost their .git. A space may still link to one.
+  const { repo, worktrees } = worktreesOf(checkout, ({ folder }) => others.push(folder), (folder) => others.push(folder));
   const log = stepsLogged(repo);
   const watch = readWatch(repo);
   const cards = worktrees.flatMap((worktree) => look(repo, worktree, log, watch.running) ?? []);
-  const { labels, all } = spaceLabels([repo, ...worktrees.map(({ folder }) => folder), ...closed], folders);
+  const { labels, all } = spaceLabels([repo, ...worktrees.map(({ folder }) => folder), ...others], folders);
   return { repo, label: unlessGone(() => spaceLabel(checkout)), labels, allLabels: all, cards: cards.sort(byNeed), watch };
 }
 
