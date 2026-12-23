@@ -10,7 +10,7 @@ That goes for [hive's own factories](the-default-factory.md#the-default-factory)
 
 ## The schemas
 
-hive checks each `factory.yaml`, the settings at the top of each `workers/<name>/worker.md`, and each [import file](#imports) against the spec's JSON Schemas, in `schemas/ofs-0.2.0/` of hive's checkout: `factory.schema.json`, `worker.schema.json` and `import.schema.json`, and `common.schema.json`, which they refer to. They are copied byte for byte from [warpdotdev/open-factory-spec](https://github.com/warpdotdev/open-factory-spec), under `schemas/`, at commit `131a6e04ef01c287967a0470a55a9cf48b05b907`, with the spec's `LICENSE`. `SOURCE.md` there says so, and lists each file's git blob hash, which `test/factory/factory.test.ts` checks. Nobody edits them.
+hive checks each `factory.yaml`, the settings at the top of each `workers/<name>/worker.md`, each [import file](#imports), and the settings at the top of each `automations/<name>/automation.md` in the own folder of a factory or a routine, against the spec's JSON Schemas, in `schemas/ofs-0.2.0/` of hive's checkout: `factory.schema.json`, `worker.schema.json`, `import.schema.json` and `automation.schema.json`, and `common.schema.json`, which they refer to. They are copied byte for byte from [warpdotdev/open-factory-spec](https://github.com/warpdotdev/open-factory-spec), under `schemas/`, at commit `131a6e04ef01c287967a0470a55a9cf48b05b907`, with the spec's `LICENSE`. `SOURCE.md` there says so, and lists each file's git blob hash, which `test/factory/factory.test.ts` checks. Nobody edits them.
 
 What a schema refuses is a problem of the factory, as `hive show` and `hive factories` list them, such as `factory.yaml blueprint.stages.plan: must NOT have additional properties: output`.
 
@@ -147,11 +147,20 @@ In the spec, a model can also be a shared model router, as `router:<alias>/<name
 | `factory.yaml` | An entry of `codeForges` other than `github` | `factory.yaml: its codeForges has gitlab, and hive can only work with github`, one for each |
 | `factory.yaml`, in an entry of `repositories` | A `codeForge` other than `github` | `factory.yaml: its repository acme/api is on gitlab, and hive can only work with github`, one for each |
 | `automations/<name>/automation.md`, in the factory's own folder | Any, unless it has `enabled: false` | `automations/<name>: it has triggers, which hive can't carry out yet`, one for each |
+| `automations/<name>/automation.md`, in the factory's own folder | What fails `automation.schema.json`, also with `enabled: false` | `automations/<name>/automation.md`, and then what is wrong, as in `automations/nightly/automation.md: must NOT have additional properties: shift` |
 
 **An automation that is on is refused, since hive would never start it.** In the spec, an automation starts work on a schedule, an event or a webhook. hive starts nothing from one, so you would wait for a nightly run that never comes. That goes for a factory and for a routine, which runs only when you [start it](routines.md):
 
-- **`enabled: false` at the top of the `automation.md` passes,** since such an automation promises nothing. The spec has an automation on when it doesn't say, so one with no `enabled` is refused, and so is any other value, such as the text `"false"`. hive reads nothing else of the file, so it doesn't check it against the spec's schema.
-- **An import's own automations are let be,** on or off, at any depth of imports. A factory takes only the blueprint and the workers that it selects from an import, so none of those automations come with them. An import file that selects `automations` [is refused](#imports).
+- **`enabled: false` at the top of the `automation.md` passes only when all the settings there pass [the schema](#the-schemas),** so that a mistake in an automation shows while it is off. An automation that is off promises nothing, so hive has nothing else against it. The spec has an automation on when it doesn't say, so one with no `enabled` is refused, and so is any other value, such as the text `"false"`.
+- **An automation needs `triggers`, also when it is off,** unless it has an `extends`. So one with only `enabled: false` is refused: `automations/<name>/automation.md: must have required property 'triggers'`. This one passes:
+
+  ```yaml
+  enabled: false
+  triggers: [{ provider: schedule, event: cron_fired, schedule: { cron: "0 3 * * *" } }]
+  ```
+
+- **One that is on and fails the schema has both problems,** those of the schema first.
+- **An import's own automations are let be,** on or off, at any depth of imports, and hive doesn't check them against the schema. A factory takes only the blueprint and the workers that it selects from an import, so none of those automations come with them. An import file that selects `automations` [is refused](#imports).
 
 A skill has no key, so its problem names its folder:
 
@@ -193,10 +202,10 @@ Every other key of the spec that hive doesn't read, such as `integrations` or `r
 | `settings/` | Shared settings take effect only through `extends` at the top of `factory.yaml`, which hive refuses |
 | `runners/` | A runner takes effect only where a `runner` names it, which hive refuses in `workerDefaults` and in a worker |
 | `routers/` | A router takes effect only through a model that starts with `router:`, which hive refuses in `workerDefaults`, in a worker and as a step's `x-model` |
-| `webhooks/` | A webhook takes effect only through an automation, which hive refuses unless it has `enabled: false`, and one that is off starts nothing |
+| `webhooks/` | A webhook takes effect only through an automation that is on, which hive refuses |
 | `warp-factory-component-exports.yaml` | This export manifest names bundles, each only a list of parts by name. A bundle takes effect only through the `bundles` of an import file, which [hive refuses](#imports) |
 
-The automations and skills in that folder aren't among these: hive refuses each skill, and each automation unless it has `enabled: false`, as told above. Import files hive does read, and it refuses one that selects `settings`, `runners`, `scorers` or `routers`, as [Imports](#imports) says.
+The automations and skills in that folder aren't among these: hive refuses each skill, and each automation unless it has `enabled: false` and passes its schema, as told above. Import files hive does read, and it refuses one that selects `settings`, `runners`, `scorers` or `routers`, as [Imports](#imports) says.
 
 ### An `x-` key that hive doesn't know
 
@@ -291,7 +300,7 @@ An `automation.md` whose settings aren't YAML is a problem too: `automations/<na
 
 **Which factories and routines there are is settled before that.** Of those that hive ships, in `factories/` and `routines/` of its own checkout, hive knows only the ones whose `factory.yaml` it can find. So one in a closed folder, or whose `factory.yaml` is a link that leads nowhere, is left out with no problem told. A space's own are the folders in its `factories/`, so a link there that leads nowhere is none.
 
-**Each of the first three in the table [holds other problems back](#what-hive-refuses-of-020),** those of the factory's own steps, prompts and parameters. In a factory that imports and extends nothing, a step's prompt file is read as the steps are checked, so its problem is listed with theirs. In one that imports or extends something, the factory's own prompt files are read before that. So there the problem of one is listed with those of the first three, and holds the others back too. Those of automations and of skills hold back what [an automation that is on, or a skill,](#what-hive-refuses-of-020) does.
+**Each of the first three in the table [holds other problems back](#what-hive-refuses-of-020),** those of the factory's own steps, prompts and parameters. In a factory that imports and extends nothing, a step's prompt file is read as the steps are checked, so its problem is listed with theirs. In one that imports or extends something, the factory's own prompt files are read before that. So there the problem of one is listed with those of the first three, and holds the others back too. Those of automations and of skills hold back what [an automation that is on or fails its schema, or a skill,](#what-hive-refuses-of-020) does.
 
 ## Parameters of a prompt
 

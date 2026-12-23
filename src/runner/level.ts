@@ -155,24 +155,14 @@ function levelsBefore(): Levels | null {
   }
 }
 
-/** The level that holds, and what hive says of it. */
-export interface LevelSaid {
-  level: Level;
-  text: string;
-}
-
-/** The level that holds now, and a text of what it does, until when it holds if it was set for a while, how many machines are rented, and why that can't be told or a machine couldn't be rented. It asks AWS itself when the dispatcher can't say, but not for a hive that has never rented and is at off. It throws a HiveError as readLevels does. */
-export async function levelSaid(): Promise<LevelSaid> {
+/** What hive rent level says of the level that holds now: what it does, until when it holds if it was set for a while, how many machines are rented, and why that can't be told or a machine couldn't be rented. It asks AWS itself when the dispatcher can't say, but not for a hive that has never rented and is at off. It throws a HiveError as readLevels does. */
+export async function levelText(): Promise<string> {
   const [levels, now] = [readLevels(), Date.now()];
-  const level = levelAt(levels, now);
   const { note, renting } = await asked();
-  const { rented, why } = renting !== undefined && (renting.rented !== null || renting.why !== null) ? renting : await rentingNow(level);
+  const { rented, why } = renting !== undefined && (renting.rented !== null || renting.why !== null) ? renting : await rentingNow(levelAt(levels, now));
   const many = rented === null ? "How many machines are rented can't be told." : rented === 0 ? "No machine is rented." : `${count(rented, "machine")} ${rented === 1 ? "is" : "are"} rented.`;
-  return { level, text: [described(levels, now), many, ...(why === null ? [] : [why]), ...note].join("\n") };
+  return [described(levels, now), many, ...(why === null ? [] : [why]), ...note].join("\n");
 }
-
-/** The text of levelSaid alone, for hive rent level. */
-export const levelText = async (): Promise<string> => (await levelSaid()).text;
 
 /** What the level does that holds at that moment, with until when it holds and which one does then, if it was set for a while. */
 function described(levels: Levels, at: number): string {
