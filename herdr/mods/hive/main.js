@@ -12,7 +12,7 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout hive has this mod twenty times, and Herdr shows it once more as the settings dialog,
+// The layout hive has this mod nineteen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space, how hive's agents
 // are billed, and whether the keys for both are set: for the word, the Agents section, which agents.js draws, the section of
 // Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,
@@ -21,9 +21,9 @@
 // view, which all-spaces.js draws, the Routines tab, which
 // routineview.js draws, the Services tab, which
 // services-tab.js draws, the pixel hive, which
-// pixel.js draws, the Tests view, which runs.js draws, the Machines tab, which
+// pixel.js draws, the Machines tab, which
 // machines.js draws, the Rented tab, which rented.js draws, the Factories tab, which
-// factories.js draws, and the row of tabs and icons that switches between those ten and your terminals, which views.js draws.
+// factories.js draws, and the row of tabs and icons that switches between those nine and your terminals, which views.js draws.
 // The Dashboard, Space, Services and Rented have a word there, the All spaces view has nothing there, and the others an icon.
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
@@ -63,7 +63,6 @@ import { NeedsSection } from "./needs.js";
 import { PixelHive, togglePixel } from "./pixel.js";
 import { RentedView } from "./rented.js";
 import { RoutinesView } from "./routineview.js";
-import { RunsView } from "./runs.js";
 import { RunsTile } from "./runs-tile.js";
 import { tell } from "./seen.js";
 import { ServicesSection } from "./services.js";
@@ -98,7 +97,6 @@ const SECTIONS = {
   routines: () => new RoutinesView(),
   "services-tab": (cx) => new ServicesView(cx),
   pixel: () => new PixelHive(),
-  runs: (cx) => new RunsView(cx),
   machines: (cx) => new MachinesView(cx),
   rented: (cx) => new RentedView(cx),
   factories: (cx) => new FactoriesView(cx),
