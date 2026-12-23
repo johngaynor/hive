@@ -34,8 +34,17 @@ Under the filters are two sections, **Yours**, with your Mac first, and **Rented
 - **An icon,** a computer for one of yours and a cloud for a rented one, and the machine's name, shortened as in the bottom bar at Thin. Your Mac has the name you gave it, or `Mac`. Point at the name for the whole of it.
 - **Its state,** with a light: `Running`, `Idle`, `Lost`, in red, for one that can't be reached or can't run the tests, or `Off`, greyed.
 - **What it runs,** with its shard, such as `1/3`, when it has one, or for how long it has been idle, such as `idle 6m`. For one that is lost it says why, in red, cut short to fit. Point at it for the whole of it. One that is off has a dash.
+- **Give back,** a button, only on a machine under Rented that is idle. What it does, and which machines it can't give back, is told below.
 - **Up,** for how long a rented machine has been up, such as `38m` or `1h 12m`. It is a dash for yours, and for a rented one that isn't connected.
 - **Per hour,** the price of a rented machine, such as `$0.17`, and a dash for yours.
+
+**A click on Give back returns a machine that `hive rent` lists to AWS,** as [`hive rent down`](rented-machines.md#rent-and-give-back-with-hive) does. The machine gets no new runs, and one that began just before the click ends first. The machine leaves the list once the dispatcher no longer has it.
+
+- **While it is on its way, the button says `Giving back…`** and can't be clicked, also when the machine shows as `Off` meanwhile, and after a visit to Vibe. One that is `Off` isn't under the filter **Idle**, so pick **All** or **Rented** to see it.
+- **When it fails, why is in red under the machine's row,** cut short to fit. Point at it for the whole of it. It goes with your next click on **Give back**, and once the dispatcher no longer has the machine. The button is there again once the machine is idle.
+- **It has 2 hours.** After that Herdr ends it, and the tile says so. If the machine is still `Off` then, switch it on again in the Machines tab, and the button comes back.
+- **It can't give back a machine that `hive rent` doesn't list,** such as one of your own that you gave a price, or one launched at AWS without the tag `hive-rent=yes`. The button is there all the same, since any machine with a price counts as rented here. A click then changes nothing, and the tile says `No rented machine is called mini-1.`, or why AWS couldn't be asked.
+- **After a restart of Herdr, the tile no longer knows of one that was on its way.** Click **Give back** again if the machine is still there and idle. If it is still `Off`, switch it on again in the Machines tab first.
 
 Fleet goes by what the tile Test runs reads every 2 seconds, also while Compute shows. Before the first read it says `Looking…`, and when the dispatcher can't say how its machines stand, it says why, in red. With no dispatcher it has only your Mac, and says that none is running and how to have other machines run tests. When the file with the prices can't be read, a rented machine that isn't connected shows under Yours. So does one that you gave back, as Lost, for as long as the dispatcher still lists it, since it has no price any more.
 
@@ -44,6 +53,14 @@ Fleet goes by what the tile Test runs reads every 2 seconds, also while Compute 
 - **The level that holds,** in large letters, such as `Moderate`, with `from now on`, or `until 16:02` for one that was set for a while. Pointing at that time shows the day too. When the level can't be read, it is a dash, and the tile says why in red.
 - **Whether a dispatcher runs:** a green light with `Running`, or a hollow grey one with `Not running`. When one runs but can't answer, it is a red one with `Unknown`, which says why when you hover it.
 - **What the rented machines cost together for an hour,** such as `$1.36 an hour now`, by the prices of those that are connected. It is a dash when no dispatcher runs, when it can't answer, and when it is of an older hive, which doesn't say.
+
+Under that, the section **Level** has a row for each level, Off, Low, Moderate, Aggressive and Max, with what [each level does](rented-machines.md#let-hive-rent-by-itself):
+
+- **Rents a machine for** says which runs a machine is rented for, such as `each run that waits 5 min, or at once when 5 wait`. Pointing at it shows the whole of it when it is cut short.
+- **Most** is how many machines are rented at most.
+- **Idle for** is how long a machine has no run before it is given back, such as `10 min`, `at once` or `never`.
+
+The row of the level that holds is filled, and none is when the level can't be read. The rows show with no dispatcher too.
 
 Under that is the list **What it did, and why**, which has [what the dispatcher keeps in `scaler.jsonl`](rented-machines.md#see-what-the-dispatcher-rented-and-gave-back-and-why), also while no dispatcher runs. It has the newest 200 lines, the newest first, and scrolls. In a low window it keeps room for a few lines, and the tile scrolls. Each line has these:
 

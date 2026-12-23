@@ -1,19 +1,21 @@
 // Starts hive: none
 // When the dispatcher writes to the events file that it can't rent, since AWS
-// can't be reached or the profile to ask it with can't be read.
+// can't be reached or the profile to ask it with can't be read, and that it asks
+// AWS again at its next look once that profile is another.
 // rent-level-shared.ts has the dispatcher that these run.
 
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import type { Event } from "../../src/card/events.ts";
 import { readLines } from "../../src/card/log.ts";
 import { dispatcherFile } from "../../src/runner/reach.ts";
+import { readScaled } from "../../src/runner/scaler-log.ts";
 import { test, until } from "../dispatching.ts";
 import { commands, setEnv } from "../fake-claude.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { busyMini, cantReach, drawn, sceneOf } from "./rent-level-shared.ts";
+import { LOOK, busyMini, cantReach, drawn, sceneOf } from "./rent-level-shared.ts";
 import type { Scene } from "./rent-level-shared.ts";
 
 const ENDED = "aws: [ERROR]: Your session has expired. Please reauthenticate using 'aws login'";
@@ -25,7 +27,11 @@ const NO_PROFILE = "The AWS profile that hive rents with can't be read from ~/.h
 /** The lines of the events file, without the id and the time of each, and with ~ for the test's home folder. */
 const events = () => readLines<Event>(path.join(process.env.HOME!, ".hive/events.jsonl")).map(({ id: _id, time: _time, summary, ...rest }) => ({ ...rest, summary: summary.replaceAll(process.env.HOME!, "~") }));
 const cantRent = (summary: string) => ({ event: "cant-rent", summary });
-const setLevel = (level: string) => writeFileSync(dispatcherFile("rent-level"), `${level}\n`);
+/** How many tries to rent were refused. Each look that asks AWS in vain adds one while the level would rent, also when the profile can't be read and no aws runs. */
+const refusals = () => readScaled().filter(({ did }) => did === "refused").length;
+const setLevel =(level: string) => writeFileSync(dispatcherFile("rent-level"), `${level}\n`);
+const setProfile = (name: string) => writeFileSync(dispatcherFile("aws-profile"), `${name}\n`);
+const noProfile = () => rmSync(dispatcherFile("aws-profile"), { recursive: true });
 
 /** Each row is how things stand, the level, and what happens then. */
 const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext) => Promise<void>][] = [
@@ -62,19 +68,73 @@ const SCENES: [what: string, level: string, play: (scene: Scene, t: TestContext)
       assert.deepEqual([cloud.calls(), events()], [1, [cantRent(`${NO_SIGN_IN} 1 run waits.`)]]);
     },
   ],
-  [
-    "none is written while no run waits, and one is at the first look at which one does, before AWS is asked again",
+  ...([
+    ["the sign-in has ended", (cloud) => cloud.fails(ENDED), 1, NO_SIGN_IN],
+    ["the file with the AWS profile can't be read", () => mkdirSync(dispatcherFile("aws-profile")), 0, NO_PROFILE],
+  ] as [string, (cloud: Scene["cloud"]) => void, number, string][]).map(([what, breaks, calls, why]): (typeof SCENES)[number] => [
+    `none is written while no run waits, and one is at the first look at which one does, before AWS is asked again, when ${what}`,
+    "aggressive", // It would rent for a run at once, so that each try once one waits is refused, also one that runs no aws.
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      await busyMini(scene);
+      breaks(cloud);
+      await look();
+      await look();
+      assert.deepEqual([cloud.calls(), events()], [calls, []]);
+      await handsIn("a");
+      await look();
+      const line = cantRent(`${why} 1 run waits.`);
+      assert.deepEqual([cloud.calls(), refusals(), events()], [calls, 0, [line]]);
+      await look();
+      assert.equal(refusals(), 0, "it isn't tried again yet");
+      await look(5 * MINUTE);
+      assert.deepEqual([refusals(), events()], [1, [line]], "it is tried again");
+    },
+  ]),
+  ...([
+    ["is set", () => {}, () => setProfile("hive-rent"), "hive-rent"],
+    ["is changed", () => setProfile("before"), () => setProfile("hive-rent"), "hive-rent"],
+    ["is removed", () => setProfile("before"), noProfile, null],
+    ["can't be read, and its file is removed", () => mkdirSync(dispatcherFile("aws-profile")), noProfile, null],
+  ] as [string, () => void, () => void, string | null][]).map(([what, begins, changes, profile]): (typeof SCENES)[number] => [
+    `the next look asks AWS again, and rents, when AWS couldn't be reached and the profile ${what}`,
     "moderate",
     async (scene) => {
       const { cloud, look, handsIn } = scene;
       await busyMini(scene);
+      await handsIn("a");
+      begins();
+      cloud.fails(ENDED);
+      await look(10 * MINUTE); // The run has waited as long as moderate says.
+      const before = cloud.calls();
+      cloud.fails(null);
+      await look();
+      assert.deepEqual([cloud.calls(), cloud.launched(), refusals()], [before, [], 1], "the profile is the same, so only the first look tried");
+      changes();
+      await look();
+      assert.deepEqual(cloud.launched(), drawn(1));
+      assert.deepEqual([...new Set(cloud.profiles().slice(before))], [profile ?? process.env.AWS_PROFILE ?? ""]);
+    },
+  ]),
+  [
+    "a new profile that fails too has the 5 minutes start anew, and no second event is written",
+    "moderate",
+    async (scene) => {
+      const { cloud, look, handsIn } = scene;
+      await busyMini(scene);
+      await handsIn("a");
       cloud.fails(ENDED);
       await look();
+      await look(4 * MINUTE);
+      assert.equal(cloud.calls(), 1);
+      setProfile("hive-rent");
       await look();
-      assert.deepEqual([cloud.calls(), events()], [1, []]);
-      await handsIn("a");
+      assert.deepEqual([cloud.calls(), cloud.profiles().at(-1)], [2, "hive-rent"]);
+      await look(MINUTE); // The first 5 minutes are over.
+      await look(4 * MINUTE - LOOK);
+      assert.equal(cloud.calls(), 2);
       await look();
-      assert.deepEqual([cloud.calls(), events()], [1, [cantRent(`${NO_SIGN_IN} 1 run waits.`)]]);
+      assert.deepEqual([cloud.calls(), events()], [3, [cantRent(`${NO_SIGN_IN} 1 run waits.`)]]);
     },
   ],
   [

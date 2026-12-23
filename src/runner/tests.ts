@@ -703,7 +703,7 @@ interface Own {
   areas?: string[];
   /** For a shard of a run of all the tests through the dispatcher: which it is, such as 2/4, and what it shares with the other shards. */
   shard?: { name: string; joint: Joint } | undefined;
-  /** For a run through the dispatcher: whether it goes out before every run that waits and isn't so marked, as at a step with `x-tests: first`. */
+  /** For a run through the dispatcher: whether it goes out before every run that waits and isn't so marked, but for one that is pinned to a machine there, as at a step with `x-tests: first`. */
   first?: boolean;
   /** For a run through the dispatcher: the only machine that it is to go to, as the repo's hive.yaml names it, or null for any. */
   pinned?: string | null;
