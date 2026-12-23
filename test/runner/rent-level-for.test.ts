@@ -11,7 +11,7 @@ import { dispatcherFile } from "../../src/runner/reach.ts";
 import { standsHere } from "../../src/runner/stands.ts";
 import { test, until } from "../dispatching.ts";
 import { MINUTE } from "./dispatcher-shared.ts";
-import { LOOK, SECOND, allEnded, busyMini, cantReach, givenBackAtOnce, isFree, sceneOf } from "./rent-level-shared.ts";
+import { LOOK, SECOND, allEnded, busyMini, cantReach, drawn, givenBackAtOnce, isFree, sceneOf } from "./rent-level-shared.ts";
 import type { Scene } from "./rent-level-shared.ts";
 
 /** Each row is how things stand, the level, or null when none was set, and what happens then. */
@@ -30,11 +30,11 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual([said(), cloud.calls()], [1, 0]);
       writeFileSync(file, "low\n");
       await look();
-      assert.deepEqual(cloud.launched(), ["rent-1"]);
+      assert.deepEqual(cloud.launched(), drawn(1));
       writeFileSync(file, "fast\n");
       await handsIn("b");
       await look();
-      assert.deepEqual([cloud.launched(), said()], [["rent-1", "rent-2"], 2], "the level is still low");
+      assert.deepEqual([cloud.launched(), said()], [drawn(2), 2], "the level is still low");
     },
   ],
   [
@@ -50,7 +50,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await until("rent-1 has a run", () => machine.has() !== null);
       await handsIn("b");
       await look();
-      assert.deepEqual(cloud.launched(), ["rent-2"]);
+      assert.deepEqual(cloud.launched(), drawn(1));
     },
   ],
   [
@@ -64,16 +64,16 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       assert.deepEqual(cloud.launched(), []);
       await setLevel("low", "30m");
       await look();
-      assert.deepEqual(cloud.launched(), ["rent-1"]);
-      const machine = await works("ubuntu@rent-1");
-      await until("rent-1 has the run", () => machine.has() !== null);
+      assert.deepEqual(cloud.launched(), ["rent-10001"]);
+      const machine = await works("ubuntu@rent-10001");
+      await until("rent-10001 has the run", () => machine.has() !== null);
       assert.deepEqual([await look(30 * MINUTE - LOOK - SECOND), levelNow()], [[], "low"]);
       assert.deepEqual([await look(), levelNow()], [[], "off"]);
       machine.passAll();
       await allEnded([run]);
-      await until("it has no run", isFree("ubuntu@rent-1"));
-      await givenBackAtOnce(scene, "rent-1");
-      assert.deepEqual([cloud.launched(), cloud.terminated()], [["rent-1"], ["rent-1"]]);
+      await until("it has no run", isFree("ubuntu@rent-10001"));
+      await givenBackAtOnce(scene, "rent-10001");
+      assert.deepEqual([cloud.launched(), cloud.terminated()], [["rent-10001"], ["rent-10001"]]);
     },
   ],
   [
@@ -87,15 +87,15 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await busyMini(scene);
       await handsIn("a");
       await look();
-      assert.deepEqual(cloud.launched(), ["rent-1"]);
-      const machine = await works("ubuntu@rent-1");
-      await until("rent-1 has the run", () => machine.has() !== null);
+      assert.deepEqual(cloud.launched(), ["rent-10001"]);
+      const machine = await works("ubuntu@rent-10001");
+      await until("rent-10001 has the run", () => machine.has() !== null);
       await handsIn("b");
       await look(20 * MINUTE - LOOK - SECOND);
-      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"], "the level holds for one more second");
+      assert.deepEqual(cloud.launched(), drawn(2), "the level holds for one more second");
       await handsIn("c");
       await look();
-      assert.deepEqual(cloud.launched(), ["rent-1", "rent-2"]);
+      assert.deepEqual(cloud.launched(), drawn(2));
     },
   ],
   [
@@ -124,10 +124,10 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       writeFileSync(dispatcherFile("rent-level"), "fast\n");
       await handsIn("a");
       await look();
-      assert.deepEqual(cloud.launched(), ["rent-1"], "the level is still low");
+      assert.deepEqual(cloud.launched(), drawn(1), "the level is still low");
       await handsIn("b");
       await look(30 * MINUTE);
-      assert.deepEqual(cloud.launched(), ["rent-1"]);
+      assert.deepEqual(cloud.launched(), drawn(1));
     },
   ],
   [
@@ -154,7 +154,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
     },
   ],
   [
-    "a launch that AWS refuses is said once and tried again after 5 minutes, while a machine that never connected is still given back",
+    "a launch that AWS refuses is said once for the same reason and tried again after 5 minutes under another name, with nothing kept for the first, while a machine that never connected is still given back",
     "low",
     async (scene) => {
       const { cloud, here, look, handsIn } = scene;
@@ -162,19 +162,30 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       cloud.add("rent-1");
       await handsIn("a");
       await handsIn("b");
-      const why = "An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized";
-      const all = `No machine was rented as rent-2. AWS said:\n  hive-rent-arm64: ${why}`;
-      const said = () => here.said().split(why).length - 1;
-      cloud.fails(why, "run-instances");
+      const NOT_ALLOWED = "An error occurred (UnauthorizedOperation) when calling the RunInstances operation: You are not authorized. Encoded authorization failure message: ";
+      const why = (name: string, code: string) => `No machine was rented as ${name}. AWS said:\n  hive-rent-arm64: ${NOT_ALLOWED}${code}`;
+      const said = () => here.said().split(NOT_ALLOWED).length - 1;
+      const kept = () => (["tiers", "prices"] as const).map((file) => readFileSync(dispatcherFile(file), "utf8"));
+      cloud.fails(`${NOT_ALLOWED}abc`, "run-instances");
       await look(6 * MINUTE);
-      assert.ok(here.said().includes(`${all}\n`), here.said());
-      assert.deepEqual((await standsHere())!.renting, { rented: 1, why: all });
+      assert.ok(here.said().includes(`${why("rent-10001", "abc")}\n`), here.said());
+      assert.deepEqual((await standsHere())!.renting, { rented: 1, why: why("rent-10001", "abc") });
+      assert.deepEqual(kept(), ["", ""]);
       assert.deepEqual(await look(4 * MINUTE), ["rent-1"]);
       await until("rent-1 is given back", () => here.said().includes("Gave rent-1 back.\n"));
       assert.deepEqual([cloud.calls("run-instances"), said()], [1, 1]);
-      cloud.fails(null, "run-instances");
+      cloud.fails(`${NOT_ALLOWED}def`, "run-instances"); // AWS encodes it anew for each launch.
       await look(MINUTE);
-      assert.equal(cloud.launched().length, 2, "both runs have a machine on its way");
+      assert.deepEqual([cloud.calls("run-instances"), said()], [2, 1]);
+      assert.deepEqual((await standsHere())!.renting, { rented: 0, why: why("rent-10002", "def") });
+      assert.deepEqual(kept(), ["", ""]);
+      const OTHER = "An error occurred (InvalidParameterValue) when calling the RunInstances operation: The key pair does not exist";
+      cloud.fails(OTHER, "run-instances");
+      await look(5 * MINUTE);
+      assert.deepEqual([cloud.calls("run-instances"), said(), here.said().split(OTHER).length - 1], [3, 1, 1], "another reason is said");
+      cloud.fails(null, "run-instances");
+      await look(5 * MINUTE);
+      assert.deepEqual(cloud.launched(), drawn(2, 5), "both runs have a machine on its way"); // Two names were drawn at each of the two tries before, and only the first of them tried.
     },
   ],
   [
@@ -215,7 +226,7 @@ const SCENES: [what: string, level: string | null, play: (scene: Scene, t: TestC
       await here.stop();
       assert.ok(performance.now() - began < 20_000, "it doesn't wait for aws");
       assert.ok(!existsSync(dispatcherFile("renting")), "the lock is free for the next one");
-      assert.match(readFileSync(dispatcherFile("prices"), "utf8"), /^0\.16 ubuntu@rent-2$/m, "the machine may be there");
+      assert.match(readFileSync(dispatcherFile("prices"), "utf8"), /^0\.16 ubuntu@rent-10001$/m, "the machine may be there");
     },
   ],
 ];
