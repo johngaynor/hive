@@ -4,6 +4,10 @@
 // with that once a pass of the watch, or a command that goes on with the card,
 // comes to it: its `factory` is then the expanded folder, and its `from` the one
 // that it had, as startCard saves a card that starts there.
+//
+// What is wrong with the foreman of a run's factory is let be. The run may have
+// started before hive checked that, and an expanded folder never changes, so it
+// could never go on. A new card is still refused such a factory.
 
 import { expanded } from "../factory/expand.ts";
 import { FactoryError, readFactory } from "../factory/factory.ts";
@@ -23,11 +27,11 @@ export function tryAgain(): void {
 /** The folder to read the factory of `run` from: its `factory`, or what that expands to when it has come to extend an import. It throws a FactoryError when that can't be expanded, also when it couldn't before and tryAgain hasn't been called since. With `fetch` false, an import that isn't fetched yet is a problem, and nothing is remembered, since each try is quick: so what reads it again and again without a pass asks for that. */
 export function plainOf(run: Run, { fetch = true }: { fetch?: boolean } = {}): string {
   if (run.from !== undefined) return run.factory; // It was expanded before the run was saved with it.
-  if (!fetch) return expanded(run.factory, { fetch });
+  if (!fetch) return expanded(run.factory, { fetch, anyForeman: true });
   const before = failed.get(run.factory);
   if (before !== undefined) throw before;
   try {
-    return expanded(run.factory);
+    return expanded(run.factory, { anyForeman: true });
   } catch (error) {
     if (error instanceof FactoryError) failed.set(run.factory, error);
     throw error;
@@ -36,7 +40,7 @@ export function plainOf(run: Run, { fetch = true }: { fetch?: boolean } = {}): s
 
 /** Reads the factory of `run`, and changes nothing of the run. It throws as plainOf does, and when the factory can't be used. */
 export function factoryFor(run: Run, options?: { fetch?: boolean }): Factory {
-  return readFactory(plainOf(run, options));
+  return readFactory(plainOf(run, options), { anyForeman: true });
 }
 
 /**
@@ -49,7 +53,7 @@ export function factoryFor(run: Run, options?: { fetch?: boolean }): Factory {
  */
 export function moveRun(run: Run, save?: (move: () => void) => void): Factory {
   const plain = plainOf(run);
-  const factory = readFactory(plain);
+  const factory = readFactory(plain, { anyForeman: true });
   if (plain === run.factory) return factory;
   position(factory, run);
   const move = () => {

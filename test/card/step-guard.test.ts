@@ -674,19 +674,30 @@ for (const [what, set, routine] of NO_OTHERS) {
   });
 }
 
-/** Each row is what hive's environment has of GH_CONFIG_DIR, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR, and what that adds to the paths that commands can't read and to the Read rules. */
-const MOVED: [what: string, gh: string | undefined, xdg: string | undefined, claude: string | undefined, hidden: string[], secrets: string[]][] = [
+/** What Claude Code's folder at each of these adds to the paths that commands can't read, and to the Read rules. */
+const claudeIn = (...folders: string[]): [hidden: string[], secrets: string[]] => [
+  folders.flatMap((folder) => [".credentials.json*", ".claude.json", "history.jsonl", "projects"].map((file) => `${folder}/${file}`)),
+  folders.map((folder) => `Read(/${folder}/.credentials.json*)`),
+];
+/** The folder of an account, which a chat on it hands down as its CLAUDE_CONFIG_DIR. */
+const AN_ACCOUNT = path.join(process.env.HOME!, ".hive/accounts/second");
+
+/** Each row is what hive's environment has of GH_CONFIG_DIR, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR, what that adds to the paths that commands can't read and to the Read rules, and the user's own CLAUDE_CONFIG_DIR that a chat on an account handed on, if any. */
+const MOVED: [what: string, gh: string | undefined, xdg: string | undefined, claude: string | undefined, hidden: string[], secrets: string[], handed?: string][] = [
   ["none", undefined, undefined, undefined, [], []],
   ["GH_CONFIG_DIR", "/moved/gh", undefined, undefined, ["/moved/gh"], ["Read(//moved/gh/**)"]],
   ["XDG_CONFIG_HOME", undefined, "/moved/xdg/", undefined, ["/moved/xdg/gh", "/moved/xdg/git/credentials"], ["Read(//moved/xdg/gh/**)"]],
   ["both", "/moved/gh", "/moved/xdg", undefined, ["/moved/gh", "/moved/xdg/git/credentials"], ["Read(//moved/gh/**)"]],
-  ["CLAUDE_CONFIG_DIR", undefined, undefined, "/moved/claude", ["/moved/claude/.credentials.json*", "/moved/claude/.claude.json", "/moved/claude/history.jsonl", "/moved/claude/projects"], ["Read(//moved/claude/.credentials.json*)"]],
+  ["CLAUDE_CONFIG_DIR", undefined, undefined, "/moved/claude", ...claudeIn("/moved/claude")],
+  ["CLAUDE_CONFIG_DIR, in a chat on an account", undefined, undefined, AN_ACCOUNT, ...claudeIn(AN_ACCOUNT, "/moved/claude"), "/moved/claude"],
+  ["none, in a chat on an account, whose folder may be a link out of ~/.hive", undefined, undefined, AN_ACCOUNT, ...claudeIn(AN_ACCOUNT)],
   ["values that are empty or not absolute", "", "relative/xdg", "~/claude", [], []],
 ];
 
 test("the keys and sign-ins are hidden where GH_CONFIG_DIR, XDG_CONFIG_HOME or the user's own CLAUDE_CONFIG_DIR moved them, as well as at their default places", async (t) => {
   const claude = fakeClaude(t, [answered("s1", { status: "done", handoff: "The plan." })]);
-  for (const [i, [what, gh, xdg, own, hidden, secrets]] of MOVED.entries()) {
+  for (const [i, [what, gh, xdg, own, hidden, secrets, handed]] of MOVED.entries()) {
+    setEnv(t, "HIVE_OWN_CLAUDE_CONFIG_DIR", handed);
     setEnv(t, "GH_CONFIG_DIR", gh);
     setEnv(t, "XDG_CONFIG_HOME", xdg);
     setEnv(t, "CLAUDE_CONFIG_DIR", own);
