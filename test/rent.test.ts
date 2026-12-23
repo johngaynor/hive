@@ -184,10 +184,15 @@ function machine(t: TestContext, missing: string[] = []) {
   return { at, run };
 }
 
-/** One from an image on which rent/image.sh has made the tests' user. */
-function withTestsUser(t: TestContext) {
+/** In place of a file, a folder that has its name, which nobody can read as a file. */
+const UNREADABLE = Symbol("a folder");
+
+/** One from an image on which rent/image.sh has made the tests' user, whose name is in `mark`. */
+function withTestsUser(t: TestContext, mark: string | typeof UNREADABLE = "hive-tests\n") {
   const made = machine(t);
-  writeFileSync(made.at("etc/hive-tests-user"), "hive-tests\n");
+  const file = made.at("etc/hive-tests-user");
+  if (mark === UNREADABLE) mkdirSync(file);
+  else writeFileSync(file, mark);
   return made;
 }
 
@@ -247,10 +252,18 @@ for (const [what, key, file, tagged] of KEYS) {
   });
 }
 
-test("rent/boot.sh sets no firewall rule and still installs the worker on a machine from an older image, which has no user for the tests", (t) => {
-  const { status, stderr, calls } = machine(t).run("boot.sh");
-  assert.deepEqual([status, stderr, calls], [0, "", BOOT.filter((call) => !RULED.includes(call))]);
-});
+/** Each row is a machine whose tests run as its own user, as in src/runner/worker.sh, and that machine. That user needs the role, so there is no rule for it. */
+const OWN_USER: [what: string, make: (t: TestContext) => ReturnType<typeof machine>][] = [
+  ["from an older image, which has no user for the tests", (t) => machine(t)],
+  ["whose mark names its own user", (t) => withTestsUser(t, "ubuntu\n")],
+];
+
+for (const [what, make] of OWN_USER) {
+  test(`rent/boot.sh sets no firewall rule and still installs the worker on a machine ${what}`, (t) => {
+    const { status, stderr, calls } = make(t).run("boot.sh");
+    assert.deepEqual([status, stderr, calls], [0, "", BOOT.filter((call) => !RULED.includes(call))]);
+  });
+}
 
 test("rent/end.sh install writes the units of the timer that runs it once a minute, and starts that", (t) => {
   const { at, run } = machine(t);
@@ -284,8 +297,6 @@ const TOO_LONG = "This machine ends itself: it has been up for 12 hours.\n";
 const NO_ANSWER = "This machine ends itself: the dispatcher hasn't answered for 30 minutes.\n";
 const [HALF_AN_HOUR, HALF_A_DAY] = [30 * 60, 12 * 60 * 60];
 const ago = (seconds: number) => `${NOW - seconds}\n`;
-/** In place of a note, a folder that has its name, which nobody can read as a file. */
-const UNREADABLE = Symbol("a folder");
 /** Each row is a machine, for how many seconds it is up, the worker's note of when the dispatcher last answered or null for none, and what the log has then, or "" when the machine goes on. */
 const ENDS: [what: string, up: number, note: string | typeof UNREADABLE | null, says: string][] = [
   ["is up for 12 hours, with an answer just now", HALF_A_DAY, ago(0), TOO_LONG],
@@ -324,19 +335,23 @@ test("rent/end.sh shuts the machine down also when it can't write why", (t) => {
   assert.deepEqual([status, calls], [0, SHUTS]);
 });
 
-const NO_TAG = "This machine has no Name tag that it can read, so it starts no worker. Its launch template has to allow tags in the instance metadata.";
+const NO_TAG = "This machine has no Name tag that it can read, so this script installs no worker. Its launch template has to allow tags in the instance metadata.";
 /** What a terminal would act on, with characters of each kind that plain has a sign for, and some that stay. */
 const CONTROLS = "\u001b[2J\u0007\b\u000b\r\u001f\u007f\u0080\u009f é\t☕";
 // A carriage return at the end is a sign too, and only one before a line break is a part of that.
 for (const name of ["web-1", "rent-0", "rent-01", "rent-7x", "my-rent-7", "rent-", `rent-7${CONTROLS}`, "rent-7\r", "rent-7\r\nrent-8", ""]) {
   test(`rent/boot.sh starts no worker and reads no parameter with ${name === "" ? "no Name tag" : `the Name tag ${plain(JSON.stringify(name))}`}`, (t) => {
     const { status, stdout, stderr, calls, sleeps } = withTestsUser(t).run("boot.sh", { NAME: name });
-    const why = name === "" ? NO_TAG : `This machine's Name tag is "${plain(name)}", and not rent-<number>, so it starts no worker.`;
+    const why = name === "" ? NO_TAG : `This machine's Name tag is "${plain(name)}", and not rent-<number>, so this script installs no worker.`;
     assert.deepEqual([status, stdout, stderr, calls, sleeps], [1, "", `${why}\n`, [...TIMED, ...RULED, ...NAMED], 0]);
   });
 }
 
-const STILL = (step: string) => `This machine takes no runs: ${step} still fails after 5 minutes.`;
+/** How the last line begins, which holds also after a reboot, when the worker that an earlier boot installed has started by itself. */
+const NO_WORKER = "This script installs no worker, though one from an earlier boot may still run:";
+const STILL = (step: string) => `${NO_WORKER} ${step} still fails after 5 minutes.`;
+const RULING = STILL("keeping the tests from this machine's AWS role");
+const NO_NAME = "/etc/hive-tests-user doesn't have the name of a user.";
 const BOTH = `${KEY}${CONTROLS} and ${TOKEN}\r`;
 const BOTH_HIDDEN = `It broke: <hidden>${plain(CONTROLS)} and <hidden>␍`;
 const NAMING = STILL("reading its name and region from AWS");
@@ -344,9 +359,12 @@ const PARAMETERS = STILL("reading its parameters from Parameter Store");
 const UPDATE = STILL("updating hive");
 /** What the boot says when it goes on without the timer, as in the row where ~/.hive is a file, so that neither the timer's log nor the token can be written. */
 const NOT_TIMED = "This machine doesn't end itself, since its timer can't be set up.";
-/** Each row is what never works, what the stand-ins do for that, a line that says why, how often the script waits at most, its last line, and the commands that it has called by then, after those for the timer and the firewall's rule. */
-const NEVER: [what: string, env: Record<string, string>, why: string, waits: number, last: string, commands: string[]][] = [
-  ["the firewall's rule", { FAILS: "iptables*", SAYS: CONTROLS }, `It broke: ${plain(CONTROLS)}`, 30, STILL("keeping the tests from this machine's AWS role"), []],
+/** Each row is what never works, what the stand-ins do for that, a line that says why, how often the script waits at most, its last line, and the commands that it has called by then, after those for the timer and the firewall's rule. A row with a mark, which is what is in the place of the name of the tests' user, never gets to that rule. */
+const NEVER: [what: string, env: Record<string, string>, why: string, waits: number, last: string, commands: string[], mark?: string | typeof UNREADABLE][] = [
+  ["the firewall's rule", { FAILS: "iptables*", SAYS: CONTROLS }, `It broke: ${plain(CONTROLS)}`, 30, RULING, []],
+  ["the read of the tests' user, whose mark is a folder", {}, "cat: /etc/hive-tests-user: Is a directory", 30, RULING, [], UNREADABLE],
+  ["the read of the tests' user, whose mark is empty", {}, NO_NAME, 30, RULING, [], ""],
+  ["the read of the tests' user, whose mark holds no user's name", {}, NO_NAME, 30, RULING, [], "hive tests\n"],
   ["the metadata service", { FAILS: "curl*", SAYS: CONTROLS }, `It broke: ${plain(CONTROLS)}`, 30, NAMING, ["curl"]],
   ["the read of the Name tag, with a 500", { ANSWERS: "curl*/instance/Name", ANSWER: "Oops\n500" }, "The instance metadata service answered 500 for tags/instance/Name.", 30, NAMING, ["curl"]],
   ["the read of the region, with a 500", { ANSWERS: "curl*/region", ANSWER: "Oops\n500" }, "The instance metadata service answered 500 for placement/region.", 30, NAMING, ["curl"]],
@@ -359,20 +377,21 @@ const NEVER: [what: string, env: Record<string, string>, why: string, waits: num
   ["the write of the token", {}, NOT_TIMED, 30, STILL("writing the workers' token"), ["curl", "aws", "sudo", "tailscale"]],
   ["git", { FAILS: "git*", SAYS: BOTH }, BOTH_HIDDEN, 30, UPDATE, ["curl", "aws", "sudo", "tailscale", "git"]],
   ["npm", { FAILS: "npm*", SAYS: BOTH }, BOTH_HIDDEN, 30, UPDATE, ["curl", "aws", "sudo", "tailscale", "git", "npm"]],
-  ["the install of the worker", { FAILS: "hive*", SAYS: BOTH }, BOTH_HIDDEN, 0, "This machine takes no runs: its worker can't be installed.", ["curl", "aws", "sudo", "tailscale", "git", "npm", "hive"]],
+  ["the install of the worker", { FAILS: "hive*", SAYS: BOTH }, BOTH_HIDDEN, 0, `${NO_WORKER} the install fails.`, ["curl", "aws", "sudo", "tailscale", "git", "npm", "hive"]],
 ];
 
-for (const [what, env, why, waits, last, commands] of NEVER) {
+for (const [what, env, why, waits, last, commands, mark] of NEVER) {
   test(`rent/boot.sh ends with 1, hides the secrets and does nothing after it when this never works: ${what}`, (t) => {
-    const { at, run } = withTestsUser(t);
+    const { at, run } = withTestsUser(t, mark);
     const isFile = why === NOT_TIMED;
     if (isFile) writeFileSync(at("home/.hive"), ""); // So that the folder in it can't be made.
     const { status, stdout, stderr, calls, sleeps } = run("boot.sh", env);
     assert.deepEqual([status, stdout, stderr.trimEnd().split("\n").at(-1)], [1, "", last]);
     // The clock also has the time that the calls take, so that there can be fewer waits on a slow computer.
     assert.ok(sleeps <= waits && sleeps >= waits - 10, `it waited ${sleeps} times`);
-    assert.deepEqual([...new Set(calls.map((call) => call.split(" ")[0]))], [...new Set([...(isFile ? [] : ["systemctl"]), "sudo", "iptables", ...commands])]);
-    assert.ok(stderr.split("\n").includes(why), stderr);
+    assert.deepEqual([...new Set(calls.map((call) => call.split(" ")[0]))], [...new Set([...(isFile ? [] : ["systemctl"]), ...(mark === undefined ? ["sudo", "iptables"] : []), ...commands])]);
+    const said = stderr.replaceAll(at(), "").replace(/^\/bin\/cat: /gm, "cat: "); // Linux's cat gives the path that it was started by.
+    assert.ok(said.split("\n").includes(why), stderr);
   });
 }
 

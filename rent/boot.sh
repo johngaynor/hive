@@ -24,6 +24,9 @@ export GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TI
 
 name='' region='' key='' token='' dispatcher=''
 
+# How a failure begins. After a reboot, systemd has started the worker that an earlier boot installed.
+no_worker="This script installs no worker, though one from an earlier boot may still run:"
+
 # In memory where there is a XDG_RUNTIME_DIR, as in a unit. Only this user can enter it.
 work=''
 trap 'rm -rf -- "$work"' EXIT
@@ -60,7 +63,7 @@ patiently() {
   shift
   until "$@"; do
     if [ "$SECONDS" -ge "$deadline" ]; then
-      echo "This machine takes no runs: $step still fails after 5 minutes." >&2
+      echo "$no_worker $step still fails after 5 minutes." >&2
       exit 1
     fi
     echo "This failed, so it runs again in 10 seconds: $step" >&2
@@ -93,12 +96,17 @@ ask() {
 
 # Has the firewall refuse the tests' user all connections to the service that hands
 # out this machine's role, which may read the secrets. A reboot takes the rule away.
-# A machine from an older image has no such user, and its tests run as this one,
-# which needs the role itself.
+# Where the mark isn't there, as on a machine from an older image, or names this
+# user, src/runner/worker.sh runs the tests as this one, which needs the role itself.
 refuse_role() {
   local user rule
   [ -e "$tests_mark" ] || return 0
   user=$(cat -- "$tests_mark" 2>&1) || { hidden "$user" >&2; return 1; }
+  if ! [[ $user =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+    echo "$tests_mark doesn't have the name of a user." >&2
+    return 1
+  fi
+  [ "$user" != "$(id -un)" ] || return 0
   rule=(OUTPUT --proto tcp --destination "$metadata_address" --match owner --uid-owner "$user" --jump REJECT)
   sudo iptables --check "${rule[@]}" > /dev/null 2>&1 < /dev/null || quietly sudo iptables --append "${rule[@]}"
 }
@@ -109,11 +117,11 @@ read_name() {
   session=$(fetch --fail --request PUT --header "X-aws-ec2-metadata-token-ttl-seconds: 300" "$metadata/api/token") || return 1
   ask tags/instance/Name || return 1
   if [ -z "$answer" ]; then
-    echo "This machine has no Name tag that it can read, so it starts no worker. Its launch template has to allow tags in the instance metadata." >&2
+    echo "This machine has no Name tag that it can read, so this script installs no worker. Its launch template has to allow tags in the instance metadata." >&2
     exit 1
   fi
   if ! [[ $answer =~ ^rent-[1-9][0-9]*$ ]]; then
-    echo "This machine's Name tag is \"$(printf %s "$answer" | plain)\", and not rent-<number>, so it starts no worker." >&2
+    echo "This machine's Name tag is \"$(printf %s "$answer" | plain)\", and not rent-<number>, so this script installs no worker." >&2
     exit 1
   fi
   name=$answer
@@ -177,7 +185,7 @@ main() {
   # The install of the worker tries this again, and fails when it still can't be done.
   quietly "$checkout/rent/end.sh" install || echo "This machine doesn't end itself, since its timer can't be set up." >&2
   user=$(id -un)
-  # As early as it can be, since a worker from an earlier boot starts by itself.
+  # As early as it can be: after a reboot, a worker from an earlier boot starts by itself, and doesn't wait for the rule.
   patiently "keeping the tests from this machine's AWS role" refuse_role
   patiently "reading its name and region from AWS" read_name
   patiently "reading its parameters from Parameter Store" read_parameters
@@ -185,7 +193,7 @@ main() {
   patiently "writing the workers' token" write_token
   patiently "updating hive" update_hive
   if ! quietly "$checkout/bin/hive" install worker "$dispatcher" "$user@$name"; then
-    echo "This machine takes no runs: its worker can't be installed." >&2
+    echo "$no_worker the install fails." >&2
     exit 1
   fi
   echo "The worker $user@$name is installed."
