@@ -339,7 +339,7 @@ const INSIDE_IMPORTING: [what: string, shared: string | null, own: string | null
   ["that come from its import", looking("other", "", "read"), null, () => [ONE_STEP], () => [], true],
   // Only as a factory is it told to put the key on a step inside.
   ["of its own, in a step with x-model, and takes only its worker from its import", null, looking("other", ", x-model: opus", "read"), () => [ONE_STEP], () => [NOT_ON_OUTER], true],
-  ["from the blueprint that its step extends", null, "blueprint: { worker: other, start: { to: look }, stages: { look: { extends: base/dead-code, to: end } } }\n", () => [ONE_STEP], () => [], true],
+  ["from the blueprint that its step extends", null, "blueprint: { worker: finder, start: { to: look }, stages: { look: { extends: base/dead-code, staffing: { foreman: other }, to: end } } }\n", () => [ONE_STEP], () => [], true],
   // What a routine imports is read as a factory.
   ["that come from its import, in a step with x-model", looking("other", ", x-model: opus", "read"), null, ofImport, ofImport, false],
 ];
@@ -419,6 +419,7 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has x-may in workerDefaults", "14",harnessEnd('model: "" }\n  x-may: read'), "factory.yaml workerDefaults: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
   ["names a router as the model in workerDefaults", "17", harnessEnd("model: router:base/cheap }"), "factory.yaml workerDefaults: its model is a router, which hive can't read yet"],
   ["has a worker that isn't selected and requires a repo that the import doesn't have", "23",(factory) => writeWorker(factory, "other", "requiredRepos: [{ owner: acme, name: web }]", "Theirs."), "workers/other: its requiredRepos has acme/web, which the factory's repositories doesn't have"],
+  ["has a worker that isn't selected and whose worker.md has no ---", "25", (factory) => { writeWorker(factory, "other", "", ""); writeFileSync(path.join(factory, "workers/other/worker.md"), "Theirs.\n"); }, "workers/other/worker.md: it must start with a line of --- and have a second one that ends its settings"],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
@@ -488,7 +489,7 @@ test("an import file that is deleted just before hive reads it is a problem of t
 const SAVED: [file: string, text: (sha: string) => string, has: (folder: string) => unknown, gives: unknown][] = [
   ["factory.yaml", () => extending().replace("Strict", "Stricter"), (folder) => readFactory(folder).name, "Stricter"],
   ["imports/base.yaml", (sha) => importing(sha), (folder) => readFactory(folder).steps.plan!.prompt, "Plan it."],
-  ["workers/auditor/worker.md", () => "Audit it twice.", (folder) => readFactory(folder).agents.auditor!.prompt, "Audit it twice."],
+  ["workers/auditor/worker.md", () => "---\n---\nAudit it twice.", (folder) => readFactory(folder).agents.auditor!.prompt, "Audit it twice."],
 ];
 for (const [file, text, has, gives] of SAVED) {
   test(`a factory whose ${file} is saved while hive expands it is expanded with that the next time`, (t) => {
@@ -620,9 +621,14 @@ const withoutMay = (keep?: string) => (factory: string) => {
   writeFileSync(file, text);
 };
 
-/** Each row is what a factory has beside its `extends`, the blueprint's worker that it then has, the worker of each stage whose worker isn't that one, and what is changed in the import first. */
-const REPLACED: [what: string, changes: object, main: string, others: Record<string, string>, shared?: (factory: string) => void][] = [
-  ["the blueprint's own worker", { workers: { foreman: "lead" } }, "lead", { review: "reviewer" }],
+/** Has the worker `name` that the factory imports from `base` come with another `role`, through one of its own that extends it. */
+function recast(folder: string, name: string, role: string): void {
+  writeWorker(folder, name, `extends: base/${name}\nworkerRole: ${role}`, "");
+}
+
+/** Each row is what a factory has beside its `extends`, the blueprint's worker that it then has, the worker of each stage whose worker isn't that one, what is changed in the import first, and the workers that the factory then selects, where the shared foreman isn't one of them. */
+const REPLACED: [what: string, changes: object, main: string, others: Record<string, string>, shared?: (factory: string) => void, selects?: string][] = [
+  ["the blueprint's own worker", { workers: { foreman: "lead" } }, "lead", { review: "reviewer" }, undefined, "reviewer"],
   ["another worker, by the alias of an import", { workers: { reviewer: "base/foreman" } }, "foreman", {}],
   ["a worker that staffing gave a stage to", { staffing: { review: "foreman" }, workers: { foreman: "lead" } }, "lead", {}],
   [
@@ -651,11 +657,15 @@ const REPLACED: [what: string, changes: object, main: string, others: Record<str
   ],
   ["each of two workers by the other", { workers: { foreman: "reviewer", reviewer: "foreman" } }, "reviewer", { review: "foreman" }],
 ];
-for (const [what, changes, main, others, shared] of REPLACED) {
+for (const [what, changes, main, others, shared, selects] of REPLACED) {
   test(`a factory whose workers replace ${what} expands to one with its workers so changed, and nothing else`, (t) => {
-    const { folder } = strictOf(t, shared);
+    const { folder, sha } = strictOf(t, shared);
     writeWorker(folder, "lead", "description: Leads.", "Lead.");
     const before = parse(readFileSync(path.join(expanded(folder), "factory.yaml"), "utf8")).blueprint;
+    if (main === "lead") writeWorker(folder, "lead", "description: Leads.\nworkerRole: foreman", "Lead.");
+    if (main === "reviewer") recast(folder, "reviewer", "foreman");
+    if (selects !== undefined) withImports(folder, { "base.yaml": importing(sha, "default", selects) });
+    else if (main !== "foreman") recast(folder, "foreman", "custom");
     writeFileSync(path.join(folder, "factory.yaml"), stringify({ ...parse(extending()), blueprint: { extends: "base/default", ...changes } }));
     const plain = expanded(folder);
     before.worker = main;
@@ -889,14 +899,14 @@ for (const [what, changes, differs, prompts, shared] of INNER) {
   });
 }
 
-/** Makes a factory in `folder`, or changes the one there, with the YAML `blueprint`, `files` by their paths, and `workers`. */
+/** Makes a factory in `folder`, or changes the one there, with the YAML `blueprint`, `files` by their paths, and `workers`, of which `lead` is a foreman. */
 function madeOf(folder: string, blueprint: string, files: Record<string, string>, workers: string[]): void {
   mkdirSync(folder, { recursive: true });
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
     writeFileSync(path.join(folder, file), text);
   }
-  for (const worker of workers) writeWorker(folder, worker, "description: Works.", `You are the ${worker}.`);
+  for (const worker of workers) writeWorker(folder, worker, `description: Works.${worker === "lead" ? "\nworkerRole: foreman" : ""}`, `You are the ${worker}.`);
   writeFileSync(path.join(folder, "factory.yaml"), extending().replace(/^blueprint.*$/m, () => blueprint));
 }
 
@@ -1382,7 +1392,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
   [
     "makes another worker the blueprint's own, and leaves the steps that change files with the one before",
     {
-      local: staffing("foreman: reviewer"),
+      local: (folder) => { recast(folder, "foreman", "custom"); recast(folder, "reviewer", "foreman"); staffing("foreman: reviewer")(folder); },
       problems: () => ["research", "fast", "plan", "build", "qa", "pr"].map((stage) => `factory.yaml ${stage}: its x-may can only be read for a step of foreman, since only reviewer, the blueprint's worker, may change files`),
     },
   ],
@@ -1530,7 +1540,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
   [
     "has a step that extends a blueprint whose steps change files",
     {
-      local: stepping("look: { extends: base/default, to: end }", "reviewer"),
+      local: (folder) => { recast(folder, "foreman", "custom"); recast(folder, "reviewer", "foreman"); stepping("look: { extends: base/default, to: end }", "reviewer")(folder); },
       problems: () => ["research", "fast", "plan", "build", "qa", "pr"].map((stage) => `factory.yaml ${stage}: its x-may can only be read for a step of foreman, since only reviewer, the blueprint's worker, may change files`),
     },
   ],
@@ -1632,6 +1642,13 @@ const WRONG: [what: string, wrong: Wrong][] = [
     },
   ],
   // The result, which hive's own rules are checked on.
+  [
+    "puts its own foreman in the place of the shared one, and still selects that",
+    {
+      local: (folder) => { writeWorker(folder, "lead", "workerRole: foreman", "Lead."); replacing("foreman: lead")(folder); },
+      problems: () => ["factory.yaml: it has 2 foremen, foreman and lead, and can have only one"],
+    },
+  ],
   ["doesn't select a worker that a step needs", { local: imports("default", "foreman"), problems: () => ["factory.yaml review: there is no agent reviewer in workers/"] }],
   ...["workers/reviewer/worker.md", "factory.yaml"].map((file): [string, Wrong] => [`imports a prompt that is ${file}`, { shared: planIs(file), problems: () => inPlace(file) }]),
   ...["Workers/other/worker.md", "worker\u{17F}/other/worker.md"].map((file): [string, Wrong] => [
@@ -2075,10 +2092,11 @@ const CHAINS: [what: string, change: (factory: string) => void, workers: string,
   ],
   [
     "staffing.foreman",
-    (factory) => { writeWorker(factory, "lead", "description: Leads.", "Lead."); staffing("foreman: lead, build: lead")(factory); },
+    (factory) => { writeWorker(factory, "lead", "description: Leads.\nworkerRole: foreman", "Lead."); recast(factory, "foreman", "custom"); staffing("foreman: lead, build: lead")(factory); },
     "foreman, reviewer, lead",
     (theirs) => {
-      theirs.agents.lead = { name: "lead", description: "Leads.", prompt: "Lead.", model: "", effort: "", role: "custom" };
+      theirs.agents.lead = { name: "lead", description: "Leads.", prompt: "Lead.", model: "", effort: "", role: "foreman" };
+      theirs.agents.foreman!.role = "custom";
       theirs.mainAgent = "lead";
       for (const step of Object.values(theirs.steps)) if (step.name !== "build") step.may = "read"; // As a step with no x-may is, unless it is of the blueprint's worker.
       theirs.steps.build!.agent = "lead";
@@ -2087,11 +2105,12 @@ const CHAINS: [what: string, change: (factory: string) => void, workers: string,
   ],
   [
     "workers",
-    (factory) => { writeWorker(factory, "lead", "description: Leads.", "Lead."); replacing("foreman: lead")(factory); },
+    // It has two foremen itself, and only one of them is selected.
+    (factory) => { writeWorker(factory, "lead", "description: Leads.\nworkerRole: foreman", "Lead."); replacing("foreman: lead")(factory); },
     "lead, reviewer",
     (theirs) => {
       delete theirs.agents.foreman;
-      theirs.agents.lead = { name: "lead", description: "Leads.", prompt: "Lead.", model: "", effort: "", role: "custom" };
+      theirs.agents.lead = { name: "lead", description: "Leads.", prompt: "Lead.", model: "", effort: "", role: "foreman" };
       theirs.mainAgent = "lead";
       for (const step of Object.values(theirs.steps)) if (step.agent === "foreman") step.agent = "lead";
     },
@@ -2116,6 +2135,29 @@ for (const [what, change, workers, differs, innermost] of CHAINS) {
     assert.doesNotMatch(readFileSync(path.join(plain, "factory.yaml"), "utf8"), /\b(extends|staffing|workers|gateOverrides|params):/);
   });
 }
+
+test("a factory with two foremen can be imported, also from its record, and is refused as a card's own, with the record of that import and without it", (t) => {
+  const twoForemen = (factory: string) => { writeWorker(factory, "lead", "workerRole: foreman", "Lead."); replacing("foreman: lead")(factory); };
+  const { folder, first, second } = chainOf(t, twoForemen, "lead, reviewer");
+  const plain = expanded(folder);
+  const another = over(path.join(tempFolder(t), "another"), second, "strict", "lead, reviewer");
+  swap(another, "factory.yaml", "name: Strict", "name: Another"); // So that it has no record itself, and its import is read from the one that it has.
+  assert.deepEqual(readFactory(expanded(another)), { ...readFactory(plain), name: "Another" });
+
+  const own = strict(path.join(tempFolder(t), "strict"), first);
+  twoForemen(own);
+  const refused = () => assert.throws(() => expanded(own), (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.deepEqual(error.problems, ["factory.yaml: it has 2 foremen, foreman and lead, and can have only one"]);
+    return true;
+  });
+  refused();
+  const all = path.dirname(plain);
+  const folders = kept();
+  for (const name of readdirSync(all).filter((name) => name.endsWith(".json"))) rmSync(path.join(all, name));
+  refused();
+  assert.deepEqual(kept(), folders, "it came to the folder that was kept for the import");
+});
 
 /** Each row is which of the values of a routine's keys count, the keys at the top of the imported factory and of the outer one, and those that the outer one expands to. The innermost has x-pulls: 3, x-uses: 2 and another tool's x-warp. */
 const KEYS: [what: string, middle: string[], outer: string[], gives: object][] = [
@@ -2325,13 +2367,13 @@ const PRINTED: [key: string, name: string, settings: string, change: (folder: st
   [
     "staffing.foreman",
     "lead",
-    "description: Leads.",
-    staffing("foreman: lead, build: lead"),
+    "description: Leads.\nworkerRole: foreman",
+    (folder) => { recast(folder, "foreman", "custom"); staffing("foreman: lead, build: lead")(folder); },
     "lead",
     { research: "foreman", fast: "foreman", plan: "foreman", review: "reviewer", qa: "foreman", pr: "foreman" },
     withoutMay("build"),
   ],
-  ["workers", "lead", "description: Leads.", replacing("foreman: lead"), "lead", { review: "reviewer" }],
+  ["workers", "lead", "description: Leads.\nworkerRole: foreman", (folder) => { recast(folder, "foreman", "custom"); replacing("foreman: lead")(folder); }, "lead", { review: "reviewer" }],
 ];
 for (const [key, name, settings, change, main, others, shared] of PRINTED) {
   test(`hive expand prints the worker that ${key} names in each of its places, and neither extends nor ${key}`, (t) => {
@@ -2438,8 +2480,9 @@ test("hive expand and hive imports print for a routine what they print for a fac
     withKeys("x-pulls: 3")(routine);
     swap(routine, "factory.yaml", "to: end", "gates: { ok: { prompt: OK?, outputs: A yes. } }\n      to: end");
   });
-  writeWorker(folder, "my-finder", "extends: base/finder\ndescription: Finds less.", "Leave out the tests.");
-  writeWorker(folder, "lead", "description: Leads.", "You lead.");
+  writeWorker(folder, "my-finder", "extends: base/finder\ndescription: Finds less.\nworkerRole: custom", "Leave out the tests.");
+  recast(folder, "finder", "custom");
+  writeWorker(folder, "lead", "description: Leads.\nworkerRole: foreman", "You lead.");
   blueprint("base/dead-code", ", staffing: { find: my-finder }, workers: { finder: lead }, gateOverrides: { find: { ok: null } }")(folder);
   const { status, stdout, stderr } = hive(folder, "expand", folder);
   assert.deepEqual([status, stderr], [0, ""]);

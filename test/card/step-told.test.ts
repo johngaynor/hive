@@ -188,14 +188,14 @@ const declared = (where: string) => `${where} begins.\n\n${where} by default.\n\
 function declare(folder: string): void {
   writeFileSync(path.join(folder, "stages/plan.md"), declaring("The file"));
   swap(folder, "factory.yaml", "{ file: stages/build.md }", JSON.stringify(declaring("The spec")));
-  writeWorker(folder, "foreman", "description: Does it.", declaring("The worker"));
+  writeWorker(folder, "foreman", "description: Does it.\nworkerRole: foreman", declaring("The worker"));
 }
 
 /** Runs a routine of one step with `prompt`, in YAML, in a file or not, and a worker that declares parameters. */
 async function runDeclaring(t: TestContext, prompt: string): Promise<void> {
   const folder = tempFolder(t);
   writeFileSync(path.join(folder, "look.md"), declaring("The file"));
-  writeWorker(folder, "one", "description: Looks.", declaring("The worker"));
+  writeWorker(folder, "one", "description: Looks.\nworkerRole: foreman", declaring("The worker"));
   writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: Look\nrepositories: []\nworkerDefaults: { model: opus }\nblueprint: { worker: one, start: { to: look }, stages: { look: { worker: one, prompt: ${prompt}, to: end } } }\n`);
   await runRoutine(folder, clonedRepo(t).checkout);
 }

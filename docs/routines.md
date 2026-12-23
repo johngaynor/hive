@@ -241,7 +241,16 @@ blueprint:
 ```
 
 - **The `blueprint` has one step,** which the agent does. hive refuses a routine with none or more than one, or whose step has a gate, `x-web`, `x-may` or [steps inside it](the-factory-spec.md#steps-inside-a-step). It also refuses one whose step has `x-services`, `x-keep-services`, `x-tests` or `x-findings`, or whose start has an edge with `x-label`, whatever the value, also `none` or `false`. Only a card's factory has a use for those, and they do nothing in a routine, as the problem says: `factory.yaml judge: it has x-services, which does nothing in a routine`. A routine that imports something, or that has a skill, an automation or [a file that hive only checks](the-factory-spec.md#files-that-hive-only-checks) in its own folder, can be told [another problem first](#a-routine-that-extends-an-import).
-- **`workers/judge/worker.md`** says who the agent is, as in a factory.
+- **`workers/judge/worker.md`** says who the agent is, as in a factory. The routine's one worker has `workerRole: foreman`, since hive refuses a routine without [exactly one foreman, which is its blueprint's `worker`](the-factory-spec.md#the-foreman):
+
+  ```markdown
+  ---
+  description: Runs a repo's tests several times, and finds the tests that are flaky.
+  workerRole: foreman
+  ---
+  You find flaky tests.
+  ```
+
 - **`stages/judge.md`** says how many times to run the tests, what to look for in the runs, and what the report is to have. Nothing in `src/` knows that. To have `flaky-tests` make 3 runs, change each 10 there, also in the command that waits for the last run. Runs in the background can go on at once, and those in the foreground go one after another. A prompt can also ask for no runs, and the report then starts with a line that says there were none. The key `x-test-runs`, which once said how many, is refused.
 - **`x-card`** is hive's own key, with the label of a card. The agent then gives a card beside its report, with a title and a text, or none when there is nothing to do. `stages/judge.md` says what the card is to have. Leave the key out for a routine that gives only a report. A step of a factory can have it too, as the default factory's [pr step](the-default-factory.md#the-default-factory) does. Its agent can then give up to 20 cards beside what it asks you, each for a test that failed, and hive puts each [in an issue](#where-the-pr-steps-cards-go) where `issues` in `hive.yaml` says, or else adds them to the end of the hand-off with the label to give them.
 - **`x-subagents: true`** on the step lets the agent start [subagents](step-keys.md#letting-a-step-start-subagents), as it does on a factory's step, and as [`doc-promises`](#routines) and `dead-code` have it. They can do no more than the agent: only read, and run `hive test`. With `false`, or without the key, the agent can start none, and hive refuses a routine where it is anything else.
@@ -276,6 +285,15 @@ source: johngaynor/hive@ada0fbce78d3732fafb0692125667d616f65689a
 path: routines/dead-code
 blueprints: { include: [dead-code] }
 workers: { include: [finder] }
+```
+
+At that commit, `finder` isn't yet [the foreman that a routine needs](the-factory-spec.md#the-foreman). So `routines/my-dead-code/workers/finder/worker.md` makes it one. An import of a commit whose `finder` has `workerRole: foreman` needs no such file:
+
+```markdown
+---
+extends: base/finder
+workerRole: foreman
+---
 ```
 
 - **The step comes as the import has it,** with its prompt file and hive's own keys on it, such as `x-model`, `x-card` and `x-subagents`. The routine goes by the name of its own folder, as in `hive do my-dead-code`, and so do its report and its card.
