@@ -4,8 +4,7 @@
 // imports nothing of Herdr's, so that the tests can run it. factory-chart.js draws.
 //
 // It is made from the factory's graph alone, as hive gives it, so it can't
-// differ from what runs the cards. It also says which running cards are on
-// which step, and the boxes get a row for them only when there are any.
+// differ from what runs the cards.
 
 const END = "end";
 const START = "start";
@@ -17,8 +16,6 @@ const BOX_W = 176;
 const BOX_H = 92;
 /** How much higher a box is for each chip on it. */
 const CHIP_H = 20;
-/** How much higher each box is for its row of cards, when the factory has any. */
-export const CARD_H = 22;
 /** Between the columns, where the words of straight edges go, and between the boxes of a column. */
 const GAP = 200;
 const ROW_GAP = 28;
@@ -49,14 +46,12 @@ const MOST_LANES = 3;
  * edge's `to` is "end" for the end. A back edge is one to a step already on the
  * path, found by a walk from the starts in their order, each step's edges in
  * theirs. When a step has one to itself, or the back edges would need more than
- * 3 lanes, they are `chips` on their steps, and not among `edges`. With
- * `cards`, each box has room for a row of cards, and all else is where it was.
+ * 3 lanes, they are `chips` on their steps, and not among `edges`.
  *
  * @param {{ steps: { name: string }[], starts: { step: string, label?: string }[], edges: { from: string, to: string, label?: string, when?: string }[] }} graph
- * @param {{ cards?: boolean }} [options]
  * @returns {{ boxes: Box[], start: { column: number } & Place, end: { column: number } & Place, edges: Edge[], chips: Record<string, Chip[]> | null, width: number, height: number }}
  */
-export function layoutOf({ steps, starts, edges }, { cards = false } = {}) {
+export function layoutOf({ steps, starts, edges }) {
   const back = backEdges(steps, starts, edges);
   const forward = edges.filter((edge) => !back.has(edge));
   const columns = columnsOf(steps, forward);
@@ -84,7 +79,7 @@ export function layoutOf({ steps, starts, edges }, { cards = false } = {}) {
 
   // The boxes, each column's in the factory's order.
   const most = chips === null ? 0 : Math.max(0, ...Object.values(chips).map((each) => each.length));
-  const boxH = BOX_H + most * CHIP_H + (cards ? CARD_H : 0);
+  const boxH = BOX_H + most * CHIP_H;
   const top = PAD + (overCount === 0 ? 0 : WORDS + overCount * LANE);
   const left = (c) => (c === 0 ? PAD : PAD + MARK + GAP + (c - 1) * (BOX_W + GAP));
   const rows = new Map();
@@ -143,30 +138,6 @@ export function layoutOf({ steps, starts, edges }, { cards = false } = {}) {
     });
   }
   return { boxes, start, end, edges: drawn, chips, width: end.x + end.w + PAD, height: bottom + underCount * LANE + PAD };
-}
-
-/**
- * The cards on each step of the factory whose folder is `folder`, by the
- * step's name, each step's in the order of `cards`. A card is on one only when
- * its run goes through that folder and the step it stands on is among `steps`,
- * so one with no run, of another folder, or past all its steps is on none. A
- * step with no card isn't there. The step is told by its name, since a card's
- * steps leave out those that only a label it doesn't have leads to.
- *
- * @template {{ factory: string | null, steps: string[], at: number }} C
- * @param {C[]} cards
- * @param {string} folder
- * @param {string[]} steps
- * @returns {Record<string, C[]>}
- */
-export function cardsOnSteps(cards, folder, steps) {
-  /** @type {Record<string, C[]>} */
-  const on = {};
-  for (const card of cards) {
-    const step = card.steps[card.at];
-    if (card.factory === folder && step !== undefined && steps.includes(step)) (on[step] ??= []).push(card);
-  }
-  return on;
 }
 
 /** The edges that go to a step on the path from the start, by a walk from each start in order, and each step's edges in theirs. Steps no start reaches are walked from after, in the factory's order. */
