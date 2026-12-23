@@ -647,9 +647,9 @@ export function factoryOf(checkout: string): string {
   return folder;
 }
 
-/** The folder of the factory that `factory` of the space in `space` names, for its repos that `repo-factories` doesn't name. It throws as factoryOf does for one of those, but for what spaceOf throws, and not for a repo that the factory isn't for. */
-export function factoryOfSpace(space: string): string {
-  return usable(factoryIn(space)).folder;
+/** The folder of the factory that `factory` of the space in `space` names, for its repos that `repo-factories` doesn't name, and the repos that the factory is for, as whyNotFor takes them. It throws as factoryOf does for one of those, but for what spaceOf throws, and not for a repo that the factory isn't for. */
+export function factoryOfSpace(space: string): { folder: string; repos: string[] } {
+  return usable(factoryIn(space));
 }
 
 /** The folder of a factory that a space names, and the repos that it is for. It throws when the factory can't be used, and says so when it is the space's own. */
