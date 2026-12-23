@@ -146,6 +146,12 @@ const FROM_IMPORT: [what: string, change: { shared?: (routine: string) => void; 
   ["a gate from its import", { shared: ending("to: end\n      gates: { ok: { prompt: OK?, outputs: A yes. } }") }, "factory.yaml find: it has a gate, and no one is asked anything in a routine"],
   ["x-web from its import", { shared: ending("to: end\n      x-web: true") }, "factory.yaml find: it has x-web, and a routine's agent can't use the web"],
   ["x-may from its import", { shared: ending("to: end\n      x-may: read") }, "factory.yaml find: it has x-may, and what a routine's agent may do is fixed"],
+  ["x-services from its import", { shared: ending("to: end\n      x-services: none") }, "factory.yaml find: it has x-services, which does nothing in a routine"],
+  [
+    "x-label on an edge of the start from its import",
+    { shared: (routine) => swap(routine, "factory.yaml", "to: find", "to: [{ stage: find, when: Labelled., x-label: Flow/find }, { stage: find, when: Any other. }]") },
+    "factory.yaml start: its edge to find has x-label, which does nothing in a routine",
+  ],
   ["a blueprint that its import doesn't select", { own: (folder) => swap(folder, "factory.yaml", "base/dead-code", "base/other") }, "factory.yaml blueprint: it extends base/other, and imports/base.yaml doesn't select the blueprint other"],
   ["a worker that extends one that its import doesn't select", { own: (folder) => writeWorker(folder, "mine", "extends: base/other", "") }, "workers/mine: it extends base/other, and imports/base.yaml doesn't select the worker other"],
   ["an x-pulls of its own that hive can't take", { own: topped("x-pulls: 0") }, "factory.yaml: its x-pulls must be a whole number from 1 to 1000"],

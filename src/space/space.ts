@@ -22,8 +22,8 @@ import { parse } from "yaml";
 import { HiveError, saidBy } from "../error.ts";
 import { parseDesigns } from "../repo/design.ts";
 import type { Designs } from "../repo/design.ts";
-import { expanded } from "../factory/expand.ts";
-import { FactoryError, graphOf, readFactory } from "../factory/factory.ts";
+import { readForCards } from "../factory/expand.ts";
+import { FactoryError, graphOf } from "../factory/factory.ts";
 import type { FactoryGraph } from "../factory/factory.ts";
 import { checkoutOf, git } from "../git/git.ts";
 import { worktreesOf } from "../git/worktree.ts";
@@ -590,7 +590,7 @@ export function factoryOfSpace(space: string): string {
 /** The folder of a factory that a space names. It throws when the factory can't be used, and says so when it is the space's own. */
 function usableFolder({ name, folder, own }: ResolvedFactory): string {
   try {
-    readFactory(expanded(folder));
+    readForCards(folder);
   } catch (error) {
     if (own && error instanceof FactoryError) throw new HiveError(`The factory ${name} that the space names is the space's own, and hive uses none of its own in its place.\n${error.message}`);
     throw error;
@@ -663,7 +663,7 @@ export function listSpaces(): SpaceListing[] {
       const entry: FactoryListing = { name, whose, folder, called: whoseFactory(folder), used: named.uses?.folder === folder };
       if (whose === "space" && shipped.includes(name)) entry.hides = true;
       try {
-        entry.graph = graphOf(readFactory(expanded(folder)));
+        entry.graph = graphOf(readForCards(folder).factory);
       } catch (error) {
         if (!(error instanceof FactoryError)) throw error;
         entry.problems = error.problems;
