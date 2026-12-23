@@ -259,6 +259,19 @@ test("a click on a row of the Fleet tile picks its machine: that row alone is ma
   assert.deepEqual([words(pane())[0], marked()], ["pick-rent:foreground", ["fleet-rented-0:selected"]], "the dispatcher can say again");
 });
 
+test("a filter of the Fleet tile that leaves out the picked machine keeps it in the pane, which is drawn again as its time goes by", async (t) => {
+  const RENT = row("you@hidden-rent", "busy", { text: "e-card · build", since: NOW, ...rented(0.17) });
+  const { draw, pick, tick } = await fleet(t, says([row("this Mac", "idle"), RENT]));
+  draw().ids.get("fleet-rented-0").click({}, context());
+  pick("Idle");
+  const now = draw();
+  assert.ok(!now.ids.has("fleet-rented-0"), "the filter leaves it out");
+  assert.equal(words(now.ids.get("fleet-picked"))[0], "hidden-rent:foreground");
+  assert.equal(tick(), 0, "no time has changed");
+  t.mock.timers.setTime(NOW + MINUTE);
+  assert.equal(tick(), 1);
+});
+
 /** What Herdr kept from its last run. */
 const OLD = { "hive-machines": [row("mini-0", "busy")], "hive-standing": { problem: "It was long ago." } };
 /** Each row is how tests.ts ended, or null before it has, what the tile then says after its title, and what of it is a problem. */

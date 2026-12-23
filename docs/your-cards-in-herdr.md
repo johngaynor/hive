@@ -39,7 +39,7 @@ Click a row to pick its machine. The row is then marked, and the pane at the rig
 - **Kind,** `rented` or `yours`.
 - **Up,** only for a rented one: for how long it has been up, what it has cost in that time, and its price, such as `52m · $0.15 so far at $0.17 an hour`. One that isn't connected has only its price, such as `$0.17 an hour`.
 
-Point at a line that is cut short for the whole of it. With no machine picked, or once the picked one is no longer listed, the pane says `Pick a machine.` Your pick lasts while Herdr runs, so a machine that comes back is picked again.
+Point at a line that is cut short for the whole of it. A filter that leaves your picked machine out of the list doesn't change the pane, which goes on showing it. With no machine picked, or once the picked one is no longer listed, the pane says `Pick a machine.` Your pick lasts while Herdr runs, so a machine that comes back is picked again.
 
 Fleet goes by what the tile Test runs reads every 2 seconds, also while Compute shows. Before the first read it says `Looking…`, and when the dispatcher can't say how its machines stand, it says why, in red. With no dispatcher it has only your Mac, and says that none is running and how to have other machines run tests. When the file with the prices can't be read, a rented machine that isn't connected shows under Yours. So does one that you gave back, as Lost, for as long as the dispatcher still lists it, since it has no price any more.
 

@@ -58,6 +58,8 @@ function pickMachine(name, cx) {
 
 /** What the tile shows now, with the filter that is picked. */
 const fleetNow = () => fleetOf(machines(), hereName(), Date.now(), picked);
+/** What the pane shows now, or null with no picked machine. The filter doesn't change it. */
+const paneNow = () => pickedOf(machines(), pickedMachine, hereName(), Date.now());
 
 export class FleetTile {
   /** The times that were last drawn. */
@@ -70,21 +72,22 @@ export class FleetTile {
 
   look(cx) {
     if (v3View() !== "compute" || window()?.visible === false) return;
-    if (timesOf(fleetNow()) !== this.drawn) cx.notify(); // A redraw draws the whole window again.
+    if (timesOf(fleetNow(), paneNow()) !== this.drawn) cx.notify(); // A redraw draws the whole window again.
   }
 
   draw(t) {
     const fleet = fleetNow();
-    this.drawn = timesOf(fleet);
+    const its = paneNow();
+    this.drawn = timesOf(fleet, its);
     return tile(t, standing(), fleet, picked, (filter, cx) => {
       picked = filter;
       cx.notify();
-    }, pickedOf(machines(), pickedMachine, hereName(), Date.now()));
+    }, its);
   }
 }
 
-/** All in the rows that changes as time goes by. The pane has no other time than its machine's row. */
-const timesOf = ({ sections }) => JSON.stringify(sections.map(({ rows }) => rows.map(({ runs, up }) => [runs, up])));
+/** All in the rows and the pane that changes as time goes by. The pane's machine can be one that the filter leaves out of the rows. */
+const timesOf = ({ sections }, its) => JSON.stringify([sections.map(({ rows }) => rows.map(({ runs, up }) => [runs, up])), its?.lines]);
 
 /** The tile, for how the dispatcher stands, as `standing` of tests.js has it, what fleetOf gives for the filter `shows`, and what pickedOf gives. A click on a filter gives it to `pick`. */
 function tile(t, stands, { counts, filters, sections }, shows, pick, its) {
