@@ -626,7 +626,7 @@ function designsSection(t, id, { designs, designsProblem }, edit) {
     .when(designsProblem !== undefined && edit.look?.design !== undefined, (el) => el.child(lookPart(t, `${id}-look`, edit)));
 }
 
-/** A design: its kind, the box for its link, which says the whole link that the space names for it when hovered, if there is one, with Set beside it, when its files were saved from there, if they were, and at its end Remove when it has a link, and under it why they can't be read, when they can't, the line after its link was set or taken out, and the look at it, with the id `lookId`. It takes no click but on the box, Set and Remove. Those two take none while the buttons wait, nor does Set while it has nothing to set. */
+/** A design: its kind, the box for its link, which says the whole link that the space names for it when hovered, if there is one, with Set beside it, on a second line, since the tile is too narrow for one, when its files were saved from there, if they were, and at that line's end Remove when it has a link, and under them why they can't be read, when they can't, the line after its link was set or taken out, and the look at it, with the id `lookId`. It takes no click but on the box, Set and Remove. Those two take none while the buttons wait, nor does Set while it has nothing to set. */
 function designRow(t, id, { kind, link, saved, problem }, lookId, edit) {
   const { waits, linkBoxes, setLink, takeOut } = edit;
   const box = linkBoxes[kind];
@@ -640,10 +640,11 @@ function designRow(t, id, { kind, link, saved, problem }, lookId, edit) {
     .child(h_flex().w_full().gap(ROW_GAP).items_center()
       .child(div().id(`${id}-kind`).flex_none().w(KIND_WIDTH).text_size(13).text_color(t.muted).child(kind))
       .child(field(t, `${id}-box`, box).when(link !== undefined, (el) => el.tooltip(link)))
-      .child(button(t, `${id}-set`, "Set", { busy: false }, sets ? (cx) => setLink(kind, cx) : undefined))
+      .child(button(t, `${id}-set`, "Set", { busy: false }, sets ? (cx) => setLink(kind, cx) : undefined)))
+    .child(h_flex().w_full().pl(KIND_WIDTH + ROW_GAP).gap(ROW_GAP).items_center()
       .child(problem === undefined
-        ? div().id(`${id}-state`).flex_none().text_size(12).text_color(t.dim).child(state)
-        : div().id(`${id}-unreadable`).flex_none().text_size(12).font_semibold().text_color(t.ansi1).child("Can't be read"))
+        ? div().id(`${id}-state`).flex_1().min_w(0).text_size(12).text_color(t.dim).child(state)
+        : div().id(`${id}-unreadable`).flex_1().min_w(0).text_size(12).font_semibold().text_color(t.ansi1).child("Can't be read"))
       .when(link !== undefined, (el) => el.child(button(t, `${id}-remove`, "Remove", { busy: false }, waits ? undefined : (cx) => takeOut(kind, cx)))))
     .when(problem !== undefined, (el) => el.child(div().id(`${id}-problem`).pl(KIND_WIDTH + ROW_GAP).text_size(11).text_color(t.ansi1).child(`- ${problem}`)))
     .children(under.map((part) => div().w_full().pl(KIND_WIDTH + ROW_GAP).pb(4).child(part)));

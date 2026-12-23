@@ -338,14 +338,16 @@ const told = (space: string, label: string | null, more: object = {}) => ({ "hiv
 const layoutOf = (name: string) => JSON.parse(readFileSync(path.join(import.meta.dirname, "../..", `herdr/layouts/${name}.json`), "utf8"));
 /** Has V3 show a view, as a click on it in the switch does. It is there once `tile` was called. */
 let showView: (view: string) => void;
+/** Does what Herdr is asked to do, which is to show another view of V3. */
+const herdrDoes = (what: string, asked: { child: string }) => {
+  if (what === "layout.select") world.layout.children[0].children.find(({ id }: { id: string }) => id === "v3-views").active = asked.child;
+};
 
 /** The tile in V3's Settings, in Herdr's space s1, with what `more` changes of the world. What it says is without its title. */
 async function tile(more: object = {}) {
   fakeHerdr();
   newWorld({ layout: layoutOf("hive-v3"), spaces: [herdrSpace("s1")], kept: told("s1", "Space/acme"), ...more });
-  world.answer = (what: string, asked: { child: string }) => {
-    if (what === "layout.select") world.layout.children[0].children.find(({ id }: { id: string }) => id === "v3-views").active = asked.child;
-  };
+  world.answer = herdrDoes;
   await import("../../herdr/mods/hive/agents.js"); // First, as main.js has it, since it and dashboard.js import each other.
   const { SettingsSpaceTile }: any = await import("../../herdr/mods/hive/settings-space-tile.js");
   ({ pickV3View: showView } = (await import("../../herdr/mods/hive/v3-view.js")) as any);
@@ -455,6 +457,27 @@ test("a design's link in the Space tile is in its box and whole when that is hov
   const row = ids.get("space-design-system");
   assert.deepEqual(["click" in row, "hover" in row], [false, false]);
 });
+
+/** Each row is how a design stands, what space.ts prints of it, and what the second line of its row says. */
+const SECOND_LINES: [what: string, design: object, texts: string[]][] = [
+  ["saved", { link: LINK, saved: "2026-12-19 16:46 UTC" }, ["Saved 2026-12-19 16:46 UTC", "Remove"]],
+  ["not saved", { link: LINK }, ["Not saved", "Remove"]],
+  ["not named", {}, ["None named"]],
+  ["not readable", { link: LINK, problem: "EACCES" }, ["Can't be read", "Remove"]],
+];
+for (const [what, design, texts] of SECOND_LINES) {
+  test(`the row of a design that is ${what} is in two lines, each with one part that gives way, so that a tile a quarter of the window wide cuts off no button`, async () => {
+    const { see, answer } = await tile();
+    see();
+    await answer(says({ space: { ...ACME.space, designs: [{ kind: "system", ...design }, { kind: "prototypes" }] } }));
+    const { ids } = see();
+    const lines = ids.get("space-design-system").kids.slice(0, 2);
+    assert.deepEqual(lines.map((line: any) => drawn(line).texts.map(({ text }) => text)), [["system", "Set"], texts]);
+    const givesWay = lines.map((line: any) => line.kids.filter((part: any) => "grows" in part && part.leastWide === 0));
+    assert.deepEqual(givesWay.map((parts: any[]) => parts.map(({ elementId }) => elementId)), [["space-design-system-box"], [what === "not readable" ? "space-design-system-unreadable" : "space-design-system-state"]]);
+    assert.ok(!("cut" in givesWay[1][0]), "the state wraps, so all of it can be read");
+  });
+}
 
 /** What space.ts prints of the space `name` with these links, or of one whose designs can't be used. */
 const linking = (system: string | undefined, prototypes: string | undefined, name = "acme") => says({ space: { ...ACME.space, name, designs: [{ kind: "system", link: system }, { kind: "prototypes", link: prototypes }] } });
@@ -584,7 +607,7 @@ test("an answer that comes after you went to another Herdr space isn't shown the
   assert.deepEqual(texts(), ["This folder is in no hive space.", "New space…"]);
 });
 
-test("the Space tile reads every 5 seconds, but not while another view of V3 or Vibe shows or the window can't be seen", async () => {
+test("the Space tile reads every 5 seconds, but not while the window can't be seen", async () => {
   const { texts, answer, tick, start } = await tile();
   assert.deepEqual(start.timers.map(({ ms }: { ms: number }) => ms), [5000, 440], "the second is for the square of a button at work");
   texts();
@@ -596,13 +619,50 @@ test("the Space tile reads every 5 seconds, but not while another view of V3 or 
   assert.equal(world.asked.length, 2);
   world.visible = false;
   tick();
+  assert.equal(world.asked.length, 2);
   world.visible = true;
-  for (const leave of [() => showView("overview"), () => showView("compute"), () => (world.layout = layoutOf("hive"))]) {
-    leave();
-    texts(); // Herdr may draw it while it doesn't show.
-    tick();
-    assert.equal(world.asked.length, 2);
+  tick();
+  assert.equal(world.asked.length, 3);
+});
+
+const toVibe = () => void (world.layout = layoutOf("hive"));
+/** Each row is what shows in place of Settings, how you go there, and how you come back. Settings is still the chosen view while Vibe is on. */
+const ELSEWHERE: [what: string, leave: () => void, back: () => void][] = [
+  ["Overview", () => showView("overview"), () => showView("settings")],
+  ["Compute", () => showView("compute"), () => showView("settings")],
+  ["Vibe", toVibe, () => ((world.layout = layoutOf("hive-v3")), showView("settings"))],
+];
+for (const [what, leave, back] of ELSEWHERE) {
+  for (const drawnThere of [true, false]) {
+    test(`the Space tile stops reading once ${what} shows in place of Settings, ${drawnThere ? "also when Herdr draws it there" : "with no draw of it there"}, and reads at once when Settings shows again`, async () => {
+      const it = await choosing();
+      it.tick();
+      assert.equal(it.reads(), 2, "Settings shows");
+      await it.endLast(using("default"));
+      leave();
+      if (drawnThere) it.see();
+      it.tick();
+      it.tick();
+      assert.equal(it.reads(), 2);
+      back();
+      it.see();
+      assert.equal(it.reads(), 3);
+    });
   }
+}
+
+test("the Space tile reads at once when Settings shows, also when it was drawn after the click on Settings and before Herdr had switched to it", async () => {
+  const it = await choosing();
+  showView("compute");
+  it.see();
+  world.answer = null; // Herdr hasn't switched yet.
+  showView("settings");
+  const [what, asked] = world.runs.at(-1);
+  it.see();
+  assert.equal(it.reads(), 1);
+  herdrDoes(what, asked);
+  it.see();
+  assert.equal(it.reads(), 2);
 });
 
 test("the Space tile reads once at once each time Settings comes to show, also when you were away only between two looks at it, which closes an open look too", async () => {
@@ -1015,6 +1075,12 @@ test("while a change is applied in the Space tile, no button of the factories, t
   world.visible = false;
   assert.equal(blink(), 0);
   world.visible = true;
+  for (const [what, leave, back] of ELSEWHERE) {
+    leave();
+    assert.equal(blink(), 0, what);
+    back();
+    assert.equal(blink(), 1, `back from ${what}`);
+  }
   await it.endLast(change("hive:docs", true));
   assert.equal(blink(), 0);
 });
@@ -1542,6 +1608,12 @@ test("the square of a button at work blinks only while repo.ts runs and the tile
   world.visible = false;
   assert.equal(blink(), 0);
   world.visible = true;
+  for (const [what, leave, back] of ELSEWHERE) {
+    leave();
+    assert.equal(blink(), 0, what);
+    back();
+    assert.equal(blink(), 1, `back from ${what}`);
+  }
   await it.answer(says(WOULD));
   assert.equal(blink(), 0);
 });
