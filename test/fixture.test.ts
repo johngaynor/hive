@@ -24,7 +24,7 @@ const NAMES_SHIPPED: Record<string, string> = {
   "fixture.test.ts": "this check itself",
   "herdr/all-spaces.test.ts": "what the panel says of a space that names hive's factory",
   "herdr/factory-tile.test.ts": "what the Factory tile says of a made-up space that uses hive's factory",
-  "herdr/flow.test.ts":"a path that is only an example",
+  "herdr/flow.test.ts": "a path that is only an example",
   "herdr/space-tab.test.ts": "what the Space tile says of a made-up space that uses hive's factory",
   "herdr/used.test.ts":"what the Factories tab says of a made-up space that uses hive's factory",
   "routine/routine-start.test.ts": "a routine's card, which goes through the factory that its space names",
