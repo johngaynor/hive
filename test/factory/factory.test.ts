@@ -1105,6 +1105,8 @@ for (const [what, make, ...starts] of UNREADABLE) {
 /** Each row is a worker.md without the two lines of `---` that OFS has around its settings. */
 const UNFENCED: [what: string, text: string][] = [
   ["no closing ---", "---\nworkerRole: review\nYou review.\n"],
+  ["no opening ---", "workerRole: review\n---\nYou review.\n"],
+  ["text before its opening ---", "You review.\n---\nworkerRole: review\n---\nBe strict.\n"],
   ["no --- at all", "You review.\n"],
   ["line ends that are CR alone", "---\rworkerRole: review\r---\rYou review.\r"],
 ];
