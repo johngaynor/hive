@@ -56,11 +56,19 @@ One that is lost, or off with no run, has neither, and nor has a machine of your
 
 Point at a line that is cut short for the whole of it. A filter that leaves your picked machine out of the list doesn't change the pane, which goes on showing it. With no machine picked, or once the picked one is no longer listed, the pane says `Pick a machine.` Your pick lasts while Herdr runs, so a machine that comes back is picked again.
 
+Under the lines, **Its runs** lists the test runs that ended on that machine, the newest first and 20 at most. The list scrolls when they don't all fit. Each has:
+
+- **The title of the card** that the tests ran for, or the name of the repo for a run with no card, such as one by hand. Point at it for the whole of it, with the card's ID.
+- **How it went,** with a light: `185 passed` in green, or `failed` in red. A run whose tests didn't report how many there were says only `passed`. One from before hive kept how a run went has a dash.
+- **How long it took,** such as `6m 02s`, without its wait in line.
+
+The runs come from [`~/.hive/compute.jsonl`](tests.md#what-the-tests-use), so only those that were started on this Mac are there, and none that was stopped. Each shard of a run is one of its own. Your Mac has the runs from before you gave it its name too, and those of a worker that you started on it with `hive worker`. The tile reads them when you pick the machine, and again within a few seconds of the end of a run on it. The run that goes on now is in the line Running, and not in the list. Before the first read the list says `Looking…`, and with no run `No runs yet.` When the runs can't be read, it says why, in red. Click the machine's row to have them read again.
+
 **A click on Give back or Give back when done returns a machine that `hive rent` lists to AWS,** as [`hive rent down`](rented-machines.md#rent-and-give-back-with-hive) does. The machine gets no new runs, and one that it has ends first. The machine leaves the list once the dispatcher no longer has it.
 
 - **While it is on its way, its row and the pane both say `Giving back…`** and can't be clicked there, also once its run has ended and the machine shows as `Off`, and after a visit to Vibe. One that is `Off` isn't under the filter **Idle**, so pick **All** or **Rented** to see its row.
 - **Herdr has to stay open until the machine is gone.** If it closes while hive waits for the run to end, hive keeps the machine. It then stands as it did before your click, so it gets test runs again unless it was switched off or held.
-- **When it fails, why is in red under the machine's row,** cut short to fit, and whole under the pane's lines. When it is too long for the pane, it scrolls with those lines, and the button stays in place at the foot. Point at the one under the row for the whole of it. It goes with your next click on either button, and once the dispatcher no longer has the machine. The row has its button again once the machine is idle, and the pane also while it has a run.
+- **When it fails, why is in red under the machine's row,** cut short to fit, and whole under the pane's lines, over Its runs. While it shows there, the lines, the reason and Its runs scroll as one, so a long reason can be read to its end, and the button stays in place at the foot. Point at the one under the row for the whole of it. It goes with your next click on either button, and once the dispatcher no longer has the machine. The row has its button again once the machine is idle, and the pane also while it has a run.
 - **It has 2 hours.** After that Herdr ends it, and the tile says so. If the machine is still `Off` then, switch it on again in the Machines tab, and the button comes back.
 - **It can't give back a machine that `hive rent` doesn't list,** such as one of your own that you gave a price, or one launched at AWS without the tag `hive-rent=yes`. The button is there all the same, since any machine with a price counts as rented here. A click then changes nothing, and the tile says `No rented machine is called mini-1.`, or why AWS couldn't be asked.
 - **After a restart of Herdr, the tile no longer knows of one that was on its way.** Give the machine back again if it is still there. If it is still `Off`, switch it on again in the Machines tab first.
@@ -124,7 +132,16 @@ The tile reads all of this as Compute comes on, every 15 seconds and after each 
 - **Cream, with a tick,** is **See PR**.
 - **Dark and open, with an amber edge and a small square over it,** is **No PR**.
 
-The low, dark cells of a comb have no card, and the grey one in its middle is no card either. With no card under way, there is no comb. There is room for 8 combs, which is 48 cards, and any past those aren't drawn. When a card's status changes, it keeps its cell while the tile goes on showing it, and a new card takes the first free one. A card can get another cell when the tile stopped showing it for a time, as when you come back from another space or from Vibe, when Herdr restarts, or when the card's repo couldn't be read. Nothing in the picture moves, and a click on it does nothing. It is drawn as big as fits the width of the tile, at whole and half sizes, and the tile gets higher for a big one, so that the rows keep their room. In a very narrow tile it is cut off at both sides.
+The low, dark cells of a comb have no card, and the grey one in its middle is no card either. With no card under way, there is no comb. There is room for 8 combs, which is 48 cards, and any past those aren't drawn. When a card's status changes, it keeps its cell while the tile goes on showing it, and a new card takes the first free one. A card can get another cell when the tile stopped showing it for a time, as when you come back from another space or from Vibe, when Herdr restarts, or when the card's repo couldn't be read. A click on the picture does nothing. It is drawn as big as fits the width of the tile, at whole and half sizes, and the tile gets higher for a big one, so that the rows keep their room. In a very narrow tile it is cut off at both sides.
+
+**The hive in Needs you moves as your cards change.** A comb rises out of the floor when it gets its first card, the grey core first and then the cells around it, and the cell of a new card rises above the empty ones. When a card is no longer under way, its cell sinks, still in its last colour, and a comb with no card left sinks into the floor and is gone in under 2 seconds. All combs stand at once when the tile is made anew, as after Herdr restarts or you come back from Vibe, and when you go to another space or repo. The middle of an amber cell pulses, that of a red one blinks, and the light of each core blinks whatever its cards do. The bees show what goes on:
+
+- **A bee that flies between the hive and an amber cell** is work under way. It comes back with a drop of honey. At most 2 fly for each comb, also with more cards working there.
+- **A bee that circles a cell** is a card that waits for you: one that is **Asking**, **Approve?**, **See PR** or **No PR**.
+- **A bee that sits on a red cell** is a card that is **Stuck**.
+- **Two bees always fly around the hive,** and stand for no card.
+
+A cell has its bee once it has risen. The picture moves only while Herdr's window can be seen and hive-v3 shows Overview.
 
 **The dialog of a card that asks** opens over hive-v3. It has the card's status, name, title and steps, what the card asks, with which step asked and how long ago, the step it is on, and the model of that step when the factory names one. It starts on the step's brief, and **Show all** and **Show less** go to the whole of what it asks and back, as in the Dashboard. A question with no brief shows whole. You answer with these:
 

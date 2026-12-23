@@ -10,6 +10,9 @@
 // seconds while Compute shows, with fleet-reads.js. fleet.js works out what the rows and
 // the pane say.
 //
+// The pane also lists the last runs of the picked machine, which fleet-runs.js reads
+// as it is picked, and again as the tile looks once a run on it has ended.
+//
 // A row of filters over the list picks which machines it has. That pick and the
 // picked machine are kept only here, so they last while Herdr runs, also over a
 // switch to another view or layout and back. All is picked when it starts, and no
@@ -26,9 +29,10 @@ import { checking, window } from "herdr";
 import { pill } from "./agents.js";
 import { BLINK_MS } from "./dropdown.js";
 import { FleetReads, READ_MS } from "./fleet-reads.js";
-import { FILTERS, fleetOf, pickedOf } from "./fleet.js";
+import { lookAtRuns, readRuns, runsOf } from "./fleet-runs.js";
+import { FILTERS, fleetOf, pickedOf, ranOf } from "./fleet.js";
 import { forgetGone, giveBack, givingNow, givingOf } from "./giving.js";
-import { figure } from "./runs-tile.js";
+import { figure, ranFor } from "./runs-tile.js";
 import { small, smallAtWork } from "./switch.js";
 import { ALONE, hereName, light, machines, standing } from "./tests.js";
 import { frame } from "./tile.js";
@@ -61,6 +65,9 @@ const BAR = 8;
 const PANE = 330;
 const PANE_GAP = 16;
 const LABEL = 66;
+/** The height of a run's row in the pane, and the least width of how long it took, as the design has them. A time such as 10m 05s takes more. */
+const RUN = 21;
+const TOOK = 44;
 /** The filters at the left of their row, and those at its right. */
 const LEFT = ["all", "running", "idle", "trouble"];
 const RIGHT = ["yours", "rented"];
@@ -73,14 +80,19 @@ let pickedMachine = null;
 
 function pickMachine(name, cx) {
   pickedMachine = name;
+  const row = pickedRow();
+  if (row !== undefined) readRuns(row, cx); // It can have gone since the row was drawn. Then a look reads them once it is back.
   cx.notify();
 }
+
+/** How the picked machine stands, as tests.js shares it, or undefined with none, or once it is gone. */
+const pickedRow = () => machines().find(({ name }) => name === pickedMachine);
 
 /** What the pane shows now, or null with no picked machine. The filter doesn't change it. */
 const paneNow = () => pickedOf(machines(), pickedMachine, hereName(), Date.now());
 
 export class FleetTile {
-  /** What `changing` gave of the rows and the pane that were last drawn. */
+  /** What `changing` gave when it was last drawn. */
   drawn = "";
   /** How busy the machines are. */
   reads = new FleetReads((cx) => this.redraw(cx));
@@ -89,10 +101,7 @@ export class FleetTile {
 
   constructor(cx) {
     if (checking()) return;
-    cx.timer.every(LOOK_MS, (cx) => {
-      this.reads.look(cx, false);
-      this.redraw(cx);
-    });
+    cx.timer.every(LOOK_MS, (cx) => this.look(cx));
     cx.timer.every(READ_MS, (cx) => this.reads.look(cx, true));
     cx.timer.every(BLINK_MS, (cx) => this.blink(cx));
     this.reads.look(cx, false);
@@ -101,6 +110,13 @@ export class FleetTile {
   /** What the tile shows now, with the filter that is picked. */
   fleet() {
     return fleetOf(machines(), hereName(), Date.now(), picked, this.reads.now);
+  }
+
+  /** Sees whether Compute has come on, whether it is time to read the picked machine's runs again, and whether the tile would say something else. */
+  look(cx) {
+    this.reads.look(cx, false);
+    if (this.reads.on) lookAtRuns(pickedRow(), cx);
+    this.redraw(cx);
   }
 
   /** Has Herdr draw the tile again when it shows and would say something else. */
@@ -127,17 +143,17 @@ export class FleetTile {
       picked = filter;
       cx.notify();
     };
-    return tile(t, standing(), fleet, picked, pick, { givingOf, giveBack, faint: this.faint }, its, width);
+    return tile(t, standing(), fleet, picked, pick, { givingOf, giveBack, faint: this.faint }, its, runsOf(its?.full), width);
   }
 }
 
 const isSeen = () => v3View() === "compute" && window()?.visible !== false;
 
-/** All in the rows and the pane that changes without tests.js having Herdr draw again: as time goes by, with the figures that the tile reads, and as one is given back, which a tile made anew meanwhile isn't told of. The pane's machine can be one that the filter leaves out of the rows. */
-const changing = ({ sections }, its) => JSON.stringify([sections.map(({ rows }) => rows.map(({ runs, up, cpu, memory }) => [runs, up, cpu.text, memory.text])), givingNow(), its?.lines]);
+/** All in the rows and the pane that changes without tests.js having Herdr draw again: as time goes by, with the figures that the tile reads, and as one is given back and as the runs of the picked one are read, which a tile made anew meanwhile isn't told of. The pane's machine can be one that the filter leaves out of the rows. */
+const changing = ({ sections }, its) => JSON.stringify([sections.map(({ rows }) => rows.map(({ runs, up, cpu, memory }) => [runs, up, cpu.text, memory.text])), givingNow(), its?.lines, runsOf(its?.full)]);
 
-/** The tile, for how the dispatcher stands, as `standing` of tests.js has it, what fleetOf gives for the filter `shows`, and what pickedOf gives. A click on a filter gives it to `pick`. `giving` has how it stands with giving a machine back, as `givingOf` of giving.js, what a click on Give back does, as `giveBack`, and whether the squares are `faint`. `width` is how wide the tile is. */
-function tile(t, stands, { counts, filters, sections }, shows, pick, giving, its, width) {
+/** The tile, for how the dispatcher stands, as `standing` of tests.js has it, what fleetOf gives for the filter `shows`, what pickedOf gives, and the `runs` of that machine, as runsOf of fleet-runs.js has them. A click on a filter gives it to `pick`. `giving` has how it stands with giving a machine back, as `givingOf` of giving.js, what a click on Give back does, as `giveBack`, and whether the squares are `faint`. `width` is how wide the tile is. */
+function tile(t, stands, { counts, filters, sections }, shows, pick, giving, its, runs, width) {
   const hasAll = width >= ALL_COLUMNS;
   const loadWidth = hasAll ? LOAD : SHORT_LOAD;
   // In trouble has the light of a machine that is lost, while there is one.
@@ -173,7 +189,7 @@ function tile(t, stands, { counts, filters, sections }, shows, pick, giving, its
           .when(hasAll, (el) => el.child(atRight(UP).child("Up")).child(atRight(PRICE).child("Per hour"))))
         .child(v_flex().id("fleet-list").flex_1().min_h(0).pr(BAR).overflow_y_scrollbar()
           .children(sections.flatMap(({ key, title, note, rows }) => [head(t, key, title, note), ...rows.flatMap((row, i) => machine(t, `fleet-${key}-${i}`, key === "rented", row, giving, row.full === its?.full, hasAll))]))))
-      .child(pane(t, its, giving)))
+      .child(pane(t, its, giving, runs)))
     .when(!stands.dispatcher, (el) => el.child(div().id("fleet-alone").flex_none().child(`No dispatcher is running. ${ALONE}`)));
 }
 
@@ -213,26 +229,54 @@ function backButton(t, id, full, label, tip, { givingOf, giveBack, faint }) {
 const BACK_TIP = "Give it back to AWS, as hive rent down does";
 const DONE_TIP = "Give it back to AWS once its run has ended. Herdr has to stay open until then";
 
-/** The picked machine, as pickedOf gives it, or what to do when there is none. Under its lines is why it couldn't be given back, if it couldn't, and at the foot the button that gives it back. */
-function pane(t, its, giving) {
+/** The picked machine, as pickedOf gives it, over its last `runs`, or what to do when there is none. Under its lines is why it couldn't be given back, if it couldn't, and at the foot the button that gives it back. */
+function pane(t, its, giving, runs) {
   const box = v_flex().id("fleet-picked").flex_none().w(PANE).min_h(0).overflow_hidden().gap(7).pl(PANE_GAP).border_l(1).border_color(t.border).text_color(t.muted);
   if (its === null) return box.child("Pick a machine.");
   const { name, full, state, word, isRented, lines, back } = its;
   const { busy, why } = giving.givingOf(full);
+  const facts = v_flex().flex_none().w_full()
+    .children(lines.map(([label, text], i) => h_flex().flex_none().w_full().h(19).gap(8).items_center().text_size(11)
+      .child(div().flex_none().w(LABEL).text_color(t.muted).child(label))
+      .child(div().id(`fleet-picked-line-${i}`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(text).child(text))));
+  const heading = div().flex_none().text_size(10).text_color(t.dim).child("Its runs");
+  const list = v_flex().id("fleet-picked-runs").w_full().text_size(11).text_color(t.muted).children(runRows(t, runs));
   return box
     .child(h_flex().id("fleet-picked-head").flex_none().w_full().gap(8).items_center()
       .child(iconOf(t, isRented, state))
       .child(div().id("fleet-picked-name").min_w(0).truncate().text_size(14).font_semibold().text_color(state === "off" ? t.dim : t.foreground).tooltip(full).child(name))
       .child(div().flex_none().text_size(11).font_semibold().text_color(colorOf(t, state)).child(word)))
-    // What aws says can be long. So this scrolls, and the button under it stays in reach.
-    .child(v_flex().id("fleet-picked-body").flex_1().min_h(0).w_full().gap(7).pr(BAR).overflow_y_scrollbar()
-      .child(v_flex().flex_none().w_full()
-        .children(lines.map(([label, text], i) => h_flex().flex_none().w_full().h(19).gap(8).items_center().text_size(11)
-          .child(div().flex_none().w(LABEL).text_color(t.muted).child(label))
-          .child(div().id(`fleet-picked-line-${i}`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(text).child(text)))))
-      .when(why !== null, (el) => el.child(div().id("fleet-picked-failed").flex_none().w_full().text_size(11).text_color(t.ansi1).child(why.replaceAll("\n", " ")))))
+    // The list alone scrolls, under what stays. But what aws says can be long, so while it shows, all under the head scrolls as one, and the button stays in reach.
+    .when(why === null, (el) => el.child(facts).child(heading).child(list.flex_1().min_h(0).pr(BAR).overflow_y_scrollbar()))
+    .when(why !== null, (el) => el.child(v_flex().id("fleet-picked-body").flex_1().min_h(0).w_full().gap(7).pr(BAR).overflow_y_scrollbar()
+      .child(facts)
+      .child(div().id("fleet-picked-failed").flex_none().w_full().text_size(11).text_color(t.ansi1).child(why.replaceAll("\n", " ")))
+      .child(heading)
+      .child(list.flex_none())))
     .when(busy || back !== null, (el) => el.child(h_flex().flex_none().w_full().pt(7).border_t(1).border_color(t.border).text_size(11).font_medium()
       .child(backButton(t, "fleet-picked-back", full, back, state === "busy" ? DONE_TIP : BACK_TIP, giving))));
+}
+
+/** A row for each run, or the one that says why there is none. */
+function runRows(t, runs) {
+  if (runs === null) return ["Looking…"];
+  if (runs.problem !== undefined) {
+    const why = `Couldn't read its runs: ${runs.problem}`;
+    return [div().id("fleet-picked-problem").flex_none().w_full().truncate().text_color(t.ansi1).tooltip(why).child(why.replaceAll("\n", " "))];
+  }
+  return runs.runs.length === 0 ? ["No runs yet."] : runs.runs.map((run, i) => ran(t, `fleet-picked-run-${i}`, run));
+}
+
+/** The row of a run that ended, as machine-runs.ts prints it. The light and the word have the colour of how it went. */
+function ran(t, id, run) {
+  const { text, tip, word } = ranOf(run);
+  const color = run.passed === undefined ? t.dim : run.passed ? t.ansi2 : t.ansi1;
+  const lamp = div().flex_none().size(6);
+  return h_flex().id(id).flex_none().w_full().h(RUN).gap(8).items_center().border_t(1).border_color(t.border).tooltip(tip)
+    .child(run.passed === undefined ? lamp.border_1().border_color(color) : lamp.bg(color))
+    .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(text))
+    .child(div().flex_none().text_color(color).child(word))
+    .child(h_flex().flex_none().min_w(TOOK).justify_end().font_family(MONO).text_color(t.dim).child(ranFor(0, run.seconds * 1000)));
 }
 
 /** A machine's row, as fleetOf gives it, marked when it is the picked one, and under it why it couldn't be given back, if it couldn't. All of one that is off is greyed, but for a CPU or memory past a limit and the price of a rented one, which it still costs. Up and Per hour are there only when `hasAll` says that the tile has room for all the columns. */
@@ -260,7 +304,7 @@ function machine(t, id, isRented, { name, full, state, word, cpu, memory, runs, 
   return [row, div().id(`${id}-failed`).flex_none().w_full().pl(ICON + GAP).pb(6).truncate().text_size(11).text_color(t.ansi1).tooltip(why).child(why.replaceAll("\n", " "))];
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, a machine in each state, yours and rented, with a CPU and a memory at each level and with no reading, the idle rented one of which has Give back, and those with a filter picked. Then one that couldn't be given back and one on its way, and one on its way with its square faint, all with no machine picked. Then, each picked: one that runs, a rented one that runs, which has Give back when done, a rented one that is lost, a rented one that is idle, which has Give back, and that one when it couldn't be given back, also with a reason too long for the pane, and when it is on its way. Last, a tile too narrow for all the columns. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, a machine in each state, yours and rented, with a CPU and a memory at each level and with no reading, the idle rented one of which has Give back, and those with a filter picked. Then one that couldn't be given back and one on its way, and one on its way with its square faint, all with no machine picked. Then, each picked: one that runs, with a run of each kind in its list, a rented one that runs, which has Give back when done, with no runs yet, a rented one that is lost, whose runs couldn't be read, a rented one that is idle, which has Give back, whose runs aren't read yet, and that one when it couldn't be given back, also with a reason too long for the pane, and when it is on its way, each with its runs. Last, a tile too narrow for all the columns. */
 const NOW = 1_000_000_000;
 const row = (name, state, more = {}) => ({ name, state, text: state, more: null, since: NOW - 360_000, ...more });
 const EACH = [
@@ -277,8 +321,15 @@ const READINGS = {
 };
 const mine = row("this Mac", "busy", { text: "add-a-json-flag · build", tests: { ended: 41, failed: 0, all: 96 } });
 const ALL = [mine, ...EACH, ...rented];
+/** A run of each kind, as machine-runs.ts prints them: one that passed and one that failed, each for a card, one that passed with no card and no count, and one from before hive kept how it went. */
+const RUNS = [
+  { card: { id: "LAB-7", title: "Rate-limit the export of all the orders that one customer made" }, repo: "api", passed: true, tests: 185, seconds: 362 },
+  { card: { id: null, title: "Export as JSON" }, repo: "api", passed: false, tests: 92, seconds: 3900 },
+  { repo: "api", passed: true, seconds: 8 },
+  { repo: "web", seconds: 60 },
+];
 const REFUSED = "hive can't reach AWS with this computer's sign-in: Unable to locate credentials. Sign in, such as with aws sso login or aws configure, and run this again.\nrent-9 wasn't given back. It gets test runs again.";
-/** Each is how the dispatcher stands, the machines, the filter that is picked and how high the tile is. Then, where there is more to it, the name of the picked machine as `name`, what `whys` of giving.js has where some are given back, whether the squares are `faint`, and how wide the tile is as `width`, where that isn't all of the room. */
+/** Each is how the dispatcher stands, the machines, the filter that is picked and how high the tile is. Then, where there is more to it, the name of the picked machine as `name`, its `runs` as machine-runs.ts gives them, or null before that, what `whys` of giving.js has where some are given back, whether the squares are `faint`, and how wide the tile is as `width`, where that isn't all of the room. */
 const SAMPLES = [
   [null, [], "all", 160],
   [{ problem: "The dispatcher gave no answer in 5 seconds." }, [], "all", 160],
@@ -287,15 +338,15 @@ const SAMPLES = [
   [{ dispatcher: true }, ALL, "trouble", 220],
   [{ dispatcher: true }, [row("this Mac", "idle"), ...rented], "all", 290, { whys: { "you@rent-9": REFUSED, "you@rent-11": null } }],
   [{ dispatcher: true }, [row("this Mac", "idle"), rented[1]], "all", 190, { whys: { "you@rent-9": null }, faint: true }],
-  ...[mine, rented[0], rented[2], rented[1]].map((one) => [{ dispatcher: true }, [one], "all", 220, { name: one.name }]),
-  ...[REFUSED, REFUSED.repeat(5), null].map((why) => [{ dispatcher: true }, [rented[1]], "all", 280, { name: "you@rent-9", whys: { "you@rent-9": why } }]),
+  ...[[mine, { runs: RUNS }], [rented[0], { runs: [] }], [rented[2], { problem: "EACCES: permission denied, open '/Users/you/.hive/compute.jsonl'" }], [rented[1], null]].map(([one, runs]) => [{ dispatcher: true }, [one], "all", 260, { name: one.name, runs }]),
+  ...[REFUSED, REFUSED.repeat(5), null].map((why) => [{ dispatcher: true }, [rented[1]], "all", 280, { name: "you@rent-9", runs: { runs: RUNS }, whys: { "you@rent-9": why } }]),
   [{ dispatcher: true }, [mine, rented[1]], "all", 220, { width: 894 }], // As in a window 1512 wide.
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([stands, rows, shows, height, { name = null, whys = {}, faint = false, width = Infinity } = {}], i) => {
+  return SAMPLES.map(([stands, rows, shows, height, { name = null, runs = null, whys = {}, faint = false, width = Infinity } = {}], i) => {
     const giving = { givingOf: (name) => ({ busy: whys[name] === null, why: whys[name] ?? null }), giveBack: () => {}, faint };
     return div().id(`fleet-tile-sample-${i}`).h(height).flex_none().when(width !== Infinity, (el) => el.w(width))
-      .child(tile(t, stands, fleetOf(rows, null, NOW, shows, READINGS), shows, () => {}, giving, pickedOf(rows, name, null, NOW), width));
+      .child(tile(t, stands, fleetOf(rows, null, NOW, shows, READINGS), shows, () => {}, giving, pickedOf(rows, name, null, NOW), runs, width));
   });
 }
