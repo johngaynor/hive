@@ -497,26 +497,39 @@ test("a design's link in the Space tile is in its box and whole when that is hov
   assert.deepEqual(["click" in row, "hover" in row], [false, false]);
 });
 
-/** Each row is how a design stands, what space.ts prints of it, and what the second line of its row says. */
-const SECOND_LINES: [what: string, design: object, texts: string[]][] = [
+/** Each row is how a design stands, what space.ts prints of it, and what the last line of its row says. */
+const LAST_LINES:[what: string, design: object, texts: string[]][] = [
   ["saved", { link: LINK, saved: "2026-12-19 16:46 UTC" }, ["Saved 2026-12-19 16:46 UTC", "Remove"]],
   ["not saved", { link: LINK }, ["Not saved", "Remove"]],
   ["not named", {}, ["None named"]],
   ["not readable", { link: LINK, problem: "EACCES" }, ["Can't be read", "Remove"]],
 ];
-for (const [what, design, texts] of SECOND_LINES) {
-  test(`the row of a design that is ${what} is in two lines, each with one part that gives way, so that a tile a quarter of the window wide cuts off no button`, async () => {
+for (const [what, design, texts] of LAST_LINES) {
+  test(`the row of a design that is ${what} has its kind over two lines, each as wide as the row and with one part that gives way, so that the box has room and no button is cut off in a tile about 220 pixels wide`, async () => {
     const { see, answer } = await tile();
     see();
     await answer(says({ space: { ...ACME.space, designs: [{ kind: "system", ...design }, { kind: "prototypes" }] } }));
     const { ids } = see();
-    const lines = ids.get("space-design-system").kids.slice(0, 2);
-    assert.deepEqual(lines.map((line: any) => drawn(line).texts.map(({ text }) => text)), [["system", "Set"], texts]);
+    const [kind, ...lines] = ids.get("space-design-system").kids.slice(0, 3);
+    assert.deepEqual([kind, ...lines].map((line: any) => drawn(line).texts.map(({ text }) => text)), [["system"], ["Set"], texts]);
+    assert.deepEqual(lines.map((line: any) => [line.spans, "padLeft" in line]), [[true, false], [true, false]]);
     const givesWay = lines.map((line: any) => line.kids.filter((part: any) => "grows" in part && part.leastWide === 0));
     assert.deepEqual(givesWay.map((parts: any[]) => parts.map(({ elementId }) => elementId)), [["space-design-system-box"], [what === "not readable" ? "space-design-system-unreadable" : "space-design-system-state"]]);
     assert.ok(!("cut" in givesWay[1][0]), "the state wraps, so all of it can be read");
   });
 }
+
+test("in a tile about 220 pixels wide, a repo's tags are cut before Remove beside them is, with the whole of each in its tooltip, and Apply and Cancel of a look wrap", async () => {
+  const { see, answer } = await tile();
+  see();
+  await answer(says({ space: { ...ACME.space, repos: [{ ...ONE_REPO[0], label: "Repo/a-long-name" }] } }));
+  const { ids } = see();
+  assert.deepEqual(ids.get("space-repo-0-tags").kids.map(({ cut, tip }: any) => [cut, tip]), [[true, "Repo/a-long-name"], [true, "LAB"], [true, "watch on"]]);
+  ids.get("space-repo-0-remove").click({}, context());
+  await answer(says({ hiveYaml: { removed: [], added: [] }, links: { made: [], removed: [{ link: "repos/api", to: "/code/api" }] } }));
+  const buttons = see().ids.get("space-look").kids.at(-1);
+  assert.deepEqual([drawn(buttons).texts.map(({ text }) => text), buttons.wraps], [["Apply", "Cancel"], true]);
+});
 
 /** What space.ts prints of the space `name` with these links, or of one whose designs can't be used. */
 const linking = (system: string | undefined, prototypes: string | undefined, name = "acme") => says({ space: { ...ACME.space, name, designs: [{ kind: "system", link: system }, { kind: "prototypes", link: prototypes }] } });
@@ -1290,6 +1303,7 @@ for (const [button, id, said, folder, first] of BUTTONS) {
       await answer({ code: 1, stdout: "", stderr: "" }); // What the chat is told of the space.
       await answer({ code: 0, stdout: "null\n", stderr: "" }); // The folder of the account that it runs on, which is claude's own.
       await new Promise(setImmediate);
+      assert.deepEqual(world.runs, [], "nor is another view asked for once the chat has started or failed");
     };
     await press();
     assert.equal(world.hcs.length, 1);

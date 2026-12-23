@@ -1015,6 +1015,26 @@ for (const [what, kept, widget, dimmed, sets, before, after, on] of WIDGET_CLICK
   });
 }
 
+test("in a column about 220 pixels wide, as in a window 1512 wide, no row of the settings needs more room than it has", async () => {
+  const { settings } = await open();
+  const { ids } = read(settings.draw(THEME));
+  /** The element that has the one with this id right in it. */
+  const rowOf = (id: string) => {
+    const within = (el: any): any => (Array.isArray(el?.kids) ? (el.kids.some((kid: any) => kid?.elementId === id) ? el : el.kids.map(within).find(Boolean)) : undefined);
+    return within(ids.get("settings-columns"));
+  };
+  const name = ids.get("settings-anthropic-key-name");
+  assert.deepEqual([name.spans, "wide" in name], [true, false], "a new API key's name has a line of its own");
+  const key = rowOf("settings-anthropic-key-save");
+  assert.deepEqual(key.kids.map((one: any) => [one.elementId, "grows" in one && one.leastWide === 0]), [["settings-anthropic-key", true], ["settings-anthropic-key-save", false]]);
+  assert.ok(!("fixed" in ids.get("settings-bar-size")), "the two sizes of the bar share the room that there is");
+  for (const size of ["thin", "regular"]) {
+    const { wide, leastWide, ...box } = ids.get(`settings-bar-${size}`);
+    assert.deepEqual([wide, leastWide, "fixed" in box], [96, 0, false], size);
+  }
+  for (const id of ["settings-billing-api", "settings-notifier-test"]) assert.equal(rowOf(id).wraps, true, `the buttons beside ${id} wrap`);
+});
+
 /** What the dialog has kept of the bar's size. */
 const sizeSets = () => world.sets.filter(([key]: [string]) => key === "hive-bar-size");
 const RESIZE = (px: number) => ["layout.resize", { id: "hive-bar", px }];
