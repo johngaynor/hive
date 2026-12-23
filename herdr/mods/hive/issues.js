@@ -258,7 +258,10 @@ function row(t, { issue, depth, hasCard, noSpace }, width, repos) {
  */
 export function dependenciesBody(t, state, search, cards, width, lit = { id: null, enter() {}, leave() {} }) {
   const { shown, el } = noted(t, state, search);
-  const graph = graphOf(shown, state.all ?? [], state.label ?? null, width - 12);
+  // The repo's card of each issue, by its identifier, as cardedBy in groups.js tells it. One with no number is of no issue.
+  const byIdentifier = new Map(cards.filter(({ id }) => id != null).map((one) => [one.id, one]));
+  const cardOf = ({ identifier }) => byIdentifier.get(identifier) ?? null;
+  const graph = graphOf(shown, state.all ?? [], state.label ?? null, width - 12, (issue) => stepsOf(cardOf(issue)).length > 0);
   const litLinks = new Set(graph.links.filter(({ from, to }) => lit.id !== null && (from === lit.id || to === lit.id)));
   const litCards = new Set([...litLinks].flatMap(({ from, to }) => [from, to]));
   const showing = [...graph.cards, ...graph.free].map(({ issue }) => issue);
@@ -267,9 +270,6 @@ export function dependenciesBody(t, state, search, cards, width, lit = { id: nul
     litCards.add(lit.id);
     for (const { id, parent } of showing) if (parent?.id === lit.id) litCards.add(id);
   }
-  // The repo's card of each issue, by its identifier, as cardedBy in groups.js tells it. One with no number is of no issue.
-  const byIdentifier = new Map(cards.filter(({ id }) => id != null).map((one) => [one.id, one]));
-  const cardOf = ({ identifier }) => byIdentifier.get(identifier) ?? null;
   const card = (one) => depCard(t, one, cardOf(one.issue), litCards.has(one.issue.id), lit);
   const issueOf = new Map(showing.map((issue) => [issue.id, issue]));
   const line = (link) => {
@@ -335,9 +335,18 @@ function legend(t) {
 /** The colour of a parent's bar for a sub-issue, by how far that is, as subIssueKinds in graph.js has it. */
 const KIND_COLORS = { done: "dim", inProgress: "working", notStarted: "border" };
 
+/** The steps of the repo's card of an issue, or none when it has no card, which is null then. */
+function stepsOf(card) {
+  return card?.steps ?? [];
+}
+
+/** How high the lines of a card with its identifier and its status are. With them and its bars, a card that is as low as graph.js makes one with bars has 8 pixels free under those. */
+const IDENTIFIER_H = 19;
+const STATUS_H = 18;
+
 /** The row of small rectangles under a card's status in Dependencies, cut off at the card's edge when they don't fit. */
 function barRow(id, bars) {
-  return h_flex().id(id).flex_none().w_full().min_w(0).mt(4).gap(3).items_center().overflow_hidden().children(bars);
+  return h_flex().id(id).flex_none().w_full().min_w(0).pt(4).gap(3).items_center().overflow_hidden().children(bars);
 }
 
 /**
@@ -354,7 +363,7 @@ function barRow(id, bars) {
 function depCard(t, { issue, space, left, top, width, height }, card, lit, pointed) {
   const { id, identifier, title, url, state } = issue;
   const counts = subIssueCounts(issue);
-  const steps = counts === null ? (card?.steps ?? []) : [];
+  const steps = counts === null ? stepsOf(card) : [];
   const lines = [title];
   if (counts !== null) lines.push(state.name, `hive builds its sub-issues, not this issue: ${counts.done} done, ${counts.inProgress} in progress, ${counts.notStarted} not started`);
   if (steps.length > 0) lines.push(stepsTip(steps, card.at));
@@ -368,8 +377,8 @@ function depCard(t, { issue, space, left, top, width, height }, card, lit, point
       else pointed.leave(id);
       cx.notify();
     })
-    .child(div().truncate().font_family(MONO).text_color(lit ? t.accent : t.foreground).child(identifier))
-    .child(div().truncate().text_size(11).text_color(t.muted).child(counts === null ? state.name : `${counts.done}/${counts.total} sub-issues`))
+    .child(div().flex_none().h(IDENTIFIER_H).truncate().font_family(MONO).text_color(lit ? t.accent : t.foreground).child(identifier))
+    .child(div().flex_none().h(STATUS_H).truncate().text_size(11).text_color(t.muted).child(counts === null ? state.name : `${counts.done}/${counts.total} sub-issues`))
     .when(counts !== null, (el) => el.child(barRow(`dep-subs-${id}`, subIssueKinds(issue).map((kind) => smallBar(t[KIND_COLORS[kind]])))))
     .when(steps.length > 0, (el) => el.child(barRow(`dep-steps-${id}`, stepBars(t, steps, card.at, t[COLORS[card.status]]))));
 }
