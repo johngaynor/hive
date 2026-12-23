@@ -1,6 +1,6 @@
 # Setting a step's model
 
-A step in `factory.yaml` can name the model it runs on, as `x-model`. The `x-` is there because the Open Factory Spec has no model for a step, and leaves such keys to each tool:
+A step in `factory.yaml` can name the model it runs on, as `x-model`. The `x-` is there because the Open Factory Spec has no model for a step, and leaves such keys to each tool. [A table below](#every-key-that-hive-reads) has all of hive's. This one is set so:
 
 ```yaml
 plan:
@@ -21,6 +21,30 @@ The first of these that is set counts, and `hive show` prints what each step end
 The main agent carries on its session when the model changes between two of its steps, and remembers what it did there. Only [a step that can use the web](#letting-a-step-use-the-web) has the next one start afresh.
 Each model has a cache of its own, though, so such a change costs one read of the session so far with no cache.
 When one of its steps has a model and the next has none, hive asks Claude Code for its `default` model, since the session would otherwise stay on the one before.
+
+## Every key that hive reads
+
+These are all the `x-` keys that hive reads in the `factory.yaml` of a factory or a routine. Each links to what describes it in full. The spec here is the Open Factory Spec 0.2.0, and the last column says what another runtime of it would do, since [it passes over all of these keys](the-factory-spec.md#what-another-runtime-does-with-hives-keys). Where that column names a step, such as review, it is one of [the default factory](the-default-factory.md#the-default-factory).
+
+| Key | Where it is set | Values | Without it | The spec's nearest key | Another runtime |
+| -- | -- | -- | -- | -- | -- |
+| [`x-may`](#what-a-steps-agent-may-do) | A step | `read`, `edit` or `change`. Only `read` for a step of any worker but the blueprint's | `change` for the blueprint's worker, `read` for any other | None. `hooks`, on a worker, `workerDefaults` or the factory, is nearest, and hive refuses it | **Harm:** the reviewer could edit, commit and push, and so could research, which reads the web |
+| [`x-web`](#letting-a-step-use-the-web) | A step | `true` or `false` | `false` | `networkPolicy`, in part: it names hosts and not tools, on a worker or the factory and not on a step. hive refuses it | **Harm:** with no policy, the network is open at every step, and the session that read pages goes on to write and push |
+| [`x-label`](#starting-at-another-step-by-a-label) on an edge | An edge of the start | The name of a label | The edge is for any other card. Exactly one has to be without it | `when` on the edge, in part: prose that an agent judges. An edge has both, and hive goes by the label | **Harm:** an agent picks the first step, and a card wrongly sent to fast gets no review and no qa |
+| [`x-label`](#asking-at-a-gate-only-by-a-label) on a gate | A gate of a step | The name of a label | The gate asks every card | `when` on the gate, in part: prose that an agent judges | Mild: the gate may ask every card, or none |
+| [`x-model`](#setting-a-steps-model) | A step | The name of a model | The worker's model, then that of `workerDefaults`, then Claude Code's choice | `model` or `harness.model`, on a worker or `workerDefaults` and never on a step. hive reads those too | Cost only: every step of a worker runs on one model |
+| [`x-subagents`](#letting-a-step-start-subagents) | A step | `true` or `false` | `false` | None. `spawnableBy` is on a worker, and isn't allowed beside a blueprint | Cost only: nothing keeps a step from starting subagents |
+| [`x-findings`](#asking-a-step-for-its-findings) | A step | `true` or `false` | `false` | A scorer, in part: it grades finished work, in a file of its own | The findings are in no log. They move no card in hive either |
+| [`x-services`](#bringing-up-a-steps-services) | A step | `none`, `data`, `all`, or a list of the services' names | `none` | None. A runner's `setupCommands` is nearest, and hive refuses a runner | Quality: no stack comes up, so qa has nothing to try and review runs no tests |
+| [`x-keep-services`](#bringing-up-a-steps-services) | A step | `true` or `false` | `false` | None | A convenience is lost: no stack stays up while the pull request waits |
+| [`x-tests`](tests.md#taking-turns-with-the-tests) | A step | Only `first` | The step's runs of the tests take their turn | None. It is about hive's own queue | Nothing: there is no such queue |
+| [`x-card`](routines.md#what-a-routine-does-and-keeps) | A step | The name of a label | The agent gives no card | None | No card is filed for a flaky test |
+| [`x-pulls`](routines.md#what-a-routine-does-and-keeps) | The top of a routine | A whole number from 1 to 1000 | The agent is given no pull requests | None | The agent isn't given the merged pull requests |
+| [`x-uses`](routines.md#what-a-routine-does-and-keeps) | The top of a routine | A whole number of days from 1 to 365 | The agent is given no runs of the tests | None | The agent isn't given the runs of the tests |
+| [`x-push`](#what-a-steps-agent-may-do), retired | A step, once | None: hive refuses it, and says to write `x-may` | Nothing changes | None | Nothing |
+| [`x-test-runs`](routines.md#what-a-routine-does-and-keeps), retired | The top of a routine, once | None: hive refuses it, since the step's prompt says how many runs to make | Nothing changes | None | Nothing |
+
+A [routine's](routines.md#routines) step takes `x-model`, `x-subagents` and `x-card` as a factory's does. hive refuses `x-may`, `x-web: true` and any gate there. It checks the values of `x-findings`, `x-services`, `x-keep-services` and `x-tests` there too, but they do nothing in a routine.
 
 ## Setting a worker's effort
 
@@ -104,6 +128,7 @@ hive refuses a factory where it is anything else, and says which step, as `facto
 - **Only the main agent changes files.** Only the blueprint's worker may change files, commit, push or open a pull request, so a step of any other worker takes only `read`. hive refuses a factory otherwise, with the step's and the workers' names, as `factory.yaml review: its x-may can only be read for a step of reviewer, since only foreman, the blueprint's worker, may change files`.
 - **A step of the main agent can be `read`.** It gets what any other agent's step gets, and still carries on the main agent's session, with the worktree's `CLAUDE.md`, as its other steps have.
 - **The watch sends a pull request's trouble to a step with `change`.** It goes back to [the last step that ran with the main agent and has `change`](watching-the-cards.md#watching-the-cards).
+- **It took the place of `x-push`,** which hive refuses. Write `x-may: edit` in place of `x-push: false`, and take out `x-push: true`.
 - **A routine's step can't have it.** What a routine's agent may do is fixed, so hive refuses one whose step has the key, as `factory.yaml look: it has x-may, and what a routine's agent may do is fixed`.
 - **The repo can still allow such a command.** One that [its `hive.yaml` names](more-commands-for-the-agents.md#more-commands-for-the-agents), such as `node herdr/bees.ts` in hive's own, runs in every step. A `git push` doesn't, even when it is named: hive's guard refuses it at a step with `edit` or `read`.
 - **It doesn't hold the tests.** The agent can write a test and run it, and [a test can do anything that you can](what-an-agent-can-do.md#what-an-agent-can-do).
