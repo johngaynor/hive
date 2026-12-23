@@ -47,7 +47,7 @@ import { noteDispatched } from "../card/log.ts";
 import { plain } from "../plain.ts";
 import { openQueue } from "./queue.ts";
 import type { End, Queue } from "./queue.ts";
-import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, shownName, textsFrom, tokenHere, workerKey, workerLine } from "./reach.ts";
+import { AREAS, DISPATCHING, HOST, IS_SHARD, LIMIT, LONGEST_LINE, MOST_WAITING, OTHER_HIVE, OWN, PORT, PROTOCOL, SHARD, SHARDS, addressFile, areasIn, checkOwnName, dispatcherFile, isName, isOwnName, ownAddress, ownName, shownName, textsFrom, tokenHere, workerKey, workerLine } from "./reach.ts";
 import type { Line, Purged, State, WorkerState } from "./reach.ts";
 import { hiveFolder, save } from "../files.ts";
 import { lock } from "../lock.ts";
@@ -55,9 +55,9 @@ import { readRun } from "../card/run-file.ts";
 import { asArgument, heldText, isHeldIn, isOffIn, keepHeld, namesIn, offText } from "./off.ts";
 import { hasShown, noteShown, readShown, toolsIn } from "./shown.ts";
 import { inTierOrder, isOf, tierIn, tierLines, tiersText } from "./tiers.ts";
-import { pricesIn, pricesText } from "./prices.ts";
+import { pricedNames, pricesIn, pricesText } from "./prices.ts";
 import { costOf, openTimes } from "./rented.ts";
-import { rentedNameOf } from "./instances.ts";
+import { rentedNameOf, rentedNamesOf } from "./instances.ts";
 import { openScaler } from "./scaler.ts";
 import type { Facts, WorkerFact } from "./scaler.ts";
 
@@ -90,7 +90,7 @@ const NAME_TAKEN = "the dispatcher's own computer has this name, in its ~/.hive/
 /** Why a worker gets no runs that is held. */
 const HELD = "2 runs failed on it before any test started";
 
-/** Why a worker doesn't get a run again of which it sent a line that no worker sends. It has nothing of that line. */
+/** Why a worker doesn't get a run again of which it sent a line that no worker sends, such as one that is too long. It has nothing of that line. */
 const BAD_LINE = "sent a line that isn't valid";
 
 /** Of how many queues a run has to go back from a machine, since it failed there before any test, until the machine is held. HELD says it too. */
@@ -469,12 +469,30 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
   lookLevels();
   const times = openTimes(() => levelAt(levels, Date.now()));
   const isThere = ({ isGone, isHeard }: Standing) => !isGone && isHeard;
+  /** Lists those workers, which are on rented machines that were given back, no more, and gives back the names of their machines. */
+  const listNoMore = (gone: string[]): string[] => {
+    for (const worker of gone) workers.delete(worker);
+    const names = rentedNamesOf(gone); // Two workers can be on one machine.
+    for (const name of names) says(`${name} was given back, so it is listed no more.`);
+    return names;
+  };
+  /** The workers on rented machines that had a price at an earlier look. */
+  const hadPrice = new Set<string>();
+  /** Lists each worker no more that has gone and whose price is gone too, at off once no rented machine has a price. AWS isn't asked any more then, so dropGivenBack isn't called. */
+  const dropUnpriced = (text: string) => {
+    const priceOf = pricesIn(text);
+    for (const worker of [...hadPrice]) if (!workers.has(worker)) hadPrice.delete(worker);
+    for (const worker of workers.keys()) if (rentedNameOf(worker) !== null && priceOf(worker) !== null) hadPrice.add(worker);
+    if (levelAt(levels, Date.now()) !== "off" || rentedNamesOf(pricedNames(text)).length > 0) return;
+    listNoMore([...hadPrice].filter((worker) => workers.get(worker)!.isGone));
+  };
   const lookPrices = () => {
     if (closed) return;
     lookLevels();
     pricesNow = ifRead(pricesText) ?? pricesNow;
     const there = [...workers].flatMap(([worker, standing]) => (worker !== OWN && isThere(standing) ? [worker] : []));
     times.look(Date.now(), there, pricesNow === null ? () => undefined : pricesIn(pricesNow));
+    if (pricesNow !== null) dropUnpriced(pricesNow);
   };
   /** Notes that a worker that is listed was heard from, so it is there, also when it had gone. When it wasn't there before, its time goes on at once, with the price that it has by then. */
   const hear = (worker: string) => {
@@ -927,17 +945,12 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       getsNone: (name) => isOff(name) || held.some((one) => isOf(one, name)),
     };
   };
-  /** Takes each worker out that has gone and whose rented machine isn't one of `there`, which AWS lists, since it was given back. Its tier, its price and what it has cost stay. */
-  const dropGivenBack = (there: string[]) => {
-    const dropped = new Set<string>();
-    for (const [worker, { isGone }] of [...workers]) {
+  /** Takes each worker out that has gone and whose rented machine isn't one of `there`, which AWS lists, since it was given back. Gives back the names of those machines, for the scaler to take away what is kept for them. */
+  const dropGivenBack = (there: string[]) =>
+    listNoMore([...workers].flatMap(([worker, { isGone }]) => {
       const name = rentedNameOf(worker);
-      if (!isGone || name === null || there.includes(name)) continue;
-      workers.delete(worker);
-      dropped.add(name); // Two workers can be on one machine.
-    }
-    for (const name of dropped) says(`${name} was given back, so it is listed no more.`);
-  };
+      return isGone && name !== null && !there.includes(name) ? [worker] : [];
+    }));
   const scaler = openScaler(rentFacts, says, dropGivenBack, on.looked);
   let rentsNoMore = Promise.resolve();
 
@@ -1040,10 +1053,10 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       let next = Number(query.get("from"));
       let isRefused = false;
       try {
-        for await (const { text } of textsFrom(request)) {
+        for await (const { text, isTooLong } of textsFrom(request, LONGEST_LINE)) {
           if (isRefused) continue; // To return would close the connection, maybe before the worker has its answer.
           if (!isOwn()) return; // The worker has been told, or knows.
-          const line = workerLine(text);
+          const line = isTooLong ? null : workerLine(text);
           if (line === null) {
             isRefused = true;
             const { id: process } = workers.get(worker)!;
