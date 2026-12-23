@@ -133,8 +133,8 @@ export class FactoryError extends HiveError {
   }
 }
 
-/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. */
-export function readFactory(folder: string): Factory {
+/** Reads the factory in `folder`, or throws a FactoryError that lists every problem it has. It refuses every `extends`, and doesn't look at import files, so a factory that may import something is read from the folder that `expanded` gives for it. With `ofRoutine`, for the spec of a routine, it leaves out what is wrong with a step for having steps inside it, since readWork refuses each such step, and advice on what goes on a step inside would be wrong there. */
+export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?: boolean } = {}): Factory {
   const spec = readSpec(folder);
   const { workers: read, problems: ofWorkers } = readWorkers(folder);
   const workers = read ?? [];
@@ -198,7 +198,7 @@ export function readFactory(folder: string): Factory {
         problems.push(`${where}: ${lost(step, "which isn't a step beside it")}`);
       }
       if (isOuter(stage)) {
-        checkOuter(name, stage, scope);
+        if (!ofRoutine) checkOuter(name, stage, scope);
         readScope({ ...stage, name, around: scope });
       } else steps[name] = readStep(name, stage);
     }
@@ -472,11 +472,12 @@ export function readRoutine(folder: string): Routine {
 
 /** The one step of the routine in `folder` and its agent, or null when its spec can't be read as a factory's. Why hive can't run it is added to `problems`. */
 function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Routine, "step" | "agent"> | null {
-  const outer = stagesIn(spec.blueprint).filter(({ stage }) => Object.hasOwn(stage, "stages"));
+  const stages = stagesIn(spec.blueprint);
+  const outer = stages.filter(({ stage }) => Object.hasOwn(stage, "stages"));
   problems.push(...outer.map(({ name }) => `${SPEC} ${name}: it has steps inside it, and hive runs only one step, with none inside it, in a routine`));
   // Before readFactory, whose problem with such a key's value would alone have its author mend a key that does nothing. That is still so for a routine that imports something, since `expanded` has readFactory read it before this does. The blueprint has passed only its schema here, so one that extends another has no start and no stages.
-  const { start, stages = {} }: Partial<NonNullable<OfsFactory["blueprint"]>> = spec.blueprint ?? {};
-  for (const [name, stage] of Object.entries(stages)) {
+  const { start }: Partial<NonNullable<OfsFactory["blueprint"]>> = spec.blueprint ?? {};
+  for (const { name, stage } of stages) {
     for (const key of CARD_KEYS) if (Object.hasOwn(stage, key)) problems.push(`${SPEC} ${name}: it has ${key}, which does nothing in a routine`);
   }
   for (const edge of Array.isArray(start?.to) ? start.to : []) {
@@ -484,7 +485,7 @@ function readWork(folder: string, spec: OfsFactory, problems: string[]): Pick<Ro
   }
   let factory: Factory;
   try {
-    factory = readFactory(folder);
+    factory = readFactory(folder, { ofRoutine: true });
   } catch (error) {
     if (!(error instanceof FactoryError)) throw error;
     problems.push(...error.problems);

@@ -446,6 +446,8 @@ for (const [what, rule] of MACHINES) {
   });
 }
 
+const INSIDE = "factory.yaml look: it has steps inside it, and hive runs only one step, with none inside it, in a routine";
+
 /** Each row ends the spec of a routine in a way that hive can't take, and has the problem that it gives. */
 const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ["x-test-runs", `x-test-runs: 2\n${blueprint("to: end")}`, "factory.yaml: x-test-runs is gone, and the prompt of its step says how many runs of the tests to make"],
@@ -453,16 +455,20 @@ const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   ...["0", "many", "366", "2.5"].map((value): [string, string, string] => [`x-uses: ${value}`, `x-uses: ${value}\n${blueprint("to: end")}`, "factory.yaml: its x-uses must be a whole number from 1 to 365"]),
   ["no blueprint", "", "factory.yaml: it has no blueprint, so there are no steps to run"],
   ["two steps", blueprint("to: tell }, tell: { worker: one, prompt: Tell., to: end"), "factory.yaml: it has 2 steps, and hive runs only one in a routine"],
-  [
-    "steps inside its step, and an agent that isn't there",
-    "blueprint: { worker: one, start: { to: look }, stages: { look: { worker: two, start: { to: read }, stages: { read: { worker: one, prompt: Read., to: end } }, to: end } } }",
-    "factory.yaml look: it has steps inside it, and hive runs only one step, with none inside it, in a routine\nfactory.yaml look: there is no agent two in workers/",
-  ],
-  [
-    "steps inside its step, and nothing else wrong",
-    "blueprint: { worker: one, start: { to: look }, stages: { look: { worker: other, start: { to: read }, stages: { read: { worker: one, prompt: Read., to: end } }, to: end } } }",
-    "factory.yaml look: it has steps inside it, and hive runs only one step, with none inside it, in a routine",
-  ],
+  ["steps inside its step, and an agent that isn't there", withInside({ worker: "two" }), `${INSIDE}\nfactory.yaml look: there is no agent two in workers/`],
+  ["steps inside its step, and nothing else wrong", withInside({}), INSIDE],
+  // It isn't told to put a key on a step inside, since a routine can have none there.
+  ...["x-services: all", "x-keep-services: true", "x-tests: first", "x-findings: true"].flatMap((key): [string, string, string][] => [
+    [`steps inside its step, which has ${key}`, withInside({ more: `, ${key}` }), `${INSIDE}\nfactory.yaml look: it has ${key.split(":")[0]}, which does nothing in a routine`],
+    [`steps inside its step, one of which has ${key}`, withInside({ inner: `, ${key}` }), `${INSIDE}\nfactory.yaml read: it has ${key.split(":")[0]}, which does nothing in a routine`],
+  ]),
+  ...["gates: { ok: { prompt: OK?, outputs: A yes. } }", "x-model: opus", "x-web: true", "x-subagents: true", "x-may: edit", "x-card: Bug", "x-push: false"].map((key): [string, string, string] => [
+    `steps inside its step, which has ${key}`,
+    withInside({ more: `, ${key}` }),
+    INSIDE,
+  ]),
+  ["steps inside its step, which has the blueprint's worker", withInside({ worker: "one" }), INSIDE],
+  ["steps inside its step, whose start has an x-label", withInside({ start: "[{ stage: read, when: Always., x-label: Bug }]" }), INSIDE],
   ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
   ["the web", blueprint("to: end, x-web: true"), "factory.yaml look: it has x-web, and a routine's agent can't use the web"],
   ...["read", "edit", "change"].map((value): [string, string, string] => [`x-may: ${value}`, blueprint(`to: end, x-may: ${value}`), "factory.yaml look: it has x-may, and what a routine's agent may do is fixed"]),
@@ -657,6 +663,11 @@ test("a factory with no steps inside a step and no way to end is refused", (t) =
 test("another tool's own key, inputs and outputs on a step with steps inside it are let through", (t) => {
   assert.deepEqual(Object.keys(readFactory(nested(copyOfFactory(t), shipping(", x-other: 1, inputs: What came, outputs: What went"))).steps), ["build", "check"]);
 });
+
+/** The end of a routine's spec with a step called look, which has one called read inside it. `more` is on look and `inner` on read. */
+function withInside({ worker = "other", start = "read", more = "", inner = "" }: { worker?: string; start?: string; more?: string; inner?: string }): string {
+  return `blueprint: { worker: one, start: { to: look }, stages: { look: { worker: ${worker}, start: { to: ${start} }, stages: { read: { worker: one, prompt: Read., to: end${inner} } }, to: end${more} } } }`;
+}
 
 /** The end of a routine's spec with a step called look, which goes on as in `rest`. */
 function blueprint(rest: string): string {
