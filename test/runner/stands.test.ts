@@ -74,6 +74,28 @@ test("the panel gets the name of this computer also when the dispatcher can't sa
   assert.deepEqual(JSON.parse(stdout), { name: "john-ms-m5m", problem: "The dispatcher didn't say how its machines stand. It answered with 401." });
 });
 
+/** What has a terminal clear itself and ring, and how it shows. */
+const [CONTROLS, SIGNS] = ["\x1b[2J\x07", "␛[2J␇"];
+/** Prints what tests.ts does, as the panel runs it. */
+const panelSays = () => promisify(execFile)(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/tests.ts")]);
+
+test("the panel gets signs in place of the control characters in why a machine can't run the tests and in what one runs", async (t) => {
+  const workers = [idle(OWN), { ...gone("mini"), why: `it has gone${CONTROLS}` }, { ...busy("mini-2"), checkout: `/code/a${CONTROLS}` }];
+  await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers, waiting: [] })));
+  const { rows } = JSON.parse((await panelSays()).stdout) as { rows: Row[] };
+  assert.deepEqual(rows.slice(1).map(({ text, more }) => [text, more]), [["unreachable", `can't run the tests: it has gone${SIGNS}`], [`a${SIGNS}`, `a${SIGNS}, in /code/a${SIGNS}`]]);
+});
+
+test("the panel gets signs in place of the control characters in why the machines can't be read at all", async (t) => {
+  await fakeDispatcher(t, (to) => to.writeHead(200).end(CONTROLS)); // Which is no JSON.
+  await assert.rejects(panelSays(), ({ code, stderr }: { code: number; stderr: string }) => {
+    assert.equal(code, 1);
+    const line = stderr.split("\n").find((line) => line.includes("Error: ")); // The one that tests.js shows.
+    assert.ok(line?.includes("␛") && !/[\x07\x1b]/.test(stderr), JSON.stringify(stderr));
+    return true;
+  });
+});
+
 test("the panel gets each machine's tier from the dispatcher, and tier 1 for one that a dispatcher of an older hive gives none", async (t) => {
   await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [{ ...idle(OWN), tier: 1 }, { ...busy("mini-1"), tier: 2 }, { ...off("mini-2"), tier: 3 }, idle("mini-3")], waiting: [] })));
   assert.deepEqual((await lineNow()).rows.map(({ name, tier }) => [name, tier]), [[OWN, 1], ["mini-1", 2], ["mini-2", 3], ["mini-3", 1]]);
@@ -91,12 +113,14 @@ const RENTED: [what: string, worker: WorkerState, prices: string | null, rented:
 ];
 
 for (const [what, worker, prices, rented] of RENTED) {
-  test(`the row of ${what} ${rented === undefined ? "doesn't have it as rented" : `has it as rented for $${rented.price} an hour`}, and this computer's never does`, async (t) => {
+  test(`the row of ${what} ${rented === undefined ? "doesn't have it as rented" : `has it as rented for $${rented.price} an hour`}${prices === null ? "" : ", and this computer's doesn't, though the file has a price for its name"}`, async (t) => {
     await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ workers: [idle(OWN), worker], waiting: [] })));
+    nameIt("john-ms-m5m");
     if (prices === null) mkdirSync(dispatcherFile("prices")); // Which no one can read as a file.
-    else writeFileSync(dispatcherFile("prices"), `1 ${hostname()}\n${prices}`);
+    else writeFileSync(dispatcherFile("prices"), `1 john-ms-m5m\n${prices}`);
     const [own, its] = (await lineNow()).rows;
-    assert.deepEqual([its!.name, its!.rented, "rented" in its!, "rented" in own!], [worker.name, rented, rented !== undefined, false]);
+    assert.deepEqual([its!.name, its!.rented, "rented" in its!], [worker.name, rented, rented !== undefined]);
+    assert.deepEqual([own!.name, "rented" in own!], ["john-ms-m5m", false]);
   });
 }
 

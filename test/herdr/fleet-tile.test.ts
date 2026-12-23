@@ -38,7 +38,7 @@ async function fleet(t: TestContext, said: object | null, { view = "compute", ke
     view.init({}, cx);
     return { view, cx };
   };
-  part("v3-runs-tile");
+  const runs = part("v3-runs-tile");
   const asked = world.asked.length;
   const its = part("v3-fleet-tile");
   if (said !== null) world.reads[0](said);
@@ -54,36 +54,55 @@ async function fleet(t: TestContext, said: object | null, { view = "compute", ke
     },
     /** How many reads Fleet itself has started. */
     reads: () => world.asked.length - asked,
+    /** Has Test runs read again, and that read end with `said`. */
+    async readAgain(said: object) {
+      const before = world.reads.length;
+      for (const { tick } of runs.cx.timers) tick(context());
+      assert.equal(world.reads.length, before + 1, "it reads once");
+      world.reads.at(-1)(said);
+      await new Promise(setImmediate);
+    },
   };
 }
 const words = (tree: any) => drawn(tree).texts.map(({ text, color }) => `${text}:${color}`);
 
 const WHY = "can't run the tests: it has gone, and no one knows where to";
+const OFF = "switched off for test runs";
+const OWN = "john-ms-m5m";
+/** Each figure of the head row is another one: 9 machines, 3 running, 1 idle, 2 in trouble, 4 rented and 5 of your own. */
 const ROWS = [
-  row("this Mac", "busy", { text: "a-card · build", since: NOW, shard: "1/3" }),
+  row(OWN, "busy", { text: "a-card · build", since: NOW, shard: "1/3" }),
   row("you@rent-8", "busy", { text: "b-card · build", since: NOW, ...rented(0.17) }),
-  row("mini-1", "idle", { since: NOW - 6 * MINUTE }),
+  row("john-mini-1", "idle", { since: NOW - 6 * MINUTE }),
   row("mini-2", "unreachable", { more: WHY }),
-  row("mini-3", "off", { more: "switched off for test runs" }),
-  row("rent-9", "unreachable", { more: WHY, ...rented(0.17, null) }),
+  row("mini-3", "off", { more: OFF }),
+  row("mini-4", "off", { more: OFF }),
+  row("rent-9", "unreachable", { more: WHY, ...rented(0.2, null) }),
+  row("rent-10", "off", { more: OFF, ...rented(0.357) }),
+  row("rent-11", "busy", { text: "c-card · build", since: NOW, ...rented(1, 72) }),
 ];
 
-test("the Fleet tile has the figures in its head row, the column heads, and a row for each machine under Yours and Rented, and reads nothing itself", async (t) => {
-  const { draw, tick, reads } = await fleet(t, says(ROWS));
+test("the Fleet tile has the figures in its head row, in the design's sizes, the column heads, and a row for each machine under Yours and Rented, says nothing of no dispatcher while one runs, and reads nothing itself", async (t) => {
+  const { draw, tick, reads } = await fleet(t, says(ROWS, { name: OWN }));
   const { ids } = draw();
   assert.deepEqual(words(ids.get("fleet-head")), [
-    "Fleet:foreground", "6:foreground", "machines:muted", "2:accent", "running:muted", "1:foreground", "idle:muted", "2:ansi1", "in trouble:muted", "$0.34:accent", "an hour for 2 rented:muted",
+    "Fleet:foreground", "9:foreground", "machines:muted", "3:accent", "running:muted", "1:foreground", "idle:muted", "2:ansi1", "in trouble:muted", "$1.73:accent", "an hour for 4 rented:muted",
   ]);
+  assert.deepEqual(ids.get("fleet-head").kids.flatMap(({ kids: [figure] }: any) => figure?.textSize ?? []), [20, 20, 20, 20, 16], "the counts, and then the sum");
+  assert.ok(!ids.has("fleet-alone"));
   assert.deepEqual(words(ids.get("fleet-columns")), ["Machine", "State", "Running", "Up", "Per hour"].map((word) => `${word}:dim`));
-  assert.deepEqual(["yours", "rented"].map((name) => words(ids.get(`fleet-${name}`))), [["Yours · 4:dim", "no cost:dim"], ["Rented · 2:dim"]]);
+  assert.deepEqual(["yours", "rented"].map((name) => words(ids.get(`fleet-${name}`))), [["Yours · 5:dim", "no cost:dim"], ["Rented · 4:dim"]]);
   /** Each row is a machine's id, the file of its icon with its colour, the colour or edge of its light, and its words. */
   const ALL: [id: string, icon: string, iconColor: string, light: string, words: string[]][] = [
-    ["yours-0", "mini", "foreground", "accent", ["Mac:foreground", "Running:accent", "a-card · build:foreground", "1/3:muted", "–:dim", "–:dim"]],
+    ["yours-0", "mini", "foreground", "accent", [`${OWN}:foreground`, "Running:accent", "a-card · build:foreground", "1/3:muted", "–:dim", "–:dim"]],
     ["yours-1", "mini", "foreground", "dim", ["mini-1:foreground", "Idle:foreground", "idle 6m:muted", "–:dim", "–:dim"]],
     ["yours-2", "mini", "foreground", "ansi1", ["mini-2:foreground", "Lost:ansi1", `${WHY}:ansi1`, "–:dim", "–:dim"]],
     ["yours-3", "mini", "dim", "dim", ["mini-3:dim", "Off:dim", "–:dim", "–:dim", "–:dim"]],
+    ["yours-4", "mini", "dim", "dim", ["mini-4:dim", "Off:dim", "–:dim", "–:dim", "–:dim"]],
     ["rented-0", "cloud", "accent", "accent", ["rent-8:foreground", "Running:accent", "b-card · build:foreground", "38m:muted", "$0.17:accent"]],
-    ["rented-1", "cloud", "accent", "ansi1", ["rent-9:foreground", "Lost:ansi1", `${WHY}:ansi1`, "–:dim", "$0.17:accent"]],
+    ["rented-1", "cloud", "accent", "ansi1", ["rent-9:foreground", "Lost:ansi1", `${WHY}:ansi1`, "–:dim", "$0.20:accent"]],
+    ["rented-2", "cloud", "dim", "dim", ["rent-10:dim", "Off:dim", "–:dim", "38m:dim", "$0.357:accent"]],
+    ["rented-3", "cloud", "accent", "accent", ["rent-11:foreground", "Running:accent", "c-card · build:foreground", "1h 12m:muted", "$1.00:accent"]],
   ];
   assert.deepEqual([...ids.keys()].filter((id) => /^fleet-(yours|rented)-\d+$/.test(id)), ALL.map(([id]) => `fleet-${id}`));
   for (const [id, icon, iconColor, light, says] of ALL) {
@@ -96,7 +115,8 @@ test("the Fleet tile has the figures in its head row, the column heads, and a ro
     assert.equal(drawn(lamp).ids.get("diamond")?.color ?? ("fill" in lamp ? lamp.fill : lamp.edge), light, id);
   }
   assert.equal(ids.get("fleet-rented-0-name").tip, "you@rent-8");
-  for (const id of ["yours-2", "rented-1"]) assert.deepEqual([ids.get(`fleet-${id}-runs`).cut, ids.get(`fleet-${id}-runs`).tip], [true, WHY]);
+  for (const [id, tip] of [["yours-2", WHY], ["rented-1", WHY], ["yours-3", OFF], ["rented-2", OFF]]) assert.deepEqual([ids.get(`fleet-${id}-runs`).cut, ids.get(`fleet-${id}-runs`).tip], [true, tip], id);
+  assert.equal(ids.get("fleet-yours-0-shard").tip, "Shard 1 of 3");
   assert.deepEqual([ids.get("tile").edge, ids.get("tile").corner], ["border", 8], "the frame of the other tiles");
   tick();
   assert.equal(reads(), 0);
@@ -112,7 +132,7 @@ test("40 machines in the Fleet tile scroll under the head row and the column hea
   assert.ok(rows.every(([, { fixed }]) => fixed), "none is squeezed");
   for (const id of ["fleet-head", "fleet-columns"]) assert.deepEqual([ids.get(id).fixed, drawn(list).ids.has(id)], [true, false], id);
   assert.ok(!ids.has("fleet-rented"));
-  assert.deepEqual(words(ids.get("fleet-head")).slice(-2), ["$0.00:accent", "an hour for 0 rented:muted"]);
+  assert.deepEqual(words(ids.get("fleet-head")).slice(-4), ["0:foreground", "in trouble:muted", "$0.00:accent", "an hour for 0 rented:muted"]);
 });
 
 /** What Herdr kept from its last run. */
@@ -139,16 +159,33 @@ test("with no dispatcher, the Fleet tile has this Mac alone, and says that none 
   assert.equal(texts.at(-1)!.text, "No dispatcher is running. Run hive dispatcher here and hive worker on other machines, and they show here.");
 });
 
-/** Each row is what is so once some time has gone by since the tile was drawn, how much, and whether the tile is then drawn again. */
-const LATER: [what: string, ms: number, view: string, visible: boolean, again: number][] = [
-  ["a minute, with Compute showing", MINUTE, "compute", true, 1],
-  ["too little for a time to change", 2000, "compute", true, 0],
-  ["a minute, with Overview showing", MINUTE, "overview", true, 0],
-  ["a minute, with the window out of sight", MINUTE, "compute", false, 0],
+test("the Fleet tile follows the dispatcher from one read to the next: one that can't say, one that runs, none, and one that can't say again", async (t) => {
+  const cant = ends({ name: null, problem: "The dispatcher gave no answer." });
+  const { draw, readAgain } = await fleet(t, cant);
+  /** Whether it has the problem, a machine and the line on no dispatcher. */
+  const has = () => ["fleet-problem", "fleet-yours-0", "fleet-alone"].map((id) => draw().ids.has(id));
+  assert.deepEqual(has(), [true, false, false]);
+  await readAgain(says(ROWS));
+  assert.deepEqual(has(), [false, true, false]);
+  await readAgain(says([row("this Mac", "idle")], { dispatcher: false }));
+  assert.deepEqual(has(), [false, true, true]);
+  await readAgain(cant);
+  assert.deepEqual(has(), [true, false, false]);
+});
+
+const IDLE = [row("this Mac", "idle", { since: NOW - 6 * MINUTE })];
+const UP = [row("this Mac", "off"), row("rent-8", "busy", { text: "b-card · build", since: NOW, ...rented(0.17) })];
+/** Each row is what is so once some time has gone by since the tile was drawn, the machines, how much time, and whether the tile is then drawn again. */
+const LATER: [what: string, rows: object[], ms: number, view: string, visible: boolean, again: number][] = [
+  ["a minute, with Compute showing and a machine idle", IDLE, MINUTE, "compute", true, 1],
+  ["a minute, with Compute showing and a rented machine up", UP, MINUTE, "compute", true, 1],
+  ["too little for a time to change", ROWS, 2000, "compute", true, 0],
+  ["a minute, with Overview showing", ROWS, MINUTE, "overview", true, 0],
+  ["a minute, with the window out of sight", ROWS, MINUTE, "compute", false, 0],
 ];
-for (const [what, ms, view, visible, again] of LATER) {
+for (const [what, rows, ms, view, visible, again] of LATER) {
   test(`after ${what}, the Fleet tile is ${again === 1 ? "drawn again, once" : "not drawn again"}`, async (t) => {
-    const { draw, tick, show } = await fleet(t, says(ROWS));
+    const { draw, tick, show } = await fleet(t, says(rows));
     draw();
     show(view);
     world.visible = visible;

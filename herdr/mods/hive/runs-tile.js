@@ -17,6 +17,8 @@ import { frame } from "./tile.js";
 
 const READ_MS = 2000;
 const MONO = "JetBrains Mono";
+/** The size of the figures in its head row. */
+const FIGURE = 18;
 /** From this width of the tile on, a run's row is one line, which then has some room for its bar. */
 const ONE_LINE = 600;
 
@@ -84,9 +86,9 @@ function tile(t, at, width, now) {
   return box
     .child(h_flex().id("runs-head").flex_none().flex_wrap().gap_x(14).gap_y(4).items_baseline()
       .child(title)
-      .child(figure(t, "running / machines", [runs.length, t.accent], [`/${runs.length + idle}`, t.dim]))
-      .child(figure(t, "in the queue", [at.waiting, t.blocked]))
-      .child(figure(t, "idle", [idle, t.foreground])))
+      .child(figure(t, FIGURE, "running / machines", [runs.length, t.accent], [`/${runs.length + idle}`, t.dim]))
+      .child(figure(t, FIGURE, "in the queue", [at.waiting, t.blocked]))
+      .child(figure(t, FIGURE, "idle", [idle, t.foreground])))
     .child(runs.length === 0
       ? div().flex_1().min_h(0).child("No tests are running.")
       : v_flex().id("runs-list").flex_1().min_h(0).pr(8).overflow_y_scrollbar().children(runs.map((run, i) => row(t, partsOf(t, run, i, nameWidth, now), i))))
@@ -95,10 +97,10 @@ function tile(t, at, width, now) {
       .child(div().font_semibold().child(`${at.waiting} waiting`))));
 }
 
-/** Large figures of the head row, each with its colour, and the words after them. The tile Fleet draws its own with it too. */
-export function figure(t, words, ...figures) {
+/** Large figures of the head row, in that size and each with its colour, and the words after them. The tile Fleet draws its own with it too. */
+export function figure(t, size, words, ...figures) {
   return h_flex().flex_none().gap(5).items_baseline()
-    .children(figures.map(([text, color]) => div().flex_none().font_family(MONO).text_size(18).line_height(1).font_semibold().text_color(color).child(String(text))))
+    .children(figures.map(([text, color]) => div().flex_none().font_family(MONO).text_size(size).line_height(1).font_semibold().text_color(color).child(String(text))))
     .child(div().flex_none().text_size(11).text_color(t.muted).child(words));
 }
 

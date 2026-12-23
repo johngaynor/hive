@@ -9,6 +9,7 @@ import path from "node:path";
 import { headOf } from "../../../src/card/card.ts";
 import { HiveError } from "../../../src/error.ts";
 import { factoryFor } from "../../../src/card/run-factory.ts";
+import { plain } from "../../../src/plain.ts";
 import { useNow } from "../../../src/runner/in-use.ts";
 import { pricesIn, pricesText } from "../../../src/runner/prices.ts";
 import { countOf } from "../../../src/runner/progress.ts";
@@ -42,7 +43,7 @@ export interface Row {
   isOff?: boolean;
   /** Its tier, from 1 up, which the Machines tab shows. Only a row of the dispatcher's has it, as with `isOff`. */
   tier?: number;
-  /** What a rented machine costs for an hour in dollars, since when it is up and what it has cost since then, to the cent. Those two are null for one that isn't connected. Left out for a machine of the user's own. */
+  /** What a rented machine costs for an hour in dollars, since when it is up and what it has cost since then, to the cent. Those two are null when the dispatcher doesn't say them, as for one that isn't connected. Left out for a machine of the user's own. */
   rented?: { price: number; since: number | null; cost: number | null };
 }
 
@@ -132,9 +133,15 @@ function runIn(checkout: string, isOwn = true, tally?: Tally, of?: Of): Pick<Row
 }
 
 if (import.meta.main) {
-  const line = await lineNow().catch((error: unknown) => {
-    if (error instanceof HiveError) return { problem: error.message };
-    throw error;
-  });
-  console.log(JSON.stringify({ name: ownName(), ...line })); // The panel names this computer also where it has no rows.
+  try {
+    const line = await lineNow().catch((error: unknown) => {
+      if (error instanceof HiveError) return { problem: error.message };
+      throw error;
+    });
+    // The panel names this computer also where it has no rows. It draws each text as it is, and some come from other machines.
+    console.log(JSON.stringify({ name: ownName(), ...line }, (_, value: unknown) => (typeof value === "string" ? plain(value) : value)));
+  } catch (error) {
+    console.error(plain((error as Error).stack ?? String(error))); // The panel shows its line with the error, which may quote the dispatcher.
+    process.exitCode = 1;
+  }
 }

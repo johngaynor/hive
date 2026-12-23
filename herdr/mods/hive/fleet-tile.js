@@ -18,6 +18,9 @@ import { v3View } from "./v3-view.js";
 /** How often it looks whether a time has changed. */
 const LOOK_MS = 2000;
 const MONO = "JetBrains Mono";
+/** The sizes of the figures in its head row, as the design has them: the counts, and what the rented ones cost. */
+const COUNT = 20;
+const SUM = 16;
 /** The widths of the columns, as the design has them. What a machine runs takes the rest. */
 const ICON = 15;
 const NAME = 66;
@@ -61,12 +64,12 @@ function tile(t, stands, { counts, sections }) {
   return box
     .child(h_flex().id("fleet-head").flex_none().flex_wrap().gap_x(14).gap_y(4).items_baseline()
       .child(title)
-      .child(figure(t, "machines", [counts.machines, t.foreground]))
-      .child(figure(t, "running", [counts.running, t.accent]))
-      .child(figure(t, "idle", [counts.idle, t.foreground]))
-      .child(figure(t, "in trouble", [counts.trouble, counts.trouble > 0 ? t.ansi1 : t.foreground]))
+      .child(figure(t, COUNT, "machines", [counts.machines, t.foreground]))
+      .child(figure(t, COUNT, "running", [counts.running, t.accent]))
+      .child(figure(t, COUNT, "idle", [counts.idle, t.foreground]))
+      .child(figure(t, COUNT, "in trouble", [counts.trouble, counts.trouble > 0 ? t.ansi1 : t.foreground]))
       .child(div().flex_1())
-      .child(figure(t, `an hour for ${counts.rented} rented`, [counts.hour, t.accent])))
+      .child(figure(t, SUM, `an hour for ${counts.rented} rented`, [counts.hour, t.accent])))
     .child(line().id("fleet-columns").h(18).pr(BAR).text_size(10).text_color(t.dim)
       .child(div().flex_none().w(ICON))
       .child(div().flex_none().w(NAME).child("Machine"))
@@ -105,7 +108,7 @@ function machine(t, id, isRented, { name, full, state, word, runs, shard, tip, u
     .child(h_flex().flex_1().min_w(0).gap(8).items_center()
       .child(state === "busy" ? its.font_semibold().child(runs) : its.text_size(11).child(runs))
       .when(shard !== "", (el) => el.child(div().id(`${id}-shard`).flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).tooltip(`Shard ${shard.replace("/", " of ")}`).child(shard))))
-    .child(figure(UP, up, t.muted))
+    .child(figure(UP, up, isOff ? t.dim : t.muted))
     .child(figure(PRICE, price, t.accent));
 }
 

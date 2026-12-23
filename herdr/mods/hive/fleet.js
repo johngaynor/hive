@@ -49,7 +49,7 @@ function rowOf({ name: full, state, text, more, since, shard = "", rented }, nam
   return {
     name, full, state, word: WORDS[state], runs, shard,
     tip: state === "off" ? (more ?? text) : runs,
-    // No one knows since when one that is lost was up.
+    // No one knows since when one that isn't connected was up. One that is connected but can't run the tests is Lost too, and has it.
     up: typeof rented?.since === "number" ? upFor(Math.max(0, (now - rented.since) / 1000)) : NONE,
     price: rented === undefined ? NONE : priceOf(rented.price),
   };

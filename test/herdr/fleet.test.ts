@@ -39,8 +39,8 @@ for (const [what, machine, isRented, says] of MACHINES) {
 }
 
 test("Fleet counts the machines by their state, one that is off among the machines only, and sums up the prices of the rented ones, also of one that is lost", () => {
-  const rows = [busy("this Mac"), busy("mini-1"), row("mini-2", "idle"), lost("mini-3"), row("mini-4", "off"), busy("rent-1", rented(0.17)), lost("rent-2", rented(0.357, null)), row("rent-3", "off", rented(0.17))];
-  assert.deepEqual(fleetOf(rows, null, NOW).counts, { machines: 8, running: 3, idle: 1, trouble: 2, rented: 3, hour: "$0.70" });
+  const rows = [busy("this Mac"), busy("mini-1"), row("mini-2", "idle"), lost("mini-3"), row("mini-4", "off"), busy("rent-1", rented(0.17)), lost("rent-2", rented(0.357, null)), row("rent-3", "off", rented(0.17)), row("rent-4", "off", rented(1))];
+  assert.deepEqual(fleetOf(rows, null, NOW).counts, { machines: 9, running: 3, idle: 1, trouble: 2, rented: 4, hour: "$1.70" });
 });
 
 test("Fleet has no section and counts nothing with no machine at all", () => {
@@ -49,12 +49,12 @@ test("Fleet has no section and counts nothing with no machine at all", () => {
 
 /** Each row is the name that the user gave this Mac, or null for none, and the names in the two sections. */
 const NAMES: [own: string | null, yours: string[], rented: string[]][] = [
-  [null, ["Mac", "john-mini-2", "john-mini-10", "studio"], ["rent-2", "rent-11", "rent-100"]],
-  ["john-ms-m5m", ["john-ms-m5m", "mini-2", "mini-10", "studio"], ["rent-2", "rent-11", "rent-100"]],
+  [null, ["Mac", "studio", "john-mini-10", "john-mini-2"], ["rent-2", "rent-11", "rent-100"]],
+  ["john-ms-m5m", ["john-ms-m5m", "studio", "mini-10", "mini-2"],["rent-2", "rent-11", "rent-100"]],
 ];
 for (const [own, yours, theirs] of NAMES) {
   test(`Fleet has this Mac first, as ${yours[0]}, then your others in the order they come in, and the rented ones by their number, each by its short name`, () => {
-    const others = ["john-mini-2", "you@john-mini-10", "studio"].map((name) => row(name, "idle"));
+    const others = ["studio", "you@john-mini-10", "john-mini-2"].map((name) => row(name, "idle"));
     const rent = ["b@rent-100", "z@rent-11", "rent-2"].map((name) => row(name, "idle", rented(1)));
     const { sections } = fleetOf([row(own ?? "this Mac", "idle"), ...rent, ...others], own, NOW);
     assert.deepEqual(sections.map(({ rows }) => rows.map(({ name }) => name)), [yours, theirs]);
