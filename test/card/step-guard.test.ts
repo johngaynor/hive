@@ -718,6 +718,13 @@ const OTHER_REPO = [
   `gh pr list --search '"(" ) OR ( is:open'`,
   `gh pr list --search '"\\"(" ) OR ( is:open'`,
   `gh pr list --search '"\\" "(" ) OR ( is:open'`,
+  // The same where it can't be told what is in quotes, or whether a `(` counts: a `\` outside quotes, a quote that never closes, and one inside a word.
+  `gh pr list --search '\\" "(" ) OR ( is:open'`,
+  "gh pr list --search '\\( ) OR ( is:open'",
+  `gh issue list --search '"( ) OR ( is:open'`,
+  `gh pr list --search 'x"y "(" z" ) OR ( is:open'`,
+  // One whose brackets are all in quotes, which counts as if the quotes weren't there too.
+  `gh pr list --search '" ) OR ( is:open "'`,
 ];
 
 /** The redirections that write to a file, those of bash first and then those that only zsh has. */
@@ -745,6 +752,7 @@ const GUARDED: [command: string, says: string][] = [
   ["gh pr list --search 'is:open timer'", "nothing"],
   ["gh issue list --search 'label:bug'", "nothing"],
   [`gh pr list --search '(is:open OR is:closed) "fix (a)"'`, "nothing"],
+  [`gh issue list --search '(label:"a (b)" OR -"c d") e'`, "nothing"],
   ["gh pr create --title x --body y --editor", "refused"],
   ["gh pr create --title x --body y -e", "refused"],
   ["gh pr edit 1 --editor", "refused"],
