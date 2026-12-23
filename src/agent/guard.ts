@@ -1728,11 +1728,11 @@ function* runBy(run: Word[]): Generator<string> {
  * that it is refused.
  */
 function withSplit(words: Word[]): Word[] {
-  let left = [...words];
+  const left = words.toReversed(); // The next word is the last here, since taking the first of a long array moves all the others, and the work would grow with the square of the words.
   const out: Word[] = [];
   let env = false; // Whether the next word is one that env reads itself.
   while (left.length > 0) {
-    const word = left.shift()!;
+    const word = left.pop()!;
     const { text } = word;
     if (!env || !text.startsWith("-")) {
       out.push(word);
@@ -1742,10 +1742,10 @@ function withSplit(words: Word[]): Word[] {
     const split = /^-[iv0]*S([\s\S]*)$/.exec(text) ?? /^--s[a-z-]*(?:=([\s\S]*))?$/.exec(text);
     if (split === null) {
       out.push(word);
-      if (/^(-[iv0]*[uCPa]|--[uca][a-z0-9]*)$/.test(text) && left.length > 0) out.push(left.shift()!); // Its value.
+      if (/^(-[iv0]*[uCPa]|--[uca][a-z0-9]*)$/.test(text) && left.length > 0) out.push(left.pop()!); // Its value.
       continue;
     }
-    const value = split[1] || left.shift()?.text;
+    const value = split[1] || left.pop()?.text;
     if (value === undefined) break;
     let tokens: Token[] = [];
     let plain = !/[\\$`#]/.test(value);
@@ -1754,7 +1754,7 @@ function withSplit(words: Word[]): Word[] {
     } catch {
       plain = false;
     }
-    if (plain && tokens.every((token) => token.kind === "word")) left = [...tokens, ...left];
+    if (plain && tokens.every((token) => token.kind === "word")) for (const token of tokens.toReversed()) left.push(token);
     else out.push({ ...word, text: "' git" }); // The quote that isn't closed makes it unreadable.
   }
   return out;
