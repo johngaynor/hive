@@ -1321,7 +1321,7 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: (sha) => inner(sha, "factory.yaml blueprint: it extends more/default, and there is no imports/more.yaml", "factory.yaml blueprint: its staffing gives foreman to strict, and there is no worker strict"),
     },
   ],
-  ["imports a factory that extends settings", { shared: swapped("name: Default\n", "name: Default\nextends: more/settings\n"), problems: (sha) => inner(sha, "factory.yaml: it extends shared settings, which hive can't read yet") }],
+  ["imports a factory that extends settings", { shared: swapped("name: Default\n", "name: Default\nextends: more/settings\n"), problems: (sha) => inner(sha, "factory.yaml: it extends more/settings, and there is no imports/more.yaml") }],
   ["imports a factory with a step that extends", { shared: (factory) => { swapped("    research:\n      worker: foreman\n", "    research:\n      extends: more/default\n")(factory); swapped("      prompt: { file: stages/research.md }\n", "")(factory); }, problems: (sha) => inner(sha, "factory.yaml research: it extends more/default, and there is no imports/more.yaml") }],
   ["imports a factory with a worker that extends one that isn't there", { shared: reviewer("extends: more/reviewer"), problems: (sha) => inner(sha, "workers/reviewer: it extends more/reviewer, and there is no imports/more.yaml") }],
   ["selects a blueprint of another name", { local: imports("default, strict"), problems: () => [`${BASE}: it selects the blueprint strict, and ${IN} gives only default`] }],
@@ -1453,8 +1453,6 @@ const WRONG: [what: string, wrong: Wrong][] = [
   // The fetch and the import file, whose own problem is all that is said.
   ["has an import file with a problem", { local: (folder) => void withImports(folder, { "base.yaml": importing("main") }), problems: () => [`${BASE}: its source names "main", and hive fetches only a commit by its 40-character SHA, as in owner/repo@<sha>`] }],
   ["imports a folder that isn't in the repo", { local: (folder, sha) => void withImports(folder, { "base.yaml": importing(sha).replace(IN, "more/default") }), problems: (sha) => [`${BASE}: acme/parts at ${sha} has no folder more/default`] }],
-  // What is still refused.
-  ["extends settings", { local: write("factory.yaml", `${extending()}extends: base/settings\n`), problems: () => ["factory.yaml: it extends shared settings, which hive can't read yet"] }],
   // A step that extends, and what it changes of what that brings.
   ...([
     ["staffing that names a stage that the import doesn't have", "staffing: { audit: foreman }", ["its staffing names the stage audit, which base/default doesn't have"]],
@@ -1751,6 +1749,212 @@ for (const [what, { shared, local, problems }] of WRONG) {
     }
     assert.deepEqual(kept(), []);
   });
+}
+
+/** Writes the settings block called `name` in `folder`, of an import. */
+const block = (yaml: string, name = "strict") => (folder: string) => {
+  mkdirSync(path.join(folder, "settings"), { recursive: true });
+  writeFileSync(path.join(folder, "settings", `${name}.yaml`), `${yaml}\n`);
+};
+/** Has the factory or routine in `folder` have `top` at the top of its factory.yaml in place of its own workerDefaults. */
+const topped = (folder: string, top: object) => {
+  const { workerDefaults: _, blueprint, ...rest } = parse(readFileSync(path.join(folder, "factory.yaml"), "utf8"));
+  writeFileSync(path.join(folder, "factory.yaml"), stringify({ ...rest, ...top, blueprint }));
+};
+/** Has imports/base.yaml of the factory or routine in `folder` select the settings `names` too. */
+const selecting = (folder: string, names = "strict") => appendFileSync(path.join(folder, BASE), `settings: { include: [${names}] }\n`);
+
+const HIGH = { harness: { type: "claude-code", model: "opus", reasoningLevel: "high" } };
+const HIGH_BLOCK = `workerDefaults: ${JSON.stringify(HIGH)}`;
+/** A block with other workerDefaults, and with what hive refuses in one that is extended. */
+const OTHER_BLOCK = "hooks: []\nworkerDefaults: { model: haiku }";
+const FROM_BLOCK = { extends: "base/strict" };
+const LET_BE = { harness: { ...HIGH.harness, auth: null }, runner: null, secrets: [] };
+
+/** Each row is a factory or a routine that imports, how it is made with its import changed, the folder of that import, one with a blueprint of its own that is like the import's, and how hive reads its agents. */
+const EXTENDERS: [owner: string, make: (t: TestContext, change: (shared: string) => void) => { folder: string; sha: string }, at: string, own: string, agents: (folder: string) => Factory["agents"][string][]][] = [
+  ["a factory", strictOf, IN, FACTORY, (folder) => Object.values(readFactory(expanded(folder)).agents)],
+  ["a routine", sharedRoutine, "routines/dead-code", DEAD_CODE, (folder) => [readOwnRoutine(folder).agent]],
+];
+
+/** Each row is what a factory or a routine has at the top of its factory.yaml, how its import gets the block, the workerDefaults that it then has, what else is changed in its own folder, and the settings that its import selects, where that isn't only strict. */
+const SETTLED_BY: [what: string, top: object, shared: (folder: string) => void, gives: object, local?: (folder: string, sha: string, own: string) => void, selects?: string][] = [
+  ["that extends a settings block has its workerDefaults", FROM_BLOCK, block(HIGH_BLOCK), HIGH],
+  ["that extends a settings block and has workerDefaults of its own keeps those whole", { ...FROM_BLOCK, workerDefaults: { model: "haiku" } }, block(HIGH_BLOCK), { model: "haiku" }],
+  ["that extends a list of one settings block has its workerDefaults", { extends: ["base/strict"] }, block(HIGH_BLOCK), HIGH],
+  [
+    "with a blueprint of its own can extend a settings block of a repo with no factory.yaml",
+    FROM_BLOCK,
+    (folder) => block(HIGH_BLOCK)(path.join(folder, "../..")),
+    HIGH,
+    (folder, sha, own) => {
+      cpSync(own, folder, { recursive: true });
+      withImports(folder, { "base.yaml": `source: acme/parts@${sha}\n` });
+    },
+  ],
+  [
+    "that extends a settings block has nothing against what hive leaves alone there",
+    FROM_BLOCK,
+    block(stringify({ description: "Ours.", integrations: [{ type: "linear" }], scorerDefaults: { model: "router:base/cheap", runner: "big" }, "x-may": "read", secrets: [], networkPolicy: null, workerDefaults: LET_BE })),
+    LET_BE,
+  ],
+  ["whose import selects a settings block with hooks that nothing extends can be used", { workerDefaults: { model: "haiku" } }, block(`hooks: []\n${HIGH_BLOCK}`), { model: "haiku" }],
+  [
+    "that extends one of the two settings blocks that its import selects reads nothing of the other",
+    FROM_BLOCK,
+    (folder) => { block(HIGH_BLOCK)(folder); block(OTHER_BLOCK, "loose")(folder); },
+    HIGH,
+    undefined,
+    "strict, loose",
+  ],
+  [
+    "that extends a settings block reads nothing of the one of that name that another import selects",
+    FROM_BLOCK,
+    (folder) => { block(HIGH_BLOCK)(folder); block(OTHER_BLOCK)(path.join(folder, "../..")); },
+    HIGH,
+    (folder, sha) => void withImports(folder, { "other.yaml": `source: acme/parts@${sha}\nsettings: { include: [strict] }\n` }),
+  ],
+];
+
+for (const [owner, make, , own, agents] of EXTENDERS) {
+  for (const [what, top, shared, gives, local, selects] of SETTLED_BY) {
+    test(`${owner} ${what}`, (t) => {
+      const { folder, sha } = make(t, shared);
+      local?.(folder, sha, own);
+      topped(folder, top);
+      selecting(folder, selects);
+      const { extends: from, workerDefaults } = parse(readFileSync(path.join(expanded(folder), "factory.yaml"), "utf8"));
+      assert.deepEqual([from, workerDefaults], [undefined, gives]);
+      const [model, effort] = "model" in gives ? [gives.model, ""] : ["opus", "high"];
+      for (const agent of agents(folder)) assert.deepEqual([agent.model, agent.effort], [model, effort], agent.name);
+    });
+  }
+}
+
+test("a factory can extend an import that itself extends a settings block, whose workerDefaults don't come along", (t) => {
+  const { folder, sha, commitFactory } = strictOf(t, block(HIGH_BLOCK));
+  const outer = commitFactory((factory) => {
+    withImports(factory, { "more.yaml": `source: acme/parts@${sha}\npath: ${IN}\nsettings: { include: [strict] }\n` });
+    topped(factory, { extends: "more/strict" });
+  });
+  strict(folder, outer);
+  assert.deepEqual(readFactory(expanded(folder)), { ...readFactory(FACTORY), name: "Strict" });
+});
+
+test("a routine that extends a settings block and a blueprint has the block's workerDefaults, and its own x-hive with what comes with the blueprint", (t) => {
+  const { folder } = sharedRoutine(t, (shared) => { block(HIGH_BLOCK)(shared); topped(shared, { workerDefaults: HIGH, "x-hive": { pulls: 5 } }); });
+  topped(folder, { ...FROM_BLOCK, "x-hive": { uses: 3 } });
+  selecting(folder);
+  const { extends: from, workerDefaults, "x-hive": ours } = parse(readFileSync(path.join(expanded(folder), "factory.yaml"), "utf8"));
+  assert.deepEqual([from, workerDefaults, ours], [undefined, HIGH, { uses: 3, pulls: 5 }]);
+});
+
+test("hive expand prints a factory that extends a settings block with the block's workerDefaults and no extends", (t) => {
+  const { folder } = strictOf(t, block(HIGH_BLOCK));
+  topped(folder, FROM_BLOCK);
+  selecting(folder);
+  const { status, stdout, stderr } = hive(folder, "expand", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const { blueprint, ...top } = parse(stdout.slice(stdout.indexOf("\n\n")));
+  assert.deepEqual(top, { schemaVersion: "0.2.0", name: "Strict", repositories: [], workerDefaults: HIGH });
+  assert.deepEqual(blueprint, parse(readFileSync(path.join(FACTORY, "factory.yaml"), "utf8")).blueprint);
+});
+
+const BLOCK = `${BASE}: settings strict`;
+const NO_HOOKS = "it has hooks, which hive can't run yet";
+const notGiven = (key: string) => `it has ${key}, which hive can't give an agent yet`;
+
+/** Each row is what is wrong with the settings that a factory or a routine extends: how its import gets the block, the problems, by the commit and the import's folder, and where they differ from a plain `extends: base/strict`, what is at the top of its factory.yaml and the settings that its import selects, with none when that is null. */
+const SETTINGS_WRONG: [what: string, shared: (folder: string) => void, problems: (sha: string, at: string) => string[], top?: object, selects?: string | null][] = [
+  ["extends a settings block that its import doesn't select", block(HIGH_BLOCK), () => [`factory.yaml: it extends base/strict, and ${BASE} doesn't select the settings strict`], FROM_BLOCK, null],
+  ["extends a settings block of an import that isn't there", block(HIGH_BLOCK), () => ["factory.yaml: it extends other/strict, and there is no imports/other.yaml"], { extends: "other/strict" }],
+  ["extends settings by a plain name", block(HIGH_BLOCK), () => ['factory.yaml: it extends "strict", which must be as in <import>/<settings>'], { extends: "strict" }],
+  ["extends settings by a list of one plain name", block(HIGH_BLOCK), () => ['factory.yaml: it extends "strict", which must be as in <import>/<settings>'], { extends: ["strict"] }],
+  ["extends two settings blocks", (folder) => { block(HIGH_BLOCK)(folder); block(HIGH_BLOCK, "other")(folder); }, () => ["factory.yaml: it extends more than one settings block, which hive can't read yet"], { extends: ["base/strict", "base/other"] }, "strict, other"],
+  ["extends a settings block that isn't there", () => {}, (sha) => [`${BASE}: acme/parts at ${sha} has no settings/strict.yaml`]],
+  ["selects a settings block that isn't there and extends none", () => {}, (sha) => [`${BASE}: acme/parts at ${sha} has no settings/strict.yaml`], { workerDefaults: HIGH }],
+  ["extends a settings block that is there only in other capitals", block(HIGH_BLOCK, "Strict"), (sha) => [`${BASE}: acme/parts at ${sha} has no settings/strict.yaml`]],
+  ["extends a settings block that isn't there, of an import with no factory.yaml", (folder) => rmSync(path.join(folder, "factory.yaml")), (sha, at) => [`${BASE}: acme/parts at ${sha} has no settings/strict.yaml`, `${BASE}: acme/parts at ${sha} has no factory.yaml in ${at}`]],
+  ...["settings/strict.yaml", "settings"].map((file): (typeof SETTINGS_WRONG)[number] => [`extends settings whose ${file} is a link`, (folder) => { block(HIGH_BLOCK)(folder); linked(folder, file); }, (_, at) => [`${BASE}: ${file} in ${at} is a link, and hive takes only files`]]),
+  ["extends a settings block that is a folder", (folder) => { block(HIGH_BLOCK)(folder); asFolder("settings/strict.yaml")(folder); }, () => [`${BLOCK}: it ${IS_FOLDER}`]],
+  ["extends a settings block of an import with a plain file in the place of settings", write("settings", ""), (sha) => [`${BASE}: acme/parts at ${sha} has no settings/strict.yaml`]],
+  ["extends a settings block that isn't YAML",block("description: 'Ours"), () => [`${BLOCK}: Missing closing 'quote at line 2, column 1:`]],
+  ["extends a settings block that fails the schema", block("workerDefaults: { model: opus, effort: high }\nmodel: opus"), () => [`${BLOCK}: must NOT have additional properties: model`, `${BLOCK} workerDefaults: must NOT have additional properties: effort`]],
+  ["extends a settings block that extends one of another source", block(`extends: { source: acme/more, name: base }\n${HIGH_BLOCK}`), () => [`${BLOCK}: it extends a block of another source, which hive can't read yet`]],
+  ["extends a settings block that extends another", block(`extends: base\n${HIGH_BLOCK}`), () => [`${BLOCK}: it extends another block, which hive can't read yet`]],
+  ["extends a settings block that extends a list of both kinds", block(`extends: [base, { source: acme/more, name: base }]\n${HIGH_BLOCK}`), () => [`${BLOCK}: it extends a block of another source, which hive can't read yet`, `${BLOCK}: it extends another block, which hive can't read yet`]],
+  ["extends a settings block and has no workerDefaults, and nor has the block", block("description: Ours."), () => ["factory.yaml: neither it nor the settings that it extends has workerDefaults"]],
+  [
+    "extends a settings block with what hive can't carry out at its top",
+    block('hooks: []\nmcpServers: { docs: { url: "https://example.com" } }\nsecrets: [NPM_TOKEN]\ncloudProviders: { aws: { roleArn: "arn:aws:iam::1:role/one" } }\nnetworkPolicy: {}\nagentDefaults: { model: opus }'),
+    () => [
+      NO_HOOKS,
+      "it has a networkPolicy, which hive can't carry out yet",
+      ...["mcpServers", "secrets", "cloudProviders"].map(notGiven),
+      "agentDefaults is the spec's old name for workerDefaults, and hive reads only workerDefaults",
+    ].map((problem) => `${BLOCK}: ${problem}`),
+  ],
+  [
+    "extends a settings block with what hive can't carry out in its workerDefaults",
+    block('workerDefaults:\n  hooks: []\n  mcpServers: { docs: { url: "https://example.com" } }\n  secrets: [NPM_TOKEN]\n  runner: big\n  x-may: read\n  x-hive: { may: read }\n  harness: { type: claude-code, model: router:base/cheap, reasoningLevel: ultra, auth: { source: environment } }'),
+    () => [
+      NO_HOOKS,
+      "its harness has auth, which hive can't carry out yet",
+      "it names a runner, and hive runs every agent on this computer",
+      "its model is a router, which hive can't read yet",
+      ...["mcpServers", "secrets"].map(notGiven),
+      NOT_THERE,
+      "its x-hive has may, which hive doesn't know there",
+      'its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max',
+    ].map((problem) => `${BLOCK} workerDefaults: ${problem}`),
+  ],
+  ["extends a settings block with hooks, and has workerDefaults of its own", block(`hooks: []\n${HIGH_BLOCK}`), () => [`${BLOCK}: ${NO_HOOKS}`], { ...FROM_BLOCK, workerDefaults: HIGH }],
+];
+
+for (const [owner, make, at, , agents] of EXTENDERS) {
+  for (const [what, shared, problems, top = FROM_BLOCK, selects = "strict"] of SETTINGS_WRONG) {
+    test(`${owner} that ${what} can't be used`, (t) => {
+      const { folder, sha } = make(t, shared);
+      topped(folder, top);
+      if (selects !== null) selecting(folder, selects);
+      assert.deepEqual(problemsIn(() => agents(folder)), problems(sha, at));
+      assert.deepEqual(kept(), []);
+    });
+  }
+}
+
+/** Each row is what is closed in the fetched folder of an import that selects the settings strict and loose, by its path from there, the mode that it then has, and the problems, by that folder, the commit and the import's folder in the repo. */
+const SETTINGS_CLOSED: [what: string, shut: string, mode: number, problems: (root: string, sha: string, at: string) => string[]][] = [
+  ["a settings that is closed", "settings", 0o000, (root) => ["strict", "loose"].map((name) => `${BASE}: settings ${name}: it can't be read: EACCES: permission denied, lstat '${root}/settings/${name}.yaml'`)],
+  ["a settings that can be entered and not listed", "settings", 0o111, (root) => ["strict", "loose"].map((name) => `${BASE}: settings ${name}: it can't be read: EACCES: permission denied, scandir '${root}/settings'`)],
+  ["a settings block that is closed", "settings/strict.yaml", 0o000, (root) => [`${BLOCK}: it can't be read: EACCES: permission denied, open '${root}/settings/strict.yaml'`]],
+  [
+    "a folder that is closed",
+    ".",
+    0o000,
+    (root, sha, at) => [
+      ...["strict", "loose"].map((name) => `${BASE}: settings ${name}: it can't be read: EACCES: permission denied, lstat '${root}/settings'`),
+      `${BASE}: the factory in ${at} of acme/parts at ${sha} can't be read: EACCES: permission denied, lstat '${root}/factory.yaml'`,
+    ],
+  ],
+];
+
+for (const [owner, make, at, , agents] of EXTENDERS) {
+  for (const [what, shut, mode, problems] of SETTINGS_CLOSED) {
+    test(`${owner} that extends a settings block of an import with ${what} can't be used`, (t) => {
+      const { folder, sha } = make(t, (shared) => { block(HIGH_BLOCK)(shared); block(OTHER_BLOCK, "loose")(shared); });
+      topped(folder, FROM_BLOCK);
+      selecting(folder, "strict, loose");
+      fetchImport(readImports(folder).imports[0]!);
+      const root = path.join(homedir(), ".hive/sources/exact/github.com/acme/parts", sha, at);
+      chmodSync(path.join(root, shut), mode);
+      try {
+        assert.deepEqual(problemsIn(() => agents(folder)), problems(root, sha, at));
+      } finally {
+        chmodSync(path.join(root, shut), 0o700);
+      }
+    });
+  }
 }
 
 const noSkill = (...at: string[]) => at.map((each) => `${each}: hive gives no agent a skill yet`);
