@@ -2,11 +2,11 @@
 // The Autoscaler tile of hive-v3's Compute: what autoscaler.ts says that each level
 // does, what it prints of that, of the level that holds, of the dispatcher and of
 // what the scaler did, with no question to AWS, what level.ts sets and refuses, what
-// the tile draws of it all, when it reads, and how it sets the level that is picked,
-// through level.ts.
+// spike.ts says, which Test balance's Spike runs, what the tile draws of it all, when
+// it reads, and how it sets the level that is picked, through level.ts.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync,readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -183,6 +183,22 @@ for (const [args, gives] of SETS) {
       until = ` until ${momentOf(ends)}, and then moderate`;
     }
     assert.deepEqual([code, stdout, stderr], [0, `The level is ${level}${until}${DOES[level!]}\nNo dispatcher is running, so this counts once one runs.\n`, ""]);
+  });
+}
+
+/** Each row is the level that holds, how spike.ts then ends, and what it says: on stdout when it asks for a spike, and else on stderr. rent-spike.test.ts has every way in which hive refuses one. */
+const SPIKES: [level: string, code: number, says: string][] = [
+  ["low", 0, "Asked the dispatcher to rent up to 32 machines. The level stays low, which gives each back after 3 minutes with no run.\n"],
+  ["off", 1, "The level is off, which gives each machine back as soon as it has no run, so a spike would rent for nothing. Set another level with hive rent level, then spike again.\n"],
+];
+for (const [level, code, says] of SPIKES) {
+  test(`spike.ts ${code === 0 ? "asks the dispatcher for a spike" : "is refused, and says why"}, as hive rent spike, while ${level} holds`, async (t) => {
+    await fakeDispatcher(t, (to) => to.writeHead(200).end(JSON.stringify({ ...having(), renting: { rented: 0, why: null } })));
+    writeFileSync(dispatcherFile("rent-level"), `${level}\n`);
+    const { code: ended = 0, stdout, stderr } = await promisify(execFile)(process.execPath, [path.join(ROOT, "herdr/mods/hive/spike.ts")], { timeout: 60_000, killSignal: "SIGKILL" }).catch((error) => error);
+    assert.deepEqual([ended, stdout, stderr], code === 0 ? [0, says, ""] : [1, "", says]);
+    assert.equal(existsSync(dispatcherFile("rent-spike")), code === 0);
+    assert.equal(readFileSync(dispatcherFile("rent-level"), "utf8"), `${level}\n`, "the level stays");
   });
 }
 
