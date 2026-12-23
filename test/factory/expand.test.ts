@@ -349,6 +349,7 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has an x- key at its top that hive doesn't know", "12", withKeys("x-other: 1"), "factory.yaml: it has x-other, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine"],
   ["has x-may in workerDefaults", "14",harnessEnd('model: "" }\n  x-may: read'), "factory.yaml workerDefaults: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
   ["names a router as the model in workerDefaults", "17", harnessEnd("model: router:base/cheap }"), "factory.yaml workerDefaults: its model is a router, which hive can't read yet"],
+  ["has a worker that isn't selected and requires a repo that the import doesn't have", "23",(factory) => writeWorker(factory, "other", "requiredRepos: [{ owner: acme, name: web }]", "Theirs."), "workers/other: its requiredRepos has acme/web, which the factory's repositories doesn't have"],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
@@ -465,6 +466,20 @@ for (const [what, local, shared, gives] of MERGED) {
     assert.equal(steps.review!.agent, "reviewer");
   });
 }
+
+/** Gives a factory the repo acme/web, and a reviewer that requires it. */
+const requiringWeb = (factory: string) => {
+  swap(factory, "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: web }]");
+  writeWorker(factory, "reviewer", "workerRole: review\nrequiredRepos: [{ owner: acme, name: web }]", "Review it.");
+};
+
+test("a factory that has the repo which a worker of its import requires can take that worker", (t) => {
+  const { folder } = strictOf(t, requiringWeb);
+  swap(folder, "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: api }, { owner: acme, name: web }]");
+  const plain = expanded(folder);
+  assert.deepEqual(readFactory(plain).repos, ["acme/api", "acme/web"]);
+  assert.match(readFileSync(path.join(plain, "workers/reviewer/worker.md"), "utf8"), /^requiredRepos:/m);
+});
 
 test("a local worker that extends a shared one under another name is a worker by itself, and one that extends nothing comes as it is", (t) => {
   const { folder, sha } = strictOf(t, slotted("reviewer"));
@@ -1604,6 +1619,11 @@ const WRONG: [what: string, wrong: Wrong][] = [
       problems: () => ["factory.yaml plan: more than one step has this name, and each needs one of its own, also inside a step"],
     },
   ],
+  // Each worker is held to the repos of the factory that takes it, though the import has the one that it requires.
+  ...([["takes a worker that requires", () => {}], ["has a worker that extends one which requires", (folder) => writeWorker(folder, "reviewer", "extends: base/reviewer\ndescription: Ours.", "")]] as [string, (folder: string) => void][]).map(([what, local]): [string, Wrong] => [
+    `${what} a repo that only the import has`,
+    { shared: requiringWeb, local, problems: () => ["workers/reviewer: its requiredRepos has acme/web, which the factory's repositories doesn't have"] },
+  ]),
   // Two of them at once, each listed.
   ["has hooks and selects a worker that isn't there", { local: (folder, sha) => { write("factory.yaml", `${extending()}hooks: []\n`)(folder); imports("default", "foreman, reviewer, auditor")(folder, sha); }, problems: () => ["factory.yaml: it has hooks, which hive can't run yet", `${BASE}: it selects the worker auditor, and ${IN} has no workers/auditor/worker.md`] }],
 ];

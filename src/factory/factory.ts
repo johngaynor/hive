@@ -178,6 +178,10 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     const settings = passed as OfsWorker;
     const harness = settings.harness?.type ?? workerDefaults.harness?.type ?? HARNESS;
     if (harness !== HARNESS) problems.push(`workers/${worker}: it runs on ${harness}, and hive can only run ${HARNESS}`);
+    for (const { owner, name: repo } of settings.requiredRepos ?? []) {
+      // Each by itself, since an owner can have a / in it.
+      if (!repositories.some((has) => has.owner === owner && has.name === repo)) problems.push(`workers/${worker}: its requiredRepos has ${owner}/${repo}, which the factory's repositories doesn't have`);
+    }
     const model = settings.harness?.model ?? settings.model ?? workerDefaults.harness?.model ?? workerDefaults.model ?? "";
     const effort = effortOf(settings.harness, `workers/${worker}`, defaultEffort);
     agents[worker] = { name: worker, description: settings.description ?? "", prompt: filled(prompt, `workers/${worker}/worker.md`, problems), model, effort, role: settings.workerRole ?? "custom" };
@@ -698,6 +702,8 @@ interface OfsFactory {
 interface OfsWorker extends OfsModel {
   description?: string | null;
   workerRole?: string | null;
+  /** The repos that it needs, each of which has to be one of the factory's `repositories`. */
+  requiredRepos?: { owner: string; name: string }[];
 }
 
 /** Which model to run on: by its name alone, or with the harness to run it in, which can also say how hard it thinks. */

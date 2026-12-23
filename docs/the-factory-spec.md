@@ -214,7 +214,7 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
-Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+Every other key of the spec that hive doesn't read, such as `integrations`, is let through by the schema and left alone. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
 **Of `repositories`, hive checks only the forge,** as the table above says. `hive show` prints the repos after the factory's name, or `any repo` when there are none, and nothing keeps a card of another repo from going through the factory. hive never reads the `deferred` of one.
 
@@ -272,6 +272,29 @@ hive refuses one of [its own keys](step-keys.md#every-key-that-hive-reads) in th
 - **In a routine, a key that the table leaves to a problem of its own may go unnamed.** Those problems, for a step with steps inside it, are a factory's alone. A routine is refused for having steps inside a step, and of these keys it is told only of those that [do nothing in a routine's step](routines.md#what-a-routine-does-and-keeps), such as `x-services`. Every other key that the table's three rows on steps inside a step refuse is named in a routine too.
 - **The retired `x-push` and `x-test-runs` are refused in these places too,** and the problem says what took the key's place. Two places are left to checks of their own. `x-push` on a step is refused with [what to write instead](step-keys.md#what-a-steps-agent-may-do), and in a factory, on a step with steps inside it, with [what goes on a step inside](#steps-inside-a-step). `x-test-runs` at the top is refused in [a routine](routines.md#what-a-routine-does-and-keeps), and in [a factory that cards go through](#what-hive-refuses-of-020) only as a key that a routine has, which `hive show` doesn't tell.
 - **Inside the spec's other mappings hive doesn't look,** such as a `harness`, `integrations` or `scorerDefaults`, nor in an import file.
+
+## The repos that a factory and its workers name
+
+In the spec, `repositories` in `factory.yaml` lists the repos that a factory works on, and `requiredRepos` at the top of a `worker.md` names those of them that the worker needs:
+
+```yaml
+# factory.yaml
+repositories:
+  - { owner: acme, name: api }
+```
+
+```yaml
+# the top of workers/reviewer/worker.md
+requiredRepos:
+  - { owner: acme, name: api }
+```
+
+**Each entry of `requiredRepos` has to be one of the factory's `repositories`,** as the spec asks. It is when both its `owner` and its `name` are those of one entry there, capitals too. Each one that isn't is a problem of the factory: `workers/<name>: its requiredRepos has acme/web, which the factory's repositories doesn't have`. To mend that, add the repo to `repositories`, or take it out of the worker.
+
+- **It holds for every worker in `workers/`,** also one that no step names, and for a routine as for a factory.
+- **A worker from an import is held to the `repositories` of the factory that takes it,** since [the import's own don't come with it](#what-a-factory-can-extend). So a factory that takes a worker which requires `acme/web` needs `acme/web` in its own `repositories`. The same goes for a worker of its own that extends such a one, unless it has a `requiredRepos` of its own, which takes the place of the shared one's.
+- **The factory that is imported is held to the rule by itself too.** When a worker there requires a repo that its own `repositories` doesn't have, nothing can be taken from it, and the problem comes after the import file's name, as [any other of that factory](#the-expanded-factory) does.
+- **`requiredRepos` does nothing more in hive.** hive checks out none of the repos that it names, and doesn't read the `codeForge` of an entry.
 
 ## What another runtime does with hive's keys
 
