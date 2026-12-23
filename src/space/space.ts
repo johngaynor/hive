@@ -691,8 +691,14 @@ export function whoseFactory(folder: string): string {
 interface NamedFactory {
   /** The factory, when what is named resolves to one that the space or hive has. */
   uses?: { written: string; name: string; whose: "space" | "hive"; folder: string; called: string };
-  /** What is wrong with what is named, so that no card goes through it. When that is the factory, it is what factoryOf says. That the factory isn't for a repo isn't told here. */
+  /** What is wrong with what is named, so that no card goes through it. When that is the factory, it is what factoryOf says. That the factory isn't for a repo is in `notFor` of the SpaceListing instead, but for a space's `factory` that is for none of the repos that go by it. */
   problem?: string;
+}
+
+/** A NamedFactory, and when the factory can be used, its folder and the repos that it is for. */
+interface FoundFactory {
+  listing: NamedFactory;
+  found?: { folder: string; repos: string[] };
 }
 
 /** A name under `repo-factories` of a space's hive.yaml. One that is no link to a repo's main folder, as isMisnamed tells, or to a repo that git can't open has only a problem. One that leads to where hive refuses to run git has no problem for that, though no card starts there. */
@@ -708,6 +714,8 @@ export interface SpaceListing extends NamedFactory {
   claudeMd: boolean;
   /** Each name under `repo-factories` of its hive.yaml, when there is any and the file can be read. */
   repos?: RepoListing[];
+  /** Each repo, by its link in the space's repos/, that the factory its cards go by isn't for, whether `factory` or `repo-factories` names that, with why, as whyNotFor gives it. A repo with two links is in it by each. When `factory` is for none of the repos that go by it, those are left out, and the reasons are the space's `problem`. */
+  notFor?: { name: string; why: string }[];
   /** The space's own factories, then hive's. */
   factories: FactoryListing[];
 }
@@ -734,8 +742,11 @@ export function listSpaces(): SpaceListing[] {
   const names = (ifThere(() => readdirSync(all)) ?? []).filter((name) => !name.startsWith(".") && ifThere(() => statSync(path.join(all, name)).isDirectory()) === true).sort();
   return names.map((name) => {
     const space = path.join(all, name);
-    const named = namedFactory(() => factoryIn(space));
-    const repos = repoListings(space);
+    const own = namedFactory(() => factoryIn(space));
+    const named = own.listing;
+    const byRepo = repoFactories(space);
+    const repos = byRepo.map(({ name, listing }): RepoListing => ({ name, ...listing }));
+    const { notFor, problem } = whichNotFor(space, own, byRepo);
     const shipped = factories();
     const listing = (name: string, whose: "space" | "hive"): FactoryListing => {
       const folder = whose === "space" ? path.join(space, "factories", name) : path.join(FACTORIES, name);
@@ -754,25 +765,75 @@ export function listSpaces(): SpaceListing[] {
       folder: space,
       claudeMd: spaceClaudeMd(space) !== null,
       ...named,
+      ...(problem === undefined ? {} : { problem }),
       ...(repos.length === 0 ? {} : { repos }),
+      ...(notFor.length === 0 ? {} : { notFor }),
       factories: [...ownFactories(space).map((one) => listing(one, "space")), ...shipped.map((one) => listing(one, "hive"))],
     };
   });
 }
 
 /** What `find` gives as `hive factories` lists it, with why no card goes through it when it throws a HiveError or what it gives can't be used. */
-function namedFactory(find: () => ResolvedFactory): NamedFactory {
-  const named: NamedFactory = {};
+function namedFactory(find: () => ResolvedFactory): FoundFactory {
+  const listing: NamedFactory = {};
   try {
-    const found = find();
-    const { written, name, folder, own } = found;
-    named.uses = { written, name, whose: own ? "space" : "hive", folder, called: whoseFactory(folder) };
-    usable(found);
+    const resolved = find();
+    const { written, name, folder, own } = resolved;
+    listing.uses = { written, name, whose: own ? "space" : "hive", folder, called: whoseFactory(folder) };
+    return { listing, found: usable(resolved) };
   } catch (error) {
     if (!(error instanceof HiveError)) throw error;
-    named.problem = error.message;
+    listing.problem = error.message;
+    return { listing };
   }
-  return named;
+}
+
+/**
+ * The `notFor` of the SpaceListing of the space in `space`, and its `problem` when
+ * its factory `own` is for none of the repos that go by it. `byRepo` is what
+ * repoFactories gives. A repo whose factory can't be used has that as its problem
+ * already. One that can't be opened or whose remotes can't be read is left out, and
+ * none is told when the space's links can't be read, so that nothing here keeps
+ * the spaces from being listed. The links are followed only when a factory is for
+ * some repos alone.
+ */
+function whichNotFor(space: string, own: FoundFactory, byRepo: (FoundFactory & { name: string })[]): { notFor: { name: string; why: string }[]; problem?: string } {
+  if (![own, ...byRepo].some(({ found }) => found !== undefined && found.repos.length > 0)) return { notFor: [] };
+  const mains = mainsOf(space);
+  const told = mains.flatMap(({ name, main }) => {
+    // As namedLink has it: the first link to the repo that `repo-factories` names, whichever link this is.
+    const link = mains.find((one) => one.main === main && byRepo.some((repo) => repo.name === one.name))?.name;
+    const by = byRepo.find((repo) => repo.name === link) ?? own;
+    if (by.found === undefined) return [];
+    try {
+      return [{ name, by, why: whyNotFor(by.found.folder, by.found.repos, main) }];
+    } catch {
+      return []; // git can't read its remotes.
+    }
+  });
+  const byOwn = told.filter(({ by }) => by === own);
+  const forNone = byOwn.length > 0 && byOwn.every(({ why }) => why !== null);
+  const notFor = told.flatMap(({ name, by, why }) => (why === null || (forNone && by === own) ? [] : [{ name, why }]));
+  return forNone ? { notFor, problem: [...new Set(byOwn.map(({ why }) => why))].join("\n") } : { notFor };
+}
+
+/** Each link in the repos/ of the space in `space` that leads to a repo's main folder, by which alone cards go, in order, with that folder. None when repos/ can't be read. */
+function mainsOf(space: string): { name: string; main: string }[] {
+  let links: LinkOrWhy[];
+  try {
+    links = eachLink(space);
+  } catch (error) {
+    if (error instanceof SpacesUnread) return [];
+    throw error;
+  }
+  return links.flatMap(({ name, main, why }) => {
+    if (why !== null) return [];
+    try {
+      return realpathSync.native(worktreesOf(main).repo) === main ? [{ name, main }] : [];
+    } catch {
+      return []; // git can't list its worktrees.
+    }
+  });
 }
 
 /** How a problem with a name itself under `repo-factories` starts, and not one with the repo or the factory. */
@@ -785,7 +846,7 @@ const noSuchRepo = (name: string) => `${namesFor(name)}which the space doesn't h
 export const isMisnamed = ({ name, problem }: RepoListing) => problem?.startsWith(namesFor(name)) === true;
 
 /** Each name under `repo-factories` of the hive.yaml of the space in `space`, with the factory that is named for the cards of that repo. That of a repo that is named by several of its links is the same for each, as factoryOf has it. None when the file can't be used, which the space's own problem says. Only the links that are named are followed, so that no other one keeps the space from being listed. */
-function repoListings(space: string): RepoListing[] {
+function repoFactories(space: string): (FoundFactory & { name: string })[] {
   let byRepo: WrittenFactories["byRepo"];
   try {
     ({ byRepo } = writtenFactories(space));

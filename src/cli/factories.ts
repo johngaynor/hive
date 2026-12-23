@@ -60,21 +60,23 @@ export function show(factory: Factory): string {
   return lines.join("\n");
 }
 
-/** Each space, for a person: which factory it uses or why none, the same for each repo that has one of its own, whether it has a CLAUDE.md that its cards' steps are given, then its own factories and hive's, with what is wrong with each that can't be used. */
+/** Each space, for a person: which factory it uses or why none, the same for each repo that has one of its own, which repos start no card since their factory isn't for them, whether it has a CLAUDE.md that its cards' steps are given, then its own factories and hive's, with what is wrong with each that can't be used. */
 export function factoriesText(spaces: SpaceListing[]): string {
   if (spaces.length === 0) return `There are no spaces in ${path.join(homedir(), ".hive/spaces")}.`;
   const indent = (text: string, by: string) => text.split("\n").map((line) => `${by}${line}`).join("\n");
   return spaces
-    .map(({ name, folder, claudeMd, uses, problem, repos = [], factories }) => {
+    .map(({ name, folder, claudeMd, uses, problem, repos = [], notFor = [], factories }) => {
+      const noCard = (name: string, why: string) => [`  No card of its repo ${name} starts:`, indent(why, "    ")];
       const lines = [`${name}, in ${folder}`];
       if (uses !== undefined) lines.push(`  Uses ${uses.called}`);
       for (const repo of repos) {
         if (repo.uses !== undefined) lines.push(`  Its repo ${repo.name} uses ${repo.uses.called}`);
         if (isMisnamed(repo)) lines.push(`  ${repo.problem}`);
-        else if (repo.problem !== undefined) lines.push(`  No card of its repo ${repo.name} starts:`, indent(repo.problem, "    "));
+        else if (repo.problem !== undefined) lines.push(...noCard(repo.name, repo.problem));
       }
+      for (const { name, why } of notFor) lines.push(...noCard(name, why));
       lines.push(claudeMd ? "  Has a CLAUDE.md, which each step of its cards is given" : "  Has no CLAUDE.md");
-      const some = repos.some((repo) => repo.problem === undefined); // The space's own factory keeps no card of such a repo from starting, though something else may, such as a link to where hive refuses to run git.
+      const some = repos.some((repo) => repo.problem === undefined && !notFor.some(({ name }) => name === repo.name)); // The space's own factory keeps no card of such a repo from starting, though something else may, such as a link to where hive refuses to run git.
       if (problem !== undefined) lines.push(some ? "  No card of its other repos starts:" : "  No card of it starts:", indent(problem, "    "));
       for (const [whose, title] of [["space", "Its own factories:"], ["hive", "hive's factories:"]] as const) {
         const listed = factories.filter((factory) => factory.whose === whose);

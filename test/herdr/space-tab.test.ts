@@ -18,7 +18,7 @@ import { git } from "../../src/git/git.ts";
 import { parseHiveFile } from "../../src/repo/commands.ts";
 import { DESIGN_KINDS, recordSaved, spaceNamed, whenSaved } from "../../src/repo/design.ts";
 import { lockWatch, watchOf } from "../../src/watch/file.ts";
-import { clonedRepo, inSpace, linkLost, whyRefused } from "../fake-claude.ts";
+import { clonedRepo, inSpace, linkLost, swap, whyRefused } from "../fake-claude.ts";
 import { THEME, context, fakeHerdr, newWorld, read as drawn, world } from "../fake-herdr.ts";
 
 /** What space.ts prints for the name of a space, or "", and the folder of the Herdr space. */
@@ -186,6 +186,18 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     // The reasons are hive's own, which the tests of the spaces and the factories check.
     return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", problem: said.problem, factories: [{ name: "small", whose: "space", used: true, problems: said.factories[0]!.problems }, ...HIVES(null)], repos: [repoAt(checkout)], designs: UNNAMED } }];
   }],
+  ["which of its repos its factory isn't for", (t) => {
+    const [api, web] = [clonedRepo(t, { space: false }), clonedRepo(t, { space: false })];
+    const space = inSpace(t, api.checkout, { file: "factory: small\n", factories: ["small"] });
+    symlinkSync(web.checkout, path.join(space, "repos/web"));
+    git(api.checkout, "remote", "add", "upstream", "https://github.com/acme/api.git");
+    git(web.checkout, "remote", "add", "upstream", "https://github.com/acme/web.git");
+    const small = path.join(space, "factories/small");
+    swap(small, "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: api }]");
+    const name = path.basename(path.dirname(api.checkout));
+    const repos = [repoAt(api.checkout, { label: `Repo/${name}` }), repoAt(web.checkout, { label: "Repo/web" }, "web")].sort((a, b) => (a.name < b.name ? -1 : 1));
+    return ["acme", "/", plain(space, repos, { uses: "the space acme's factory small", factories: [{ name: "small", whose: "space", used: true }, ...HIVES(null)], notFor: [{ name: "web", why: `${small} is for acme/api, not for acme/web` }] })];
+  }],
   ["why no card starts, for a space that names a factory that isn't there", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const space = inSpace(t, checkout, { file: "factory: nosuch\n" });
@@ -328,6 +340,8 @@ const API_SAYS = ["api", "LAB", "watch on", "Remove", "/code/api"];
 const BELOW = ["Add", "Designs", "system", "Set", "Saved 2026-12-19 16:46 UTC", "Remove", "prototypes", "Set", "Not saved", "Remove"];
 const ACME_SAYS = [...ABOVE, ...API_SAYS, ...BELOW];
 const ACME_RED = ["can't be used", "- factory.yaml: isn't YAML", "- steps: has none"];
+/** Why no card starts in two repos of ACME, as hive says it. */
+const [NOT_FOR_APP, NOT_FOR_WEB] = ["app", "web"].map((repo) => `/spaces/acme/factories/small is for acme/api, not for acme/${repo}`) as [string, string];
 /** ACME with these repos instead. */
 const having = (repos: object[], more: object = {}) => [says({ space: { ...ACME.space, repos, ...more } })];
 
@@ -375,6 +389,7 @@ const boxes = (view: any): string[] => [view.linkBoxes.system.value(), view.link
 const DRAWS: [what: string, more: object, reads: object[], texts: string[], red: string[]][] = [
   ["a space whose cards start", {}, [says(ACME)], ACME_SAYS, ACME_RED],
   ["a space that starts no card", {}, [says(BROKEN)], ["Space", "Fix in chat", "acme", "Space/acme", "/spaces/acme", "Has no CLAUDE.md", "Factory", REASON, "default", "hive's", "Use", "Repos", "No repos.", "Add", "Designs", "system", "Set", "None named", "prototypes", "Set", "None named"], [REASON]],
+  ["the repos that a factory isn't for, one of them linked twice", {}, having(ONE_REPO, { notFor: [{ name: "app", why: NOT_FOR_APP }, { name: "web", why: NOT_FOR_WEB }, { name: "zz", why: NOT_FOR_WEB }] }), [...ACME_SAYS.toSpliced(ACME_SAYS.indexOf("hive's factory default") + 1, 0, NOT_FOR_APP, NOT_FOR_WEB)], [NOT_FOR_APP, NOT_FOR_WEB, ...ACME_RED]],
   ["a space with several repos, each with its label", {}, having([{ ...ONE_REPO[0], label: "Repo/api" }, { name: "web", main: "/code/web", team: null, watch: watchIs("web", false), label: "Repo/web" }]), [...ABOVE, "api", "Repo/api", "LAB", "watch on", "Remove", "/code/api", "web", "Repo/web", "no team", "watch off", "Remove", "/code/web", ...BELOW], ACME_RED],
   ["links that can't be used beside a repo", {}, having([...ONE_REPO, { name: "gone", problem: "It leads to /code/gone, which isn't there" }, { name: "web", main: "/code/web", problem: "fatal: not a git repository" }]), [...ABOVE, ...API_SAYS, "gone", "Remove", "It leads to /code/gone, which isn't there", "web", "Remove", "/code/web", "fatal: not a git repository", ...BELOW], [...ACME_RED, "gone", "It leads to /code/gone, which isn't there", "web", "fatal: not a git repository"]],
   ["a repo whose team can't be read", {}, having([{ ...ONE_REPO[0], team: null, teamProblem: "issues is wrong" }]), [...ABOVE, "api", "watch on", "Remove", "/code/api", "Couldn't read the team: issues is wrong", ...BELOW], [...ACME_RED, "Couldn't read the team: issues is wrong"]],

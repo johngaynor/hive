@@ -1,9 +1,10 @@
 // Prints the hive space that you are in, as JSON, for the tile Space of V3's
 // view Settings to draw: its name, its folder, its label in Linear, whether it has a CLAUDE.md, the factory
-// that its cards go through, why no card of it starts, each factory that it can
-// name, each link in its repos/, with the repo's main folder, its Linear team,
-// whether a watch runs for it and its label, or why it can't be used, and the
-// designs that it names, with when each was saved. It is null when you are in none,
+// that its cards go through, why no card of it starts, which of its repos start
+// none since their factory isn't for them, each factory that it can name, each
+// link in its repos/, with the repo's main folder, its Linear team, whether
+// a watch runs for it and its label, or why it can't be used, and the designs
+// that it names, with when each was saved. It is null when you are in none,
 // and why in its place when hive can't tell which one it is. A link in repos/ whose
 // name starts with a dot, such as .DS_Store, is left out when it leads to no repo.
 // It asks no network for a repo's team, which it reads as origin was last fetched.
@@ -37,6 +38,8 @@ export interface ShownSpace {
   uses?: string;
   /** Why no card of it starts, when one doesn't. */
   problem?: string;
+  /** Each repo, by its link, that starts no card since its factory isn't for it, with why, when there is any and `problem` doesn't say so. */
+  notFor?: SpaceListing["notFor"];
   /** Its own factories, then hive's, each with what is wrong with it when it can't be used. */
   factories: Pick<FactoryListing, "name" | "whose" | "used" | "problems">[];
   /** Each link in its repos/, in order, also one that can't be used, but for one whose name starts with a dot and that leads to no repo. */
@@ -85,7 +88,7 @@ function folderOfSpace(folder: string): string | null {
   return spaceOf(checkout); // It says why when there are several.
 }
 
-function shownOf({ name, folder, claudeMd, uses, problem, factories }: SpaceListing): ShownSpace {
+function shownOf({ name, folder, claudeMd, uses, problem, notFor, factories }: SpaceListing): ShownSpace {
   return {
     name,
     folder,
@@ -93,6 +96,7 @@ function shownOf({ name, folder, claudeMd, uses, problem, factories }: SpaceList
     claudeMd,
     ...(uses === undefined ? {} : { uses: uses.called }),
     ...(problem === undefined ? {} : { problem }),
+    ...(notFor === undefined ? {} : { notFor }),
     factories: factories.map(({ name, whose, used, problems }) => ({ name, whose, used, ...(problems === undefined ? {} : { problems }) })),
     ...reposOf(folder),
     ...shownDesigns(folder),

@@ -505,13 +505,15 @@ function spaceSection(t, id, { name, folder, label, claudeMd, problem }, chat) {
 /** A factory as hive.yaml names it, with whose it is, so that one of hive's that the space has its own of by that name can be used too. */
 const named = ({ whose, name }) => `${whose}:${name}`;
 
-/** The factory in use or why there is none, the rows of the factories, and the look at one of them, under its row, or under them all when that row is gone meanwhile, so that why it couldn't be used can still be read. */
-function factorySection(t, id, { uses, problem, factories }, edit) {
+/** The factory in use or why there is none, in red why each repo that its factory isn't for starts no card, the rows of the factories, and the look at one of them, under its row, or under them all when that row is gone meanwhile, so that why it couldn't be used can still be read. */
+function factorySection(t, id, { uses, problem, notFor = [], factories }, edit) {
   const { look } = edit;
+  const reasons = [...new Set(notFor.map(({ why }) => why))]; // A repo with two links has the same one twice.
   const lost = look?.factory !== undefined && !factories.some((each) => named(each) === look.factory);
   return panel(t, `${id}-factories`)
     .child(title("Factory"))
     .child(problem === undefined ? div().id(`${id}-uses`).text_color(t.foreground).child(uses) : div().id(`${id}-problem`).text_color(t.ansi1).child(problem))
+    .children(reasons.map((why, i) => div().id(`${id}-not-for-${i}`).text_color(t.ansi1).child(why)))
     .child(v_flex().w_full().gap(2).children(factories.map((each, i) => row(t, `${id}-factory-${i}`, each, `${id}-look`, edit))))
     .when(lost, (el) => el.child(lookPart(t, `${id}-look`, edit)));
 }
