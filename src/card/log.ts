@@ -2,9 +2,9 @@
 // or a routine runs the tests, with a line as each one starts and as it ends.
 // It is one file for the whole repo, inside git's own folder, so it stays when
 // a card's worktree or a routine's checkout goes. A second file beside it has
-// what the repo's watches did, for the Watch tab in Herdr, which shows only the
-// newest of that. A third, among the dispatcher's own files, has the same of this
-// computer's dispatcher, for the Dispatcher tab. hive goes by the log only to say
+// what the repo's watches did, for the Services tile of hive-v3 in Herdr, which
+// shows only the newest of that. A third, among the dispatcher's own files, has the
+// same of this computer's dispatcher, for that tile too. hive goes by the log only to say
 // why a card has stopped, and leaves one whose hive was killed to the human. It
 // decides nothing by the other two files.
 

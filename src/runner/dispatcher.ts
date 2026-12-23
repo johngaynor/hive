@@ -22,8 +22,8 @@
 // its output say. One that has gone is told of until it is back, or until AWS
 // lists its machine no more when that was a rented one.
 //
-// It also notes what it did, for the Dispatcher tab in Herdr: what became of each
-// run and of each worker. It decides nothing by that.
+// It also notes what it did, for the Services tile of hive-v3 in Herdr: what
+// became of each run and of each worker. It decides nothing by that.
 
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";

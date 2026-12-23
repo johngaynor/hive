@@ -1,6 +1,6 @@
 // How high the sidebar's Services section is, as the layout has it, what its
-// icons say when hovered, and what the Services tab says of what runs. It
-// imports nothing of Herdr's, so that the tests can run it.
+// icons say when hovered, how the watches stand for its button, and what the
+// settings say of the notifier. It imports nothing of Herdr's, so that the tests can run it.
 
 /** One row, with room above and below it for the button. Folded, room for three icons of 16, one above the other, with 8 between them and 10 above and below, for the watch, the dispatcher and the notifier. It is the same in every state. */
 export function heightOf(narrow) {
@@ -14,9 +14,9 @@ export const NO_REPO = "The space /Users/you/.hive/spaces/acme has more than one
 export const SOME_WATCHED = [{ name: "api", running: true, process: { pid: 7, since: new Date(2026, 0, 5, 14, 2).getTime() }, why: null }, { name: "web", running: false, process: null, why: null }];
 export const ONE_UNREAD = [...SOME_WATCHED, { name: "docs", running: null, process: null, why: "EISDIR: illegal operation on a directory, read" }];
 
-/** How long Start reads as starting at most, in that section and the Services tab. The panel sees what was started within five seconds. */
+/** How long Start reads as starting at most, in that section, the bar's Services widget and the settings. The panel sees what was started within five seconds. */
 export const STARTS_MS = 10_000;
-/** How long the Services tab gives a watch or a dispatcher to end, and the Routines tab a routine, before Stop can be pressed again. A watch waits for its sessions and a dispatcher for its tests, and a second Ctrl-C has either quit without that. */
+/** How long the watches of a space with several repos, a notifier and, in the Routines tab, a routine have to end, before Stop can be pressed again or it is said that they haven't. A watch waits for its sessions, and a second Ctrl-C has it quit without that. */
 export const STOPS_MS = 20_000;
 
 /** Tells a watch, a dispatcher or a routine from any other, as its pid and when it started, since a pid comes again. */
@@ -32,13 +32,13 @@ export function age(since, now = Date.now()) {
   return hours < 24 ? `${hours}h ${minutes % 60}m` : `${Math.floor(hours / 24)}d`;
 }
 
-/** How long ago a watch looked, at `looked`, such as 20s ago under a minute, and else as `age` has it, such as 3m ago or 3h 5m ago. The Services tab and the bar's Services widget say it. */
+/** How long ago a watch looked, at `looked`, such as 20s ago under a minute, and else as `age` has it, such as 3m ago or 3h 5m ago. The bar's Services widget says it. */
 export function lookedAgo(looked, now) {
   return `${now - looked < 60_000 ? `${Math.max(0, Math.floor((now - looked) / 1000))}s` : age(looked, now)} ago`;
 }
 
 /**
- * The watch's status, as the Services tab has it: its dot's colour in the theme, its words, its button
+ * The watch's status, whose button services.js goes by in the folder of a space with several repos: its dot's colour in the theme, its words, its button
  * and whether that can be pressed, and what is said below it, with whether that
  * is a fault. `at` is what the panel last read, and `presses` what was pressed,
  * as seen.js has them. There is no button when there is nothing to start or
@@ -119,32 +119,21 @@ export function listed(all) {
 }
 
 /**
- * The dispatcher's status, as the Services tab has it, in the form that watchLine gives. `dispatcher` is
+ * The notifier's status, as the settings have it, in the form that watchLine gives. `notifier` is
  * what the panel last read of it, and undefined before the first look. `cant` is
- * why it can't be started from here, if so, and `name` the one that this computer
- * was given, if any.
+ * why it can't be started from here, if so.
  */
-export function dispatcherLine(dispatcher, presses, now, { cant, name } = {}) {
-  return computerLine("dispatcher", dispatcher, presses, now, cant, "its tests to stop", `off, so hive test runs the tests at once on ${name ?? "this Mac"}`);
-}
-
-/** The notifier's status, as the Services tab has it, in the form that dispatcherLine gives. */
 export function notifierLine(notifier, presses, now, { cant } = {}) {
-  return computerLine("notifier", notifier, presses, now, cant, "its read of the bot to end", "off, so nothing reads what is sent to the bot");
-}
-
-/** The status of `of`, a service of which the computer has one, in the form that watchLine gives. `waits` is what it waits for before it ends, and `off` what is said while it doesn't run. */
-function computerLine(of, at, presses, now, cant, waits, off) {
   const none = { button: null, can: false, fault: false };
-  if (at === undefined) return { ...none, color: "dim", words: "Looking…", below: null };
-  const { running, problem } = at;
-  if (problem) return { ...none, color: "ansi1", words: "unknown", below: `Couldn't read the ${of}: ${problem}`, fault: true };
-  if (running) return runsLine(running, presses, now, `running since ${whenOf(running.since, now)}`, waits); // It can run for days.
-  if (isStarting(of, presses, now)) return STARTING;
-  return { color: "dim", words: off, button: "Start", can: cant === undefined, below: cant ?? null, fault: false };
+  if (notifier === undefined) return { ...none, color: "dim", words: "Looking…", below: null };
+  const { running, problem } = notifier;
+  if (problem) return { ...none, color: "ansi1", words: "unknown", below: `Couldn't read the notifier: ${problem}`, fault: true };
+  if (running) return runsLine(running, presses, now, `running since ${whenOf(running.since, now)}`, "its read of the bot to end"); // It can run for days.
+  if (isStarting("notifier", presses, now)) return STARTING;
+  return { color: "dim", words: "off, so nothing reads what is sent to the bot", button: "Start", can: cant === undefined, below: cant ?? null, fault: false };
 }
 
-/** The status of a watch or a dispatcher that runs, with `words` unless it is being stopped. `waits` is what it waits for before it ends. */
+/** The status of a watch or a notifier that runs, with `words` unless it is being stopped. `waits` is what it waits for before it ends. */
 function runsLine(running, presses, now, words, waits) {
   const stop = presses.stops[keyOf(running)];
   if (stop && !stop.why && now - stop.at < STOPS_MS) return { color: "ansi2", words: "stopping…", button: "Stop", can: false, below: null, fault: false };
@@ -158,7 +147,7 @@ function isStarting(of, presses, now) {
   return now - (presses.starts[of] ?? -Infinity) < STARTS_MS;
 }
 
-/** When a watch or a dispatcher did something, such as 14:31, with the day in front of it when that isn't today, such as Dec 14 14:31. */
+/** When a notifier or a routine was started or a routine ended, such as 14:31, with the day in front of it when that isn't today, such as Dec 14 14:31. */
 export function whenOf(time, now) {
   const at = new Date(time);
   const clock = at.toTimeString().slice(0, 5);

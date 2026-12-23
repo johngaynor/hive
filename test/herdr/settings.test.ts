@@ -878,7 +878,7 @@ const NOTIFIERS: [what: string, seen: object, dot: string, said: string[][]][] =
   ["hasn't been read yet", {}, "dim", [["Looking…", "dim"]]],
 ];
 for (const [what, seen, dot, said] of NOTIFIERS) {
-  test(`when the notifier ${what}, the Notifications section ends with a line that says so, as the Services tab does`, async () => {
+  test(`when the notifier ${what}, the Notifications section ends with a line that says so`, async () => {
     const { settings } = await open({ kept: { "hive-seen": seen } });
     const { texts, ids } = read(settings.draw(THEME));
     assert.deepEqual(texts.slice(texts.findIndex(({ text }) => text === "Notifier") + 1).map(({ text, color }) => [text, color]), said);

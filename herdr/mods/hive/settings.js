@@ -77,8 +77,8 @@
 // never get the token, which hive reads from the keychain. While the code that
 // Pair showed waits, the dialog has keys.ts look every 3 seconds whether a chat
 // has paired, which asks the keychain nothing, and once one has, says so in place
-// of the code. Last, it says whether the notifier runs, in the words and colour of
-// the Services tab's Notifier row, from what the panel last read. Services starts
+// of the code. Last, it says whether the notifier runs, in the words and colour that
+// watching.js gives, from what the panel last read. Services starts
 // and stops it, so while it is off, the line says to start it there.
 //
 // Herdr shows the dialog above everything, as this mod once more, and closes it
@@ -1053,7 +1053,7 @@ function toggle(t, id, on, dimmed, click) {
     .child(div().flex_none().w(22).h(22).rounded(11).bg(on ? t.accent_foreground : t.muted));
 }
 
-/** Whether the notifier runs, in the words and the colour of the Services tab's Notifier row, as `line` from notifierLine has them, with where to start it while it is off. It has no button, since Services starts and stops it. */
+/** Whether the notifier runs, in the words and the colour that notifierLine gives, with where to start it while it is off. It has no button, since Services starts and stops it. */
 function notifierStatus(t, { color, words, button, can, below, fault }) {
   return [
     h_flex().flex_none().gap(8).items_center().pt(4)
