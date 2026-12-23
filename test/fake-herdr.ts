@@ -11,7 +11,7 @@ export const world: any = {};
 
 /** Starts a test with nothing read or kept, in the space s1, with a window that can be seen, in full screen. `more` is what differs. */
 export function newWorld(more: object = {}): void {
-  Object.assign(world, { reads: [], asked: [], hcs: [], hcEnds: null, written: [], unwritable: null, runs: [], answer: null, sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, layouts: ["hive", "hive-v2", "hive-v3"], posted: [], props: null, visible: true, fullscreen: true, zoom: 1, elements: 0, calls: 0 }, more);
+  Object.assign(world, { reads: [], asked: [], hcs: [], hcEnds: null, written: [], unwritable: null, runs: [], answer: null, sets: [], kept: {}, space: "s1", tabs: [], spaces: null, panes: [], terminals: [], layout: null, layouts: ["hive", "hive-v3"], posted: [], props: null, visible: true, fullscreen: true, zoom: 1, elements: 0, calls: 0 }, more);
 }
 
 /** `method`, counted in `world.calls` each time it is called. */
@@ -22,7 +22,7 @@ function counted(method: (...args: any[]) => any): (...args: any[]) => any {
   };
 }
 
-/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, font, background, border colour as `edge`, width, height, both as `side` when `size` gives them, the gap between what is in it as `apart`, how round its corners are as `corner`, place as `atLeft` and `atTop`, padding at the left that `pl` gives as `padLeft` and at the right that `pr` gives as `padRight`, whether what is in it wraps as `wraps`, least width as `leastWide`, least height as `leastHigh`, most height as `mostHigh`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips`, cuts its text on one line as `cut`, scrolls sideways as `scrollsX` and up and down as `scrollsY`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, what the pointer coming onto it or leaving it does, as `hover`, what changes its look under the pointer, as `hovered`, and for a path the points that `move_to` and `line_to` give, as `through`. */
+/** An element that takes every method of the kit's, and keeps its text, colour, the size of its text as `textSize`, whether it is bold, font, background, border colour as `edge`, width, height, both as `side` when `size` gives them, whether it is as big as what it is in as `whole`, whether it is placed apart from what is beside it as `apartFromFlow`, whether what is in it and so placed goes by its corner as `holds`, the gap between what is in it as `apart`, how round its corners are as `corner`, place as `atLeft`, `atRight` and `atTop`, padding at the left that `pl` gives as `padLeft`, at the right that `pr` gives as `padRight`, at the top that `pt` gives as `padTop` and at the bottom that `pb` gives as `padBottom`, which way `flex_col` and `flex_col_reverse` stack what is in it, "down" or "up", as `stacked`, whether `justify_center` centres that as `centred`, whether what is in it wraps as `wraps`, least width as `leastWide`, least height as `leastHigh`, most height as `mostHigh`, whether it neither grows nor shrinks as `fixed`, cuts off what is outside it as `clips`, cuts its text on one line as `cut`, scrolls sideways as `scrollsX` and up and down as `scrollsY`, id, opacity, tooltip, what a click does, what a key pressed in it does, as `keyDown`, what the pointer coming onto it or leaving it does, as `hover`, what changes its look under the pointer, as `hovered`, and for a path the points that `move_to` and `line_to` give, as `through`, and its dashes, as `dashes`. */
 function element(): any {
   world.elements = (world.elements ?? 0) + 1;
   world.calls = (world.calls ?? 0) + 1;
@@ -48,16 +48,25 @@ function element(): any {
     if (name === "w") return (width: number | string) => ((target.wide = width), proxy);
     if (name === "h") return (height: number | string) => ((target.high = height), proxy);
     if (name === "size") return (side: number) => ((target.side = side), proxy);
+    if (name === "size_full") return () => ((target.whole = true), proxy);
+    if (name === "absolute") return () => ((target.apartFromFlow = true), proxy);
+    if (name === "relative") return () => ((target.holds = true), proxy);
     if (name === "gap") return (apart: number) => ((target.apart = apart), proxy);
     if (name === "rounded") return (corner: number) => ((target.corner = corner), proxy);
     if (name === "left") return (left: number) => ((target.atLeft = left), proxy);
     if (name === "top") return (top: number) => ((target.atTop = top), proxy);
+    if (name === "right") return (right: number) => ((target.atRight = right), proxy);
+    if (name === "pt") return (top: number) => ((target.padTop = top), proxy);
+    if (name === "pb") return (bottom: number) => ((target.padBottom = bottom), proxy);
+    if (name === "flex_col") return () => ((target.stacked = "down"), proxy);
+    if (name === "flex_col_reverse") return () => ((target.stacked = "up"), proxy);
+    if (name === "justify_center") return () => ((target.centred = true), proxy);
+    if (name === "min_h") return (height: number) => ((target.leastHigh = height), proxy);
     if (name === "min_w") return (width: number) => ((target.leastWide = width), proxy);
     if (name === "flex_none") return () => ((target.fixed = true), proxy);
     if (name === "overflow_hidden") return () => ((target.clips = true), proxy);
     if (name === "overflow_x_scroll") return () => ((target.scrollsX = true), proxy);
     if (name === "overflow_y_scrollbar") return () => ((target.scrollsY = true), proxy);
-    if (name === "min_h") return (height: number) => ((target.leastHigh = height), proxy);
     if (name === "max_h") return (height: number) => ((target.mostHigh = height), proxy);
     if (name === "pl") return (left: number) => ((target.padLeft = left), proxy);
     if (name === "pr") return (right: number) => ((target.padRight = right), proxy);
@@ -70,6 +79,7 @@ function element(): any {
     if (name === "hover") return (style: (el: any) => any) => ((target.hovered = style), proxy);
     if (name === "border_color") return (color: string) => ((target.edge = color), proxy);
     if (name === "move_to" || name === "line_to") return (x: number | string, y: number | string) => ((target.through = [...(target.through ?? []), [x, y]]), proxy);
+    if (name === "dash_array") return (dashes: number[]) => ((target.dashes = dashes), proxy);
     return () => proxy;
   }
   return proxy;
@@ -79,6 +89,13 @@ function element(): any {
 function drawing(file: string): any {
   const drawn = element();
   drawn.file = file;
+  return drawn;
+}
+
+/** A path that is drawn as a line, which also keeps how thick that is. */
+function stroke(thick: number): any {
+  const drawn = element();
+  drawn.thick = thick;
   return drawn;
 }
 
@@ -100,7 +117,7 @@ const kit = () => ({
   image: drawing,
   h_flex: element,
   v_flex: element,
-  PathBuilder: { fill: element, stroke: element },
+  PathBuilder: { fill: element, stroke },
   TextView: { new: element, markdown: (id: string, text: string) => element().id(id).child(text) },
   Input: { new: element },
   InputState: class {

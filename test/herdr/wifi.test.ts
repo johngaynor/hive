@@ -148,7 +148,7 @@ for (const [what, output, latency] of PINGS) {
   });
 }
 
-test("the read runs only route, ifconfig, netstat and system_profiler, which send nothing over the network; ping runs only with --latency and networkQuality only with --test, which wifi-reads.js asks for each in one place, for Work's cell and the bar alike", () => {
+test("the read runs only route, ifconfig, netstat and system_profiler, which send nothing over the network; ping runs only with --latency and networkQuality only with --test, which wifi-reads.js asks for each in one place", () => {
   assert.deepEqual(ROUTE_COMMAND, ["/sbin/route", ["-n", "get", "default"]]);
   assert.equal(IFCONFIG, "/sbin/ifconfig");
   assert.equal(NETSTAT, "/usr/sbin/netstat");
@@ -160,11 +160,11 @@ test("the read runs only route, ifconfig, netstat and system_profiler, which sen
   assert.deepEqual(TEST_COMMAND, ["/usr/bin/networkQuality", ["-c"]]);
   const source = (name: string) => readFileSync(path.join(import.meta.dirname, `../../herdr/mods/hive/${name}`), "utf8");
   for (const flag of ["--test", "--latency"]) assert.equal(source("wifi-reads.js").match(new RegExp(flag, "g"))?.length, 1, flag);
-  for (const name of ["wifi-reads.js", "work.js", "bar.js"]) {
+  for (const name of ["wifi-reads.js", "bar.js"]) {
     assert.doesNotMatch(source(name), /\/usr\/bin\/networkQuality|"networkQuality"/, `${name} runs it only through wifi.ts`);
     assert.doesNotMatch(source(name), /\/sbin\/ping|"ping"|1\.1\.1\.1/, `${name} pings only through wifi.ts`);
   }
-  for (const name of ["work.js", "bar.js"]) assert.doesNotMatch(source(name), /--test|--latency/, `${name} asks for a test or a ping only through wifi-reads.js`);
+  assert.doesNotMatch(source("bar.js"), /--test|--latency/, "bar.js asks for a test or a ping only through wifi-reads.js");
 });
 
 test("this Mac tells how its Wi-Fi stands, as JSON, on a Mac", { skip: process.platform !== "darwin" && "it reads macOS's own tools" }, () => {
