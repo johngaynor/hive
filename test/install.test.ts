@@ -16,7 +16,7 @@ import { git } from "../src/git/git.ts";
 import { isLocked, saveRun } from "../src/card/run-file.ts";
 import { watchOf } from "../src/watch/file.ts";
 import { makeWorktree } from "../src/git/worktree.ts";
-import { CLI, LIMIT, LOST, NAMED, WAITS, dispatcherIn, hasBegun, isGoing, letEnd, otherComputer, portOf, rowsIn, runsOn, sandboxMark, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
+import { CLI, LIMIT, LOST, NAMED, WAITS, dispatcherIn, hasBegun, isGoing, leadNames, letEnd, otherComputer, portOf, rowsIn, runsOn, sandboxMark, startDispatcher, startNamed, startedBy, tokenOf } from "./dispatching.ts";
 import type { Computer } from "./dispatching.ts";
 import { TAKES_AREAS, clonedRepo, fakeGh, ghPull, newRun, setEnv, until } from "./fake-claude.ts";
 import { STOPS, workingClaude } from "./fake-cli.ts";
@@ -290,9 +290,9 @@ test("hive install worker has launchd start the worker now, at login and each ti
   assert.deepEqual(mini.changes(), [load]);
   assert.deepEqual([statSync(log).mode & 0o777, readFileSync(log, "utf8")], [0o600, "from before\n"]);
 
-  const second = mini.hive("install", "worker", "mac.local:5000"); // It goes by its hostname.
+  const second = mini.hive("install", "worker", "100.64.0.2:5000"); // It goes by its hostname.
   assert.deepEqual([second.status, second.stderr], [0, ""]);
-  assert.equal(readFileSync(mini.plist, "utf8"), plistOf(mini, "'mac.local:5000'"));
+  assert.equal(readFileSync(mini.plist, "utf8"), plistOf(mini, "'100.64.0.2:5000'"));
   assert.deepEqual(mini.changes(), [load, `bootout ${serviceOf("worker")}`, load]);
   assert.deepEqual(readdirSync(path.dirname(mini.plist)), ["hive.worker.plist"]);
 });
@@ -307,6 +307,43 @@ test("with nobody signed in on the screen, hive install worker says that the wor
   assert.equal(mini.hive("uninstall", "worker").status, 0);
   assert.ok(!existsSync(mini.plist));
 });
+
+/** What hive install worker says when the network of the address that `where` names may not encrypt. */
+const unencrypted = (where: string) => `Warning: the workers' token and your code cross the network of ${where} unencrypted, unless something else encrypts it, such as a VPN. Others on that network may read them, or answer in the dispatcher's place and run commands on this computer. ${ADVICE}`;
+
+const ADVICE = "Have the dispatcher listen on its computer's Tailscale address instead, and give this worker that one.\n";
+
+/** What the names in WARNED lead to, but for localhost and gone.invalid, which the system looks up. */
+const LEADS = { "mac.local": ["100.64.0.1", "192.168.1.5"], "slow.local": null };
+
+/** Each row is a system, an address for hive install worker there, and all that it says on stderr. No row needs a network. */
+const WARNED: [on: "a Mac" | "Linux", address: string, says: string | RegExp][] = [
+  ["a Mac", "192.168.1.5", unencrypted("192.168.1.5")],
+  ["Linux", "192.168.1.5", unencrypted("192.168.1.5")],
+  ["a Mac", "mac.local", unencrypted("mac.local (192.168.1.5)")],
+  ["a Mac", "slow.local", `Warning: hive can't tell whether the network of slow.local encrypts what crosses it, since the name can't be looked up: there was no answer in 2 seconds. ${ADVICE}`],
+  ["a Mac", "gone.invalid", new RegExp(`^Warning: hive can't tell whether the network of gone\\.invalid encrypts what crosses it, since the name can't be looked up: .+\\. ${ADVICE}$`)],
+  ["a Mac", "127.0.0.1", ""],
+  ["a Mac", "[::1]", ""],
+  ["a Mac", "localhost", ""],
+  ["a Mac", "100.64.0.1", ""],
+  ["a Mac", "[fd7a:115c:a1e0::1]", ""],
+];
+
+for (const [on, address, says] of WARNED) {
+  test(`on ${on}, hive install worker ${address} ${says === "" ? "warns of nothing" : "warns of the network"}, and installs the worker`, async (t) => {
+    const args = `'${address}' 'mini'`;
+    const computer = on === "Linux" ? linux(t) : mac(t, "worker");
+    const [file, holds] = "unit" in computer ? [computer.unit, unitOf(computer, args)] : [computer.plist, plistOf(computer, args)];
+    leadNames(computer, LEADS);
+    const { status, stdout, stderr } = computer.hive("install", "worker", address, "mini");
+    assert.equal(status, 0, stderr);
+    if (typeof says === "string") assert.equal(stderr, says);
+    else assert.match(stderr, says);
+    assert.match(stdout, /^The worker mini has started, /);
+    assert.equal(readFileSync(file, "utf8"), holds);
+  });
+}
 
 /** Makes a repo in the home folder, where the tests run hive. */
 const withRepo = ({ home }: Computer) => void git(home, "init", "--quiet", "repo");
@@ -345,10 +382,10 @@ const unreadIn = (folder: string) => ({ home }: Mac) => `Nothing is installed, s
 /** Each row is what hive doesn't install, why, what makes it so, which may give back a function that undoes it, what it is given, what it says, and the calls that change something. */
 const REFUSED: [kind: "worker" | "watch", why: string, set: (mini: Mac, t: TestContext) => unknown, args: string[], says: string | ((mini: Mac) => string), changes: (mini: Mac) => string[]][] = [
   ["worker", "the address is none", () => {}, ["http://mac.local", "mini"], "http://mac.local is no address of a dispatcher.", () => []],
-  ["worker", "no worker can have the name", () => {}, ["mac.local", "my mini"], "A worker can't be called my mini.", () => []],
-  ["worker", "a login shell finds no node, though this terminal does", noNode, ["mac.local", "mini"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
-  ["worker", "there is no launchctl", noLaunchctl, ["mac.local", "mini"], "there is no launchctl here", () => []],
-  ["worker", "launchctl can't load it", ({ note }) => note("broken"), ["mac.local", "mini"], "Bootstrap failed: 5: Input/output error", ({ plist }) => [`bootstrap ${DOMAIN} ${plist}`]],
+  ["worker", "no worker can have the name", () => {}, ["100.64.0.2", "my mini"], "A worker can't be called my mini.", () => []],
+  ["worker", "a login shell finds no node, though this terminal does", noNode, ["100.64.0.2", "mini"], "node isn't installed, or isn't on the PATH of a login shell", () => []],
+  ["worker", "there is no launchctl", noLaunchctl, ["100.64.0.2", "mini"], "there is no launchctl here", () => []],
+  ["worker", "launchctl can't load it", ({ note }) => note("broken"), ["100.64.0.2", "mini"], "Bootstrap failed: 5: Input/output error", ({ plist }) => [`bootstrap ${DOMAIN} ${plist}`]],
   ["watch", "a folder after a good one is in no checkout", withRepo, ["repo", "launchd"], "launchd is in no git checkout", () => []],
   ["watch", "a folder doesn't exist", withRepo, ["repo", "gone"], "gone is in no git checkout", () => []],
   ["watch", "a repo's main folder is bare", ({ home }, t) => void git(clonedRepo(t).origin, "worktree", "add", "--quiet", "--detach", path.join(home, "tree")), ["tree"], "origin.git, is no checkout", () => []],
@@ -428,7 +465,7 @@ test("hive install watch with a space's folder installs a watch for each of the 
 test("hive uninstall watch removes it for the repos named, or for all, leaves what runs and the worker alone, and says when there is none", async (t) => {
   const [one, two, three] = [clonedRepo(t).checkout, clonedRepo(t).checkout, clonedRepo(t).checkout];
   const mini = mac(t);
-  assert.equal(mini.hive("install", "worker", "mac.local", "mini").status, 0);
+  assert.equal(mini.hive("install", "worker", "100.64.0.2", "mini").status, 0);
   const before = mini.changes();
   assert.equal(mini.hive("install", "watch", one, two, three).status, 0);
   const all = installedOn(mini);
@@ -740,7 +777,7 @@ test("what the stand-in for launchctl leaves waiting for an agent isn't stopped 
 
 test("an agent that launchctl can't stop stays installed, and why is told", async (t) => {
   const mini = mac(t, "worker");
-  assert.equal(mini.hive("install", "worker", "mac.local", "mini").status, 0);
+  assert.equal(mini.hive("install", "worker", "100.64.0.2", "mini").status, 0);
   mini.note("stuck");
   for (const name of ["HOME", "PATH"]) setEnv(t, name, mini.env[name]);
   await assert.rejects(uninstallKind("worker", 300), /Boot-out failed: 1: Operation not permitted/);
@@ -788,14 +825,14 @@ test("on Linux, hive install worker has systemd start the worker now, at boot an
   assert.deepEqual([box.calls(), box.lingers()], [[ASKS, RELOAD, ENABLE], [LINGERS]]);
   assert.deepEqual([statSync(box.log).mode & 0o777, readFileSync(box.log, "utf8")], [0o600, "from before\n"]);
 
-  const second = box.hive("install", "worker", "mac.local:5000"); // It goes by its hostname.
+  const second = box.hive("install", "worker", "100.64.0.2:5000"); // It goes by its hostname.
   assert.deepEqual([second.status, second.stdout, second.stderr], [0, startedOnLinux(box, hostname()), ""]);
-  assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'mac.local:5000'"));
+  assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'100.64.0.2:5000'"));
   assert.deepEqual([box.calls().slice(3), box.lingers()], [[ASKS, DISABLE, RELOAD, ENABLE], [LINGERS, LINGERS]]);
   assert.deepEqual(leftOn(box), ["hive.worker.service", "worker.log"]);
 
   box.note("broken");
-  const third = box.hive("install", "worker", "mac.local");
+  const third = box.hive("install", "worker", "100.64.0.2");
   assert.deepEqual([third.status, third.stdout, third.stderr], [1, "", "systemd couldn't start the worker, so it isn't installed: Failed to enable unit: Unit is masked.\nThe one that was installed before was stopped, and doesn't start by itself any more.\n"]);
   assert.deepEqual([leftOn(box), readFileSync(box.log, "utf8")], [["worker.log"], "from before\n"]);
 });
@@ -832,9 +869,9 @@ for (const [why, set, lingers] of ONLY_SIGNED_IN) {
   test(`on Linux, hive install worker still installs the worker when ${why}, and says what to run for it to start at boot`, async (t) => {
     const box = linux(t);
     set(box);
-    const { status, stdout, stderr } = box.hive("install", "worker", "mac.local", "box");
+    const { status, stdout, stderr } = box.hive("install", "worker", "100.64.0.2", "box");
     assert.deepEqual([status, stdout, stderr], [0, `The worker box has started, and starts again each time that it ends, but only while you are signed in. For it to start at boot, run: sudo loginctl enable-linger ${userInfo().username}\n${endOnLinux(box)}`, ""]);
-    assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'mac.local' 'box'"));
+    assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'100.64.0.2' 'box'"));
     assert.deepEqual([leftOn(box), box.calls(), box.lingers()], [["hive.worker.service", "worker.log"], [ASKS, RELOAD, ENABLE], lingers]);
   });
 }
@@ -843,8 +880,8 @@ for (const [why, set, lingers] of ONLY_SIGNED_IN) {
 for (const state of ["active", "activating", "deactivating", "reloading"]) {
   test(`on Linux, a worker that systemd has as ${state} though its unit is gone is stopped by another hive install worker, which takes its place, and by hive uninstall worker`, async (t) => {
     const box = linux(t);
-    assert.equal(box.hive("install", "worker", "mac.local", "box").status, 0);
-    for (const [args, changes] of [[["install", "worker", "mac.local", "other"], [RELOAD, ENABLE]], [["uninstall", "worker"], [RELOAD]]] as const) {
+    assert.equal(box.hive("install", "worker", "100.64.0.2", "box").status, 0);
+    for (const [args, changes] of [[["install", "worker", "100.64.0.2", "other"], [RELOAD, ENABLE]], [["uninstall", "worker"], [RELOAD]]] as const) {
       rmSync(box.unit);
       box.note("state", state);
       const before = box.calls().length;
@@ -861,7 +898,7 @@ for (const state of ["inactive", "failed"]) {
     box.note("state", state);
     const removed = box.hive("uninstall", "worker");
     assert.deepEqual([removed.status, removed.stdout, removed.stderr], [1, "", "No worker is installed on this computer, so there is none to remove.\n"]);
-    const { status, stderr } = box.hive("install", "worker", "mac.local", "box");
+    const { status, stderr } = box.hive("install", "worker", "100.64.0.2", "box");
     assert.deepEqual([status, stderr], [0, ""]);
     assert.deepEqual(box.calls(), [ASKS, ASKS, RELOAD, ENABLE]);
   });
@@ -876,14 +913,14 @@ const REPLACED = "systemd couldn't start the worker, so it isn't installed: Fail
 /** Each row is what systemctl can't do with a worker that runs though its unit is gone, the file that makes it so, the command, what that says, and what systemctl is called with. */
 const GONE_ON_LINUX: [what: string, fault: "stuck" | "broken", args: string[], says: string, calls: string[]][] = [
   ["stop it", "stuck", ["uninstall", "worker"], STUCK, [ASKS, STOPS_IT]],
-  ["stop it", "stuck", ["install", "worker", "mac.local", "other"], STUCK, [ASKS, STOPS_IT]],
-  ["start the new one", "broken", ["install", "worker", "mac.local", "other"], REPLACED, [ASKS, STOPS_IT, RELOAD, ENABLE, DISABLE, RELOAD]],
+  ["stop it", "stuck", ["install", "worker", "100.64.0.2", "other"], STUCK, [ASKS, STOPS_IT]],
+  ["start the new one", "broken", ["install", "worker", "100.64.0.2", "other"], REPLACED, [ASKS, STOPS_IT, RELOAD, ENABLE, DISABLE, RELOAD]],
 ];
 
 for (const [what, fault, args, says, calls] of GONE_ON_LINUX) {
   test(`on Linux, with a worker that runs though its unit is gone, hive ${args[0]} worker says what becomes of it when systemctl can't ${what}`, async (t) => {
     const box = linux(t);
-    assert.equal(box.hive("install", "worker", "mac.local", "box").status, 0);
+    assert.equal(box.hive("install", "worker", "100.64.0.2", "box").status, 0);
     rmSync(box.unit);
     box.note("loaded");
     box.note(fault);
@@ -901,7 +938,7 @@ for (const [what, fault, args, says, calls] of GONE_ON_LINUX) {
  */
 const STAYS_ON_LINUX: [why: string, set: (box: Linux) => (() => void) | void, args: string[], says: string, calls: string[]][] = [
   ...(["install", "uninstall"] as const).flatMap((command): typeof STAYS_ON_LINUX => {
-    const args = [command, "worker", ...(command === "install" ? ["mac.local", "other"] : [])];
+    const args = [command, "worker", ...(command === "install" ? ["100.64.0.2", "other"] : [])];
     const unknown = `Nothing is ${command === "install" ? "installed" : "removed"}, since hive can't tell whether a worker is installed: EACCES: permission denied, `;
     return [
       ["the folder of its unit can't be entered", ({ unit }) => shut(path.dirname(unit)), args, unknown, [ASKS]],
@@ -910,16 +947,16 @@ const STAYS_ON_LINUX: [why: string, set: (box: Linux) => (() => void) | void, ar
       ["systemctl can't reach the user's systemd", ({ note }) => note("nobus"), args, "since hive can't reach your systemd: Failed to connect to bus: No medium found", [ASKS]],
     ];
   }),
-  ["the folder of its unit can't be written", ({ unit }) => shut(path.dirname(unit), 0o555), ["install", "worker", "mac.local", "other"], "Nothing is installed, since hive can't write what the worker needs: EACCES: permission denied, ", [ASKS]],
-  ["its log can't be written", ({ log }) => shut(log, 0o444), ["install", "worker", "mac.local", "other"], "Nothing is installed, since hive can't write what the worker needs: EACCES: permission denied, ", [ASKS]],
-  ["the folder of its log can't be entered", ({ log }) => shut(path.dirname(log)), ["install", "worker", "mac.local", "other"], "Nothing is installed, since hive can't tell whether the worker has a log: EACCES: permission denied, ", [ASKS]],
+  ["the folder of its unit can't be written", ({ unit }) => shut(path.dirname(unit), 0o555), ["install", "worker", "100.64.0.2", "other"], "Nothing is installed, since hive can't write what the worker needs: EACCES: permission denied, ", [ASKS]],
+  ["its log can't be written", ({ log }) => shut(log, 0o444), ["install", "worker", "100.64.0.2", "other"], "Nothing is installed, since hive can't write what the worker needs: EACCES: permission denied, ", [ASKS]],
+  ["the folder of its log can't be entered", ({ log }) => shut(path.dirname(log)), ["install", "worker", "100.64.0.2", "other"], "Nothing is installed, since hive can't tell whether the worker has a log: EACCES: permission denied, ", [ASKS]],
   ["the folder of its unit can't be written, though it was stopped", ({ unit }) => shut(path.dirname(unit), 0o555), ["uninstall", "worker"], "The worker has stopped, and doesn't start by itself any more, but hive can't remove its unit: EACCES", [ASKS, DISABLE]],
 ];
 
 for (const [why, set, args, says, calls] of STAYS_ON_LINUX) {
   test(`on Linux, hive ${args[0]} worker says why and leaves the unit from before when ${why}`, async (t) => {
     const box = linux(t);
-    assert.equal(box.hive("install", "worker", "mac.local", "box").status, 0);
+    assert.equal(box.hive("install", "worker", "100.64.0.2", "box").status, 0);
     const before = box.calls().length;
     const undo = set(box);
     const { status, stdout, stderr } = box.hive(...args);
@@ -927,7 +964,7 @@ for (const [why, set, args, says, calls] of STAYS_ON_LINUX) {
     assert.deepEqual([status, stdout], [1, ""]);
     assert.ok(stderr.includes(says) && !stderr.includes("    at "), stderr);
     assert.deepEqual(leftOn(box), ["hive.worker.service", "worker.log"]);
-    assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'mac.local' 'box'"));
+    assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'100.64.0.2' 'box'"));
     assert.deepEqual(box.calls().slice(before), calls);
   });
 }
@@ -936,7 +973,7 @@ test("on Linux, a hive install worker that systemd refuses says so also when it 
   const box = linux(t);
   box.note("broken");
   box.note("shuts");
-  const { status, stdout, stderr } = box.hive("install", "worker", "mac.local", "box");
+  const { status, stdout, stderr } = box.hive("install", "worker", "100.64.0.2", "box");
   chmodSync(path.dirname(box.unit), 0o755);
   assert.deepEqual([status, stdout], [1, ""]);
   assert.ok(stderr.startsWith("systemd couldn't start the worker, so it isn't installed: Failed to enable unit: Unit is masked.\nhive can't remove one of its files: EACCES") && !stderr.includes("    at "), stderr);
@@ -945,9 +982,9 @@ test("on Linux, a hive install worker that systemd refuses says so also when it 
 
 test("on Linux, a hive install worker that can't put its unit in place of the one before says that it stopped that one, and which files stay", async (t) => {
   const box = linux(t);
-  assert.equal(box.hive("install", "worker", "mac.local", "box").status, 0);
+  assert.equal(box.hive("install", "worker", "100.64.0.2", "box").status, 0);
   box.note("shuts");
-  const { status, stdout, stderr } = box.hive("install", "worker", "mac.local", "other");
+  const { status, stdout, stderr } = box.hive("install", "worker", "100.64.0.2", "other");
   chmodSync(path.dirname(box.unit), 0o755);
   assert.deepEqual([status, stdout], [1, ""]);
   const [why, before, ...left] = stderr.trimEnd().split("\n");
@@ -956,23 +993,23 @@ test("on Linux, a hive install worker that can't put its unit in place of the on
   assert.equal(left.length, 2, stderr);
   for (const [i, file] of [box.unit, `${box.unit}.new`].entries()) assert.ok(left[i]!.startsWith("hive can't remove one of its files: EACCES") && left[i]!.includes(`'${file}'`), stderr);
   assert.deepEqual(leftOn(box), ["hive.worker.service", "hive.worker.service.new", "worker.log"]);
-  assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'mac.local' 'box'"));
+  assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'100.64.0.2' 'box'"));
   assert.deepEqual(box.calls().slice(3), [ASKS, DISABLE, DISABLE, RELOAD]);
 });
 
 /** Each row is why hive installs no worker on Linux, what makes it so, which may give back what undoes it, what it is given, what it says, and what systemctl is called with. */
 const REFUSED_ON_LINUX: [why: string, set: (box: Linux) => unknown, args: string[], says: string, calls: string[]][] = [
   ["the address is none", () => {}, ["http://mac.local", "box"], "http://mac.local is no address of a dispatcher.", []],
-  ["no worker can have the name", () => {}, ["mac.local", "my box"], "A worker can't be called my box.", []],
-  ["a login shell finds no node, though this terminal does", noNode, ["mac.local", "box"], "node isn't installed, or isn't on the PATH of a login shell, which for bash is set in ~/.profile, or in ~/.bash_profile or ~/.bash_login when one of those is there.", []],
-  ["there is no systemctl", (box) => without("systemctl", box), ["mac.local", "box"], "there is no systemctl here", []],
-  ["systemctl can't reach the user's systemd", ({ note }) => note("nobus"), ["mac.local", "box"], "Failed to connect to bus: No medium found", [ASKS]],
+  ["no worker can have the name", () => {}, ["100.64.0.2", "my box"], "A worker can't be called my box.", []],
+  ["a login shell finds no node, though this terminal does", noNode, ["100.64.0.2", "box"], "node isn't installed, or isn't on the PATH of a login shell, which for bash is set in ~/.profile, or in ~/.bash_profile or ~/.bash_login when one of those is there.", []],
+  ["there is no systemctl", (box) => without("systemctl", box), ["100.64.0.2", "box"], "there is no systemctl here", []],
+  ["systemctl can't reach the user's systemd", ({ note }) => note("nobus"), ["100.64.0.2", "box"], "Failed to connect to bus: No medium found", [ASKS]],
   ["the folder of its unit can't be made", ({ home }) => {
     mkdirSync(path.join(home, ".config"));
     return shut(path.join(home, ".config"), 0o555);
-  }, ["mac.local", "box"], "Nothing is installed, since hive can't write what the worker needs: EACCES: permission denied, ", [ASKS]],
-  ["systemd can't read its units again", ({ note }) => note("unread"), ["mac.local", "box"], "Failed to reload daemon: Connection timed out", [ASKS, RELOAD, DISABLE, RELOAD]],
-  ["systemd can't start it", ({ note }) => note("broken"), ["mac.local", "box"], "Failed to enable unit: Unit is masked.", [ASKS, RELOAD, ENABLE, DISABLE, RELOAD]],
+  }, ["100.64.0.2", "box"], "Nothing is installed, since hive can't write what the worker needs: EACCES: permission denied, ", [ASKS]],
+  ["systemd can't read its units again", ({ note }) => note("unread"), ["100.64.0.2", "box"], "Failed to reload daemon: Connection timed out", [ASKS, RELOAD, DISABLE, RELOAD]],
+  ["systemd can't start it", ({ note }) => note("broken"), ["100.64.0.2", "box"], "Failed to enable unit: Unit is masked.", [ASKS, RELOAD, ENABLE, DISABLE, RELOAD]],
 ];
 
 for (const [why, set, args, says, calls] of REFUSED_ON_LINUX) {
@@ -1040,12 +1077,12 @@ test("on Linux, hive uninstall worker stops the worker that systemd started from
 
 test("on Linux, a worker that systemctl can't stop stays installed after hive uninstall worker and another hive install worker, which say why", async (t) => {
   const box = linux(t);
-  assert.equal(box.hive("install", "worker", "mac.local", "box").status, 0);
+  assert.equal(box.hive("install", "worker", "100.64.0.2", "box").status, 0);
   box.note("stuck");
-  for (const args of [["uninstall", "worker"], ["install", "worker", "mac.local", "other"]]) {
+  for (const args of [["uninstall", "worker"], ["install", "worker", "100.64.0.2", "other"]]) {
     const { status, stdout, stderr } = box.hive(...args);
     assert.deepEqual([status, stdout, stderr], [1, "", STUCK]);
-    assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'mac.local' 'box'"));
+    assert.equal(readFileSync(box.unit, "utf8"), unitOf(box, "'100.64.0.2' 'box'"));
     assert.deepEqual(leftOn(box), ["hive.worker.service", "worker.log"]);
   }
   assert.deepEqual(box.calls().slice(3), [ASKS, DISABLE, ASKS, DISABLE]);
