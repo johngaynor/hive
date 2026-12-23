@@ -21,7 +21,7 @@ import { StillKept, SwitchedOn, forgetGone, giveBack, keptByName, keptFor, mayBe
 import type { Instance } from "./instances.ts";
 import { bare } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
-import type { Refused, Rented } from "./scaler-log.ts";
+import type { GaveBack, Refused, Rented } from "./scaler-log.ts";
 import { isOf } from "./tiers.ts";
 
 /** How often it looks, in milliseconds. docs/rented-machines.md names this time and the next three too. */
@@ -195,6 +195,9 @@ function rentedLines({ level, left, before }: RentedBy, launches: { name: string
   return reasons.flatMap(({ its, why }) => (its.length === 0 ? [] : [{ time: new Date(its.at(-1)!.at).toISOString(), did: "rented", machines: its.map(({ name }) => name), why }]));
 }
 
+/** Why a machine that is idle is given back at the level. The idle time of off is 0, so there the reason is the level itself. */
+const idleReason = (level: Level) => (level === "off" ? "the level went to off, and it had no run" : `idle for ${LEVELS[level].idle / 60_000} min, with no run waiting`);
+
 const textOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The line on a try to rent that has just failed, for the machine of that name, or for none that had one yet. */
@@ -216,8 +219,8 @@ interface Scaler {
   stop: () => Promise<void>;
 }
 
-/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists, and gives back the names of those that the dispatcher lists no more since then. `keep` is told what a look rented and why, and each try to rent that failed, in the order of their times, once its renting has ended. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
-export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => string[], keep: (line: Rented | Refused) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
+/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists, and gives back the names of those that the dispatcher lists no more since then. `keep` is told what a look rented and why, and each try to rent that failed, in the order of their times, once its renting has ended, and of each machine that was given back and why, once it has gone. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
+export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => string[], keep: (line: Rented | Refused | GaveBack) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
   /** Since when it has noted which workers are connected, with no sleep between. */
   let began = Date.now();
   const stopping = new AbortController();
@@ -403,12 +406,15 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     }
   };
 
-  const startGivingBack = (name: string, isSilent: boolean) => {
+  /** Starts to give the machine back, for the reason `why` that the look had, since the level may be another once it has gone. */
+  const startGivingBack = (name: string, why: string, isSilent: boolean) => {
     const what = `give back ${name}`;
     if (isPaused(what)) return;
+    const keepGone = () => keep({ time: new Date().toISOString(), did: "gave-back", machines: [name], why });
     const done = async () => {
       try {
         await giveBack(name, { say: says, stop: signal, breaks: signal });
+        keepGone();
         failed.delete(what);
         rented = rented.filter((one) => one !== name);
         if (isSilent) says(`No worker on ${name} was connected for ${CONNECTS / 60_000} minutes, so its machine was terminated.`);
@@ -416,6 +422,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
         if (error instanceof SwitchedOn) says(error.message); // The next look goes by how the machine stands then.
         else {
           if (error instanceof StillKept) {
+            keepGone();
             isStuck(name);
             failed.set(`forget ${name}`, { why: error.why, reason: error.why, until: Date.now() + AGAIN }); // It is said with the rest of the error.
           }
@@ -475,8 +482,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     if (again.size === 0) saidReasons.clear();
     if (holds) for (const name of before) if (!rented.includes(name) && !leaving.has(name) && !again.has(name)) again.set(name, { until: Date.now() + HOLD_AGAIN, refused: null }); // Such as one that AWS took back, or that someone gave back by hand.
     const { rent, idle, silent } = decide(level, now, machines, Date.now(), used, awaitedAt, waitsSince);
-    for (const name of idle) startGivingBack(name, false);
-    for (const name of silent) startGivingBack(name, true);
+    for (const name of idle) startGivingBack(name, idleReason(level), false);
+    for (const name of silent) startGivingBack(name, `no worker was connected for ${CONNECTS / 60_000} min`, true);
     const what = holds ? "hold" : "rent";
     if (isPaused(what) && level !== "off") return;
     if (nowOf(rent, machines, holds) <= 0) {
