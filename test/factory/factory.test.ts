@@ -348,6 +348,46 @@ for (const [what, rule] of LINKS) {
   });
 }
 
+/** Each row is what the doc-promises routine is told of the promises on a factory that the repo only imports, who is told it, which is its agent or each of its subagents, and the rule that says so. */
+const IMPORTED: [what: string, who: "agent" | "subagent", rule: RegExp][] = [
+  ["to count a promise as imported when no test shows any of it and the repo holds only an import of what does it", "subagent", /\n   - \*\*Imported:\*\* no test asserts any of it, it says what the steps, prompts or workers of a factory do, and this repo holds only an import of what does it: a file under that factory's `imports\/` whose `source` names another repo\./],
+  ["to open the file with the import, and not to look for the other repo", "subagent", /\bOpen that file to see that it does, and don't look for the other repo\./],
+  ["to count a promise that a test shows in part as before", "subagent", /\n   - \*\*In part:\*\* a test asserts only part of it\. Say what is missing\.\n/],
+  ["to count a promise as not shown only when it isn't imported", "subagent", /\n   - \*\*Not shown:\*\* no test asserts any of it, and it isn't imported\.\n/],
+  ["that what this repo's own files do, or do otherwise, isn't imported", "subagent", /\bA promise that this repo's own files keep, or do otherwise, is not shown rather than imported, also when it is about a factory with an import: what the factory's own files here set is this repo's code\./],
+  ["that a promise on a factory with no such import isn't imported", "subagent", /\bSo is one about a factory that has no such file\./],
+  ["to give five numbers that add up", "subagent", /\bfive numbers: how many promises you found, and how many of them are shown, in part, imported and not shown\. The last four add up to the first\./],
+  ["to list the imported promises apart, each with the file with the import", "subagent", /\bLast, in a third list, one line for each promise that is imported, with the doc's file and line, the promise as a short quote, and the file with the import, as `[^`\n]*\/imports\/[^`\n]*`\./],
+  ["to count a promise as imported when its check shows that it is", "agent", /\n- \*\*It doesn't:\*\* [^\n]*, or count it as imported when it is that by the rules above\./],
+  ["that the four counts add up to all the promises, for each doc and for all", "agent", /\bIn each row and in the whole, the promises shown, in part, imported and shown by none add up to all the promises\./],
+  ["to give the count of the imported ones also when it is 0, and not to count them by none", "agent", /\bThose on an imported factory are not among those by none, and their count is there also when it is 0\./],
+  ["to give each doc's imported promises in the table", "agent", /\n2\. \*\*A table with a row for each doc:\*\* how many promises it has, how many are shown in part, how many are on an imported factory, and how many by none\.\n/],
+  ["to list them in a part of their own, with the repo that each import names", "agent", /\n6\. \*\*Each promise on an imported factory that no test here shows,\*\* by doc, one line each: the doc's line, the promise in a short quote, and the file with the import\. Above them, say which repo the `source` of each such file names\.\n/],
+  ["to make no card when they are all that there is", "agent", /\bMake one card when no test shows at least one promise that isn't imported, or when the doc says more than the code somewhere\. Otherwise there is no card, also when promises on an imported factory are all that there is\./],
+  ["to leave them out of the number in the card's title", "agent", /\bwith how many promises that is, without those on an imported factory\./],
+  ["to give only their number and the repo that the import names in the card", "agent", /\n3\. How many promises are on an imported factory, and which repo the import names, when there are any\. Don't list them: their code and tests are in that repo\.\n/],
+];
+/** The text that the doc-promises routine gives each subagent, and all of its prompt but that. */
+function mapPrompt(): { agent: string; subagent: string } {
+  const parts = readFactory(path.join(import.meta.dirname, "../../routines/doc-promises")).steps.map!.prompt.split("\n````\n");
+  assert.equal(parts.length, 3, "the prompt has one text for the subagents");
+  return { agent: `${parts[0]}\n${parts[2]}`, subagent: parts[1]! };
+}
+for (const [what, who, rule] of IMPORTED) {
+  test(`the doc-promises routine tells its ${who} ${what}`, () => {
+    assert.match(mapPrompt()[who], rule);
+  });
+}
+
+test("the counts that the doc-promises routine is given as an example add up, and its doc has the same", () => {
+  const example = /`((\d+) promises: (\d+) shown by a test, (\d+) in part, (\d+) on an imported factory, (\d+) by none\. \d+ where the doc says more than the code\.)`/.exec(mapPrompt().agent);
+  assert.ok(example, "the prompt has the example");
+  const [all, ...parts] = example.slice(2).map(Number);
+  assert.equal(parts.reduce((sum, part) => sum + part, 0), all);
+  const doc = readFileSync(path.join(import.meta.dirname, "../../docs/routines.md"), "utf8");
+  assert.ok(doc.includes(`\`${example[1]}\``), "docs/routines.md has the same example");
+});
+
 /** Each row is what the test-analysis routine is told of how a machine compares with the others, and the rule that says so. */
 const MACHINES: [what: string, rule: RegExp][] = [
   ["not to hold the medians of all of a machine's runs against another machine's", /\bDon't hold these medians of two machines against each other\b/],
