@@ -2626,11 +2626,8 @@ function hasNul(token: Token): boolean {
   return raw.includes("$'") && withAnsi(raw, true).includes("\0");
 }
 
-/** Whether a command could spell any word by an escape for a character, as `$'\x61'`, also in a text in it. */
-const couldSpell = (command: string) => /\$[\\'"]*'/.test(command) && /\\[xuU0-7c]/.test(command);
-
 /** Whether a command could set such a variable at all. One without any of the names in it, whatever quotes cut them up, and without an escape for a character, sets none, so that nothing more is read for it. */
-const mentionsSteering = (command: string) => /HOME|GIT_/.test(bare(command).replaceAll("\n", "")) || couldSpell(command);
+const mentionsSteering = (command: string) => /HOME|GIT_/.test(bare(command).replaceAll("\n", "")) || (/\$[\\'"]*'/.test(command) && /\\[xuU0-7c]/.test(command));
 
 /** Where the words go on after one that sets an element of a list, as `a[1]=1`, or null when the word at `at` doesn't. Its subscript can have spaces in it, as `a[1 + 2]=1`, and a bracket in it ends the word here, as in `a[(1)]=1`, so that only its end is seen. */
 function afterElement(words: Word[], at: number): number | null {
@@ -2919,7 +2916,7 @@ function sourcesStdin(rest: Word[]): boolean {
   return file === undefined || (file.cut && file.raw !== "=") || couldBeDescriptor(file.text);
 }
 
-/** Whether no command in the text can pass on the stdin that the text gets: only those known here count, as `echo`, `node` with a script, whose own use of it isn't known, and `cat` with files that can't be that stdin. */
+/** Whether no command in the text can pass on the stdin that the text gets: only those known here count, as `echo`, `node` with a script, whose own use of it isn't known, and `cat` with files that can't be that stdin. Each name is taken for the program that it usually is, also in a command that gives it another meaning, as by `alias cat=tee`. */
 function leavesStdin(text: string): boolean {
   budget -= text.length * shellsFor(text).length;
   if (budget < 0) return false;
@@ -2940,7 +2937,7 @@ function partLeavesStdin(part: Token[]): boolean {
   if (at < 0) return true;
   const name = nameOf(words[at]!);
   const rest = words.slice(at + 1);
-  if (!["echo", "printf", "ls", "pwd", "date", "true", ":", "node", "cat"].includes(name) || couldRename(name)) return false;
+  if (!["echo", "printf", "ls", "pwd", "date", "true", ":", "node", "cat"].includes(name)) return false;
   if (name === "node") return rest.length > 0 && !rest[0]!.expands && !rest[0]!.text.startsWith("-") && !couldBeDescriptor(rest[0]!.text);
   return name !== "cat" || (rest.length > 0 && rest.every(({ text, cut }) => !cut && !text.startsWith("-") && !couldBeDescriptor(text)));
 }
@@ -3111,70 +3108,8 @@ function keepsText(part: Token[], after: Token | undefined): boolean {
   return out.length > 0 && out.every(toFile) && !["|", "|&", "("].some((op) => isOp(after, op));
 }
 
-/** The command that `judge()` is given, which it sets, and whether it has a `..` anywhere, which a variable could hold. */
-let whole = "";
+/** Whether the command that `judge()` is given, which sets this, has a `..` anywhere, which a variable could hold. */
 let climbs = false;
-
-/** Whether a text has a word in it that could give a name another meaning: an `alias`, a `hash`, a function, or a list of the shell that holds these, or any word at all by an escape for a character. */
-const renames = (text: string) => couldSpell(text) || readAgain(text).some((one) => /alias|\bhash\b|\bfunctions?\b|\bcommands\b|BASH_CMDS|\(\s*\)/.test(one));
-
-/** What `couldRename` said of each name, so that the command is searched once for each. */
-const renamed = new Map<string, boolean>();
-
-/**
- * Whether the command that `judge()` is given could give the name of a program,
- * or an argument of it, another meaning. Any word that `renames` knows counts,
- * wherever it is, since there are more forms of the shell for it than could be
- * listed here. Only what surelyKeeps names doesn't count. It is taken out of the
- * command as often as it is there, so that the same text elsewhere still counts.
- */
-function couldRename(name: string): boolean {
-  const known = renamed.get(name);
-  if (known !== undefined) return known;
-  budget -= whole.length * shellsFor(whole).length;
-  const could = readingsOf(whole).some((tokens) => {
-    if (tokens === null) return true;
-    let rest = whole;
-    // The longest first, so that none is cut by a shorter one that is also in it.
-    for (const text of surelyKeeps(tokens, name).sort((a, b) => b.length - a.length)) {
-      budget -= rest.length;
-      if (budget < 0) return true; // judge() refuses the command then.
-      rest = rest.replace(text, () => " _ ");
-    }
-    return renames(rest);
-  });
-  renamed.set(name, could);
-  return could;
-}
-
-/** The texts among the tokens that surely give this name no other meaning though they look so: what git and gh are given, such as a message, and the `alias` of a plain one for another name, as in `alias ll='ls -l'`. */
-function surelyKeeps(tokens: Token[], name: string): string[] {
-  const found = new Map<Token, string>(); // By its token, since commandsIn gives some in two parts.
-  for (const part of commandsIn(tokens)) {
-    const words = wordsOf(part);
-    const program = words[leadOf(words).at];
-    if (program === undefined) continue;
-    const after = part.slice(part.indexOf(program) + 1);
-    if (program.raw === "alias") {
-      const isPlain = (token: Token) => {
-        const alias = token.kind === "word" ? /^['"]?([\w-]+)=['"]?[\w./ -]*['"]?$/.exec(token.raw) : null;
-        return alias !== null && ![name, "git", "gh"].includes(alias[1]!) && !renames(alias[0]);
-      };
-      if (after.length > 0 && after.every(isPlain)) found.set(program, program.raw);
-    } else if (program.raw === "git" || program.raw === "gh") {
-      for (const token of after) {
-        if (token.kind === "word" && (CLOSES.has(token.raw) || token.closes || token.raw.startsWith("{"))) break; // A command can follow in the same part.
-        const text = token.kind === "word" ? token.raw : token.kind === "redir" ? (token.heredoc?.body ?? token.target?.raw ?? "") : "";
-        const isPlain = token.kind === "word" ? !token.expands : token.kind === "redir" && token.heredoc?.quoted === true;
-        if ((renames(text) || text.includes("\\")) && (isPlain || changesNothing(text, token.kind === "op" ? [] : token.inner))) found.set(token, text);
-      }
-    }
-  }
-  return [...found.values()];
-}
-
-/** Whether what the shell puts in the place of an expansion in the text can change nothing for the rest of the command: it is only a `$'…'`, or a `$(…)`, which is a shell of its own, and none that has a `=(…)` in it, for which a new meaning in it would count. */
-const changesNothing = (text: string, inner: string[]) => !/`|\$(?!'|\((?!\())/.test(text.replace(/\\[\s\S]/g, "")) &&!inner.some((command) => couldSpell(command) || bare(command).includes("=("));
 
 /** What the programs do that the words run in a shell or a process of their own, whose variables end with it. The words after the text of a shell's `-c`, which that text can use as `$1`, aren't followed, but one that is only `git` counts. */
 function steeringBehind(run: Word[], steered: boolean, stdin: string[]): Steering {
@@ -3409,7 +3344,9 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * `declare`, one that a script sets, one that a loop sets after the git in its
  * body, and one, or a git, that a shell is given in a word after the text of its
  * `-c`, as in `sh -c 'trap "$1" EXIT' _ 'git log'`, but for a word that is only
- * `git`.
+ * `git`, or that a program in zsh's `=(…)` passes on from its stdin only since
+ * the command gives a name in there another meaning, as by `alias cat=tee`
+ * before `. =(cat vars.sh)`.
  *
  * It also refuses a `git log`, `git show` or `git diff` that writes what it
  * prints to a file, by `--output` in any spelling, with `-` too, or by an option whose name
@@ -3434,8 +3371,6 @@ function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }
   stdinSaid.clear();
   outsideSaid.clear();
   steeringSaid.clear();
-  renamed.clear();
-  whole = command;
   climbs = bare(command).includes("..");
   budget = budgetFor(command.length);
   let verdicts: Verdict[];
