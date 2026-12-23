@@ -210,11 +210,11 @@ async function shardsNow(testShards: number): Promise<Split | null> {
  * by side, says `why` there are that many, and gives back how
  * they went as one run: it passed when each shard did, it ran from the start of
  * the first to the end of the last, and its tests are those of all of them.
- * Each shard is counted in hive compute by itself, with what `of` says. What
- * each prints is kept apart until all have ended, and then printed in their
- * order, followed by the tests that failed in any of them. A shard that the
- * dispatcher's hour or the silence of its tests ended ends the run as failed,
- * and cancels the others. So does one that throws, and stopping
+ * Each shard is counted in hive compute by itself, with what `of` says and
+ * which shard it was. What each prints is kept apart until all have ended, and
+ * then printed in their order, followed by the tests that failed in any of them.
+ * A shard that the dispatcher's hour or the silence of its tests ended ends the
+ * run as failed, and cancels the others. So does one that throws, and stopping
  * hive test stops them all. Gives back null when the dispatcher ended before it
  * had said that it has a shard, and the others are cancelled then.
  */
@@ -280,7 +280,7 @@ async function testInShards(dispatcher: Dispatcher, folder: string, queue: strin
           else {
             ended.push(i);
             if (!ran.stopped) {
-              counted(folder, ran, of);
+              counted(folder, ran, { ...of, shard: name });
               console.error(`${shown(name)} ${ran.code === 0 ? "passed" : "failed"} on ${ran.on ?? ownNameOrOwn()}.`);
             }
             if (ran.overdue) stopAll.abort();
@@ -422,7 +422,7 @@ async function testForRoutine(checkout: string, { name, kept }: RoutineNote): Pr
 }
 
 /** Counts a run in hive compute, unless it was stopped, and gives it back. `of` says what it was of. A run that no dispatcher had waited 0 seconds there. */
-function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas"> = {}): Tested {
+function counted(checkout: string, tested: Tested, of: Pick<Use, "card" | "areas" | "shard"> = {}): Tested {
   const { code, stopped, on, waited = 0, seconds, cpu } = tested;
   if (!stopped && cpu !== undefined) countUse(checkout, { on, waited, seconds, cpu, passed: code === 0, tests: endedIn(checkout, tested), ...of });
   return tested;

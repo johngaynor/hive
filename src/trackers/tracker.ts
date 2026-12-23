@@ -102,16 +102,19 @@ export interface Tracker {
    * tracker that leaves out statusTypes leaves this out too.
    */
   whoMovedToTodo?(link: URL): Promise<Mover> | null;
+  /** What whoPutThere goes by: who put an issue in its status, or, for a tracker with no such statuses, who wrote its text. */
+  goesBy: "status" | "text";
   /**
-   * Asks who put the issue that `link` leads to in its present status, when that
-   * is one that a watch starts an issue in: one that is to do, as Todo is, or
-   * one for work in hand, as In Progress is. That is whoever made the newest move
-   * of it, or whoever made it when it was never moved. Gives null in place of a
-   * promise when it isn't a link to one of this tracker's. Throws as read does. A
-   * tracker that leaves out todo leaves this out too, and its issues start
-   * whoever put them there.
+   * Asks who had the issue that `link` leads to come to where a watch starts it,
+   * since it starts one by itself only when that was the owner. By its status,
+   * that is whoever put it in the present one: whoever made the newest move of
+   * it, or whoever made it when it was never moved. It is null when that isn't a
+   * status that a watch starts an issue in, which is one that is to do, as Todo
+   * is, or one for work in hand, as In Progress is. By its text, it is whoever
+   * wrote it, and then whoever was the last to edit it. Gives null in place of a
+   * promise when it isn't a link to one of this tracker's. Throws as read does.
    */
-  whoPutThere?(link: URL): Promise<PutThere | null> | null;
+  whoPutThere(link: URL): Promise<PutThere | null> | null;
   /**
    * Reads every issue that `issue` blocks, the closed ones too, for the watch to
    * start once `issue` is closed. Each has `parked`, the name of its status when
@@ -126,11 +129,8 @@ export type ClosedAs = "done" | "dropped";
 /** Who moved an issue to Todo: the owner of hive's key, someone else, or someone that the tracker doesn't name. Null when the issue isn't in Todo any more. */
 export type Mover = "owner" | "other" | "unnamed" | null;
 
-/** Who put an issue in its present status, as Mover says it, and that status's name, such as Todo. */
-export interface PutThere {
-  by: Exclude<Mover, null>;
-  status: string;
-}
+/** Who put an issue in its present status, as Mover says it, and that status's name, such as Todo. Or who wrote an issue's text, or was the last to edit it, whichever of the two `did` says. The owner is then the account that hive goes to the tracker with. */
+export type PutThere = { by: Exclude<Mover, null> } & ({ status: string } | { did: "wrote" | "edited" });
 
 /** Whether `text` has `line` as a whole line, with any spaces around it. */
 export function hasLine(text: string, line: string): boolean {
