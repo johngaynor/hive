@@ -182,7 +182,20 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
-Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/`, but for the automations and skills above. Its import files hive does read, as [Imports](#imports) says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers`, a `secrets` or a model that starts with `router:` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+
+**Six more kinds of file in the spec do nothing in hive.** In the own folder of a factory or a routine, hive leaves these alone, and each is safe to leave unread:
+
+| Left alone | Why |
+| -- | -- |
+| `scorers/` | In the spec, a scorer grades a sample of finished work, and nothing there says that its result blocks or repeats a run. hive scores nothing, so you lose a measure, and not a check |
+| `settings/` | Shared settings take effect only through `extends` at the top of `factory.yaml`, which hive refuses |
+| `runners/` | A runner takes effect only where a `runner` names it, which hive refuses in `workerDefaults` and in a worker |
+| `routers/` | A router takes effect only through a model that starts with `router:`, which hive refuses in `workerDefaults`, in a worker and as a step's `x-model` |
+| `webhooks/` | A webhook takes effect only through an automation, which hive refuses unless it has `enabled: false`, and one that is off starts nothing |
+| `warp-factory-component-exports.yaml` | This export manifest names bundles, each only a list of parts by name. A bundle takes effect only through the `bundles` of an import file, which [hive refuses](#imports) |
+
+The automations and skills in that folder aren't among these: hive refuses each skill, and each automation unless it has `enabled: false`, as told above. Import files hive does read, and it refuses one that selects `settings`, `runners`, `scorers` or `routers`, as [Imports](#imports) says.
 
 ### An `x-` key that hive doesn't know
 
