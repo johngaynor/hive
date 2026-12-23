@@ -214,15 +214,17 @@ function cell(t, color, count, says) {
     .child(words(t, says));
 }
 
-/** Why a rent was refused, on one line, though AWS's words can have several. The tooltip has them as they are. */
+/** Why a rent was refused, whole, on as many lines as the width needs and not those of AWS's words. What is before it stays beside its first line. */
 function refused(t, why) {
-  return h_flex().id("autoscaler-refused").relative().flex_none().w_full().gap(8).px(9).py(5).items_center().text_size(11)
+  const [size, line] = [11, 1.35];
+  return h_flex().id("autoscaler-refused").relative().flex_none().w_full().gap(8).px(9).py(5).items_start().text_size(size).line_height(line)
     // The tint and the edge are apart from the text, since only they are thinned, each as the design has it.
     .child(div().id("autoscaler-refused-tint").absolute().top(0).left(0).size_full().rounded(6).bg(t.ansi1).opacity(0.05))
     .child(div().id("autoscaler-refused-edge").absolute().top(0).left(0).size_full().rounded(6).border_1().border_color(t.ansi1).opacity(0.4))
-    .child(div().flex_none().size(8).child(diamond(t)))
+    // The diamond is lower than a line, so it is centred in one.
+    .child(h_flex().flex_none().h(size * line).items_center().child(div().flex_none().size(8).child(diamond(t))))
     .child(div().flex_none().font_semibold().text_color(t.ansi1).child("Rent refused"))
-    .child(div().id("autoscaler-refused-why").flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(why).child(why.replace(/\s+/g, " ")));
+    .child(div().id("autoscaler-refused-why").flex_1().min_w(0).text_color(t.foreground).child(why.replace(/\s+/g, " ")));
 }
 
 /** What the scaler did, by its name in scaler.jsonl: the word for it, and its colour of the theme. */

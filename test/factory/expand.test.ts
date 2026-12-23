@@ -294,7 +294,7 @@ const INSIDE_ROUTINE: [what: string, worker: string, keys: string, start: string
     "other",
     "",
     "[{ stage: read, when: Always., x-lable: Bug }]",
-    "factory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label",
+    "factory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label, flat or under x-hive",
   ],
 ];
 /** The blueprint of a routine whose step look has read inside it, with look's worker, its other keys and its start. */
@@ -415,11 +415,12 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has harness.auth in workerDefaults", "3", harnessEnd('model: "", auth: { source: environment } }'), "factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet"],
   ["has a wrong declaration in a worker that isn't selected", "4", (factory) => writeWorker(factory, "other", "description: Theirs.", "<slot/>"), "workers/other/worker.md: its tag <slot/> has no name"],
   ["has secrets in workerDefaults", "5", harnessEnd('model: "" }\n  secrets: [NPM_TOKEN]'), "factory.yaml workerDefaults: it has secrets, which hive can't give an agent yet"],
-  ["has an x- key at its top that hive doesn't know", "12", withKeys("x-other: 1"), "factory.yaml: it has x-other, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine"],
+  ["has an x- key at its top that hive doesn't know", "12", withKeys("x-other: 1"), "factory.yaml: it has x-other, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, flat or under x-hive, and only in a routine"],
   ["has x-may in workerDefaults", "14",harnessEnd('model: "" }\n  x-may: read'), "factory.yaml workerDefaults: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
   ["names a router as the model in workerDefaults", "17", harnessEnd("model: router:base/cheap }"), "factory.yaml workerDefaults: its model is a router, which hive can't read yet"],
   ["has a worker that isn't selected and requires a repo that the import doesn't have", "23",(factory) => writeWorker(factory, "other", "requiredRepos: [{ owner: acme, name: web }]", "Theirs."), "workers/other: its requiredRepos has acme/web, which the factory's repositories doesn't have"],
   ["has a worker that isn't selected and whose worker.md has no ---", "25", (factory) => { writeWorker(factory, "other", "", ""); writeFileSync(path.join(factory, "workers/other/worker.md"), "Theirs.\n"); }, "workers/other/worker.md: it must start with a line of --- and have a second one that ends its settings"],
+  ["has a key under x-hive in workerDefaults", "26", harnessEnd('model: "" }\n  x-hive: { may: read }'), "factory.yaml workerDefaults: its x-hive has may, which hive doesn't know there"],
 ];
 
 for (const [what, records, change, problem] of LET_THROUGH) {
@@ -694,6 +695,7 @@ const GATES: [what: string, overrides: object, gates: Gates, shared?: (factory: 
   ["an outputs", { plan: { "approve-plan": { outputs: "Yes or no." } } }, { plan: { "approve-plan": { ...APPROVE, outputs: "Yes or no." } } }],
   ["null for a stage's only gate", { plan: { "approve-plan": null } }, {}],
   ["an empty when for a gate with another tool's settings", { plan: { "approve-plan": { when: "" } } }, { plan: { "approve-plan": { ...ASKS_ALL, "x-warp": { team: "ours" } } } }, (factory) => swap(factory, "factory.yaml", "x-label: Flow/approve-plan }", "x-label: Flow/approve-plan, x-warp: { team: ours } }")],
+  ["an empty when for a gate whose label is all that its x-hive has", { plan: { "approve-plan": { when: "" } } }, { plan: { "approve-plan": ASKS_ALL } }, (factory) => swap(factory, "factory.yaml", "x-label: Flow/approve-plan }", "x-hive: { label: Flow/approve-plan } }")],
   [
     "an empty when for one of two stages that share their gates by an anchor",
     { plan: { "approve-plan": { when: "" } } },
@@ -701,6 +703,15 @@ const GATES: [what: string, overrides: object, gates: Gates, shared?: (factory: 
     (factory) => {
       swap(factory, "factory.yaml", "      gates:  ", "      gates: &asks  ");
       swap(factory, "factory.yaml", "prompt: { file: stages/build.md }", "prompt: { file: stages/build.md }\n      gates: *asks");
+    },
+  ],
+  [
+    "an empty when for one of two gates that share their x-hive by an anchor",
+    { plan: { "approve-plan": { when: "" } } },
+    { plan: { "approve-plan": ASKS_ALL }, build: { "sign-off": { ...SIGN_OFF, "x-hive": { label: "Flow/approve-plan" } } } },
+    (factory) => {
+      swap(factory, "factory.yaml", "x-label: Flow/approve-plan }", "x-hive: &ours { label: Flow/approve-plan } }");
+      swap(factory, "factory.yaml", "prompt: { file: stages/build.md }", `prompt: { file: stages/build.md }\n      gates: { sign-off: { prompt: ${SIGN_OFF.prompt}, outputs: "${SIGN_OFF.outputs}", x-hive: *ours } }`);
     },
   ],
   ["a new gate with a when beside the one there is", { plan: { "sign-off": { ...SIGN_OFF, when: "It is large." } } }, { plan: { "approve-plan": APPROVE, "sign-off": { ...SIGN_OFF, when: "It is large." } } }],
@@ -719,7 +730,10 @@ for (const [what, gateOverrides, gates, shared] of GATES) {
     }
     assert.deepEqual(blueprint, before);
     for (const [stage, { gates: read }] of Object.entries(readFactory(plain).steps)) {
-      assert.deepEqual(read, Object.entries(gates[stage] ?? {}).map(([name, { prompt, outputs, when, "x-label": label }]) => ({ name, prompt, outputs, ...(when === undefined ? {} : { when }), ...(label === undefined ? {} : { label }) })));
+      assert.deepEqual(read, Object.entries(gates[stage] ?? {}).map(([name, { prompt, outputs, when, "x-label": flat, "x-hive": ours }]) => {
+        const label = flat ?? (ours as { label?: string } | undefined)?.label;
+        return { name, prompt, outputs, ...(when === undefined ? {} : { when }), ...(label === undefined ? {} : { label }) };
+      }));
     }
   });
 }
@@ -1550,6 +1564,10 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["has a worker that extends one of the spec's own", { local: reviewer("extends: warp/roster/reviewer@1"), problems: () => ["workers/reviewer: it extends warp/roster/reviewer@1, and hive has none of the spec's own parts"] }],
   ["has x-may beside the extends of its blueprint", { local: blueprint("base/default", ", x-may: read"), problems: () => [`factory.yaml blueprint: ${NOT_THERE}`] }],
   ["has x-may beside the extends of a worker", { shared: slotted("reviewer"), local: reviewer("extends: base/reviewer\nx-may: read"), problems: () => [`workers/reviewer: ${NOT_THERE}`] }],
+  ...["true", "null", "[pulls]"].map((value): [string, Wrong] => [
+    `has x-hive: ${value} at its top, over an import with x-hive.pulls`,
+    { shared: withKeys("x-hive: { pulls: 3 }"), local: withKeys(`x-hive: ${value}`), problems: () => ["factory.yaml: its x-hive must be a mapping"] },
+  ]),
   [
     "imports a factory that has x-may beside the extends of its blueprint",
     {
@@ -2021,6 +2039,9 @@ const KEYS: [what: string, middle: string[], outer: string[], gives: object][] =
   ["the innermost factory's", [], [], { "x-pulls": 3, "x-uses": 2 }],
   ["the imported factory's own before the innermost one's", ["x-uses: 5"], [], { "x-pulls": 3, "x-uses": 5 }],
   ["its own before both", ["x-uses: 5"], ["x-uses: 7"], { "x-pulls": 3, "x-uses": 7 }],
+  ["the imported factory's own under x-hive", ["x-hive: { uses: 5 }"], [], { "x-pulls": 3, "x-hive": { uses: 5 } }],
+  ["its own flat one before one under x-hive", ["x-hive: { uses: 5 }"], ["x-uses: 7"], { "x-pulls": 3, "x-uses": 7 }],
+  ["one from its own x-hive and one from the imported factory's", ["x-hive: { pulls: 4, uses: 5 }"], ["x-hive: { uses: 7 }"], { "x-hive": { pulls: 4, uses: 7 } }],
 ];
 for (const [what, middle, outer, gives] of KEYS) {
   test(`x-pulls and x-uses, and no other key at the top, come with a blueprint through a chain: ${what}`, (t) => {
@@ -2043,6 +2064,16 @@ const NOT_FOR_CARDS: [where: string, make: (t: TestContext) => string, key: stri
     line.split(":")[0]!,
   ]),
   ["at the top of the import whose blueprint it extends", (t) => strictOf(t, withKeys("x-pulls: 3")).folder, "x-pulls"],
+  [
+    "at its own top",
+    (t) => {
+      const folder = copyOfFactory(t);
+      withKeys("x-hive: { pulls: 3 }")(folder);
+      return folder;
+    },
+    "x-hive.pulls",
+  ],
+  ["at the top of the import whose blueprint it extends", (t) => strictOf(t, withKeys("x-hive: { uses: 3 }")).folder, "x-hive.uses"],
 ];
 for (const [where, make, key] of NOT_FOR_CARDS) {
   test(`a factory with ${key} ${where} can't be used for cards, and says so for its own folder`, (t) => {
@@ -2288,6 +2319,15 @@ test("hive expand prints a gate as the factory's gateOverrides change it, and ne
   const printed = stdout.slice(stdout.indexOf("\n\n") + 2);
   assert.deepEqual(parse(printed).blueprint.stages.plan.gates, { "approve-plan": ASKS_ALL });
   assert.doesNotMatch(printed, /extends|gateOverrides/);
+});
+
+test("hive expand prints each of hive's keys as the import has it, flat or under x-hive", (t) => {
+  const { folder } = strictOf(t, (factory) => swap(factory, "factory.yaml", "x-may: edit ", "x-hive: { may: edit } "));
+  const { status, stdout, stderr } = hive(folder, "expand", folder);
+  assert.deepEqual([status, stderr], [0, ""]);
+  const { research } = parse(stdout.slice(stdout.indexOf("\n\n") + 2)).blueprint.stages;
+  assert.deepEqual([research["x-hive"], research["x-may"], research["x-web"]], [{ may: "edit" }, undefined, true]);
+  assert.equal(readFactory(expanded(folder)).steps.research!.may, "edit");
 });
 
 test("hive expand prints the folder whose prompt has the sentence that params gives a slot, and the problem once the slot has another name", (t) => {

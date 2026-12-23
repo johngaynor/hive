@@ -1095,7 +1095,7 @@ function page(t, height, box, keyBoxes, keyName, creditBoxes, { space, say, busy
       .when(keys?.environment === true, (el) => el.child(said(t, { text: "LINEAR_API_KEY is set in the environment that Herdr runs programs with, and goes before the keychain's key.", bad: false })));
   const claude = rest("claude")
       .child(div().text_color(t.foreground).child("Billing"))
-      .child(div().text_color(t.muted).child("What hive's agents are billed to: your Claude subscription, or the Anthropic API key in your keychain. It covers the agents of cards and routines on this computer, from their next step on, and not chats."))
+      .child(div().text_color(t.muted).child("What hive's agents are billed to: your Claude subscription, or the Anthropic API key in your keychain. It covers the agents of cards and routines on this computer, from their next step on. A chat never gets the key: one that starts in API mode runs on the account that claude is signed in to."))
       .child(h_flex().flex_none().gap(8).items_center().children(Object.entries(MODES).map(([mode, label]) => choice(t, `settings-billing-${mode}`, label, mode === billing.mode, billing.busy, (cx) => bill(mode, cx)))))
       .when(billing.say !== null, (el) => el.child(said(t, billing.say)))
       .child(div().pt(4).text_color(t.foreground).child("Agents' account"))
