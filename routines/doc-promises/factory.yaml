@@ -14,5 +14,5 @@ blueprint:
       x-subagents: true          # the docs are more than one session can check, so a subagent reads each part of them
       x-card: Flow/research      # its research step checks the findings and asks which to fix, so the routine doesn't
       prompt: { file: stages/map.md }
-      outputs: One line with the counts, a table with a row for each doc, each place where the doc says more than the code, each promise that no test shows, and each promise that a test shows in part.
+      outputs: One line with the counts, a table with a row for each doc, each place where the doc says more than the code, each promise that no test shows, each promise that a test shows in part, and, apart from those that no test shows, each promise on a factory that the repo only imports.
       to: end
