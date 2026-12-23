@@ -4,11 +4,12 @@
 //
 // hive-v3 has no sidebar: a head row with the word hive, the space selector, which
 // space-menu.js draws and which changes the space there, a switch between its views
-// Overview and Compute, the buttons and the gear, and under it the view that is picked,
+// Overview, Compute and Settings, and the buttons, and under it the view that is picked,
 // as v3-view.js has it. Overview has Chat on the left, below the tile Needs you, and on
 // the right the tiles Test runs and Test balance over Issues, This Mac and Services.
 // Compute has the tiles Fleet, Autoscaler and Scaling trends, of fleet-tile.js,
-// autoscaler-tile.js and scaling-tile.js. Chat and Issues are Vibe's, but that Issues has
+// autoscaler-tile.js and scaling-tile.js. Settings has the tile Space, of
+// settings-space-tile.js, and those of settings.js. Chat and Issues are Vibe's, but that Issues has
 // a third pill, Agents, with the cards, as issues-section.js says. Test runs is what
 // runs-tile.js draws, Test balance is balance.js's, This Mac is mac-tile.js's, Services is services-tile.js's
 // and Needs you is needs.js's. hive tells it by a hidden empty row,
@@ -42,8 +43,9 @@ export function layoutOn() {
   return isV3() ? "v3" : "vibe";
 }
 
-/** Whether Herdr has the layout `name`. When it doesn't, a notification says so, and what to run. */
-function hasLayout(name) {
+/** Whether Herdr has the layout file of `choice` of CHOICES. When it doesn't, a notification says so, and what to run. */
+export function hasLayout(choice) {
+  const name = FILES[choice];
   if (layouts().includes(name)) return true;
   notify({ title: `Herdr has no layout ${name}`, body: "Run `just herdr` in hive's folder, then click again.", level: "warning" });
   return false;
@@ -51,7 +53,7 @@ function hasLayout(name) {
 
 /** Has Herdr switch to `choice` of CHOICES, unless it is on. When Herdr doesn't have its file, it only says so. */
 export async function switchLayout(choice) {
-  if (!(choice in CHOICES) || choice === layoutOn() || !hasLayout(FILES[choice])) return;
+  if (!(choice in CHOICES) || choice === layoutOn() || !hasLayout(choice)) return;
   await run("layout.switch", { name: FILES[choice] });
   applyLayout(); // The word's view may not start again.
 }

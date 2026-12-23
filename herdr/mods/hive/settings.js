@@ -1,14 +1,19 @@
-// The settings dialog, which the gear at the end of the row of tabs opens. It has
-// a section for Linear, one for Claude, one for the bottom bar and one for
-// notifications. The layout is switched by the buttons of the row of tabs.
+// The settings, which are the view Settings of the layout hive-v3, beside its tile Space,
+// which settings-space-tile.js draws. They are three columns of tiles: Linear over
+// Bottom bar, then Claude, then Notifications, each with its section. The gear of
+// Vibe's row of tabs comes here. The layout is switched by the buttons of the head row.
+//
+// Each time the view comes to show, it starts anew: it reads all that it shows from
+// scripts, and what was typed and said before is gone, but for what still runs. While
+// it doesn't show, it reads nothing, though Herdr may draw it.
 //
 // Linear's sets the team of the space you are in, by the team's key, such as
 // LAB, for the Issues tab. issues.js keeps it. A key that Linear has no team of
-// is not kept.
+// is not kept. Once you go to another space, the box has that one's team.
 //
 // Claude's sets how hive's agents are billed, which is one choice for this
 // computer, whatever space you are in. ~/.hive/billing has it, and billing.ts
-// reads and writes that. What the dialog marks is always what billing.ts said last.
+// reads and writes that. What the view marks is always what billing.ts said last.
 // Below that is the account that they work on in Subscription mode, which is one
 // choice for this computer too. ~/.hive/account has it, and account.ts reads and
 // writes that. The choices are the accounts that the Usage section last read.
@@ -28,7 +33,7 @@
 // the pick, by the account's name.
 //
 // Linear's also has whether its API key is in the macOS keychain, as keys.ts says
-// when the dialog opens, and Claude's has that of the Admin key. A key that is set
+// when the view comes to show, and Claude's has that of the Admin key. A key that is set
 // has a Remove button, which has keys.ts take it out of there. No key that is there
 // ever gets here. Each can be set too, as an API key can: keys.ts gets the one in
 // the box through a file, since all that a program is given shows in the process
@@ -38,7 +43,7 @@
 //
 // The Admin key is another kind of key of Anthropic's, which is only ever used to
 // read the organization's API spend this month. Once keys.ts says that it is set,
-// as the dialog opens and after it is saved, the dialog runs spend.ts, which reads
+// as the view comes to show and after it is saved, the view runs spend.ts, which reads
 // it, and shows the total, and how old Anthropic's figures are, or why it has none.
 // With Billing API, that is the spend of the API key that hive's agents are billed
 // to, which the line names. It shares what spend.ts said through usage.js. With no
@@ -46,7 +51,7 @@
 //
 // With an Admin key, the part below it also has the plan's monthly API credit, in
 // dollars, and the day of the month it arrives, each in a box set with Enter or
-// Set. spend.ts keeps both in ~/.hive/credit: the dialog runs it with the value,
+// Set. spend.ts keeps both in ~/.hive/credit: the view runs it with the value,
 // and it saves that, or refuses it with why, and then reads the spend again. Each
 // box shows what is kept once spend.ts has said it, unless something else is typed
 // there. With both set, the line says how much of the credit is used, from the
@@ -75,33 +80,39 @@
 // `unpair` and `test`, of the hive that keys.ts names, and show what that said,
 // which is red when it failed, such as with no token or no chat paired. They
 // never get the token, which hive reads from the keychain. While the code that
-// Pair showed waits, the dialog has keys.ts look every 3 seconds whether a chat
+// Pair showed waits, the view has keys.ts look every 3 seconds whether a chat
 // has paired, which asks the keychain nothing, and once one has, says so in place
 // of the code. Last, it says whether the notifier runs, in the words and colour that
 // watching.js gives, from what the panel last read. While it is off, the line says
 // to start it with `hive notifier` in a terminal, since the button of Services
 // says Stop once the watch and the dispatcher run.
-//
-// Herdr shows the dialog above everything, as this mod once more, and closes it
-// on Esc or a click beside it.
 import { div } from "gpui-kit";
 import { Input, InputState, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, closeOverlay, exec, openOverlay, props, setShared, shared, spaces, writeTextFile } from "herdr";
+import { appHome, checking, exec, setShared, shared, spaces, writeTextFile } from "herdr";
 import { SIZES, WIDGETS, barOn, barSize, setBar, setBarSize, setWidget, widgetsOff } from "./bar.js";
 import { READ_MS, setTeam, teamFor } from "./issues.js";
 import { presses, seen } from "./seen.js";
 import { keyOf } from "./teams.js";
+import { frame, looseFrame } from "./tile.js";
 import { noteOf, pick, picked, row, shown, spend, tellSpend, usage } from "./usage.js";
+import { asks, v3Shows } from "./v3-view.js";
 import { notifierLine } from "./watching.js";
 
-const SIZE = { width: 520, height: 720 };
+/** The name of the view among those of v3-view.js. */
+const VIEW = "settings";
+/** The space around and between the tiles, as the layout has it in the other views. */
+const GAP = 6;
+/** How high a tile's title is, how far what it holds is below that, and how much of the tile's height those take with the border and the space inside it. */
+const TITLE = 20;
+const APART = 8;
+const AROUND = TITLE + APART + 22;
 /** How long keys.ts gets, in milliseconds. It gives the keychain 30 seconds, and then has to say so. */
 const KEYS_MS = 40_000;
 /** How long it gets to save a key. It gives Linear 30 seconds and the keychain 60, and then has to say so. */
 const SAVE_MS = 100_000;
 /** How long spend.ts gets. It gives the keychain 30 seconds and Anthropic 30, and then has to say so. */
 const SPEND_MS = 70_000;
-/** The keys, by the names that keys.ts has for them: what the dialog calls each, its item in the keychain, the id of its box, what is said above that, and what is said while it is saved. An API key is called by a name of the user's, which its item has too, so `anthropic` has neither. */
+/** The keys, by the names that keys.ts has for them: what the view calls each, its item in the keychain, the id of its box, what is said above that, and what is said while it is saved. An API key is called by a name of the user's, which its item has too, so `anthropic` has neither. */
 const KEYS = {
   linear: {
     name: "Linear", item: "hive-linear", box: "settings-key", saving: "Checking the key with Linear…",
@@ -122,15 +133,15 @@ const KEYS = {
 };
 /** How long a run of `hive notifier pair`, `unpair` or `test` gets, in milliseconds. It gives the keychain 30 seconds and Telegram 30, and then has to say so. */
 const NOTIFIER_MS = 70_000;
-/** How often the dialog looks whether a chat has paired, while it shows a code, in milliseconds. */
+/** How often the view looks whether a chat has paired, while it shows a code, in milliseconds. */
 const PAIRED_MS = 3_000;
 /** The buttons of the Telegram section that run `hive notifier`, by what each is given, with their label. */
 const NOTIFIER_BUTTONS = { pair: "Pair", unpair: "Unpair", test: "Test message" };
 /** What is said while `hive notifier` does each of them. */
 const NOTIFIER_SAYS = { pair: "Making a code…", unpair: "Unpairing the chat…", test: "Sending the test message…" };
-/** The events that the notifier can send, by their names in ~/.hive/notify, in the order of their switches, with what the dialog calls each. */
+/** The events that the notifier can send, by their names in ~/.hive/notify, in the order of their switches, with what the view calls each. */
 const EVENTS = { "needs-human": "Needs human", "failed": "Failed", "waiting-on-you": "Waiting on you", "limit-wait": "Limit wait", "cant-rent": "Can't rent","started": "Started", "pr-opened": "PR opened", "merged": "Merged", "routine-ended": "Routine ended" };
-/** The monthly credit and its day, each by its name here: what the dialog calls it, what spend.ts is given it with, the id of its box, and what is said above that. */
+/** The monthly credit and its day, each by its name here: what the view calls it, what spend.ts is given it with, the id of its box, and what is said above that. */
 const CREDITS = {
   credit: {
     name: "Monthly credit", flag: "--credit", box: "settings-credit", placeholder: "Dollars, such as 200",
@@ -142,14 +153,10 @@ const CREDITS = {
   },
 };
 const BILLING = "hive-billing";
-/** The ways to bill, as ~/.hive/billing has them, and what the dialog calls each. */
+/** The ways to bill, as ~/.hive/billing has them, and what the view calls each. */
 const MODES = { subscription: "Subscription", api: "API" };
 
-export function openSettings() {
-  openOverlay({ mod: "hive", props: { part: "settings" }, kind: "dialog", ...SIZE });
-}
-
-/** How hive's agents were billed when the dialog last read or set it, or the Usage section last read it, as api or subscription, or null when that isn't known. ~/.hive/billing is what counts, and can have changed since. */
+/** How hive's agents were billed when the view last read or set it, or the Usage section last read it, as api or subscription, or null when that isn't known. ~/.hive/billing is what counts, and can have changed since. */
 export function billing() {
   return shared(BILLING) ?? null;
 }
@@ -159,7 +166,7 @@ export function tellBilling(mode) {
 }
 
 const ACCOUNT = "hive-account";
-/** What the dialog calls the account that claude is signed in to when Claude Code gives no email for it. */
+/** What the view calls the account that claude is signed in to when Claude Code gives no email for it. */
 const UNNAMED = "The account claude is signed in to";
 
 /** The account that hive's agents work on in Subscription mode, shared as the billing is, and as account.ts gives it: `folder` is the name of its folder in ~/.hive/accounts, or null for the one that claude is signed in to, and `signIn` the command that signs in to it when that folder is missing, or null. It is null when that isn't known. */
@@ -285,7 +292,7 @@ export class Settings {
   creditSays = {};
   /** Whether the credit or its day is being set. Only one is at a time, since each run of spend.ts saves the file whole. */
   creditBusy = false;
-  /** What the dialog last put in each box of CREDITS, which it puts the kept value in place of, but not what was typed. */
+  /** What the view last put in each box of CREDITS, which it puts the kept value in place of, but not what was typed. */
   creditFilled = { credit: "", day: "" };
   /** Whether Pair, Unpair or Test message runs, and what the last of them said, or null. Only one runs at a time. */
   notifier = { busy: false, say: null };
@@ -293,6 +300,25 @@ export class Settings {
   pairing = false;
   /** Whether keys.ts is looking whether a chat has paired. */
   lookingPaired = false;
+  /** Whether the view showed when last looked, and how often V3 had been asked for a view by then. */
+  open = false;
+  asks = 0;
+  /** Which of billing, account, apiKey, switches and keys are being read or set. */
+  running = new Set();
+  /** The key in `keyBoxes` that is being saved, and the box of `creditBoxes` whose value is being set, or null. */
+  savingKey = null;
+  settingCredit = null;
+  /** How often a key came or went, or a chat was paired or not, by a button here. A read of the keys that began before the last of them may be old. */
+  keyChanges = 0;
+  /** Whether the keys are to be read by the save that goes on, and whether the spend is to be read once the credit is set, since the view came to show meanwhile. */
+  keysDue = false;
+  spendDue = false;
+  /** What the box of the Linear team was last filled with. */
+  teamFilled = "";
+  /** How often the box was filled for a space, so that an answer for one before is told apart. */
+  follows = 0;
+  /** How often a team was set for each space, by its id. Only the last one counts. */
+  teamSets = {};
 
   constructor(cx) {
     this.box = InputState.new({ placeholder: "Team key, such as LAB" });
@@ -313,35 +339,93 @@ export class Settings {
     }
     this.keyName.on("submit", (_event, cx) => this.saveKey("anthropic", cx));
     this.keyName.on("change", (_event, cx) => cx.notify());
-    cx.timer.every(PAIRED_MS, (cx) => this.lookPaired(cx));
-    // The dialog is of the space that was active when it opened, whichever is active later.
-    this.follow(space());
-    this.ask(cx);
+    cx.timer.every(PAIRED_MS, (cx) => {
+      this.look(cx);
+      this.lookPaired(cx);
+    });
+    this.open = v3Shows(VIEW);
+    this.asks = asks;
+    if (this.open) this.start(cx);
+    else this.follow(space());
+  }
+
+  /** Notes whether the view shows. Once it has come to show, also when it was away only between two looks, it starts anew, and once you are in another space, the Linear team is that one's. The boxes can't be changed while drawing, so both come right after. */
+  look(cx) {
+    const came = !this.open || this.asks !== asks;
+    this.open = v3Shows(VIEW);
+    if (!this.open) return;
+    this.asks = asks;
+    const here = space();
+    if (!came && here?.id === this.space?.id) {
+      this.space = here; // Its name can be another.
+      return;
+    }
+    cx.spawn(async (cx) => {
+      await null;
+      if (came) this.start(cx);
+      else this.follow(space());
+      cx.notify();
+    });
   }
 
   /** Has the Linear team be that of `space`, and its box hold that team. */
   follow(space) {
     this.space = space;
-    this.box.set_value(teamFor(space?.id) ?? "");
+    this.teamFilled = teamFor(space?.id) ?? "";
+    this.box.set_value(this.teamFilled);
     this.say = null;
+    this.busy = false; // An answer that is still to come is of the space before.
+    this.follows += 1;
   }
 
-  /** Reads all that the settings show from scripts, as the dialog does when it opens. */
-  ask(cx) {
-    this.askBilling(cx);
+  /** Empties the boxes, forgets what was said, and reads all that the view shows from scripts. What still runs, such as a save, stays as it is, with its box, and says how it ends. */
+  start(cx) {
+    this.follow(space());
+    for (const [key, box] of Object.entries(this.keyBoxes)) {
+      if (key === this.savingKey) continue;
+      box.set_value("");
+      this.keySays[key] = null;
+    }
+    if (this.savingKey !== "anthropic") this.keyName.set_value("");
+    for (const [name, box] of Object.entries(this.creditBoxes)) {
+      if (name === this.settingCredit) continue;
+      box.set_value("");
+      this.creditFilled[name] = "";
+      this.creditSays[name] = null;
+    }
+    this.removals = Object.fromEntries(Object.entries(this.removals).filter(([, removal]) => removal?.busy));
+    if (!this.notifier.busy) this.notifier = { busy: false, say: null };
+    this.pairing = false;
+    this.keys = null;
+    this.spend = null;
+    const { running } = this;
+    if (!running.has("billing")) {
+      this.billing = UNREAD;
+      this.askBilling(cx);
+    }
     this.askKeys(cx);
-    this.askAccount(cx);
-    this.askApiKey(cx);
-    this.askSwitches(cx);
+    if (!running.has("account")) {
+      this.account = UNREAD_ACCOUNT;
+      this.askAccount(cx);
+    }
+    if (!running.has("apiKey")) {
+      this.apiKey = UNREAD_API_KEY;
+      this.askApiKey(cx);
+    }
+    if (!running.has("switches")) {
+      this.switches = UNREAD_SWITCHES;
+      this.askSwitches(cx);
+    }
   }
 
-  draw(t) {
+  draw(t, _narrow, _width, height = Infinity, cx) {
+    this.look(cx); // It is also drawn while it doesn't show.
     const of = (say, text) => (say?.of === text ? say : null);
     const saves = { busy: this.keyBusy, ...Object.fromEntries(Object.keys(this.keyBoxes).map((key) => [key, of(this.keySays[key], this.typed(key))])) };
     const credits = { busy: this.creditBusy, ...Object.fromEntries(Object.entries(this.creditBoxes).map(([name, box]) => [name, of(this.creditSays[name], box.value())])) };
     const state = { space: this.space?.name ?? null, say: of(this.say, this.box.value()), busy: this.busy, saves, billing: this.billing, account: this.account, apiKey: this.apiKey, keys: this.keys, removals: this.removals, bar: { on: barOn(), off: widgetsOff(), size: barSize() }, usage: usage(), picked: picked(), spend: this.spend, credits, notifier: this.notifier, switches: this.switches, running: seen().notifier, presses: presses(), now: Date.now() };
-    const does = { close: () => closeOverlay(props().overlay), save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), switchBar: (cx) => this.switchBar(cx), sizeBar: (size, cx) => this.sizeBar(size, cx), switchWidget: (name, cx) => this.switchWidget(name, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx), toggle: (event, cx) => this.toggle(event, cx) };
-    return page(t, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does);
+    const does = { save: (cx) => this.save(cx), saveKey: (key, cx) => this.saveKey(key, cx), bill: (mode, cx) => this.bill(mode, cx), workOn: (choice, cx) => this.workOn(choice, cx), payWith: (name, cx) => this.payWith(name, cx), remove: (key, cx) => this.remove(key, cx), removeApiKey: (name, cx) => this.removeApiKey(name, cx), switchBar: (cx) => this.switchBar(cx), sizeBar: (size, cx) => this.sizeBar(size, cx), switchWidget: (name, cx) => this.switchWidget(name, cx), pickAccount: (name, cx) => this.pickAccount(name, cx), setCredit: (name, cx) => this.setCredit(name, cx), notify: (command, cx) => this.runNotifier(command, cx), toggle: (event, cx) => this.toggle(event, cx) };
+    return page(t, height, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does);
   }
 
   /** What is typed for `key`, which is in two boxes for an API key. */
@@ -351,8 +435,8 @@ export class Settings {
   }
 
   samples(t) {
-    const does = { close() {}, save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, switchBar() {}, sizeBar() {}, switchWidget() {}, pickAccount() {}, setCredit() {}, notify() {}, toggle() {} };
-    return STATES.map((state, i) => div().id(`settings-sample-${i}`).h(SIZE.height).flex_none().child(page(t, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does)));
+    const does = { save() {}, saveKey() {}, bill() {}, workOn() {}, payWith() {}, remove() {}, removeApiKey() {}, switchBar() {}, sizeBar() {}, switchWidget() {}, pickAccount() {}, setCredit() {}, notify() {}, toggle() {} };
+    return STATES.map((state, i) => div().id(`settings-sample-${i}`).w(1080).h(900).flex_none().child(page(t, 900, this.box, this.keyBoxes, this.keyName, this.creditBoxes, state, does)));
   }
 
   /** Has spend.ts keep what is in the box of `name` in CREDITS, and shows the spend that it then reads. When spend.ts refuses it, it says why under the box, and the line stays as it was. */
@@ -361,6 +445,7 @@ export class Settings {
     const box = this.creditBoxes[name];
     const sent = box.value();
     this.creditBusy = true;
+    this.settingCredit = name;
     this.creditSays[name] = null;
     const read = this.spendReads;
     cx.notify();
@@ -374,6 +459,8 @@ export class Settings {
         this.creditSays[name] = { of: sent, text: error.message, bad: true };
       } finally {
         this.creditBusy = false;
+        this.settingCredit = null;
+        if (this.spendDue) this.askSpend(cx);
         cx.notify();
       }
     });
@@ -439,6 +526,7 @@ export class Settings {
 
   /** Has notify.ts switch an event as `change` says, when there is one, and lights what it then says is on, with why the file can't be followed in red, if it can't. When it fails, what was read before stays lit, with why in red. */
   askSwitches(cx, change = []) {
+    this.running.add("switches");
     cx.spawn(async (cx) => {
       try {
         const { on, problem } = await runNotify(change);
@@ -446,6 +534,7 @@ export class Settings {
       } catch (error) {
         this.switches = { on: this.switches.on, busy: false, say: { text: error.message, bad: true } };
       }
+      this.running.delete("switches");
       cx.notify();
     });
   }
@@ -453,6 +542,7 @@ export class Settings {
   /** Has billing.ts set `mode`, when there is one, and marks what it then says is on. Once it is set to another mode, the spend is read again, since it is a key's in API mode and the organization's else, and the one from before would pass for the other. */
   askBilling(cx, mode) {
     const was = this.billing.mode;
+    this.running.add("billing");
     cx.spawn(async (cx) => {
       let on = null;
       let say = null;
@@ -464,6 +554,7 @@ export class Settings {
         if (mode !== undefined) on = await runBilling().catch(() => null);
       }
       this.billing = { mode: on, busy: false, say };
+      this.running.delete("billing");
       tellBilling(on);
       if (mode !== undefined && on !== was) this.askSpend(cx);
       cx.notify();
@@ -481,6 +572,7 @@ export class Settings {
 
   /** Has account.ts set `folder`, when it isn't undefined, and marks what it then says is on. */
   askAccount(cx, folder) {
+    this.running.add("account");
     cx.spawn(async (cx) => {
       let on = null;
       let say = null;
@@ -492,6 +584,7 @@ export class Settings {
         if (folder !== undefined) on = await runAccount().catch(() => null);
       }
       this.account = { on, busy: false, say };
+      this.running.delete("account");
       tellAccount(on);
       cx.notify();
     });
@@ -506,10 +599,11 @@ export class Settings {
     this.askApiKey(cx, name);
   }
 
-  /** Has api-key.ts pick the key called `name`, when there is one, and marks what it then says is on. The spend is read again in any mode but Subscription once another key is on than was known before, or it is missing or no longer is, or it was saved or removed, since the one from before is another key's. The dialog's first read finds no other key than askKeys has the spend read of. */
+  /** Has api-key.ts pick the key called `name`, when there is one, and marks what it then says is on. The spend is read again in any mode but Subscription once another key is on than was known before, or it is missing or no longer is, or it was saved or removed, since the one from before is another key's. The first read finds no other key than askKeys has the spend read of. */
   askApiKey(cx, name) {
     const first = this.apiKey === UNREAD_API_KEY;
     const was = this.apiKey.on;
+    this.running.add("apiKey");
     cx.spawn(async (cx) => {
       let on = null;
       let say = null;
@@ -528,6 +622,7 @@ export class Settings {
         });
       }
       this.apiKey = { on, busy: false, say };
+      this.running.delete("apiKey");
       tellApiKey(on);
       const another = !first && (on?.name !== was?.name || on?.missing !== was?.missing);
       const changed = on === null ? this.changedKeys.size > 0 : this.changedKeys.has(on.name);
@@ -537,7 +632,7 @@ export class Settings {
     });
   }
 
-  /** Once the API key called `name` was saved or removed, reads again whether the one that is picked is missing, once any read or save of the pick that goes on has ended. The sidebar's figure goes at once when it is that key's, as it may be of the one before, and the dialog can close before the spend is read again. */
+  /** Once the API key called `name` was saved or removed, reads again whether the one that is picked is missing, once any read or save of the pick that goes on has ended. The sidebar's figure goes at once when it is that key's, as it may be of the one before, and another view can show before the spend is read again. */
   askAgain(name, cx) {
     this.changedKeys.add(name);
     if (spend()?.key === name) tellSpend(null);
@@ -549,16 +644,32 @@ export class Settings {
     this.askApiKey(cx);
   }
 
+  /** Reads which keys there are, and then the spend. While a key is being saved, the save reads both as it ends, since keys.ts would else delete the folder that the key goes through. */
   askKeys(cx) {
+    if (this.keyBusy) this.keysDue = true;
+    if (this.keyBusy || this.running.has("keys")) return;
+    this.running.add("keys");
     cx.spawn(async (cx) => {
-      await this.readKeys();
-      this.askSpend(cx);
+      let changes;
+      do {
+        changes = this.keyChanges;
+        await this.readKeys();
+      } while (changes !== this.keyChanges && !this.keyBusy);
+      this.running.delete("keys");
+      this.askSpendInTurn(cx);
       cx.notify();
     });
   }
 
+  /** Reads the spend, once the credit has been set when that goes on, since spend.ts could else say what it was before. */
+  askSpendInTurn(cx) {
+    if (this.creditBusy) this.spendDue = true;
+    else this.askSpend(cx);
+  }
+
   /** Has spend.ts read the organization's API spend when keys.ts says that there is an Admin key. With none, there is no line for it, and nothing runs. Whoever calls it notifies, and it notifies itself once spend.ts has answered. */
   askSpend(cx) {
+    this.spendDue = false;
     const admin = this.keys?.admin;
     if (admin?.set !== true) {
       this.spend = null;
@@ -604,6 +715,7 @@ export class Settings {
       return cx.notify();
     }
     this.keyBusy = true;
+    this.savingKey = key;
     say(KEYS[key].saving, false);
     cx.notify();
     cx.spawn(async (cx) => {
@@ -621,13 +733,17 @@ export class Settings {
       cx.notify();
       await this.readKeys();
       this.keyBusy = false; // Only now, since keys.ts deletes the folder that the next key would go through.
+      this.savingKey = null;
+      this.keyChanges += 1;
       if (key === "admin") this.askSpend(cx); // The spend of the organization of the new key.
+      else if (this.keysDue) this.askSpendInTurn(cx);
+      this.keysDue = false;
       if (key === "anthropic") this.askAgain(name, cx); // The picked key may no longer be missing, or be another one.
       cx.notify();
     });
   }
 
-  /** Has `hive notifier` do `command`, pair, unpair or test, and shows what it said, in red when it failed. Then it reads again which chat is paired. After a Pair that worked, the dialog looks for the chat that sends the code, until one has paired. */
+  /** Has `hive notifier` do `command`, pair, unpair or test, and shows what it said, in red when it failed. Then it reads again which chat is paired. After a Pair that worked, the view looks for the chat that sends the code, until one has paired. */
   runNotifier(command, cx) {
     const hive = this.keys?.hive;
     if (this.notifier.busy || !Array.isArray(hive)) return; // A click can come before the buttons are drawn as dimmed.
@@ -644,6 +760,7 @@ export class Settings {
       }
       this.pairing = command === "pair" && !say.bad;
       const paired = await readPaired();
+      this.keyChanges += 1;
       if (paired !== undefined) this.keys = { ...this.keys, paired };
       this.notifier = { busy: false, say };
       cx.notify();
@@ -652,7 +769,7 @@ export class Settings {
 
   /** While the code that Pair showed waits, has keys.ts say whether a chat has paired. Once one has, the code goes, and the chat shows as paired. */
   lookPaired(cx) {
-    if (!this.pairing || this.notifier.busy || this.lookingPaired) return;
+    if (!this.open || !this.pairing || this.notifier.busy || this.lookingPaired) return;
     this.lookingPaired = true;
     cx.spawn(async (cx) => {
       const paired = await readPaired();
@@ -682,6 +799,7 @@ export class Settings {
         // One that couldn't be removed may be there still, or not.
         stands = await runKeys().then(JSON.parse).catch((error) => unknown(error.message)).then((keys) => keys[key]);
       }
+      this.keyChanges += 1;
       this.keys = { ...this.keys, [key]: stands };
       this.removals[item] = removal;
       if (key === "admin" && stands?.set !== true) this.askSpend(cx); // Which then runs nothing, and the line goes.
@@ -706,6 +824,7 @@ export class Settings {
         const names = await runKeys().then((text) => JSON.parse(text).apiKeys).catch(() => null);
         gone = Array.isArray(names) && !names.includes(name);
       }
+      this.keyChanges += 1;
       this.removals[item] = removal;
       if (gone) {
         const names = this.keys?.apiKeys;
@@ -731,34 +850,46 @@ export class Settings {
       say(typed.problem, true);
       return cx.notify();
     }
+    const set = (this.teamSets[id] = (this.teamSets[id] ?? 0) + 1);
     if (typed.key === null) {
+      this.teamFilled = "";
       setTeam(null, id);
       say("This space has no Linear team.", false);
       return cx.notify();
     }
     const { key } = typed;
+    const { follows } = this;
     this.busy = true;
     say(`Asking Linear for the team ${key}…`, false);
     cx.notify();
     cx.spawn(async (cx) => {
+      let found;
+      let problem = null;
       try {
         const { code, stdout, stderr } = await exec("node", [`${appHome()}/mods/hive/issues.ts`, "--team", key], { timeout: READ_MS });
         if (code !== 0) throw new Error(reason(code, stderr));
-        const found = JSON.parse(stdout).team;
-        if (found === null) say(`Linear has no team with the key ${key}.`, true);
+        found = JSON.parse(stdout).team;
+        if (found === null) problem = `Linear has no team with the key ${key}.`;
+      } catch (error) {
+        problem = error.message;
+      }
+      const kept = problem === null && this.teamSets[id] === set; // Else another was set for the space since.
+      if (kept) setTeam(found.key, id);
+      if (follows === this.follows) {
+        this.busy = false;
+        if (problem !== null) say(problem, true);
         else {
-          setTeam(found.key, id);
           // Not over what was typed meanwhile.
           const unchanged = this.box.value() === sent;
           if (unchanged) this.box.set_value(found.key);
           say(`This space's team is ${found.name} (${found.key}).`, false, unchanged ? found.key : sent);
         }
-      } catch (error) {
-        say(error.message, true);
-      } finally {
-        this.busy = false;
-        cx.notify();
+      } else if (kept && this.space?.id === id && this.box.value() === this.teamFilled) {
+        // You left the space or the view, and came back before the answer.
+        this.teamFilled = found.key;
+        this.box.set_value(found.key);
       }
+      cx.notify();
     });
   }
 }
@@ -851,7 +982,7 @@ export function readable(text) {
   return unreadable;
 }
 
-/** What the dialog calls `key` in a removal, such as Linear key. */
+/** What the view calls `key` in a removal, such as Linear key. */
 const calledOf = (key) => KEYS[key].called ?? `${KEYS[key].name} key`;
 
 /** The chat that keys.ts says is paired, or null, or undefined when it can't say. */
@@ -936,7 +1067,8 @@ export function money(cents, short = false) {
   return `$${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${short && part === "00" ? "" : `.${part}`}`;
 }
 
-function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, bar ={ on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, running, presses = { starts: {}, stops: {} }, now = 0 }, { close, save, saveKey, bill, workOn, payWith, remove, removeApiKey, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle }) {
+/** The three columns of tiles. Each has GAP at its right, so that they are as wide as the layout's first column, Space, which has it too. `height` is how high they are, Infinity before that is known. Linear is as high as it needs, but at most half of that. */
+function page(t, height, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves = { busy: false }, billing, account = { on: { folder: null, signIn: null }, busy: false, say: null }, apiKey = { on: { name: "default", missing: false }, busy: false, say: null }, keys, removals = {}, bar ={ on: false, off: [], size: "thin" }, usage = null, picked = null, spend = null, credits = { busy: false }, notifier = { busy: false, say: null }, switches = UNREAD_SWITCHES, running, presses = { starts: {}, stops: {} }, now = 0 }, { save, saveKey, bill, workOn, payWith, remove, removeApiKey, switchBar, sizeBar, switchWidget, pickAccount, setCredit, notify, toggle }) {
   const spent = keys?.admin?.set === true ? spendLine(spend) : null;
   // With one account, there is nothing to pick.
   const on = usage !== null && usage.length > 1 ? shown(usage, picked) : undefined;
@@ -959,12 +1091,10 @@ function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves 
     entry(t, creditBoxes[name], CREDITS[name].box, `${CREDITS[name].box}-set`, "Set", credits.busy, (cx) => setCredit(name, cx)),
     ...(credits[name] ? [said(t, credits[name])] : []),
   ];
-  return v_flex().size_full().bg(t.background).text_size(12)
-    .child(h_flex().flex_none().h(40).px(16).items_center().justify_between().border_b(1).border_color(t.border)
-      .child(div().font_semibold().text_size(13).text_color(t.foreground).child("Settings"))
-      .child(div().id("settings-close").px(4).text_size(16).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground)).tooltip("Close").on_click(close).child("×")))
-    .child(v_flex().id("settings-body").flex_1().min_h(0).p(16).gap(8).overflow_y_scrollbar()
-      .child(heading(t, "Linear"))
+  /** What fills its tile under the title. */
+  const rest = (name) => sectionBody(name).flex_1().min_h(0);
+  const linear = sectionBody("linear")
+      .when(Number.isFinite(height), (el) => el.max_h(Math.max(0, Math.floor(height / 2) - AROUND)))
       .child(div().text_color(t.foreground).child("Linear team"))
       .child(div().text_color(t.muted).child(space === null
         ? "Open a space to set its Linear team."
@@ -972,8 +1102,8 @@ function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves 
       .when(space !== null, (el) => el.child(entry(t, box, "settings-team", "settings-set", "Set", busy, save)))
       .when(say !== null, (el) => el.child(said(t, say)))
       .children(keyPart("linear"))
-      .when(keys?.environment === true, (el) => el.child(said(t, { text: "LINEAR_API_KEY is set in the environment that Herdr runs programs with, and goes before the keychain's key.", bad: false })))
-      .child(heading(t, "Claude").pt(12))
+      .when(keys?.environment === true, (el) => el.child(said(t, { text: "LINEAR_API_KEY is set in the environment that Herdr runs programs with, and goes before the keychain's key.", bad: false })));
+  const claude = rest("claude")
       .child(div().text_color(t.foreground).child("Billing"))
       .child(div().text_color(t.muted).child("What hive's agents are billed to: your Claude subscription, or the Anthropic API key in your keychain. It covers the agents of cards and routines on this computer, from their next step on, and not chats."))
       .child(h_flex().flex_none().gap(8).items_center().children(Object.entries(MODES).map(([mode, label]) => choice(t, `settings-billing-${mode}`, label, mode === billing.mode, billing.busy, (cx) => bill(mode, cx)))))
@@ -999,19 +1129,33 @@ function page(t, box, keyBoxes, keyName, creditBoxes, { space, say, busy, saves 
         : usage.map((account, i) => usageRow(t, account, i, on, pickAccount)))
       .children(keyPart("admin"))
       .when(spent !== null, (el) => el.child(said(t, spent)))
-      .when(keys?.admin?.set === true, (el) => el.children([...creditPart("credit"), ...creditPart("day")]))
-      .children(barPart(t, bar, switchBar, sizeBar, switchWidget))
-      .child(heading(t, "Notifications").pt(12))
+      .when(keys?.admin?.set === true, (el) => el.children([...creditPart("credit"), ...creditPart("day")]));
+  const notifications = rest("notifications")
       .child(div().text_color(t.muted).child("The events that hive notifier sends to the chat paired with the bot. ~/.hive/notify keeps them, and the notifier follows a change from its next event, with no restart. A message's buttons work whatever is switched off."))
       .child(h_flex().flex_none().flex_wrap().gap(8).items_center().children(Object.entries(EVENTS).map(([event, label]) => choice(t, `settings-notify-${event}`, label, switches.on.includes(event), switches.busy, (cx) => toggle(event, cx)))))
       .when(switches.say !== null, (el) => el.child(said(t, switches.say)))
       .child(div().pt(4).text_color(t.foreground).child("Telegram bot"))
       .children(savePart("telegram"))
       .children(telegramLines(t, keys, removals, notifier, remove, notify))
-      .children(notifierStatus(t, notifierLine(running, presses, now))));
+      .children(notifierStatus(t, notifierLine(running, presses, now)));
+  const column = () => v_flex().flex_1().min_w(0).h_full().pr(GAP).gap(GAP);
+  return h_flex().id("settings-columns").size_full().items_start().bg(t.chrome)
+    .child(column()
+      .child(section(t, looseFrame(t, "settings-linear-tile").flex_none().w_full(), "Linear", linear))
+      .child(section(t, looseFrame(t, "settings-bar-tile").flex_1().min_h(0).w_full(), "Bottom bar", rest("bar").children(barPart(t, bar, switchBar, sizeBar, switchWidget)))))
+    .child(column().child(section(t, frame(t, "settings-claude-tile"), "Claude", claude)))
+    .child(column().child(section(t, frame(t, "settings-notifications-tile"), "Notifications", notifications)));
 }
 
-/** The Bottom bar section: the choice of the bar's size, in a box, then the switch of the bar, and below it one for each of its widgets, with what it shows, in another, as the design has them, and under that how many of the widgets show. `bar` has whether the bar is on, the names of the widgets switched off, and its size. The size and the widgets' switches are dimmed while the bar is off. */
+/** A section in its tile `box`: its name as the title, and under it `body`, which scrolls when what it holds is higher than it. */
+const section = (t, box, title, body) => box.gap(APART)
+  .child(div().flex_none().h(TITLE).font_semibold().text_size(13).text_color(t.foreground).child(title))
+  .child(body);
+
+/** What is under the title of the section `name`. Whoever draws it says how high it is. */
+const sectionBody = (name) => v_flex().id(`settings-${name}-body`).w_full().gap(8).overflow_y_scrollbar();
+
+/** What the Bottom bar section holds: the choice of the bar's size, in a box, then the switch of the bar, and below it one for each of its widgets, with what it shows, in another, as the design has them, and under that how many of the widgets show. `bar` has whether the bar is on, the names of the widgets switched off, and its size. The size and the widgets' switches are dimmed while the bar is off. */
 function barPart(t, bar, switchBar, sizeBar, switchWidget) {
   const names = Object.keys(WIDGETS);
   const shown = names.filter((name) => !bar.off.includes(name)).length;
@@ -1022,7 +1166,6 @@ function barPart(t, bar, switchBar, sizeBar, switchWidget) {
       .when(says !== null, (el) => el.child(div().text_size(12).text_color(t.muted).child(says))))
     .child(toggle(t, id, on, dimmed, click));
   return [
-    heading(t, "Bottom bar").pt(12),
     div().text_color(t.muted).child("A bar along the bottom of the window, on this computer, in every space. It changes at once."),
     h_flex().flex_none().flex_wrap().gap(16).px(16).py(14).items_center().rounded(12).bg(t.chrome).border_1().border_color(t.border)
       .child(v_flex().flex_1().min_w(0)
@@ -1126,8 +1269,6 @@ function apiKeysPart(t, names, apiKey, removals, payWith, removeApiKey) {
     ];
   }));
 }
-
-const heading = (t, text) => div().font_semibold().text_size(13).text_color(t.foreground).child(text);
 
 const said = (t, { text, bad }) => div().text_color(bad ? t.ansi1 : t.muted).child(text);
 

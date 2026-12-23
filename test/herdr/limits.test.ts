@@ -433,9 +433,12 @@ test("a click in the settings changes what the section says at once, and so does
   }
 });
 
-/** The settings dialog, once it has read the billing, the keys, of which the API keys are those called `names`, the agents' account, the API key, which is `apiKey`, and which events the notifier sends. */
+/** The settings, showing in V3, once they have read the billing, the keys, of which the API keys are those called `names`, the agents' account, the API key, which is `apiKey`, and which events the notifier sends. */
 async function dialog(billing = "subscription", names = ["default"], apiKey = DEFAULT) {
   const { Settings } = await import("../../herdr/mods/hive/settings.js");
+  const { pickV3View }: any = await import("../../herdr/mods/hive/v3-view.js");
+  world.layout = { id: "root", children: [{ id: "v3-views", active: "v3-settings", children: [] }] };
+  pickV3View("settings");
   const cx = context();
   const settings = new Settings(cx);
   world.reads.shift()({ code: 0, stdout: `${billing}\n`, stderr: "" });

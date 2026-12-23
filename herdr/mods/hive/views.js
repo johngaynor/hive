@@ -7,7 +7,7 @@
 // At its end are six icons, in this order: the two arrows show the Routines tab, the computer
 // the Machines tab, the factory the Factories tab, which factories.js draws,
 // the next one shows your terminals, the bee shows the pixel hive,
-// and the gear opens the settings, which settings.js draws. Right after the Machines icon stands the
+// and the gear switches to V3 with its view Settings showing, which settings.js draws. Right after the Machines icon stands the
 // count of what needs doing on all the machines, as machines.js works it out. The Routines icon
 // has no count, since no routine needs anything from you.
 //
@@ -20,20 +20,19 @@
 // them. It reads which one shows from the layout each time it is drawn, since a
 // click elsewhere can change that too.
 //
-// The layout hive-v3 has none of these views, but two of its own, Overview and Compute, as v3-view.js
+// The layout hive-v3 has none of these views, but its own, Overview, Compute and Settings, as v3-view.js
 // has them. Its row, which is over the whole window, has at the left the word hive, the space
-// selector, which space-menu.js draws, and a switch between those two, and at the right the
-// layout buttons, with V3 lit, and the gear.
+// selector, which space-menu.js draws, and a switch between those, and at the right the
+// layout buttons, with V3 lit, and no gear.
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { layout, run } from "herdr";
 import { needing } from "./answers.js";
 import { find, tabBox } from "./chat.js";
-import { CHOICES, isV3, layoutOn, switchLayout } from "./layout.js";
+import { CHOICES, hasLayout, isV3, layoutOn, switchLayout } from "./layout.js";
 import { seen, sent, verdict } from "./seen.js";
-import { openSettings } from "./settings.js";
 import { activeName, spaceSelector } from "./space-menu.js";
-import { V3_VIEWS, applyV3View, pickV3View, v3View } from "./v3-view.js";
+import { V3_VIEWS, applyV3View, chooseV3View, pickV3View, v3View } from "./v3-view.js";
 import { WORD } from "./wordmark.js";
 
 const STACK = "right-body";
@@ -55,6 +54,13 @@ export function show(view) {
   if (shown() !== view) run("layout.select", { stack: STACK, child: view });
 }
 
+/** From Vibe, switches to V3 with its view Settings showing. When Herdr doesn't have V3's layout, it only says so, and V3's view stays the one that was chosen. */
+async function toSettings() {
+  if (!hasLayout("v3")) return;
+  chooseV3View("settings");
+  await switchLayout("v3");
+}
+
 export class ViewsHead {
   draw(t) {
     const on = layoutOn();
@@ -72,21 +78,21 @@ export class ViewsHead {
 export function samples(t) {
   const none = { count: 0, level: "pending" };
   const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none]), ["routines", 0, none], ["machines", 0, { count: 2, level: "warning" }], ["factories", 0, none], ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
-  const v3 = [["api", "overview"], ["a-space-with-a-name-that-is-too-long-for-the-selector", "compute"], [null, "overview"]];
+  const v3 = [["api", "overview"], ["a-space-with-a-name-that-is-too-long-for-the-selector", "compute"], [null, "overview"], ["api", "settings"]];
   return [
     ...states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines, "vibe"))),
     ...v3.map(([space, view], i) => div().id(`views-sample-v3-layout-${i}`).h(40).flex_none().child(bareHead(t, "v3", space, view))),
   ];
 }
 
-/** The row of hive-v3: the word hive, the space selector, with `space` as the active space's name, or null, and the switch, with `view` lit, and at its end the layout buttons, with `on` lit, and the gear. */
+/** The row of hive-v3: the word hive, the space selector, with `space` as the active space's name, or null, and the switch, with `view` lit, and at its end the layout buttons, with `on` lit. */
 function bareHead(t, on, space, view) {
   return h_flex().size_full().px(12).gap(16).items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(12)
     .child(div().id("v3-logo").flex_none().child(image("mods/hive/hive.svg").w(LOGO).h(LOGO * WORD.height / WORD.width)))
     .child(spaceSelector(t, space))
     .child(viewSwitch(t, view))
     .child(div().flex_1())
-    .child(h_flex().flex_none().gap(4).child(layoutButtons(t, on)).child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
+    .child(layoutButtons(t, on));
 }
 
 /** The switch between the views of hive-v3, which looks like the design system's Toggle: a side for each in one frame, the one that shows lit. A click on the lit one does nothing. */
@@ -114,7 +120,7 @@ function head(t, view, waiting, machines, on) {
       .child(icon(t, "view-factories", "factory", "Factories", view === "factories", () => show("factories")))
       .child(icon(t, "view-work", "terminal", "Terminals", view === "work", () => show("work")))
       .child(icon(t, "view-pixel", "bee", "Hive", view === "pixel", () => show("pixel")))
-      .child(icon(t, "view-settings", "cog", "Settings", false, openSettings)));
+      .child(icon(t, "view-settings", "cog", "Settings", false, toSettings)));
 }
 
 /** The buttons Vibe and V3, one for each layout, before the icons at the end of the row. The one that is `on` is lit, as an icon is while its view shows, and a click on another switches to it at once. A click on the lit one does nothing. */

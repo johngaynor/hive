@@ -25,6 +25,7 @@ import { samples as runsTileSamples } from "./runs-tile.js";
 import { samples as scalingTileSamples } from "./scaling-tile.js";
 import { samples as servicesSamples } from "./services.js";
 import { samples as servicesTileSamples } from "./services-tile.js";
+import { samples as settingsSpaceTileSamples } from "./settings-space-tile.js";
 import { samples as spaceMenuSamples } from "./space-menu.js";
 import { samples as testsSamples } from "./tests.js";
 import { samples as viewsSamples } from "./views.js";
@@ -66,6 +67,7 @@ export const GROUPS = {
   "space-menu": spaceMenuSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
+  "settings-space": settingsSpaceTileSamples,
 };
 
 /** The samples of the group that checked.js names, or of all of them when it names none. */
