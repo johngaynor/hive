@@ -1450,7 +1450,7 @@ const GUARDED: [command: string, says: string][] = [
   ["for x {GIT_DIR=../x git log; }", "refused"],
   ["zsh -c '{git commit --allow-empty -F -; }' < ../outside.txt", "refused"],
   // A command that can't be read is refused by any spelling of git, also one that only the shell can tell.
-  ...["g\\it", "g\"\"it", "g$''it", "g\\\nit", "g${x}it", "$GIT", "g?t", "`echo git`", "env g${x}it", "/usr/bin/env g${x}it", "x=1 g${x}it", "repeat 1 g${x}it"].map((git): [string, string] => [`(${git} commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end`, "refused"]),
+  ...["g\\it", "g\"\"it", "g$''it", "g\\\nit", "g${x}it", "$GIT", "g?t", "`echo git`", "env g${x}it", "/usr/bin/env g${x}it", "=env g${x}it", "x=1 g${x}it", "repeat 1 g${x}it"].map((git): [string, string] => [`(${git} commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end`, "refused"]),
   ["sh -c '(g${x}it commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end'", "refused"],
   ["repeat 1 sh -c '(g${x}it commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end'", "refused"],
   ["cat <<EOF\nno end", "nothing"],
@@ -1783,6 +1783,19 @@ const GUARDED: [command: string, says: string][] = [
   ["=git push origin main", "refused"],
   ["=\"git\" push origin main", "refused"],
   ["=git log --output=x", "refused"],
+  // Any git that is written so, wherever it is in the command.
+  ...["=git status", "{=git status; }", "timeout 5 =git status", "for x do =git status; done", "- =git status", "{ true; } always { =git status; }", "{ false; } else { =git status; }", "repeat 2 =git status"].map((command): [string, string] => [command, "refused"]),
+  // And a program that runs another, by its name or its path, which is read as it is without the `=`.
+  ...["=/usr/bin/env", "=env", "=nice", "repeat 1 =env"].map((program): [string, string] => [`${program} git log --output=x`, "refused"]),
+  ...["=/usr/bin/env", "=env"].map((program): [string, string] => [`${program} git push --force origin main`, "refused"]),
+  ...["=/bin/sh -c", "=sh -c", "=sh <<<"].map((shell): [string, string] => [`${shell} 'git commit -F ../outside.txt'`, "refused"]),
+  ["=tcsh -c 'ls > x'", "refused"],
+  ["=xargs git status", "refused"],
+  ["eval '=xargs' git status", "refused"],
+  ["=env '\"git\"' commit --{file=../outside.txt,trailer='x:{'}", "refused"],
+  ["=env ls", "nothing"],
+  ["=env git status", "nothing"],
+  ["nice git diff -- '=hive'", "nothing"],
   ["git diff -- '=hive'", "nothing"],
   ["git diff ./=hive", "nothing"],
   ["git commit -m '=x'", "nothing"],
