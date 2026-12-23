@@ -237,28 +237,26 @@ for (const bar of [false, true]) {
   });
 }
 
-for (const name of ["hive", "hive-v2"]) {
-  test(`nothing is read while ${name} is on, and once hive-v3 is back, the tile reads at once and starts its charts anew`, async (t) => {
-    const { answer, round, redrawn, asked, draw } = await start(t);
-    await answer(mac({ cpu: ok(50) }));
-    round();
-    const old = world.reads.at(-1);
-    world.layout = layoutOf(name);
-    for (let i = 0; i < 7; i++) round();
-    assert.equal(asked(), 2);
+test("nothing is read while hive is on, and once hive-v3 is back, the tile reads at once and starts its charts anew", async (t) => {
+  const { answer, round, redrawn, asked, draw } = await start(t);
+  await answer(mac({ cpu: ok(50) }));
+  round();
+  const old = world.reads.at(-1);
+  world.layout = layoutOf("hive");
+  for (let i = 0; i < 7; i++) round();
+  assert.equal(asked(), 2);
 
-    world.layout = layoutOf("hive-v3");
-    assert.deepEqual(words(draw(), "mac-tile-cpu-share"), ["–"], "no old figure passes for the one now");
-    assert.equal(asked(), 3, "it doesn't wait for the timer");
-    old({ code: 0, stdout: JSON.stringify(mac({ cpu: ok(60) })), stderr: "" });
-    await new Promise(setImmediate);
-    assert.deepEqual([words(draw(), "mac-tile-cpu-share"), bars(draw(), "cpu")], [["–"], []], "the read from before the switch counts for nothing");
-    const before = redrawn();
-    await answer(mac());
-    assert.deepEqual([words(draw(), "mac-tile-cpu-share"), bars(draw(), "cpu")], [["34%"], [["34%", "foreground", 1]]]);
-    assert.equal(redrawn(), before + 1, "also after a read that a drawing started");
-  });
-}
+  world.layout = layoutOf("hive-v3");
+  assert.deepEqual(words(draw(), "mac-tile-cpu-share"), ["–"], "no old figure passes for the one now");
+  assert.equal(asked(), 3, "it doesn't wait for the timer");
+  old({ code: 0, stdout: JSON.stringify(mac({ cpu: ok(60) })), stderr: "" });
+  await new Promise(setImmediate);
+  assert.deepEqual([words(draw(), "mac-tile-cpu-share"), bars(draw(), "cpu")], [["–"], []], "the read from before the switch counts for nothing");
+  const before = redrawn();
+  await answer(mac());
+  assert.deepEqual([words(draw(), "mac-tile-cpu-share"), bars(draw(), "cpu")], [["34%"], [["34%", "foreground", 1]]]);
+  assert.equal(redrawn(), before + 1, "also after a read that a drawing started");
+});
 
 test("a tile that starts while another layout is on reads nothing", async (t) => {
   const { round, asked } = await start(t, { layout: layoutOf("hive") });

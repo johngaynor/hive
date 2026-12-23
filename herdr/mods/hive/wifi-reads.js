@@ -1,7 +1,6 @@
 // This Mac's Wi-Fi as wifi.ts reads it, and the measured test that only a click
-// runs, for each part that shows them: Work's Wi-Fi cell and the bottom bar's
-// Wi-Fi widget. Each holds a WifiReads of its own, and says when to read, so that
-// each reads only while it shows. A read runs wifi.ts, which asks route,
+// runs, for the bottom bar's Wi-Fi widget. The bar holds a WifiReads, and says
+// when to read, so that it reads only while the widget shows. A read runs wifi.ts, which asks route,
 // ifconfig, netstat and system_profiler, and sends nothing over the network.
 // When the default route goes over Ethernet, wifi.ts says so, and that link is
 // shown in place of the Wi-Fi. Two reads in a row with the byte counters of the
