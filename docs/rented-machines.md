@@ -308,7 +308,7 @@ The sign-in needs these permissions, as a policy. The last lets it give the mach
 |---|---|---|---|---|
 | `max` | nothing: all 32 are rented at once | | 32 | never, while the level holds |
 | `aggressive` | each waiting run, plus 1 spare | no time | 32 | 10 minutes |
-| `moderate` | each waiting run | no time | 8 | 10 minutes |
+| `moderate` | each waiting run | 5 minutes, or none when 5 or more runs wait | 8 | 10 minutes |
 | `low` | each waiting run | 10 minutes | 5 | 3 minutes |
 | `off` | nothing | | 0 | none: it is given back at once |
 
@@ -364,10 +364,11 @@ The dispatcher looks every 15 seconds which runs wait and which machines AWS lis
 - **A run in [shards](tests.md#taking-turns-with-the-tests) counts as one,** and only while no machine has any of its shards.
 - **A run for which a rented machine is free or on its way** has no other one rented. A machine is on its way from its launch until its worker has connected. A machine isn't free for a run that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine.
 
-**At `low`, a machine is rented for a run only once the run has waited 10 minutes,** since one of the busy machines is often free before that. As the dispatcher looks every 15 seconds, the machine is rented up to 15 seconds after that:
+**At `low`, a machine is rented for a run only once the run has waited 10 minutes, and at `moderate` 5 minutes,** since one of the busy machines is often free before that. As the dispatcher looks every 15 seconds, the machine is rented up to 15 seconds after that:
 
 - **The time is each run's own.** It counts from when the run last started to wait, by the rules above. A run in shards has one time, from when it started to wait as a whole. A run that a machine took and that then went back in its queue starts anew.
 - **Until then, the run still goes to any machine that asks for one,** your own or rented. When one takes it, nothing is rented for it.
+- **At `moderate`, 5 or more runs that wait at once don't have to wait that long,** however long each has waited, since more work is then coming. Runs for which a rented machine is free or on its way count towards the 5 too. With 4 or fewer, each goes by its own time again. `low` has no such rule.
 - **A run that no busy machine could take doesn't wait,** since it would gain nothing by it, so a machine is rented for it at the next look. A busy machine could take it when it is your own or rented, has a run, is switched on, isn't held and can run tests, and the run isn't one that couldn't be started there, or that [went back from there](tests.md#running-the-tests-on-other-machines) and is to go to another machine. A machine that has just ended a run still counts as busy until it asks for the next one, for a minute at most, since it looks at its tools first.
 - **The time only holds back renting.** In all else, a run that hasn't waited that long counts as waiting. So no machine that could take it is given back meanwhile, as said below.
 - **When the level changes,** each run is judged by the new level's time and by how long it has waited already. So after a change from `low` to `aggressive`, machines are rented for all the waiting runs at the next look, up to the cap.

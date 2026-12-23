@@ -18,10 +18,10 @@
 // has a rectangle for each step under its status, as its row in Agents
 // has. A parent, which has sub-issues that hive builds in its place, says how many
 // of them are done where its status would be, and has a rectangle for each of them
-// in place of the steps. A line in the dim colour, behind the cards, joins each
-// blocker to what it blocks. Pointing at a card shows its title, and the step its
-// card is on, or a parent's status and how far its sub-issues are, and a click
-// opens it in Linear.
+// in place of the steps. A curve in the dim colour, behind the cards, joins each
+// blocker to what it blocks, and ends there in an open chevron. Pointing at
+// a card shows its title, and the step its card is on, or a parent's status and how
+// far its sub-issues are, and a click opens it in Linear.
 //
 // issues.ts reads them, with hive's own code. It is
 // one read for both lists. They are read whichever shows, since the Issues pill always
@@ -38,7 +38,7 @@
 // While the team of one of the repos can't be told, nothing is read, since an issue
 // that one of its issues blocks would pass for one that can start. Both lists then say
 // which repo and why, and what was last read there can still show below that.
-import { div } from "gpui-kit";
+import { PathBuilder, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, setShared, shared, spaces, window } from "herdr";
 import { COLORS, smallBar, stepBars, stepsTip } from "./agents.js";
@@ -274,15 +274,19 @@ export function dependenciesBody(t, state, search, cards, width, lit = { id: nul
       .children(graph.free.map(card))));
 }
 
-/** The line from a blocker to what it blocks, in Dependencies, as graphOf works it out: its boxes, and the square at its end, in the dim colour, or the accent colour when it is `lit`. They are in one element as big as the `graph`, under the cards, so that the relation has one id. */
-function connector(t, { from, to, segments, end }, graph, lit) {
-  const box = ({ left, top, width, height }) => div().absolute().left(left).top(top).w(width).h(height).bg(lit ? t.accent : t.dim);
-  return div().id(`link-${from}-${to}`).absolute().left(0).top(0).w(graph.width).h(graph.height)
-    .children([...segments.map(box), box({ ...end, width: END, height: END })]);
-}
+/** How thick the line of a relation and its chevron are. */
+const LINE = 1.5;
 
-/** How big the square is at the blocked end of a line, as graphOf has it. */
-const END = 6;
+/** The line from a blocker to what it blocks, in Dependencies, as graphOf works it out: the curve through its points, and the open chevron at its end, in the dim colour, or the accent colour when it is `lit`. They are in one element as big as the `graph`, under the cards, so that the relation has one id. */
+function connector(t, { from, to, points, chevron }, { width, height }, lit) {
+  const place = ([x, y]) => [`${(100 * x) / width}%`, `${(100 * y) / height}%`];
+  const painted = ([first, ...rest]) => {
+    const path = rest.reduce((path, point) => path.line_to(...place(point)), PathBuilder.stroke(LINE).move_to(...place(first))).build();
+    // Herdr's own window takes the name here, so the kit's goes by this one.
+    return div().absolute().left(0).top(0).size_full().child(globalThis.window.paint_path(path, lit ? t.accent : t.dim).size_full());
+  };
+  return div().id(`link-${from}-${to}`).absolute().left(0).top(0).w(width).h(height).children([points, chevron].map(painted));
+}
 
 /** The colour of a parent's bar for a sub-issue, by how far that is, as subIssueKinds in graph.js has it. */
 const KIND_COLORS = { done: "dim", inProgress: "working", notStarted: "border" };
