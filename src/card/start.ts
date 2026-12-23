@@ -9,8 +9,8 @@ import type { Card } from "./card.ts";
 import { HiveError } from "../error.ts";
 import { noteCardEvent } from "./events.ts";
 import { designsOf } from "../repo/designs-of.ts";
-import { expanded } from "../factory/expand.ts";
-import { firstStep, gateLabels, readFactory } from "../factory/factory.ts";
+import { readForCards } from "../factory/expand.ts";
+import { firstStep, gateLabels } from "../factory/factory.ts";
 import { repoInSpace, repoOfIssue } from "../space/space.ts";
 import type { RepoInSpace } from "../space/space.ts";
 import { agentLeft } from "./stop.ts";
@@ -54,8 +54,7 @@ export function isStartedElsewhere(error: unknown, repo: string, name: string): 
  */
 export function startCard(checkout: string, factory: string, { card, labels, issue }: Card, byWatch = false, from?: string): Started {
   refuseOthers(repoInSpace(checkout), card, labels); // Every start comes through here, so this is what keeps a repo with no space, and one that the issue isn't for, from getting a card.
-  const plain = expanded(factory);
-  const read = readFactory(plain); // When the factory can't be read, nothing is made.
+  const { plain, factory: read } = readForCards(factory); // When the factory can't be used, nothing is made.
   const own = from ?? (plain === factory ? undefined : factory);
   const start = firstStep(read, labels);
   // The labels that its gates ask for are settled now too, as the start is, so that a later change of label moves nothing.
