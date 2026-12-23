@@ -26,15 +26,18 @@
 // has no sidebar, so the space can't be changed in it: a head row with only the
 // buttons and the gear, and under it Chat on the left, below the tile Needs you, and
 // on the right the tiles Test runs and Test balance over Issues, This Mac and
-// Services. Chat and Issues are Vibe's, and the other tiles, which tile.js draws,
-// have only a title for now. hive tells it by a hidden empty row too, whose id is
+// Services. Chat and Issues are Vibe's, Test runs is what runs-tile.js draws, and the
+// other tiles, which tile.js draws, have only a title for now. hive tells it by a hidden empty row too, whose id is
 // hive-v3. It has none of the blocks that are hidden and shown here, no other view
 // and no terminals, so nothing is applied in it. You switch to it with a click on
 // V3 in any layout, which keeps the choice of Vibe or Work as going to V2 does, and
 // from it with a click on Vibe, Work or V2. What the word's view in the sidebar
 // reads for the other parts, the block at the left of the head row reads there, and
 // the limits of the Claude accounts too, which the Usage section reads in Vibe.
-import { layout, run, setShared, shared } from "herdr";
+//
+// Herdr has only the layout files that `just herdr` linked. A click that needs one
+// it doesn't have changes nothing, and posts a notification that says so.
+import { layout, layouts, notify, run, setShared, shared } from "herdr";
 import { find } from "./chat.js";
 import { openTerminals } from "./terminals.js";
 
@@ -70,14 +73,23 @@ export function layoutOn() {
   return isV2() ? "v2" : isV3() ? "v3" : layoutChoice();
 }
 
-/** Switches to `choice` of CHOICES, unless it is on. V2 has Herdr switch to hive-v2, keeps the choice of Vibe or Work, shows Vibe's sidebar and Work's body there, and opens the terminals. V3 has Herdr switch to hive-v3, and keeps that choice too. From V2 or V3, Vibe or Work is kept, Herdr switches to hive, and the choice is applied there, since the word's view, which is in both hive and hive-v2, may not start again. */
+/** Whether Herdr has the layout `name`. When it doesn't, a notification says so, and what to run. */
+function hasLayout(name) {
+  if (layouts().includes(name)) return true;
+  notify({ title: `Herdr has no layout ${name}`, body: "Run `just herdr` in hive's folder, then click again.", level: "warning" });
+  return false;
+}
+
+/** Switches to `choice` of CHOICES, unless it is on. When that needs a layout that Herdr doesn't have, it only says so. V2 has Herdr switch to hive-v2, keeps the choice of Vibe or Work, shows Vibe's sidebar and Work's body there, and opens the terminals. V3 has Herdr switch to hive-v3, and keeps that choice too. From V2 or V3, Vibe or Work is kept, Herdr switches to hive, and the choice is applied there, since the word's view, which is in both hive and hive-v2, may not start again. */
 export async function switchLayout(choice) {
   if (!(choice in CHOICES) || choice === layoutOn()) return;
   if (choice === "v3") {
+    if (!hasLayout("hive-v3")) return;
     await run("layout.switch", { name: "hive-v3" });
     return;
   }
   if (choice === "v2") {
+    if (!hasLayout("hive-v2")) return;
     await run("layout.switch", { name: "hive-v2" });
     apply("v2");
     openTerminals();
@@ -87,6 +99,7 @@ export async function switchLayout(choice) {
     setLayout(choice);
     return;
   }
+  if (!hasLayout("hive")) return;
   if (shared(KEY) !== choice) setShared(KEY, choice);
   await run("layout.switch", { name: "hive" });
   applyLayout();

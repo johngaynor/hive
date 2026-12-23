@@ -11,9 +11,7 @@
 // worker, by workerKey(), since two users on one computer are two workers, of
 // which one may run tests well. The command finds it with bare() all the same.
 //
-// Giving a rented machine back takes its name out of both files, and so does
-// renting one, since the new machine is another computer than the one that was
-// switched off or held.
+// Giving a rented machine back takes its name out of both files.
 
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
@@ -49,10 +47,10 @@ export function heldNames(which = "it"): string[] {
   }
 }
 
-/** Takes the name of a machine that is about to be rented, or that was given back, out of the files of those that are switched off and held, and tells `says` of each file that had it. It throws a HiveError when a file can't be read, having changed nothing, or can't be saved. It waits for nothing in between, since several machines are rented at the same time. */
-export function freeForNew(name: string, says: (line: string) => void): void {
+/** Takes the name of a machine that was given back out of the files of those that are switched off and held. It throws a HiveError when a file can't be read, having changed nothing, or can't be saved. It waits for nothing in between, since several machines are given back at the same time. */
+export function forgetMarks(name: string): void {
   const [off, held] = [offNames(), heldNames(name)];
-  const takeOut = (file: "off" | "held", names: string[], line: string) => {
+  const takeOut = (file: "off" | "held", names: string[]) => {
     const left = names.filter((one) => !isOffIn([one], name));
     if (left.length === names.length) return;
     try {
@@ -60,10 +58,9 @@ export function freeForNew(name: string, says: (line: string) => void): void {
     } catch (error) {
       throw new HiveError(`${name} is still ${file === "off" ? "switched off" : "held"}, since ${dispatcherFile(file)} can't be saved: ${(error as Error).message}`);
     }
-    says(line);
   };
-  takeOut("off", off, `${name} was switched off for test runs, and is switched on for the new machine.`);
-  takeOut("held", held, `${name} was held, since runs had failed on it before any test started, and is free for the new machine.`);
+  takeOut("off", off);
+  takeOut("held", held);
 }
 
 /** Adds the workers to the file of those that are held, as it is now, so that a name that was just taken out stays out. One that is there under another form of its name isn't added. Gives back the file's new text. */

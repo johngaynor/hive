@@ -17,6 +17,7 @@ import { dispatchHere, ownHome, until } from "../dispatching.ts";
 import type { Here } from "../dispatching.ts";
 import { cloudAws } from "../fake-aws.ts";
 import type { Cloud } from "../fake-aws.ts";
+import { fakeRandom } from "../fake-random.ts";
 import { MINUTE, switchOff } from "./dispatcher-shared.ts";
 
 export const SECOND = 1000;
@@ -33,6 +34,8 @@ export interface Working {
   passAll: () => void;
   /** Ends the run that it has with that. */
   ends: (how: Line) => void;
+  /** Has the run that it has pass, and doesn't ask for another, as while a worker looks at its tools after a run. With `unable`, it then says that it can't run the tests any more, and why. */
+  rests: (unable?: string) => Promise<void>;
   /** Stops it, as a machine does that shuts down. */
   leave: () => Promise<void>;
   /** Breaks its connection while it waits for a run, as when its machine is terminated, and waits until the dispatcher has it as gone. */
@@ -70,9 +73,10 @@ export interface Scene {
   again: () => Promise<void>;
 }
 
-/** Starts the dispatcher at the level, or with none set for null. Its own worker is switched off, so that each run waits for one that the test has. */
-export async function sceneOf(t: TestContext, level: string | null): Promise<Scene> {
-  const home = ownHome(t, "exit 0");
+/** Starts the dispatcher at the level, or with none set for null. Its own worker is switched off, so that each run waits for one that the test has. The tests of a run do `just` on it, once a scene has switched it on. The machines that it launches are named as `drawn` has it. */
+export async function sceneOf(t: TestContext, level: string | null, just = "exit 0"): Promise<Scene> {
+  fakeRandom(t);
+  const home = ownHome(t, just);
   mkdirSync(path.join(home, ".hive/dispatcher"), { recursive: true });
   switchOff(home);
   if (level !== null) writeFileSync(dispatcherFile("rent-level"), `${level}\n`);
@@ -128,6 +132,12 @@ export async function sceneOf(t: TestContext, level: string | null): Promise<Sce
         ends({ code: 0 });
       },
       ends: (how) => ends(how),
+      rests: async (unable) => {
+        hasLeft = true; // It is still connected, and only asks no more.
+        ends({ code: 0 });
+        await until(`${name} has no run`, () => has === null);
+        if (unable !== undefined) (await answered("GET", "token", "/work", { ...self, unable })).resume();
+      },
       leave: async () => {
         hasLeft = true;
         (await answered("POST", "token", "/leave", self)).resume();
@@ -174,7 +184,10 @@ export async function busyMini({ works, handsIn }: Scene): Promise<Working> {
   return mini;
 }
 
+/** The names of so many machines that the test itself adds. */
 export const names = (count: number) => Array.from({ length: count }, (_, i) => `rent-${i + 1}`);
+/** The names of the first machines that the dispatcher launches, as fakeRandom has them drawn, without the first `after` of them. */
+export const drawn = (count: number, after = 0) => Array.from({ length: count }, (_, i) => `rent-${10_001 + after + i}`);
 export const sorted = (all: string[]) => [...all].sort();
 export const allEnded = (runs: HandedIn[]) => until("every run has ended", () => runs.every(({ hasEnded }) => hasEnded()));
 /** How the dispatcher says that the worker of that name stands, or undefined when it doesn't list it. */
