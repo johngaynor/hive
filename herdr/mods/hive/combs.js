@@ -3,8 +3,8 @@
 //
 // The scene is a hive on a honeycomb floor. A comb rises from the floor for each 6
 // cards under way, which is every status but Finished, and each of its cells is one
-// card, in the state of that card's status. hive-art.js has the shapes and colours,
-// and hive-scene.js paints them.
+// card, in the state of that card's status. moving.js has how they rise and sink and
+// the bees, hive-art.js the shapes and colours, and hive-scene.js paints them.
 import { shownAs } from "./answers.js";
 
 /**
@@ -13,12 +13,13 @@ import { shownAs } from "./answers.js";
  * far the floor goes to the sides and up and down. `cols` is how far from the middle
  * each column of cloud banks is, on both sides, from the outer one in, with `rows` of
  * them, the first at `y` and each `dy` under the one before, and every other column
- * `stag` lower. `s` is how big the banks are. `at` is the cells of the floor that the
- * combs rise from, as their column and row, in the order that the combs fill.
+ * `stag` lower. `s` is how big the banks are. `arc` is how high the bees fly between the
+ * hive and a comb. `at` is the cells of the floor that the combs rise from, as their
+ * column and row, in the order that the combs fill.
  */
 export const LAYOUTS = {
   strip: {
-    width: 734, height: 136, cy: 84, rx: 212, ry: 62, s: 0.55, cols: [343, 306, 269, 232], rows: 3, y: 38, dy: 37, stag: 9,
+    width: 734, height: 136, cy: 84, rx: 212, ry: 62, s: 0.55, arc: 14, cols: [343, 306, 269, 232], rows: 3, y: 38, dy: 37, stag: 9,
     at: [[-4, 2], [4, -4], [4, 2], [-4, -4], [-8, -4], [8, 2], [-8, 2], [8, -4]],
   },
 };
@@ -39,8 +40,9 @@ const STATES = { Working: "work", "On PR": "work", Asking: "ask", "Approve?": "a
  * `cards`, as when its repo couldn't be read, loses its cell. One with no cell takes
  * the first that is free, and has none while all are taken.
  *
- * Each comb has the place on the floor that it rises from, as `at`, and `cells`, the
- * state of each place of AROUND, or null for one with no card.
+ * Each comb has its `index` in the layout, the place on the floor that it rises from,
+ * as `at`, `cells`, the state of each place of AROUND, or null for one with no card, and
+ * `cards`, the folder of the card in each.
  */
 export function combsOf(cards, sent, seats = new Map(), { at } = LAYOUTS.strip) {
   const answered = new Map(Object.entries(sent));
@@ -55,8 +57,13 @@ export function combsOf(cards, sent, seats = new Map(), { at } = LAYOUTS.strip) 
     now.set(folder, free);
     taken.add(free);
   }
-  const combs = at.map((place) => ({ at: place, cells: Array(PLACES).fill(null) }));
-  for (const [folder, seat] of now) combs[Math.floor(seat / SLOT.length)].cells[SLOT[seat % SLOT.length]] = states.get(folder);
+  const combs = at.map((place, index) => ({ index, at: place, cells: Array(PLACES).fill(null), cards: Array(PLACES).fill(null) }));
+  for (const [folder, seat] of now) {
+    const comb = combs[Math.floor(seat / SLOT.length)];
+    const place = SLOT[seat % SLOT.length];
+    comb.cells[place] = states.get(folder);
+    comb.cards[place] = folder;
+  }
   return { seats: now, combs: combs.filter(({ cells }) => cells.some((state) => state !== null)) };
 }
 
