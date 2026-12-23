@@ -10,17 +10,23 @@
 // the steps that the cards have.
 //
 // The factory that shows is the one with the most cards under way when the cards of the
-// Herdr space are first read. It is kept only here, so it lasts while Herdr runs, and the
-// tile goes to another only once neither the space nor a card has that one any more. While
-// that can't be told, as when hive can't tell the space or not all cards could be read, it stays.
+// Herdr space are first read, until you pick another at the right of the head row, where
+// each that the space uses or a card has is, when there are several. It is kept only here,
+// so it lasts while Herdr runs, and the tile goes to another by itself only once neither
+// the space nor a card has that one any more. While that can't be told, as when hive can't
+// tell the space or not all cards could be read, it stays.
+//
+// In a space with several repos, a chip beside it picks one of them, or all, as at the
+// start. That is kept here too, until the space has no such repo. A read that failed gives
+// no repos, so then there are no chips and all the cards show, and the pick is back with them.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
-import { AGE_MS, COLORS, noCardsNote, unreadRepos } from "./agents.js";
+import { AGE_MS, COLORS, noCardsNote, pill, unreadRepos } from "./agents.js";
 import { current, take } from "./factories.js";
 import { MONO } from "./issues.js";
 import { figureOf, needsOf } from "./needs.js";
-import { factoryToShow, needsYou, pipelineOf, stoodFor, usedIn } from "./pipeline.js";
+import { cardsOfRepo, factoriesOf, factoryToShow, needsYou, pipelineOf, repoToShow, reposOf, stoodFor, usedIn } from "./pipeline.js";
 import { Reads } from "./reads.js";
 import { figure } from "./runs-tile.js";
 import { seen, sent } from "./seen.js";
@@ -39,8 +45,8 @@ const LINES = 2;
 /** The size of a light. */
 const LIGHT = 7;
 
-/** The folder of the factory that shows, by the id of the Herdr space. */
-const kept = new Map();
+/** The folder of the factory that shows, and the name of the repo that is picked, or null for all, each by the id of the Herdr space. */
+const kept = { factories: new Map(), repos: new Map() };
 
 /** The reads of the factories. */
 class FactoryReads extends Reads {
@@ -93,14 +99,22 @@ export class PipelineTile {
 
 const isSeen = () => v3View() === "cards" && window()?.visible !== false;
 
-/** The tile, for `at`, what the panel last read, as seen.js has it, what needsOf gives for it, `data`, what factories.ts last said, or null, the name of the hive space that you are in as `name`, and the factory that shows in each Herdr space as `kept`, where it keeps the one that it picks once cards were read. */
-function tile(t, at, { cards, known }, data, name, now, kept) {
+/** The tile, for `at`, what the panel last read, as seen.js has it, what needsOf gives for it, `data`, what factories.ts last said, or null, the name of the hive space that you are in as `name`, and the factory that shows and the repo that is picked in each Herdr space as `kept`, where it keeps the factory that it picks once cards were read, and what a click picks. */
+function tile(t, at, { cards, known: allKnown }, data, name, now, kept) {
   const spaces = Array.isArray(data?.spaces) ? data.spaces : null;
   const used = usedIn(spaces, name);
-  const folder = factoryToShow(cards, used.folders, kept.get(at.space) ?? null, known && used.all);
-  if (folder !== null && !at.problem) kept.set(at.space, folder);
+  const folder = factoryToShow(cards, used.folders, kept.factories.get(at.space) ?? null, allKnown && used.all);
+  if (folder !== null && !at.problem) kept.factories.set(at.space, folder);
+  const repos = reposOf(at.repos);
+  const repo = repoToShow(repos, kept.repos.get(at.space) ?? null);
+  if (repo === null && repos.length > 0 && !at.problem) kept.repos.delete(at.space); // It is gone, so it isn't picked again unasked.
+  const known = repo === null ? allKnown : !at.problem && !(at.unread ?? []).some((one) => one.name === repo);
   const graph = spaces?.flatMap(({ factories }) => factories).find((factory) => factory.folder === folder)?.graph ?? null;
-  const { under, needs, unplaced, columns, pile } = pipelineOf(cards, folder, graph);
+  const { under, needs, unplaced, columns, pile } = pipelineOf(cardsOfRepo(cards, repo), folder, graph);
+  const pickIn = (picks) => (picked, cx) => {
+    picks.set(at.space, picked);
+    cx.notify();
+  };
   const note = noCardsNote(at);
   const notes = [
     ...(note === null ? [] : [[at.problem ? t.ansi1 : t.muted, note]]),
@@ -113,7 +127,10 @@ function tile(t, at, { cards, known }, data, name, now, kept) {
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Pipeline"))
       .child(div().id("pipeline-under").flex_none().when(unplaced.length > 0, (el) => el.tooltip(tip))
         .child(figure(t, HEAD, under === 1 ? "card under way" : "cards under way", [figureOf(under, known), t.foreground])))
-      .child(div().id("pipeline-needs").flex_none().child(figure(t, HEAD, "need you", [figureOf(needs, known), needs > 0 ? t.blocked : t.muted]))))
+      .child(div().id("pipeline-needs").flex_none().child(figure(t, HEAD, "need you", [figureOf(needs, known), needs > 0 ? t.blocked : t.muted])))
+      .child(div().flex_1())
+      .children(factorySwitch(t, factoriesOf(cards, used.folders, folder), folder, pickIn(kept.factories)))
+      .children(repoChips(t, repos, repo, pickIn(kept.repos))))
     .children(notes.map(([color, text], i) => div().id(`pipeline-note-${i}`).flex_none().w_full().text_color(color).child(text)))
     .child(h_flex().id("pipeline-columns").flex_1().min_h(0).w_full().gap(6).items_stretch()
       .children(columns.map((one) => column(t, one, known, now))))
@@ -121,6 +138,26 @@ function tile(t, at, { cards, known }, data, name, now, kept) {
       .child(div().flex_none().size(LIGHT).bg(t.ansi1))
       .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground).child(`${pile.step} is where cards pile up`))
       .child(div().flex_none().text_color(t.muted).child(`${pile.count} cards`))));
+}
+
+/** The switch between `factories`, as factoriesOf gives them, with the one that `shows` filled, in the form of `choices` of scaling-tile.js, or nothing with fewer than two. Only the others take a click. Two can have the same name, so each has its folder in its tooltip. */
+function factorySwitch(t, factories, shows, pick) {
+  if (factories.length < 2) return [];
+  const buttons = factories.map(({ folder, name }) => {
+    const button = h_flex().id(`pipeline-factory-${folder}`).flex_none().h(20).px(9).items_center().rounded(5).text_size(11).tooltip(folder).child(name);
+    if (folder === shows) return button.bg(t.foreground).text_color(t.background).font_semibold();
+    return button.text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_event, cx) => pick(folder, cx));
+  });
+  return [h_flex().min_w(0).gap(6).items_center()
+    .child(div().flex_none().text_size(11).text_color(t.muted).child("Factory"))
+    .child(h_flex().id("pipeline-factories").min_w(0).flex_wrap().p(2).gap(2).rounded(7).border_1().border_color(t.input).children(buttons))];
+}
+
+/** A chip for all repos and one for each of `names`, with that of `shows`, or of all with null, filled, or nothing with no names. Only the others take a click. */
+function repoChips(t, names, shows, pick) {
+  if (names.length === 0) return [];
+  return [h_flex().id("pipeline-repos").min_w(0).flex_wrap().gap(2).items_center()
+    .children([null, ...names].map((name) => pill(t, name ?? "All repos", name === shows, 0, name === shows ? undefined : (cx) => pick(name, cx))))];
 }
 
 /** The column of a step, as pipelineOf gives it, whose cards scroll by themselves. */
@@ -151,7 +188,7 @@ function card(t, { id, name, title, folder, status, since, text }, now) {
     .when(Boolean(text), (el) => el.child(div().id(`pipeline-text-${folder}`).w_full().truncate().text_size(10).text_color(needs ? color : t.muted).when(needs, (el) => el.font_semibold()).tooltip(text).child(text)));
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: a card in each state, with one that no column has and a step that only a label leads to, nothing read yet, a read that failed after one that worked, a repo and the factories that can't be read, no card, and 40 cards on one step. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: a card in each state, with one that no column has and a step that only a label leads to, nothing read yet, a read that failed after one that worked, a repo and the factories that can't be read, no card, 40 cards on one step, and two factories and several repos, with one of the repos picked. */
 const FOLDER = "/Users/you/.hive/hive/factories/default";
 const STEPS = ["plan", "build", "review", "pr"];
 const NOW = 1_000_000_000;
@@ -183,7 +220,11 @@ const EACH = [
   sample("gone", "Stuck", 0, { steps: [], text: "Its factory can't be read." }),
 ];
 const MANY = Array.from({ length: 40 }, (_, i) => sample(`card-${i}`, "Working", 1));
-/** Each is what the panel read and what factories.ts said. */
+const ACROSS = [
+  ...EACH.slice(0, 4).map((one, i) => ({ ...one, repo: i % 2 === 0 ? "api" : "web" })),
+  sample("write-the-guide", "Working", 0, { repo: "web", steps: ["write", "check"], factory: "/Users/you/.hive/spaces/api/factories/docs" }),
+];
+/** Each is what the panel read, what factories.ts said and the repo that is picked, if one is. */
 const SAMPLES = [
   [{ repo: "/code/api", cards: EACH }, FACTORIES],
   [{}, null],
@@ -191,8 +232,10 @@ const SAMPLES = [
   [{ repo: null, repos: [{ name: "api", folder: "/code/api" }], cards: EACH.slice(0, 3), unread: [{ name: "docs", why: "fatal: detected dubious ownership in repository at '/code/docs'" }] }, { problem: "EACCES: permission denied, scandir '/Users/you/.hive/spaces'" }],
   [{ repo: "/code/api", cards: [] }, FACTORIES],
   [{ repo: "/code/api", cards: MANY }, FACTORIES],
+  [{ repo: null, repos: ["api", "web", "docs"].map((name) => ({ name, folder: `/code/${name}` })), cards: ACROSS }, FACTORIES, "web"],
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([at, data], i) => div().id(`pipeline-tile-sample-${i}`).w(1200).h(500).flex_none().child(tile(t, at, needsOf(at, {}), data, "api", NOW, new Map())));
+  return SAMPLES.map(([at, data, repo = null], i) => div().id(`pipeline-tile-sample-${i}`).w(1200).h(500).flex_none()
+    .child(tile(t, at, needsOf(at, {}), data, "api", NOW, { factories: new Map(), repos: new Map([[at.space, repo]]) })));
 }

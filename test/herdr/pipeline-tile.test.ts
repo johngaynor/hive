@@ -103,6 +103,7 @@ test("the Pipeline tile has its head row, a column as wide as the others for eac
     { text: "Pipeline", color: "foreground" },
     { text: "4", color: "foreground" }, { text: "cards under way", color: "muted" },
     { text: "2", color: "blocked" }, { text: "need you", color: "muted" },
+    { text: "Factory", color: "muted" }, { text: "main", color: "background" }, { text: "text", color: "muted" },
   ]);
   assert.ok(!("tip" in ids.get("pipeline-under")));
   assert.deepEqual(steps(its), STEPS);
@@ -320,4 +321,108 @@ test("the Pipeline tile shows the factory with the most cards at first and stays
   assert.deepEqual(steps(its.draw()), ["write", "check"], "another space has a factory of its own");
   its.tell({ repo: "/code/api", cards: others(3) });
   assert.deepEqual(steps(its.draw()), ["write", "check"], "the last card of that factory has ended");
+});
+
+const TEXT = { factory: OTHER, steps: ["write", "check"] };
+const ACROSS = [
+  card("main-api", "Working", 0, 0, { repo: "api" }),
+  card("main-web", "Working", 0, 0, { repo: "web" }),
+  card("main-asks", "Asking", 1, 0, { repo: "web" }),
+  card("text-api", "Working", 0, 0, { ...TEXT, repo: "api" }),
+  card("text-web", "Stuck", 1, 0, { ...TEXT, repo: "web" }),
+];
+const SEVERAL = { repo: null, repos: REPOS, cards: ACROSS };
+/** The two counts of the head row, and the names of the cards in all of the columns. */
+const shown = (its: Drawn) => {
+  const [, under, , need] = words(its.ids.get("pipeline-head"));
+  return [`${under} ${need}`, ...steps(its).flatMap((step) => cardsOf(its, step))];
+};
+/** Clicks the element, which is there and takes one, and says how often that asked to have the tile drawn again. */
+const click = ({ ids }: Drawn, id: string): number => {
+  const cx = context();
+  ids.get(id).click({}, cx);
+  return cx.notified;
+};
+const button = (folder: string) => `pipeline-factory-${folder}`;
+/** The words of the picked button of the switch and of the picked chip, which are the ones that take no click. */
+const pickedOf = ({ ids }: Drawn) => ["pipeline-factories", "pipeline-repos"].map((id) => ids.get(id).kids.filter((kid: any) => !("click" in kid)).flatMap(words));
+
+const ALL_MAIN = ["3 1", "main-api", "main-web", "main-asks"];
+const ALL_TEXT = ["2 1", "text-api", "text-web"];
+
+test("a click on a factory or a repo in the Pipeline tile keeps only its cards in the counts and the columns, and the picks hold in a tile made anew, each Herdr space with its own", async (t) => {
+  const its = await pipeline(t, SEVERAL);
+  let now = its.draw();
+  assert.deepEqual(shown(now), ALL_MAIN);
+  assert.deepEqual(pickedOf(now), [["main"], ["All repos"]]);
+  assert.deepEqual(words(now.ids.get("pipeline-head")).slice(5), ["Factory", "main", "text", "All repos", "api", "web"]);
+  assert.deepEqual([FOLDER, OTHER].map((folder) => now.ids.get(button(folder)).tip), [FOLDER, OTHER]);
+  assert.deepEqual([now.ids.get(button(FOLDER)).fill, now.ids.get("tab-All repos").fill], ["foreground", "foreground"]);
+
+  assert.equal(click(now, button(OTHER)), 1);
+  now = its.draw();
+  assert.deepEqual([shown(now), steps(now), pickedOf(now)], [ALL_TEXT, ["write", "check"], [["text"], ["All repos"]]]);
+  assert.equal(click(now, "tab-web"), 1);
+  now = its.draw();
+  assert.deepEqual([shown(now), steps(now), pickedOf(now)], [["1 1", "text-web"], ["write", "check"], [["text"], ["web"]]]);
+
+  const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+  const again: any = new Hive();
+  again.init({}, context());
+  assert.deepEqual(shown(drawn(again.render(context()))), ["1 1", "text-web"], "in a tile made anew");
+  its.tell(SEVERAL, "pipeline-other-picks");
+  assert.deepEqual(shown(its.draw()), ALL_MAIN, "in another space");
+  its.tell(SEVERAL);
+
+  click(its.draw(), button(FOLDER));
+  assert.deepEqual(shown(its.draw()), ["2 1", "main-web", "main-asks"], "the repo stays picked");
+  assert.equal(click(its.draw(), "tab-All repos"), 1);
+  assert.deepEqual(shown(its.draw()), ALL_MAIN);
+});
+
+test("a factory or a repo picked in the Pipeline tile that is gone goes back to the one with the most cards and All repos, and a repo is still picked after a read that failed", async (t) => {
+  const its = await pipeline(t, SEVERAL);
+  click(its.draw(), button(OTHER));
+  click(its.draw(), "tab-web");
+  its.tell({ repo: null, cards: ACROSS, problem: "node ended with 1" }); // As main.js has it, with the cards of the read before and no repos.
+  const failed = its.draw();
+  assert.deepEqual([shown(failed), failed.ids.has("pipeline-repos")], [ALL_TEXT, false]);
+  its.tell(SEVERAL);
+  assert.deepEqual(shown(its.draw()), ["1 1", "text-web"]);
+
+  its.tell({ ...SEVERAL, cards: ACROSS.filter(({ factory }) => factory === FOLDER) });
+  assert.deepEqual(shown(its.draw()), ["2 1", "main-web", "main-asks"], "neither the space nor a card has the factory");
+  const docs = { name: "docs", folder: "/code/docs" };
+  its.tell({ ...SEVERAL, repos: [REPOS[0], docs] });
+  assert.deepEqual([shown(its.draw()), pickedOf(its.draw())], [ALL_MAIN, [["main"], ["All repos"]]], "the space has no such repo");
+  its.tell(SEVERAL);
+  assert.deepEqual(shown(its.draw()), ALL_MAIN, "nor is it picked once it is back");
+});
+
+test("the Pipeline tile has no Factory switch with one factory, and no chips with one repo", async (t) => {
+  const its = await pipeline(t, { ...SEVERAL, cards: ACROSS.filter(({ factory }) => factory === FOLDER) });
+  /** Each row is what is read, and whether the switch and the chips are there. */
+  const READS: [what: string, seen: object, both: [boolean, boolean]][] = [
+    ["one factory and two repos", { ...SEVERAL, cards: [] }, [false, true]],
+    ["two factories and a list of one repo", { ...SEVERAL, repos: REPOS.slice(0, 1) }, [true, false]],
+    ["two factories in a space with one repo", { repo: "/code/api", repos: null, cards: ACROSS }, [true, false]],
+    ["one of each", { repo: "/code/api", repos: null, cards: ONE }, [false, false]],
+  ];
+  for (const [what, seen, both] of READS) {
+    its.tell(seen);
+    const { ids } = its.draw();
+    assert.deepEqual([ids.has("pipeline-factories"), ids.has("pipeline-repos")], both, what);
+    assert.equal(words(ids.get("pipeline-head")).includes("Factory"), both[0], what);
+  }
+});
+
+test("a repo picked in the Pipeline tile has a 0 when its own cards could be read, and a dash when they couldn't", async (t) => {
+  const its = await pipeline(t, { ...SEVERAL, cards: [], unread: [{ name: "web", why: "It is broken." }] });
+  /** Each row is the chip to click and the two counts after it. */
+  for (const [chip, counts] of [["api", "0 0"], ["web", "– –"], ["All repos", "– –"]] as const) {
+    click(its.draw(), `tab-${chip}`);
+    const now = its.draw();
+    assert.deepEqual(shown(now), [counts], chip);
+    assert.deepEqual(words(now.ids.get("pipeline-note-0")), ["Couldn't read the cards of web: It is broken."], chip);
+  }
 });
