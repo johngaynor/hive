@@ -51,7 +51,7 @@ A card goes through triage, build, check and release.
 - **A step goes only to one beside it, or to `end`.** So `build` can go to `check`, and not to `release` or `ship`.
 - **Where both edges have a `when`, the agent chooses among the joined ways.** When `check` goes to `end` with `It holds.`, and `ship` goes to `release` with `It is big.` and to `end` with `It is small.`, the agent of `check` has the ways `It holds. And: It is big.` to `release` and `It holds. And: It is small.` to the end. With a `when` on only one of the two edges, the way has that one.
 - **A step inside takes all that any other step does,** such as gates and [hive's own `x-` keys](step-keys.md#setting-a-steps-model). Only a step of the blueprint's worker may change files, inside a step too.
-- **The outer step's worker does nothing itself,** since hive moves the card. The spec has that worker run the steps inside, and those with the same worker share its session. In hive, a step of the blueprint's worker carries on the session of that worker's step before it, inside a step or not, unless [that one could use the web](step-keys.md#letting-a-step-use-the-web). Each step of any other worker starts a fresh one.
+- **The outer step's worker does nothing itself,** since hive moves the card. The spec has that worker run the steps inside, and those with the same worker share its session. In hive they share one too, [as below](#which-session-a-step-inside-a-step-has).
 - **`inputs` and `outputs` of an outer step pass,** but no agent is given them. So do another tool's settings, in an `x-` key that [holds a mapping](#an-x--key-that-hive-doesnt-know).
 
 A card under way when its factory comes to have steps inside a step goes on, as long as the factory still has each step that the card has been at or goes to. Otherwise it is left as it was, and `hive resume` and the watch's list say `<name> has no step <step> any more, so this run can't go on. Start it again.` That is so for a card at a step that now has others inside it.
@@ -77,6 +77,35 @@ Each of these is a problem of the factory, listed with the others of its steps:
 **hive takes two things that the spec doesn't.** The spec says that the blueprint's worker must not do anything inside a step. In hive it can do steps there, as `lead` does `build` above, since no other worker may change files. And the spec lets no two workers hold each other's steps in a circle. hive refuses that only where one of a worker's outer steps is inside another of its own, and not where `shipper` has an outer step of `checker` inside one step, and `checker` one of `shipper` inside another.
 
 **Only a factory that imports nothing can have steps inside a step yet.** In one that imports or extends anything, and in one that is imported, also for its workers alone, each outer step is a problem: `factory.yaml ship: it has steps inside it, which hive can't read yet in a factory that imports or extends anything, or that is imported`. Of such an imported factory, hive doesn't check the steps any further, so what else is wrong with them is told only once none has steps inside it. A blueprint that the import selects and that isn't there is told at once, and so is a worker, unless the imported factory imports or extends something itself. Where hive finds a link before that, such as in the place of its `factory.yaml` or of a worker, only the links are told. [A routine](routines.md#what-a-routine-does-and-keeps) can't have them either.
+
+### Which session a step inside a step has
+
+It goes by the step's worker:
+
+| Worker of the step | Its session | In `hive show` |
+| -- | -- | -- |
+| The blueprint's | The main one, carried on from that worker's step before it, inside a step or not | `the main agent` |
+| That of the outer step that it is right inside | Carried on from that worker's last step right there, since the card came into the outer step | `carries on its session within audit` |
+| Any other | A fresh one each time | `a fresh session` |
+
+Here `first` and `second` share a session, so `auditor` still knows at `second` what it read at `first`. `count` has one of its own:
+
+```yaml
+audit:
+  worker: auditor
+  start: { to: first }
+  stages:
+    first: { worker: auditor, prompt: { file: stages/first.md }, to: count }
+    count: { worker: checker, prompt: { file: stages/count.md }, to: second }
+    second: { worker: auditor, prompt: { file: stages/second.md }, to: end }
+  to: release
+```
+
+- **It ends when the card leaves the outer step.** When the card comes into `audit` again, `first` starts a fresh session, also when `audit` leads right back to itself. A step that runs again, for your answer or a change that you ask for at its gate, hasn't left, and carries its session on.
+- **Each outer step has a session of its own.** Two outer steps of `auditor` don't share one. In an outer step of another worker, also one inside `audit`, a step of `auditor` starts a fresh one.
+- **The web ends it too.** After a step that [could use the web](step-keys.md#letting-a-step-use-the-web), another step starts a fresh session, for the blueprint's worker and the outer step's alike.
+- **The outer step's worker may still only read,** and is given the `CLAUDE.md` of origin's default branch, as any worker but the blueprint's.
+- **hive can't always tell that a card left.** When a step goes to `first` by an edge inside `audit`, and also by `end` and the `to` of `audit`, its hand-off says only `first`. hive then takes it that the card stayed, and carries the session on.
 
 ## What hive refuses of 0.2.0
 

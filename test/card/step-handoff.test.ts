@@ -4,12 +4,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { HiveError } from "../../src/error.ts";
-import { END } from "../../src/factory/factory.ts";
+import { END, readFactory } from "../../src/factory/factory.ts";
 import type { Step } from "../../src/factory/factory.ts";
+import type { Handoff } from "../../src/card/run-types.ts";
 import { runStep } from "../../src/card/step.ts";
 import { git } from "../../src/git/git.ts";
-import { answered, clonedRepo, commitAll, fakeClaude, fickleOrigin, newRun } from "../fake-claude.ts";
+import { answered, clonedRepo, commitAll, copyOfFactory, fakeClaude, fickleOrigin, newRun } from "../fake-claude.ts";
 import type { OriginDoes } from "../fake-claude.ts";
+import { nested } from "../factory/nested-shared.ts";
 import { SECRETS, factory, timer } from "./step-shared.ts";
 
 test("no session starts when GitHub can't be asked what the repo allows", async (t) => {
@@ -103,6 +105,78 @@ test("a step with one way on takes it without asking, and a step that isn't done
     assert.deepEqual([next, needsHuman], [null, status === "needs-human"]);
   }
 });
+
+/** A step audit of the worker auditor, which can lead back to itself, with steps of auditor, checker and lead inside it, and deep, a step of checker with steps inside it. After it comes more, another of auditor's. */
+const SCOPES = `blueprint:
+  worker: lead
+  start: { to: triage }
+  stages:
+    triage: { worker: lead, prompt: Triage it., to: audit }
+    audit:
+      worker: auditor
+      start: { to: first }
+      stages:
+        first: { worker: auditor, prompt: Audit it., to: second }
+        second:
+          worker: auditor
+          prompt: Audit it again.
+          to: [{ stage: third, when: On. }, { stage: deep, when: Deeper. }, { stage: fix, when: Broken. }, { stage: count, when: Many. }, { stage: read, when: Unknown. }, { stage: either, when: Else. }]
+        third:
+          worker: auditor
+          prompt: Conclude.
+          gates: { ok: { prompt: OK?, outputs: A yes. } }
+          to: [{ stage: second, when: Again. }, { stage: end, when: Done. }]
+        either: { worker: auditor, prompt: Choose., to: [{ stage: first, when: Over. }, { stage: end, when: Done. }] }
+        read: { worker: auditor, x-web: true, prompt: Look it up., to: third }
+        count: { worker: checker, prompt: Count it., to: third }
+        fix: { worker: lead, prompt: Fix it., to: third }
+        deep:
+          worker: checker
+          start: { to: probe }
+          stages:
+            probe: { worker: checker, prompt: Probe it., to: peek }
+            peek: { worker: auditor, prompt: Peek at it., to: end }
+          to: third
+      to: [{ stage: audit, when: Once more. }, { stage: more, when: Elsewhere. }, { stage: end, when: Enough. }]
+    more:
+      worker: auditor
+      start: { to: other }
+      stages:
+        other: { worker: auditor, prompt: Audit the rest., to: end }
+      to: end
+`;
+/** A hand-off of `step`, whose session is s<n> for the nth of a row, and where the card went next. */
+type Went = [step: string, next: string | null, more?: Partial<Handoff>];
+const NOTE = { problem: "conflict", commit: "abc", text: "It conflicts with main." };
+
+/** Each row is the hand-offs so far, the step that runs now, and the session that it carries on, if any. */
+const SESSIONS: [what: string, went: Went[], step: string, resumed: string | undefined][] = [
+  ["of the scope's own worker after its last step there", [["triage", "first"], ["first", "second"]], "second", "s2"],
+  ["that runs again once the human answered it", [["first", null, { needsHuman: true, answers: ["yes"] }]], "first", "s1"],
+  ["that runs again after it failed", [["first", "second"], ["second", null]], "second", "s2"],
+  ["that runs again for a change asked for at its gate, though its next leaves the scope", [["second", "third"], ["third", "first", { answers: ["Say more."] }]], "third", "s2"],
+  ["that an edge inside the scope leads back to", [["second", "third"], ["third", "second", { answers: ["approve"] }]], "second", "s2"],
+  ["after steps of a scope inside this one, one of them of the same worker", [["second", "probe"], ["probe", "peek"], ["peek", "third"]], "third", "s1"],
+  ["that the outer step leads back to right away", [["second", "third"], ["third", "first", { answers: ["approve"] }]], "first", undefined],
+  ["later in the stay after that", [["third", "first", { answers: ["approve"] }], ["first", "second"]], "second", "s2"],
+  ["that both an edge inside the scope and the outer step lead to, which counts as staying", [["second", "either"], ["either", "first"]], "first", "s2"],
+  ["after the card was at its end and the watch sent it back to a step of the main agent in the scope", [["fix", "third"], ["third", END, { answers: ["approve"], note: NOTE }], ["fix", "third"]], "third", undefined],
+  ["in another scope of the same worker", [["second", "third"], ["third", "other", { answers: ["approve"] }]], "other", undefined],
+  ["of the main agent inside the scope", [["triage", "first"], ["first", "second"], ["second", "fix"]], "fix", "s1"],
+  ["of a third worker inside the scope, also when it was there before", [["count", "third"], ["third", "second", { answers: ["approve"] }], ["second", "count"]], "count", undefined],
+  ["of the outer scope's worker in a scope of another's", [["first", "second"], ["second", "probe"], ["probe", "peek"]], "peek", undefined],
+  ["after another step of its worker that had the web", [["second", "read"], ["read", "third"]], "third", undefined],
+  ["that has the web and runs again", [["second", "read"], ["read", null, { needsHuman: true, answers: ["yes"] }]], "read", "s2"],
+];
+for (const [what, went, step, resumed] of SESSIONS) {
+  test(`a step ${what} ${resumed === undefined ? "gets a fresh session" : "carries on a session"}`, async (t) => {
+    const its = readFactory(nested(copyOfFactory(t), SCOPES));
+    const claude = fakeClaude(t, [answered("new", { status: "done", handoff: "Done.", next: its.steps[step]!.next[0]!.step })]);
+    const handoffs = went.map(([step, next, more], i): Handoff => ({ step, text: "Did it.", next, needsHuman: false, session: `s${i + 1}`, answers: [], ...more }));
+    await runStep(its, its.steps[step]!, { ...newRun("A card", claude.folder), handoffs });
+    assert.equal(claude.calls()[0]!.args.find((arg) => arg.startsWith("--resume=")), resumed === undefined ? undefined : `--resume=${resumed}`);
+  });
+}
 
 const ASKED = "The check test failed, and the change doesn't explain it.\n\nGo on?";
 const clock = { title: "Fix the test of the clock", text: "It printed nothing.", case: "test/clock.test.ts: ticks" };

@@ -17,7 +17,7 @@ That is at a step with [`x-may: change`](step-keys.md#what-a-steps-agent-may-do)
 
 Where the main agent may change files, at a step with `x-may: change` or `edit`, or with no `x-may`, it can also run `mkdir`, `touch`, `rm`, `rmdir`, `mv`, `cp` and `sed` in its working folder, the card's worktree. hive doesn't name these: Claude Code allows them itself in `acceptEdits`, the mode that hive starts the agent in at such a step.
 
-Any other agent gets a fresh session each time and can only read, since its step can only have `x-may: read`.
+Any other agent can only read, since its step can only have `x-may: read`. It gets a fresh session each time, but for the worker of a step with steps inside it, which [carries its session on](the-factory-spec.md#which-session-a-step-inside-a-step-has) among its own steps there.
 Both can also run commands that only read, as Claude Code judges them, and those that [the repo's `hive.yaml` names](more-commands-for-the-agents.md#more-commands-for-the-agents).
 Any command that changes something and is none of the above is refused, such as `git config`, a git alias, `gh pr merge` or `gh api`, unless `hive.yaml` names it.
 Only an agent at a step with [`x-web: true`](step-keys.md#letting-a-step-use-the-web) can search the web and read pages. Any other, a routine's too, is refused Claude Code's tools `WebSearch` and `WebFetch`, which do that.
