@@ -1,9 +1,10 @@
 // What the Test balance tile of the layout hive-v3 shows of the last 8 hours: a bar
-// for each 5 minutes, up for the machines beyond the runs and down for the runs
-// beyond the machines, with what pointing at it says, the marks of the scale, the
-// times below, and the figures over the chart. It imports nothing of Herdr's, so
-// that the tests can run it. balance.ts reads the lines that the dispatcher keeps,
-// and balance.js draws.
+// for each 5 minutes, up for the machines that were up, with the idle ones at the
+// top, and down for the runs beyond the machines, with what pointing at it says, the
+// marks of the scale, the times below, and the figures over the chart. While runs
+// wait, a bar can go up and down at once. It imports nothing of Herdr's, so that the
+// tests can run it. balance.ts reads the lines that the dispatcher keeps, and
+// balance.js draws.
 import { timeOf } from "./chart.js";
 
 /** How long a bar is, in milliseconds. */
@@ -19,12 +20,19 @@ const LEAST = 4;
  * them, or null when none of them is of that time. The bars go by the clock's 5
  * minutes, and the last one is of the 5 minutes that go on. Each goes by its last
  * line, and is null when it has none. Its parts are in percent of the scale, which
- * is half of the chart's height: `own` and `rented` go up from the middle, and
- * `waiting` goes down from it.
+ * is half of the chart's height. Up from the middle go, in this order, your own
+ * machines with a run and idle, as `ownBusy` and `ownIdle`, and the rented ones with a
+ * run and idle, as `rentedBusy` and `rentedIdle`, which together are all that were up.
+ * `waiting` goes down from it. All are 0 only when no machine was up and no run waited.
  *
  * The lines don't say which machines were idle, so the rented ones count as the
  * first of them. That is mostly so where the rented ones are in a higher tier than
- * your own, and get only the runs that those have no room for.
+ * your own, and get only the runs that those have no room for. So your own are never
+ * idle beside a rented one with a run, and the idle ones are together at the top.
+ *
+ * The scale is the same up and down. It goes to the most machines that were up in a
+ * bar, or to the most runs beyond the machines when those are more, rounded up to an
+ * even number, and to LEAST at least.
  *
  * `marks` are those of the scale, from the top down, and `times` are 2 hours apart,
  * from the first bar's on. `rented` is how many rented machines the newest line has,
@@ -34,7 +42,7 @@ const LEAST = 4;
  *
  * @param {{ time: string, own: number, rented: number, running: number, waiting: number }[]} lines
  * @param {number} now
- * @returns {{ bars: ({ own: number, rented: number, waiting: number, tip: string } | null)[], marks: string[], times: string[], rented: number, mean: string, waited: number } | null}
+ * @returns {{ bars: ({ ownBusy: number, ownIdle: number, rentedBusy: number, rentedIdle: number, waiting: number, tip: string } | null)[], marks: string[], times: string[], rented: number, mean: string, waited: number } | null}
  */
 export function balanceChart(lines, now) {
   const first = Math.floor(now / PERIOD) - BARS + 1;
@@ -47,7 +55,7 @@ export function balanceChart(lines, now) {
   /** @type {(typeof newest | null)[]} */
   const last = Array.from({ length: BARS }, () => null);
   for (const line of its) last[Math.floor(line.at / PERIOD) - first] = line;
-  const largest = Math.max(...last.map((line) => (line === null ? 0 : Math.abs(balanceOf(line)))));
+  const largest = Math.max(...last.map((line) => (line === null ? 0 : Math.max(line.own + line.rented, -balanceOf(line)))));
   const scale = Math.max(LEAST, 2 * Math.ceil(largest / 2));
   const share = (/** @type {number} */ count) => (100 * count) / scale;
   /** @param {(line: typeof newest) => number} figure */
@@ -56,8 +64,16 @@ export function balanceChart(lines, now) {
     bars: last.map((line, i) => {
       if (line === null) return null;
       const idle = Math.max(0, balanceOf(line));
-      const rented = Math.min(line.rented, idle);
-      return { own: share(idle - rented), rented: share(rented), waiting: share(Math.max(0, -balanceOf(line))), tip: tipOf((first + i) * PERIOD, line) };
+      const rentedIdle = Math.min(line.rented, idle);
+      const ownIdle = idle - rentedIdle;
+      return {
+        ownBusy: share(line.own - ownIdle),
+        ownIdle: share(ownIdle),
+        rentedBusy: share(line.rented - rentedIdle),
+        rentedIdle: share(rentedIdle),
+        waiting: share(Math.max(0, -balanceOf(line))),
+        tip: tipOf((first + i) * PERIOD, line),
+      };
     }),
     marks: [`+${scale}`, `+${scale / 2}`, "0", `−${scale / 2}`, `−${scale}`],
     times: Array.from({ length: BARS / BARS_APART + 1 }, (_, i) => (i * BARS_APART === BARS ? "now" : timeOf((first + i * BARS_APART) * PERIOD))),

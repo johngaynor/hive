@@ -9,38 +9,44 @@ type Line = ReturnType<typeof line>;
 const NOW = new Date(2026, 11, 22, 14, 3).getTime();
 const near = (figure: number) => Number(figure.toFixed(6));
 
-/** Each row is the lines, and the bars that there are, by how many each is before the last, as the machines of your own and the rented ones that are idle, and the runs that wait. */
-const BARS: [what: string, lines: Line[], bars: Record<number, [own: number, rented: number, waiting: number]>][] = [
-  ["only your own idle machines with none rented", [line(14, 1, 3, 0, 1)], { 0: [2, 0, 0] }],
-  ["the rented machines as the first of the idle ones", [line(14, 1, 3, 2, 2)], { 0: [1, 2, 0] }],
-  ["no more idle rented machines than are idle at all", [line(14, 1, 3, 3, 5)], { 0: [0, 1, 0] }],
-  ["shares of a scale above 4", [line(14, 1, 5, 2, 1)], { 0: [4, 2, 0] }],
-  ["the runs that no machine is there for, which aren't all that wait, also with rented ones", [line(14, 1, 3, 1, 3, 6)], { 0: [0, 0, 5] }],
-  ["nothing above or below the middle at a balance of zero, which isn't a bar that is missing", [line(14, 1, 3, 1, 3, 1)], { 0: [0, 0, 0] }],
-  ["no bar for 5 minutes with no line", [line(13, 44, 1, 0), line(14, 1, 2, 0)], { 0: [2, 0, 0], 4: [1, 0, 0] }],
-  ["the last line of 5 minutes, wherever it is in the list", [line(14, 0, 4, 0), line(14, 2, 1, 0), line(14, 1, 3, 0)], { 0: [1, 0, 0] }],
-  ["5 minutes from their first moment up to the next ones'", [line(13, 55, 1, 0), line(13, 59, 2, 0, 0, 0, 59), line(14, 0, 3, 0)], { 0: [3, 0, 0], 1: [2, 0, 0] }],
-  ["nothing from before the first bar, nor from after now", [line(6, 4, 9, 0, 0, 0, 59), line(6, 5, 1, 0), line(14, 4, 9, 0)], { 95: [1, 0, 0] }],
+/** Each row is the lines, and the bars that there are, by how many each is before the last, as the machines of your own with a run and idle, the rented ones with a run and idle, and the runs beyond the machines. */
+const BARS: [what: string, lines: Line[], bars: Record<number, [ownBusy: number, ownIdle: number, rentedBusy: number, rentedIdle: number, waiting: number]>][] = [
+  ["only your own machines with none rented", [line(14, 1, 3, 0, 1)], { 0: [1, 2, 0, 0, 0] }],
+  ["all of your own machines as idle with no run", [line(14, 1, 4, 0)], { 0: [0, 4, 0, 0, 0] }],
+  ["the rented machines as the first of the idle ones", [line(14, 1, 3, 2, 2)], { 0: [2, 1, 0, 2, 0] }],
+  ["the rented machines as the first of the idle ones, also with most of your own idle", [line(14, 1, 3, 2, 1)], { 0: [1, 2, 0, 2, 0] }],
+  ["no more idle rented machines than are idle at all", [line(14, 1, 3, 3, 5)], { 0: [3, 0, 2, 1, 0] }],
+  ["shares of a scale above 4", [line(14, 1, 5, 2, 1)], { 0: [1, 4, 0, 2, 0] }],
+  ["many rented machines, some with a run and most idle", [line(14, 1, 4, 32, 9)], { 0: [4, 0, 5, 27, 0] }],
+  ["the runs that no machine is there for, which aren't all that wait, below the machines that are up", [line(14, 1, 3, 1, 3, 6)], { 0: [3, 0, 1, 0, 5] }],
+  ["only the runs beyond the machines with no machine up", [line(14, 1, 0, 0, 1)], { 0: [0, 0, 0, 0, 1] }],
+  ["the machines that are up at a balance of zero", [line(14, 1, 3, 1, 3, 1)], { 0: [3, 0, 1, 0, 0] }],
+  ["nothing above or below the middle with no machine and no run, which isn't a bar that is missing", [line(14, 1, 0, 0)], { 0: [0, 0, 0, 0, 0] }],
+  ["no bar for 5 minutes with no line", [line(13, 44, 1, 0), line(14, 1, 2, 0)], { 0: [0, 2, 0, 0, 0], 4: [0, 1, 0, 0, 0] }],
+  ["the last line of 5 minutes, wherever it is in the list", [line(14, 0, 4, 0), line(14, 2, 1, 0), line(14, 1, 3, 0)], { 0: [0, 1, 0, 0, 0] }],
+  ["5 minutes from their first moment up to the next ones'", [line(13, 55, 1, 0), line(13, 59, 2, 0, 0, 0, 59), line(14, 0, 3, 0)], { 0: [0, 3, 0, 0, 0], 1: [0, 2, 0, 0, 0] }],
+  ["nothing from before the first bar, nor from after now", [line(6, 4, 9, 0, 0, 0, 59), line(6, 5, 1, 0), line(14, 4, 9, 0)], { 95: [0, 1, 0, 0, 0] }],
 ];
 for (const [what, lines, has] of BARS) {
   test(`the balance chart has ${what}`, () => {
     const { bars, marks } = balanceChart(lines, NOW)!;
     assert.equal(bars.length, 96);
     const count = (percent: number) => near((percent * Number(marks[0])) / 100);
-    assert.deepEqual(Object.fromEntries(bars.flatMap((bar, i) => (bar === null ? [] : [[95 - i, [bar.own, bar.rented, bar.waiting].map(count)]]))), has);
+    assert.deepEqual(Object.fromEntries(bars.flatMap((bar, i) => (bar === null ? [] : [[95 - i, [bar.ownBusy, bar.ownIdle, bar.rentedBusy, bar.rentedIdle, bar.waiting].map(count)]]))), has);
   });
 }
 
-/** Each row is the machines and the runs of a line beside one at zero, and the marks from the top down. */
-const SCALES: [what: string, own: number, running: number, waiting: number, marks: string[]][] = [
-  ["at zero", 0, 0, 0, ["+4", "+2", "0", "−2", "−4"]],
-  ["of 3", 3, 0, 0, ["+4", "+2", "0", "−2", "−4"]],
-  ["of 5", 5, 0, 0, ["+6", "+3", "0", "−3", "−6"]],
-  ["of 6", 6, 0, 0, ["+6", "+3", "0", "−3", "−6"]],
-  ["of 7 below zero", 3, 1, 9, ["+8", "+4", "0", "−4", "−8"]],
+/** Each row is the lines beside one at zero, and the marks from the top down. */
+const SCALES: [what: string, lines: Line[], marks: string[]][] = [
+  ["no machine and no run", [line(9, 5, 0, 0)], ["+4", "+2", "0", "−2", "−4"]],
+  ["3 machines", [line(9, 5, 3, 0)], ["+4", "+2", "0", "−2", "−4"]],
+  ["5 machines", [line(9, 5, 5, 0)], ["+6", "+3", "0", "−3", "−6"]],
+  ["6 machines", [line(9, 5, 6, 0)], ["+6", "+3", "0", "−3", "−6"]],
+  ["7 runs beyond the 3 machines", [line(9, 5, 3, 0, 1, 9)], ["+8", "+4", "0", "−4", "−8"]],
+  ["36 machines, of which 27 are idle, and 5 runs beyond the 4 machines of another bar", [line(9, 5, 4, 32, 9), line(9, 10, 3, 1, 3, 6)], ["+36", "+18", "0", "−18", "−36"]],
 ];
-for (const [what, own, running, waiting, marks] of SCALES) {
-  test(`the balance chart's scale for a largest balance ${what} goes to ${marks[0]} and ${marks.at(-1)}`, () => assert.deepEqual(balanceChart([line(9, 0, 0, 0), line(9, 5, own, 0, running, waiting)], NOW)!.marks, marks));
+for (const [what, lines, marks] of SCALES) {
+  test(`the balance chart's scale for ${what} goes to ${marks[0]} and ${marks.at(-1)}`, () => assert.deepEqual(balanceChart([line(9, 0, 0, 0), ...lines], NOW)!.marks, marks));
 }
 
 /** Each row is a line of the first bar, and what pointing at that says. */

@@ -46,9 +46,14 @@ test("balance.ts prints why the file can't be read", async (t) => {
 
 const says = (data: unknown) => ({ code: 0, stdout: JSON.stringify(data), stderr: "" });
 const TIPS = ["13:50 · 5 running, 2 in the queue · 4 machines up (1 rented) · 3 waiting", "13:55 · 4 running, 0 in the queue · 4 machines up (1 rented)", "14:00 · 1 running, 0 in the queue · 4 machines up (1 rented) · 3 idle"];
-/** A chart as balance.ts prints it: 3 machines are idle now, 1 of them rented, none 5 minutes ago, 3 runs waited before that, and there is no line before. */
+/** A chart as balance.ts prints it, with 4 machines up in each bar, 1 of them rented: 3 are idle now, with the rented one, none was 5 minutes ago, 3 runs waited before that, and there is no line before. */
 const CHART = {
-  bars: [...Array.from({ length: 93 }, () => null), { own: 0, rented: 0, waiting: 75, tip: TIPS[0] }, { own: 0, rented: 0, waiting: 0, tip: TIPS[1] }, { own: 50, rented: 25, waiting: 0, tip: TIPS[2] }],
+  bars: [
+    ...Array.from({ length: 93 }, () => null),
+    { ownBusy: 75, ownIdle: 0, rentedBusy: 25, rentedIdle: 0, waiting: 75, tip: TIPS[0] },
+    { ownBusy: 75, ownIdle: 0, rentedBusy: 25, rentedIdle: 0, waiting: 0, tip: TIPS[1] },
+    { ownBusy: 25, ownIdle: 50, rentedBusy: 0, rentedIdle: 25, waiting: 0, tip: TIPS[2] },
+  ],
   marks: ["+4", "+2", "0", "−2", "−4"],
   times: ["06:05", "08:05", "10:05", "12:05", "now"],
   rented: 1,
@@ -110,14 +115,15 @@ test("the Test balance tile has each time where its bar starts, and the design's
   });
 });
 
-test("the Test balance tile's bars go up for idle machines, the rented ones in a colour of their own on yours, and down for runs that wait, and each says its figures under the pointer", async () => {
+test("the Test balance tile's bars go up for the machines that are up, yours and on them the rented ones, each with the idle ones in a lighter colour, and down for runs that wait, and each says its figures under the pointer", async () => {
   const { see, answer } = await tile();
   await answer(says(CHART));
   const { ids } = see();
   /** Which way each bar with something in it goes, and its parts from the middle on: how high each is, its colour, and what it leaves free below and above that, so that the line at zero shows and the parts don't touch. */
   const parts = (id: string) => ids.get(id).kids.map((bar: any) => (bar.kids.length === 0 ? null : [bar.stacked, ...bar.kids.map((part: any) => [part.high, part.kids[0]?.fill, ...its(part, "padBottom", "padTop")])]));
   const none = Array.from({ length: 93 }, () => null);
-  assert.deepEqual(parts("balance-up"), [...none, null, null, ["up", ["50%", "dim", 1, null], ["25%", "accent", 1, null]]], "from the middle up");
+  const allBusy = ["up", ["75%", "#5a5342", 1, null], ["25%", "accent", 1, null]];
+  assert.deepEqual(parts("balance-up"), [...none, allBusy, allBusy, ["up", ["25%", "#5a5342", 1, null], ["50%", "dim", 1, null], ["25%", "#ffd787", 1, null]]], "from the middle up");
   assert.deepEqual(parts("balance-down"), [...none, ["down", ["75%", "blocked", null, 1]], null, null], "from the middle down");
   assert.equal(ids.get("balance-up").kids.at(-1).kids[0].kids[0].leastHigh, 1, "a part that is lower than what it leaves free still shows");
   assert.deepEqual(["balance-up", "balance-down"].map((id) => [ids.get(id).atTop, ids.get(id).high]), [[0, "50%"], ["50%", "50%"]]);
