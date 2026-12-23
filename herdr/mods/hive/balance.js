@@ -11,15 +11,16 @@
 // even number, and to 4 at least. How many machines had a run, how many were idle and
 // how many runs waited is an estimate in a bar, which is mostly so: balance-chart.js
 // has when it isn't. Over the chart is how many machines are rented, by the newest
-// line, and were on average, and for how long runs waited. Pointing at a bar says its
-// figures.
+// line, and were on average, for how long runs waited, and how many percent of the runs
+// were shards, or a dash when no line that counts the shards has a run. Pointing at a
+// bar says its figures.
 //
 // At the right end of the top row, in every state of the tile, is the switch between
-// the views, 30 m, 1 h, 2 h and 8 h. The average, the time that runs waited and the
-// words where there is no chart are of the time of the view that shows. A click on
-// another shows it at once, since each read gives them all. The choice is kept only
-// here, as v3-view.js keeps its own, so it lasts while Herdr runs, and 2 h shows when
-// it starts.
+// the views, 30 m, 1 h, 2 h and 8 h. The average, the time that runs waited, the share
+// of the shards and the words where there is no chart are of the time of the view that
+// shows. A click on another shows it at once, since each read gives them all. The choice
+// is kept only here, as v3-view.js keeps its own, so it lasts while Herdr runs, and 2 h
+// shows when it starts.
 //
 // At the right of the chart is the Scaler column: a dropdown that says the level at
 // which hive rents machines, over how many it rents at most or until when it holds. A
@@ -56,9 +57,10 @@ const PLOT = 108;
 const MARKS = 26;
 const MARKS_GAP = 6;
 const TEXT = 14;
-/** The colours of your own machines with a run and of the idle rented ones, which the theme has no key for. */
+/** The colours of your own machines with a run, of the idle rented ones and of the shards, which the theme has no key for. */
 const OWN_BUSY = "#5a5342";
 const RENTED_IDLE = "#ffd787";
+const SHARDS = "#5fafff";
 /** The width of the Scaler column, in which "Aggressive" fits beside the chevron, and the gap between the chart and it. */
 const SCALER = 110;
 const SCALER_GAP = 12;
@@ -180,21 +182,21 @@ export class BalanceTile {
 
 /** The moment at which the samples are drawn. */
 const SAMPLED = 1000 * MINUTE;
-/** That level and the chart of that view alone at SAMPLED, in the form in which `take` gives every view's, with a line for each bar for which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others. */
-function sampleOf(view, isKept, level) {
+/** That level and the chart of that view alone at SAMPLED, in the form in which `take` gives every view's, with a line for each bar for which `isKept`, counted back from now: machines that come and go, idle at times, with rented ones among them, and too few at others. Some of the runs are shards, or with `isOld` the lines don't say so. */
+function sampleOf(view, isKept, level, isOld = false) {
   const { period, count } = VIEWS[view];
-  const lines = Array.from({ length: count }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * period).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11 }));
+  const lines = Array.from({ length: count }, (_, i) => i).filter(isKept).map((i) => ({ time: new Date(SAMPLED - i * period).toISOString(), own: 3, rented: i % 7, running: i % 5, waiting: i % 11, ...(isOld ? {} : { shards: Math.min(i % 3, i % 5) }) }));
   return { [view]: balanceChart(lines, SAMPLED, view), level };
 }
 /** One sample, of `data` in that view, with `set` as how setting a level stands. */
 const sample = (t, name, view, data, set = AT_REST) => div().id(`balance-sample-${name}`).w(480).h(220).flex_none().child(tile(t, `balance-sample-${name}-tile`, view, data, set, () => {}));
-/** What `herdr-app check` draws, each with its view, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, one with gaps and a level for a while, two with few bars, while Max holds and with no level that can be read, no line at all, and lines that can't be read. Then with how setting a level stands, where that isn't as at first: while level.ts runs, and after it failed. Last a chart of the 2 hours, with few bars, since a full one is too much for the check, and no line in those while there is one in the 8. */
+/** What `herdr-app check` draws, each with its view, so that a mistake in any of the states fails it: before the first read, a full chart with a level that has no end, one with gaps and a level for a while, two with few bars, while Max holds and with no level that can be read, the second of lines that lack the shards, no line at all, and lines that can't be read. Then with how setting a level stands, where that isn't as at first: while level.ts runs, and after it failed. Last a chart of the 2 hours, with few bars, since a full one is too much for the check, and no line in those while there is one in the 8. */
 const SAMPLES = [
   ["2h", undefined],
   ["8h", sampleOf("8h", () => true, { level: "moderate", most: 8, ends: null })],
   ["8h", sampleOf("8h", (i) => i < 20 || i === 35 || i > 50, { level: "low", most: 5, ends: SAMPLED + 60 * MINUTE })],
   ["8h", sampleOf("8h", (i) => i < 5, { level: "max", most: 32, ends: SAMPLED + 120 * MINUTE })],
-  ["8h", sampleOf("8h", (i) => i < 5, null)],
+  ["8h", sampleOf("8h", (i) => i < 5, null, true)],
   ["8h", null],
   ["2h", { problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" }],
   ["8h", sampleOf("8h", (i) => i < 5, { level: "moderate", most: 8, ends: null }), { busy: true, why: null }],
@@ -235,15 +237,16 @@ function viewSwitch(t, id, shown) {
   }));
 }
 
-/** The two figures over the chart, each with its words under it. */
-function figures(t, view, { rented, mean, waited }) {
+/** The three figures over the chart, each with its words under it. */
+function figures(t, view, { rented, mean, waited, inShards }) {
   const number = (text, color) => div().flex_none().text_color(color).child(text);
   const figure = (words, ...numbers) => v_flex().flex_none().gap(1)
     .child(h_flex().gap(5).font_family(MONO).font_semibold().text_size(18).line_height(1).children(numbers))
     .child(div().text_size(11).child(words));
   return h_flex().gap(20).items_end()
     .child(figure(`rented · ${VIEWS[view].word} avg`, number(String(rented), t.foreground), number(`/ ${mean}`, t.dim)))
-    .child(figure("runs spent waiting", number(`${waited} min`, t.blocked)));
+    .child(figure("runs spent waiting", number(`${waited} min`, t.blocked)))
+    .child(figure("in shards", number(inShards === null ? "–" : `${inShards}%`, SHARDS)));
 }
 
 /** The bars over their lines, with the marks at the left and the times below. It has no label for screen readers, as the design has, since Herdr's elements take none. */

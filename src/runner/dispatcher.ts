@@ -962,6 +962,7 @@ function openDesk(queue: Queue, on: Told, record: Recorder, hold: number, lease:
       own: machines.filter(({ name, isRented }) => !isRented && !isOff(name)).length,
       rented: machines.filter(({ isRented }) => isRented).length,
       running: takes.size,
+      shards: [...takes.values()].filter(({ run }) => (runs.get(run)?.shard ?? "") !== "").length,
       waiting: [...wholes(false)].filter((whole) => !begun.has(whole)).length,
     };
   };

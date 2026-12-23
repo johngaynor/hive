@@ -1,6 +1,7 @@
 // How many machines and runs the dispatcher has, a line for each minute that it
 // runs, in ~/.hive/dispatcher/load.jsonl, such as
-// {"time":"2026-12-22T14:15:00.000Z","own":4,"rented":6,"running":6,"waiting":3}.
+// {"time":"2026-12-22T14:15:00.000Z","own":4,"rented":6,"running":6,"shards":2,"waiting":3}.
+// A line from before hive counted the shards has no `shards`.
 // Only the dispatcher writes the file, and it keeps the last 30 days of it.
 // The tiles Test balance and Scaling trends of hive-v3 in Herdr draw their charts
 // from it.
@@ -21,19 +22,26 @@ export interface Counts {
   rented: number;
   /** The runs that a machine has. Each shard is one. */
   running: number;
+  /** How many of those runs are a shard, of all the tests or of some areas. */
+  shards: number;
   /** The runs that wait. One in shards counts once, and only while no machine has any of its shards. */
   waiting: number;
 }
 
-export interface Load extends Counts {
+export interface Load extends Omit<Counts, "shards"> {
   /** When it was so, in UTC. */
   time: string;
+  /** As in Counts. A line from before hive counted the shards lacks it. */
+  shards?: number;
 }
 
+/** The figures that every line has. */
 const FIGURES = ["own", "rented", "running", "waiting"] as const;
 
+const isCount = (figure: unknown) => Number.isInteger(figure) && (figure as number) >= 0;
+
 function isLoad(line: Partial<Load> | null): line is Load {
-  return typeof line?.time === "string" && !Number.isNaN(Date.parse(line.time)) && FIGURES.every((figure) => Number.isInteger(line[figure]) && line[figure]! >= 0);
+  return typeof line?.time === "string" && !Number.isNaN(Date.parse(line.time)) && FIGURES.every((figure) => isCount(line[figure])) && (line.shards === undefined || isCount(line.shards));
 }
 
 const minuteOf = (time: number) => Math.floor(time / MINUTE);
@@ -74,8 +82,8 @@ export function openLoads(says: (text: string) => void): (now: number, count: ()
     dropDaily(now);
     if (minute <= newest && minutesKept().includes(minute)) return;
     const file = dispatcherFile("load.jsonl");
-    const { own, rented, running, waiting } = count();
-    const line: Load = { time: new Date(now).toISOString(), own, rented, running, waiting };
+    const { own, rented, running, shards, waiting } = count();
+    const line: Load = { time: new Date(now).toISOString(), own, rented, running, shards, waiting };
     try {
       writeOwn(file, `${JSON.stringify(line)}\n`, "a");
       newest = Math.max(newest, minute);
