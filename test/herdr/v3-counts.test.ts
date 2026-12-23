@@ -76,7 +76,7 @@ const CARDS = [
 /** Each row is how many runs wait, whether the bar shows, and the words of the count of the tests. */
 const WAITS: [waiting: number, bar: boolean, words: string][] = [[0, true, "tests"], [1, false, "tests, 1 waits"], [3, true, "tests, 3 wait"]];
 for (const [waiting, bar, words] of WAITS) {
-  test(`in hive-v3, with ${waiting} waiting and the bar ${bar ? "on" : "off"}, the head row has the figures of the tiles Needs you and Test runs and of the Usage widget at Regular, and ends the tests' with "${words}"`, async () => {
+  test(`in hive-v3, with ${waiting} waiting and the bar ${bar ? "on" : "off"}, the head row has the figures of the tiles Needs you and Test runs and that of the picked account in the Usage widget, and ends the tests' with "${words}"`, async () => {
     const { draw } = await v3(
       { "hive-bar": bar, "hive-bar-size": "regular", "hive-answers": { q2: "Yes" }, "hive-usage-pick": "b@acme.test" },
       { "cards.ts": [cardsOf(CARDS)], "tests.ts": [testsOf(waiting, "idle", "busy", "busy", "off", "unreachable", "idle", "idle")], "limits.ts": [limitsOf(account("me@acme.test", 9), account("b@acme.test", 56))] },
@@ -89,7 +89,7 @@ for (const [waiting, bar, words] of WAITS) {
     assert.equal(needs![0]!.color, "blocked");
     const [running, machines] = drawn(draw("test-runs").ids.get("runs-head")).texts.slice(1);
     assert.equal(tests![0]!.text, `${running!.text}${machines!.text}`);
-    assert.equal(weekly![0]!.text, drawn(draw("bar").ids.get("bar-usage-weekly")).texts[1]!.text);
+    assert.equal(weekly![0]!.text, drawn(draw("bar").ids.get("bar-usage-1-figure")).texts[0]!.text);
 
     assert.deepEqual([working, tests, weekly].map((texts) => texts![0]!.color), ["accent", "foreground", "foreground"]);
     for (const name of NAMES) {
