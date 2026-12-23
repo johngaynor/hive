@@ -10,3 +10,4 @@ The kinds of fault that recur in hive. The review step reads this file from the 
 - Each state of what a change reads, such as a service that is off, a file or folder that can't be read, or a link to somewhere else, has its own path and message, and a test row. From #335, #355 and #418.
 - Text that a change adds to the README or a doc in `docs/`, a `CLAUDE.md`, a prompt or a comment says only what the code does, and names for the agents to run only commands that their guard allows. From #352, #412 and #433.
 - A test waits for the very state that it then acts on or checks, not for an earlier sign of it such as a printed line, a logged line or a saved file. From #490, #554, #562 and #574.
+- A test fails when the behaviour that its name gives is broken: its data tells right from wrong, such as figures that differ and aren't 0, and it checks the result itself. From #655, #673, #675, #678 and #680.
