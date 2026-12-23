@@ -12,14 +12,12 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layouts hive and hive-v2 have this mod twenty-one times, and Herdr shows it once more as the settings dialog,
+// The layout hive has this mod twenty times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space, how hive's agents
-// are billed, whether the keys for both are set, and the layout: for the word, the Agents section, which agents.js draws, the section of
+// are billed, and whether the keys for both are set: for the word, the Agents section, which agents.js draws, the section of
 // Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Services section, which services.js draws, the
-// Usage section, which limits.js draws, the Work block, which work.js draws in
-// place of those three sections while the layout is
-// Work, and which layout.js has the word's view apply as Herdr starts, the Dashboard, which dashboard.js draws, the Space tab, which space.js draws, the All spaces
+// Usage section, which limits.js draws, the Dashboard, which dashboard.js draws, the Space tab, which space.js draws, the All spaces
 // view, which all-spaces.js draws, the Routines tab, which
 // routineview.js draws, the Services tab, which
 // services-tab.js draws, the pixel hive, which
@@ -32,10 +30,7 @@
 //
 // In Vibe, Chat is alone in the middle column, beside the sidebar. A column at the
 // far right has Agents over the section that shows Dependencies or Issues, picked by
-// its two pills, each with a search box of its own. Work and V2 hide both columns.
-//
-// The layout hive-v2 has Work's body, with the terminals only, beside Vibe's
-// sidebar, as layout.js says.
+// its two pills, each with a search box of its own.
 //
 // The layout hive-v3 has no sidebar, and so no word. The word's view is there as
 // the part `reader`, the 80 pixels at the left of the head row that are left free
@@ -43,7 +38,9 @@
 // sidebar, and draws only the row's background. It also reads the limits of the
 // Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
 // settings and the bar. The part `tile` is a tile there
-// that has only its title for now, which tile.js draws.
+// that has only its title for now, which tile.js draws. The part `test-runs` is the
+// tile Test runs, which runs-tile.js draws, and `mac` is the tile This Mac, which
+// mac-tile.js draws and reads for.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -56,11 +53,13 @@ import { Dashboard } from "./dashboard.js";
 import { FactoriesView } from "./factories.js";
 import { IssuesSection } from "./issues-section.js";
 import { LimitsSection } from "./limits.js";
+import { MacTile } from "./mac-tile.js";
 import { MachinesView } from "./machines.js";
 import { PixelHive, togglePixel } from "./pixel.js";
 import { RentedView } from "./rented.js";
 import { RoutinesView } from "./routineview.js";
 import { RunsView } from "./runs.js";
+import { RunsTile } from "./runs-tile.js";
 import { tell } from "./seen.js";
 import { ServicesSection } from "./services.js";
 import { ServicesView } from "./services-tab.js";
@@ -71,10 +70,8 @@ import { TestsSection, machines, waiting } from "./tests.js";
 import { Tile } from "./tile.js";
 import { LIMITS_MS, UsageReads, tellUsage } from "./usage.js";
 import { ViewsHead } from "./views.js";
-import { WorkSection } from "./work.js";
 import { checkedSamples } from "./samples.js"; // After the files it draws, so that they load in the order above.
 import { applyLayout, isV3 } from "./layout.js";
-import { openTerminals } from "./terminals.js";
 import { GAP, SIDE, TOP, WORD, lineOf, pixelsOf, rectanglesOf } from "./wordmark.js";
 
 const READ_MS = 5000;
@@ -88,7 +85,6 @@ const SECTIONS = {
   tests: (cx) => new TestsSection(cx),
   services: () => new ServicesSection(),
   limits: (cx) => new LimitsSection(cx),
-  work: (cx) => new WorkSection(cx),
   chat: (cx) => new ChatHead(cx),
   "no-chat": () => new NoChat(),
   dashboard: (cx) => new Dashboard(cx),
@@ -105,6 +101,8 @@ const SECTIONS = {
   settings: (cx) => new Settings(cx),
   bar: (cx) => new BarSection(cx),
   tile: () => new Tile(props().title),
+  "test-runs": (cx) => new RunsTile(cx),
+  mac: (cx) => new MacTile(cx),
 };
 
 /** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */
@@ -161,8 +159,8 @@ export default class Hive extends View {
       this.spaceTab = new SpaceView(cx); // `space` is the Herdr space that was last looked at.
       return;
     }
-    applyLayout(); // The one that was chosen, which Herdr kept over a restart.
-    applyBar(); // The same of the bar along the bottom.
+    applyLayout(); // Only for what an older hive hid.
+    applyBar(); // As the settings chose it, which Herdr kept over a restart.
     cx.timer.every(READ_MS, (cx) => this.look(cx));
     this.look(cx);
     if (!this.wordless) return;
@@ -174,7 +172,6 @@ export default class Hive extends View {
 
   /** Reads the repo's cards and watch, and this computer's dispatcher and notifier, and tells the other sections. */
   look(cx) {
-    openTerminals(); // In Work, even while the window is hidden or a read still runs.
     const hidden = this.told !== "" && window()?.visible === false; // The first look is never put off.
     if (this.busy || hidden) return;
     this.busy = true;

@@ -1,9 +1,9 @@
 // The bar along the bottom of the whole window, under the sidebar and the body,
-// in the layouts hive and hive-v2, and under the tiles in hive-v3. It is off until
+// in the layout hive, and under the tiles in hive-v3. It is off until
 // the settings' Bottom bar section switches it on, and its size and its widgets are chosen there too,
 // each widget with a switch of its own. All are one choice for this computer,
 // whatever space you are in, and Herdr keeps them when it restarts. The word's
-// view applies the bar once as Herdr starts, as it does the layout of layout.js,
+// view applies the bar once as Herdr starts, as it does applyLayout of layout.js,
 // and a click in the settings applies it at once.
 //
 // The layout has it as the hidden block hive-bar, 30 pixels high, which is shown,
@@ -23,17 +23,15 @@
 // services.js's ServicesSwitch works.
 //
 // Machines has each machine, this computer first, with its CPU / memory, each
-// figure coloured by its level as the Work sidebar's cell colours it. At Thin each
+// figure coloured by its level, as cells.js works it out. At Thin each
 // has a square in the colour of its CPU and a short name. At Regular each has
 // its name, a chart of its last readings and how far its test run has got, and
 // after them how many runs wait. How the machines stand is from what tests.js
-// shares, which the Tests section or the Work block reads. The layout hive-v3 has
-// neither, so there the bar has tests.js read it every two seconds, only while it
-// shows Machines and the window can be seen. How busy they are the
+// shares, which the Tests section reads, or in hive-v3, which has
+// none, the tile Test runs. How busy they are the
 // bar reads itself, only while it shows Machines and the window can be seen: this
-// computer with reading.ts every two seconds, but in Work, where the Work block
-// reads it and shares that for the bar, and the other machines over SSH, with
-// macs.ts, every five seconds, in every layout, since nothing else asks them.
+// computer with reading.ts every two seconds, and the other machines over SSH, with
+// macs.ts, every five seconds, in both layouts, since nothing else asks them.
 //
 // Wi-Fi is this Mac's, which wifi-reads.js reads with wifi.ts every five seconds,
 // only while the bar shows the widget and the window can be seen. Each time it
@@ -50,7 +48,7 @@
 // why it measured nothing. The latency is orange when it is far above its usual,
 // and red, with what was lost written beside it, when packets were lost, or
 // "no answer" when none came back. With no rate, it says why in place of the
-// link and its latency, as Work's cell does. When the Mac's traffic goes over
+// link and its latency. When the Mac's traffic goes over
 // Ethernet, the widget shows that link in place of the Wi-Fi, with the Ethernet
 // icon: "Ethernet" and the latency at Thin, and at Regular "Ethernet" under the
 // rate and the latency, in the signal's place. At Regular, on Wi-Fi and Ethernet
@@ -64,9 +62,8 @@
 // picked in the settings or else the first, as usage.js shares them. At Thin it
 // is "Weekly 56% · Mon 6am". At Regular it is a line with a meter filled to it,
 // which ends with when the week starts again. With no figures it says why, as
-// the Usage section does. Where no Usage
-// section reads the limits, as in Work, where it is hidden, and in a layout
-// that has none, the bar reads limits.ts itself while Usage shows, every 2
+// the Usage section does. In a layout with no Usage section to read the
+// limits, the bar reads limits.ts itself while Usage shows, every 2
 // minutes as that section does, and at once when that becomes its job, and
 // shares what it read through usage.js. But in hive-v3 the block at the left of
 // the head row reads them, whether or not the bar shows, since the settings
@@ -77,15 +74,15 @@ import { appHome, checking, exec, layout, run, setShared, shared, window } from 
 import { HERE, KEPT, cellsOf, short } from "./cells.js";
 import { find } from "./chat.js";
 import { fill, ink } from "./grid.js";
-import { isV3, isWork } from "./layout.js";
+import { isV3 } from "./layout.js";
 import { seen } from "./seen.js";
 import { ServicesSwitch } from "./services.js";
-import { askMacs, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readTests, readings, tellHereReadings, waiting } from "./tests.js";
+import { askMacs, dropHereReading, dropReadings, here, hereName, hereReadings, machines, readings, tellHereReadings, waiting } from "./tests.js";
 import { LIMITS_MS, UsageReads, noteOf, picked, row, shown, tellUsage, usage } from "./usage.js";
 import { lookedAgo } from "./watching.js";
 import { WifiReads, linkedOf, pingsText, speedText, trafficText, wifiText, wifiTip } from "./wifi-reads.js";
 
-/** How often the bar reads this computer, as the Work block does, and asks the others. */
+/** How often the bar reads this computer, and asks the others. */
 const HERE_MS = 2000;
 const ASK_MS = 5000;
 
@@ -96,7 +93,7 @@ const OFF = "hive-bar-off";
 const SIZE = "hive-bar-size";
 /** The bar's block in the layouts. */
 const BLOCK = "hive-bar";
-/** How often the Wi-Fi is read while the widget shows, as Work's cell reads it. */
+/** How often the Wi-Fi is read while the widget shows. */
 const WIFI_MS = 5000;
 /** What the Wi-Fi widget says at Regular before any test. */
 const IDLE = "click to test";
@@ -127,7 +124,7 @@ export function widgetsOff() {
 }
 
 /** Whether the bar shows the Machines widget: while it is on, with Machines not switched off. */
-export function showsMachines() {
+function showsMachines() {
   return barOn() && !widgetsOff().includes("machines");
 }
 
@@ -164,11 +161,10 @@ export function applyBar() {
   if (on && barSize() !== "thin") run("layout.resize", { id: BLOCK, px: SIZES[barSize()].px });
 }
 
-/** Whether the bar reads the limits itself: while it shows Usage, and no Usage section reads them, since the layout has none, or hides it, as Work does. Not in hive-v3, where the block at the left of the head row reads them. */
+/** Whether the bar reads the limits itself: while it shows Usage, and no Usage section reads them, since the layout has none. Not in hive-v3, where the block at the left of the head row reads them. */
 function readsUsage() {
   if (isV3() || !barOn() || widgetsOff().includes("usage")) return false;
-  const section = find(layout(), "hive-limits");
-  return section === null || section.hidden === true;
+  return find(layout(), "hive-limits") === null;
 }
 
 export class BarSection {
@@ -177,11 +173,10 @@ export class BarSection {
   wifi = new WifiReads();
   /** The reads of the limits, while the bar is the one to read them. */
   limits = new UsageReads();
-  /** This computer's readings, while the bar reads them itself for Machines, and whether a read is running, how the machines stand is being read, or the other machines are being asked. */
+  /** This computer's readings, while the bar reads them itself for Machines, and whether a read is running, or the other machines are being asked. */
   history = [];
   now = null;
   hereBusy = false;
-  testsBusy = false;
   asking = false;
 
   constructor(cx) {
@@ -219,11 +214,10 @@ export class BarSection {
     return showsMachines() && window()?.visible !== false;
   }
 
-  /** This computer, but in Work, where the Work block reads it. While the bar doesn't read for Machines, what was shared goes too, whichever read it. */
+  /** This computer. While the bar doesn't read for Machines, what was shared goes too. */
   readHere(cx) {
-    this.readStands(cx);
-    if (!this.readsMachines()) dropHereReading();
-    if (!this.readsMachines() || isWork()) {
+    if (!this.readsMachines()) {
+      dropHereReading();
       this.now = null; // What it read before the pause would pass for the one now when reads start again.
       return;
     }
@@ -245,20 +239,7 @@ export class BarSection {
     });
   }
 
-  /** How the machines stand, but only in hive-v3, which has neither the Tests section nor the Work block to read it. */
-  readStands(cx) {
-    if (!isV3() || !this.readsMachines() || this.testsBusy) return;
-    this.testsBusy = true;
-    cx.spawn(async () => {
-      try {
-        await readTests(); // It shares what it read, which has every part of Herdr drawn again.
-      } finally {
-        this.testsBusy = false;
-      }
-    });
-  }
-
-  /** The other machines, in every layout, since nothing else asks them. */
+  /** The other machines, in both layouts, since nothing else asks them. */
   ask(cx) {
     if (!this.readsMachines()) {
       dropReadings(); // As readHere does for this computer.
@@ -478,7 +459,7 @@ const BAR = 3;
 const CHART_W = 48;
 const FITS = Math.floor((CHART_W + 1) / (BAR + 1));
 
-/** A machine's last readings, as the chart of the Work sidebar's cell has them, the newest at the right. */
+/** A machine's last readings, the newest at the right. */
 function chart(t, cell, i) {
   return h_flex().id(`bar-machine-${i}-chart`).flex_none().w(CHART_W).h(30).overflow_hidden().items_end().justify_end().gap(1).rounded(3).bg(t.surface)
     .children(cell.bars.slice(-FITS).map(({ percent, level }) => div().flex_none().w(BAR).h(`${percent}%`).bg(fill(t, level)).opacity(level === "off" ? 0.5 : 1)));
@@ -538,7 +519,7 @@ const WIFI_SAMPLES = [null, { rate: 866, signal: -52, noise: -94 }, { ethernet: 
 /** The router's usual latency, and the answered latencies to it before, which every sample with a latency has. */
 const ROUTER = { ms: 2.8, lost: 0 };
 const ROUTER_HISTORY = [2.7, 2.9, 2.8];
-/** Each state of the latencies to the router and the internet, with the answered latencies before each: usual, which every other sample has, not read yet, high, with loss, with no answer, and failed. The bar draws only the internet's, so the router's states, which are in its tooltip alone, draw nothing new, and Work's cell draws them. */
+/** Each state of the latencies to the router and the internet, with the answered latencies before each: usual, which every other sample has, not read yet, high, with loss, with no answer, and failed. The bar draws only the internet's, so the router's states, which are in its tooltip alone, draw nothing new. */
 const ping = (internet, history) => ({ latency: { router: ROUTER, internet }, history, routerHistory: ROUTER_HISTORY });
 const LATENCY_SAMPLES = [
   ping({ ms: 18.4, lost: 0 }, [17, 19, 18.4]),

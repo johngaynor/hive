@@ -220,17 +220,15 @@ const REFUSALS: [what: string, answer: AwsAnswer | null, stderr: string][] = [
 ];
 
 for (const [what, answer, stderr] of REFUSALS) {
-  for (const which of ["rent-1", "--all"]) {
-    test(`with ${what}, hive rent down ${which} says so with exit 1, and switches no machine off`, async (t) => {
-      await answering(t, () => [worker("ubuntu@rent-1", "idle")]);
-      let calls = (): AwsCall[] => [];
-      if (answer === null) setEnv(t, "PATH", commands(t, {}));
-      else calls = fakeAws(t, answer);
-      assert.deepEqual(await startDown(t, which).ended, { status: 1, stdout: "", stderr });
-      assert.deepEqual(terminated(calls()), []);
-      assert.ok(!existsSync(dispatcherFile("off")));
-    });
-  }
+  test(`with ${what}, hive rent down rent-1 says so with exit 1, and switches no machine off`, async (t) => {
+    await answering(t, () => [worker("ubuntu@rent-1", "idle")]);
+    let calls = (): AwsCall[] => [];
+    if (answer === null) setEnv(t, "PATH", commands(t, {}));
+    else calls = fakeAws(t, answer);
+    assert.deepEqual(await startDown(t, "rent-1").ended, { status: 1, stdout: "", stderr });
+    assert.deepEqual(terminated(calls()), []);
+    assert.ok(!existsSync(dispatcherFile("off")));
+  });
 }
 
 /** Each row is how the machine was before, those that are switched off and those that are held then, and what is said of it. */

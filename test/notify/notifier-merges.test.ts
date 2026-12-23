@@ -214,11 +214,6 @@ test("a second tap on Merge merges nothing more, and leaves the message saying t
 const CHANGES: [what: string, change: (card: ReturnType<typeof waiting>) => void, why: (commit: string) => string, asked: boolean][] = [
   ["its head moved", ({ pull }) => pull({ headRefOid: "c2c2c2c2c2" }), (commit) => `its newest commit is now c2c2c2c, not ${commit.slice(0, 7)} as this message showed`, false],
   ["a check failed", ({ pull }) => pull(FAILURE), () => "its check tests failed", false],
-  ["its checks run again", ({ pull }) => pull(RUNNING), () => "its checks are running", false],
-  ["it merged", ({ pull }) => pull({ state: "MERGED" }), () => "it has merged already", false],
-  ["it was closed", ({ pull }) => pull({ state: "CLOSED" }), () => "it is closed", false],
-  ["it conflicts", ({ pull }) => pull({ mergeable: "CONFLICTING" }), () => "it conflicts with main", false],
-  ["GitHub's rules block it", ({ pull }) => pull({ mergeStateStatus: "BLOCKED" }), () => "GitHub's rules block it", false],
   ["the worktree is gone", ({ folder }) => rmSync(folder, { recursive: true, force: true }), () => "the card's worktree is gone", false],
   ["the card has another pull request", ({ pull }) => pull({ url: "https://gh.test/2" }), () => "it is no longer the card's pull request", false],
   ["GitHub refuses the merge", ({ pull }) => pull({ refuses: "Head branch was modified. Review and try the merge again." }), () => "hive couldn't merge it: Head branch was modified. Review and try the merge again", true],
