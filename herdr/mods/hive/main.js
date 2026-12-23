@@ -12,19 +12,18 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout hive has this mod nineteen times, and Herdr shows it once more as the settings dialog,
+// The layout hive has this mod eighteen times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space, how hive's agents
 // are billed, and whether the keys for both are set: for the word, the Agents section, which agents.js draws, the section of
 // Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,
 // which tests.js draws, the Services section, which services.js draws, the
 // Usage section, which limits.js draws, the Dashboard, which dashboard.js draws, the Space tab, which space.js draws, the All spaces
 // view, which all-spaces.js draws, the Routines tab, which
-// routineview.js draws, the Services tab, which
-// services-tab.js draws, the pixel hive, which
+// routineview.js draws, the pixel hive, which
 // pixel.js draws, the Machines tab, which
 // machines.js draws, the Rented tab, which rented.js draws, the Factories tab, which
-// factories.js draws, and the row of tabs and icons that switches between those nine and your terminals, which views.js draws.
-// The Dashboard, Space, Services and Rented have a word there, the All spaces view has nothing there, and the others an icon.
+// factories.js draws, and the row of tabs and icons that switches between those eight and your terminals, which views.js draws.
+// The Dashboard, Space and Rented have a word there, the All spaces view has nothing there, and the others an icon.
 // Under the sidebar and the body is the bar along the bottom, which bar.js draws, and which
 // the word's view also applies as Herdr starts, shown or hidden, as the settings chose.
 //
@@ -77,7 +76,6 @@ import { RunsTile } from "./runs-tile.js";
 import { ScalingTile } from "./scaling-tile.js";
 import { tell } from "./seen.js";
 import { ServicesSection } from "./services.js";
-import { ServicesView } from "./services-tab.js";
 import { ServicesTile } from "./services-tile.js";
 import { Settings } from "./settings.js";
 import { SpaceView } from "./space.js";
@@ -107,7 +105,6 @@ const SECTIONS = {
   space: (cx) => new SpaceView(cx),
   "all-spaces": (cx) => new AllSpacesView(cx),
   routines: () => new RoutinesView(),
-  "services-tab": (cx) => new ServicesView(cx),
   pixel: () => new PixelHive(),
   machines: (cx) => new MachinesView(cx),
   rented: (cx) => new RentedView(cx),

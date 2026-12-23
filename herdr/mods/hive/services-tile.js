@@ -18,7 +18,6 @@ import { pill } from "./agents.js";
 import { MONO } from "./issues.js";
 import { seen } from "./seen.js";
 import { DISPATCHER, NOTIFIER, ServicesSwitch, WATCH } from "./services.js";
-import { didOf } from "./services-tab.js";
 import { small, statusIcon } from "./switch.js";
 import { frame } from "./tile.js";
 import { NO_REPO } from "./watching.js";
@@ -51,6 +50,15 @@ export class ServicesTile {
 /** What there is to list of what the panel last read: the lines, as didOf gives them, and why for each service of which they can't be read. */
 function listOf(at) {
   return { did: didOf(at), unread: unreadOf(at) };
+}
+
+/** What the watches and the dispatcher did, the newest first, each line with the icon of its service and whether that runs. Either has none before the first look, when it can't be read, and from an older cards.ts. In the folder of a space with several repos, `space` has the lines of all their watches, each with its `repo`, whose own watch counts, and one that can't be read counts as none. */
+function didOf({ watch, watches, did: space, dispatcher }) {
+  const of = (service, icon) => (service?.did ?? []).map((line) => ({ ...line, icon, runs: service.running !== null }));
+  const watched = (watches ?? []).filter(({ running }) => running === true).map(({ name }) => name);
+  const eye = space ? space.map((line) => ({ ...line, icon: "eye", runs: watched.includes(line.repo) })) : of(watch, "eye");
+  // The sort keeps the order of lines from the same time, and ISO times sort as words do.
+  return [...eye, ...of(dispatcher, "queue")].sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
 }
 
 /** Why what a service did can't be read, for each of which it can't, with the service's icon. It is `calm`, as the watch's icon is then, when the space is on another computer, and when there is no repo whose watch to read, for which `noRepo` says why. A space with several repos has that too, but its watches are read. An older cards.ts gives no `didProblem`. */

@@ -24,7 +24,6 @@ import { acrossSamples as routinesAcrossSamples, samples as routinesSamples } fr
 import { samples as runsTileSamples } from "./runs-tile.js";
 import { samples as scalingTileSamples } from "./scaling-tile.js";
 import { samples as servicesSamples } from "./services.js";
-import { samples as servicesTabSamples } from "./services-tab.js";
 import { samples as servicesTileSamples } from "./services-tile.js";
 import { samples as spaceMenuSamples } from "./space-menu.js";
 import { samples as testsSamples } from "./tests.js";
@@ -51,7 +50,6 @@ export const GROUPS = {
   "all-spaces": allSpacesSamples,
   routines: routinesSamples,
   "routines-across": routinesAcrossSamples,
-  "services-tab": servicesTabSamples,
   "services-tile": servicesTileSamples,
   machines: machinesSamples,
   rented: rentedSamples,
