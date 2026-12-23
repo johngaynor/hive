@@ -53,6 +53,11 @@
 # file can't be read. Anywhere else, the mark changes nothing. When the sandbox
 # can't start otherwise, the machine can't take runs, and says why. A computer
 # without sandbox-exec, such as one with Linux, runs the tests with no sandbox.
+# On a rented machine whose image has a user for the tests, as rent/image.sh made
+# it and left a mark of, they run as that user, by sudo, in a folder outside the
+# home folder of this one, which they can't enter. When they can't run so, the
+# machine can't take runs, and says why: they never run as this user instead. The
+# tests of hive itself start workers, which are that user already, and need no sudo.
 # They never get GH_TOKEN, GITHUB_TOKEN or SSH_AUTH_SOCK, not even from a profile.
 # Nor, in the sandbox, can they connect to the ssh-agent's socket, though they find it.
 
@@ -81,6 +86,13 @@ sandbox=/usr/bin/sandbox-exec
 sealed=$book/sealed
 # How the tests are sandboxed: by this script, in the sandbox that it is in already, or not at all.
 sandboxing=
+# The mark that rent/image.sh leaves, which only root can write, with the name of the
+# tests' user, and the folder that it makes for their runs. The user is in $tester,
+# which is empty when the tests run as the user of this script.
+tester_mark=/etc/hive-tests-user
+tester_runs=/var/lib/hive-tests
+tester=
+turn= # Whether this run's turn has come, so that all that runs as $tester is its own.
 
 say() {
   echo "$name: $1" >&2
@@ -118,6 +130,40 @@ elsewhere() {
     $1 in ours && $3 != own { print $1 }'
 }
 
+# Runs the command $1 in the login shell that the tests get. sudo gives them none of
+# this script's environment, and passes on how it exits.
+login() {
+  if [ -n "$tester" ]; then
+    sudo -n -H -u "$tester" bash -lc "$1"
+  else
+    "${SHELL:-bash}" -lc "$1"
+  fi
+}
+
+# Stops all that runs as $tester, with TERM, and with KILL for what is still there 10
+# seconds later. root sends it, so that nothing of theirs can stop what stops them.
+# pgrep exits with 1 when it finds none.
+stop_tester() {
+  sudo -n pkill -TERM -U "$tester"
+  for _ in {1..100}; do
+    pgrep -U "$tester"
+    [ $? != 1 ] || return 0
+    sleep 0.1
+  done
+  for _ in {1..50}; do
+    sudo -n pkill -KILL -U "$tester"
+    sleep 0.1
+    pgrep -U "$tester"
+    [ $? != 1 ] || return 0
+  done
+}
+
+# Removes the folders of the run called $1. Only root can remove all that $tester made.
+clear_run() {
+  [ -z "$tester" ] || sudo -n rm -rf -- "$runs/$1"
+  rm -rf "${runs:?}/$1" "$books/$1"
+}
+
 finish() {
   trap "" TERM INT HUP
   set +u # Before the first job, there is no $!.
@@ -126,7 +172,10 @@ finish() {
   [ -z "$watcher" ] || kill -KILL -- "-$watcher"
   [ -z "$counter" ] || kill -KILL -- "-$counter"
   ours=
-  if [ -n "$testing" ]; then
+  if [ -n "$tester" ]; then
+    # Also when it is stopped as it unpacks, but not as it waits, when what runs is another run's.
+    [ -z "$turn" ] || stop_tester
+  elif [ -n "$testing" ]; then
     # At every end of the run, whether the tests passed, failed, were overdue or
     # were stopped, what has left for a group of its own goes too. The counter
     # has seen it, or its parent is still there, and this one more look finds
@@ -144,7 +193,7 @@ finish() {
     done
   fi
   [ -z "$job" ] || kill -KILL -- "-$job" $(elsewhere)
-  rm -rf "$own" "$book"
+  clear_run "$this_run"
 }
 
 # A process, by its id and when it started, since ids are used again.
@@ -161,7 +210,7 @@ ahead() {
     [ "$run" != "$book" ] || break
     [ -s "$run/holder" ] || continue
     by=$(cat "$run/holder")
-    if [ "$by" = "$(holder "${by%% *}")" ]; then count=$((count + 1)); else rm -rf "$run" "$runs/${run##*/}"; fi
+    if [ "$by" = "$(holder "${by%% *}")" ]; then count=$((count + 1)); else clear_run "${run##*/}"; fi
   done
   echo "$count"
 }
@@ -171,9 +220,20 @@ ahead() {
 # sandbox, and an earlier run's tests may have written a config that would have it run
 # a command of theirs, as core.fsmonitor or a hook in core.hooksPath, which --no-verify
 # doesn't skip. The tests themselves still get the config, so it isn't exported.
+# $tester does it in a folder of its own, which this user can't enter.
 unpack() {
   local size
-  read -r size <&4 && head -c "$size" <&4 | tar -xzf - &&
+  read -r size <&4 && head -c "$size" <&4 |
+    if [ -n "$tester" ]; then
+      sudo -n -H -u "$tester" bash -c "$(declare -f untar)"'; cd -- "$1" && untar' hive "$own/repo"
+    else
+      untar
+    fi
+}
+
+# Makes the repo of the tests in this folder, from the archive on stdin.
+untar() {
+  tar -xzf - &&
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q &&
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git add -Af &&
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c user.name=hive -c user.email=hive@localhost -c commit.gpgsign=false commit -q --no-verify -m "The checkout as it stood"
@@ -254,13 +314,15 @@ just_test() {
     sharding="TEST_SHARD=$shard"
   fi
   local command="exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK $sharding just test $areas"
-  if [ "$sandboxing" = own ]; then
+  if [ -n "$tester" ]; then
+    login "cd '$own/repo' && export HIVE_TESTS_REPORT='$report' && $command" 3<&- 4<&-
+  elif [ "$sandboxing" = own ]; then
     # Of the home folder, the tests can write only the run's own folder, with their checkout and report, and the caches.
     writable=$own
     sandbox_args
     HIVE_SANDBOX=$sealed "$sandbox" "${args[@]}" "${SHELL:-bash}" -lc "$command" 3<&- 4<&-
   else
-    "${SHELL:-bash}" -lc "$command" 3<&- 4<&-
+    login "$command" 3<&- 4<&-
   fi
   local code=$?
   times > "$book/times"
@@ -279,6 +341,24 @@ choose_sandbox() {
   sandbox_kind || fail "the sandbox for its tests can't start: $said"
 }
 
+# Has the tests run as the user that rent/image.sh made for them, where its mark is and
+# this is another user, or fails with why they can't. A Mac has its sandbox instead.
+choose_tester() {
+  local said cant="its tests can't run as the user that rent/image.sh made for them"
+  [ ! -e "$sandbox" ] && [ -e "$tester_mark" ] || return 0
+  said=$(cat "$tester_mark" 2>&1) || fail "$cant: $said"
+  [[ $said =~ ^[a-z_][a-z0-9_-]*$ ]] || fail "$cant: $tester_mark doesn't have the name of a user"
+  [ "$said" != "$(id -un)" ] || return 0
+  tester=$said
+  cd / # $tester may not be able to enter the folder that this was started in.
+  said=$(sudo -n -u "$tester" true 2>&1) || fail "$cant: ${said%%$'\n'*}"
+  [ -d "$tester_runs" ] && [ -w "$tester_runs" ] || fail "$cant: there is no folder $tester_runs that this user can write"
+  runs=$tester_runs
+  own=$runs/$this_run
+  sends="sudo -n -u $tester"
+  only=$(id -u "$tester" 2>&1) || fail "$cant: $only"
+}
+
 # Says what the tests run with here, in the last line that this prints, since the
 # shell's profile may print too: the first line of what each of these says of its
 # version, or that it isn't there. They run in the login shell that the tests run
@@ -286,15 +366,17 @@ choose_sandbox() {
 # or ', so that every login shell passes it on as it is.
 say_tools() {
   local each='one() { said=$("$@" 2> /dev/null) || said="no $1"; echo "$said" | head -n 1; }; echo "$(one uname -sr), $(one node --version), $(one just --version), $(one git --version)"'
-  "${SHELL:-bash}" -lc "exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK sh -c '$each'" 3<&-
+  login "exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK sh -c '$each'" 3<&-
 }
+
+choose_tester
 
 if [ "$what" = tools ]; then
   say_tools
   exit
 fi
 
-"${SHELL:-bash}" -lc "command -v just" > /dev/null 2>&1 || fail "just isn't installed, or isn't on the PATH of a login shell"
+login "command -v just" > /dev/null 2>&1 || fail "just isn't installed, or isn't on the PATH of a login shell"
 said=$(git --version 2>&1) || fail "git doesn't work: $said" # As after an update of macOS, which can take away its tools.
 choose_sandbox
 if [ "$what" = check ]; then
@@ -308,8 +390,19 @@ trap "stopped=yes; exit 143" TERM INT HUP
 # folders may have been there before, or been made by hand. A umask would do it too,
 # but the tests would get that. The run's own folders are new: one that is there
 # already, as tests could have made it in $runs, with a link in it, isn't used.
+# $tester goes through $runs and its run's folder, which it can't list or write, so
+# that it can't put a link or a pipe in place of its report. Its checkout's folder is
+# its own, and made only once no other run's tests are there to write in it.
 [ ! -d "$HOME/.hive" ] || chmod 700 "$HOME/.hive"
-mkdir -p "$runs" "$books" && chmod 700 "$runs" "$HOME/.hive" "$books" && mkdir "$book" "$own" "$own/repo" && holder $$ > "$book/holder" && mkfifo "$book/in" && : > "$sealed" && cd "$own/repo" || fail "couldn't make a folder in $runs"
+folders() {
+  mkdir -p "$runs" "$books" && chmod 700 "$HOME/.hive" "$books" && mkdir "$book" "$own" || return
+  if [ -n "$tester" ]; then
+    chmod 711 "$runs" "$own" && cd "$own"
+  else
+    chmod 700 "$runs" && mkdir "$own/repo" && cd "$own/repo"
+  fi
+}
+folders && holder $$ > "$book/holder" && mkfifo "$book/in" && : > "$sealed" || fail "couldn't make a folder in $runs"
 
 # Passes stdin on, so that its end is seen while nothing reads it. The pipe is
 # opened to write too, or this would wait until something does read it.
@@ -330,9 +423,15 @@ while count=$(ahead) && [ "$count" != 0 ]; do
   run sleep 1
 done
 
+if [ -n "$tester" ]; then
+  turn=yes
+  stop_tester > /dev/null 2>&1 # What a run whose worker was killed has left.
+  sudo -n install -d -o "$tester" -g "$tester" -m 700 "$own/repo" || fail "couldn't make a folder in $runs"
+fi
 run unpack > "$book/said" 2>&1 || fail "couldn't unpack the checkout: $(cat "$book/said")"
 report=$own/report
 : > "$report"
+[ -z "$tester" ] || chmod 666 "$report"
 start keep_counting
 counter=$!
 disown "$counter" # Or a newer bash says that it was killed, in what hive shows.

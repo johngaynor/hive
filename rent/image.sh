@@ -2,7 +2,7 @@
 # Gets a rented Ubuntu 24.04 machine at AWS, x86_64 or arm64, ready to become an
 # image, whose machines then run rent/boot.sh at each boot. Run it after
 # rent/setup.sh, from the same checkout, as a user who can use sudo and isn't
-# root. Safe to run twice.
+# root. Safe to run twice. It also makes the user that the tests run as there.
 #
 # It refuses a machine that holds a secret, since each machine made from the
 # image would have it. docs/rented-machines.md has the steps before and after it.
@@ -61,6 +61,27 @@ fi
 if ! command -v aws > /dev/null; then
   sudo snap install aws-cli --classic
 fi
+
+# The tests run as a user of their own, who can't use sudo or read the home folder
+# of this one, where the workers' token will be. The mark, which only root can
+# write, has src/runner/worker.sh run them so. It is there only once all of this holds.
+tests_user=hive-tests
+mark=/etc/hive-tests-user
+sudo rm -f "$mark"
+id -u "$tests_user" > /dev/null 2>&1 || sudo useradd --create-home --user-group --shell /bin/bash "$tests_user"
+sudo usermod --groups "" "$tests_user"
+chmod o= ~
+sudo install -d -o "$user" -m 711 /var/lib/hive-tests # Where the runs have their folders.
+# Or a test could have cron or at start something once its run has ended.
+for denies in /etc/cron.deny /etc/at.deny; do
+  sudo grep -qxF "$tests_user" "$denies" 2> /dev/null || sudo tee -a "$denies" <<< "$tests_user" > /dev/null
+done
+sudo -n -u "$tests_user" true
+if sudo -n -u "$tests_user" sudo -n true > /dev/null 2>&1; then
+  refuse "The tests' user $tests_user can use sudo on this machine, so tests could take it over. Look in /etc/sudoers and /etc/sudoers.d for what lets it, and run this again."
+fi
+sudo tee "$mark" <<< "$tests_user" > /dev/null
+sudo chmod 644 "$mark"
 
 # Or all machines made from the image would be the same one to Tailscale. Each makes a key of its own at its boot.
 sudo systemctl stop tailscaled
