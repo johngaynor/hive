@@ -82,11 +82,10 @@ aws iam create-instance-profile --instance-profile-name hive-rent
 aws iam add-role-to-instance-profile --instance-profile-name hive-rent --role-name hive-rent
 ```
 
-**The tests that run on such a machine can read these parameters too,** the OAuth client's secret or the auth key among them. Whoever has it can join machines of their own to your Tailscale.
+**The tests run as a user of their own there,** `hive-tests`, which [`rent/image.sh`](#the-user-that-the-tests-run-as) makes. That user can't use `sudo`, and can't read the workers' token in `~/.hive/dispatcher/token` or anything else in the home folder of the machine's own user. A firewall rule also keeps it from the address that hands out the machine's role, so the tests can't read these parameters while the rule is there. [After a reboot](#the-user-that-the-tests-run-as), it may not be there yet.
 
-**The tests run as a user of their own there,** `hive-tests`, which [`rent/image.sh`](#the-user-that-the-tests-run-as) makes. That user can't use `sudo`, and can't read the workers' token in `~/.hive/dispatcher/token` or anything else in the home folder of the machine's own user.
-
-- **A machine from an image that was made before the script did that** still runs its tests as its own user, who can use `sudo` with no password, so they can do anything on that machine. An update of hive doesn't change that. Make a new image, as below, and [a launch template](#make-an-image) that uses it.
+- **On a machine from an image that was made before `rent/boot.sh` set that rule, tests can still read these parameters,** the OAuth client's secret or the auth key among them. Whoever has it can join machines of their own to your Tailscale. So make a new image, as below.
+- **A machine from an image that was made before `rent/image.sh` made that user** still runs its tests as its own user, who can use `sudo` with no password, so they can do anything on that machine. An update of hive doesn't change that. Make a new image, as below, and [a launch template](#make-an-image) that uses it.
 - **The same goes for a machine that you set up by hand,** without `rent/image.sh`.
 
 **So have your access rules in Tailscale let `tag:rent` reach only the dispatcher's port on the dispatcher's computer,** and give an auth key that tag too when you make it. The port is 4483, unless `HIVE_DISPATCHER_PORT` says another. The second of these rules does that, and the first has your own machines reach everything, `tag:rent` among it, as for `ssh`:
@@ -108,7 +107,7 @@ aws iam add-role-to-instance-profile --instance-profile-name hive-rent --role-na
 ~/projects/hive/rent/image.sh
 ```
 
-The script installs Tailscale and the AWS CLI, makes [the user that the tests run as](#the-user-that-the-tests-run-as), and has `rent/boot.sh` run at each boot from then on. It refuses a machine that has the workers' token, is joined to Tailscale or has a worker, since an image would hold that too. It also removes the key by which Tailscale knows this machine, so that each machine from the image gets one of its own.
+The script installs Tailscale, the AWS CLI and, where it is missing, `iptables`, makes [the user that the tests run as](#the-user-that-the-tests-run-as), and has `rent/boot.sh` run at each boot from then on. It refuses a machine that has the workers' token, is joined to Tailscale or has a worker, since an image would hold that too. It also removes the key by which Tailscale knows this machine, so that each machine from the image gets one of its own.
 
 **Stop it, and make the image.** `create-image` prints the image's ID, which the commands after it need. The machine has done its work then, so terminate it:
 
@@ -120,7 +119,7 @@ aws ec2 wait image-available --image-ids <image>
 aws ec2 terminate-instances --instance-ids <instance>
 ```
 
-**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. Make a new one when a file in `rent/` has changed: at its first boot, a machine runs the `rent/boot.sh` that the image has, and one that is out of date may fail before it updates hive. The image stays good when anything else in hive changes, since that script updates it before the worker starts. A machine [ends itself](#when-a-machine-ends-itself) also when its image was made before there was a `rent/end.sh`, since the install of the worker sets it up at the first boot. If that boot fails before the install, nothing ends such a machine. Only a new image gives the tests [a user of their own](#the-user-that-the-tests-run-as) when the one that you have was made without it.
+**Each kind of processor needs an image of its own:** one made on an arm64 machine, such as a `c8g.2xlarge`, and one made on an x86_64 machine, such as a `c7i.2xlarge`. Each needs a launch template too. An image costs a little for its storage for as long as you keep it. Make a new one when a file in `rent/` has changed: at its first boot, a machine runs the `rent/boot.sh` that the image has, and one that is out of date may fail before it updates hive. The image stays good when anything else in hive changes, since that script updates it before the worker starts. A machine [ends itself](#when-a-machine-ends-itself) also when its image was made before there was a `rent/end.sh`, since the install of the worker sets it up at the first boot. If that boot fails before the install, nothing ends such a machine. Only a new image gives the tests [a user of their own](#the-user-that-the-tests-run-as) when the one that you have was made without it, and keeps them from the machine's role from the first boot on.
 
 **Make a launch template,** with a security group that lets nothing in but SSH from your own address:
 
@@ -148,7 +147,7 @@ aws ec2 create-launch-template-version --launch-template-name hive-rent-arm64 --
 aws ec2 modify-launch-template --launch-template-name hive-rent-arm64 --default-version <new version>
 ```
 
-**Launch a machine.** `hive rent up` does [all of this](#rent-and-give-back-with-hive) with one command. By hand, its name has to be `rent-` and a number from 1, and no other machine that is up may have it. First give it [its tier](#put-it-in-a-higher-tier) and [its price](tests.md#what-rented-machines-cost), since it takes runs as soon as it is up. The `Name` tag has to be in the launch itself: a machine that boots without one starts no worker. The tag `hive-rent=yes` is what [`hive rent`](#rent-and-give-back-with-hive) finds the machine by.
+**Launch a machine.** `hive rent up` does [all of this](#rent-and-give-back-with-hive) with one command. By hand, its name has to be `rent-` and a number from 1, and no other machine that is up may have it. First give it [its tier](#put-it-in-a-higher-tier) and [its price](tests.md#what-rented-machines-cost), since it takes runs as soon as it is up. Take a name that has no price yet in `hive machine price` and that Herdr doesn't show as unreachable, and launch the machine within 10 minutes of setting its price. Otherwise the dispatcher may [take its tier and its price away again](#what-hive-keeps-for-a-name) before it is up. The `Name` tag has to be in the launch itself: a machine that boots without one starts no worker. The tag `hive-rent=yes` is what [`hive rent`](#rent-and-give-back-with-hive) finds the machine by.
 
 ```sh
 hive machine tier ubuntu@rent-1 4
@@ -166,6 +165,9 @@ aws ec2 run-instances --launch-template LaunchTemplateName=hive-rent-arm64 --tag
 - **The runs have their folders in `/var/lib/hive-tests`,** not in `~/hive-tests`. In a run's folder, the tests own only the checkout. They can add to their report beside it, but can't put a link in its place.
 - **They get the environment of a login shell that reads only the system's profile,** and none of the worker's. Tests can write a profile in the home folder of `hive-tests`, so the shells that the worker starts as that user don't read it.
 - **When a run ends or is stopped, all that `hive-tests` still runs is stopped,** and the run's folder goes. When something can't be stopped, such as what starts new processes faster than they can be killed, the run says so. The next run stops it first, and when it can't, doesn't start and says why.
+- **A firewall rule keeps the user from `169.254.169.254`,** where AWS hands out [the machine's role](#make-an-image). `rent/boot.sh` sets it at each boot, since a reboot takes it away, and installs no worker when it can't.
+- **After a reboot, tests may run without that rule.** The worker that an earlier boot installed starts by itself, and doesn't wait for the rule. So a run can start in the moment before the rule is set. When the rule can't be set, that worker goes on without it, and tests can reach the role. `~/.hive/rent-boot.log` then says `keeping the tests from this machine's AWS role still fails after 5 minutes`. Give such a machine back, and rent another.
+- **The rule covers IPv4 alone,** so don't turn on `HttpProtocolIpv6` in the launch template, which offers the same over IPv6.
 - **The user can't use `cron` or `at`, and has no systemd of its own,** also with lingering, so a test can't have one of these start something later.
 - **What tests leave in the home folder of `hive-tests` or in `/tmp` stays,** as on any other computer. So a test can still change how a later run there goes, such as with a config that its tools read.
 - **When the tests can't run as `hive-tests`,** such as when `sudo` refuses, the machine takes no runs, and says `can't run the tests: its tests can't run as the user that rent/image.sh made for them:` with why. They never run as the machine's own user instead.
@@ -274,7 +276,7 @@ It launches from the first of these launch templates that AWS has room for. [Mak
 hive rent down rent-1
 ```
 
-It breaks off no run. The dispatcher gives the machine no new runs, as with [`hive machine off`](tests.md#running-the-tests-on-other-machines). Once the machine has no run, hive terminates its instance, and says `Gave rent-1 back.` when its worker has gone. The machine is then switched on again, so that a new one can have its name. Its tier and its price stay.
+It breaks off no run. The dispatcher gives the machine no new runs, as with [`hive machine off`](tests.md#running-the-tests-on-other-machines). Once the machine has no run, hive terminates its instance, and says `Gave rent-1 back.` when its worker has gone. [What hive kept for its name](#what-hive-keeps-for-a-name) goes then: its tier, its price, and whether it is switched off or held. So `hive machine price` lists it no more, and a new machine can have its name. When one of the files can't be read or saved, the command ends with 1 and says why, after `rent-1 was given back. What hive kept for its name may still be there.`
 
 - **While the machine has a run,** the command says `Waiting for the run on rent-1 to end.` and waits for as long as that takes. A machine whose worker isn't connected is terminated at once, and so is each one when no dispatcher runs. When the dispatcher is only starting again, the command waits up to a minute for it, since a run goes on meanwhile. A dispatcher that stopped less than 10 seconds ago counts as one that may be starting again.
 - **Ctrl-C while it waits keeps the machine.** It then stands as it did before, so it gets runs again unless it was switched off or [held](tests.md#running-the-tests-on-other-machines), and the command ends with 1. The same goes for when AWS refuses to terminate it. Once the instance is terminated, Ctrl-C only ends the wait for its worker to go, which takes 2 minutes at most.
@@ -355,7 +357,7 @@ The time is a whole number from 1 up with `m` for minutes or `h` for hours, such
 
 `hive rent level` alone says the level, until when it holds and which one is next if it was set for a while, how many machines are rented, and why when AWS can't be reached or when a machine couldn't be rented. The Rented tab in [Herdr](your-cards-in-herdr.md#your-cards-in-herdr) shows the same at its top, and sets the level too, from now on or for 30 minutes, 1, 2 or 4 hours.
 
-The dispatcher looks every 15 seconds which runs wait and which machines AWS lists. At `off`, it asks AWS only when one of `rent-1` to `rent-32` has [a price](tests.md#what-rented-machines-cost), which each keeps that hive has rented. So on a computer where hive has never rented, it doesn't call `aws` at all.
+The dispatcher looks every 15 seconds which runs wait and which machines AWS lists. At `off`, it asks AWS only while a machine whose name is `rent-` and a number from 1, such as `rent-7` or `rent-48213`, has [a price](tests.md#what-rented-machines-cost). Each that hive rents has one until it is given back. So while none is rented, it doesn't call `aws` at all.
 
 **A run counts as waiting** when no machine has it and its `hive test` is still there, but for these:
 
@@ -381,12 +383,12 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 - **A machine that says it can't run tests has a minute to put that right while a run waits,** also at `off`, since its worker looks again every few seconds. After that, or with no run waiting, it is given back by the level's time. One that is switched off or held doesn't get that minute.
 - **A machine with no worker connected for 10 minutes is terminated,** counted from its launch, from when the dispatcher started, from when its computer last woke up or from when the machine's worker was last there, whichever is latest. The dispatcher then says `No worker on rent-1 was connected for 10 minutes, so its machine was terminated.`
 
-**A machine that was given back is listed no more,** so neither Herdr nor the watch shows it as unreachable. At each look, at every level and also at `off`, the dispatcher drops each machine called `rent-1` to `rent-32` whose worker has gone and of which AWS lists no instance with the tag `hive-rent=yes` that is pending or running. It says so once, as `rent-3 was given back, so it is listed no more.`
+**A machine that was given back is listed no more,** so neither Herdr nor the watch shows it as unreachable. At each look, at every level and also at `off`, the dispatcher drops each machine whose name is `rent-` and a number from 1, whose worker has gone and of which AWS lists no instance with the tag `hive-rent=yes` that is pending or running. It says so once, as `rent-3 was given back, so it is listed no more.`
 
 - **It doesn't matter who gave it back:** the dispatcher, `hive rent down` or you, by terminating it at AWS.
-- **Its tier, its price and what it has cost stay.** When a worker of that name asks for runs again, it is listed again.
-- **None is dropped while the dispatcher can't reach AWS or doesn't ask it,** as at `off` when none of those names has a price.
-- **A machine with any other name is never dropped.** One of your own that has gone [stays listed](tests.md#running-the-tests-on-other-machines).
+- **[What hive kept for its name](#what-hive-keeps-for-a-name) goes too,** and what it has cost stays. When a worker of that name asks for runs again, it is listed again.
+- **None is dropped while the dispatcher can't reach AWS or doesn't ask it,** as at `off` when none of those names has a price, but for one: at `off`, a machine whose price has gone, as when the last one is given back, is dropped without asking AWS. One that never had a price stays listed then.
+- **A machine with any other name is never dropped,** such as `rent-0`, `rent-01` or `my-rent-1`. One of your own that has gone [stays listed](tests.md#running-the-tests-on-other-machines).
 
 **When AWS can't be reached,** such as with no `aws` command, with no sign-in or with one that has ended, the dispatcher rents nothing and gives nothing back. It says why once, in [the words that `hive rent` has for it](#rent-and-give-back-with-hive), and asks AWS again every 5 minutes. Runs go to the machines that are there, as ever.
 
@@ -395,6 +397,21 @@ The cap counts every machine with the tag `hive-rent=yes` that is pending or run
 - **When you switch a machine on with `hive machine on`** while the dispatcher waits for its run to end, the machine stays, and the dispatcher says so. It is given back later by the rules above.
 
 **A dispatcher that [starts by itself](tests.md#a-dispatcher-that-starts-by-itself) has the `PATH` of your login shell,** so `aws` has to be on that.
+
+## What hive keeps for a name
+
+For the name of a rented machine, hive keeps its [tier](#put-it-in-a-higher-tier), its [price](tests.md#what-rented-machines-cost), and whether it is [switched off or held](tests.md#running-the-tests-on-other-machines), in the files `tiers`, `prices`, `off` and `held` in `~/.hive/dispatcher`. All of it goes when the machine is given back, so that nothing is left for the next one of its name:
+
+- **With `hive rent down`, or when the dispatcher gives it back,** it goes once the instance is terminated and the worker has gone. It also goes when hive stops waiting for the worker to go, which is after 2 minutes or at Ctrl-C.
+- **When you terminate it at AWS,** or AWS takes it back, and its worker vanishes, it goes at the look at which the dispatcher [lists the machine no more](#let-hive-rent-by-itself).
+- **When it ended in any other way,** such as one that [shut itself down](#when-a-machine-ends-itself) after 12 hours, it goes after 10 minutes in which AWS listed no instance of that name with the tag `hive-rent=yes`, and no worker of that name was connected. They count anew when the dispatcher starts, when its computer wakes up, when AWS couldn't be reached, and when any of what is kept for the name has changed, such as its price.
+
+What the machine cost stays in [the file of what they cost](tests.md#the-file-of-what-they-cost), so `Today` and `7 days` in `hive machine price` stay as they were.
+
+- **The last two go only by names that are `rent-` and a number from 1.** For a machine with any other name, all of it stays until you take it away, unless `hive rent down` or the dispatcher gives it back.
+- **They take nothing away while another hive rents machines,** since that one may be renting under the same name. A later look does.
+- **They need an answer from AWS.** While the dispatcher can't reach it, everything stays. At `off` with no price left it isn't asked, so a tier or a mark that you set yourself for such a name stays until it is asked again.
+- **When one of the files can't be read or saved,** the dispatcher says why once, and tries again every 5 minutes while it asks AWS. Once something else is kept for the name than when it failed, such as a new price, or a file that has the name can be read again, the 10 minutes count anew instead, and for a machine with any other name, it stays. When `hive rent down` can't, it says why too, and the dispatcher takes away what is left by the last two rules. The price goes last, so `hive machine price` lists the machine until then.
 
 ## See how much of their time had a run
 
@@ -445,9 +462,9 @@ hive rent down <name>
 
 Tailscale removes the machine by itself some time later, since it joined as an ephemeral one.
 
-The machine also leaves the dispatcher's list, and its tier, its price and what it has cost stay. When its worker tells the dispatcher that it stops, as one does that is stopped while it can reach the dispatcher, that is at once, whatever the machine is called. When its worker vanishes without that:
+The machine also leaves the dispatcher's list, and [what hive kept for its name](#what-hive-keeps-for-a-name) goes. What it has cost stays. When its worker tells the dispatcher that it stops, as one does that is stopped while it can reach the dispatcher, that is at once, whatever the machine is called. When its worker vanishes without that:
 
-- **A machine called `rent-1` to `rent-32`** shows as unreachable until [the dispatcher's next look](#let-hive-rent-by-itself) at which AWS lists it no more, however it was terminated.
+- **A machine whose name is `rent-` and a number from 1** shows as unreachable until [the dispatcher's next look](#let-hive-rent-by-itself) at which AWS lists it no more, however it was terminated.
 - **A machine with any other name** stays listed as unreachable until a worker of that name asks for runs again or you start the dispatcher again.
 
 `hive rent down` doesn't find a machine that was launched without the tag `hive-rent=yes`, so terminate that one by its instance ID. This breaks off a run that it has: the worker stops as the machine shuts down, so the run goes back in its queue at once.

@@ -5,7 +5,8 @@
 // The dispatcher has it look every second, and says which runs wait and how the
 // workers stand. It goes by the machines that AWS
 // lists, so that a dispatcher that starts again knows those of the one before. It
-// tells the dispatcher which those are, which then lists the others no more.
+// tells the dispatcher which those are, which then lists the others no more. What
+// hive keeps for the name of a machine that has gone, such as its price, goes too.
 //
 // Nothing here holds up the dispatcher or ends it: what fails is said once, and
 // tried again later. Neither is so for a launch at max that fails once the level
@@ -13,7 +14,7 @@
 
 import { LEVELS, NEVER_SET, levelAt, readLevels } from "./level.ts";
 import type { Level } from "./level.ts";
-import { SwitchedOn, giveBack, mayBeRented, mayHaveRented, rentUpTo, rentedInstances, workerOn } from "./instances.ts";
+import { StillKept, SwitchedOn, forgetGone, giveBack, keptByName, keptFor, mayBeRented, mayBeRenting, mayHaveRented, rentUpTo, rentedInstances, rentedNamesOf, workerOn } from "./instances.ts";
 import type { Instance } from "./instances.ts";
 import { bare } from "./reach.ts";
 import type { RentingState } from "./reach.ts";
@@ -28,7 +29,7 @@ const AGAIN = 5 * 60_000;
 /** How long until it tries again to rent a machine at a level that holds its machines, in milliseconds. */
 const HOLD_AGAIN = 60_000;
 
-/** How long a machine may be up with no worker connected, in milliseconds. */
+/** How long a machine may be up with no worker connected, in milliseconds, and how long what is kept for a name stays with neither a machine nor a worker. */
 const CONNECTS = 10 * 60_000;
 
 /** How long a worker that is connected has to ask for a run, in milliseconds. It looks at its tools first, at its start and after each run. While a run waits, one that says that it can't run tests has as long, since it looks again every few seconds. docs/rented-machines.md names it too. */
@@ -181,8 +182,8 @@ interface Scaler {
   stop: () => Promise<void>;
 }
 
-/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
-export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => void, looked: (leaving: string[]) => void = () => {}): Scaler {
+/** Rents and gives back by what `facts` says, which is null while the dispatcher can't tell yet which runs wait. `listed` is told at each look that AWS answers, and at no other, with the names of the machines that AWS lists, and gives back the names of those that the dispatcher lists no more since then. `looked` is told once each look is done, with the names of the machines that are being given back by then. */
+export function openScaler(facts: () => Facts | null, says: (text: string) => void, listed: (names: string[]) => string[], looked: (leaving: string[]) => void = () => {}): Scaler {
   /** Since when it has noted which workers are connected, with no sleep between. */
   let began = Date.now();
   const stopping = new AbortController();
@@ -200,8 +201,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   let rented: string[] = [];
   /** Whether AWS could say at the last look. It is false before the first one. */
   let isListed = false;
-  /** The names of the machines that are rented, as far as is known. While AWS can't say, those that have a price count too, since the dispatcher may have just started, or one may have been rented by hand. */
-  const known = () => (isListed ? rented : [...new Set([...rented, ...mayBeRented()])]);
+  /** The names of the machines that are rented, as far as is known. While AWS can't say, those that have a price count too, since the dispatcher may have just started, or one may have been rented by hand. When the prices can't be read either, those with a worker count that have such a name. */
+  const known = (now: Facts | null) => (isListed ? rented : [...new Set([...rented, ...(mayBeRented() ?? rentedNamesOf(now?.workers.map(({ name }) => name) ?? []))])]);
   /** When the rented machines were last in use, as isInUse says. It is noted each second, as `seen` is. */
   let used = 0;
   /** When a run last waited that a worker on each machine could take, by the machine's name as bare() has it. It is noted each second too, and not as a run is handed in, since one that is taken at once doesn't count. */
@@ -213,6 +214,10 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
   /** When a worker was last connected on each machine, by its name as bare() has it. It is noted each second, also while AWS can't say which machines there are. */
   const seen = new Map<string, number>();
   const leaving = new Map<string, Promise<void>>();
+  /** What hive keeps for each name with neither a machine nor a worker by it, as keptByName has it, and since when it has been so at each look. */
+  const missing = new Map<string, { kept: string; since: number }>();
+  /** The names of machines that have gone for which taking away what hive keeps failed, so that it is tried again without waiting for CONNECTS, each with what was kept for it right after that, as keptFor has it. */
+  const stuck = new Map<string, string>();
   /** What failed last, by what was tried, with when it may be tried again. */
   const failed = new Map<string, { why: string; until: number }>();
   /** The names whose machine couldn't be launched, or for which that can't be told, or whose machine is no longer there, while the level holds its machines, with when each may be rented again. `refused` is null for one that is no longer there. Otherwise it has why the machine couldn't be launched, or why that can't be told, and the same as `reason` without what differs from one launch to the next, such as the name. */
@@ -288,6 +293,45 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     ].map((one) => ({ ...one, isLeaving: leaving.has(one.name) }));
   };
 
+  /** Takes away what hive keeps for the names of machines that have gone: at once for those that were `dropped` from the dispatcher's list, and for any other once it was missing for CONNECTS with the same kept for it, since a price that was just set is for a machine that is still to be launched. What couldn't be taken away is tried again after AGAIN. Nothing goes while another hive rents, or when one `wasRenting` as AWS was asked, since it gives a machine its price before the launch. A later look takes it away then. */
+  const forgetMissing = (instances: Instance[], { workers }: Facts, dropped: string[], wasRenting: boolean) => {
+    const now = Date.now();
+    const isThere = (name: string) => instances.some((one) => one.name === name) || workers.some((one) => isOf(one.name, name)) || launched.has(name) || leaving.has(name);
+    noteChanged(); // It may have changed while AWS answered.
+    const keptNow = keptByName();
+    for (const name of [...missing.keys()]) if (!keptNow.has(name) || isThere(name)) missing.delete(name);
+    for (const [name, kept] of keptNow) if (!isThere(name) && missing.get(name)?.kept !== kept) missing.set(name, { kept, since: now });
+    for (const name of [...stuck.keys()]) if (isThere(name)) isDone(name);
+    const old = [...missing].filter(([name, { since }]) => now - Math.max(since, began, seen.get(bare(name)) ?? 0) >= CONNECTS).map(([name]) => name);
+    const due = [...new Set([...stuck.keys(), ...dropped.filter((name) => !isThere(name)), ...old])].filter((name) => !isPaused(`forget ${name}`)); // The first two count also when the file that has the name can't be read.
+    if (due.length === 0 || wasRenting) return;
+    const onDone = (name: string, error: unknown) => {
+      if (error === null) return isDone(name);
+      isStuck(name);
+      fails(`forget ${name}`, error);
+    };
+    try {
+      forgetGone(due, onDone);
+    } catch (error) {
+      for (const name of due) onDone(name, error);
+    }
+  };
+  /** Notes that what is kept for the name now couldn't be taken away. */
+  const isStuck = (name: string) => void stuck.set(name, keptFor(name));
+  /** Notes that nothing is to be tried again for the name any more. */
+  const isDone = (name: string) => {
+    stuck.delete(name);
+    failed.delete(`forget ${name}`);
+  };
+  /** Ends that a name is stuck, so that one of the form that rented machines have waits for CONNECTS anew and any other keeps what it has, once something else is kept for it, or nothing, since what is set for it from then on is for a machine that is still to be launched. That a file with its name can be read again counts too, since whether its line is an old one can't be told. It is looked at each second, also while AWS can't be reached, so that the same price that is taken away and set again is seen to be a new one. */
+  const noteChanged = () => {
+    for (const [name, kept] of [...stuck]) {
+      if (keptFor(name) === kept) continue;
+      isDone(name);
+      missing.delete(name);
+    }
+  };
+
   const startGivingBack = (name: string, isSilent: boolean) => {
     const what = `give back ${name}`;
     if (isPaused(what)) return;
@@ -299,7 +343,13 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
         if (isSilent) says(`No worker on ${name} was connected for ${CONNECTS / 60_000} minutes, so its machine was terminated.`);
       } catch (error) {
         if (error instanceof SwitchedOn) says(error.message); // The next look goes by how the machine stands then.
-        else fails(what, error);
+        else {
+          if (error instanceof StillKept) {
+            isStuck(name);
+            failed.set(`forget ${name}`, { why: error.why, until: Date.now() + AGAIN }); // It is said with the rest of the error.
+          }
+          fails(what, error);
+        }
       } finally {
         leaving.delete(name);
       }
@@ -319,21 +369,26 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       failed.delete("list");
       failed.delete("rent");
       [rented, isListed] = [[], true];
+      missing.clear(); // Or a price that is set later would go by when the last machine of its name went.
+      for (const name of [...stuck.keys()]) isDone(name);
       return;
     }
     if (isPaused("list")) return;
+    const wasRenting = mayBeRenting();
     let instances: Instance[];
     try {
       instances = await rentedInstances(undefined, signal);
       failed.delete("list");
     } catch (error) {
       isListed = false;
+      missing.clear(); // Whether a machine by one of the names was there meanwhile can't be told.
       return fails("list", error);
     }
     const now = facts();
     if (now === null || signal.aborted) return;
-    listed(instances.map(({ name }) => name));
+    const dropped = listed(instances.map(({ name }) => name));
     const machines = machinesIn(instances);
+    forgetMissing(instances, now, dropped, wasRenting);
     const before = rented;
     [rented, isListed] = [machines.map(({ name }) => name), true];
     for (const name of [...failed.keys()]) if (name.startsWith("give back ") && !rented.includes(name.slice("give back ".length))) failed.delete(name);
@@ -359,8 +414,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       const its = machinesIn(there);
       return Math.max(0, nowOf(decide(levelAt(levels, Date.now()), then, its, Date.now(), used, awaitedAt, waitsSince).rent, its));
     };
-    /** Whether a run that waits may not go to a machine of that name, such as one that couldn't be started on the machine that had it before. A level that holds its machines rents each name all the same, but for one that is to wait. */
-    const avoids = (name: string) => (holds ? isLater(name) : waitingIn(facts()?.runs ?? []).some((run) => !mayGoTo(run, workerOn(name))));
+    /** Whether no machine is to be rented under that name now. The machine that has it may be being given back, which ends with its price going. Or a run that waits may not go to it, such as one that couldn't be started on the machine that had it before. A level that holds its machines rents each name all the same then, but for one that is to wait. */
+    const avoids = (name: string) => leaving.has(name) || (holds ? isLater(name) : waitingIn(facts()?.runs ?? []).some((run) => !mayGoTo(run, workerOn(name))));
     const onLaunch = (name: string) => {
       launched.set(name, Date.now());
       rented.push(name);
@@ -381,7 +436,8 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
       noteSeen(now);
       noteAwaited(now);
       noteWaits(now);
-      if (isInUse(now, known())) used = Date.now();
+      noteChanged();
+      if (isInUse(now, known(now))) used = Date.now();
       if (looking !== null || Date.now() - last < EVERY) return;
       last = Date.now();
       looking = lookNow()
@@ -398,7 +454,7 @@ export function openScaler(facts: () => Facts | null, says: (text: string) => vo
     slept: () => void (began = Date.now()),
     state: () => {
       const now = facts();
-      const names = known();
+      const names = known(now);
       const spare = now !== null && isInUse(now, names) ? sparesOf(levelAt(levels, Date.now()), now.workers, names.filter((name) => !leaving.has(name))).length : 0;
       const refused = [...again.values()].flatMap((one) => one.refused ?? [])[0];
       return { rented: isListed ? rented.length : null, why: (failed.get("list") ?? failed.get("rent") ?? failed.get("hold") ?? refused)?.why ?? null, ...(spare === 0 ? {} : { spare }) };

@@ -11,8 +11,9 @@
 // worker, by workerKey(), since two users on one computer are two workers, of
 // which one may run tests well. The command finds it with bare() all the same.
 //
-// Renting a machine takes its name out of both files too, since the new machine
-// is another computer than the one that was switched off or held.
+// Giving a rented machine back takes its name out of both files, and so does
+// renting one, since the new machine is another computer than the one that was
+// switched off or held.
 
 import { HiveError } from "../error.ts";
 import { hiveFolder, read, save } from "../files.ts";
@@ -48,7 +49,7 @@ export function heldNames(which = "it"): string[] {
   }
 }
 
-/** Takes the name of a machine that is about to be rented out of the files of those that are switched off and held, and tells `says` of each file that had it. It throws a HiveError when a file can't be read, having changed nothing, or can't be saved. It waits for nothing in between, since several machines are rented at the same time. */
+/** Takes the name of a machine that is about to be rented, or that was given back, out of the files of those that are switched off and held, and tells `says` of each file that had it. It throws a HiveError when a file can't be read, having changed nothing, or can't be saved. It waits for nothing in between, since several machines are rented at the same time. */
 export function freeForNew(name: string, says: (line: string) => void): void {
   const [off, held] = [offNames(), heldNames(name)];
   const takeOut = (file: "off" | "held", names: string[], line: string) => {

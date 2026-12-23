@@ -134,7 +134,7 @@ export async function sceneOf(t: TestContext, level: string | null, just = "exit
       },
       vanish: async () => {
         breaks.abort();
-        await until(`${name} has gone`, async () => (await standOf(name))?.isConnected === false);
+        await until(`${name} has gone`, async () => (await standOf(name))?.isConnected !== true); // It may be listed no more by then.
       },
     };
   };
