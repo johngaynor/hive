@@ -25,7 +25,7 @@ for (const [text, name, onRow] of NAMES) {
     mkdirSync(path.join(home, ".hive"));
     if (text !== null) writeFileSync(path.join(home, ".hive/name"), text);
     const said = JSON.parse(execFileSync(process.execPath, [path.join(import.meta.dirname, "../../herdr/mods/hive/tests.ts")], { env: { ...process.env, HOME: home }, encoding: "utf8" }));
-    assert.deepEqual(said, { name, waiting: 0, rows: [{ name: onRow, state: "idle", text: "idle", more: null, since: null, tests: null }], dispatcher: false });
+    assert.deepEqual(said, { name, waiting: 0, rows: [{ name: onRow, state: "idle", text: "idle", more: null, since: null, tests: null, isRented: false }], dispatcher: false });
   });
 }
 

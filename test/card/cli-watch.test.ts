@@ -11,7 +11,7 @@ import { git } from "../../src/git/git.ts";
 import { isLocked, lockRun, readRun, saveRun } from "../../src/card/run-file.ts";
 import { lockWatch, readLook, watchOf } from "../../src/watch/file.ts";
 import { makeWorktree } from "../../src/git/worktree.ts";
-import { clonedRepo, didOf, fakeClaude, fakeGh, ghPull, inSpace, newRun, ownSpaceFolder, setEnv, until } from "../fake-claude.ts";
+import { clonedRepo, didOf, fakeClaude, fakeGh, ghPull, inSpace, newRun, ownSpaceFolder, setEnv, swap, until } from "../fake-claude.ts";
 import { CLI, FACTORY, STOPS, asks, hive } from "../fake-cli.ts";
 import { remember } from "../leftovers.ts";
 
@@ -54,25 +54,30 @@ test("the watch lists every card, those that need you first, and goes on when th
   assert.equal(existsSync(three), false);
 });
 
-/** Each row is what the repo's hive.yaml says, whether a watch runs for the repo, the factory that the repo's space names and whether that is the space's own, and whether the space has a second repo, or null when the repo is in no space, and what hive watching then prints, with the repo's folder for `<repo>`, the name of its link in the space for `<name>`, and `…` at the end for more that isn't told here. */
-const WATCHING: [yaml: string, runs: boolean, space: { name: string; own: boolean; two?: true } | null, says: string][] = [
+/** Each row is what the repo's hive.yaml says, whether a watch runs for the repo, the factory that the repo's space names and whether that is the space's own, whether the space has a second repo, and whether that factory is for acme/api and the repo is acme/web, or null when the repo is in no space, and what hive watching then prints, with the repo's folder for `<repo>`, the space's for `<space>`, the name of its link in the space for `<name>`, and `…` at the end for more that isn't told here. */
+const WATCHING: [yaml: string, runs: boolean, space: { name: string; own: boolean; two?: true; elsewhere?: true } | null, says: string][] = [
   ["issues: LAB\n", true, { name: "default", own: false, two: true }, "A hive watch runs for <repo>, and starts each issue in Todo of the Linear team LAB that has the labels Space/acme and Repo/<name> and that nothing blocks, through hive's factory default.\n"],
   ["issues: LAB\n", true, { name: "default", own: false }, "A hive watch runs for <repo>, and starts each issue in Todo of the Linear team LAB that has the label Space/acme and that nothing blocks, through hive's factory default.\n"],
   ["issues: LAB\n", true, { name: "small", own: true }, "A hive watch runs for <repo>, and starts each issue in Todo of the Linear team LAB that has the label Space/acme and that nothing blocks, through the space acme's factory small.\n"],
+  ["issues: LAB\n", true, { name: "small", own: true, elsewhere: true }, "A hive watch runs for <repo>, but starts none of the issues in Todo of the Linear team LAB:\n<space>/factories/small is for acme/api, not for acme/web\n"],
   ["issues: LAB\n", true, null, "A hive watch runs for <repo>, but starts none of the issues in Todo of the Linear team LAB:\n<repo> is in no space, so hive can't tell which factory its cards go through. To make a space for it, with a name of your choice:\n  hive space new <name> --repo \"<repo>\"\n…"],
   ["issues: github\n", true, null, "A hive watch runs for <repo>, but starts no issue by its status, since its hive.yaml names no Linear team in issues. Start a card with hive run.\n"],
   ["issues: LAB\n", false, null, "No hive watch runs for <repo>, so nothing starts an issue in Todo. Start a card with hive run.\n"],
 ];
 for (const [yaml, runs, space, says] of WATCHING) {
-  test(`hive watching says so when ${runs ? "a watch runs" : "no watch runs"}, hive.yaml has ${yaml.trim()} and the repo is in ${space === null ? "no space" : `a space ${space.two ? "of two repos " : ""}that names ${space.own ? "its own" : "hive's"} factory ${space.name}`}`, (t) => {
+  test(`hive watching says so when ${runs ? "a watch runs" : "no watch runs"}, hive.yaml has ${yaml.trim()} and the repo is in ${space === null ? "no space" : `a space ${space.two ? "of two repos " : ""}that names ${space.own ? "its own" : "hive's"} factory ${space.name}${space.elsewhere ? ", which is for another repo" : ""}`}`, (t) => {
     const { checkout, commitToOrigin } = clonedRepo(t, { space: false });
     commitToOrigin("hive.yaml", yaml);
-    if (space !== null) inSpace(t, checkout, { file: `factory: ${space.name}\n`, factories: space.own ? [space.name] : [] });
+    const folder = space === null ? "" : inSpace(t, checkout, { file: `factory: ${space.name}\n`, factories: space.own ? [space.name] : [] });
+    if (space?.elsewhere) {
+      swap(path.join(folder, "factories", space.name), "factory.yaml", "repositories: []", "repositories: [{ owner: acme, name: api }]");
+      git(checkout, "remote", "add", "upstream", "https://github.com/acme/web.git");
+    }
     if (space?.two) inSpace(t, clonedRepo(t, { space: false }).checkout);
     if (runs) t.after(lockWatch(checkout)!);
     const { status, stdout, stderr } = hive(checkout, "watching");
     assert.equal(stderr, "");
-    const expected = says.replaceAll("<repo>", checkout).replaceAll("Repo/<name>", `Repo/${path.basename(path.dirname(checkout))}`); // The other <name> is in what hive prints.
+    const expected = says.replaceAll("<repo>", checkout).replaceAll("<space>", folder).replaceAll("Repo/<name>", `Repo/${path.basename(path.dirname(checkout))}`); // The other <name> is in what hive prints.
     if (expected.endsWith("…")) assert.equal(stdout.slice(0, expected.length - 1), expected.slice(0, -1));
     else assert.equal(stdout, expected);
     assert.equal(status, 0);

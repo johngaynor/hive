@@ -5,9 +5,10 @@
 //
 // The times, in seconds, and the ways are those of the design's script. The design
 // knows beforehand when a comb goes. hive doesn't, so here a comb's sinking runs from
-// when its last card left. All times are given, so a test can choose them.
+// when its last card or its machine left, and a cloud swells from when its machine came,
+// with the comb only after that. All times are given, so a test can choose them.
 import { LAYOUTS, SLOT } from "./combs.js";
-import { CORE, HIGH, cellsOf, floorAt, hash, hiveAt } from "./hive-art.js";
+import { CLOUD_HIGH, CORE, HIGH, cellsOf, floorAt, hash, hiveAt, slotsOf } from "./hive-art.js";
 
 /** How long a card's part of its cell takes to rise and to sink. */
 const CARD_UP = 0.9;
@@ -43,11 +44,25 @@ const cardUp = ({ on, left }, now) => Math.min(ease((now - on) / CARD_UP), ease(
 /** The biggest of what `up` gives for each of `spells`, so that a place that is taken again while it sinks doesn't jump. */
 const highest = (spells, up) => Math.max(0, ...spells.map(up));
 
+/** The two kinds of combs, those on the floor and those on clouds: how high they get, and how long it is until they rise, while the cloud under one swells. */
+const FLOOR = { high: HIGH, swell: 0 };
+export const CLOUDS = { high: CLOUD_HIGH, swell: 1.2 };
+/** How big a cloud is once it has swelled, as a share of its full size, which it gets as its comb rises. */
+const SWELLED = 0.4;
+
+/** How big the cloud of a comb with this `spell` is, as a share of its full size. */
+function cloudSize(spell, now) {
+  if (now >= spell.left + COMB_DOWN) return 0;
+  if (now < spell.on) return SWELLED * (1 - (spell.on - now) / CLOUDS.swell);
+  return SWELLED + (1 - SWELLED) * combUp(spell, now);
+}
+
 /**
  * The combs over time. A comb and a cell each have a spell for each time that they were
  * taken: from when they rise, as `on`, to when they lost their card, as `left`, which
  * is Infinity until then. A spell is kept until it has sunk, and that of a cell with
- * its card's last state.
+ * its card's last state. For a comb on a cloud, which has its machine as `of`, a run of
+ * the tests is the card. When another machine takes its cloud, that is another spell.
  */
 export class Moving {
   /** The spells of each comb, and of each of its cells by its place, by the comb's index in the layout. */
@@ -55,7 +70,11 @@ export class Moving {
   /** Whether nothing was looked at yet. What is there at the first look stands already. */
   first = true;
 
-  /** Takes the combs that show from `now` on, as combsOf gives them. */
+  constructor(kind = FLOOR) {
+    this.kind = kind;
+  }
+
+  /** Takes the combs that show from `now` on, as combsOf gives them, or cloudsOf for those on clouds. */
   look(combs, now) {
     const on = this.first ? -Infinity : now;
     this.first = false;
@@ -64,7 +83,8 @@ export class Moving {
     for (const [index, kept] of this.combs) {
       const comb = there.get(index);
       let spell = kept.spells.find(({ left }) => left === Infinity);
-      if (comb && !spell) kept.spells.push((spell = { on, left: Infinity }));
+      if (spell && spell.of !== comb?.of) [spell.left, spell] = [now, undefined];
+      if (comb && !spell) kept.spells.push((spell = { of: comb.of, on: on + this.kind.swell, left: Infinity }));
       if (!comb && spell) spell.left = now;
       SLOT.forEach((place, i) => {
         const card = comb?.cards[place] ?? null;
@@ -83,14 +103,20 @@ export class Moving {
 
   /**
    * The combs as they stand at `now`, in the picture of `layout`. Each has its place on
-   * the floor as `at`, how far `up` it is, from 0 to 1, and its `cells`, from back to
-   * front: the `kind`, as cellsOf has it, the pixel that it stands on, how `high` it is,
-   * how far up its card's part is, as `card`, and its `id`, which its blinking and its
-   * bee go by.
+   * the floor or its slot as `at`, how big its `cloud` is, as a share of its full size,
+   * or null for one on the floor, how far `up` it is, from 0 to 1, and its `cells`, from
+   * back to front: the `kind`, as cellsOf has it, the pixel that it stands on, how `high`
+   * it is, how far up its card's part is, as `card`, and its `id`, which its blinking and
+   * its bee go by.
    */
   at(now, layout = LAYOUTS.strip) {
+    const onCloud = this.kind === CLOUDS;
+    const { high: full } = this.kind;
+    const places = onCloud ? slotsOf(layout) : layout.at;
     return [...this.combs].filter(([, { spells }]) => spells.some(({ left }) => now < left + COMB_GONE)).map(([index, { spells, cells }]) => {
-      const at = layout.at[index];
+      const at = places[index];
+      const [x, y] = onCloud ? at : floorAt(layout, at);
+      const number = onCloud ? index + layout.at.length : index; // The design counts the combs on clouds on from those on the floor.
       const states = Array(SLOT.length + 1).fill(null);
       const cards = Array(SLOT.length + 1).fill(0);
       SLOT.forEach((place, i) => {
@@ -100,20 +126,20 @@ export class Moving {
         }
       });
       return {
-        index, at, up: highest(spells, (spell) => combUp(spell, now)),
-        cells: cellsOf(states, ...floorAt(layout, at)).map((cell, place) => {
+        index, at, cloud: onCloud ? highest(spells, (spell) => cloudSize(spell, now)) : null, up: highest(spells, (spell) => combUp(spell, now)),
+        cells: cellsOf(states, x, y, onCloud ? layout.s : 1).map((cell, place) => {
           const up = highest(spells, (spell) => placeUp(spell, place, now));
-          const high = place === CORE ? HIGH.core * up : HIGH.empty * up + (HIGH.card - HIGH.empty) * cards[place];
-          return { ...cell, high, card: cards[place], id: place === CORE ? index : index * 10 + SLOT.indexOf(place) };
+          const high = place === CORE ? full.core * up : full.empty * up + (full.card - full.empty) * cards[place];
+          return { ...cell, high, card: cards[place], id: place === CORE ? number : number * 10 + SLOT.indexOf(place) };
         }),
       };
     });
   }
 }
 
-/** The combs that combsOf gives, all of them risen. */
-export function risen(combs) {
-  const moving = new Moving();
+/** The combs that combsOf gives, or with CLOUDS those of cloudsOf, all of them risen. */
+export function risen(combs, kind = FLOOR) {
+  const moving = new Moving(kind);
   moving.look(combs, 0);
   return moving.at(0);
 }
@@ -132,20 +158,31 @@ export const doorAt = (now) => Math.round(Math.sin(now * 3)) + 0; // Never -0.
 /** How much higher than usual the bubbles are at `now`. */
 export const bobAt = (now) => (Math.sin(now * 4) > 0 ? 1 : 0);
 
+/** How many whole pixels the outer puffs of a cloud on the column `x`, which is drawn at `scale`, are from their places at `now`. */
+export const driftAt = (x, scale, now) => Math.round(Math.sin(now * 0.5 + x) * 1.2 * scale) + 0; // Never -0.
+
 /** How many bees of a comb fly between the hive and its working cells. */
 const COMMUTERS = 2;
+/** How high over the middle of a comb on a cloud its bee flies to. */
+const OVER_CLOUD = 10;
 
 /**
- * The bees that there are for these combs, as `at` of Moving gives them. Each has what
- * it does as `does`: it `commutes` between the hive and a working cell, `circles` a card
- * that needs you, `sits` on a stuck one, or flies around the hive, which is its `home`.
- * All but the last have the `cell` that they are for. A cell has none while it rises or
- * sinks.
+ * The bees that there are for these combs, as `at` of Moving gives them, on the floor and
+ * on clouds. Each has what it does as `does`: it `commutes` between the hive and a working
+ * cell, `circles` a card that needs you, `sits` on a stuck one, or flies around the hive,
+ * which is its `home`. All but the last have the `cell` that they are for. A cell has none
+ * while it rises or sinks. The bee of a comb on a cloud flies to the middle of that, and
+ * has that as its `cell`, and the comb's number, which its way goes by, as `machine`.
  */
 export function beesOf(combs) {
   const bees = [];
-  for (const { up, cells } of combs) {
+  for (const { index, at, cloud, up, cells } of combs) {
     if (up < 0.9) continue;
+    if (cloud !== null) {
+      const machine = cells[CORE].id;
+      if (cells.some(({ card }) => card > 0)) bees.push({ id: `cloud-${index}`, does: "commutes", machine, cell: { x: at[0], y: at[1], high: OVER_CLOUD, id: machine * 7 } });
+      continue;
+    }
     let working = 0;
     for (const place of SLOT) {
       const cell = cells[place];
@@ -175,11 +212,12 @@ export function flyingAt(bee, now, layout = LAYOUTS.strip) {
   }
   // Out along an arc, a pause on the cell, then home with a drop of honey.
   const [fromX, fromY] = [hive.x - 22, hive.y];
-  const trip = (now / (6 + (id % 4)) + hash(id, 3)) % 1;
+  const { machine } = bee;
+  const [seconds, arc] = machine === undefined ? [6 + (id % 4), layout.arc * 0.7 + (id % 4) * 3] : [8 + (machine % 5), layout.arc + (machine % 4) * 5];
+  const trip = (now / seconds + hash(id, 3)) % 1;
   if (trip >= 0.94) return null;
   const back = trip > 0.5;
   const share = trip < 0.43 ? ease(trip / 0.43) : back ? 1 - ease((trip - 0.5) / 0.44) : 1;
-  const arc = layout.arc * 0.7 + (id % 4) * 3;
   return place(
     fromX + (x - fromX) * share + Math.sin(now * 5 + id) * 1.5,
     Math.max(5, fromY + (y - 3 - fromY) * share - Math.sin(share * Math.PI) * arc + Math.sin(now * 7 + id) * 1.5),

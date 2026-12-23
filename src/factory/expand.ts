@@ -11,9 +11,9 @@
 // own. All of this goes for a routine too, which is written as a factory is. What
 // only a routine may not have, readRoutine refuses in what it expands to, and
 // what only a factory that cards go through may not have, readForCards does. An
-// automation that is on or breaks its schema, or a skill, in the own folder of a
-// factory or a routine is refused here, since readFactory reads imports too, whose
-// automations and skills are let be.
+// automation that is on or breaks its schema, a skill, or a file such as a runner
+// that breaks its schema, in the own folder of a factory or a routine is refused
+// here, since readFactory reads imports too, where all of these are let be.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -35,7 +35,7 @@ import { mapping, readYaml } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "25";
+const RECORDS = "26";
 
 /** The folder of an expanded factory for the prompts of the steps that extend, unless one of its own prompts is in a folder of that name. */
 const STEP_PROMPTS = "extended";
@@ -102,11 +102,11 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * fetched yet, or with `fetch` false, has that as a problem, and expands each that
  * imports or extends something itself first, in the same way. It throws a
  * FactoryError for `folder` that lists every problem. For one that imports and
- * extends nothing, it does so only when something is wrong with its automations
- * or its skills, with what readFactory finds beside that, and otherwise leaves
- * any problem to readFactory, or to readRoutine for a routine. `ofRoutine` is as
- * for readFactory, for what is told beside those automations and skills, and of
- * what `folder` expands to. What it imports is read as a factory all the same.
+ * extends nothing, it does so only when something is wrong with its automations,
+ * its files of ONLY_CHECKED or its skills, with what readFactory finds beside
+ * that, and otherwise leaves any problem to readFactory, or to readRoutine for a
+ * routine. `ofRoutine` is as for readFactory, for what is told beside those, and
+ * of what `folder` expands to. What it imports is read as a factory all the same.
  */
 export function expanded(folder: string, { fetch = true, ofRoutine = false }: { fetch?: boolean; ofRoutine?: boolean } = {}): string {
   return expandedAfter(folder, [], fetch, ofRoutine);
@@ -141,8 +141,8 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
   const stepsThatExtend = stagesIn(blueprint).filter(({ stage }) => Object.hasOwn(stage, "extends"));
   const extendsWorker = ({ settings }: Worker) => Object.hasOwn(mapping(settings) ?? {}, "extends");
   const read = readImports(folder, reader);
-  // The automations and skills of an import are let be, since only the blueprint and the workers come from it. An expanded factory has none, and what is in their place there is a prompt.
-  const unused = chain.length === 0 && !isExpanded(folder) ? [...automationProblems(folder), ...skillProblems(folder, ofWorkers)] : [];
+  // The automations, the files of ONLY_CHECKED and the skills of an import are let be, since only the blueprint and the workers come from it. An expanded factory has none, and what is in their place there is a prompt.
+  const unused = chain.length === 0 && !isExpanded(folder) ? [...automationProblems(folder), ...checkedProblems(folder), ...skillProblems(folder, ofWorkers)] : [];
   if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && stepsThatExtend.length === 0 && !workers.some(extendsWorker)) {
     if (unused.length > 0) throw new FactoryError(folder, [...problemsOf(folder, ofRoutine), ...unused]);
     return folder;
@@ -231,26 +231,67 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean, ofRoutin
  * breaks the spec's schema in the settings of each, on or off, and then that it is
  * on, since hive starts nothing from one. The spec has one on unless its `enabled`
  * is false. One that can't be read, or whose settings aren't YAML, has only that
- * problem. It reads them with no Reader that keeps them, or they would go into the
- * expanded factory.
+ * problem.
  */
 function automationProblems(folder: string): string[] {
-  const all = path.join(folder, "automations");
-  let names: string[];
-  try {
-    names = readdirSync(all).sort();
-  } catch (error) {
-    return isMissing(all, error) ? [] : [`automations: it can't be read: ${(error as Error).message}`];
-  }
-  return names.flatMap((name) => {
-    const file = `automations/${name}/automation.md`;
-    const bytes = readFile(path.join(folder, file));
-    if (bytes === null) return [];
-    if ("why" in bytes) return [`${file}: it can't be read: ${bytes.why}`];
-    const { data, problems } = readYaml(splitTop(bytes.toString()).top, file, "automation.schema.json");
-    if (data === undefined || mapping(data)?.enabled === false) return problems; // It is undefined when it isn't YAML.
-    return [...problems, `automations/${name}: it has triggers, which hive can't carry out yet`];
+  return problemsAt(folder, "automations/*/automation.md", (file) => {
+    const { data, problems } = readSettings(folder, file, "automation.schema.json");
+    if (data === undefined || mapping(data)?.enabled === false) return problems;
+    return [...problems, `${path.dirname(file)}: it has triggers, which hive can't carry out yet`];
   });
+}
+
+/** Where the files are that hive carries nothing out of and only checks, as problemsAt has it, and the spec's schema for each. The spec has routers/ too, and no schema for it. */
+const ONLY_CHECKED: [at: string, schema: string][] = [
+  ["scorers/*/scorer.md", "scorer.schema.json"],
+  ["runners/*.yaml", "runner.schema.json"],
+  ["webhooks/*.yaml", "webhook.schema.json"],
+  ["settings/*.yaml", "settings.schema.json"],
+  ["benchmarks/*/suite.yaml", "benchmark-suite.schema.json"],
+  ["benchmarks/*/tasks/*.yaml", "benchmark-task.schema.json"],
+  ["warp-factory-component-exports.yaml", "component-exports.schema.json"],
+];
+
+/** What breaks the spec's schemas in the files of ONLY_CHECKED that the factory or routine in `folder` has. Each file is checked by itself. */
+function checkedProblems(folder: string): string[] {
+  const problems = ONLY_CHECKED.flatMap(([at, schema]) => problemsAt(folder, at, (file) => readSettings(folder, file, schema).problems));
+  return [...new Set(problems)]; // Two kinds are in benchmarks/, which would be told of twice when it can't be read.
+}
+
+/**
+ * What `check` finds in each file at `at` of the factory in `folder`, and a problem
+ * for each folder on the way that is there and can't be listed. In `at`, `*` is any
+ * name, and `*.yaml` any that ends in .yaml or .yml. `check` is given the file's path
+ * from `folder`, also of one that may not be there, as in a folder with another file.
+ */
+function problemsAt(folder: string, at: string, check: (file: string) => string[]): string[] {
+  const from = (above: string[], [part, ...rest]: string[]): string[] => {
+    if (part === undefined) return check(above.join("/"));
+    if (!part.startsWith("*")) return from([...above, part], rest);
+    const all = path.join(folder, ...above);
+    let names: string[];
+    try {
+      names = readdirSync(all).sort();
+    } catch (error) {
+      return isMissing(all, error) ? [] : [`${above.join("/")}: it can't be read: ${(error as Error).message}`];
+    }
+    return names.filter((name) => part === "*" || /.\.ya?ml$/s.test(name)).flatMap((name) => from([...above, name], rest));
+  };
+  return from([], at.split("/"));
+}
+
+/**
+ * The settings in `file` of the factory in `folder`, which are at its top when it is
+ * a .md, and what is wrong with them by `schema`. `data` is undefined when there is
+ * no such file, or it can't be read or isn't YAML. It reads with no Reader that keeps
+ * the file, or it would go into the expanded factory.
+ */
+function readSettings(folder: string, file: string, schema: string): { data: unknown; problems: string[] } {
+  const bytes = readFile(path.join(folder, file));
+  if (bytes === null) return { data: undefined, problems: [] };
+  if ("why" in bytes) return { data: undefined, problems: [`${file}: it can't be read: ${bytes.why}`] };
+  const text = bytes.toString();
+  return readYaml(file.endsWith(".md") ? splitTop(text).top : text, file, schema);
 }
 
 /** Whether `folder` is one that hive expanded a factory into, as a card is saved with and its sub-issues start with. */
