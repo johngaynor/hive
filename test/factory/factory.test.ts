@@ -774,7 +774,7 @@ for (const [what, end, problem] of NO_ROUTINE) {
     writeFileSync(path.join(folder, "factory.yaml"), `schemaVersion: "0.2.0"\nname: A routine\nrepositories: []\nworkerDefaults: { model: opus }\n${end}\n`);
     for (const worker of ["one", "other"]) {
       mkdirSync(path.join(folder, "workers", worker), { recursive: true });
-      writeFileSync(path.join(folder, "workers", worker, "worker.md"), "You look.");
+      writeFileSync(path.join(folder, "workers", worker, "worker.md"), "---\n---\nYou look.");
     }
     assert.throws(() => readRoutine(folder), (error) => {
       assert.ok(error instanceof FactoryError, String(error));
@@ -825,7 +825,8 @@ function workerWithAuth(auth: string): string {
  * out none of what the version adds, has no runners or model routers, works with
  * no forge but GitHub, holds each `requiredRepos` to the factory's
  * `repositories`, and refuses an `x-` key that it doesn't know where it reads its
- * own, and one of its own where it doesn't read that one.
+ * own, one of its own where it doesn't read that one, and a `spawnableBy`, which
+ * only the spec's text rules out beside a blueprint.
  */
 const NOT_YET: [what: string, spec: string, worker: string, problem: string][] = [
   ['schemaVersion "0.1"', `${SPEC_HEAD.replace('"0.2.0"', '"0.1"')}${DEFAULTS}${blueprint("to: end")}`, "", 'factory.yaml: its schemaVersion is "0.1", and hive reads only "0.2.0", so change it to "0.2.0"'],
@@ -834,6 +835,12 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     [`hooks: ${hooks}`, `${SPEC_HEAD}hooks: ${hooks}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: ${NOT_RUN}`],
     [`hooks: ${hooks} in workerDefaults`, `${SPEC_HEAD}workerDefaults: { model: opus, hooks: ${hooks} }\n${blueprint("to: end")}`, "", `factory.yaml workerDefaults: ${NOT_RUN}`],
     [`hooks: ${hooks} in a worker`, `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`, `hooks: ${hooks}\n`, `workers/one: ${NOT_RUN}`],
+  ]),
+  ...["[foreman]", "[]"].map((names): [string, string, string, string] => [
+    `spawnableBy: ${names} in a worker`,
+    `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end")}`,
+    `spawnableBy: ${names}\n`,
+    "workers/one: it has spawnableBy, which the spec doesn't allow beside a blueprint",
   ]),
   ...[["mcpServers", MCP_SERVERS], ["secrets", SECRETS]].flatMap(([key, value]): [string, string, string, string][] => [
     [key!, `${SPEC_HEAD}${key}: ${value}\n${DEFAULTS}${blueprint("to: end")}`, "", `factory.yaml: it has ${key}, which hive can't give an agent yet`],
@@ -957,7 +964,7 @@ function oneStep(t: TestContext, spec: string, worker = ""): string {
   t.after(() => rmSync(folder, { recursive: true }));
   writeFileSync(path.join(folder, "factory.yaml"), `${spec}\n`);
   mkdirSync(path.join(folder, "workers/one"), { recursive: true });
-  writeFileSync(path.join(folder, "workers/one/worker.md"), worker === "" ? "You look." : `---\n${worker}---\nYou look.`);
+  writeFileSync(path.join(folder, "workers/one/worker.md"), `---\n${worker}---\nYou look.`);
   return folder;
 }
 
@@ -1126,6 +1133,41 @@ for (const [what, make, ...starts] of UNREADABLE) {
     } finally {
       if (typeof shut === "string") chmodSync(shut, 0o700); // So that it can be cleared away.
     }
+  });
+}
+
+/** Each row is a worker.md without the two lines of `---` that OFS has around its settings. */
+const UNFENCED: [what: string, text: string][] = [
+  ["no closing ---", "---\nworkerRole: review\nYou review.\n"],
+  ["no opening ---", "workerRole: review\n---\nYou review.\n"],
+  ["text before its opening ---", "You review.\n---\nworkerRole: review\n---\nBe strict.\n"],
+  ["no --- at all", "You review.\n"],
+  ["line ends that are CR alone", "---\rworkerRole: review\r---\rYou review.\r"],
+];
+for (const [what, text] of UNFENCED) {
+  test(`a factory with a worker.md with ${what} is refused, with only that problem`, (t) => {
+    const folder = copyOfFactory(t);
+    writeFileSync(path.join(folder, "workers/reviewer/worker.md"), text);
+    assert.throws(() => readFactory(folder), (error) => {
+      assert.ok(error instanceof FactoryError, String(error));
+      assert.deepEqual(error.problems, ["workers/reviewer/worker.md: it must start with a line of --- and have a second one that ends its settings"]);
+      return true;
+    });
+  });
+}
+
+/** Each row is a worker.md with its two lines of `---`, and the role and the prompt that its agent then has. */
+const FENCED: [what: string, text: string, role: string, prompt: string][] = [
+  ["an empty block", "---\n---\nYou review.\n", "custom", "You review."],
+  ["CRLF line ends", "---\r\nworkerRole: review\r\n---\r\nYou review.\r\n", "review", "You review."],
+  ["nothing after its closing ---, not even a line end", "---\nworkerRole: review\n---", "review", ""],
+];
+for (const [what, text, role, prompt] of FENCED) {
+  test(`a factory with a worker.md with ${what} can be used`, (t) => {
+    const folder = copyOfFactory(t);
+    writeFileSync(path.join(folder, "workers/reviewer/worker.md"), text);
+    const { reviewer } = readFactory(folder).agents;
+    assert.deepEqual([reviewer!.role, reviewer!.prompt], [role, prompt]);
   });
 }
 
