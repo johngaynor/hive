@@ -197,6 +197,7 @@ test("each step's session has Claude Code's retry watchdog on, so that it waits 
 const CHANGED: [what: string, billing: string, change: string, key: string, account: string, asked: number][] = [
   ["billing", "api", 'echo subscription > "$HOME/.hive/billing"', API_KEY, "", 1],
   ["account", "subscription", 'echo third > "$HOME/.hive/account"', "", "second", 0],
+  ["api-key", "api", 'echo work > "$HOME/.hive/api-key"', API_KEY, "", 1],
 ];
 
 for (const [what, billing, change, key, account, times] of CHANGED) {
@@ -212,10 +213,11 @@ case "$*" in *--resume=old*) ${change}; echo "No conversation found with session
 echo '${answered("new", { status: "done", handoff: "Done." })}'
 `,
     );
-    const asked = fakeKeychain(t, API_KEY);
+    const asked = fakeKeychain(t, KEYCHAIN);
     setEnv(t, "CLAUDE_CONFIG_DIR", undefined);
     const accounts = setAccount(t, "second", "second", "third");
     setBilling(t, billing);
+    setApiKey(t, null);
     const run = newRun("A card", claude.folder);
     run.handoffs.push({ step: "plan", text: "The plan.", next: "build", session: "old", answers: [] });
     await runStep(factory, factory.steps.build!, run);
