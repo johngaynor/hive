@@ -1,10 +1,10 @@
 // Rents machines at AWS while runs wait, for each run once it has waited as long as
-// the level says, or at once when no busy machine could take it. It gives each
-// machine back once it is idle, but none while a run waits that it could take. At
-// max, it rents them whether runs wait or not, and gives none back for being idle.
-// The dispatcher has it look every second, and says which runs wait and how the
-// workers stand. It goes by the machines that AWS
-// lists, so that a dispatcher that starts again knows those of the one before. It
+// the level says, or at once when no busy machine could take it or when as many
+// wait as the level says. It gives each machine back once it is idle, but none
+// while a run waits that it could take. At max, it rents them whether runs wait or
+// not, and gives none back for being idle. The dispatcher has it look every second,
+// and says which runs wait and how the workers stand. It goes by the machines that
+// AWS lists, so that a dispatcher that starts again knows those of the one before. It
 // tells the dispatcher which those are, which then lists the others no more. What
 // hive keeps for the name of a machine that has gone, such as its price, goes too.
 //
@@ -137,10 +137,10 @@ function sparesOf(level: Level, workers: WorkerFact[], names: string[]): string[
 /** What to do at `now` by the level, where `used` is when the rented machines were last in use before that, as isInUse says. The idle time of a spare counts from then. `awaitedAt` has when a run last waited that a worker on each machine could take, by the machine's name as bare() has it. No machine is given back while one does, and its idle time counts anew from then. `waitsSince` has since when each run waits, by its `of`. One that isn't there has just begun to. */
 export function decide(level: Level, facts: Facts, machines: Machine[], now: number, used = 0, awaitedAt: ReadonlyMap<string, number> = new Map(), waitsSince: ReadonlyMap<string, number> = new Map()): Decision {
   const { runs, workers, getsNone } = facts;
-  const { most, spares, idle, wait, holds } = LEVELS[level];
+  const { most, spares, idle, wait, burst, holds } = LEVELS[level];
   const waiting = waitingIn(runs);
-  /** The runs that a machine may be rented for: those that have waited for the level's time, and those that no busy machine could take, since they gain nothing by it. */
-  const counting = waiting.filter((shards) => now - (waitsSince.get(shards[0]!.of) ?? now) >= wait || !shards.some(({ hasBusy }) => hasBusy));
+  /** The runs that a machine may be rented for: those that have waited for the level's time, and those that no busy machine could take, since they gain nothing by it. Once as many wait as the level's `burst`, it is all of them. Those that a rented machine is there for count towards that too, or renting would stop short once some are launched. */
+  const counting = waiting.filter((shards) => waiting.length >= burst || now - (waitsSince.get(shards[0]!.of) ?? now) >= wait || !shards.some(({ hasBusy }) => hasBusy));
   const wanted = awaited(facts);
   const isKept = (name: string) => wanted.some((one) => isOf(one.name, name)) || now - (awaitedAt.get(bare(name)) ?? 0) < idle;
   const inUse = isInUse(facts, machines.map(({ name }) => name));
