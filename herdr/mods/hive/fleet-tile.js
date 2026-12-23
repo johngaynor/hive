@@ -6,10 +6,15 @@
 // while Compute shows, and tests.js shares what it says. That has all of Herdr drawn
 // again when it changes, but not as time goes by, so the tile looks by itself whether
 // a time that it shows has changed. fleet.js works out what the rows say.
+//
+// A row of filters over the list picks which machines it has. The pick is kept only
+// here, so it lasts while Herdr runs, also over a switch to another view or layout
+// and back, and All is picked when it starts.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, window } from "herdr";
-import { fleetOf } from "./fleet.js";
+import { pill } from "./agents.js";
+import { FILTERS, fleetOf } from "./fleet.js";
 import { figure } from "./runs-tile.js";
 import { ALONE, hereName, light, machines, standing } from "./tests.js";
 import { frame } from "./tile.js";
@@ -30,6 +35,15 @@ const PRICE = 58;
 const GAP = 10;
 /** The room at the right of the list for its scrollbar, which the column heads keep free too. */
 const BAR = 8;
+/** The filters at the left of their row, and those at its right. */
+const LEFT = ["all", "running", "idle", "trouble"];
+const RIGHT = ["yours", "rented"];
+
+/** The filter that is picked, a key of FILTERS. */
+let picked = "all";
+
+/** What the tile shows now, with the filter that is picked. */
+const fleetNow = () => fleetOf(machines(), hereName(), Date.now(), picked);
 
 export class FleetTile {
   /** The times that were last drawn. */
@@ -42,21 +56,25 @@ export class FleetTile {
 
   look(cx) {
     if (v3View() !== "compute" || window()?.visible === false) return;
-    if (timesOf(fleetOf(machines(), hereName(), Date.now())) !== this.drawn) cx.notify(); // A redraw draws the whole window again.
+    if (timesOf(fleetNow()) !== this.drawn) cx.notify(); // A redraw draws the whole window again.
   }
 
   draw(t) {
-    const fleet = fleetOf(machines(), hereName(), Date.now());
+    const fleet = fleetNow();
     this.drawn = timesOf(fleet);
-    return tile(t, standing(), fleet);
+    return tile(t, standing(), fleet, picked, (filter, cx) => {
+      picked = filter;
+      cx.notify();
+    });
   }
 }
 
 /** All in the rows that changes as time goes by. */
 const timesOf = ({ sections }) => JSON.stringify(sections.map(({ rows }) => rows.map(({ runs, up }) => [runs, up])));
 
-/** The tile, for how the dispatcher stands, as `standing` of tests.js has it, and what fleetOf gives. */
-function tile(t, stands, { counts, sections }) {
+/** The tile, for how the dispatcher stands, as `standing` of tests.js has it, and what fleetOf gives for the filter `shows`. A click on a filter gives it to `pick`. */
+function tile(t, stands, { counts, filters, sections }, shows, pick) {
+  const pills = (keys) => keys.map((key) => pill(t, FILTERS[key].word, key === shows, filters[key], (cx) => pick(key, cx), true));
   const box = frame(t).gap(8);
   const title = div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child("Fleet");
   if (stands === null) return box.child(title).child("Looking…");
@@ -70,6 +88,10 @@ function tile(t, stands, { counts, sections }) {
       .child(figure(t, COUNT, "in trouble", [counts.trouble, counts.trouble > 0 ? t.ansi1 : t.foreground]))
       .child(div().flex_1())
       .child(figure(t, SUM, `an hour for ${counts.rented} rented`, [counts.hour, t.accent])))
+    .child(h_flex().id("fleet-filters").flex_none().flex_wrap().gap(2).items_center()
+      .children(pills(LEFT))
+      .child(div().flex_1())
+      .children(pills(RIGHT)))
     .child(line().id("fleet-columns").h(18).pr(BAR).text_size(10).text_color(t.dim)
       .child(div().flex_none().w(ICON))
       .child(div().flex_none().w(NAME).child("Machine"))
@@ -112,7 +134,7 @@ function machine(t, id, isRented, { name, full, state, word, runs, shard, tip, u
     .child(figure(PRICE, price, t.accent));
 }
 
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, and a machine in each state, yours and rented. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: nothing read, a problem, no dispatcher, a machine in each state, yours and rented, and those with a filter picked. */
 const NOW = 1_000_000_000;
 const row = (name, state, more = {}) => ({ name, state, text: state, more: null, since: NOW - 360_000, ...more });
 const EACH = [
@@ -122,13 +144,16 @@ const EACH = [
   row("off", "off", { more: "switched off for test runs" }),
 ];
 const rented = EACH.map((row, i) => ({ ...row, name: `you@rent-${i + 8}`, rented: { price: 0.17, since: row.state === "unreachable" ? null : NOW - 4_320_000, cost: null } }));
+const ALL = [row("this Mac", "busy", { text: "add-a-json-flag · build" }), ...EACH, ...rented];
+/** Each is how the dispatcher stands, the machines, the filter that is picked and how high the tile is. */
 const SAMPLES = [
-  [null, []],
-  [{ problem: "The dispatcher gave no answer in 5 seconds." }, []],
-  [{ dispatcher: false }, [row("this Mac", "idle")]],
-  [{ dispatcher: true }, [row("this Mac", "busy", { text: "add-a-json-flag · build" }), ...EACH, ...rented]],
+  [null, [], "all", 160],
+  [{ problem: "The dispatcher gave no answer in 5 seconds." }, [], "all", 160],
+  [{ dispatcher: false }, [row("this Mac", "idle")], "all", 180],
+  [{ dispatcher: true }, ALL, "all", 430],
+  [{ dispatcher: true }, ALL, "trouble", 220],
 ];
 
 export function samples(t) {
-  return SAMPLES.map(([stands, rows], i) => div().id(`fleet-tile-sample-${i}`).h(i === SAMPLES.length - 1 ? 400 : 160).flex_none().child(tile(t, stands, fleetOf(rows, null, NOW))));
+  return SAMPLES.map(([stands, rows, shows, height], i) => div().id(`fleet-tile-sample-${i}`).h(height).flex_none().child(tile(t, stands, fleetOf(rows, null, NOW, shows), shows, () => {})));
 }

@@ -201,14 +201,14 @@ export function unreadNote({ repo, problem, noRepo }) {
   return null;
 }
 
-/** A pill of a head, for this section and that of issues-section.js. The one whose list shows is filled, with its count at its end. With no `click`, a click on it does nothing. */
-export function pill(t, name, shows, count, click) {
+/** A pill of a head, for this section and that of issues-section.js. The one whose list shows is filled, with its count at its end. With no `click`, a click on it does nothing. A count of 0 shows only with `zero`. */
+export function pill(t, name, shows, count, click, zero = false) {
   return h_flex().id(`tab-${name}`).flex_none().px(10).py(3).gap(6).items_center().rounded(6)
     .when(shows, (el) => el.bg(t.foreground).text_color(t.background))
     .when(!shows, (el) => el.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
     .when(click !== undefined, (el) => el.cursor_pointer().on_click((_event, cx) => click(cx)))
     .child(div().font_semibold().child(name))
-    .when(count > 0, (el) => el.child(div().opacity(0.7).child(String(count))));
+    .when(count > 0 || zero, (el) => el.child(div().opacity(0.7).child(String(count))));
 }
 
 /** The head of a section, this one's or that of issues-section.js: its `pills`, and its search box, `box`, with `search` in it, which Escape and × `clear`. The ids of the box and its × start with `id`. */
