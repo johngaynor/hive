@@ -565,6 +565,17 @@ for (const [what, blueprint, first, next] of FLAT) {
   });
 }
 
+test("a step says which steps it is in, from the innermost out, each with its worker, and each way on which of them it leaves", (t) => {
+  const make = outer(`build: ${leaf(HOLDS)}`, "build", "[{ stage: make, when: Again. }, { stage: end, when: Made. }]", "", "checker");
+  const { steps } = readFactory(nested(copyOfFactory(t), root(`ship: ${outer(`make: ${make}, check: ${leaf("end", "", "shipper")}`, "make", "tell")}, ${TELL}`)));
+  const ship = { name: "ship", worker: "shipper" };
+  assert.deepEqual(Object.values(steps).map(({ name, within }) => [name, within]), [["build", [{ name: "make", worker: "checker" }, ship]], ["check", [ship]], ["tell", []]]);
+  assert.deepEqual(
+    Object.values(steps).map(({ next }) => next.map(({ step, leaves }) => [step, leaves])),
+    [[["build", ["make"]], ["tell", ["make", "ship"]], ["build", undefined]], [["tell", ["ship"]]], [["end", undefined]]],
+  );
+});
+
 test("a label can start a card at a step with steps inside it, which is at the first of those", (t) => {
   const start = "[{ stage: ship, when: To ship., x-label: Flow/ship }, { stage: tell, when: Any other. }]";
   const factory = readFactory(nested(copyOfFactory(t), root(`ship: ${outer(`build: ${leaf("end")}`, "build", "tell")}, ${TELL}`, start)));
