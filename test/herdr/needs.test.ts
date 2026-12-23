@@ -160,21 +160,23 @@ test("the pixel hive in the tile Needs you is at half its size, in the middle of
   const places: Record<string, number[]> = PIECES;
   picture.kids.forEach((piece: any, i: number) => {
     const [left, top, width, height] = places[hive![i]!]!.map((pixels) => pixels / 2) as [number, number, number, number];
-    assert.deepEqual([piece.atLeft, piece.atTop, piece.wide, piece.high, piece.clips], [left, top, width, height, true], hive![i]);
+    assert.deepEqual([piece.apartFromFlow, piece.atLeft, piece.atTop, piece.wide, piece.high, piece.clips], [true, left, top, width, height, true], hive![i]);
     const gif = piece.kids[0]; // With its clear edge of a pixel of the picture, which is cut off.
-    assert.deepEqual([gif.atLeft, gif.atTop, gif.wide, gif.high], [-0.5, -0.5, width + 1, height + 1], hive![i]);
+    assert.deepEqual([gif.apartFromFlow, gif.atLeft, gif.atTop, gif.wide, gif.high], [true, -0.5, -0.5, width + 1, height + 1], hive![i]);
   });
 });
 
 test("the tile Needs you has an answer that wasn't sent over the pixel hive, which is then only as high as its picture", async () => {
   const { again, ids } = await tile({ repo: "/code/api", cards: [] });
-  assert.ok(!ids.has("needs-rows") && !("high" in ids.get("needs-hive")), "with none, the hive has all of the room");
+  const alone = ids.get("needs-hive");
+  assert.deepEqual([ids.has("needs-rows"), "high" in alone, "fixed" in alone, alone.grows, alone.leastHigh, alone.spans], [false, false, false, true, 0, true], "with none, the hive has all of the room");
   const { tellUnsent }: any = await import("../../herdr/mods/hive/seen.js");
   tellUnsent({ q1: { title: "About asks", place: "/code/api", text: "Yes", why: "It is gone." } });
   const now = again();
   assert.deepEqual([...now.keys()].filter((id) => ["needs-rows", "needs-unsent-q1", "needs-hive"].includes(id)), ["needs-rows", "needs-unsent-q1", "needs-hive"]);
   assert.equal(now.get("needs-rows").scrollsY, true);
-  assert.deepEqual([now.get("needs-hive").high, now.get("needs-hive").fixed], [118, true]);
+  const under = now.get("needs-hive");
+  assert.deepEqual([under.high, under.fixed, "grows" in under, now.get("needs-rows").grows], [118, true, false, true], "and the answer has the rest of the room");
 });
 
 /** Each row is how many minutes a card has stood so, and how the tile says it. A card can have a `since` that is a little later than now. */
