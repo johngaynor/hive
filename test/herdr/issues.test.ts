@@ -471,7 +471,7 @@ test("a Dependencies card of an issue with a card shows a rectangle for each of 
   assert.deepEqual([...ids.keys()].filter((id) => String(id).startsWith("dep-steps-")), ["dep-steps-LAB-5", "dep-steps-LAB-4", "dep-steps-LAB-3"], "an issue with no card, or whose card has no steps, has none");
 });
 
-test("the Dependencies cards keep their places and sizes when they show their steps", async () => {
+test("the Dependencies cards are 64 high when they show their steps and 48 when they don't, as wide and in the same columns, and what is under them moves down", async () => {
   const places = async (cards: object[]) => {
     newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards } } });
     const { pick, answer, draw } = await panel();
@@ -485,7 +485,9 @@ test("the Dependencies cards keep their places and sizes when they show their st
   };
   const without = await places([]);
   const withSteps = await places(["LAB-5", "LAB-4", "LAB-3", "LAB-2", "LAB-1"].map((name) => CARD(name, "Working", 1, ["plan", "build", "review", "pr", "one", "two", "three", "four", "five", "six"])));
-  assert.deepEqual(withSteps, without);
+  // LAB-2 and LAB-1 are under No relations, below the graph, which is as much higher as its cards are.
+  assert.deepEqual(withSteps, without.map((place) => ({ ...place, high: 64, atTop: place.atTop + (["LAB-2", "LAB-1"].includes(place.name) ? 16 : 0) })));
+  assert.deepEqual(await places([CARD("LAB-4", "Working", 0, []), CARD("LAB-2", "Working", 0, [])]), without, "a card of the repo with no steps makes none taller");
   assert.ok(without.every(({ atLeft, atTop, wide, high }) => typeof atLeft === "number" && typeof atTop === "number" && wide === 112 && high === 48), "each is 112 wide and 48 high, at a place of its own");
 });
 
@@ -515,15 +517,43 @@ test("a parent's card in Dependencies says how many of its sub-issues are done i
   assert.deepEqual(read(ids.get("dep-subs-LAB-1")).fills, ["dim", "dim"]);
 });
 
-test("sub-issues move and resize no card in Dependencies, and an issue whose sub-issues are all trashed, cancelled or duplicates is a card as before", async () => {
+/** Each row is what bars a card has, the id of their row, what makes its issue such a one, the repo's cards, how many issues block it, and how high that makes it. */
+const ROOM: [what: string, bars: string, made: (issue: object) => object, cards: object[], lines: number, high: number][] = [
+  ["steps and one line", "dep-steps-LAB-9", (issue) => issue, [CARD("LAB-9", "Working", 1)], 1, 64],
+  ["steps and more lines than fit", "dep-steps-LAB-9", (issue) => issue, [CARD("LAB-9", "Working", 1)], 6, 112],
+  ["sub-issues and one line", "dep-subs-LAB-9", (issue) => PARENT(issue, "started"), [], 1, 64],
+  ["sub-issues and more lines than fit", "dep-subs-LAB-9", (issue) => PARENT(issue, "started"), [], 6, 112],
+];
+for (const [what, bars, made, cards, lines, high] of ROOM) {
+  test(`a Dependencies card with ${what} has at least 8 pixels free between its bars and its bottom border`, async () => {
+    newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards } } });
+    const { pick, answer, draw } = await panel();
+    pick("Dependencies");
+    const blockers = Array.from({ length: lines }, (_, at) => `LAB-${at + 1}`);
+    await answer(LISTS(...[made(ISSUE("LAB-9", ...blockers)), ...blockers.map((name) => ISSUE(name))].map((issue) => LABELLED(issue, "Space/api"))));
+    const { ids } = draw();
+    const card = ids.get("dep-LAB-9");
+    assert.equal(card.high, high);
+    const [identifier, status, row, ...more] = card.kids;
+    assert.deepEqual([row.elementId, more.length], [bars, 0], "the bars are the last in the card");
+    const heights = [identifier.high, status.high, row.padTop, row.kids[0].high];
+    assert.ok(heights.every((one) => typeof one === "number"), "all that is in the card has a height of its own");
+    // Its border, a pixel at each edge, is part of its height, and what is in it is in the middle.
+    assert.equal("centred" in card, true);
+    const free = (card.high - 2 - heights.reduce((sum, one) => sum + one, 0)) / 2;
+    assert.ok(free >= 8, `${free} are free`);
+  });
+}
+
+test("a parent's card in Dependencies is 64 high, and what is under it moves down, and an issue whose sub-issues are all trashed, cancelled or duplicates is a card as before", async () => {
   const drawn = async (parent: (issue: object) => object, none: (issue: object) => object) => {
     newWorld({ kept: { ...TEAMS, "hive-seen": { ...SEEN, label: "Space/api", cards: [CARD("LAB-3", "Working", 1)] } } });
     const { pick, answer, draw } = await panel();
     pick("Dependencies");
-    // LAB-4 waits for LAB-3, which waits for LAB-2. LAB-1, a sub-issue of LAB-2, has no relations.
-    await answer(LISTS(...[ISSUE("LAB-4", "LAB-3"), none(ISSUE("LAB-3", "LAB-2")), parent(ISSUE("LAB-2")), { ...ISSUE("LAB-1"), parent: { id: "LAB-2" } }].map((issue) => LABELLED(issue, "Space/api"))));
+    // LAB-4 waits for LAB-3, which waits for LAB-2 and for LAB-0, which is under LAB-2. LAB-1, a sub-issue of LAB-2, has no relations.
+    await answer(LISTS(...[ISSUE("LAB-4", "LAB-3"), none(ISSUE("LAB-3", "LAB-2", "LAB-0")), parent(ISSUE("LAB-2")), ISSUE("LAB-0"), { ...ISSUE("LAB-1"), parent: { id: "LAB-2" } }].map((issue) => LABELLED(issue, "Space/api"))));
     const { ids } = draw();
-    const places = ["LAB-4", "LAB-3", "LAB-2", "LAB-1"].map((name) => {
+    const places = ["LAB-4", "LAB-3", "LAB-2", "LAB-0", "LAB-1"].map((name) => {
       const { atLeft, atTop, wide, high } = ids.get(`dep-${name}`);
       return { name, atLeft, atTop, wide, high };
     });
@@ -535,7 +565,9 @@ test("sub-issues move and resize no card in Dependencies, and an issue whose sub
   // LAB-2 has more bars than fit in its card.
   const { rows, drawing: after } = await drawn((issue) => PARENT(issue, ...Array(12).fill("backlog")), (issue) => ({ ...issue, subIssues: [{ type: "started", trashed: true }, { type: "canceled", trashed: false }, { type: "duplicate", trashed: false }] }));
   assert.deepEqual([none, rows], [[], [["dep-subs-LAB-2", 12]]], "only the parent has bars");
-  assert.deepEqual(after, before);
+  assert.deepEqual(before.places.map(({ high }) => high), [48, 64, 48, 48, 48], "only LAB-3, which has steps, is taller without them");
+  const moved = before.places.map((place) => ({ ...place, high: place.name === "LAB-2" ? 64 : place.high, atTop: place.atTop + (["LAB-0", "LAB-1"].includes(place.name) ? 16 : 0) }));
+  assert.deepEqual(after, { ...before, places: moved });
   assert.deepEqual(after.card, { texts: [{ text: "LAB-3", color: "foreground" }, { text: "Todo", color: "muted" }], tip: "About LAB-3\nOn build, step 2 of 4", steps: ["dim", "working", "border", "border"] });
 });
 
