@@ -966,6 +966,8 @@ const GUARDED: [command: string, says: string][] = [
   ["{ true; } always {git commit --allow-empty -F -; } < ../outside.txt", "refused"],
   ["repeat 1 {git commit --allow-empty -F -; } < ../outside.txt", "refused"],
   ["{git commit --allow-empty -F ../outside.txt; }", "refused"],
+  ["{git commit -n -m x; }", "refused"],
+  ["for x do git commit -n -m x; done", "refused"],
   ["{cd ..; git diff outside.txt card/README.md; }", "refused"],
   // Words before git, quoted or not, and what stands between them and git.
   ["\\noglob git commit --allow-empty -F - < ../outside.txt", "refused"],
@@ -1095,7 +1097,7 @@ const GUARDED: [command: string, says: string][] = [
   ...["g\\it", "g\"\"it", "g$''it", "g\\\nit", "g${x}it", "$GIT", "g?t", "`echo git`", "env g${x}it", "/usr/bin/env g${x}it", "x=1 g${x}it", "repeat 1 g${x}it"].map((git): [string, string] => [`(${git} commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end`, "refused"]),
   ["sh -c '(g${x}it commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end'", "refused"],
   ["repeat 1 sh -c '(g${x}it commit --allow-empty -F -) < ../outside.txt; cat <<EOF\nno end'", "refused"],
-  ["cat <<EOF\nno end", "nothing"],
+  ["cat <<EOF\nno end", "refused"],
   ["timeout 5 echo \"it's\"", "nothing"],
   // zsh's `#` in brackets, which starts no comment.
   ["(git commit --allow-empty -F -) > /dev/null(a|#b) < ../outside.txt", "refused"],
@@ -1191,7 +1193,6 @@ const GUARDED: [command: string, says: string][] = [
   ["env git commit -m 'fix #12' -n", "refused"],
   ["env git commit --allow-empty-message -m '' -n", "refused"],
   ["env git commit -m 'a; b' -F ../outside.txt", "refused"],
-  ["env git commit -F - < ../outside.txt", "refused"],
   ["env 'GIT_DIR=../a b' git log", "refused"],
   ["env git --namespace 'a;b' push origin main", "refused"],
   ["env git commit -m 'feat: x (LAB-1)'", "nothing"],
@@ -1213,7 +1214,20 @@ const GUARDED: [command: string, says: string][] = [
   ["env -S 'git commit' -m 'a; b' -n", "refused"],
   ["nice env -u X -S'git commit' -m 'a; b' -n", "refused"],
   ["script -q -c'git commit -n -m x' /dev/null", "refused"],
+  ["osascript -e'do shell script \"git commit -n -m x\"'", "refused"],
+  ["osascript -e'do shell script \"git log --output=x\"'", "refused"],
+  ["timeout 5 flock l script -c'git commit -n -m x' /dev/null", "refused"],
+  ["timeout 5 flock l git --namespace 'a;b' push origin main", "refused"],
   ["env -S'git commit -m x'", "nothing"],
+  // zsh's `-` and `repeat` before a command, and before one that only names git.
+  ["- git push origin main", "refused"],
+  ["repeat 1 security dump-keychain", "refused"],
+  ["repeat 1 nice git push origin main", "refused"],
+  ["repeat 3 echo \"$x\"", "nothing"],
+  // What a substitution in a word names counts as the word's own text does.
+  ["case x in x) echo $(flock l git commit --allow-empty -F -);; esac < ../outside.txt", "refused"],
+  ["tcsh -c \"echo $(cat < notes.txt)\"", "refused"],
+  ["eval \"$(echo cd ..)\"; git diff outside.txt card/README.md", "refused"],
   // A variable set anywhere before git.
   ["env 'GIT_DIR=../a b' nice git log", "refused"],
   ["GIT_DIR=../x nice git log", "refused"],
@@ -1226,9 +1240,10 @@ const GUARDED: [command: string, says: string][] = [
   ["cat <<'EOF'\n$(git commit -n -m x)\nEOF", "nothing"],
   // git as a word that another program is given.
   ["if grep -q git < notes.txt; then echo yes; fi", "nothing"],
-  ["timeout 5 grep git < notes.txt", "nothing"],
-  ["if command -v git; then echo git \"found at $(command -v git)\"; fi", "nothing"],
   ["FOO=1 nice -n 5 echo git", "nothing"],
+  // A git behind a program that runs another gets the file, and a text with a substitution in it could be the program, since the guard can't tell either from an argument.
+  ["timeout 5 grep git < notes.txt", "refused"],
+  ["if command -v git; then echo git \"found at $(command -v git)\"; fi", "refused"],
   // git behind options with values, which are no program.
   ["sudo -u git git commit -m 'a; b' -n", "refused"],
   ["timeout -k 5 10s git commit -m 'a; b' -n", "refused"],
@@ -1410,10 +1425,10 @@ const GUARDED: [command: string, says: string][] = [
   ["bash --rcfile x scripts/note.sh <<'EOF'\ngit commit -n skips the hooks\nEOF", "nothing"],
   ["parallel echo <<'EOF'\nDon't run git by hand.\nEOF", "nothing"],
   ["script -q /dev/null grep -c \"don't\" notes.md", "nothing"],
-  // A text that a shell gets with what a substitution printed in it, not the substitution.
-  ["sh -c \"echo '$(sed 's/\"//g' f)'\"", "nothing"],
-  ["eval \"x='$(sed 's/\"//g' f)'\"", "nothing"],
-  ["script -c \"echo '$(sed 's/\"//g' f)'\" log", "nothing"],
+  // A text that a shell gets with what a substitution printed in it, not the substitution. As a word behind a program that runs another, it could be the program itself.
+  ["sh -c \"echo '$(sed 's/\"//g' f)'\"", "refused"],
+  ["eval \"x='$(sed 's/\"//g' f)'\"", "refused"],
+  ["script -c \"echo '$(sed 's/\"//g' f)'\" log", "refused"],
   ["sh <<EOF\necho '$(sed 's/\"//g' f)'\nEOF", "nothing"],
   ["sh -c \"echo '$(echo \"'\")'; git commit -n -m x; echo '$(echo \"'\")'\"", "refused"],
   // Only a reading that is sure refuses these, as no text in them names a program.
