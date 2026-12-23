@@ -7,6 +7,7 @@
 // and why in its place when hive can't tell which one it is. A link in repos/ whose
 // name starts with a dot, such as .DS_Store, is left out when it leads to no repo.
 // It asks no network for a repo's team, which it reads as origin was last fetched.
+// Each control character in what it prints is a sign, such as ␛ for escape.
 //
 // It is given the name of the space of the repo you are in, or "" when the panel
 // can't tell that, and the folder of the Herdr space, or "". The folder counts
@@ -19,6 +20,7 @@ import path from "node:path";
 import { HiveError, saidBy } from "../../../src/error.ts";
 import { checkoutOf } from "../../../src/git/git.ts";
 import { worktreesOf } from "../../../src/git/worktree.ts";
+import { plain } from "../../../src/plain.ts";
 import { DESIGN_KINDS, savedDesign, spaceNamed, whenSaved } from "../../../src/repo/design.ts";
 import type { DesignKind, NamedDesign } from "../../../src/repo/design.ts";
 import { SpacesUnread, eachLink, hasSeveralRepos, listSpaces, spaceAt, spaceDesigns, spaceOf, spacesWith } from "../../../src/space/space.ts";
@@ -164,4 +166,4 @@ function said(name: string, folder: string): { space: ShownSpace | null } | { pr
 }
 
 const [name = "", folder = ""] = process.argv.slice(2);
-console.log(JSON.stringify(said(name, folder)));
+console.log(JSON.stringify(said(name, folder), (_key, value) => (typeof value === "string" ? plain(value) : value)));

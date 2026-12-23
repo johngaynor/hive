@@ -268,7 +268,7 @@ export class SpaceView {
       this.linkBoxes.system.set_value(LINK); // So that the samples have a box with a link and an empty one.
       return;
     }
-    tellSpaceRead(null); // Herdr keeps both from its last run.
+    tellSpaceRead(null); // Herdr keeps both over a restart and while Vibe shows.
     click(null);
     for (const box of Object.values(this.linkBoxes)) box.on("change", (_event, cx) => cx.notify()); // Whether Set takes a click goes by its text.
     cx.timer.every(READ_MS, (cx) => {

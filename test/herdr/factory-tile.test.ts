@@ -2,7 +2,9 @@
 // The Factory tile of V3's Settings view, herdr/mods/hive/factory-tile.js: the
 // flowchart of the factory that the Space tile beside it last read as the one in
 // use, or whose row was clicked there. The Space tile's own tests are in
-// space-tab.test.ts, and where each part of a chart goes is in flow.test.ts.
+// space-tab.test.ts, and where each part of a chart goes is in flow.test.ts. One
+// case here is of the Factories tab of Vibe, whose chart the same code draws. The
+// others of that tab are in used.test.ts.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -149,13 +151,15 @@ const CLICKS: [what: string, clicked: number, after: (it: Awaited<ReturnType<typ
     await it.answer(having(ALL));
   }, DEFAULT_SAYS],
   ["nothing yet in another Herdr space", 1, async () => goTo("s2", "Space/acme"), ["Looking…"]],
-  ["the one in use in another Herdr space", 1, async (it) => {
-    goTo("s2", "Space/shop");
-    await it.answer(having(ALL, "shop"));
+  ["the one in use once that is clicked too", 1, async (it) => it.click(0), DEFAULT_SAYS],
+  ["the clicked one also when that was in use and another is now", 0, async (it) => it.answer(having([{ ...DEFAULT, used: false }, { ...DOCS, used: true }])), DEFAULT_SAYS],
+  ["the one in use in another Herdr space of the same hive space", 1, async (it) => {
+    goTo("s2", "Space/acme");
+    await it.answer(having(ALL));
   }, DEFAULT_SAYS],
-  ["the one in use after a visit to another Herdr space", 1, async (it) => {
-    goTo("s2", "Space/shop");
-    await it.answer(having(ALL, "shop"));
+  ["the one in use after a visit to another Herdr space of the same hive space", 1, async (it) => {
+    goTo("s2", "Space/acme");
+    await it.answer(having(ALL));
     goTo("s1", "Space/acme");
     await it.answer(having(ALL));
   }, DEFAULT_SAYS],
@@ -171,6 +175,32 @@ for (const [what, clicked, after, texts] of CLICKS) {
     assert.deepEqual(it.texts(), texts);
   });
 }
+
+test("a read that says the same and a click on the factory that is drawn already share nothing anew, since that has all of Herdr drawn again", async () => {
+  const it = await tiles();
+  await it.answer(having(ALL));
+  it.click(1);
+  world.sets = [];
+  await it.answer(having(ALL));
+  it.click(1);
+  assert.deepEqual(world.sets.map(([key]: [string, unknown]) => key), []);
+});
+
+test("the chart of Vibe's Factories tab, which is drawn by the same code, has the running cards on their steps, and scrolls sideways only", async () => {
+  fakeHerdr();
+  (globalThis as any).window = { paint_path: () => ({ size_full: () => ({ kids: [] }) }) };
+  const layout = { id: "right-body", active: "factories", children: [] };
+  const cards = [{ id: "LAB-1", name: "one", title: "One", status: "Working", steps: ["hive-default"], at: 0, factory: DEFAULT.folder }];
+  newWorld({ layout, kept: { "hive-seen": { ...told("s1", "Space/acme"), cards } } });
+  await import("../../herdr/mods/hive/agents.js");
+  const { FactoriesView }: any = await import("../../herdr/mods/hive/factories.js");
+  const view = new FactoriesView(context());
+  view.data = { spaces: [{ name: "acme", folder: "/spaces/acme", uses: DEFAULT, factories: [DEFAULT] }] };
+  const { ids } = drawn(view.draw(THEME, false, 800, 600, context()));
+  assert.deepEqual(drawn(ids.get("factories-chart-step-0-cards")).texts.map(({ text }) => text), ["LAB-1"]);
+  const chart = ids.get("factories-chart-scroll");
+  assert.deepEqual([chart.scrollsX, "scrollsY" in chart], [true, false]);
+});
 
 test("the Factory tile starts no script and no timer, and what Herdr kept from its last run is forgotten as the Space tile starts", async () => {
   const it = await tiles();

@@ -196,6 +196,19 @@ const PRINTS: [what: string, make: (t: TestContext) => [name: string, folder: st
     // The reasons are hive's own, which the tests of the spaces and the factories check.
     return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", problem: said.problem, factories: [{ ...smallOf(space), problems: said.factories[0]!.problems }, ...HIVES(null)], repos: [repoAt(checkout)], designs: UNNAMED } }];
   }],
+  ["a sign for each control character, in a graph and in why a link can't be used", (t) => {
+    const { checkout } = clonedRepo(t, { space: false });
+    const space = inSpace(t, checkout, { file: "factory: small\n", factories: ["small"] });
+    const file = path.join(space, "factories/small/factory.yaml");
+    writeFileSync(file, readFileSync(file, "utf8").replace("Nothing must be fixed.", '"Nothing must be fixed.\\e[2K"'));
+    const gone = path.join(path.dirname(checkout), "gone\u001b[2K");
+    symlinkSync(gone, path.join(space, "repos/api"));
+    const graph = graphIn(path.join(space, "factories/small"));
+    const edge = graph.edges.find(({ when }: { when?: string }) => when === "Nothing must be fixed.\u001b[2K");
+    edge.when = "Nothing must be fixed.␛[2K";
+    const repos = [{ name: "api", problem: `It leads to ${path.dirname(gone)}/gone␛[2K, which isn't there` }, repoAt(checkout)];
+    return ["acme", "/", { space: { name: "acme", folder: space, label: "Space/acme", claudeMd: false, uses: "the space acme's factory small", factories: [{ ...smallOf(space), graph }, ...HIVES(null)], repos, designs: UNNAMED } }];
+  }],
   ["why no card starts, for a space that names a factory that isn't there", (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const space = inSpace(t, checkout, { file: "factory: nosuch\n" });
@@ -721,12 +734,12 @@ const TWO_DEFAULTS = [
   { name: "broken", whose: "space", folder: "/spaces/acme/factories/broken", used: false, problems: ["steps: has none"] },
   { name: "default", whose: "hive", folder: "/hive/factories/default", used: false },
 ];
-/** Each row is the factory whose row is clicked, if one is, and the one whose row is then lit. */
-const LIT: [what: string, clicked: number | null, lit: number][] = [
-  ["the one in use, with none clicked", null, 0],
-  ["hive's default once it is clicked, and not the space's own of that name", 2, 2],
-  ["one that can't be used once it is clicked", 1, 1],
-  ["the one in use once it is clicked", 0, 0],
+/** Each row is the factories whose rows are clicked, one after the other, and the one whose row is then lit. */
+const LIT: [what: string, clicked: number[], lit: number][] = [
+  ["the one in use, with none clicked", [], 0],
+  ["hive's default once it is clicked, and not the space's own of that name", [2], 2],
+  ["one that can't be used once it is clicked", [1], 1],
+  ["the one in use once it is clicked after another", [2, 0], 0],
 ];
 for (const [what, clicked, lit] of LIT) {
   test(`the row of the factory drawn is lit in the Space tile: ${what}, and a click changes and reads nothing`, async () => {
@@ -735,9 +748,9 @@ for (const [what, clicked, lit] of LIT) {
     await answer(says({ space: { ...ACME.space, factories: TWO_DEFAULTS } }));
     const before = texts();
     const rows = () => TWO_DEFAULTS.map((_, i) => see().ids.get(`space-factory-${i}`));
-    if (clicked !== null) {
+    for (const i of clicked) {
       const cx = context();
-      rows()[clicked].click({}, cx);
+      rows()[i].click({}, cx);
       assert.equal(cx.notified, 1);
     }
     assert.deepEqual(rows().map((row) => row.fill === "selected"), TWO_DEFAULTS.map((_, i) => i === lit));
