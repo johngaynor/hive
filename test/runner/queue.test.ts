@@ -25,6 +25,8 @@ const TURNS: [what: string, happens: string[], gets: string[]][] = [
   ["a pinned run comes after one that isn't and one that is first", ["A", "B!", "P@", "next", "next", "next", "next"], ["P1", "B1", "A1", "none"]],
   ["pinned runs of two queues wait, which go in the order they came, with no turns", ["P@", "P@", "Q@", "next", "next", "next"], ["P1", "P2", "Q1"]],
   ["pinned runs of two queues wait, the later ones first, and the dispatcher starts again", ["P@", "P@!", "P@!", "Q@!", "reopen", "next", "next", "next", "next"], ["P2", "P3", "Q1", "P1"]],
+  ["pinned runs of two queues wait, and the queue of the older one was served", ["P", "next", "P@", "Q@", "next", "next"], ["P1", "P2", "Q1"]],
+  ["pinned runs of two queues that are first wait, the queue of the older one was served, and the dispatcher starts again", ["P", "next", "P@!", "Q@!", "reopen", "next", "next"], ["P1", "P2", "Q1"]],
   ["a queue has a pinned run before one that isn't, which keeps its turn", ["A@", "A", "B", "next", "next", "next"], ["A1", "A2", "B1"]],
   ["a queue had only a pinned run served, and the dispatcher starts again", ["A@", "next", "A", "B", "reopen", "next", "next"], ["A1", "A2", "B1"]],
 ];
