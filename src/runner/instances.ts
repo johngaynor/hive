@@ -62,7 +62,7 @@ export async function rentedInstances(limit = LIMIT, stop?: AbortSignal): Promis
 }
 
 /** How machines are given back, with the times in milliseconds. */
-export interface GivingBack {
+interface GivingBack {
   /** Called with each line on how it goes. */
   say: (text: string) => void;
   /** Ends each wait. A machine whose instance isn't terminated by then is kept. */
