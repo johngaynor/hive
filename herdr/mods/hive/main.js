@@ -52,7 +52,8 @@
 // `scaling-trends`, which fleet-tile.js, autoscaler-tile.js and scaling-tile.js draw,
 // each of which also reads for its own while Compute shows,
 // or the view Settings, with the part `settings-space`, which settings-space-tile.js draws with what space.js has of the space you are in,
-// and `settings`, the tiles Linear, Bottom bar, Claude and Notifications, which settings.js draws.
+// `settings`, the tiles Linear, Bottom bar, Claude and Notifications, which settings.js draws,
+// and under them `settings-factory`, the tile Factory, which factory-tile.js draws from what the tile Space read.
 // The part `space-menu` is in no layout: Herdr shows it as a dialog too, the menu of
 // the space selector of the head row, which space-menu.js draws.
 import { View, div, image } from "gpui-kit";
@@ -69,6 +70,7 @@ import { CardTimelineTile } from "./card-timeline-tile.js";
 import { ChatHead, NoChat } from "./chat.js";
 import { Dashboard } from "./dashboard.js";
 import { FactoriesView } from "./factories.js";
+import { FactoryTile } from "./factory-tile.js";
 import { FleetTile } from "./fleet-tile.js";
 import { FlowTile } from "./flow-tile.js";
 import { RENTED_MS, RentedReads, tellRentedTotals } from "./head-rented.js";
@@ -119,6 +121,7 @@ const SECTIONS = {
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
   "settings-space": (cx) => new SettingsSpaceTile(cx),
+  "settings-factory": () => new FactoryTile(),
   bar: (cx) => new BarSection(cx),
   needs: (cx) => new NeedsSection(cx),
   ask: (cx) => new AskDialog(cx),

@@ -11,7 +11,7 @@
 // Cards has the tiles Pipeline, Card timeline and Flow, of pipeline-tile.js,
 // card-timeline-tile.js and flow-tile.js. Compute has the tiles Fleet, Autoscaler and Scaling trends, of fleet-tile.js,
 // autoscaler-tile.js and scaling-tile.js. Settings has the tile Space, of
-// settings-space-tile.js, and those of settings.js. Chat and Issues are Vibe's, but that Issues has
+// settings-space-tile.js, and those of settings.js, over the tile Factory, of factory-tile.js. Chat and Issues are Vibe's, but that Issues has
 // a third pill, Agents, with the cards, as issues-section.js says. Test runs is what
 // runs-tile.js draws, Test balance is balance.js's, This Mac is mac-tile.js's, Services is services-tile.js's
 // and Needs you is needs.js's. hive tells it by a hidden empty row,
