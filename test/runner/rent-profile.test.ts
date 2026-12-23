@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { USAGE } from "../../src/cli/usage.ts";
@@ -127,7 +127,7 @@ const UNREAD = "The AWS profile that hive rents with can't be read from ~/.hive/
 const UNUSABLE: [args: string[], status: number, says: string, profiles: string[]][] = [
   [["profile", "hive-rent"], 1, "The AWS profile can't be saved to ~/.hive/dispatcher/aws-profile: EISDIR", ["hive-rent"]],
   [["profile"], 1, UNREAD, []],
-  [["profile", "--none"], 1, "The AWS profile can't be removed from ~/.hive/dispatcher/aws-profile: ", []],
+  [["profile", "--none"], 1, "The AWS profile can't be removed from ~/.hive/dispatcher/aws-profile: Path is a directory", []],
   [[], 1, UNREAD, []],
   [["level"], 0, `How many machines are rented can't be told.\n${UNREAD}`, []],
 ];
@@ -143,6 +143,27 @@ for (const [args, status, says, profiles] of UNUSABLE) {
     assert.deepEqual([ended.status, status === 0 ? stderr : stdout], [status, ""]);
     assert.ok((status === 0 ? stdout : stderr).includes(says), stdout + stderr);
     assert.deepEqual(calls().map(({ profile }) => profile), profiles, "it never asks with the other sign-in");
+  });
+}
+
+/** Each row is a command, how it ends, with ~ for the test's home folder, what the file has after it, and the profile of each aws that it runs. */
+const NO_PERMISSION: [args: string[], ends: Ended, after: string | null, profiles: string[]][] = [
+  [[], { status: 1, stdout: "", stderr: "The AWS profile that hive rents with can't be read from ~/.hive/dispatcher/aws-profile: EACCES: permission denied, open '~/.hive/dispatcher/aws-profile'.\n" }, "older\n", []],
+  [["--none"], { status: 0, stdout: OWN, stderr: "" }, null, []],
+  [["hive-rent"], { status: 0, stdout: "hive asks AWS with the profile hive-rent.\n", stderr: "" }, "hive-rent\n", ["hive-rent"]],
+];
+
+for (const [args, ends, after, profiles] of NO_PERMISSION) {
+  test(`with a file that the user has no permission to read, ${["hive rent profile", ...args].join(" ")} ${after === null ? "removes it" : after === "older\n" ? "says why and leaves it" : "puts a new one in its place"}, with exit ${ends.status}`, async (t) => {
+    begin(t, "older\n");
+    const file = dispatcherFile("aws-profile");
+    chmodSync(file, 0o000);
+    const calls = fakeAws(t, ONE);
+    const { status, stdout, stderr } = await rent("profile", ...args);
+    assert.deepEqual({ status, stdout, stderr: stderr.replaceAll(process.env.HOME!, "~") }, ends);
+    if (existsSync(file)) chmodSync(file, 0o600); // So that the test can read it.
+    assert.equal(saved(), after);
+    assert.deepEqual(calls().map(({ profile }) => profile), profiles);
   });
 }
 
