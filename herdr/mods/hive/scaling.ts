@@ -1,11 +1,13 @@
 // Prints what the Scaling trends tile of the layout hive-v3 draws, as JSON with a key
-// for each part of the tile, so that one can fail without the others. Each part has a
-// key for each range of scaling-chart.js, by its words such as `7 days`, or is
-// `{ problem }` with why when what it goes by can't be read. All the ranges are
-// printed, so that a click on one in the tile needs no read. scaling-tile.js draws it.
+// for each part of the tile: `chart`, the machines and the waiting runs, `waits`, the
+// grid of when runs wait, and `cost`. Each has, for each range of scaling-chart.js, by
+// its words such as `7 days`, what that works out, or is `{ problem }` with why when
+// what it goes by can't be read. All the ranges are printed, so that a click on one in
+// the tile needs no read. scaling-tile.js draws it.
 //
-// - `chart` is the machines and the waiting runs, as scalingChart has them, or null
-//   when no line is kept of that time. The lines are the dispatcher's, which it keeps
+// - `chart` and `waits` are what scalingChart and waitsGrid have, or null when no line
+//   is kept of that time. Both come from one read of the same lines, so both are a
+//   problem when these can't be read. The lines are the dispatcher's, which it keeps
 //   also while none runs.
 // - `cost` is how much the rented machines were used and what they cost, as rentedCost
 //   has it. It goes by the machines that have left and by those that are still up, but
@@ -16,29 +18,35 @@ import { plain } from "../../../src/plain.ts";
 import { readLoads } from "../../../src/runner/load.ts";
 import { isCounted } from "../../../src/runner/rent-usage.ts";
 import { savedAt, stretchOf } from "../../../src/runner/rented.ts";
-import { RANGES, rentedCost, scalingChart } from "./scaling-chart.js";
+import { RANGES, rentedCost, scalingChart, waitsGrid } from "./scaling-chart.js";
 
 type Range = keyof typeof RANGES;
+type Part<T> = Record<string, T> | { problem: string };
 
-/** A part of the tile: what the function that `read` gives says of each range, or why `read` failed. */
-function ofEach<Part>(read: () => (range: Range) => Part): Record<string, Part> | { problem: string } {
+/** What `work` says of each range. */
+const each = <T>(work: (range: Range) => T) => Object.fromEntries((Object.keys(RANGES) as Range[]).map((range) => [range, work(range)]));
+
+const unread = (error: unknown) => ({ problem: plain((error as Error).message) });
+
+function loadParts(now: number): { chart: Part<ReturnType<typeof scalingChart>>; waits: Part<ReturnType<typeof waitsGrid>> } {
   try {
-    const partOf = read();
-    return Object.fromEntries((Object.keys(RANGES) as Range[]).map((range) => [range, partOf(range)]));
+    const lines = readLoads();
+    return { chart: each((range) => scalingChart(lines, now, range)), waits: each((range) => waitsGrid(lines, now, range)) };
   } catch (error) {
-    return { problem: plain((error as Error).message) };
+    return { chart: unread(error), waits: unread(error) };
+  }
+}
+
+function costPart(now: number): Part<ReturnType<typeof rentedCost>> {
+  try {
+    const { times, ended } = savedAt(now, () => undefined); // No price is looked up, so each machine keeps the one it has.
+    const stretches = [...ended, ...times.flatMap(stretchOf)];
+    const [counted, left] = [stretches.filter(isCounted), stretches.filter((stretch) => !isCounted(stretch))];
+    return each((range) => rentedCost(counted, now, range, left));
+  } catch (error) {
+    return unread(error);
   }
 }
 
 const now = Date.now();
-const chart = ofEach(() => {
-  const lines = readLoads();
-  return (range) => scalingChart(lines, now, range);
-});
-const cost = ofEach(() => {
-  const { times, ended } = savedAt(now, () => undefined); // No price is looked up, so each machine keeps the one it has.
-  const stretches = [...ended, ...times.flatMap(stretchOf)];
-  const [counted, left] = [stretches.filter(isCounted), stretches.filter((stretch) => !isCounted(stretch))];
-  return (range) => rentedCost(counted, now, range, left);
-});
-console.log(JSON.stringify({ chart, cost }));
+console.log(JSON.stringify({ ...loadParts(now), cost: costPart(now) }));

@@ -35,7 +35,9 @@
 # With run as $2, it runs the tests: those of the areas that come after it, or
 # all of them when none do. With $shard set before this script, such as to 2/4,
 # they get TEST_SHARD=2/4, and run only that shard of the files. Without it, they
-# get no TEST_SHARD, even when the worker has one. With check as $2, it only says
+# get no TEST_SHARD, even when the worker has one. $without is set so too, to the
+# areas that they are to leave out, with a space between them, which they get as
+# TEST_WITHOUT, or don't get at all. With check as $2, it only says
 # whether this machine can take a run, by how it exits. With tools as $2, it only
 # prints what the tests run with here, such as the versions of node and just.
 # No $2 is a run of all the tests. A hive that was updated while it goes on, such
@@ -80,6 +82,7 @@ name=$1
 what=${2-run}
 areas=${*:3}
 shard=${shard-}
+without=${without-}
 watcher=
 counter=
 testing=
@@ -325,17 +328,25 @@ keep() {
 # The areas are in the text of the command, since shells such as fish have no $@.
 # hive lets through only names that mean nothing to a shell (see AREA in reach.ts),
 # and only a shard such as 2/4 (see IS_SHARD in reach.ts), which this checks again.
+# So it does the areas to leave out, which have single quotes around them for the
+# spaces, as every login shell takes them. env takes each -u only before the first
+# variable that it sets.
 # env takes out hive's keys, which the shell's profile may have set. The worker
 # says which in keyless, but for one from before an update. unset isn't in fish.
 just_test() {
   export HIVE_TESTS_REPORT=$report
   # Nor does it give the tests what reaches GitHub, which a profile may set again.
-  local sharding="-u TEST_SHARD"
+  local part="-u TEST_SHARD -u TEST_WITHOUT"
   if [ -n "$shard" ]; then
     [[ $shard =~ ^[0-9]+/[0-9]+$ ]] || return 255
-    sharding="TEST_SHARD=$shard"
+    part="$part TEST_SHARD=$shard"
   fi
-  local command="exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK $sharding just test $areas"
+  if [ -n "$without" ]; then
+    local names='^[A-Za-z0-9_./][A-Za-z0-9_./-]*( [A-Za-z0-9_./][A-Za-z0-9_./-]*)*$'
+    [[ $without =~ $names ]] || return 255
+    part="$part TEST_WITHOUT='$without'"
+  fi
+  local command="exec env ${keyless-} -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK $part just test $areas"
   if [ -n "$tester" ]; then
     login "cd '$own/repo' && export HIVE_TESTS_REPORT='$report' && $command" 3<&- 4<&-
   elif [ "$sandboxing" = own ]; then

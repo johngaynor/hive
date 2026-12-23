@@ -24,10 +24,12 @@
 // version of hive beside it, the space selector, which space-menu.js draws, and a switch
 // between those views, and at the right the layout buttons, with V3 lit, and no gear. Before
 // the version is first read, and when a look can't read it, only the word is there, until a
-// look can. In its middle are four counts: how many cards need you, as the tile Needs you has
-// it, how many are working, how many machines run tests out of those that can, as the tile
-// Test runs has it, with how many runs wait, and how much of the weekly limit is used, of the
-// account that Vibe's Usage section shows: the one picked in the settings, or else the first.
+// look can. In its middle are six counts: how many cards need you, as the tile Needs you has
+// it, how many are working, how many machines are rented, in a pill with what they cost
+// together for an hour, how many machines run tests out of those that can, as the tile
+// Test runs has it, with how many runs wait, how much of the weekly limit is used, of the
+// account that Vibe's Usage section shows: the one picked in the settings, or else the first,
+// and what all rented machines cost today.
 // They are from what other parts read and share, so nothing is read for them here. One that
 // isn't known is a dash. When the row doesn't fit, the counts are cut off from the right end,
 // and the rest keeps its room.
@@ -36,6 +38,8 @@ import { h_flex } from "gpui-base";
 import { layout, run } from "herdr";
 import { needing } from "./answers.js";
 import { find, tabBox } from "./chat.js";
+import { dollars } from "./fleet.js";
+import { rentedTotals } from "./head-rented.js";
 import { MONO } from "./issues.js";
 import { CHOICES, hasLayout, isV3, layoutOn, switchLayout } from "./layout.js";
 import { UNKNOWN, figureOf, needsOf } from "./needs.js";
@@ -78,7 +82,7 @@ export class ViewsHead {
     const on = layoutOn();
     if (on === "v3") {
       applyV3View();
-      const counts = countsOf(t, { at: seen(), answers: sent(), rows: machines(), waits: waiting(), account: accountShown(usage() ?? []) });
+      const counts = countsOf(t, { at: seen(), answers: sent(), rows: machines(), waits: waiting(), account: accountShown(usage() ?? []), rented: rentedTotals() });
       return bareHead(t, on, seen().version, activeName(), v3View(), counts);
     }
     const answered = new Set(Object.keys(sent()));
@@ -92,8 +96,8 @@ export function samples(t) {
   const none = { count: 0, level: "pending" };
   const states = [...Object.keys(VIEWS).map((view, i) => [view, i, none]), ["routines", 0, none], ["machines", 0, { count: 2, level: "warning" }], ["factories", 0, none], ["work", 0, { count: 1, level: "warning" }], ["pixel", 0, { count: 3, level: "critical" }]];
   const cards = ["Asking", "Stuck", "Working"].map((status, i) => ({ name: `card-${i}`, folder: `/code/card-${i}`, status, since: 0, asks: null, resume: null }));
-  const known = { at: { repo: "/code/api", cards }, answers: {}, rows: ["busy", "idle", "off"].map((state) => ({ state })), waits: 1, account: { limits: { weekly: { used: 56, resets: "Mon 6am", resetsAt: Infinity } } } };
-  const unknown = { at: {}, answers: {}, rows: [], waits: 0, account: undefined };
+  const known = { at: { repo: "/code/api", cards }, answers: {}, rows: ["busy", "idle", "off"].map((state) => ({ state })), waits: 1, account: { limits: { weekly: { used: 56, resets: "Mon 6am", resetsAt: Infinity } } }, rented: { count: 3, hour: 0.68, today: 4.2 } };
+  const unknown = { at: {}, answers: {}, rows: [], waits: 0, account: undefined, rented: null };
   const v3 = [["10.23.456789", "api", "overview", known, 1200], [null, "a-space-with-a-name-that-is-too-long-for-the-selector", "compute", known, 760], [null, null, "overview", unknown, 1200], [null, "api", "settings", known, 1200]];
   return [
     ...states.map(([view, waiting, machines]) => div().id(`views-sample-${view}`).h(40).flex_none().child(head(t, view, waiting, machines, "vibe"))),
@@ -102,11 +106,13 @@ export function samples(t) {
 }
 
 /**
- * The counts of the head row of hive-v3, in their order, each with its id, its figure and that one's colour, and its words.
+ * The counts of the head row of hive-v3, in their order, each with its id, its figure and that one's colour, and its words. The one of the rented machines also has their price for an hour, and is drawn as a pill.
  * `at` is what the panel last read and `answers` what was answered, as seen.js has them, `rows` the machines and `waits` how
- * many runs wait, as tests.js shares them, and `account` the account picked in the settings, or else the first, undefined before the first read.
+ * many runs wait, as tests.js shares them, `account` the account picked in the settings, or else the first, undefined before the first read,
+ * and `rented` what is rented, as head-rented.js shares it, or null when that isn't known.
  */
-function countsOf(t, { at, answers, rows, waits, account }) {
+function countsOf(t, { at, answers, rows, waits, account, rented }) {
+  const sum = (amount) => (typeof amount === "number" ? dollars(amount) : UNKNOWN);
   const needs = needsOf(at, answers);
   const having = (state) => rows.filter((row) => row.state === state).length;
   const busy = having("busy");
@@ -116,8 +122,10 @@ function countsOf(t, { at, answers, rows, waits, account }) {
   return [
     ["needs", needs.figure, t[needs.color], "need you"],
     ["working", figureOf(workingCount(at.cards ?? [], answers), needs.known), t.accent, "working"],
+    ["rented", String(rented?.count ?? UNKNOWN), t.accent, "rented", `${sum(rented?.hour)}/h`],
     ["tests", tests[0], t.foreground, tests[1]],
     ["weekly", limitRow(t, "Weekly", account?.limits?.weekly).figure, t.foreground, "weekly"],
+    ["today", sum(rented?.today), t.foreground, "rented today"],
   ];
 }
 
@@ -135,9 +143,11 @@ function bareHead(t, on, version, space, view, counts) {
     .child(viewSwitch(t, view))
     .child(div().flex_1())
     .child(h_flex().id("v3-counts").min_w(0).overflow_hidden().gap(16).items_center()
-      .children(counts.map(([id, figure, color, words]) => h_flex().id(`v3-count-${id}`).flex_none().gap(5).items_center()
+      .children(counts.map(([id, figure, color, words, price]) => h_flex().id(`v3-count-${id}`).flex_none().gap(5).items_center()
+        .when(price !== undefined, (el) => el.h(22).px(8).rounded(6).border_1().border_dashed().border_color(color))
         .child(div().flex_none().font_family(MONO).text_size(15).line_height(1).font_semibold().text_color(color).child(figure))
-        .child(div().flex_none().text_color(t.muted).child(words)))))
+        .child(div().flex_none().text_color(price === undefined ? t.muted : color).child(words))
+        .when(price !== undefined, (el) => el.child(div().flex_none().font_family(MONO).text_color(t.foreground).child(price))))))
     .child(div().flex_1())
     .child(layoutButtons(t, on));
 }

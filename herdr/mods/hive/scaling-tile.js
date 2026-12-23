@@ -10,19 +10,24 @@
 // time with no line, or when no machine was up and no run waited. Pointing at a bar
 // says its figures.
 //
-// In the row of the title is how much of the rented machines' time had a run, and what
-// the rest of it cost. At the right of the chart is Cost a day, with a bar for each of
-// the last 7 or 30 days, in what the time with a run cost and over it the idle time.
+// At its right is the grid of when runs wait, a row for each of the last 7 days, or of
+// each day of the week at 30 days, and a cell for each hour. A cell is more opaque where
+// more runs waited, and faint when none did or it has no line. Pointing at one says its
+// mean, but for one with no line. At the right of the grid is Cost a day, with a bar for
+// each of the last 7 or 30 days, in what the time with a run cost and over it the idle
+// time. In the row of the title is how much of the rented machines' time had a run, and
+// what the rest of it cost. Each part says for itself why it has nothing to show.
 //
 // scaling.ts reads that from the lines that the dispatcher keeps, a line a minute and
-// one for each time that a rented machine was up, and scaling-chart.js works it out, for all the ranges at once, so that a click on one
-// only draws. The tile reads as Compute comes on and once a minute while that shows.
-// What runs the script and draws a bar is Test balance's, in balance.js.
+// one for each time that a rented machine was up, and scaling-chart.js works it out, for
+// all the ranges at once, so that a click on one only draws. The tile reads as Compute
+// comes on and once a minute while that shows. What runs the script and draws a bar is
+// Test balance's, in balance.js.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking } from "herdr";
 import { column, place, take } from "./balance.js";
-import { DASH, RANGES, rentedCost, scalingChart } from "./scaling-chart.js";
+import { DASH, RANGES, rentedCost, scalingChart, waitsGrid } from "./scaling-chart.js";
 import { frame } from "./tile.js";
 import { v3View } from "./v3-view.js";
 
@@ -43,8 +48,16 @@ const IDLE = 0.5;
 const TICK_GAP = 4;
 /** A time that starts after this much of the chart's width, in percent, has its name end at the right edge, or that would be cut off. */
 const LATE = 95;
-/** The room between the figures in the title's row, and between the parts of the tile. */
-const APART = 18;
+/** The room on each side of the line between two parts of the tile, as in the design, which is also that between the figures in the title's row. */
+const PARTS_GAP = 18;
+/** The grid as in the design: its width, that of the names of its rows, the height of a cell, how round its corners are, and the gap between cells. */
+const GRID = 456;
+const NAMES = 44;
+const CELL = 13;
+const CELL_CORNER = 2;
+const CELL_GAP = 2;
+/** The hours that have a mark over the grid. They are evenly apart, so that each mark has the same width, that of the cells up to the next. */
+const MARKED = ["00:00", "06:00", "12:00", "18:00"];
 /** The width of Cost a day, and the height of its bars. With the sums over them and the days under them it is as high as the chart, and its line at zero is level with the chart's lowest. */
 const COST = 400;
 const COST_PLOT = GAP + PLOT - TEXT;
@@ -98,27 +111,29 @@ export class ScalingTile {
 
 /** The moment at which the samples are drawn. */
 const SAMPLED = 1000 * 60 * MINUTE;
-/** What scaling.ts gives of that range alone: a chart with machines that come and go, runs that wait at times, and a stretch with no line, and a machine rented on each day for a time that differs. */
+/** What scaling.ts gives of that range alone: a chart with machines that come and go, runs that wait at times, and a stretch with no line, the grid of the same lines, and a machine rented on each day for a time that differs. */
 function sampled(range) {
   const lines = RANGES[range].starts(SAMPLED).filter((_, i) => i < 60 || i > 70).map((at, i) => ({ time: new Date(at).toISOString(), own: 3, rented: i % 7, running: i % 8, waiting: i % 5 }));
   const stretches = Array.from({ length: RANGES[range].days }, (_, i) => {
     const [to, minutes] = [SAMPLED - i * 24 * 60 * MINUTE, 60 + (i % 5) * 90];
     return { from: new Date(to - minutes * MINUTE).toISOString(), to: new Date(to).toISOString(), price: 1.7, busy: minutes * 45 };
   });
-  return { chart: { [range]: scalingChart(lines, SAMPLED, range) }, cost: { [range]: rentedCost(stretches, SAMPLED, range) } };
+  return { chart: { [range]: scalingChart(lines, SAMPLED, range) }, waits: { [range]: waitsGrid(lines, SAMPLED, range) }, cost: { [range]: rentedCost(stretches, SAMPLED, range) } };
 }
+/** Why the files can't be read, as scaling.ts gives it. */
+const UNREAD = { problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" };
+const UNREAD_COST = { problem: "What the rented machines cost can't be read from /Users/you/.hive/rented.jsonl: EACCES: permission denied, open '/Users/you/.hive/rented.jsonl'" };
+/** What scaling.ts gives with no line at all, with that cost of 7 days. */
+const noLines = (cost) => ({ chart: { "7 days": null }, waits: { "7 days": null }, cost: { "7 days": cost } });
 /** One sample, of `data` at that range. */
 const sample = (t, name, data, range) => div().id(`scaling-sample-${name}`).w(1200).h(320).flex_none().child(tile(t, `scaling-sample-${name}-tile`, data, range, () => {}));
-/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a chart with the costs, no line at all and nothing rented, rented time that isn't counted, files that can't be read, and a script that fails. */
+/** What `herdr-app check` draws, so that a mistake in any of the states fails it: before the first read, a chart with its grid and the costs, no line at all and nothing rented, rented time that isn't counted, files that can't be read, and a script that fails. */
 const SAMPLES = [
   undefined,
   sampled("7 days"),
-  { chart: { "7 days": null }, cost: { "7 days": rentedCost([], SAMPLED, "7 days") } },
-  { chart: { "7 days": null }, cost: { "7 days": { ...rentedCost([], SAMPLED, "7 days"), uncounted: true } } },
-  {
-    chart: { problem: "EACCES: permission denied, open '/Users/you/.hive/dispatcher/load.jsonl'" },
-    cost: { problem: "What the rented machines cost can't be read from /Users/you/.hive/rented.jsonl: EACCES: permission denied, open '/Users/you/.hive/rented.jsonl'" },
-  },
+  noLines(rentedCost([], SAMPLED, "7 days")),
+  noLines({ ...rentedCost([], SAMPLED, "7 days"), uncounted: true }),
+  { chart: UNREAD, waits: UNREAD, cost: UNREAD_COST },
   { problem: "node ended with 1" },
 ];
 
@@ -126,7 +141,7 @@ export function samples(t) {
   return SAMPLES.map((data, i) => sample(t, i, data, "7 days"));
 }
 
-/** The chart of 24 hours. It and that of 30 days are apart from the other samples, since one more chart would go over what a check may draw. */
+/** The tile at 24 hours. It and that of 30 days are apart from the other samples, since one more would go over what a check may draw. */
 export function daySamples(t) {
   return [sample(t, "day", sampled("24 hours"), "24 hours")];
 }
@@ -144,7 +159,13 @@ function tile(t, id, data, range, pick) {
       .child(div().flex_1())
       .child(figures(t, id, data?.cost?.[range]))
       .child(choices(t, id, range, pick)))
-    .child(parts(t, id, data, range));
+    // They take the height that is left, so that the lines between them go down to the tile's end.
+    .child(h_flex().id(`${id}-parts`).flex_1().min_h(0).w_full().gap(PARTS_GAP).items_stretch()
+      .child(v_flex().id(`${id}-machines`).flex_1().min_w(0).gap(GAP).children(chartPart(t, id, data, range)))
+      .child(div().flex_none().w(1).bg(t.border))
+      .child(gridPart(t, `${id}-waits`, data, range))
+      .child(div().flex_none().w(1).bg(t.border))
+      .child(costPart(t, `${id}-cost`, data, range)));
 }
 
 /** The figures over the range, each with its words under it. They are dashes when `cost`, what rentedCost gives, isn't there. */
@@ -152,22 +173,10 @@ function figures(t, id, { share, idle } = { share: DASH, idle: DASH }) {
   const figure = (text, color, words) => v_flex().flex_none().gap(1)
     .child(div().font_family(MONO).font_semibold().text_size(16).line_height(1).text_color(text === DASH ? t.dim : color).child(text))
     .child(div().text_size(11).child(words));
-  return h_flex().id(`${id}-figures`).flex_none().gap(APART).items_end()
+  return h_flex().id(`${id}-figures`).flex_none().gap(PARTS_GAP).items_end()
     .child(figure(share, t.accent, "rented time with a run"))
     .child(figure(idle, t.dim, "idle cost"));
 }
-
-/** The parts of the tile beside each other, or the one line that stands for them all before the first read and when the script couldn't be run. */
-function parts(t, id, data, range) {
-  if (data === undefined) return div().child("Looking…");
-  if (data.problem !== undefined) return unread(t, range, data.problem);
-  return div().flex().flex_none().w_full().gap(APART)
-    .child(v_flex().id(`${id}-machines`).flex_1().min_w(0).gap(GAP).children(chartPart(t, id, data.chart, range)))
-    .child(div().flex_none().w(1).bg(t.border))
-    .child(v_flex().id(`${id}-cost`).flex_none().w(COST).gap(GAP).children(costPart(t, `${id}-cost`, data.cost, range)));
-}
-
-const unread = (t, range, why) => div().text_color(t.ansi1).child(`Couldn't read the last ${range}: ${why}`);
 
 /** The choice of range, with the picked one filled, in a thin border as the design has it. Only the others take a click. */
 function choices(t, id, range, pick) {
@@ -178,32 +187,71 @@ function choices(t, id, range, pick) {
   }));
 }
 
+/** Why the part `name` of the tile, by its key in `data`, has nothing to draw of that range, or null when it has. */
+function missing(t, data, name, range) {
+  if (data === undefined) return div().child("Looking…");
+  const problem = data.problem ?? data[name].problem;
+  if (problem !== undefined) return div().text_color(t.ansi1).child(`Couldn't read the last ${range}: ${problem}`);
+  return data[name][range] === null ? div().child(`No dispatcher ran in the last ${range}.`) : null;
+}
+
 /** The rows of the chart of that range, or the one that says why there is none. */
-function chartPart(t, id, charts, range) {
-  if (charts.problem !== undefined) return [unread(t, range, charts.problem)];
-  const chart = charts[range];
-  if (chart === null) return [div().child(`No dispatcher ran in the last ${range}.`)];
-  return [heading(t, id, `Machines and waiting runs, ${RANGES[range].each}`, [...used(t), ["waiting", t.blocked]]), plot(t, id, chart)];
+function chartPart(t, id, data, range) {
+  const why = missing(t, data, "chart", range);
+  if (why !== null) return [why];
+  return [heading(t, `Machines and waiting runs, ${RANGES[range].each}`).child(keys(t, id, [...used(t), ["waiting", t.blocked]])), plot(t, id, data.chart[range])];
 }
 
-/** The rows of Cost a day of that range, or the one that says why there is none. The problem says itself what can't be read. */
-function costPart(t, id, costs, range) {
-  if (costs.problem !== undefined) return [div().text_color(t.ansi1).child(costs.problem)];
-  const { bars, uncounted } = costs[range];
-  if (bars === null) return [div().child(uncounted ? `The rented time in the last ${range} isn't counted: how long it had a run isn't known.` : `Nothing was rented in the last ${range}.`)];
-  return [heading(t, id, "Cost a day", used(t)), costPlot(t, id, bars)];
+/** The grid of when runs wait, under its heading, which is there too over why there is none, so that these words aren't taken for the chart's. */
+function gridPart(t, id, data, range) {
+  const why = missing(t, data, "waits", range);
+  const head = heading(t, "When runs wait");
+  const part = v_flex().id(id).flex_none().w(GRID).gap(GAP);
+  if (why !== null) return part.child(head).child(why);
+  return part.child(head.child(div().flex_none().text_size(10).text_color(t.dim).child("brighter is more"))).child(grid(t, id, data.waits[range]));
 }
 
-/** The two parts of the rented machines' time in a key, each with its colour and, when it isn't opaque, its opacity. */
+/** Cost a day, under its heading as the grid is. A problem of its files says itself what can't be read. */
+function costPart(t, id, data, range) {
+  const head = heading(t, "Cost a day");
+  const part = v_flex().id(id).flex_none().w(COST).gap(GAP);
+  if (data === undefined || data.problem !== undefined) return part.child(head).child(missing(t, data, "cost", range));
+  if (data.cost.problem !== undefined) return part.child(head).child(div().text_color(t.ansi1).child(data.cost.problem));
+  const { bars, uncounted } = data.cost[range];
+  if (bars === null) return part.child(head).child(div().child(uncounted ? `The rented time in the last ${range} isn't counted: how long it had a run isn't known.` : `Nothing was rented in the last ${range}.`));
+  return part.child(head.child(keys(t, id, used(t)))).child(costPlot(t, id, bars));
+}
+
+/** What a part of the tile is of, with a line after it, up to what is put in next, if anything. */
+function heading(t, words) {
+  return h_flex().flex_none().w_full().gap(GAP).items_center().text_size(11)
+    .child(div().flex_none().text_size(10).text_color(t.dim).child(words))
+    .child(div().flex_1().h(1).bg(t.border));
+}
+
+/** The two parts of the rented machines' time in a key. */
 const used = (t) => [["with a run", t.accent], ["idle", t.accent, IDLE]];
 
-/** What a part of the tile is of, and its key, with a line between them. */
-function heading(t, id, title, keys) {
-  return h_flex().flex_none().w_full().gap(GAP).items_center().text_size(11)
-    .child(div().flex_none().text_size(10).text_color(t.dim).child(title))
-    .child(div().flex_1().h(1).bg(t.border))
-    .child(h_flex().id(`${id}-key`).flex_none().gap(12).children(keys.map(([words, color, alpha = 1]) =>
-      h_flex().flex_none().gap(5).items_center().child(div().size(9).rounded(2).bg(color).opacity(alpha)).child(words))));
+/** A key of colours, each with its words, its colour and, when it isn't opaque, its opacity. */
+function keys(t, id, list) {
+  return h_flex().id(`${id}-key`).flex_none().gap(12).children(list.map(([words, color, alpha = 1]) =>
+    h_flex().flex_none().gap(5).items_center().child(div().size(9).rounded(2).bg(color).opacity(alpha)).child(words)));
+}
+
+/** The rows of the grid, each with its name at the left, under the marks of the hours. */
+function grid(t, id, rows) {
+  const line = () => h_flex().flex_none().w_full().gap(CELL_GAP).items_center();
+  const even = () => div().flex_1().min_w(0);
+  const cellOf = (cell, name, hour) => {
+    const box = even().id(`${id}-${name}-${hour}`).h(CELL).rounded(CELL_CORNER);
+    if (cell === null) return box.bg(t.border);
+    return (cell.opacity === 0 ? box.bg(t.border) : box.bg(t.blocked).opacity(cell.opacity)).tooltip(cell.tip);
+  };
+  return v_flex().flex_none().w_full().gap(CELL_GAP)
+    .child(line().id(`${id}-marks`).font_family(MONO).text_size(9).text_color(t.dim).child(div().flex_none().w(NAMES)).children(MARKED.map((mark) => even().child(mark))))
+    .child(v_flex().id(`${id}-rows`).flex_none().w_full().gap(CELL_GAP).children(rows.map(({ name, cells }) => line()
+      .child(h_flex().flex_none().w(NAMES).h(CELL).items_center().text_size(10).child(name))
+      .children(cells.map((cell, hour) => cellOf(cell, name, hour))))));
 }
 
 /** The bars of Cost a day on their line. When they have room for it, each has its sum over it and its day under it. */

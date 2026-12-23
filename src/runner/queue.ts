@@ -27,6 +27,8 @@ export interface Left {
   areas: string[];
   /** The shard of all the tests that it is, such as 2/4, or "" when it is no shard. */
   shard: string;
+  /** The areas that its tests are to leave out, since each is pinned to a machine and is a run of its own, or none. */
+  without: string[];
   /** The only machine that it is to go to, as the repo's hive.yaml names it, or "" when it may go to any. */
   pinned: string;
   /** The worker that it went back from since it failed there before any test, or null when it never did. */
@@ -36,8 +38,8 @@ export interface Left {
 }
 
 export interface Queue {
-  /** Puts a run at the end of the agent's queue, of all the tests or only of `areas`, or of the `shard` of all of them, and gives back its id. Each shard is a run of its own. A run that is `first` goes out before every run that waits and isn't, also once it has gone back in the queue. `pinned` is as in Left. Such a run goes out before every one that isn't pinned, but `next` doesn't look at which machine it is pinned to: its `except` is to have the run when another machine asks. */
-  add: (agent: string, checkout?: string, areas?: string[], shard?: string, first?: boolean, pinned?: string) => number;
+  /** Puts a run at the end of the agent's queue, of all the tests or only of `areas`, or of the `shard` of all of them, and gives back its id. Each shard is a run of its own. A run that is `first` goes out before every run that waits and isn't, also once it has gone back in the queue. `pinned` is as in Left. Such a run goes out before every one that isn't pinned, but `next` doesn't look at which machine it is pinned to: its `except` is to have the run when another machine asks. `without` is as in Left too. */
+  add: (agent: string, checkout?: string, areas?: string[], shard?: string, first?: boolean, pinned?: string, without?: string[]) => number;
   /** Gives `worker` a run that is pinned while one waits, the oldest of those that are first or else of them all. Otherwise it gives one that is first while one waits, or else any, and of those the oldest run of the queue whose turn it is. It gives the run's id, or null when none waits but for those in `except`. It is running from then on. `process`, `take` and `tools` are as in Left. */
   next: (worker: string, except?: number[], process?: string, take?: string, tools?: string) => number | null;
   /** The runs that wait, by their ids, in the order in which `next` would give them out if none came or went. */
@@ -73,8 +75,8 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE INDEX IF NOT EXISTS runs_by_agent ON runs (agent_id, started_at);
 CREATE INDEX IF NOT EXISTS runs_by_status ON runs (status);`;
 
-/** The columns that a table of an older hive may not have. `areas` has their names with a space between them, and is empty for all the tests. `shard` is empty for a run that is no shard. `first` is `yes` for a run that goes out before the others, and empty or null for any other, as each run of an older hive is. `tools` is what the worker that has the run runs the tests with. `back_from` is the worker that the run went back from since it failed there before any test, and null when it never did. `pinned` is the only machine that the run is to go to, and empty or null when it may go to any. */
-const ADDED = ["checkout", "worker_process", "take_id", "areas", "shard", "first", "tools", "back_from", "pinned"];
+/** The columns that a table of an older hive may not have. `areas` has their names with a space between them, and is empty for all the tests. `shard` is empty for a run that is no shard. `first` is `yes` for a run that goes out before the others, and empty or null for any other, as each run of an older hive is. `tools` is what the worker that has the run runs the tests with. `back_from` is the worker that the run went back from since it failed there before any test, and null when it never did. `pinned` is the only machine that the run is to go to, and empty or null when it may go to any. `left_out` has the areas that its tests are to leave out, as `areas` has its own, and is empty or null for none. */
+const ADDED = ["checkout", "worker_process", "take_id", "areas", "shard", "first", "tools", "back_from", "pinned", "left_out"];
 
 /** Whether a run is pinned to a machine. */
 const IS_PINNED = "coalesce(pinned, '') <> ''";
@@ -137,18 +139,18 @@ export function openQueue(file: string): Queue {
   table.exec(TABLE);
   const there = new Set(table.prepare("SELECT name FROM pragma_table_info('runs')").all().map(({ name }) => name));
   for (const column of ADDED) if (!there.has(column)) table.exec(`ALTER TABLE runs ADD COLUMN ${column} TEXT`);
-  const insert = table.prepare("INSERT INTO runs (agent_id, checkout, areas, shard, first, pinned, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'waiting', ?)");
+  const insert = table.prepare("INSERT INTO runs (agent_id, checkout, areas, shard, first, pinned, left_out, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?)");
   const find = table.prepare(NEXT);
   const start = table.prepare(START);
   const waiting = table.prepare(WAITING);
-  const left = table.prepare("SELECT id, agent_id, checkout, areas, shard, status, worker_id, worker_process, take_id, tools, back_from, pinned FROM runs WHERE status IN ('waiting', 'running') ORDER BY id");
+  const left = table.prepare("SELECT id, agent_id, checkout, areas, shard, status, worker_id, worker_process, take_id, tools, back_from, pinned, left_out FROM runs WHERE status IN ('waiting', 'running') ORDER BY id");
   const since = table.prepare("SELECT id FROM runs WHERE status = 'running' AND started_at <= ?");
   const renew = table.prepare("UPDATE runs SET lease_expires_at = ? WHERE id = ?");
   const lapsed = table.prepare("SELECT id FROM runs WHERE status = 'running' AND lease_expires_at < ?");
   const putBack = table.prepare(PUT_BACK);
   const finish = table.prepare("UPDATE runs SET status = ? WHERE id = ?");
   return {
-    add: (agent, checkout = "", areas = [], shard = "", first = false, pinned = "") => Number(insert.run(agent, checkout, areas.join(" "), shard, first ? "yes" : "", pinned, Date.now()).lastInsertRowid),
+    add: (agent, checkout = "", areas = [], shard = "", first = false, pinned = "", without = []) => Number(insert.run(agent, checkout, areas.join(" "), shard, first ? "yes" : "", pinned, without.join(" "), Date.now()).lastInsertRowid),
     next: (worker, except = [], process = "", take = "", tools = "") => {
       const found = find.get(JSON.stringify(except)) as { id: number } | undefined;
       if (found === undefined) return null;
@@ -157,13 +159,14 @@ export function openQueue(file: string): Queue {
     },
     order: () => inTurn(waiting.all() as unknown as Waiting[]),
     left: () =>
-      (left.all() as { id: number; agent_id: string; checkout: string | null; areas: string | null; shard: string | null; status: string; worker_id: string | null; worker_process: string | null; take_id: string | null; tools: string | null; back_from: string | null; pinned: string | null }[]).map(
-        ({ id, agent_id: agent, checkout, areas, shard, status, worker_id: worker, worker_process: process, take_id: take, tools, back_from: backFrom, pinned }) => ({
+      (left.all() as { id: number; agent_id: string; checkout: string | null; areas: string | null; shard: string | null; status: string; worker_id: string | null; worker_process: string | null; take_id: string | null; tools: string | null; back_from: string | null; pinned: string | null; left_out: string | null }[]).map(
+        ({ id, agent_id: agent, checkout, areas, shard, status, worker_id: worker, worker_process: process, take_id: take, tools, back_from: backFrom, pinned, left_out: without }) => ({
           id,
           agent,
           checkout,
           areas: areasIn(areas),
           shard: shard ?? "",
+          without: areasIn(without),
           pinned: pinned ?? "",
           backFrom,
           by: status === "waiting" ? null : { worker: worker ?? "", process: process ?? "", take: take ?? "", tools: tools ?? "" },
