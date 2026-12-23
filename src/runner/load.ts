@@ -1,7 +1,7 @@
 // How many machines and runs the dispatcher has, a line for each minute that it
 // runs, in ~/.hive/dispatcher/load.jsonl, such as
 // {"time":"2026-12-22T14:15:00.000Z","own":4,"rented":6,"running":6,"waiting":3}.
-// Only the dispatcher writes the file, and it keeps the last 7 days of it. The
+// Only the dispatcher writes the file, and it keeps the last 30 days of it. The
 // Rented tab in Herdr draws its chart from it.
 
 import { linesIn } from "../card/log.ts";
@@ -11,7 +11,7 @@ import { dispatcherFile } from "./reach.ts";
 
 const MINUTE = 60_000;
 /** How many days a line is kept. */
-const KEPT = 7;
+const KEPT = 30;
 
 export interface Counts {
   /** The machines that aren't rented, are connected and aren't switched off, with the dispatcher's own computer. */

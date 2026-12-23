@@ -1,6 +1,6 @@
 // Starts hive: none
 // The line that the dispatcher keeps each minute on how many machines and runs
-// there are, and how it drops those older than 7 days, by a clock that the test
+// there are, and how it drops those older than 30 days, by a clock that the test
 // sets: the module alone, and then through a dispatcher in this process, which the
 // test asks as workers and hive test do.
 
@@ -116,14 +116,14 @@ test("a line of the load that can't be written is left out, and why is said once
   assert.deepEqual(minutes(), [7]);
 });
 
-/** Lines that are damaged: one that isn't the dispatcher's, one of 8 days ago with no figures, and one that was cut off. */
-const [FOREIGN, BARE, CUT] = ["null\n", `${JSON.stringify({ time: new Date(BEGAN - 8 * DAY * MINUTE).toISOString() })}\n`, '{"time":"2026'];
-/** Lines of just over 7 days, of 7 days and of just under. */
-const [OVER, EVEN, UNDER] = [lineOf(-7 * DAY - 5), lineOf(-7 * DAY), lineOf(-7 * DAY + 5)];
+/** Lines that are damaged: one that isn't the dispatcher's, one of 31 days ago with no figures, and one that was cut off. */
+const [FOREIGN, BARE, CUT] = ["null\n", `${JSON.stringify({ time: new Date(BEGAN - 31 * DAY * MINUTE).toISOString() })}\n`, '{"time":"2026'];
+/** Lines of just over 30 days, of 30 days and of just under. */
+const [OVER, EVEN, UNDER] = [lineOf(-30 * DAY - 5), lineOf(-30 * DAY), lineOf(-30 * DAY + 5)];
 /** Each row is what the file has as the dispatcher starts, and what it has then. */
 const STARTS: [what: string, had: string, has: string][] = [
-  ["drops the lines older than 7 days, and keeps the others as they were", lineOf(-8 * DAY) + OVER + EVEN + UNDER + lineOf(-1), EVEN + UNDER + lineOf(-1)],
-  ["drops every line when all are older than 7 days", lineOf(-8 * DAY) + OVER, ""],
+  ["drops the lines older than 30 days, and keeps the others as they were", lineOf(-31 * DAY) + OVER + EVEN + UNDER + lineOf(-1), EVEN + UNDER + lineOf(-1)],
+  ["drops every line when all are older than 30 days", lineOf(-31 * DAY) + OVER, ""],
   ["drops the damaged lines along with an old one", FOREIGN + OVER + BARE + UNDER + CUT, UNDER],
   ["leaves the file as it was with no old line, also with damaged ones", FOREIGN + BARE + UNDER + CUT, FOREIGN + BARE + UNDER + CUT],
 ];
@@ -137,7 +137,7 @@ for (const [what, had, has] of STARTS) {
   });
 }
 
-test("the lines of the load that are older than 7 days are also dropped once a day, and only the user can read the file then", (t) => {
+test("the lines of the load that are older than 30 days are also dropped once a day, and only the user can read the file then", (t) => {
   const { at } = begin(t);
   const file = dispatcherFile("load.jsonl");
   const [under, newer] = [UNDER, lineOf(-1)];
@@ -146,7 +146,7 @@ test("the lines of the load that are older than 7 days are also dropped once a d
   assert.equal(statSync(file).mode & 0o777, 0o600);
   at(6);
   look(Date.now(), () => COUNTS);
-  assert.equal(readFileSync(file, "utf8"), under + newer + lineOf(6), "one is older than 7 days since a minute ago, on the same day");
+  assert.equal(readFileSync(file, "utf8"), under + newer + lineOf(6), "one is older than 30 days since a minute ago, on the same day");
   at(NEXT_DAY);
   look(Date.now(), () => COUNTS);
   assert.equal(readFileSync(file, "utf8"), newer + lineOf(6) + lineOf(NEXT_DAY));
@@ -155,7 +155,7 @@ test("the lines of the load that are older than 7 days are also dropped once a d
 test("when the old lines of the load can't be dropped, the file stays as it was and still gets its lines, it is tried again the next day, and why is said once, until they can be or the reason is another", (t) => {
   const { at } = begin(t);
   const file = dispatcherFile("load.jsonl");
-  const [old, newer] = [lineOf(-8 * DAY), lineOf(-1)];
+  const [old, newer] = [lineOf(-31 * DAY), lineOf(-1)];
   const has = () => readFileSync(file, "utf8");
   writeFileSync(file, old + newer);
   const blocks = `${file}.new`; // Which save writes first, so that with a folder there the file can be read and not replaced.
@@ -170,7 +170,7 @@ test("when the old lines of the load can't be dropped, the file stays as it was 
   };
   const [first = "", ...more] = said.splice(0);
   assert.deepEqual(more, []);
-  const [before, after] = [`The lines of ${file} that are older than 7 days can't be dropped: EISDIR`, ". The dispatcher tries again once a day, and the file grows until it can."];
+  const [before, after] = [`The lines of ${file} that are older than 30 days can't be dropped: EISDIR`, ". The dispatcher tries again once a day, and the file grows until it can."];
   assert.ok(first.startsWith(before) && first.endsWith(after), first);
   assert.equal(has(), old + newer);
   assert.deepEqual(saysAt(1), []);
@@ -252,7 +252,7 @@ test("the dispatcher keeps no line for the time when none ran, drops the old one
   await lineAt(1);
   await stop();
   const file = dispatcherFile("load.jsonl");
-  writeFileSync(file, lineOf(-8 * DAY) + readFileSync(file, "utf8"));
+  writeFileSync(file, lineOf(-31 * DAY) + readFileSync(file, "utf8"));
   at(5);
   const { said } = await dispatchHere(t, {}, port);
   await lineAt(6);
