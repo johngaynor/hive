@@ -5,7 +5,8 @@
 //
 // Each time the view comes to show, it starts anew: it reads all that it shows from
 // scripts, and what was typed and said before is gone, but for what still runs. While
-// it doesn't show, it reads nothing, though Herdr may draw it.
+// it doesn't show, it starts no read, though Herdr may draw it, but for those that a
+// change you made there ends with, such as a save.
 //
 // Linear's sets the team of the space you are in, by the team's key, such as
 // LAB, for the Issues tab. issues.js keeps it. A key that Linear has no team of
@@ -313,12 +314,8 @@ export class Settings {
   /** Whether the keys are to be read by the save that goes on, and whether the spend is to be read once the credit is set, since the view came to show meanwhile. */
   keysDue = false;
   spendDue = false;
-  /** What the box of the Linear team was last filled with. */
-  teamFilled = "";
-  /** How often the box was filled for a space, so that an answer for one before is told apart. */
-  follows = 0;
-  /** How often a team was set for each space, by its id. Only the last one counts. */
-  teamSets = {};
+  /** What is said of the team that Linear is being asked about for each space, by its id, as `say`. */
+  teamAsks = {};
 
   constructor(cx) {
     this.box = InputState.new({ placeholder: "Team key, such as LAB" });
@@ -368,14 +365,12 @@ export class Settings {
     });
   }
 
-  /** Has the Linear team be that of `space`, and its box hold that team. */
+  /** Has the Linear team be that of `space`, and its box hold that team, or the one that Linear is still being asked about for it. */
   follow(space) {
     this.space = space;
-    this.teamFilled = teamFor(space?.id) ?? "";
-    this.box.set_value(this.teamFilled);
-    this.say = null;
-    this.busy = false; // An answer that is still to come is of the space before.
-    this.follows += 1;
+    this.say = this.teamAsks[space?.id] ?? null;
+    this.busy = this.say !== null;
+    this.box.set_value(this.say?.of ?? teamFor(space?.id) ?? "");
   }
 
   /** Empties the boxes, forgets what was said, and reads all that the view shows from scripts. What still runs, such as a save, stays as it is, with its box, and says how it ends. */
@@ -460,7 +455,7 @@ export class Settings {
       } finally {
         this.creditBusy = false;
         this.settingCredit = null;
-        if (this.spendDue) this.askSpend(cx);
+        if (this.spendDue) this.askSpendInTurn(cx);
         cx.notify();
       }
     });
@@ -654,16 +649,17 @@ export class Settings {
       do {
         changes = this.keyChanges;
         await this.readKeys();
-      } while (changes !== this.keyChanges && !this.keyBusy);
+      } while (changes !== this.keyChanges && !this.keyBusy && v3Shows(VIEW));
       this.running.delete("keys");
       this.askSpendInTurn(cx);
       cx.notify();
     });
   }
 
-  /** Reads the spend, once the credit has been set when that goes on, since spend.ts could else say what it was before. */
+  /** Reads the spend for the view, once the credit has been set when that goes on, since spend.ts could else say what it was before. When the view no longer shows, it reads nothing, as the view reads all anew once it does. */
   askSpendInTurn(cx) {
-    if (this.creditBusy) this.spendDue = true;
+    if (!v3Shows(VIEW)) this.spendDue = false;
+    else if (this.creditBusy) this.spendDue = true;
     else this.askSpend(cx);
   }
 
@@ -850,17 +846,15 @@ export class Settings {
       say(typed.problem, true);
       return cx.notify();
     }
-    const set = (this.teamSets[id] = (this.teamSets[id] ?? 0) + 1);
     if (typed.key === null) {
-      this.teamFilled = "";
       setTeam(null, id);
       say("This space has no Linear team.", false);
       return cx.notify();
     }
     const { key } = typed;
-    const { follows } = this;
     this.busy = true;
     say(`Asking Linear for the team ${key}…`, false);
+    this.teamAsks[id] = this.say;
     cx.notify();
     cx.spawn(async (cx) => {
       let found;
@@ -873,9 +867,9 @@ export class Settings {
       } catch (error) {
         problem = error.message;
       }
-      const kept = problem === null && this.teamSets[id] === set; // Else another was set for the space since.
-      if (kept) setTeam(found.key, id);
-      if (follows === this.follows) {
+      delete this.teamAsks[id];
+      if (problem === null) setTeam(found.key, id);
+      if (this.space?.id === id) { // Else the box is another space's by now.
         this.busy = false;
         if (problem !== null) say(problem, true);
         else {
@@ -884,10 +878,6 @@ export class Settings {
           if (unchanged) this.box.set_value(found.key);
           say(`This space's team is ${found.name} (${found.key}).`, false, unchanged ? found.key : sent);
         }
-      } else if (kept && this.space?.id === id && this.box.value() === this.teamFilled) {
-        // You left the space or the view, and came back before the answer.
-        this.teamFilled = found.key;
-        this.box.set_value(found.key);
       }
       cx.notify();
     });

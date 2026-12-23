@@ -45,7 +45,7 @@ function listed(teams) {
  */
 export function issuesNote({ teams, count, problem, unread = [] }) {
   if (unread.length > 0) return unread.map(({ name, why }) => `Couldn't tell which Linear team ${name} names, so no issues are read: ${why}`).join("\n");
-  if (teams.length === 0) return "This space has no Linear team. Set one in the settings, with the gear at the end of the row of tabs: type the team's key, such as LAB.";
+  if (teams.length === 0) return "This space has no Linear team. Set one in the settings: type the team's key, such as LAB.";
   if (problem) return `Couldn't read the issues of ${listed(teams)}: ${problem}`;
   if (count === null) return `Reading the open issues of ${listed(teams)}.`;
   return count === 0 ? `${listed(teams)} ${teams.length === 1 ? "has" : "have"} no open issues.` : null;

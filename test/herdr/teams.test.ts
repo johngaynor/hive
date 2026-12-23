@@ -42,7 +42,7 @@ for (const [across, kept, teams] of READS) {
 
 const NOTES: [what: string, at: { teams: string[]; count: number | null; problem: string | null; unread?: { name: string; why: string }[] }, note: RegExp | null][] = [
   ["two repos whose teams can't be told", { teams: [], count: 2, problem: "x", unread: [{ name: "api", why: "a" }, { name: "web", why: "b" }] }, /^Couldn't tell which Linear team api names, so no issues are read: a\nCouldn't tell which Linear team web names, so no issues are read: b$/],
-  ["no team", { teams: [], count: null, problem: null }, /^This space has no Linear team\. Set one in the settings.*key, such as LAB\.$/],
+  ["no team", { teams: [], count: null, problem: null }, /^This space has no Linear team\. Set one in the settings: type the team's key, such as LAB\.$/],
   ["no team, whatever was read before", { teams: [], count: 3, problem: "x" }, /^This space has no Linear team/],
   ["nothing read yet", { teams: ["LAB"], count: null, problem: null }, /^Reading the open issues of LAB\.$/],
   ["a problem", { teams: ["LAB"], count: null, problem: "Linear refused the key" }, /^Couldn't read the issues of LAB: Linear refused the key$/],

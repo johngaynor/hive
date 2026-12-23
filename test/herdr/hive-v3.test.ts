@@ -284,13 +284,18 @@ test("the block beside Space in Settings has three columns as wide as each other
   assert.equal(columns.fill, "chrome", "what is around and between the tiles");
   const tilesOf = (column: any) => column.kids.map(({ elementId }: any) => elementId);
   assert.deepEqual(columns.kids.map(tilesOf), [["settings-linear-tile", "settings-bar-tile"], ["settings-claude-tile"], ["settings-notifications-tile"]]);
-  for (const column of columns.kids) assert.deepEqual([column.leastWide, column.padRight], [0, 6], "and all share the width evenly");
+  for (const column of columns.kids) assert.deepEqual([column.grows, column.leastWide, column.padRight], [true, 0, 6], "and all share the width evenly");
   assert.equal(columns.kids[0].apart, 6);
   for (const [name, title] of [["linear", "Linear"], ["bar", "Bottom bar"], ["claude", "Claude"], ["notifications", "Notifications"]]) {
     const { edge, corner, fill, kids: [head, body, ...more] } = ids.get(`settings-${name}-tile`);
     assert.deepEqual([edge, corner, fill, head.kids, head.textSize, head.bold, more], ["border", 8, "background", [title], 13, true, []]);
     assert.deepEqual([body.elementId, body.scrollsY], [`settings-${name}-body`, true]);
+    if (name !== "linear") assert.deepEqual([body.grows, body.leastHigh], [true, 0], `${title} is as high as its tile has room for, and not as what it holds, so that it scrolls`);
   }
+  const tileOf = (name: string) => ids.get(`settings-${name}-tile`);
+  assert.equal(tileOf("linear").fixed, true, "Linear is as high as it needs");
+  assert.deepEqual([tileOf("bar").grows, tileOf("bar").leastHigh], [true, 0], "and Bottom bar has the rest of the column");
+  assert.deepEqual([tileOf("claude").whole, tileOf("notifications").whole], [true, true], "the others have all of theirs");
   // The title, the space around it and the border take 50 pixels.
   assert.equal(ids.get("settings-linear-body").mostHigh, 350);
   assert.ok(!("mostHigh" in draw(Infinity).get("settings-linear-body")), "until the block has been measured, it is as high as it needs");

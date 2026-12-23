@@ -1211,19 +1211,26 @@ test("each time the settings come to show, what was typed and said before is gon
   const settings: any = new Settings(context());
   await answerAll();
   const said = () => read(settings.draw(THEME)).texts.map(({ text }) => text);
-  settings.box.set_value("1 2");
+  // Each is said of what its box holds again later, so that it would show again if it were kept.
+  const SAID = ["This space's team is Lab (LAB).", "The box is empty. Paste a key to save it.", "no credit file"];
   settings.save(context());
-  settings.saveKey("linear", context()); // The box is empty, which it says.
+  world.reads.shift()(OK("LAB", "Lab"));
+  settings.saveKey("linear", context());
+  settings.setCredit("credit", context());
+  world.reads.shift()(FAILED("Error: no credit file"));
+  await setImmediate();
+  world.asked = [];
+  assert.deepEqual(SAID.filter((text) => said().includes(text)), SAID);
+  settings.box.set_value("1 2");
   settings.keyBoxes.admin.set_value("sk-ant-admin-typed");
   settings.keyName.set_value("work");
   settings.creditBoxes.credit.set_value("5");
-  assert.ok(said().includes("The box is empty. Paste a key to save it."));
   await goTo("overview");
   await redrawn(settings);
   await goTo("settings");
   await redrawn(settings);
   assert.deepEqual([settings.box, settings.keyBoxes.admin, settings.keyName, settings.creditBoxes.credit].map((box) => box.value()), ["LAB", "", "", "200"]);
-  assert.ok(!said().includes("The box is empty. Paste a key to save it."));
+  assert.deepEqual(SAID.filter((text) => said().includes(text)), []);
   assert.ok(!read(settings.draw(THEME)).texts.some(({ color }) => color === "ansi1"));
 });
 
@@ -1248,9 +1255,101 @@ test("a key that is being saved while the settings go and come back stays in its
   assert.ok(read(settings.draw(THEME)).texts.some(({ text, color }) => text === "no folder" && color === "ansi1"));
 });
 
+/** Each row is what still runs as you leave the view, what starts it before the view is left and shown once more, what starts it after that, whether the view's own reads are in by the time you leave for good, and the scripts that then still start. */
+const LEFT: [what: string, before: (settings: any) => void, after: (settings: any) => void, answered: boolean, reads: string[]][] = [
+  ["the keys are read", () => {}, () => {}, false, []],
+  ["the keys are read, and one was removed since that began", () => {}, (settings) => settings.remove("linear", context()), false, []],
+  ["the credit is set, after which the view would read the spend", (settings) => (settings.creditBoxes.credit.set_value("5"), settings.setCredit("credit", context())), () => {}, true, []],
+  // keys.ts keeps the key, and says which keys there are, with which every save ends.
+  ["a key is saved, after which the view would read the spend", (settings) => (settings.keyBoxes.linear.set_value("lin_api_pasted"), settings.saveKey("linear", context())), () => {}, true, ["keys.ts", "keys.ts"]],
+];
+for (const [what, before, after, answered, reads] of LEFT) {
+  test(`when you leave the settings while ${what}, ${reads.length === 0 ? "nothing more is read" : "only what the save needs is run"}`, async () => {
+    await v3World("settings", {});
+    const { Settings } = await import("../../herdr/mods/hive/settings.js");
+    const settings: any = new Settings(context());
+    await answerAll();
+    /** The scripts that run, by name, each with what answers it, which are then left out of `world`. */
+    const running = () => {
+      const names = world.asked.splice(0).map(([, [script]]: [string, string[]]) => path.basename(script!));
+      return world.reads.splice(0).map((answer: (with_: object) => void, i: number) => [names[i], answer] as [string, (with_: object) => void]);
+    };
+    before(settings);
+    const held = running();
+    await goTo("overview");
+    assert.deepEqual(await redrawn(settings), []);
+    await goTo("settings");
+    settings.draw(THEME, false, 900, 800, context());
+    await setImmediate();
+    after(settings);
+    if (answered) await answerAll();
+    held.push(...running());
+    assert.ok(held.length > 0, "something still runs");
+    await goTo("overview");
+    // The last one first, so that the removal ends before the read of the keys.
+    for (const [name, answer] of held.reverse()) {
+      answer(ANSWERED[name]!);
+      await setImmediate();
+    }
+    assert.deepEqual(await answerAll(), reads);
+  });
+}
+
 const TWO_SPACES = (active: string) => ["s1", "s2"].map((id) => ({ id, name: `space ${id}`, active: id === active, tabs: [] }));
 
-test("when another space is picked while the settings show, the Linear team's box gets that space's team, and what was typed and said goes, and an answer for the space before is kept for it alone", async () => {
+/** Each row is how you leave the Linear team of the space s1, and how you come back to it. */
+const RETURNS: [what: string, leave: () => Promise<void>, back: () => Promise<void>][] = [
+  ["the view", () => goTo("overview"), () => goTo("settings")],
+  ["the space", async () => void (world.spaces = TWO_SPACES("s2")), async () => void (world.spaces = TWO_SPACES("s1"))],
+];
+for (const [left, leave, back] of RETURNS) {
+  for (const [what, answer, said, color, kept] of ANSWERS) {
+    test(`when you leave ${left} while Linear is asked about a team, and come back, the box still has the team, and once Linear gives ${what}, that is said`, async () => {
+      await v3World("settings", { spaces: TWO_SPACES("s1") });
+      const { Settings } = await import("../../herdr/mods/hive/settings.js");
+      const settings: any = new Settings(context());
+      await answerAll();
+      settings.box.set_value("lab");
+      const save = context();
+      settings.save(save);
+      const [end] = world.reads.splice(0);
+      world.asked = [];
+      await leave();
+      await redrawn(settings);
+      await back();
+      await redrawn(settings);
+      const linear = () => tile(settings, "linear");
+      assert.equal(settings.box.value(), "lab");
+      assert.ok(linear().texts.some(({ text }) => text === "Asking Linear for the team LAB…"));
+      assert.equal(linear().ids.get("settings-set").alpha, 0.5, "Set is dimmed");
+      end(answer);
+      await Promise.all(save.spawned);
+      assert.deepEqual(linear().texts.filter(({ text }) => text === said), [{ text: said, color }]);
+      assert.equal(linear().ids.get("settings-set").alpha, 1);
+      assert.equal(settings.box.value(), kept === null ? "lab" : "LAB");
+      assert.deepEqual(world.kept["hive-teams"], kept ?? undefined);
+    });
+  }
+}
+
+test("when another space with the same Linear team is picked, what was said of the team of the space before goes", async () => {
+  await v3World("settings", { spaces: TWO_SPACES("s1"), kept: { "hive-teams": { s1: "LAB", s2: "LAB" } } });
+  const { Settings } = await import("../../herdr/mods/hive/settings.js");
+  const settings: any = new Settings(context());
+  await answerAll();
+  const said = () => tile(settings, "linear").texts.some(({ text }) => text === "This space's team is Lab (LAB).");
+  const save = context();
+  settings.save(save);
+  world.reads.shift()(OK("LAB", "Lab"));
+  await Promise.all(save.spawned);
+  assert.ok(said());
+  world.spaces = TWO_SPACES("s2");
+  world.asked = [];
+  await redrawn(settings);
+  assert.deepEqual([settings.box.value(), said()], ["LAB", false]);
+});
+
+test("when another space is picked while the settings show, the Linear team's box gets that space's team, and what was typed goes, and an answer for the space before is kept for it alone", async () => {
   await v3World("settings", { spaces: TWO_SPACES("s1"), kept: { "hive-teams": { s1: "LAB", s2: "WEB" } } });
   const { Settings } = await import("../../herdr/mods/hive/settings.js");
   const settings: any = new Settings(context());
