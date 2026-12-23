@@ -192,8 +192,14 @@ interface Word {
   range: boolean;
   /** Whether the shell would make several words of it by a brace expansion, as of `src/{a,b}.ts`, or could. */
   braces: boolean;
+  /** Whether it has an unquoted `}` that no `{` in it opens, at which zsh ends a group, as in `{ mv a b}`. */
+  closes: boolean;
+  /** Whether it is the last word before a `(` in the same command, which bash takes only after a function's name, an array's or a pattern, and with which zsh can run code for a glob, as in `*(e:'mv a b':)`. */
+  cut: boolean;
   /** The commands that its substitutions run. */
   inner: string[];
+  /** Whether its text has a `\` right before something that the shell puts other text in the place of, as in `"\\$(a)"`. A shell that is given the text takes that `\` with the first character put there, or with the one after it when nothing is, so the text doesn't say how it is read. */
+  slashed: boolean;
 }
 
 /** What the shell puts between commands, such as `;`, `&&`, `|`, `(`, a newline or a comment. */
@@ -231,6 +237,8 @@ interface Shell {
   ranges: boolean;
   /** Whether a number is a descriptor also when a line ends and goes on between it and the redirection, as in `1\⏎>x`. */
   joinsNumber: boolean;
+  /** Whether a word can start with a `=(…)`, which runs what is in it, as zsh has it. */
+  runsEquals: boolean;
 }
 
 /** The redirections of every shell. dash has no `<<<`, and runs no command with one. */
@@ -239,13 +247,13 @@ const REDIRS = ["<<<", "<<-", "<<", "<>", "<&", "<", ">>", ">&", ">|", ">"];
 /** The shells that an agent's own command could run in. A redirection that the guard takes for a word, or a word for a redirection, hides a word of git's from it, so it reads a command as each of them does. */
 const READERS: Shell[] = [
   // bash, which takes `{fd}`, and from 4.1 on an element of an array, as `{fds[0]}`
-  { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^(\d+|\{[A-Za-z_]\w*(\[.*\])?\})$/s, describesBoth: false, endsAtDash: true, ranges: false, joinsNumber: true },
+  { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^(\d+|\{[A-Za-z_]\w*(\[.*\])?\})$/s, describesBoth: false, endsAtDash: true, ranges: false, joinsNumber: true, runsEquals: false },
   // The Mac's own bash, 3.2
-  { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^\d+$/, describesBoth: false, endsAtDash: true, ranges: false, joinsNumber: true },
+  { redirs: ["&>>", "&>", ...REDIRS], descriptor: /^\d+$/, describesBoth: false, endsAtDash: true, ranges: false, joinsNumber: true, runsEquals: false },
   // zsh, which takes a `|` or a `!` after each that writes, and `{fd}`, with letters of any alphabet, but no element of an array
-  { redirs: [...["&>>", "&>", ">>&", ">>", ">&", ">"].flatMap((write) => [`${write}|`, `${write}!`]), "&>>", "&>", ">>&", ...REDIRS], descriptor: /^(\d|\{[\p{L}_][\p{L}\p{N}_]*\})$/u, describesBoth: true, endsAtDash: false, ranges: true, joinsNumber: false },
+  { redirs: [...["&>>", "&>", ">>&", ">>", ">&", ">"].flatMap((write) => [`${write}|`, `${write}!`]), "&>>", "&>", ">>&", ...REDIRS], descriptor: /^(\d|\{[\p{L}_][\p{L}\p{N}_]*\})$/u, describesBoth: true, endsAtDash: false, ranges: true, joinsNumber: false, runsEquals: true },
   // dash
-  { redirs: REDIRS, descriptor: /^\d$/, describesBoth: false, endsAtDash: false, ranges: false, joinsNumber: true },
+  { redirs: REDIRS, descriptor: /^\d$/, describesBoth: false, endsAtDash: false, ranges: false, joinsNumber: true, runsEquals: false },
 ];
 
 /** zsh's range of numbers, where its `lastIndex` is. */
@@ -264,6 +272,7 @@ class Unreadable extends Error {}
 class BrokenLine extends Error {}
 
 const NO_BROKEN_LINE = "hive can't tell where the words of this command end, since a line in it ends with a `\\` in a variable or a substitution. Write what follows the `$` on the same line.";
+const NO_SLASH = "hive can't tell how a shell reads a text with git in it that has a `\\` right before a variable or a substitution. Leave out that `\\`, or run git on its own.";
 
 /** A `$…` that the shell can make several words of inside double quotes too: `$@`, `$X[@]` of zsh, `$=X`, `$^X` and `$~X` of zsh, and a `${…}` with an `@`, with one of zsh's flags or with `!`, which names another variable, maybe a list. */
 const LISTS = /^(?:@|\w+\[\s*[@(]|[=^~]+[\w@*{]|\{[=^~(!])/;
@@ -489,8 +498,8 @@ function lex(command: string, reader: Shell, isPiece = false): Token[] {
   return read(command, 0, false).tokens;
 }
 
-/** Those of the shells that could each read the command in a way of its own: one stands for them all when it has no redirection. */
-const shellsFor = (command: string) => (/[<>]/.test(command) ? READERS : READERS.slice(0, 1));
+/** Those of the shells that could each read the command in a way of its own: one stands for them all when it has no redirection and no `=(`. */
+const shellsFor = (command: string) => (/[<>]|=(?:\\\n)*\(/.test(command) ? READERS : READERS.slice(0, 1));
 
 /** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. A heredoc with no end gives null beside its reading: the shell runs what is beside it, but the guard may have missed its end. Shells that read it alike count once. It throws BrokenLine for a command that is refused whatever it runs. */
 function readingsOf(command: string, isPiece = false): (Token[] | null)[] {
@@ -530,6 +539,9 @@ type Open = "(" | "list" | "subject" | "in" | "pattern" | "commands";
 /** Whether the token is a word that is written so. */
 const isWord = (token: Token | null | undefined, raw: string | RegExp) => token?.kind === "word" && (typeof raw === "string" ? token.raw === raw : raw.test(token.raw));
 
+/** A word that is its text, with nothing in it that the shell changes. */
+const plainWord = (text: string): Word => ({ kind: "word", text, raw: text, quoted: false, expands: false, splits: false, globs: false, range: false, braces: false, closes: false, cut: false, inner: [], slashed: false });
+
 /** The tokens of the text from `start` on, and where they end: at the end of the text, or in a substitution, just after the `)` that closes it. */
 function read(command: string, start: number, inSubstitution: boolean): { tokens: Token[]; end: number } {
   const tokens: Token[] = [];
@@ -541,17 +553,21 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
   let i = start;
   const brackets: boolean[] = []; // Those open here, each with whether it is in a sum, as in `((…))`, or a glob, as in `a(…)`.
   let braced: boolean[] = []; // The unquoted braces open in the word, each with whether it has had a `,` or `..`.
+  let depth = 0; // How many of the word's unquoted braces are open, without those that a `}` closed.
   let dotAt = -1; // How long the word's `raw` was after its last unquoted dot.
   const current = (): Word => {
     if (word === null) {
-      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, globs: false, range: false, braces: false, inner: [] };
+      word = plainWord("");
       braced = [];
+      depth = 0;
       dotAt = -1;
     }
     return word;
   };
-  /** Marks the word when an unquoted character, which isn't added to it yet, ends a brace expansion. */
+  /** Marks the word when an unquoted character, which isn't added to it yet, ends a brace expansion or a group. */
   const brace = (w: Word, char: string) => {
+    if (char === "{") depth++;
+    else if (char === "}" && --depth < 0) w.closes = true;
     if (char === "{") braced.push(false);
     else if (char === "," || (char === "." && dotAt === w.raw.length)) {
       if (braced.length > 0) braced[braced.length - 1] = true;
@@ -591,8 +607,20 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       else if (!takesArguments(first)) throw new Unreadable();
     }
   };
+  /** Marks the word before a `(` that isn't read yet, as one that the bracket cuts from the words after it. Not in a piece, which can be plain text, as in `see git log (all)`. */
+  const cut = () => {
+    const last = tokens.findLast((token) => token.kind !== "redir");
+    if (!piece && last?.kind === "word") last.cut = true;
+  };
+  /** Marks the word when what the shell puts in it next comes after a `\` that no other `\` escapes. */
+  const slash = (w: Word) => {
+    let from = w.text.length;
+    while (w.text[from - 1] === "\\") from--;
+    if ((w.text.length - from) % 2 === 1) w.slashed = true;
+  };
   /** Adds the text from `i` to `to` to the word, as something that the shell changes, and that runs a command when `runs` says so. */
   const expansion = (w: Word, to: number, runs: boolean) => {
+    slash(w);
     w.text += runs ? OUTPUT : command.slice(i, to);
     w.raw += command.slice(i, to);
     w.expands = true;
@@ -609,7 +637,10 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
     if (isVariable && next === "{" && /@|\$[=^~]|\$\{[=^~(!]/.test(command.slice(i + 1, to).replaceAll("\\\n", ""))) w.splits = true;
     if (to > i) return expansion(w, to, w.inner.length > before);
     // Bash drops the `$` of `$"…"`, so the word isn't what its text says.
-    if (lists || (next !== undefined && /[\w@*#?$!-]/.test(next)) || (next === '"' && !quoted)) w.expands = true;
+    if (lists || (next !== undefined && /[\w@*#?$!-]/.test(next)) || (next === '"' && !quoted)) {
+      slash(w);
+      w.expands = true;
+    }
     w.text += "$";
     w.raw += "$";
     i++;
@@ -628,7 +659,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
     const direct = "<>&".includes(char) ? shell.redirs.find((text) => past(text) > 0) : undefined;
     RANGE.lastIndex = i;
     const range = shell.ranges && char === "<" ? RANGE.exec(command)?.[0] : undefined;
-    const substitution = char === "<" || char === ">" ? past(`${char}(`) : -1; // Where what a `<(` or `>(` runs starts.
+    const substitution = char === "<" || char === ">" || (char === "=" && word === null && shell.runsEquals) ? past(`${char}(`) : -1; // Where what a `<(`, a `>(` or zsh's `=(` runs starts. An array's `x=(` isn't one.
     if (char === "\\" && command[i + 1] === "\n") {
       i += 2;
     } else if (char === " " || char === "\t") {
@@ -658,7 +689,8 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       tokens.push({ kind: "op", text: "#" });
       i = at;
     } else if (command.startsWith("((", i) && word === null && open.at(-1) !== "pattern" && (begins || isWord(tokens.findLast((token) => token.kind !== "redir"), /^(for|if|while|until|then|do|else|elif|\{|\}|\]\])$/))) {
-      const w: Word = { kind: "word", text: ":", raw: ":", quoted: false, expands: false, splits: false, globs: false, range: false, braces: false, inner: [] }; // Arithmetic runs nothing but its substitutions.
+      cut(); // The word before can be an argument, as in `git log --grep do ((R|x))*`, where zsh reads a glob.
+      const w = plainWord(":"); // Arithmetic runs nothing but its substitutions.
       i = arithmeticEnd(command, i + 2, true, w.inner);
       tokens.push(w, { kind: "op", text: ";" }); // A command can follow it with nothing between them, as in `for ((…)) do`.
       begins = true;
@@ -670,6 +702,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
       const attached = word as Word | null; // The functions above change it, which TypeScript doesn't see.
       end();
       const text = [";;&", "&&", "||", ";;", ";&", ";|", "|&"].find((op) => command.startsWith(op, i)) ?? char;
+      if (text === "(") cut();
       if (inSubstitution) {
         const top = open.at(-1);
         if (char === "(") {
@@ -716,7 +749,7 @@ function read(command: string, start: number, inSubstitution: boolean): { tokens
         while (command[at] === " " || command[at] === "\t" || command.startsWith("\\\n", at)) at += command[at] === "\\" ? 2 : 1;
         if (command[at] === "-") {
           i = at + 1;
-          redir.target = { kind: "word", text: "-", raw: "-", quoted: false, expands: false, splits: false, globs: false, range: false, braces: false, inner: [] };
+          redir.target = plainWord("-");
           begins = false;
         }
       }
@@ -1223,6 +1256,15 @@ const mentions = (text: string, programs: string[]) =>
     .map((word) => word.replace(/^\{+/, ""))
     .some((raw) => couldRunByEquals({ raw, text: raw.replace(/['"\\]/g, "") }, programs));
 
+/** Whether one of the words is `slashed` and names git, so that a program given it as a command could run a git that can't be read. The words from a plain git on are that git's own, but for osascript, whose every word can be a script, and for one of JOINS_WORDS, which reads them all as one text. */
+function hasSlashedGit(words: Word[]): boolean {
+  if (!words.some((word) => word.slashed)) return false;
+  const programs = words.map(programOf);
+  if (programs.some((name) => JOINS_WORDS.has(name))) return mentions(words.map((word) => word.text).join(" "), ["git"]);
+  const git = programs.includes("osascript") ? -1 : words.findIndex(({ text }, at) => programs[at] === "git" && !/\s/.test(text));
+  return (git < 0 ? words : words.slice(0, git)).some((word) => word.slashed && mentions(word.text, ["git"]));
+}
+
 /** Whether a command that can't be read could run one of the programs: when it mentions one, or when a variable, a substitution or a glob is where a program could be, as in `g${x}it`. The shell runs some of these, as one whose heredoc has no end. */
 const couldRun = (command: string, programs: string[]) =>
   mentions(command, programs) ||
@@ -1308,7 +1350,7 @@ function kindOf(part: Token[], from: "own" | "command" | "piece"): Kind | null {
 /** What `isGuarded` said of each command, so that each is judged once. A command that runs another has every run of its words judged, and each of those has its own judged again, which without this grows twice as long with each word, as in `nice nice … nice`, and the guard would answer too late. */
 const judged = new Map<string, boolean>();
 
-/** What `gitReadsOf` said of each command, by whether a command before it may have moved, whether its stdin is a file and whether a variable was set for it, so that each is read once. */
+/** What `gitReadsOf` said of each command, by whether a command before it may have moved, whether any command came before it, whether its stdin is a file and whether a variable was set for it, so that each is read once. */
 const readsSaid = new Map<string, string | null>();
 
 /** What `commandReadsStdin` said of each command, so that each is read once. */
@@ -1416,18 +1458,20 @@ const NO_BRACES = "Write each word out, with no braces for the shell to expand, 
 const NO_PATHSPEC_FILE = "git reads no paths from a file here: name them as words, as in `git restore src/a.ts`, or give them on stdin, as in `--pathspec-from-file=- <<'EOF'`";
 const NO_SKIPPED_HOOKS = "Commit without `--no-verify` or `-n`, so that the repo's commit hooks run, and fix what a hook names";
 const IN_WORKTREE = "git diff compares only what is in the card's folder: name paths inside it, as in `git diff HEAD~1 -- src`";
+const ALONE = "Run that git on its own, with no other command before it, which could move to another folder or put a link in the file's place";
 const GREP_IN_WORKTREE = "git grep searches only the card's worktree here: search it with plain `git grep`, without `--no-index`, or other files with `grep -r`";
-const FILE_IN_WORKTREE = "git reads only a file in the card's folder here: name one inside it, as in `git grep -f patterns.txt`, with no `cd` before it in the command, or give it on stdin, as in `git grep -f - <<'EOF'`";
+const FILE_IN_WORKTREE = `git reads only a file in the card's folder here: name one inside it, as in \`git grep -f patterns.txt\`, or give it on stdin, as in \`git grep -f - <<'EOF'\`. ${ALONE}, unless the file is on stdin`;
 const NO_STDIN_PATHS = "hive can't see the paths that `--stdin-paths` takes: name them as words, as in `git hash-object src/a.ts`";
 const SPELLED_OUT = "Write each option of git out, with no variable, substitution or glob in its name, since the shell could make another option of it. Put a value with one in quotes and right after its option, as in `git commit -m\"$MESSAGE\"`, `git grep -e\"$WORD\"` or `git blame -L\"$FROM,$TO\"`, and start a path with `./`, as in `./\"$FILE\"`. A list, such as `\"$@\"` or `\"${LIST[@]}\"`, isn't taken in quotes either, since the shell makes several words of it";
 const NO_OUTPUT = "git writes its output to no file here: leave out `--output`, and read what git prints";
-const ORDER_IN_WORKTREE = "git reads a file for the order of a diff only in the card's folder: give `-O` a relative path inside it, as in `git diff -Oorder.txt`, with no `cd` before it in the command";
+const ORDER_IN_WORKTREE = `git reads a file for the order of a diff only in the card's folder: give \`-O\` a relative path inside it, as in \`git diff -Oorder.txt\`. ${ALONE}`;
 const WRITTEN_OUT = "Write each word out where git could take it as an option: a path with a folder or a name first, as in `./*.ts` or `src/*.ts`, a commit by its name or hash, and an option by its full name, with no variable or substitution in its place";
-const HASHED = "git hash-object reads only a file in the card's folder here: name each one as it is, as in `git hash-object src/a.ts`, with no variable, substitution, wildcard or braces in it, in quotes too, and no `cd` before it in the command, or give its text on stdin, as in `git hash-object --stdin <<'EOF'`. Put the value of an option right after it, in quotes, as in `git hash-object --path=\"$FILE\" src/a.ts`";
+const NO_BRACKET = "Write each word of this git out, with no `(` right after one, since zsh can run a command for a glob that ends in brackets. Put a `(` that is only text in quotes";
+const HASHED = `git hash-object reads only a file in the card's folder here: name each one as it is, as in \`git hash-object src/a.ts\`, with no variable, substitution, wildcard or braces in it, in quotes too, or give its text on stdin, as in \`git hash-object --stdin <<'EOF'\`. ${ALONE}, unless the text is on stdin. Put the value of an option right after it, in quotes, as in \`git hash-object --path="$FILE" src/a.ts\``;
 /** What to do in place of FILE_IN_WORKTREE, and of SPELLED_OUT and WRITTEN_OUT, for the commands that wouldn't take what those advise. */
 const ADVICE: Record<string, { file?: string; word?: string }> = {
   "ls-files": {
-    file: "git ls-files reads only a file in the card's folder here: name one inside it, as in `git ls-files -o -X patterns.txt`, with no variable, substitution, wildcard or braces in its name, in quotes too, and no `cd` before it in the command, or give each pattern by itself, as in `git ls-files -o -x'*.log'`",
+    file: `git ls-files reads only a file in the card's folder here: name one inside it, as in \`git ls-files -o -X patterns.txt\`, with no variable, substitution, wildcard or braces in its name, in quotes too, or give each pattern by itself, as in \`git ls-files -o -x'*.log'\`. ${ALONE}, unless it names no file`,
   },
   config: {
     word: "Write each option of git config out, and start each other word with a plain letter, in quotes where it has a variable, a substitution or a wildcard, as in `git config --get user.\"$KEY\"`, since the shell could make an option of it. Put the value of an option right after it, as in `--default=\"$VALUE\"`. A list, such as `\"$@\"`, isn't taken in quotes either",
@@ -1504,8 +1548,8 @@ function bracesBehind(words: Word[]): boolean {
   return program >= 0 && last >= program && words.some((word) => /git/i.test(word.raw.replace(/\\\n|['"\\]/g, "")));
 }
 
-/** Why a git command, in its words after `git`, could read a file outside the card's folder, write what it prints to a file or skip the repo's commit hooks, or null when nothing in it, as it is written, does any of these. What a variable or a substitution puts later in a word isn't seen. `fed` is whether its stdin is a file. */
-function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed: boolean): string | null {
+/** Why a git command, in its words after `git`, could read a file outside the card's folder, write what it prints to a file or skip the repo's commit hooks, or null when nothing in it, as it is written, does any of these. What a variable or a substitution puts later in a word isn't seen. `moved` and `preceded` are as `gitReads` has them, and `fed` is whether its stdin is a file. */
+function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, preceded: boolean, fed: boolean): string | null {
   if (fed) return NO_STDIN_FILE;
   let at = 0;
   while (at < rest.length && rest[at]!.text.startsWith("-")) {
@@ -1520,6 +1564,8 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed
   if (sub === undefined) return null;
   if (sub.expands) return couldBe(sub.raw, Object.keys(READS)) ? `${PLAIN_GIT}, with its command by its plain name.` : null;
   if (reads === undefined) return null;
+  // The words after the brackets are git's too, and would be taken for another command's.
+  if ((reads.paths !== undefined || WRITES.includes(sub.text)) && rest.some((word) => word.cut)) return `${NO_BRACKET}.`;
   const why = (long: string) => {
     if (long === "pathspec-from-file") return `${NO_PATHSPEC_FILE}.`;
     if (long === "no-index") return sub.text === "grep" ? `${GREP_IN_WORKTREE}.` : `${IN_WORKTREE}, without \`--no-index\`.`;
@@ -1531,7 +1577,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed
   const args = rest.slice(at + 1);
   /** Whether the value of an option in `paths`, or a path of `hash-object`, is a file that git may not read. Without a value, git itself refuses the option. `ls-files` takes its files from the top of the worktree, wherever it runs, so there they are judged from both. */
   const barred = (value: Word | undefined, option?: string) =>
-    value !== undefined && (value.text !== "-" || DASH_IS_A_FILE.has(sub.text) || DASH_IS_A_FILE.has(`${sub.text} ${option}`)) && (moved || outside(value, place, cwd) || (sub.text === "ls-files" && outside(value, place, place.folder)));
+    value !== undefined && (value.text !== "-" || DASH_IS_A_FILE.has(sub.text) || DASH_IS_A_FILE.has(`${sub.text} ${option}`)) && (moved || preceded || outside(value, place, cwd) || (sub.text === "ls-files" && outside(value, place, place.folder)));
   /** Whether the shell could change this part of a word, which is an option's name. */
   const changes = (word: Word, part: string) => word.expands && /[*?[$`]/.test(part);
   const { file: badFile = FILE_IN_WORKTREE, word: badWord } = ADVICE[sub.text] ?? {};
@@ -1585,7 +1631,7 @@ function gitReadsIn(rest: Word[], place: Place, cwd: string, moved: boolean, fed
         if (letter === "O" && WRITES.includes(sub.text)) {
           // Its file is the rest of the word, or else the next word, which is still read as any other: this `-O` could be the value of the option before it.
           const file = j === text.length - 1 ? args[i + 1] : { ...args[i]!, text: text.slice(j + 1) };
-          if (moved || (file !== undefined && outside(file, place, cwd))) return `${ORDER_IN_WORKTREE}.`;
+          if (moved || preceded || (file !== undefined && outside(file, place, cwd))) return `${ORDER_IN_WORKTREE}.`;
           break;
         }
         if (reads.short.includes(letter)) {
@@ -2090,8 +2136,10 @@ const couldMove = (word: Word) => /\b(cd|pushd|popd)\b/.test(wholeText(word));
  * `grep 'git log' < x`. `here` is the text of a `<<<` that they are given, which
  * is read elsewhere, but for a `<` or a `>` in it for one of OTHER_SHELLS, and
  * for a git in it that xargs or the like could give to another program.
+ * `start` is what `moved` of gitReads is as the words start, and `preceded` is
+ * as there. A program that only runs another isn't a command before it.
  */
-function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place, cwd: string, start: boolean, stdin: boolean): { why: string | null; moved: boolean } {
+function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place, cwd: string, start: boolean, preceded: boolean, stdin: boolean): { why: string | null; moved: boolean } {
   let moved = start;
   const hasSign = (word: Word) => /[<>]/.test(wholeText(word));
   const lastSign = here.some(hasSign) ? words.length : words.findLastIndex(hasSign);
@@ -2101,7 +2149,7 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
     const git = words.findIndex(({ text }, at) => gits[at] && !/\s/.test(text)); // A text such as `git log -- src/git` only ends as git's path does.
     const all = git < 0 || words.some((word) => path.basename(unequaled(word).text) === "osascript");
     for (const { text } of words.slice(1, all ? words.length : git)) {
-      const why = gitReadsOf(text, place, cwd, moved, false, true);
+      const why = gitReadsOf(text, place, cwd, moved, preceded, false, true);
       if (why !== null) return { why, moved };
     }
   }
@@ -2118,20 +2166,26 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
     if (couldRunByEquals(word, ["git"])) return { why: `${PLAIN_GIT}.`, moved };
     if (program === "git") {
       if (at > 0 && /^[A-Za-z_]\w*\+?=/.test(unbraced(words[at - 1]!).text)) return { why: `${PLAIN_GIT}.`, moved };
-      const why = gitReadsIn(after(), place, cwd, moved, stdin);
+      const why = gitReadsIn(after(), place, cwd, moved, preceded, stdin);
       if (why !== null) return { why, moved };
     } else if (TAKES_C.has(program) || JOINS_WORDS.has(program) || program === "env") {
       const rest = after();
       const given = program === "env" ? splitByEnv(rest) : textOf(program, rest);
-      const texts = JOINS_WORDS.has(program) ? runBy(words.slice(at)) : given === null || given === undefined ? [] : [given];
+      const joins = JOINS_WORDS.has(program);
+      if (joins) {
+        // All of the words, since runBy passes over a plain one such as the `mv` of `eval mv a b \; git …`, which is a command before that git.
+        const why = gitReadsOf(rest.map((one) => one.text).join(" "), place, cwd, moved, preceded, stdin);
+        if (why !== null) return { why, moved };
+      }
+      const texts = joins ? runBy(words.slice(at)) : given === null || given === undefined ? [] : [given];
       for (const text of texts) {
-        const why = gitReadsOf(text, place, cwd, moved, stdin);
+        const why = gitReadsOf(text, place, cwd, moved, preceded, stdin);
         if (why !== null) return { why, moved };
       }
       if (TAKES_C.has(program) && !isRead) {
         const fed = stdin && given === undefined && /^[-+]/.test(rest[0]?.text ?? ""); // Else its text was read above, or its first word is a script, and the others are only arguments.
         for (const { text } of rest) {
-          const why = gitReadsOf(text, place, cwd, moved, fed, true);
+          const why = gitReadsOf(text, place, cwd, moved, preceded, fed, true);
           if (why !== null) return { why, moved };
         }
         isRead = true;
@@ -2144,12 +2198,39 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
   return { why: null, moved };
 }
 
+/** What can run a git that it is given only after other commands: programs that take several commands, and run them one after another or at once, and words of the shell whose command runs later, where a function is called or a trap goes off. */
+const RUNS_LATER = new Set([...WORDS_FROM_ELSEWHERE, "osascript", "function", "trap"]);
+
+/** Whether zsh could end a group in the part with words after it, which can hold another command, as in `{ mv a b } always { git … }`, `{ mv a b} always …` or `{mv} always …`. */
+function endsGroup(part: Token[]): boolean {
+  const ends = (word: Word) => word.closes || (/^\{.+\}$/s.test(word.raw) && !word.braces);
+  const last = part.findLastIndex((token) => token.kind === "word");
+  return part.slice(0, Math.max(last, 0)).some((token) => (token.kind === "word" ? ends(token) : token.kind === "redir" && token.target !== undefined && ends(token.target)));
+}
+
+/**
+ * Whether a command in the part could run before a git in it, so that each git
+ * there is judged as one after another command, wherever it is: in a word, a
+ * substitution or a `<<<`. That is so with one of RUNS_LATER before the first
+ * git, and where a group ends. A part that starts with git itself can end one
+ * only when that started in an earlier part, or not at all.
+ */
+function hasEarlier(part: Token[]): boolean {
+  const names = wordsOf(part).flatMap((word) => (isAssignment(unbraced(word)) ? [] : [programOf(word)]));
+  if (names[0] === "git") return false;
+  const git = names.indexOf("git");
+  return names.slice(0, git < 0 ? names.length : git).some((name) => RUNS_LATER.has(name)) || endsGroup(part);
+}
+
 /**
  * Why the command, or one that it runs, has git read a file outside the card's
  * folder, write what it prints to a file or skip the repo's commit hooks, or
  * could, or null when the guard sees nothing in it that does. `moved` is whether
  * a command before it may have left the folder that the hook was told of, so
  * that a path of git diff, or the file of `-O`, can't be judged from there.
+ * `preceded` is whether any command runs before it, also a substitution among
+ * its own words, which could put a link in the place of the file of an option
+ * such as `-O`, `--contents` or `-f` once the guard has looked at the disk.
  * `fed` is whether the command gets its stdin from a file, by a redirection of
  * what is around it. `piece` is whether it is only a piece of text, which may be
  * no command: a `<` that this is unsure of counts for nothing in one, as in an
@@ -2159,23 +2240,40 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
  * It looks at the texts that a shell is given on its stdin, then at the files
  * that git could get as its stdin, and then at each command.
  */
-function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, fed = false, piece = false, set = false): string | null {
-  const left = moved || wordsOf(tokens).some((word) => MOVES.has(path.basename(word.text)));
-  for (const given of onStdin(tokens)) {
-    const why = gitReadsOf(given.text, place, cwd, left, false, piece, set || given.set, given.sure);
-    if (why !== null) return why;
+function gitReads(tokens: Token[], place: Place, cwd: string, moved = false, preceded = false, fed = false, piece = false, set = false): string | null {
+  const texts = onStdin(tokens);
+  if (texts.length > 0) {
+    const left = moved || wordsOf(tokens).some((word) => MOVES.has(path.basename(word.text)));
+    // Any command beside the shell that gets a text counts as one before it, since which shell gets which text isn't followed.
+    const { parts } = partsIn(tokens);
+    const later = preceded || parts.length > 1 || textsOf(tokens).length > 1 || innerOf(tokens).length > 0 || parts.some(({ part }) => hasEarlier(part));
+    for (const given of texts) {
+      const why = gitReadsOf(given.text, place, cwd, left, later, false, piece, set || given.set, given.sure);
+      if (why !== null) return why;
+    }
   }
-  return readsAround(tokens, place, cwd, moved, fed, piece, set) ?? readsRun(tokens, place, cwd, moved, piece, set);
+  return readsAround(tokens, place, cwd, moved, preceded, fed, piece, set) ?? readsRun(tokens, place, cwd, moved, preceded, piece, set);
 }
 
 /** What `gitReads` says of each command, by what it is run by and what is around it. */
-function readsRun(tokens: Token[], place: Place, cwd: string, moved: boolean, piece: boolean, set: boolean): string | null {
+function readsRun(tokens: Token[], place: Place, cwd: string, moved: boolean, preceded: boolean, piece: boolean, set: boolean): string | null {
+  let last: Token | undefined; // The last token of the command before, which one that commandsIn gives again from a later word on ends with too.
+  let start = preceded; // What `preceded` was as the whole command started.
   for (const part of commandsIn(tokens)) {
     const words = wordsOf(part);
-    for (const inner of innerOf(part)) {
-      const why = gitReadsOf(inner, place, cwd, moved, false, piece, set, !piece);
-      if (why !== null) return why;
+    if (part.at(-1) !== last) {
+      if (last !== undefined || hasEarlier(part)) preceded = true;
+      last = part.at(-1);
+      start = preceded;
     }
+    let before = start;
+    for (const inner of innerOf(part)) {
+      const why = gitReadsOf(inner, place, cwd, moved, before, false, piece, set, !piece);
+      if (why !== null) return why;
+      before = true;
+      preceded = true;
+    }
+    if (words.some((word) => word.cut)) preceded = true; // zsh runs what is in the brackets of a glob before the command that it is a word of.
     const first = words.findIndex((word) => !isAssignment(word));
     if (first < 0) continue;
     const name = nameOf(words[first]!);
@@ -2195,7 +2293,7 @@ function readsRun(tokens: Token[], place: Place, cwd: string, moved: boolean, pi
     if (couldRunByEquals(words[first]!, ["git"])) return `${PLAIN_GIT}.`; // As readsAround does, which doesn't see one after a `}` among the words, as in `if { true; echo a } =git status`.
     if (name === "git") {
       if (set || first > 0) return `${PLAIN_GIT}.`;
-      const why = gitReadsIn(rest, place, cwd, moved, fed);
+      const why = gitReadsIn(rest, place, cwd, moved, preceded, fed);
       if (why !== null) return why;
     } else if (runsAnother(name)) {
       const giver = programsIn(run, (one) => WORDS_FROM_ELSEWHERE.has(one))[0];
@@ -2203,16 +2301,16 @@ function readsRun(tokens: Token[], place: Place, cwd: string, moved: boolean, pi
       if (bracesBehind([...words.slice(first), ...strings])) return `${NO_BRACES}.`;
       // With no program there, the text after a `<<<` is run by none.
       for (const text of [...(words[commandAt(words)] === undefined ? [] : strings.map((word) => word.text)), ...attachedIn(run)]) {
-        const why = gitReadsOf(text, place, cwd, moved, false, true);
+        const why = gitReadsOf(text, place, cwd, moved, preceded, false, true);
         if (why !== null) return why;
       }
       for (const at of gitsIn(run)) {
         if (setBefore(at) || hasEquals(run[at]!)) return `${PLAIN_GIT}.`;
-        const why = gitReadsIn(run.slice(at + 1), place, cwd, moved, fed);
+        const why = gitReadsIn(run.slice(at + 1), place, cwd, moved, preceded, fed);
         if (why !== null) return why;
       }
       for (const given of givenIn(run)) {
-        const why = gitReadsOf(given.text, place, cwd, moved, false, false, setBefore(0) || given.set, true);
+        const why = gitReadsOf(given.text, place, cwd, moved, preceded, false, false, setBefore(0) || given.set, true);
         if (why !== null) return why;
       }
       // The words of a program that reads them again were judged above, but for a variable that it hands on.
@@ -2223,7 +2321,7 @@ function readsRun(tokens: Token[], place: Place, cwd: string, moved: boolean, pi
         const apple = run.findIndex((word, at) => at >= again && nameOf(word) === "osascript");
         if (apple >= 0 && [...run.slice(apple + 1), ...strings].some((word) => NAMES_GIT.test(wholeText(word)))) return `${PLAIN_GIT}.`;
         for (const text of [...attachedIn(run), ...run.slice(again + 1).map((word) => word.text)].filter((text) => /\s/.test(text))) {
-          const why = gitReadsOf(text, place, cwd, moved, false, true, true);
+          const why = gitReadsOf(text, place, cwd, moved, preceded, false, true, true);
           if (why !== null) return why;
         }
       }
@@ -2234,19 +2332,22 @@ function readsRun(tokens: Token[], place: Place, cwd: string, moved: boolean, pi
 }
 
 /** What `gitReads` says of the files that git could get as its stdin from what is around it, and of the commands behind words of the shell. */
-function readsAround(tokens: Token[], place: Place, cwd: string, moved: boolean, fed: boolean, piece: boolean, set: boolean): string | null {
+function readsAround(tokens: Token[], place: Place, cwd: string, moved: boolean, preceded: boolean, fed: boolean, piece: boolean, set: boolean): string | null {
   const { parts, unsure } = partsIn(tokens);
   const targets = redirsOf(tokens).flatMap(({ target }) => target ?? []);
   if (unsure && !piece && [...wordsOf(tokens), ...targets].some((word) => mentions(wholeText(word), ["git"]))) return NO_STDIN_FILE;
   let testing = false; // Whether a `[[` before this part is still open, as in `[[ a && b ]]`, which `commandsIn` cuts at the `&&`.
   for (const { part, fed: held } of parts) {
     const around = fed || (held && !(unsure && piece));
+    if (hasEarlier(part)) preceded = true;
     for (const inner of innerOf(part)) {
-      const why = gitReadsOf(inner, place, cwd, moved, around, piece, set); // The shell runs it before it redirects the command that it is in.
+      const why = gitReadsOf(inner, place, cwd, moved, preceded, around, piece, set); // The shell runs it before it redirects the command that it is in.
       if (why !== null) return why;
+      preceded = true;
     }
     const here = hereStrings(part); // Each can be a command, so it is read on its own below.
     const all = wordsOf(part);
+    if (all.some((word) => word.cut)) preceded = true; // zsh runs what is in the brackets of a glob before the command that it is a word of.
     // The words after a test are judged as well as the whole, and not in its place, so that a `[[` that is none, as in `echo [[`, hides nothing.
     const isAfterTest = testing || (all.length > 0 && unbraced(all[0]!).raw === "[[");
     for (const word of all) testing = word.raw !== "]]" && (testing || unbraced(word).raw === "[[");
@@ -2263,24 +2364,28 @@ function readsAround(tokens: Token[], place: Place, cwd: string, moved: boolean,
       if (couldRunByEquals(unbraced(words[first]!), ["git"])) return `${PLAIN_GIT}.`; // Only zsh runs `=git`, and plain `git` does the same.
       if (name === "git") {
         if (set || first > 0) return `${PLAIN_GIT}.`;
-        const why = gitReadsIn(words.slice(1), place, cwd, moved, stdin);
+        const why = gitReadsIn(words.slice(1), place, cwd, moved, preceded, stdin);
         if (why !== null) return why;
-      } else if (name === "-" || RUNS_ANOTHER.has(name) || COMES_BEFORE.has(raw) || isOtherShell(name)) {
+      }
+      if (name === "-" || RUNS_ANOTHER.has(name) || COMES_BEFORE.has(raw) || isOtherShell(name) || endsGroup(part)) {
         const from = raw === "for" || raw === "foreach" ? bodyAt(words, first) : first; // The words before that are only what the loop goes through.
         const pieces = RUNS_ANOTHER.has(name) && program !== undefined; // With no program there, the text after a `<<<` is run by none, as in `done <<< '…'`.
         const isRun = here.length > 0 && runsStdin(words);
         const texts = isRun || pieces ? here : [];
         if (bracesBehind([...words.slice(from), ...texts])) return `${NO_BRACES}.`;
+        if (hasSlashedGit(words.slice(from)) || hasSlashedGit(texts)) return NO_SLASH;
         for (const word of texts) {
-          const why = gitReadsOf(word.text, place, cwd, moved, isRun && part.some(isFromFile), !isRun); // zsh gives a program both, the text and the file.
+          const why = gitReadsOf(word.text, place, cwd, moved, preceded, isRun && part.some(isFromFile), !isRun); // zsh gives a program both, the text and the file.
           if (why !== null) return why;
+          if (isRun) preceded = true; // zsh gives a shell each of several such texts, one after another.
         }
-        const behind = readsBehind(words.slice(from), here, pieces, place, cwd, moved, stdin);
+        const behind = readsBehind(words.slice(from), here, pieces, place, cwd, moved, preceded, stdin);
         if (behind.why !== null) return behind.why;
         moved = behind.moved || texts.some(couldMove); // As `. /dev/stdin <<< 'cd ..'` does.
       }
       if (MOVES.has(name)) moved = true;
     }
+    preceded = true;
   }
   return null;
 }
@@ -2290,22 +2395,22 @@ const CANT_READ = "hive can't read this command. Write it plainly, with each quo
 
 /**
  * gitReads of a command given as text, as one that a substitution or another
- * program runs. `fed` and `piece` are as in `gitReads`, and `set` is whether a
+ * program runs. Its flags are as in `gitReads`, and `set` is whether a
  * variable was set for the shell that runs it. `sure` is whether a shell surely
  * runs the text as it is, so that it is refused when it can't be read. Else a
  * `piece` is refused then only when it names git, and any other text when it
  * could run git.
  */
-function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, fed: boolean, piece = false, set = false, sure = false): string | null {
+function gitReadsOf(command: string, place: Place, cwd: string, moved: boolean, preceded: boolean, fed: boolean, piece = false, set = false, sure = false): string | null {
   budget -= command.length;
   if (budget < 0) return TOO_MANY;
-  const key = `${moved ? "moved" : "here"} ${fed ? "fed" : "unfed"} ${piece ? "piece" : "command"}${set ? " set" : ""}${sure ? " sure" : ""}\n${command}`;
+  const key = `${moved ? "moved" : "here"} ${preceded ? "preceded" : "first"} ${fed ? "fed" : "unfed"} ${piece ? "piece" : "command"}${set ? " set" : ""}${sure ? " sure" : ""}\n${command}`;
   if (readsSaid.has(key)) return readsSaid.get(key)!;
   budget -= command.length * (shellsFor(command).length - 1);
   const unread = sure || (piece ? mentions : couldRun)(command, ["git"]) ? CANT_READ : null;
   let said: string | null = null;
   try {
-    for (const tokens of readingsOf(command, piece)) said ??= tokens === null ? unread : gitReads(tokens, place, cwd, moved, fed, piece, set);
+    for (const tokens of readingsOf(command, piece)) said ??= tokens === null ? unread : gitReads(tokens, place, cwd, moved, preceded, fed, piece, set);
   } catch (error) {
     said = error instanceof BrokenLine ? NO_BROKEN_LINE : (said ?? unread);
   }
@@ -2458,13 +2563,14 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * `sh -c`, `env` or a substitution, it refuses a git that could read a file
  * outside the card's folder: by `--pathspec-from-file`, `-F`/`--file`,
  * `-t`/`--template` or `--no-index`, in any spelling but with `-` for stdin; by
- * a `git diff`, a `git blame` with `--contents`, `--ignore-revs-file` or `-S`,
- * or a `git grep -f` of a path outside the folder, or of any path after a `cd`;
- * by the `-X`, `--exclude-from` or `--exclude-per-directory` of `git ls-files`,
- * the `-f`/`--file` of `git config` or a `git hash-object` with such a path; by
- * the `--stdin-paths` of `git hash-object`; by the `-O` of `git log`, `git show`
- * or `git diff` with such a path; by a brace expansion, which could make any of
- * these; with stdin from a file, also when a group, a loop or a program around
+ * a `git diff` of a path outside the folder, or of any path after a `cd`; by a
+ * `git blame` with `--contents`, `--ignore-revs-file` or `-S`, `git grep -f`,
+ * the `-O` of `git log`, `git show` or `git diff`, the `-X`, `--exclude-from`
+ * or `--exclude-per-directory` of `git ls-files`, the `-f`/`--file` of
+ * `git config` or a `git hash-object` with a path outside the folder, or with
+ * any path after another command, which could put a link in its place; by the
+ * `--stdin-paths` of `git hash-object`; by a brace expansion, which could make
+ * any of these; with stdin from a file, also when a group, a loop or a program around
  * it is given that; or with `-C`, `-c`, `--git-dir`, `--work-tree`,
  * `--config-env`, `--exec-path` or a variable before it. It also
  * refuses a `git log`, `git show` or `git diff` that writes what it prints to a
