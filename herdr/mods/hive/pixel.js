@@ -10,6 +10,9 @@
 // in the row above it, which views.js draws, shows this, and so does the word hive
 // in the sidebar, which also puts it away. Going to another tab of Herdr closes
 // this, so that it is never over something that you went to look at.
+//
+// The layout hive-v3 has neither. There the tile Needs you, of needs.js, has the
+// picture at half its size while no card needs you.
 import { div, image } from "gpui-kit";
 import { spaces } from "herdr";
 import { PICTURE, PIECES, moodCounts, piecesOf, scaleFor } from "./pieces.js";
@@ -19,7 +22,7 @@ import { machines } from "./tests.js";
 import { asked, show, shown } from "./views.js";
 
 /** The dark around the island in the pictures. */
-const DARK = "#0d0b0a";
+export const DARK = "#0d0b0a";
 
 /** What `herdr-app check` draws, so that a mistake in any of the states fails it: the machines, and how many cards are stuck, how many ask you and how many are working, which is none, some, as many as there are places for bees, of one mood and of all three, and more than that. The last one has how many subagents each working card has open too: none, 1, 2, 3 and more than 3. They are few, since the check stops a drawing that takes too long, but have every kind of piece. */
 const SAMPLES = [
@@ -66,12 +69,17 @@ export function samples() {
 function scene(rows, counts, width, height) {
   if (!Number.isFinite(width)) return div().size_full().bg(DARK); // Herdr has yet to say how much room there is.
   const scale = scaleFor(width, height);
+  const [w, h] = [PICTURE.width * scale, PICTURE.height * scale];
+  return div().id("pixel").relative().size_full().overflow_hidden().bg(DARK)
+    .child(picture(rows, counts, scale).absolute().left(Math.round((width - w) / 2)).top(Math.round((height - h) / 2)));
+}
+
+/** The picture alone, each of its pixels drawn `scale` big, from what piecesOf takes. Its pieces go by its corner, so whoever draws it makes it `absolute` or `relative`. */
+export function picture(rows, counts, scale) {
   const piece = (name) => {
     const [left, top, w, h] = PIECES[name].map((pixels) => pixels * scale);
     return div().absolute().left(left).top(top).w(w).h(h).overflow_hidden()
       .child(image(`mods/hive/pixel/${name}.gif`).absolute().left(-scale).top(-scale).w(w + 2 * scale).h(h + 2 * scale));
   };
-  const [w, h] = [PICTURE.width * scale, PICTURE.height * scale];
-  return div().id("pixel").relative().size_full().overflow_hidden().bg(DARK)
-    .child(div().absolute().left(Math.round((width - w) / 2)).top(Math.round((height - h) / 2)).w(w).h(h).children(piecesOf(rows, counts).map(piece)));
+  return div().w(PICTURE.width * scale).h(PICTURE.height * scale).children(piecesOf(rows, counts).map(piece));
 }
