@@ -204,15 +204,15 @@ The spec leaves keys that start with `x-` to each tool, so its schema lets any o
 
 | Where | Problem |
 | -- | -- |
-| A step | `factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings` |
-| An edge of the start | `factory.yaml start: its edge to research has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label, and not in a routine` |
-| A gate | `factory.yaml plan: its gate approve-plan has x-lable, which hive doesn't know. On a gate, hive reads only x-label, and not in a routine` |
-| The top of `factory.yaml` | `factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine` |
+| A step | `factory.yaml research: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings, each flat or under x-hive` |
+| An edge of the start | `factory.yaml start: its edge to research has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label, flat or under x-hive, and not in a routine` |
+| A gate | `factory.yaml plan: its gate approve-plan has x-lable, which hive doesn't know. On a gate, hive reads only x-label, flat or under x-hive, and not in a routine` |
+| The top of `factory.yaml` | `factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, flat or under x-hive, and only in a routine` |
 | A step with steps inside it | `factory.yaml ship: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own` |
-| An edge of the `start` inside a step | `factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label` |
+| An edge of the `start` inside a step | `factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label, flat or under x-hive` |
 
 - **It holds for a factory and a routine alike,** and for one that is imported. The problem is the same in both, and says which keys are for only one of them, since hive doesn't always know which of the two it has when it makes this check. What follows from that is checked after it: [a routine](routines.md#what-a-routine-does-and-keeps) has refusals of its own for the keys that only a card's factory has a use for, and [a factory that cards go through](#what-hive-refuses-of-020) for those that only a routine has.
-- **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused. hive's own mapping, `x-hive`, it reads, and [checks what is in it](#what-is-wrong-with-an-x-hive).
+- **A key that holds a mapping passes,** as in `x-warp: { team: ours }`, since that is the spec's form for another tool's settings. With any other value, also a list or `null`, it is refused. hive's own mapping, `x-hive`, it reads, and [checks what is in it](#what-is-wrong-with-an-x-hive). So a misspelt `x-hive` passes too: with `x-hvie: { may: read }`, hive takes the mapping for another tool's, reads nothing in it, and tells nobody that the step has no `may`.
 - **An unknown key anywhere else passes,** such as in a `worker.md` or on an edge from one step to another, since hive reads none of its own there. One of hive's own keys is refused in more places, as the next part says.
 
 ### One of hive's own keys in the wrong place

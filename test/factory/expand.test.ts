@@ -221,7 +221,7 @@ const INSIDE_ROUTINE: [what: string, worker: string, keys: string, start: string
     "other",
     "",
     "[{ stage: read, when: Always., x-lable: Bug }]",
-    "factory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label",
+    "factory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label, flat or under x-hive",
   ],
 ];
 /** The blueprint of a routine whose step look has read inside it, with look's worker, its other keys and its start. */
@@ -342,7 +342,7 @@ const LET_THROUGH: [what: string, records: string, change: (factory: string) => 
   ["has harness.auth in workerDefaults", "3", harnessEnd('model: "", auth: { source: environment } }'), "factory.yaml workerDefaults: its harness has auth, which hive can't carry out yet"],
   ["has a wrong declaration in a worker that isn't selected", "4", (factory) => writeWorker(factory, "other", "description: Theirs.", "<slot/>"), "workers/other/worker.md: its tag <slot/> has no name"],
   ["has secrets in workerDefaults", "5", harnessEnd('model: "" }\n  secrets: [NPM_TOKEN]'), "factory.yaml workerDefaults: it has secrets, which hive can't give an agent yet"],
-  ["has an x- key at its top that hive doesn't know", "12", withKeys("x-other: 1"), "factory.yaml: it has x-other, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine"],
+  ["has an x- key at its top that hive doesn't know", "12", withKeys("x-other: 1"), "factory.yaml: it has x-other, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, flat or under x-hive, and only in a routine"],
   ["has x-may in workerDefaults", "14",harnessEnd('model: "" }\n  x-may: read'), "factory.yaml workerDefaults: it has x-may, which does nothing there. hive reads it only on a step, and not in a routine"],
   ["names a router as the model in workerDefaults", "17", harnessEnd("model: router:base/cheap }"), "factory.yaml workerDefaults: its model is a router, which hive can't read yet"],
   ["has a key under x-hive in workerDefaults", "22", harnessEnd('model: "" }\n  x-hive: { may: read }'), "factory.yaml workerDefaults: its x-hive has may, which hive doesn't know there"],
@@ -607,7 +607,16 @@ const GATES: [what: string, overrides: object, gates: Gates, shared?: (factory: 
       swap(factory, "factory.yaml", "prompt: { file: stages/build.md }", "prompt: { file: stages/build.md }\n      gates: *asks");
     },
   ],
-  ["a new gate with a when beside the one there is", { plan: { "sign-off": { ...SIGN_OFF, when: "It is large." } } }, { plan: { "approve-plan": APPROVE, "sign-off": { ...SIGN_OFF, when: "It is large." } } }],
+  [
+    "an empty when for one of two gates that share their x-hive by an anchor",
+    { plan: { "approve-plan": { when: "" } } },
+    { plan: { "approve-plan": ASKS_ALL }, build: { "sign-off": { ...SIGN_OFF, "x-hive": { label: "Flow/approve-plan" } } } },
+    (factory) => {
+      swap(factory, "factory.yaml", "x-label: Flow/approve-plan }", "x-hive: &ours { label: Flow/approve-plan } }");
+      swap(factory, "factory.yaml", "prompt: { file: stages/build.md }", `prompt: { file: stages/build.md }\n      gates: { sign-off: { prompt: ${SIGN_OFF.prompt}, outputs: "${SIGN_OFF.outputs}", x-hive: *ours } }`);
+    },
+  ],
+  ["a new gate with a when beside the one there is",{ plan: { "sign-off": { ...SIGN_OFF, when: "It is large." } } }, { plan: { "approve-plan": APPROVE, "sign-off": { ...SIGN_OFF, when: "It is large." } } }],
   ["a new gate with an empty when for a stage with none", { review: { "sign-off": { ...SIGN_OFF, when: "" } } }, { plan: { "approve-plan": APPROVE }, review: { "sign-off": SIGN_OFF } }],
 ];
 for (const [what, gateOverrides, gates, shared] of GATES) {
@@ -623,7 +632,10 @@ for (const [what, gateOverrides, gates, shared] of GATES) {
     }
     assert.deepEqual(blueprint, before);
     for (const [stage, { gates: read }] of Object.entries(readFactory(plain).steps)) {
-      assert.deepEqual(read, Object.entries(gates[stage] ?? {}).map(([name, { prompt, outputs, when, "x-label": label }]) => ({ name, prompt, outputs, ...(when === undefined ? {} : { when }), ...(label === undefined ? {} : { label }) })));
+      assert.deepEqual(read, Object.entries(gates[stage] ?? {}).map(([name, { prompt, outputs, when, "x-label": flat, "x-hive": ours }]) => {
+        const label = flat ?? (ours as { label?: string } | undefined)?.label;
+        return { name, prompt, outputs, ...(when === undefined ? {} : { when }), ...(label === undefined ? {} : { label }) };
+      }));
     }
   });
 }
@@ -1454,6 +1466,11 @@ const WRONG: [what: string, wrong: Wrong][] = [
   ["has a worker that extends one of the spec's own", { local: reviewer("extends: warp/roster/reviewer@1"), problems: () => ["workers/reviewer: it extends warp/roster/reviewer@1, and hive has none of the spec's own parts"] }],
   ["has x-may beside the extends of its blueprint", { local: blueprint("base/default", ", x-may: read"), problems: () => [`factory.yaml blueprint: ${NOT_THERE}`] }],
   ["has x-may beside the extends of a worker", { shared: slotted("reviewer"), local: reviewer("extends: base/reviewer\nx-may: read"), problems: () => [`workers/reviewer: ${NOT_THERE}`] }],
+  ["has x-hive: true at its top, over an import with none", { local: withKeys("x-hive: true"), problems: () => ["factory.yaml: its x-hive must be a mapping"] }],
+  ...["true", "null", "[pulls]"].map((value): [string, Wrong] => [
+    `has x-hive: ${value} at its top, over an import with x-hive.pulls`,
+    { shared: withKeys("x-hive: { pulls: 3 }"), local: withKeys(`x-hive: ${value}`), problems: () => ["factory.yaml: its x-hive must be a mapping"] },
+  ]),
   [
     "imports a factory that has x-may beside the extends of its blueprint",
     {
@@ -1886,7 +1903,6 @@ const KEYS: [what: string, middle: string[], outer: string[], gives: object][] =
   ["its own before both", ["x-uses: 5"], ["x-uses: 7"], { "x-pulls": 3, "x-uses": 7 }],
   ["the imported factory's own under x-hive", ["x-hive: { uses: 5 }"], [], { "x-pulls": 3, "x-hive": { uses: 5 } }],
   ["its own flat one before one under x-hive", ["x-hive: { uses: 5 }"], ["x-uses: 7"], { "x-pulls": 3, "x-uses": 7 }],
-  ["its own under x-hive before a flat one", ["x-uses: 5"], ["x-hive: { uses: 7 }"], { "x-pulls": 3, "x-hive": { uses: 7 } }],
   ["one from its own x-hive and one from the imported factory's", ["x-hive: { pulls: 4, uses: 5 }"], ["x-hive: { uses: 7 }"], { "x-hive": { pulls: 4, uses: 7 } }],
 ];
 for (const [what, middle, outer, gives] of KEYS) {

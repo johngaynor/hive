@@ -170,7 +170,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     return effort;
   };
   const defaultEffort = effortOf(workerDefaults.harness, `${SPEC} workerDefaults`, "");
-  problems.push(...unknownKeys(spec.data as OfsFactory, `${SPEC}: it`, `At the top, hive reads only ${listed(TOP_KEYS)}, and only in a routine`));
+  problems.push(...unknownKeys(spec.data as OfsFactory, `${SPEC}: it`, `At the top, hive reads only ${listed(TOP_KEYS)}, flat or under ${OURS}, and only in a routine`));
   problems.push(...misplacedKeys(spec.data as OfsFactory, SPEC, "it", ROUTINE_KEYS));
 
   const agents: Record<string, Agent> = {};
@@ -237,7 +237,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
         problems.push(...misplacedKeys(stage, where, "it", [...LEAF_KEYS, PUSH]));
         problems.push(...misplacedKeys(stage.start, `${where} start`, "it"));
         for (const edge of startEdges(stage.start.to)) {
-          problems.push(...unknownKeys(edge, `${where} start: its edge to ${edge.stage}`, `On an edge of a start inside a step, hive reads only ${listed(START_KEYS)}`));
+          problems.push(...unknownKeys(edge, `${where} start: its edge to ${edge.stage}`, `On an edge of a start inside a step, hive reads only ${listed(START_KEYS)}, flat or under ${OURS}`));
           problems.push(...misplacedKeys(edge, `${where} start`, `its edge to ${edge.stage}`, START_KEYS));
           const label = settingOf(edge, LABEL);
           if (label !== undefined) innerLabels.add(String(label.value));
@@ -286,7 +286,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
     const findings = isOn("x-findings");
     // Refused rather than ignored, since an x-push: false that went unread would let the step push.
     if (Object.hasOwn(stage, PUSH)) problems.push(`${where}: x-push is gone: write x-may: edit in place of x-push: false, and take out x-push: true`);
-    problems.push(...unknownKeys(stage, `${where}: it`, `On a step, hive reads ${listed(STEP_KEYS)}, and outside a routine also ${listed(CARD_STEP_KEYS)}`));
+    problems.push(...unknownKeys(stage, `${where}: it`, `On a step, hive reads ${listed(STEP_KEYS)}, and outside a routine also ${listed(CARD_STEP_KEYS)}, each flat or under ${OURS}`));
     problems.push(...misplacedKeys(stage, where, "it", [...LEAF_KEYS, PUSH]));
     const isMain = stage.worker === blueprint.worker;
     const { as: asMay, value: may } = setting("x-may", isMain ? "change" : "read");
@@ -319,7 +319,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
       inputs: stage.inputs ?? "",
       outputs: stage.outputs ?? "",
       gates: Object.entries(stage.gates ?? {}).map(([gateName, gate]): Gate => {
-        problems.push(...unknownKeys(gate, `${where}: its gate ${gateName}`, `On a gate, hive reads only ${listed(GATE_KEYS)}, and not in a routine`));
+        problems.push(...unknownKeys(gate, `${where}: its gate ${gateName}`, `On a gate, hive reads only ${listed(GATE_KEYS)}, flat or under ${OURS}, and not in a routine`));
         problems.push(...misplacedKeys(gate, where, `its gate ${gateName}`, GATE_KEYS));
         const read = { name: gateName, ...only(gate, "prompt", "outputs", "when") };
         const label = settingOf(gate, LABEL);
@@ -337,7 +337,7 @@ export function readFactory(folder: string, { ofRoutine = false }: { ofRoutine?:
 
   for (const edge of startEdges(blueprint.start.to)) {
     if (!Object.hasOwn(blueprint.stages, edge.stage)) problems.push(`${SPEC} start: it goes to ${edge.stage}, which ${names.includes(edge.stage) ? "is a step inside another" : "isn't a step"}`);
-    problems.push(...unknownKeys(edge, `${SPEC} start: its edge to ${edge.stage}`, `On an edge of the start, hive reads only ${listed(START_KEYS)}, and not in a routine`));
+    problems.push(...unknownKeys(edge, `${SPEC} start: its edge to ${edge.stage}`, `On an edge of the start, hive reads only ${listed(START_KEYS)}, flat or under ${OURS}, and not in a routine`));
     problems.push(...misplacedKeys(edge, `${SPEC} start`, `its edge to ${edge.stage}`, START_KEYS));
   }
   checkLabels(blueprint.start.to, `${SPEC} start`);

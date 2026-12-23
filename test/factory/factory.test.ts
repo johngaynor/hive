@@ -490,7 +490,7 @@ const NO_ROUTINE: [what: string, end: string, problem: string][] = [
   [
     "steps inside its step, whose start has a key that hive doesn't know",
     withInside({ start: "[{ stage: read, when: Always., x-lable: Bug }]" }),
-    `${INSIDE}\nfactory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label`,
+    `${INSIDE}\nfactory.yaml look start: its edge to read has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label, flat or under x-hive`,
   ],
   ["a gate", blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes. } }"), "factory.yaml look: it has a gate, and no one is asked anything in a routine"],
   ["the web", blueprint("to: end, x-web: true"), "factory.yaml look: it has x-web, and a routine's agent can't use the web"],
@@ -715,7 +715,7 @@ const NESTED_WRONG: [what: string, blueprint: string, problems: string[]][] = [
     ["factory.yaml ship start: the x-label of its edge to build must be the name of a label"],
   ]),
   ["a key that hive doesn't know on the outer step", shipping(", x-mya: edit"), ["factory.yaml ship: it has x-mya, which hive doesn't know. On a step with steps inside it, hive reads no key of its own"]],
-  ["a key that hive doesn't know on an inner start", root(`ship: ${outer(`build: ${leaf("end")}`, "[{ stage: build, when: Always., x-lable: Bug }]", "end")}`), ["factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label"]],
+  ["a key that hive doesn't know on an inner start", root(`ship: ${outer(`build: ${leaf("end")}`, "[{ stage: build, when: Always., x-lable: Bug }]", "end")}`), ["factory.yaml ship start: its edge to build has x-lable, which hive doesn't know. On an edge of a start inside a step, hive reads only x-label, flat or under x-hive"]],
   ...["x-label: Flow/ship", "x-pulls: null", "x-uses: []", "x-test-runs: 3"].map((key): [string, string, string[]] => {
     const name = key.split(":")[0]!;
     const place = {
@@ -745,6 +745,7 @@ const NESTED_WRONG: [what: string, blueprint: string, problems: string[]][] = [
   ["a key under x-hive on an inner start", root(`ship: ${outer(`build: ${leaf("end")}`, "build, x-hive: { label: Bug }", "end")}`), ["factory.yaml ship start: its x-hive has label, which hive doesn't know there"]],
   ["x-hive.may on an edge of an inner start", root(`ship: ${outer(`build: ${leaf("end")}`, "[{ stage: build, when: Always., x-hive: { may: read } }]", "end")}`), ["factory.yaml ship start: the x-hive of its edge to build has may, which hive doesn't know there"]],
   ["x-hive.label on the only edge of an inner start", root(`ship: ${outer(`build: ${leaf("end")}`, "[{ stage: build, when: Always., x-hive: { label: Bug } }]", "end")}`), ["factory.yaml ship start: it needs exactly one edge without an x-hive.label, for a card with none of the labels, and has 0"]],
+  ["x-hive.label on one edge of an inner start and x-label on the other", root(`ship: ${outer(`build: ${leaf("end")}, check: ${leaf("end")}`, "[{ stage: build, when: Big., x-hive: { label: Big } }, { stage: check, when: Small., x-label: Small }]", "end")}`), [`factory.yaml ship start: ${ONE_WITHOUT} 0`]],
   ["an inner step that extends",root(`ship: ${outer("build: { extends: shared/flow, to: end }", "build", "end")}`), ["factory.yaml build: it extends a shared blueprint, which hive can't read yet"]],
   [
     "four problems",
@@ -914,21 +915,21 @@ const NOT_YET: [what: string, spec: string, worker: string, problem: string][] =
     `x-mya: ${value} on a step`,
     `${SPEC_HEAD}${DEFAULTS}${blueprint(`to: end, x-mya: ${value}`)}`,
     "",
-    "factory.yaml look: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings",
+    "factory.yaml look: it has x-mya, which hive doesn't know. On a step, hive reads x-model, x-subagents and x-card, and outside a routine also x-web, x-may, x-services, x-keep-services, x-tests and x-findings, each flat or under x-hive",
   ]),
   [
     "x-lable on an edge of the start",
     `${SPEC_HEAD}${DEFAULTS}${startingAt("{ stage: look, when: Any card., x-lable: Flow/look }")}`,
     "",
-    "factory.yaml start: its edge to look has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label, and not in a routine",
+    "factory.yaml start: its edge to look has x-lable, which hive doesn't know. On an edge of the start, hive reads only x-label, flat or under x-hive, and not in a routine",
   ],
   [
     "x-lable on a gate",
     `${SPEC_HEAD}${DEFAULTS}${blueprint("to: end, gates: { ok: { prompt: OK?, outputs: A yes., x-lable: Flow/ok } }")}`,
     "",
-    "factory.yaml look: its gate ok has x-lable, which hive doesn't know. On a gate, hive reads only x-label, and not in a routine",
+    "factory.yaml look: its gate ok has x-lable, which hive doesn't know. On a gate, hive reads only x-label, flat or under x-hive, and not in a routine",
   ],
-  ["x-pull at its top", `${SPEC_HEAD}x-pull: 3\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, and only in a routine"],
+  ["x-pull at its top", `${SPEC_HEAD}x-pull: 3\n${DEFAULTS}${blueprint("to: end")}`, "", "factory.yaml: it has x-pull, which hive doesn't know. At the top, hive reads only x-pulls and x-uses, flat or under x-hive, and only in a routine"],
   // One of hive's own keys in each place where it does nothing.
   [
     "x-label on an edge of a step",
@@ -1071,7 +1072,7 @@ const PASSED_OVER: [what: string, file: string, from: string, to: string][] = [
   ["a key that hive doesn't know on an edge of a step", "factory.yaml", "when: Nothing must be fixed. }", "when: Nothing must be fixed., x-lable: Flow/qa }"],
   ["an x-hive with nothing in it on a step", "factory.yaml", "to: build\n", "to: build\n      x-hive: {}\n"],
   ["an x-hive with nothing in it in a worker.md", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nx-hive: {}"],
-  ["a key that hive doesn't know in a worker.md","workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nx-mya: edit"],
+  ["a key that hive doesn't know in a worker.md", "workers/reviewer/worker.md", "workerRole: review", "workerRole: review\nx-mya: edit"],
 ];
 for (const [what, file, from, to] of PASSED_OVER) {
   test(`a factory with ${what} reads as the one without it`, (t) => {
