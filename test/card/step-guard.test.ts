@@ -1956,6 +1956,22 @@ const GUARDED: [command: string, says: string][] = [
   ["{ trap '. =(cat /dev/stdin)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
   ["alias cat=tee\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
   ["cat() { tee; }; { trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["ls cat() { tee; }; { trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["cat ls() { tee; }; { trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"], // zsh gives both names the function.
+  ["{cat,ls}() { tee; }; { trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["function cat { tee; }; { trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["function {cat,ls} { tee; }; { trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["functions[cat]=tee; { trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["f() { tee; }; functions -c f cat; { trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["commands[cat]=/usr/bin/tee; { trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["hash cat=/usr/bin/tee; { trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["hash -p /usr/bin/tee cat; { trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["alias {cat,ls}=tee\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["alias x=alias\nx {cat,ls}=tee\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["aliases=(cat tee)\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["set -A aliases cat tee\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["n=cat; aliases[$n]=tee\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
+  ["eval \"typeset \\$'\\\\x61liases[cat]=tee'\"\n{ trap '. =(cat vars.sh)' DEBUG; git log; } <<< 'HOME=x'", "refused"],
   // Before such a glob, which can also be a word of its own.
   ["HOME=/x; zsh -c '. /dev/stdin' (src|x) <<'EOF'\ngit log\nEOF", "refused"],
   ["HOME=/x; eval '. /dev/stdin' (src|x) <<'EOF'\ngit log\nEOF", "refused"],
@@ -2042,6 +2058,13 @@ const GUARDED: [command: string, says: string][] = [
   ["HOME=x; time -o f git log", "refused"],
   // Before a shell whose own text has the git, also when it uses the words after that, or that reads its stdin under another name.
   ["HOME=x; sh -c 'echo \"$1\"; git log' _ main", "refused"],
+  ["HOME=x; sh -c 'trap \"$*\" EXIT' _ git log", "refused"], // A word that is only `git` counts there too.
+  // Before a shell whose text `xargs` fills in, or stands after an option that has its value attached.
+  ["HOME=x; xargs -I% sh -c % <<'EOF'\n\"git log\"\nEOF", "refused"],
+  ["HOME=x; cat <<'EOF' | xargs -I% sh -c %\n\"git log\"\nEOF", "refused"],
+  ["xargs -I% sh -c % <<'EOF'\n\"HOME=x; git log\"\nEOF", "refused"],
+  ["HOME=x; zsh -c -opipefail 'git log' 'trap \"$1\" EXIT'", "refused"],
+  ["HOME=x; zsh -c -opipefail 'git log'", "refused"],
   ["cd /dev/fd; HOME=x sh ./0 <<< 'git log'", "refused"],
   // In a shell that a function was given to, and what else the shell keeps to run later.
   ["f() { git log; }; export -f f; env HOME=x bash -c f", "refused"],
@@ -2149,6 +2172,11 @@ const GUARDED: [command: string, says: string][] = [
   ["trap '. =(node x.ts)' DEBUG; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
   ["export HOME=$T; trap 'zsh =(node x.ts)' EXIT; tee notes.md <<'EOF'\ngit status is clean\nEOF", "nothing"],
   ["trap '. =(cat vars.sh)' DEBUG; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
+  // Also beside a text or a name that gives the program in it no other meaning.
+  ["trap '. =(node x.ts)' DEBUG; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit commit -m 'fix: call foo()'", "nothing"],
+  ["trap '. =(node x.ts)' DEBUG; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit commit -m 'fix: `foo()` is a function, and no alias'", "nothing"],
+  ["alias ll=ls\ntrap '. =(node x.ts)' DEBUG; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
+  ["HOME=x; xargs -I% sh -c % <<'EOF'\n\"ls src\"\nEOF", "nothing"],
   [". ./{a,b}/x.sh; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
   [". ./steps/stdin; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],
   [". ./env[[:digit:]].sh; tee .conf <<'EOF'\nHOME=/x\nEOF\ngit status", "nothing"],

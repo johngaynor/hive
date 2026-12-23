@@ -2626,8 +2626,11 @@ function hasNul(token: Token): boolean {
   return raw.includes("$'") && withAnsi(raw, true).includes("\0");
 }
 
+/** Whether a command could spell any word by an escape for a character, as `$'\x61'`, also in a text in it. */
+const couldSpell = (command: string) => /\$[\\'"]*'/.test(command) && /\\[xuU0-7c]/.test(command);
+
 /** Whether a command could set such a variable at all. One without any of the names in it, whatever quotes cut them up, and without an escape for a character, sets none, so that nothing more is read for it. */
-const mentionsSteering = (command: string) => /HOME|GIT_/.test(bare(command).replaceAll("\n", "")) || (/\$[\\'"]*'/.test(command) && /\\[xuU0-7c]/.test(command));
+const mentionsSteering = (command: string) => /HOME|GIT_/.test(bare(command).replaceAll("\n", "")) || couldSpell(command);
 
 /** Where the words go on after one that sets an element of a list, as `a[1]=1`, or null when the word at `at` doesn't. Its subscript can have spaces in it, as `a[1 + 2]=1`, and a bracket in it ends the word here, as in `a[(1)]=1`, so that only its end is seen. */
 function afterElement(words: Word[], at: number): number | null {
@@ -2937,7 +2940,7 @@ function partLeavesStdin(part: Token[]): boolean {
   if (at < 0) return true;
   const name = nameOf(words[at]!);
   const rest = words.slice(at + 1);
-  if (!["echo", "printf", "ls", "pwd", "date", "true", ":", "node", "cat"].includes(name) || couldRename()) return false;
+  if (!["echo", "printf", "ls", "pwd", "date", "true", ":", "node", "cat"].includes(name) || couldRename(name)) return false;
   if (name === "node") return rest.length > 0 && !rest[0]!.expands && !rest[0]!.text.startsWith("-") && !couldBeDescriptor(rest[0]!.text);
   return name !== "cat" || (rest.length > 0 && rest.every(({ text, cut }) => !cut && !text.startsWith("-") && !couldBeDescriptor(text)));
 }
@@ -3112,10 +3115,41 @@ function keepsText(part: Token[], after: Token | undefined): boolean {
 let whole = "";
 let climbs = false;
 
-/** Whether the command that `judge()` is given has anything in it that could give the name of a program another meaning: an `alias`, a `hash`, a function, or a list of the shell that holds these, also in a text or a message. */
-function couldRename(): boolean {
+/** The lists of the shell in which it keeps what a name means. */
+const MEANINGS = "(\\w*aliases|functions|commands|BASH_ALIASES|BASH_CMDS)";
+
+/** What gives a name another meaning that the guard can't tell, so that it could be any name. */
+const RENAMES_ANY = [
+  /\b(alias|hash|functions)\s[^=;\n]{0,200}[$`{*?[]/, // A name that the shell makes up, as in `alias {a,b}=c`.
+  /\bfunction\s[^;&|({\n]{0,200}([$`*?]|\{\S)/,
+  /([$*?}][^\s;()`]{0,200}|`)\s*\(\s*\)\s*[{(]/, // As `{a,b}() { …; }`.
+  new RegExp(`\\b${MEANINGS}(\\+?=\\(|::?=|\\[[^\\]]{0,200}[$\`{*?])`), // A whole list, or a name in it that the shell makes up.
+  new RegExp(`\\s-\\w*A\\w*\\s+${MEANINGS}\\b`), // As `set -A aliases a b`.
+  /=['"$\\ \t]{0,20}((builtin|command|noglob)\s+)*(alias|hash|functions)\b/, // Another name for what does it, as in `alias x=alias`.
+];
+
+/** What `couldRename` said of each name, so that the command is searched once for each. */
+const renamed = new Map<string, boolean>();
+
+/** Whether the command that `judge()` is given could give the name of a program another meaning, anywhere in it: by an `alias`, a `hash`, a function or one of MEANINGS, with the name in it or one that can't be told. The name is of a program that partLeavesStdin knows, so it has no letter that a pattern reads as something else. */
+function couldRename(name: string): boolean {
+  const known = renamed.get(name);
+  if (known !== undefined) return known;
   budget -= whole.length;
-  return readAgain(whole).some((text) => /alias|\bhash\b|\bfunctions?\b|\bcommands\b|BASH_CMDS|\(\s*\)/.test(text));
+  const one = `(?<![\\w.-])${name}(?![\\w.-])`;
+  const sets = new RegExp(`${one}\\]?=`);
+  const defines = new RegExp(
+    [
+      `${one}\\s*\\(\\s*\\)`,
+      `${one}(\\s+[\\w.-]{1,50}){1,10}\\s*\\(\\s*\\)\\s*[{(]`, // zsh gives a function several names, as in `a b() { …; }`.
+      `\\bfunction\\s[^;&|({\\n]{0,200}${one}`,
+      `\\b(hash|functions)\\s[^;&|\\n]{0,200}${one}`, // As `hash -p f cat`.
+    ].join("|"),
+  );
+  const could =
+    couldSpell(whole) || readAgain(whole).some((text) => (/\b(\w*alias(es)?|hash|functions|commands|BASH_ALIASES|BASH_CMDS)\b/.test(text) && sets.test(text)) || defines.test(text) || RENAMES_ANY.some((any) => any.test(text)));
+  renamed.set(name, could);
+  return could;
 }
 
 /** What the programs do that the words run in a shell or a process of their own, whose variables end with it. The words after the text of a shell's `-c`, which that text can use as `$1`, aren't followed, but one that is only `git` counts. */
@@ -3129,7 +3163,15 @@ function steeringBehind(run: Word[], steered: boolean, stdin: string[]): Steerin
   for (const at of programsIn(run, (name) => SHELLS.has(name))) {
     budget -= run.length - at;
     if (budget < 0) break; // judge() refuses the command then.
-    if (shellAt(run, at).command === undefined) reads ||= sourcesStdin(run.slice(at + 1));
+    const shell = shellAt(run, at);
+    if (shell.command === undefined) reads ||= sourcesStdin(run.slice(at + 1));
+    if (!("command" in shell)) continue;
+    // Its text can be in any word when it is itself filled in, as the `%` of `xargs -I%`, or when none is left for it. An option with its value attached, as `-opipefail`, can make a word before the one that shellAt found the text.
+    const anywhere = shell.command === undefined || /^[^\w\s/:]+$/.test(shell.command.text);
+    const others = run.slice(at + 1, anywhere ? run.length : Math.max(at + 1, run.indexOf(shell.command!))).filter(({ text }) => /\s/.test(text));
+    for (const { text } of others) budget -= text.length; // Each shell among the words could have them all read.
+    if (budget < 0) break;
+    for (const { text } of others) for (const one of new Set([text, bare(text)])) add(said, steeringIn(one, steered, stdin, true), false); // Its quotes can end those that it is put in, as in `sh -c "'%'"`.
   }
   const reader = stdin.length === 0 ? null : readerOfStdin(run);
   for (const text of reader !== null || reads ? stdin : []) {
@@ -3340,7 +3382,8 @@ function withBodyFile({ gh, body }: { gh: string[]; body: string }): string {
  * misses one that is set but by an assignment or `export`, as by `read` or
  * `declare`, one that a script sets, one that a loop sets after the git in its
  * body, and one, or a git, that a shell is given in a word after the text of its
- * `-c`, as in `sh -c 'trap "$1" EXIT' _ 'git log'`.
+ * `-c`, as in `sh -c 'trap "$1" EXIT' _ 'git log'`, but for a word that is only
+ * `git`.
  *
  * It also refuses a `git log`, `git show` or `git diff` that writes what it
  * prints to a file, by `--output` in any spelling, with `-` too, or by an option whose name
@@ -3365,6 +3408,7 @@ function judge(input: { command?: unknown; dangerouslyDisableSandbox?: unknown }
   stdinSaid.clear();
   outsideSaid.clear();
   steeringSaid.clear();
+  renamed.clear();
   whole = command;
   climbs = bare(command).includes("..");
   budget = budgetFor(command.length);
