@@ -1,7 +1,8 @@
-// Prints what a Mac is and how it stands, as JSON, for the Machines tab and the
-// tile This Mac of the layout hive-v3 to draw: its model, chip and cores, and its use of processors, GPU, memory, swap and disk,
+// Prints what a Mac is and how it stands, as JSON, for the
+// tile This Mac of the layout hive-v3, which shows a part of it: its model, chip and cores, and its use of processors, GPU, memory, swap and disk,
 // the version of macOS it runs and the update that is ready for it. That is this
-// Mac, or the machine that it is given the name of, which it asks over SSH.
+// Mac, or the machine that it is given the name of, which it asks over SSH. The
+// tile gives it no name.
 //
 // Each reading is taken by itself, so that one that can't be leaves the others.
 // A reading is `{ value }`, or `{ problem }` with why it couldn't be taken, and
@@ -235,7 +236,7 @@ export async function look(tools: Tools = TOOLS): Promise<Machine> {
   };
 }
 
-/** How long a machine has to give all its readings, in milliseconds, with the 5 seconds that ssh has to connect. The panel asks again after 15 seconds. */
+/** How long a machine has to give all its readings, in milliseconds, with the 5 seconds that ssh has to connect. */
 const LIMIT = 12_000;
 
 /** Reads the machine of this name, which is a worker's, or says why it can't be reached. It throws when the machine was reached, but nothing could be read. */
