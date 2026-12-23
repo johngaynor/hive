@@ -76,7 +76,8 @@ async function tile(layout: object) {
   const start = context();
   const view: any = new Hive();
   view.init({}, start);
-  const see = () => drawn(view.render(context()));
+  /** Draws the tile, with a `cx` that a read which that starts goes on with. */
+  const see = (cx = context()) => drawn(view.render(cx));
   const answer = async (said: object) => {
     world.reads.shift()(said);
     await new Promise(setImmediate);
@@ -115,8 +116,10 @@ for (const [what, said, texts, light, tips] of DRAWN) {
     const all = () => see().texts.map(({ text, color }) => [text, color]);
     assert.deepEqual(all(), [TITLE, ["Looking…", "muted"]]);
     await answer(says({ level: { level: "max", until: "1 Jan 09:07" }, dispatcher: running(7) }));
-    timers[0]!.tick(context());
+    const cx = context();
+    timers[0]!.tick(cx);
     await answer(said);
+    assert.equal(cx.later.notified, 1, "Herdr is asked to draw it again");
     assert.deepEqual(all(), texts);
     const { ids } = see();
     // Any name that isn't there reads as a method of the kit's.
@@ -128,6 +131,21 @@ for (const [what, said, texts, light, tips] of DRAWN) {
     assert.deepEqual([ids.get("tile").edge, ids.get("tile").corner], ["border", 8]);
   });
 }
+
+test("the Autoscaler tile is drawn again after the first read, and then only when what it read has changed", async () => {
+  const { see, answer, timers } = await tile(v3("compute"));
+  const first = context();
+  see(first);
+  await answer(says({ level: MODERATE, dispatcher: running(0) }));
+  assert.equal(first.later.notified, 1, "or it would stay at Looking…");
+  const cx = context();
+  timers[0]!.tick(cx);
+  await answer(says({ level: MODERATE, dispatcher: running(0) }));
+  assert.equal(cx.later.notified, 0);
+  timers[0]!.tick(cx);
+  await answer(says({ level: MODERATE, dispatcher: running(0.5) }));
+  assert.equal(cx.later.notified, 1);
+});
 
 test("the Autoscaler tile reads as Compute comes on and then every 15 seconds, but not while Overview or Vibe shows or the window is hidden", async () => {
   const { see, answer, timers } = await tile(v3("overview"));
