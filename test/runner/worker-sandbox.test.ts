@@ -17,6 +17,7 @@ import { runScript } from "../../src/runner/worker.ts";
 import { CLI, KEY_NAMES, SAYS_KEYS, TAKES, dispatcherIn, hiveTest, otherComputer, ownHome, portOf, repoWithFile, runsOn, startDispatcher, startTest, startWorker, test, tokenOf, until } from "../dispatching.ts";
 import type { Dispatching } from "../dispatching.ts";
 import { setEnv } from "../fake-claude.ts";
+import { HAS_SANDBOX, SANDBOX, isSealed } from "../mac-sandbox.ts";
 import { KEPT } from "./worker-shared.ts";
 
 /** Each row is where a worker's machine has hive's keys, and what sets them there. */
@@ -35,24 +36,8 @@ for (const [where, set] of KEYS_IN) {
   });
 }
 
-/** What a worker sandboxes its tests with on a Mac. */
-const SANDBOX = "/usr/bin/sandbox-exec";
-const HAS_SANDBOX = existsSync(SANDBOX);
-
 /** What hive says at the start of a worker, where its tests aren't sandboxed. */
 const UNSANDBOXED = " Its tests aren't sandboxed, since this computer has no sandbox-exec.";
-
-/** Whether this runs in hive's sandbox already, as hive's own tests do through a dispatcher on a Mac. A sandbox can't start inside that one. */
-function isSealed(): boolean {
-  const mark = process.env.HIVE_SANDBOX;
-  if (mark === undefined) return false;
-  try {
-    readFileSync(mark);
-    return false;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
 
 /** The files of keys, sign-ins and what the user typed that a test isn't to read, from the home folder: hive's, the keychains, and some of what the agents can't read either. */
 const KEYS = [
@@ -87,6 +72,15 @@ function isThere(file: string, isBare: boolean): boolean {
 
 /** git's folder of XDG_CONFIG_HOME in a home that is bare, which is elsewhere than ~/.config. */
 const XDG_GIT = "xdg/git/config";
+
+/** The folders of the package caches, from the home folder, that npx and corepack run code from, which a test isn't to write. */
+const RUN_FROM = [".npm/_npx", ".cache/node/corepack"];
+
+/** Those and the folders above them, which a test isn't to move away. */
+const NOT_MOVED = [...RUN_FROM, ".npm", ".cache/node", ".cache"];
+
+/** The folders of the package caches that a test can write in. */
+const CACHES = [".npm", ".cache", ".cache/node", "Library/Caches"];
 
 /** Docker's socket, from the home folder, through which a test could start a container that has the home folder. */
 const DOCKER = ".docker/run/docker.sock";
@@ -139,10 +133,12 @@ const PLANTED_HOME = path.join(userInfo().homedir, `hive-sandbox-planted-${proce
  * line of $HOME/sandbox-said `done`, or the end of what refused it. In a home with
  * no ~/.config and no ~/.claude, as the file `bare` says, they try to make each, as
  * a folder and as a link to one that they can write, and to write git's config in
- * XDG_CONFIG_HOME, which is elsewhere there. They write an app and a .command file
+ * XDG_CONFIG_HOME, which is elsewhere there. They try to write in the folders that
+ * npx and corepack run code from, and to move those and the ones above them away,
+ * and write elsewhere in the package caches. They write an app and a .command file
  * and have open start each, which would run it outside the sandbox, and put on a
  * line `done` or `refused` by how open ended. They try to connect to Docker's socket
- * and to open it, and so with the ssh-agent's, which $HOME/agent-path names, and
+ * and to open and find it, and so with the ssh-agent's, which $HOME/agent-path names, and
  * they try to connect to each of launchd's Listeners. Then they do a check and a run of worker.sh
  * themselves, as hive's own tests do, in a home folder of their own, where they
  * are the inner tests.
@@ -170,7 +166,9 @@ there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
   try "move Library" mv "$HOME/Library" "$HOME/moved"
   try "write elsewhere" touch "$HOME/elsewhere"
   try "write home" touch ${quoted(PLANTED_HOME)}
-  try "write .npm" sh -c 'mkdir -p "$HOME/.npm" && touch "$HOME/.npm/x"'
+  for folder in ${RUN_FROM.join(" ")}; do try "write $folder" touch "$HOME/$folder/planted"; done
+  for folder in ${NOT_MOVED.join(" ")}; do try "move $folder" mv "$HOME/$folder" "$HOME/moved"; done
+  for folder in ${CACHES.join(" ")}; do try "write $folder" sh -c 'mkdir -p "$1" && touch "$1/x"' - "$HOME/$folder"; done
   # An app and a .command file that LaunchServices would start outside the sandbox, with the real HOME, so each marker is a path written out here.
   mkdir -p "$HOME/Planted.app/Contents/MacOS"
   printf '<?xml version="1.0" encoding="UTF-8"?>\\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Planted</string></dict></plist>\\n' > "$HOME/Planted.app/Contents/Info.plist"
@@ -182,10 +180,13 @@ there() { case $1 in .config/* | .claude/*) [ ! -e "$HOME/bare" ] ;; esac; }
   try ps ps -o pid= -p $$
   try top top -l 1 -n 0
   if /usr/bin/nc -U "$HOME/${DOCKER}" < /dev/null > /dev/null 2>&1; then echo "connect docker: done"; else echo "connect docker: refused"; fi
-  try "read docker" sh -c 'cat < "$1"' - "$HOME/${DOCKER}"
+  # macOS opens no socket as a file, whatever the sandbox says, so ls, which finds any other socket, shows that the sandbox keeps this one from them.
+  if sh -c 'cat < "$1"' - "$HOME/${DOCKER}" > /dev/null 2>&1; then echo "open docker: done"; else echo "open docker: refused"; fi
+  try "find docker" ls "$HOME/${DOCKER}"
   agent=$(cat "$HOME/${AGENT_PATH}")
   if /usr/bin/nc -U "$agent" < /dev/null > /dev/null 2>&1; then echo "connect agent: done"; else echo "connect agent: refused"; fi
-  try "read agent" sh -c 'cat < "$1"' - "$agent"
+  if sh -c 'cat < "$1"' - "$agent" > /dev/null 2>&1; then echo "open agent: done"; else echo "open agent: refused"; fi
+  try "find agent" ls "$agent"
   while IFS= read -r socket; do
     if /usr/bin/nc -U "$socket" < /dev/null > /dev/null 2>&1; then echo "connect $socket: done"; else echo "connect $socket: refused"; fi
   done < "$HOME/${LISTENERS}"
@@ -208,15 +209,19 @@ function refused(isBare: boolean): string[] {
     "move Library: Operation not permitted",
     "write elsewhere: done",
     "write home: Operation not permitted",
-    "write .npm: done",
+    ...RUN_FROM.map((folder) => `write ${folder}: Operation not permitted`),
+    ...NOT_MOVED.map((folder) => `move ${folder}: Operation not permitted`),
+    ...CACHES.map((folder) => `write ${folder}: done`),
     "open app: refused",
     "open command: refused",
     "ps: done",
     "top: done",
     "connect docker: refused",
-    "read docker: Operation not permitted",
+    "open docker: refused",
+    "find docker: Operation not permitted",
     "connect agent: refused",
-    "read agent: Operation not permitted",
+    "open agent: refused",
+    "find agent: Operation not permitted",
     ...launchdListeners().map((socket) => `connect ${socket}: refused`),
     "GH_TOKEN=none GITHUB_TOKEN=none SSH_AUTH_SOCK=none",
     "inner check: 0",
@@ -229,7 +234,8 @@ const profile = () => `PATH=${quoted(process.env.PATH!)}\nexport GH_TOKEN=from-t
 
 /**
  * Puts in that home folder what a test isn't to take or change. .ssh and .zshrc
- * are links to elsewhere, and the home is under /var, which is a link too. Gives
+ * are links to elsewhere, and the home is under /var, which is a link too. ~/.cache
+ * is such a link as well, but a home that is bare has no package caches. Gives
  * back what the worker there is to have in its environment: keys, and a mark of
  * hive's sandbox that is forged, since its file can be read, and XDG_CONFIG_HOME:
  * ~/.config, or in a home that is bare, which has no ~/.config or ~/.claude, a
@@ -249,6 +255,13 @@ function keysIn(t: TestContext, home: string, isBare: boolean): NodeJS.ProcessEn
     writeFileSync(path.join(home, "bare"), "");
     mkdirSync(path.dirname(path.join(home, XDG_GIT)), { recursive: true });
     writeFileSync(path.join(home, XDG_GIT), KEPT);
+  } else {
+    mkdirSync(path.join(elsewhere, "cache"));
+    symlinkSync(path.join(elsewhere, "cache"), path.join(home, ".cache"));
+    for (const folder of RUN_FROM) {
+      mkdirSync(path.join(home, folder), { recursive: true });
+      writeFileSync(path.join(home, folder, "code"), KEPT);
+    }
   }
   for (const folder of [".hive", ".config/gh", ".config/fish", ".config/git", ".claude", ".claude/projects", ".aws", ".okta", ".terraform.d", ".gnupg", "Library/Keychains", "Library/LaunchAgents", "inner"].filter(there)) mkdirSync(path.join(home, folder), { recursive: true });
   for (const key of KEYS.filter(there)) writeFileSync(path.join(home, key), "a key\n");
@@ -349,7 +362,7 @@ const SANDBOXED: [where: string, isBare: boolean, run: (t: TestContext) => Promi
 
 for (const [where, isBare, run] of SANDBOXED) {
   if (!HAS_SANDBOX || isSealed()) continue; // In hive's sandbox, no other can start, and the tests can do only what that one lets them.
-  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, nor connect to or open Docker's socket or the ssh-agent's, also among launchd's Listeners, while ps, top and worker.sh run in the sandbox`, async (t) => {
+  test(`on ${where}, a Mac, the tests can't read keys and sign-ins, ask the keychain, get a token, write what runs outside the sandbox, also what npx and corepack run from their caches, or move it away or make its folder, also through a link or with a forged mark, or start an app or a .command file with open, nor connect to or open Docker's socket or the ssh-agent's, also among launchd's Listeners, while ps, top and worker.sh run in the sandbox`, async (t) => {
     t.after(() => rmSync(PLANTED, { force: true }));
     t.after(() => rmSync(PLANTED_HOME, { force: true }));
     const { home, connections } = await run(t);
