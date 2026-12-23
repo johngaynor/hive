@@ -31,7 +31,7 @@ async function startNotifier(t: TestContext, { home, env }: { home: string; env:
   t.after(() => void running.kill("SIGKILL"));
   await until("the notifier reads the updates", () => said.includes("Ctrl-C") || running.exitCode !== null);
   assert.equal(running.exitCode, null, said);
-  return { running, said: () => said, ended, stop: async () => (running.kill("SIGTERM"), await ended) };
+  return { running, said: () => said, stop: async () => (running.kill("SIGTERM"), await ended) };
 }
 
 test("a second hive notifier on the same computer refuses, and the first goes on until it is stopped", async (t) => {
