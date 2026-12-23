@@ -16,7 +16,7 @@ import { lockKeeping } from "./tests-report.ts";
 /** Where the agent finds the output of its runs in the routine's checkout, since it can't read outside that. */
 export const RUNS_FOLDER = ".hive-runs";
 
-/** The file there that says how each run ended, and on which machine. */
+/** The file there that says how each run ended, on which machine, and its `cpu`, when that is known. */
 export const RUNS_LIST = "runs.txt";
 
 /** How often a run that is to be kept looks whether another still is, in milliseconds. */
@@ -30,6 +30,8 @@ export interface Ended {
   seconds: number;
   /** The other machine that it ran on. With none, it ran here. */
   on?: string | undefined;
+  /** The processor time of its processes that were waited for, in seconds, when that is known. */
+  cpu?: number | undefined;
 }
 
 /** What is known of the runs in a routine's checkout. */
@@ -61,7 +63,7 @@ export async function keepRun(checkout: string, folder: string, work: (out: numb
     if (tested.stopped) return { tested, run: null };
     return await alone(checkout, () => {
       const { ended, problem } = readRuns(checkout);
-      const run = { n: ended.length + 1, passed: tested.code === 0, seconds: tested.seconds, on: tested.on };
+      const run = { n: ended.length + 1, passed: tested.code === 0, seconds: tested.seconds, on: tested.on, cpu: tested.cpu };
       renameSync(output, path.join(folder, outputOf(run.n)));
       if (load !== undefined) writeOwn(path.join(folder, loadOf(run.n)), cappedAt(load, tested.cpu));
       if (files !== undefined && files !== "") writeOwn(path.join(folder, filesOf(run.n)), files);
@@ -118,10 +120,15 @@ function give(checkout: string, folder: string, runs: Ended[]): void {
   }
   for (const name of names) {
     const part = path.join(given, `${name}.new`);
-    if (name === RUNS_LIST) writeOwn(part, runs.map((run) => `${lineOf(run)}\n`).join(""));
+    if (name === RUNS_LIST) writeOwn(part, runs.map((run) => `${lineOf(run)}${spentBy(run)}\n`).join(""));
     else copyFileSync(path.join(folder, name), part); // The copy has the mode of the file, which only the user can read.
     renameSync(part, path.join(given, name));
   }
+}
+
+/** What the line of a run in RUNS_LIST has after what lineOf gives, such as `, with 3821.40 processor seconds`, or nothing when that isn't known. The report's line goes without it. */
+function spentBy({ cpu }: Ended): string {
+  return cpu === undefined ? "" : `, with ${cpu.toFixed(2)} processor seconds`;
 }
 
 /** The runs that were kept in `checkout`, or none. */

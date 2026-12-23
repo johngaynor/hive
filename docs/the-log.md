@@ -12,7 +12,7 @@ Each line has the time, the card, when its run began, the step and what happened
 | `crashed` | Its session gave no answer, and `why` says what Claude Code said. When that was since the session stopped at a usage limit, `limit` is `"usage"`, with `resets`, the time in UTC when the limit starts again, where Claude Code said it. When it was since the account or API key had no credit left, `limit` is `"credits"` |
 | `killed` | hive was killed during the step, such as when its terminal was closed. The line has no session and no cost |
 
-Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too. When they report how far they are, `tests` says how many there were. Their line as they end has `cpu`, the processor seconds that they took, with all that they started, when that is known. A run that went through [the dispatcher](tests.md#taking-turns-with-the-tests) also has `waited`, how many whole seconds it waited in line for a machine, which is 0 when one took it at once. A run with no dispatcher never waits, so it has no `waited`. Their `seconds` is the whole time, the wait in line included. Lines from before hive kept these don't have them.
+Tests have the step that ran them as their step, such as `build/tests`, and end as `passed` or `failed`. Their time is part of that step's time too. When they report how far they are, `tests` says how many there were. Their line as they end has `cpu`, the processor seconds that they took, with all that they started, when that is known. A run that went through [the dispatcher](tests.md#taking-turns-with-the-tests) also has `waited`, how many whole seconds passed from when it was started until the machine that ran it to its end began the tests. Besides the wait in line, that counts packing the checkout, handing it in and the time on a machine that was lost. So it is 0 only when all of that took less than a second, and can be a second or two when a machine was free. For a run in shards, it is the shortest wait of a shard, counted once the checkout was packed. A run with no dispatcher never waits, so it has no `waited`. Their `seconds` is the whole time, the wait in line included. Lines from before hive kept these don't have them.
 
 A [routine](routines.md#routines)'s runs of the tests are there too, beside those of the cards. They have no card and no `run`, and their step is the routine's name with `/tests` after it:
 
@@ -93,7 +93,7 @@ jq -rs 'map(select(.tree and (.areas | not) and (.event == "failed" or .event ==
 
 ## Judging the review's readers
 
-The three readers that [the default factory](../README.md#the-default-factory)'s review step starts are on trial for 20 cards. After those, three numbers from the log say whether they are worth keeping: on how many of the cards a reader found a fault that the reviewer hadn't, and the median cost of a card's review with the readers and before them.
+The three readers that [the default factory](the-default-factory.md#the-default-factory)'s review step starts are on trial for 20 cards. After those, three numbers from the log say whether they are worth keeping: on how many of the cards a reader found a fault that the reviewer hadn't, and the median cost of a card's review with the readers and before them.
 
 First set two times, in UTC: `readers`, when your hive began to run with the readers, and `trial`, when it began to log who found each finding first. Each is when the checkout of hive that you run took in the change, which can be later than its merge. In that checkout, `TZ=UTC git reflog --date=iso-local main` lists when `main` moved, and to what. For `readers`, give that time itself. For `trial`, a card that a hive was running at that time went on with the older code until it stopped, such as to ask you something or with its pull request open, so give a time by which each such card had stopped. Then run this, with your own times, in the shell that you run the commands below in:
 
@@ -126,8 +126,8 @@ What the commands count:
 
 - **A card is one run of it,** and counts once a review of it has ended `done`, `needs-human` or `failed`. Cards go in the order in which their first review started. Wait until the trial's 20 cards have merged, since a card can still get another round.
 - **A card's cost is that of all its rounds of review together,** since a round that the readers bring about is part of what they cost.
-- **The trial is the first 20 cards whose first review started at `trial` or later,** with or without findings.
-- **The 20 before are the last 20 whose reviews had all ended before `readers`.** A card with a review between the two times is on neither side, since it can have the readers' cost with no `by` in its findings.
+- **The trial is the first 20 cards whose first review started after the second of `trial`,** with or without findings. The command compares the times as text, and those in the log have milliseconds, so a review that started within that second is left out.
+- **The 20 before are the last 20 whose reviews had all ended before `readers`, or within its second,** by the same comparison. A card with a review between the two times is on neither side, since it can have the readers' cost with no `by` in its findings.
 
 Then judge by these:
 

@@ -12,7 +12,7 @@
 // the version, and whether this computer's dispatcher and notifier run. Those
 // three are of no repo, so they are read also where the cards can't be.
 //
-// The layout has this mod twenty-one times, and Herdr shows it once more as the settings dialog,
+// The layouts hive and hive-v2 have this mod twenty-one times, and Herdr shows it once more as the settings dialog,
 // which settings.js draws, with the Linear team of each space, how hive's agents
 // are billed, whether the keys for both are set, and the layout: for the word, the Agents section, which agents.js draws, the section of
 // Dependencies and Issues, which issues-section.js draws with the two lists of issues.js, the two parts of the Chat section, which chat.js draws, the Tests section,
@@ -36,6 +36,14 @@
 //
 // The layout hive-v2 has Work's body, with the terminals only, beside Vibe's
 // sidebar, as layout.js says.
+//
+// The layout hive-v3 has no sidebar, and so no word. The word's view is there as
+// the part `reader`, the 80 pixels at the left of the head row that are left free
+// for the window's own buttons. It reads and applies all that it does in the
+// sidebar, and draws only the row's background. It also reads the limits of the
+// Claude accounts every 2 minutes, as the Usage section does elsewhere, for the
+// settings and the bar. The part `tile` is a tile there
+// that has only its title for now, which tile.js draws.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, focused, panes, props, settings, spaces, theme, window } from "herdr";
@@ -60,10 +68,12 @@ import { Settings } from "./settings.js";
 import { SpaceView } from "./space.js";
 import { closeIdle } from "./tabs.js";
 import { TestsSection, machines, waiting } from "./tests.js";
+import { Tile } from "./tile.js";
+import { LIMITS_MS, UsageReads, tellUsage } from "./usage.js";
 import { ViewsHead } from "./views.js";
 import { WorkSection } from "./work.js";
 import { checkedSamples } from "./samples.js"; // After the files it draws, so that they load in the order above.
-import { applyLayout } from "./layout.js";
+import { applyLayout, isV3 } from "./layout.js";
 import { openTerminals } from "./terminals.js";
 import { GAP, SIDE, TOP, WORD, lineOf, pixelsOf, rectanglesOf } from "./wordmark.js";
 
@@ -94,6 +104,7 @@ const SECTIONS = {
   views: () => new ViewsHead(),
   settings: (cx) => new Settings(cx),
   bar: (cx) => new BarSection(cx),
+  tile: () => new Tile(props().title),
 };
 
 /** The folders for cards.ts: those of the space's terminals, the nearest first, and then always the space's own, or "" when it has none, since cards.ts takes the last one for that. So the space's own can be there twice. */
@@ -137,6 +148,7 @@ export default class Hive extends View {
     this.height = Infinity;
     this.section = SECTIONS[props()?.part]?.(cx) ?? null;
     if (this.section !== null) return;
+    this.wordless = props()?.part === "reader"; // In hive-v3, where it only reads.
     this.read = {};
     this.version = null; // The last one read, which a read that fails leaves as it is.
     this.told = "";
@@ -153,6 +165,11 @@ export default class Hive extends View {
     applyBar(); // The same of the bar along the bottom.
     cx.timer.every(READ_MS, (cx) => this.look(cx));
     this.look(cx);
+    if (!this.wordless) return;
+    tellUsage(null); // Herdr keeps it from its last run, when it would pass for the figures now.
+    this.limits = new UsageReads();
+    cx.timer.every(LIMITS_MS, (cx) => this.limits.look(cx, isV3(), true));
+    this.limits.look(cx, isV3(), true);
   }
 
   /** Reads the repo's cards and watch, and this computer's dispatcher and notifier, and tells the other sections. */
@@ -190,12 +207,13 @@ export default class Hive extends View {
   render(cx) {
     const t = theme();
     if (this.section === null && !checking() && activeSpace()?.id !== this.space?.id) this.look(cx);
+    this.limits?.look(cx, isV3(), false); // At once when V3 is on again.
     const narrow = this.width < NARROW;
     // `herdr-app check` draws this once, and stops it after about 50 ms, with "interrupted" wherever it then is. All the
     // samples together don't fit in that, so the check runs once for each group of samples.js, which checked.js names in a
     // copy of the mod. A new samples function goes in samples.js, and each group stays under the 20,000 builder calls that
     // test/herdr/samples-size.test.ts allows. A view of their own for each section isn't drawn there, so a mistake in one would pass.
-    const part = this.section === null ? this.top(narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
+    const part = this.wordless ? div().size_full().bg(t.chrome).border_b(1).border_color(t.border) : this.section === null ? this.top(narrow) : this.section.draw(t, narrow, this.width, this.height, cx);
     return v_flex().id("hive").size_full().child(part).children(checking() ? checkedSamples(t, this) : [])
       .on_size_change(({ width, height }, cx) => {
         this.width = width / settings().zoom;

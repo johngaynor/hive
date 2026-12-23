@@ -83,7 +83,11 @@ for (const [where, start] of WHERE) {
     assert.ok(samples.slice(0, -1).some(({ spent }) => spent > 0 && spent < last), `it was sampled while the tests ran: ${kept}`);
     const { cpu } = uses().at(-1)!;
     assert.ok(last <= cpu && last >= 0.9 * cpu, `the last sample, ${last}, is within 10% of the run's cpu, ${cpu}`);
-    assert.ok(readFileSync(path.join(folder, "message"), "utf8").includes("run-1-load.txt"), "the agent is told of the file");
+    const listed = readFileSync(path.join(folder, "given/runs.txt"), "utf8");
+    assert.ok(listed.endsWith(`: run-1.txt, with ${cpu.toFixed(2)} processor seconds\n`), `the list has the run's cpu, ${cpu}: ${listed}`);
+    const message = readFileSync(path.join(folder, "message"), "utf8");
+    assert.ok(message.includes("run-1-load.txt"), "the agent is told of the file");
+    assert.match(message, /`runs\.txt`[^\n]*ends with the run's processor time in seconds, such as `, with 3821\.40 processor seconds`[^\n]*counts every process that was waited for, also the short ones that the samples[^\n]* miss, and none that wasn't waited for\./, "the agent is told of the processor seconds in the list");
     for (const where of [path.dirname(report.file), path.join(folder, "given")]) assert.ok(!readdirSync(where).includes("run-1-files.txt"), `tests that report no files keep none in ${where}`);
   });
 
@@ -144,15 +148,15 @@ ${GIT_FILES}; mkdir -p .hive-runs; ls .hive-runs > "$here/given"; printf '%s' '$
   assert.doesNotMatch(readFileSync(path.join(folder, "git-files"), "utf8"), /hive-routine-load-/);
 });
 
-/** Each row is what a run hands keepRun of its load and of when its test files ran, with its cpu, and what is kept of each. */
-const LOADS: [what: string, load: string | undefined, files: string | undefined, cpu: number | undefined, kept: string | undefined][] = [
-  ["an old worker's run, which hands none", undefined, undefined, 3, undefined],
-  ["a run whose samples pass its cpu, which go down to that", "processors 4\n1 2.00\n2 9.50\n", "0 2 a.test.ts\n1 3 b c.test.ts\n", 8, "processors 4\n1 2.00\n2 8.00\n"],
-  ["a run whose cpu isn't known", "processors 4\n1 2.00\n", undefined, undefined, "processors 4\n1 2.00\n"],
+/** Each row is what a run hands keepRun of its load and of when its test files ran, with its cpu, what is kept of each, and how the run's line in runs.txt ends. */
+const LOADS: [what: string, load: string | undefined, files: string | undefined, cpu: number | undefined, kept: string | undefined, ending: string][] = [
+  ["an old worker's run, which hands none", undefined, undefined, 3, undefined, ", with 3.00 processor seconds"],
+  ["a run whose samples pass its cpu, which go down to that", "processors 4\n1 2.00\n2 9.50\n", "0 2 a.test.ts\n1 3 b c.test.ts\n", 8, "processors 4\n1 2.00\n2 8.00\n", ", with 8.00 processor seconds"],
+  ["a run whose cpu isn't known", "processors 4\n1 2.00\n", undefined, undefined, "processors 4\n1 2.00\n", ""],
 ];
 
-for (const [what, load, files, cpu, kept] of LOADS) {
-  test(`keepRun keeps the output of ${what}, and ${kept === undefined ? "no load" : "its load beside it"}, and ${files === undefined ? "no times of its files" : "when its files ran"}`, async (t) => {
+for (const [what, load, files, cpu, kept, ending] of LOADS) {
+  test(`keepRun keeps the output of ${what}, and ${kept === undefined ? "no load" : "its load beside it"}, and ${files === undefined ? "no times of its files" : "when its files ran"}, and lists it with ${ending === "" ? "no processor seconds" : "its processor seconds"}`, async (t) => {
     const { checkout } = clonedRepo(t, { space: false });
     const folder = realpathSync(mkdtempSync(path.join(tmpdir(), "hive-")));
     t.after(() => rmSync(folder, { recursive: true }));
@@ -160,9 +164,10 @@ for (const [what, load, files, cpu, kept] of LOADS) {
       writeSync(out, "printed\n");
       if (load !== undefined) give(load);
       if (files !== undefined) giveFiles(files);
-      return { code: 0, stopped: false, seconds: 1, cpu };
+      return { code: 0, stopped: false, seconds: 1, on: "mini", cpu };
     });
     assert.equal(run?.n, 1);
+    assert.equal(readFileSync(path.join(checkout, ".hive-runs/runs.txt"), "utf8"), `Run 1 passed, in 1 second, on mini: run-1.txt${ending}\n`);
     for (const where of [folder, path.join(checkout, ".hive-runs")]) {
       assert.equal(readFileSync(path.join(where, "run-1.txt"), "utf8"), "printed\n");
       for (const [name, wanted] of [["run-1-load.txt", kept], ["run-1-files.txt", files]] as const) {
