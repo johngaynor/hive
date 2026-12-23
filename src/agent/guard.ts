@@ -477,28 +477,19 @@ const pastQuotes = (next: RegExp) => new RegExp(`(?:["']|\\$"|\\\\\\n){16}|(?:["
  * it. A `$` also does so by taking the `$` of a real one for its second, as the
  * shell's process ID, so that the rest is only text, where a `'` hides nothing.
  * A backslash does so when it takes the escape off a sign, or the sign's own
- * meaning.
+ * meaning. Either also pairs with the first `$` of a `$$`, which frees the second.
  */
 const AFTER: Record<string, RegExp> = {
-  $: pastQuotes(/[({]|\$(?:['(]|\{(?!\w+\}))/),
+  $: pastQuotes(/[({]|\$(?:[$'(]|\{(?!\w+\}))/),
   "${": pastQuotes(/[\s|]|\$'/),
-  "\\": pastQuotes(/[\\`]|\$[({']/),
+  "\\": pastQuotes(/[\\`]|\$[$({']/),
 };
 
-/** The `$`, `${` or backslash that the text ends with, when nothing before it in the text escapes it or takes it for its own, as the first `$` of a `$$` does. */
-function tailOf(text: string): string {
-  let tail = "";
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i]!;
-    const next = text[i + 1];
-    if (char === "\\" && next === "\n") i++;
-    else if ((char === "\\" && next !== undefined) || (char === "$" && next === "$")) {
-      tail = "";
-      i++;
-    } else tail = char === "$" || char === "\\" ? char : char === "{" && tail === "$" ? "${" : "";
-  }
-  return tail;
-}
+/** The text as the shell leaves it, without the double quotes in it that aren't escaped and with the lines joined that a backslash cuts. */
+const unquoted = (text: string) => text.replace(/(\\[^\n])|\\\n|"/g, "$1");
+
+/** The `$`, `${` or backslash that the text ends with. It counts also after a sign that could escape it or pair with it, since that turns on what comes before the text, and on how often the shell expands it. */
+const tailOf = (text: string) => /(?:\$\{|[$\\])$/.exec(unquoted(text).slice(-2))?.[0] ?? "";
 
 /** Whether such a `tail` could be part of a substitution with the text from `at` on. */
 function joins(tail: string, text: string, at: number): boolean {
@@ -507,9 +498,6 @@ function joins(tail: string, text: string, at: number): boolean {
   after.lastIndex = at;
   return after.test(text);
 }
-
-/** The text without the double quotes that the shell drops from it, which are those that aren't escaped. */
-const unquoted = (text: string) => text.replace(/(\\[\s\S])|"/g, "$1");
 
 /** Whether the text, once the shell has dropped the double quotes in it, has the start of a substitution. */
 const runs = (text: string) => RUNS.test(text.replaceAll('"', ""));
@@ -569,7 +557,7 @@ function braceEnd(text: string, start: number, quoted: Quoted, inner: string[], 
       if ((strict && /["{}]/.test(hidden)) || ((quoted || !QUOTES_AFTER.test(head)) && runs(hidden))) break;
       const made = ansi ? decoded(hidden) : hidden;
       if (again && LOOSE.test(made)) break;
-      if (ansi && counts() && (runs(made) || joins(tailOf(unquoted(made)), text, end + 1))) break;
+      if (ansi && counts() && (runs(made) || joins(tailOf(made), text, end + 1))) break;
       add("§");
       i = end + 1;
     } else if (char === "$" || char === "`") {

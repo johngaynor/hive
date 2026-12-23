@@ -2696,7 +2696,12 @@ const GUARDED: [command: string, says: string][] = [
   // The shell drops a `"` in a word there, which can leave a substitution.
   ...["X:${Y:-'$\"(%)\"'}", "X:${Y:-$'$\\x22(%)\\x22'}", "X:${Y:-\"$\"(%)}", "X:${Y:-$\"(%)\"}", "X:${Y:-$\"{ %; }\"}"].map((inside): [string, string] => [`X=abc; echo \${${inside.replace("%", () => "git push origin main")}}`, "refused"]),
   ...["\"$\"(git push origin main)", "$\"(git push origin main)\""].map((word): [string, string] => [`echo "\${X:-${word}}"`, "refused"]),
-  ...["X:-\"$\" $\"a (b)\"", "X:-\"\\$\"(5)", "X:-\"$$\"(5)", "X:-\"a\"(b)", "X//\"$\"(a)/", "X//$\"(a)\"/"].map((inside): [string, string] => [`echo "\${${inside}}"; git status`, "nothing"]),
+  [`echo "\${X:-"$"${'"'.repeat(16)}(git push origin main)}"`, "refused"],
+  ...["X:-\"$\" $\"a (b)\"", "X:-\"a\"(b)", "X:-\"$5\"(b)", "X//\"$\"(a)/", "X//$\"(a)\"/"].map((inside): [string, string] => [`echo "\${${inside}}"; git status`, "nothing"]),
+  // Whether such a `$` starts one turns on the signs before it, and on how often bash expands the text, which is twice for an index in an offset. So a `$` last in the quotes counts, also after a backslash or another `$`, even where it is harmless.
+  ...["\"$\"\"$$\"(%)", "$'\\x24'\"$$\"(%)", "$'\\x5c'\"$$\"(%)", "$'\\x24'$$$(echo '`%`')", "$'\\x5c'$$$(echo '`%`')"].map((word): [string, string] => [`echo "\${X:-${word.replace("%", () => "git push origin main")}}"`, "refused"]),
+  ...["${X:B[\"\\$\"(%)]}", "${X:B[$'\\\\$'(%)]}", "${A[B[\"\\$\"(%)]]}", "\"${X:B[${Y:-\"\\$\"(%)}]}\""].map((word): [string, string] => [`X=abc; echo ${word.replace("%", () => "git push origin main")}`, "refused"]),
+  ...["\"\\$\"(5)", "\"$$\"(5)", "$'\\\\\\\\'$(date)"].map((word): [string, string] => [`echo "\${X:-${word}}"`, "refused"]),
   // Backticks between two such quotes may be in double quotes to a shell, which takes the escape off a `"` in them.
   ["X=abc; echo ${X:'\"'`g\\\"\\\"it push origin main`'\"'}", "refused"],
   // Quotes there that hide no substitution are harmless.
@@ -2709,9 +2714,9 @@ const GUARDED: [command: string, says: string][] = [
   // It does so in double quotes too, but for a pattern.
   ...["X:%", "X:-%", "X:${Y:-%}"].map((inside): [string, string] => [`echo "\${${inside.replace("%", () => "$'\\x24(git push origin main)'")}}"`, "refused"]),
   ["echo ${X:-$'\\x24(git push origin main)'}", "nothing"],
-  ...["X:-$'\\x24 5'", "X:-$'cost: $'$Y", "X:-$'cost: $'${Y}", "X:-$'\\\\\\\\'$(date)", "X//$'\\x60'/"].map((inside): [string, string] => [`echo "\${${inside}}"; git status`, "nothing"]),
+  ...["X:-$'\\x24 5'", "X:-$'cost: $'$Y", "X:-$'cost: $'${Y}", "X:-$'\\\\\\x22'$(date)", "X//$'\\x60'/"].map((inside): [string, string] => [`echo "\${${inside}}"; git status`, "nothing"]),
   // What it makes can also start a substitution with what comes after it, also past a `"` that the shell drops.
-  ...["X:$'\\x24\\x7b' %; }", "X:-$'\\x24\\x7b' %; }", "X:-$'\\x24\\x7b'|%; }", "X:-$'\\x24\\x7b'\" %; \"}", "X:-$'\\x24\\x7b'$\" %; \"}", "X:-$'\\x24\\x7b'$'\\x20%; '}", "X:-$'\\x24'$'(%)'", "X:-$'\\x24'\\\n(%)", "X:-$'$\\x22'(%)$'\\x22'"].map((inside): [string, string] => [`X=abc; echo "\${${inside.replace("%", () => "git push origin main")}}"`, "refused"]),
+  ...["X:$'\\x24\\x7b' %; }", "X:-$'\\x24\\x7b' %; }", "X:-$'\\x24\\x7b'|%; }", "X:-$'\\x24\\x7b'\" %; \"}", "X:-$'\\x24\\x7b'$\" %; \"}", "X:-$'\\x24\\x7b'$'\\x20%; '}", "X:-$'\\x24'$'(%)'", "X:-$'\\x24'\\\n(%)", "X:-$'\\x24\\\\\n'(%)", "X:-$'$\\x22'(%)$'\\x22'"].map((inside): [string, string] => [`X=abc; echo "\${${inside.replace("%", () => "git push origin main")}}"`, "refused"]),
   // It can take the escape off that, or its sign, as a second `$` does, so that what is in it is only text in double quotes, where a `'` hides nothing.
   ...["X:-$'\\\\'\\$(%)", "X:-$'\\x5c'$(echo '`%`')", "X:-$'\\x5c'`echo '$(%)'`", "X:-$'\\x5c'${Y:-\\`%\\`}", "X:-$'\\x24'$(echo '`%`')", "X:-$'\\x24'\"\"$(echo '`%`')", "X:$'\\x24'$(echo '`%`')", "X:-$'\\x24'${Y#$'\\x60%\\x60'}", "X:-\"$\"$(echo '`%`')"].map((inside): [string, string] => [`echo "\${${inside.replace("%", () => "git push origin main")}}"`, "refused"]),
   ["echo ${A[$'\\x1b[A']}; git status", "nothing"],
@@ -2730,10 +2735,10 @@ const GUARDED: [command: string, says: string][] = [
   ...["(e):-'$HOME/a'", "(e)X:-'${HOME}/a'", "(e)X:-'$?'", "(e)X:-$(echo ${Y:-'`a`'})", "(e)X:-\"\\$HOME\""].map((inside): [string, string] => [`echo \${${inside}}; git status`, "nothing"]),
   ...["(e)X", "(e)X:-{}"].map((inside): [string, string] => [`echo \${${inside}} \${Y:-'$(git push origin main)'}`, "nothing"]),
   // An `e` in the text that a flag takes is no flag.
-  ...["j: and then :", "s:(:", "l:5::e::e:", "l:5:", "r:5::e:", "g:e:", "I:e:", "Z:e:", "_:e:", "s(e)", "s[e]", "s<e>", "s:$:"].map((flags): [string, string] => [`echo \${(${flags})X//'\`'/}; git status`, "nothing"]),
-  // Flags that can't be told for sure count as an `e`, as with a line that goes on in them, which zsh joins first.
+  ...["j: and then :", "s:(:", "l:5::e::e:", "r:5::e:", "g:e:", "I:e:", "Z:e:", "_:e:", "s(e)", "s[e]", "s<e>", "s:$:"].map((flags): [string, string] => [`echo \${(${flags})X//'\`'/}; git status`, "nothing"]),
+  // Flags that can't be told for sure count as an `e`, as with a line that goes on in them, which zsh joins first, and very long ones.
   ["echo ${(X:-\\`git push origin main\\`}", "refused"],
-  ...["s%", "s\\\n:,:e", "l:5:\\\n:s:e"].map((flags): [string, string] => [`echo \${(${flags})X:-\\$(git push origin main)}`, "refused"]),
+  ...["s%", "s\\\n:,:e", `s:${"a".repeat(200)}:`].map((flags): [string, string] => [`echo \${(${flags})X:-\\$(git push origin main)}`, "refused"]),
   // zsh runs a substitution in the number that a flag takes.
   ...["$(%)", "$\\\n(%)"].map((number): [string, string] => [`echo \${(l:${number.replace("%", () => "git push origin main")}:)X}`, "refused"]),
   ["echo ${X:-${Y:-\"}\"'$(git push origin main)'}}", "nothing"], // A `}` in quotes ends no `${…}` within it.
