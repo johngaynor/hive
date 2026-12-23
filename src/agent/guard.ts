@@ -197,6 +197,8 @@ interface Word {
   cut: boolean;
   /** The commands that its substitutions run. */
   inner: string[];
+  /** Where each of those substitutions starts and ends in `text`, with its brackets or backticks. */
+  spans: [number, number][];
 }
 
 /** What the shell puts between commands, such as `;`, `&&`, `|`, `(`, a newline or a comment. */
@@ -231,6 +233,8 @@ interface Shell {
   ranges: boolean;
   /** Whether a number is a descriptor also when a line ends and goes on between it and the redirection, as in `1\⏎>x`. */
   joinsNumber: boolean;
+  /** Whether a word can start with a `=(…)`, which runs what is in it, as zsh has it. */
+  runsEquals?: boolean;
 }
 
 /** The redirections of every shell. dash has no `<<<`, and runs no command with one. */
@@ -254,8 +258,14 @@ const OTHER_SHELLS = ["ksh", "fish", "csh", "tcsh"];
 /** Whether the program is one of OTHER_SHELLS, also in capitals, which a Mac takes for the same file. */
 const isOtherShell = (program: Word) => OTHER_SHELLS.includes(path.basename(program.text).toLowerCase());
 
-/** Those of the shells that could each read the command in a way of its own: one stands for them all when it has no redirection. */
-const shellsFor = (command: string) => (/[<>]/.test(command) ? SHELLS : SHELLS.slice(0, 1));
+/** zsh with its `=(…)`. It is read beside the others, and not in the place of zsh, so that what is in the brackets is also read as commands on their own. */
+const ZSH_EQUALS: Shell = { ...SHELLS[2]!, runsEquals: true };
+
+/** What is in a `=(…)` with which `closing` could take a `)` for its end that isn't: a comment, a heredoc, a `$'…'`, a `${…}`, a substitution in double quotes or a `case`. */
+const UNSURE_END = /#|<<|\$['{]|"[^"]*(?:\$\(|`)|\bcase\b/;
+
+/** Those of the shells that could each read the command in a way of its own: one stands for them all when it has no redirection. ZSH_EQUALS is one only for a command with a `=(`. */
+const shellsFor = (command: string) => [...(/[<>]/.test(command) ? SHELLS : SHELLS.slice(0, 1)), ...(/=(?:\\\n)*\(/.test(command) ? [ZSH_EQUALS] : [])];
 
 /** The command as each shell reads it, with null for one that can't read it, as each is judged by itself: another may still run it. A heredoc with no end gives null beside its reading: the shell runs what is beside it, but the guard may have missed its end, as when its word has a space in quotes, and taken a command after it for its text. `piece` is as in `lex`. It throws BrokenLine for a command that is refused whatever it runs. */
 const readingsOf = (command: string, piece = false) =>
@@ -329,7 +339,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
   let dotAt = -1; // How long the word's `raw` was after its last unquoted dot.
   const current = (): Word => {
     if (word === null) {
-      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, globs: false, range: false, braces: false, closes: false, cut: false, inner: [] };
+      word = { kind: "word", text: "", raw: "", quoted: false, expands: false, splits: false, globs: false, range: false, braces: false, closes: false, cut: false, inner: [], spans: [] };
       open = [];
       depth = 0;
       dotAt = -1;
@@ -371,10 +381,14 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
   };
   /** Adds the text from `i` to `to` to the word as it is, as something that the shell changes. */
   const expansion = (w: Word, to: number, inner?: string) => {
+    const from = w.text.length;
     w.text += command.slice(i, to);
     w.raw += command.slice(i, to);
     w.expands = true;
-    if (inner !== undefined) w.inner.push(inner);
+    if (inner !== undefined) {
+      w.inner.push(inner);
+      w.spans.push([from, w.text.length]);
+    }
     i = to;
   };
   /** Reads a `$…` at `i` into the word, inside double quotes or outside any. */
@@ -419,7 +433,7 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
     const char = command[i]!;
     const direct = "<>&".includes(char) ? shell.redirs.find((text) => past(text) > 0) : undefined;
     const range = shell.ranges && char === "<" ? /^<\d*-\d*>/.exec(command.slice(i, command.indexOf(">", i) + 1)) : null;
-    const substitution = char === "<" || char === ">" || (char === "=" && word === null) ? past(`${char}(`) : -1; // Where what a `<(`, a `>(` or zsh's `=(` runs starts. An array's `x=(` isn't one.
+    const substitution = char === "<" || char === ">" || (char === "=" && word === null && shell.runsEquals === true) ? past(`${char}(`) : -1; // Where what a `<(`, a `>(` or zsh's `=(` runs starts. An array's `x=(` isn't one.
     if (char === "\\" && command[i + 1] === "\n") {
       i += 2;
     } else if (char === " " || char === "\t") {
@@ -462,7 +476,9 @@ function lex(command: string, shell: Shell, piece: boolean): { tokens: Token[]; 
       i += text.length;
     } else if (substitution > 0) {
       const at = closing(command, substitution, "(", ")");
-      expansion(current(), at + 1, command.slice(substitution, at));
+      const inside = command.slice(substitution, at);
+      if (char === "=" && UNSURE_END.test(inside.replaceAll("\\\n", ""))) throw new Unreadable();
+      expansion(current(), at + 1, inside);
     } else if (range !== null) {
       const w = current();
       expansion(w, i + range[0].length);
@@ -1250,9 +1266,9 @@ function readsBehind(words: Word[], here: Word[], pieces: boolean, place: Place,
   if (pieces) {
     const git = words.findIndex(({ text }, at) => gits[at] && !/\s/.test(text)); // A text such as `git log -- src/git` only ends as git's path does.
     const all = git < 0 || words.some((word) => path.basename(word.text) === "osascript");
-    for (const { text: written, inner } of words.slice(1, all ? words.length : git)) {
-      // Without what its substitutions run, which gitReads has judged already, each with what came before it. Here each would come after itself.
-      const text = moved ? written : inner.reduce((rest, one) => rest.replace(one, () => ""), written);
+    for (const { text: written, spans } of words.slice(1, all ? words.length : git)) {
+      // With an empty substitution in the place of each, since gitReads has judged what they run already, each with what came before it. Here each would come after itself. The last goes first, so that the places of the others stay right.
+      const text = moved ? written : spans.reduceRight((rest, [from, to]) => `${rest.slice(0, from)}$()${rest.slice(to)}`, written);
       const why = gitReadsOf(text, place, cwd, moved, preceded, false, true);
       if (why !== null) return { why, moved };
     }

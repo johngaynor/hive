@@ -1777,6 +1777,15 @@ const GUARDED: [command: string, says: string][] = [
   ["git log -p -Ol >/dev/null(e:'mv a l':)", "refused"],
   ["sh -c 'git log -p -Ol' README*(e:'mv a l':)", "refused"],
   ["{ echo \"see git log (all)\"; }", "nothing"],
+  // What zsh's `=(…)` runs, and the words after it, also where a `)` inside it isn't its end.
+  [": =(case x in x) git log --output=../x;; esac)", "refused"],
+  [": =(case x in x) git push origin main;; esac)", "refused"],
+  ["git commit --allow-empty =(true) -F ../outside.txt", "refused"],
+  ...["case x in x) true;; esac", 'echo "$(echo ")")"', "echo # )\n", "cat <<E\n)\nE\n", "echo ${x:-)}", "echo $'\\')' \\'"].map((inside): [string, string] => [`git commit --allow-empty =(${inside}) -F ../outside.txt`, "refused"]),
+  ["diff =(git status) =(git log --oneline)", "nothing"],
+  // A text whose substitution has words that stand before it too.
+  ["{ trap \"git diff --no-index a ../secret $(git diff)\" EXIT; }", "refused"],
+  ["{ trap \"git log --output=../x HEAD $( )\" EXIT; }", "refused"],
   // Several texts that one program runs, or one that it runs later.
   ["parallel -j1 ::: 'git checkout HEAD -- l' 'git blame --contents l README.md'", "refused"],
   ["osascript -e 'do shell script \"mv a l\"' -e 'do shell script \"git log -p -Ol\"'", "refused"],
