@@ -91,9 +91,9 @@ test("the Tests view has every run since the first, by machine, with the last 24
     JSON.stringify({ time: at(2), repo: "api", cpu: HOUR }), // No seconds.
     used(5 * 24 + 0.1, 1.5 * HOUR), // Just over 5 days ago, so it is no run of the charts.
     used(24.1, 1 * HOUR),
-    used(23.9, 0.5 * HOUR, undefined, { waited: 2 }),
+    used(23.9, 0.5 * HOUR, undefined, { waited: 2, shard: "1/2" }),
     used(1, 1 * HOUR, "you@mini-1", { ...ended, areas: ["step"] }),
-    ...[{ areas: "step" }, { areas: ["step", 1] }, { waited: "3" }, { waited: null }, { passed: "yes" }, { tests: "12" }, { card: null }, { card: { id: 1, title: "A title" } }, { card: { id: null } }].map((damaged) => used(2, HOUR, undefined, { ...ended, ...damaged })),
+    ...[{ areas: "step" }, { areas: ["step", 1] }, { shard: 2 },{ waited: "3" }, { waited: null }, { passed: "yes" }, { tests: "12" }, { card: null }, { card: { id: 1, title: "A title" } }, { card: { id: null } }].map((damaged) => used(2, HOUR, undefined, { ...ended, ...damaged })),
     '{"time":"2026-12-1',
   ].join("\n"));
   const before = { waited: null, waitedLong: false, passed: null, tests: null, card: null }; // A line from before hive kept these.
