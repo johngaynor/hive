@@ -32,6 +32,10 @@ hive refuses a `runner` in the same way. The spec's runners are cloud sandboxes 
 
 `mcpServers`, `secrets` and `cloudProviders` promise a worker MCP servers, secrets or a sign-in to a cloud, and hive can't give an agent any of them yet. The worker would run, and be paid for, without the tool or the credential that it was promised, so hive refuses these too. An empty one, such as `secrets: []`, promises nothing, and passes.
 
+hive refuses a skill in the factory's own folder for the same reason. In the spec, a skill reaches a worker just by being there: a `SKILL.md` at any depth under `skills/`, or under `workers/<name>/skills/` for that worker alone. hive gives no agent a skill, so the workers would run without what the factory seems to give them. That goes for a routine too, and for a factory that imports something and one that doesn't. A `skills/` with no `SKILL.md` in it passes. Any `SKILL.md` there counts, also one that a step has as its prompt.
+
+**The skills in an import's own folder are let be,** at any depth of imports. They don't come with what a factory takes from there, and whoever writes the factory can't take them out. An import file that selects `skills` [is refused](#imports).
+
 The spec also lets a factory say where its repos are hosted. hive works with GitHub alone, so it refuses any other forge in the same way, rather than let a card find that out only partway. `github` passes, and so does an empty `codeForges`.
 
 | In | Key | Problem |
@@ -55,6 +59,15 @@ The spec also lets a factory say where its repos are hosted. hive works with Git
 | `factory.yaml` | An entry of `codeForges` other than `github` | `factory.yaml: its codeForges has gitlab, and hive can only work with github`, one for each |
 | `factory.yaml`, in an entry of `repositories` | A `codeForge` other than `github` | `factory.yaml: its repository acme/api is on gitlab, and hive can only work with github`, one for each |
 
+A skill has no key, so its problem names its folder:
+
+| In | Problem |
+| -- | -- |
+| `skills/` | `skills/<skill>: hive gives no agent a skill yet`, one for each |
+| `workers/<name>/skills/` | `workers/<name>/skills/<skill>: hive gives no agent a skill yet`, one for each |
+
+In a factory that imports and extends nothing, these are listed beside all that is wrong with its steps and prompts, and hold none of that back. In one that imports or extends something, they hold back the same checks as a key above.
+
 **hive refuses hooks by decision,** and not because the work is still to be done:
 
 - **The spec asks for it.** A runtime that can't enforce a factory's hooks has to reject the run before a worker starts, as `SPEC.md` says under "Hook sources and enforcement", at the commit [named above](#the-schemas). `strict: false` doesn't change that.
@@ -74,11 +87,11 @@ Until then, a rule for an agent goes in one of these, and no real need has turne
 
 **Of a `harness`, hive reads `type`, `model` and `reasoningLevel`,** in `workerDefaults` and in a worker. The `type` can only be `claude-code`, and the `reasoningLevel` is [the worker's effort](step-keys.md#setting-a-workers-effort). A level that hive can't give is a problem of the factory: `workers/<name>: its reasoningLevel is "ultra", and hive can only give low, medium, high, xhigh or max`, or the same after `factory.yaml workerDefaults`.
 
-Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/` and `skills/`. Its import files hive does read, as the next part says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers` or a `secrets` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
+Every other key of the spec that hive doesn't read, such as `integrations` or `requiredRepos`, is let through by the schema and left alone, and so are the spec's other kinds of file, such as `settings/`, but for skills. Its import files hive does read, as the next part says. `scorerDefaults` is left alone too, also with a `runner`, an `mcpServers` or a `secrets` in it, since hive has no scorers. The schema itself refuses `params` in a worker that extends nothing.
 
 ## Files that can't be read
 
-When hive reads a factory, or a routine, a file of it that is there and can't be read is a problem of it, and isn't taken for one that is missing. That is so for a file that is closed or in a closed folder, a folder in the place of a file, a file in the place of `workers`, and a link that leads nowhere. After each comes why:
+When hive reads a factory, or a routine, a file of it that is there and can't be read is a problem of it, and isn't taken for one that is missing. That is so for a file that is closed or in a closed folder, a folder in the place of a file, a file in the place of `workers` or `skills`, and a link that leads nowhere. After each comes why:
 
 | What can't be read | Problem |
 | -- | -- |
@@ -86,6 +99,7 @@ When hive reads a factory, or a routine, a file of it that is there and can't be
 | The folder `workers` | `workers: it can't be read: ` |
 | A `worker.md` | `workers/<name>/worker.md: it can't be read: ` |
 | The prompt file of a step | `factory.yaml <step>: its prompt <file> can't be read: ` |
+| The folder `skills`, a worker's `skills`, or a folder in one | `skills: it can't be read: `, `workers/<name>/skills: it can't be read: ` or `skills/<folder>: it can't be read: `. A worker whose `worker.md` can't be read either has only the problem of that |
 
 **Which factories and routines there are is settled before that.** Of those that hive ships, in `factories/` and `routines/` of its own checkout, hive knows only the ones whose `factory.yaml` it can find. So one in a closed folder, or whose `factory.yaml` is a link that leads nowhere, is left out with no problem told. A space's own are the folders in its `factories/`, so a link there that leads nowhere is none.
 

@@ -12,7 +12,7 @@
 // have, readRoutine refuses in what it expands to.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { stringify } from "yaml";
@@ -23,7 +23,7 @@ import { fetchImport, folderOf, importLinks, leadTo, linkProblems, linkTo, loops
 import type { Import } from "./imports.ts";
 import { filledWith, readParameters, tagIn } from "./parameters.ts";
 import type { Given, Piece } from "./parameters.ts";
-import { isThere, readFile } from "./read.ts";
+import { isMissing, isThere, readFile } from "./read.ts";
 import type { Reader } from "./read.ts";
 import { mapping } from "./schema.ts";
 
@@ -31,7 +31,7 @@ import { mapping } from "./schema.ts";
 const EXPANDED = "expanded";
 
 /** What the records go by. It has to change with what hive makes of the same files, or refuses in them, so that no record of an older hive is taken for this one's. */
-const RECORDS = "9";
+const RECORDS = "10";
 
 /** The parameter of a shared worker that the own text of a worker that extends it fills. */
 const OWN_TEXT = "additional_instructions";
@@ -78,7 +78,9 @@ type Extended = { from: Import; name: string } | { problem: string } | null;
  * readFactory has read that with no problem. It fetches each import that isn't
  * fetched yet, or with `fetch` false, has that as a problem, and expands each that
  * imports or extends something itself first, in the same way. It throws a
- * FactoryError for `folder` that lists every problem.
+ * FactoryError for `folder` that lists every problem. For one that imports and
+ * extends nothing, it does so only when there are skills in `folder`, and leaves
+ * all else to readFactory.
  */
 export function expanded(folder: string, { fetch = true }: { fetch?: boolean } = {}): string {
   return expandedAfter(folder, [], fetch);
@@ -97,7 +99,11 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
   const extendsBlueprint = blueprint !== null && Object.hasOwn(blueprint, "extends");
   const extendsWorker = ({ settings }: Worker) => Object.hasOwn(mapping(settings) ?? {}, "extends");
   const read = readImports(folder, reader);
-  if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && !workers.some(extendsWorker)) return folder;
+  const skills = chain.length === 0 ? skillProblems(folder, ofWorkers) : []; // An import's own are let be, since whoever writes this factory can't take them out.
+  if (read.imports.length === 0 && read.problems.length === 0 && !extendsBlueprint && !workers.some(extendsWorker)) {
+    if (skills.length > 0) throw new FactoryError(folder, [...problemsOf(folder), ...skills]);
+    return folder;
+  }
 
   const prompts = readPrompts(folder, extendsBlueprint ? {} : (blueprint ?? {}), reader);
   const taken = extendsBlueprint ? follow(blueprint.extends, "blueprint", read) : null;
@@ -117,6 +123,7 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
     ...read.problems,
     ...loops,
     ...takenTwice(read.imports, workers, extending),
+    ...skills,
   ];
   if (loops.length > 0) throw new FactoryError(folder, problems); // Before anything more is fetched for a chain that has no end.
 
@@ -165,6 +172,69 @@ function expandedAfter(folder: string, chain: Import[], fetch: boolean): string 
     if (!isOfFiles(error)) throw error;
     throw new FactoryError(folder, [`hive can't keep the expanded factory in ~/.hive/${EXPANDED}: ${error.message}`]);
   }
+}
+
+/** All that readFactory finds wrong with the factory in `folder`. */
+function problemsOf(folder: string): string[] {
+  try {
+    readFactory(folder);
+    return [];
+  } catch (error) {
+    if (!(error instanceof FactoryError)) throw error;
+    return error.problems;
+  }
+}
+
+/**
+ * A problem for each skill in the factory's own folder, since in the spec a skill
+ * reaches a worker just by being there, and hive gives no agent one. `ofWorkers`
+ * is what readWorkers finds wrong. An expanded factory has none, since hive wrote
+ * each of its files, and a prompt that an import has in a SKILL.md is one of them.
+ */
+function skillProblems(folder: string, ofWorkers: string[]): string[] {
+  if (path.dirname(path.resolve(folder)) === path.join(homedir(), ".hive", EXPANDED)) return [];
+  let workers: string[] = [];
+  try {
+    workers = readdirSync(path.join(folder, "workers")).sort();
+  } catch {
+    // There are none, or readWorkers tells why they can't be read.
+  }
+  return [
+    ...skillsIn(folder, "skills"),
+    ...workers.flatMap((name) => {
+      const isTold = ofWorkers.some((problem) => problem.startsWith(`workers/${name}/worker.md: it can't be read:`)); // Most likely for the same reason, such as a closed folder.
+      return skillsIn(folder, `workers/${name}/skills`).filter((problem) => !isTold || !problem.startsWith(`workers/${name}/skills: it can't be read:`));
+    }),
+  ];
+}
+
+/** A problem for each skill at any depth in the folder `at` of the factory in `folder`, and for each folder there that can't be read. It follows links, but for one that leads back to a folder that it is in, of which `above` has the real paths. */
+function skillsIn(folder: string, at: string, above: string[] = []): string[] {
+  const here = path.join(folder, at);
+  const unread = (error: unknown, file: string) => (isMissing(path.join(folder, file), error) ? [] : [`${file}: it can't be read: ${(error as Error).message}`]);
+  let names: string[];
+  let real: string;
+  try {
+    names = readdirSync(here).sort();
+    real = realpathSync(here);
+  } catch (error) {
+    return unread(error, at);
+  }
+  if (above.includes(real)) return [];
+  const own: string[] = [];
+  const below: string[] = [];
+  for (const name of names) {
+    const file = `${at}/${name}`;
+    const isSkill = name === "SKILL.md";
+    try {
+      if (statSync(path.join(folder, file)).isDirectory()) below.push(...skillsIn(folder, file, [...above, real]));
+      else if (isSkill) own.push(`${at}: hive gives no agent a skill yet`);
+    } catch (error) {
+      if (isSkill) own.push(`${at}: hive gives no agent a skill yet`); // Meant as one, also when it can't be read.
+      else below.push(...unread(error, file));
+    }
+  }
+  return [...own, ...below];
 }
 
 /** Reads as readFile does, and keeps the bytes of each file in `files`, by its path from `folder`, so that none is read again. */
