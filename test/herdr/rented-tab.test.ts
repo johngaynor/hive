@@ -69,7 +69,7 @@ test("rented.ts gives no cost while no dispatcher runs", async (t) => {
   assert.deepEqual(await rentedNow(), { machines: [], cost: null });
 });
 
-const LOW = ": the dispatcher rents a machine for each run that waits, 5 at most, and gives each back after 3 minutes with no run.";
+const LOW = ": the dispatcher rents a machine for each run that has waited 10 minutes, 5 at most, and gives each back after 3 minutes with no run. A run that no busy machine could take doesn't wait.";
 const LOW_UNTIL = `The level is low until 22 Dec 16:02, and then off${LOW}\n1 machine is rented.`;
 const OFF = "The level is off: the dispatcher rents no machines, and gives each one that is rented back once it has no run and no run waits for it.\nNo machine is rented.\nNo dispatcher is running, so this counts once one runs.";
 const NO_LEVEL = "~/.hive/dispatcher/rent-level has no level that hive knows. The levels are low, moderate, aggressive, max and off. Set one with hive rent level <level>.";

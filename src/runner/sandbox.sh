@@ -2,8 +2,8 @@
 # no dispatcher in the checkout too. These are only functions, in bash. worker.ts
 # puts this file before worker.sh, and tests.ts before what runs just test. It
 # keeps from the tests the user's keys and sign-ins, what would run later outside
-# the sandbox, Docker's sockets, through which a container could do all that, and
-# the ssh-agent's, through which they could use the user's keys.
+# the sandbox, and the sockets of other programs, which could do all that for them,
+# such as Docker's, through a container, and the ssh-agent's, with the user's keys.
 #
 # They go by these:
 # - $sandbox: sandbox-exec.
@@ -23,7 +23,8 @@
 # - ${writable-}: the folders of the run that the tests can write, one full path to a line: on a worker the run's own
 #   folder, and in the checkout the checkout and its git folders. Besides these they can write only the temporary
 #   folders, /dev and the package caches in the home folder, but not the folders in those that npx and corepack run
-#   code from, as sandbox_args has them.
+#   code from, as sandbox_args has them. The sockets in the folders of the run and in TMPDIR are the only ones that
+#   they can connect to, but for those of the system that sandbox.sb names.
 
 # The real path of $1, which is a full one, with no links in it, as the sandbox goes by those. One that isn't there is
 # where it would be. Only the shell's own commands and readlink, as the PATH may have no others.
@@ -104,11 +105,13 @@ git_lines() {
   done <<< "${git_rules-}"
 }
 
-# The sockets that the tests can't connect to or open, as sandbox.sb takes them in SOCKETS, each as a regular
-# expression of real paths. Docker's would let them start a container that has the home folder: one for each real
-# path of ~/.docker/run and of /var/run/docker.sock, which matches it and all in it. The ssh-agent's would let them
-# use the user's keys: each real path of $agent_socket, where that is a full path, and launchd's Listeners, where
-# a test could find the agent's socket itself.
+# The sockets that the tests can't connect to or open, also in a folder whose others they can, as sandbox.sb takes
+# them in SOCKETS, each as a regular expression of real paths. It goes by the paths alone, so sandbox_args has Docker's
+# and the ssh-agent's among what can't be written too, which keeps the folders above them in place.
+# Docker's would let them start a container that has the home folder: one for each real path of ~/.docker/run and of
+# /var/run/docker.sock, which matches it and all in it. The ssh-agent's would let them use the user's keys: each real
+# path of $agent_socket, where that is a full path, and launchd's Listeners, where a test could find the agent's
+# socket itself.
 socket_lines() {
   local place
   places "$HOME/.docker/run" /var/run/docker.sock | while IFS= read -r place; do
@@ -150,6 +153,9 @@ sandbox_args() {
     if [ -n "$place" ]; then set -- "$@" "$place"; fi
   done <<< "${writable-}"
   if [ -n "${TMPDIR-}" ]; then set -- "$@" "${TMPDIR%/}"; fi
+  # Only in these can the tests connect to a socket. In the other folders that they can write, such as /private/tmp,
+  # programs of the user's have theirs, such as tmux.
+  args+=(-D "SOCKET_FOLDERS=$(places "$@")")
   args+=(-D "WRITABLE=$(places "$@" /private/tmp /private/var/tmp /private/var/folders /dev "$HOME/.npm" "$HOME/.cache" "$HOME/Library/Caches")")
   args+=(-D "UNREADABLE=$(places ${unreadable[@]+"${unreadable[@]}"} "$HOME/Library/Keychains" "$sealed")")
   args+=(-D "UNREADABLE_START=$(places ${starts[@]+"${starts[@]}"} | while IFS= read -r place; do echo "^$(plain_regex "$place")"; done)")
@@ -166,6 +172,12 @@ sandbox_args() {
   esac
   # The folders of the caches that npx and corepack run code from, without checking it.
   set -- "$@" "$HOME/.npm/_npx" "$HOME/.cache/node/corepack"
+  # The sockets of socket_lines that can be in a folder that the tests can write. Moved with a folder above it, one
+  # would be at a path that SOCKETS doesn't have.
+  set -- "$@" "$HOME/.docker/run" /var/run/docker.sock
+  case ${agent_socket-} in
+    /*) set -- "$@" "$agent_socket" ;;
+  esac
   args+=(-D "UNWRITABLE=$(places "$hive_checkout" "$HOME/Library/LaunchAgents" "$@"; links "$HOME/.npm" "$HOME/.cache" "$HOME/.cache/node")")
   args+=(-D "GIT=$(git_lines)")
   args+=(-D "SOCKETS=$(socket_lines)")
