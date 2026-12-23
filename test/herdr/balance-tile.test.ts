@@ -109,11 +109,16 @@ for (const [what, said, texts] of DRAWN) {
 /** What those are of the element, or null for one that it wasn't given, since any name that isn't there reads as a method of the kit's. */
 const its = (el: any, ...names: string[]) => names.map((name) => (name in el ? el[name] : null));
 
-/** The Scaler column that the tile draws: the word over the frame, the choices in their order, those of them that are marked, and the caption. */
+/** The Scaler column that the tile draws: the word over the frame, the choices in their order, those of them that are marked, and the caption. It fails when a choice is marked only in part, so that the others are known to have nothing of the mark. */
 function scaler(ids: Map<string, any>) {
   const textOf = (el: any) => drawn(el).texts.map(({ text }) => text).join(" ");
   const [word, frame, caption] = ids.get("balance-scaler").kids;
-  const isMarked = (choice: any) => isDeepStrictEqual(its(choice, "fill", "color", "bold"), ["foreground", "background", true]);
+  const isMarked = (choice: any) => {
+    const look = its(choice, "fill", "color", "bold");
+    if (isDeepStrictEqual(look, ["foreground", "background", true])) return true;
+    assert.deepEqual(look, [null, "muted", null], `${textOf(choice)} has nothing of the mark`);
+    return false;
+  };
   return { word: textOf(word), choices: frame.kids.map(textOf), marked: frame.kids.filter(isMarked).map(textOf), caption: textOf(caption) };
 }
 const CHOICES = ["Off", "Low", "Moderate", "Aggressive"];
@@ -131,13 +136,11 @@ for (const [level, ends, marked] of MARKED) {
     const row = ids.get("balance-body");
     assert.deepEqual(row.kids.map((kid: any) => kid.elementId), ["balance-chart", "balance-scaler"]);
     assert.deepEqual([...its(row, "apart"), ...its(column, "wide", "fixed", "apart")], [12, 82, true, 4]);
-    assert.deepEqual(its(ids.get("balance-chart"), "leastWide", "fixed"), [0, null], "the chart takes the room that is left");
+    assert.deepEqual(its(ids.get("balance-chart"), "grows", "leastWide", "fixed"), [true, 0, null], "the chart takes the room that is left");
     const [word, frame, caption] = column.kids;
     assert.deepEqual([...its(word, "textSize"), ...its(frame, "edge", "corner", "apart"), ...its(caption, "textSize")], [11, "input", 6, 1, 10]);
-    for (const choice of frame.kids) {
-      assert.deepEqual(its(choice, "high", "corner", "textSize"), [21, 4, 11]);
-      assert.deepEqual(its(choice, "click", "press", "pointer", "hovered"), [null, null, null, null]);
-    }
+    for (const choice of frame.kids) assert.deepEqual(its(choice, "high", "corner", "textSize"), [21, 4, 11]);
+    for (const el of [row, column, word, frame, caption, ...frame.kids]) assert.deepEqual(its(el, "click", "press", "pointer", "hover", "hovered"), [null, null, null, null, null], "nothing takes a click, or looks as if it did");
   });
 }
 
