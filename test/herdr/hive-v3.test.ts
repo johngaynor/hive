@@ -13,7 +13,7 @@ function nodes(node: any): any[] {
 
 const byId = (layout: any, id: string) => nodes(layout).find((node) => node.id === id);
 
-test("hive-v3 has the root of hive, no sidebar, a head row, and under it a stack of Overview, with Chat and the tiles in two columns, Compute, with its three tiles, each at its size, and Settings, with the tile Space and the block of the other columns", () => {
+test("hive-v3 has the root of hive, no sidebar, a head row, and under it a stack of Overview, with Chat and the tiles in two columns, Cards and Compute, each with its three tiles, each at its size, and Settings, with the tile Space and the block of the other columns", () => {
   const v3 = layoutOf("hive-v3");
   const hive = layoutOf("hive");
   const { children: [window, bar, ...more], ...root } = v3;
@@ -87,6 +87,28 @@ test("hive-v3 has the root of hive, no sidebar, a head row, and under it a stack
             ],
           },
           {
+            id: "v3-cards",
+            type: "column",
+            resizable: false,
+            children: [
+              gap("v3-cards-top"),
+              {
+                id: "v3-cards-body",
+                type: "row",
+                resizable: false,
+                children: [
+                  gap("v3-cards-left"),
+                  box("v3-cards-tiles", "column", { weight: 1 }, [
+                    tile("v3-pipeline", { weight: 1 }, { part: "pipeline" }),
+                    box("v3-cards-lower", "row", { px: 400 }, [tile("v3-card-timeline", { weight: 1 }, { part: "card-timeline" }), tile("v3-flow", { px: 560 }, { part: "flow" })]),
+                  ]),
+                  gap("v3-cards-right"),
+                ],
+              },
+              gap("v3-cards-bottom"),
+            ],
+          },
+          {
             id: "v3-compute",
             type: "column",
             resizable: false,
@@ -146,7 +168,7 @@ function start(name: string, kept: string, more: object = {}) {
 }
 
 const BUTTONS = ["view-layout-vibe", "view-layout-v3"];
-const SWITCH = ["v3-view-overview", "v3-view-compute", "v3-view-settings"];
+const SWITCH = ["v3-view-overview", "v3-view-cards", "v3-view-compute", "v3-view-settings"];
 
 for (const kept of ["vibe", "work"]) {
   test(`in hive-v3, with ${kept} kept, the head row has the logo, the space selector and the switch, with Overview lit, at the left, the six counts in its middle, and the two layout buttons, with V3 lit, and no gear at the right, and nothing opens a view of Vibe`, async () => {
@@ -156,7 +178,7 @@ for (const kept of ["vibe", "work"]) {
     const { applyLayout }: any = await import("../../herdr/mods/hive/layout.js");
     const row = new ViewsHead().draw(THEME);
     const { texts, ids } = drawn(row);
-    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Compute", "Settings", "–", "need you", "–", "working", "–", "rented", "–/h", "–", "tests", "–", "weekly", "–", "rented today", "Vibe", "V3"]);
+    assert.deepEqual(texts.map(({ text }) => text), ["Space", "api", "Overview", "Cards", "Compute", "Settings", "–", "need you", "–", "working", "–", "rented", "–/h", "–", "tests", "–", "weekly", "–", "rented today", "Vibe", "V3"]);
     assert.deepEqual([...ids.keys()].filter((id) => typeof id === "string"), ["v3-logo", "space-selector", "space-selector-face", "v3-switch", ...SWITCH, "v3-counts", "v3-count-needs", "v3-count-working", "v3-count-rented", "v3-count-tests", "v3-count-weekly", "v3-count-today", ...BUTTONS]);
     assert.deepEqual([...SWITCH, ...BUTTONS].filter((id) => ids.get(id).fill === "selected"), ["v3-view-overview", "view-layout-v3"]);
     const [logo, selector, toggle, , counts, , end] = row.kids;
@@ -253,6 +275,13 @@ const CLICKS: [from: string, to: string, runs: unknown[]][] = [
   ["settings", "overview", [selects("overview")]],
   ["settings", "compute", [selects("compute")]],
   ["settings", "settings", []],
+  ["overview", "cards", [selects("cards")]],
+  ["cards", "overview", [selects("overview")]],
+  ["cards", "compute", [selects("compute")]],
+  ["compute", "cards", [selects("cards")]],
+  ["cards", "settings", [selects("settings")]],
+  ["settings", "cards", [selects("cards")]],
+  ["cards", "cards", []],
 ];
 for (const [from, to, runs] of CLICKS) {
   test(`in hive-v3, with ${from} showing, a click on ${to} ${runs.length === 0 ? "does nothing" : "shows that one, and lights its button"}`, async (t) => {
@@ -297,6 +326,24 @@ test("Compute shows again after a visit to Vibe, though Herdr loads the layout w
   assert.equal((await headRow()).get("v3-view-compute").fill, "selected");
   assert.deepEqual(world.sets, []);
 });
+
+/** Each row is a tile of Cards, by its id in the layout, and its title. */
+const CARDS_TILES: [id: string, title: string][] = [["v3-pipeline", "Pipeline"], ["v3-card-timeline", "Card timeline"], ["v3-flow", "Flow"]];
+for (const [id, title] of CARDS_TILES) {
+  test(`the tile ${title} of Cards has only its title, in the design's frame, and reads nothing`, async () => {
+    start("hive-v3", "vibe");
+    world.props = byId(world.layout, `${id}-tile`).content.props;
+    const Hive = (await import("../../herdr/mods/hive/main.js")).default;
+    const cx = context();
+    const block: any = new Hive();
+    block.init({}, cx);
+    const { ids, texts } = drawn(block.render(cx));
+    const { edge, corner, fill, whole, kids: [head, ...more] } = ids.get("tile");
+    assert.deepEqual([edge, corner, fill, whole, head.kids, head.color, head.textSize, head.bold, more], ["border", 8, "background", true, [title], "foreground", 13, true, []]);
+    assert.deepEqual(texts.map(({ text }) => text), [title]);
+    assert.deepEqual([world.asked, cx.timers], [[], []]);
+  });
+}
 
 test("the tile Space of Settings has its title and under it the sections Space, Factory, Repos and Designs of the space that is picked, in the design's frame, and scrolls by itself", async (t) => {
   start("hive-v3", "vibe", { spaces: [{ id: "s1", name: "api", folder: "/code/api", active: true, tabs: [] }] });
@@ -356,7 +403,7 @@ test("the block beside Space in Settings has three columns as wide as each other
   assert.ok(!("mostHigh" in draw(Infinity).get("settings-linear-body")), "until the block has been measured, it is as high as it needs");
 });
 
-test("the Chat section asks Herdr to show and focus the chat while Overview shows, and in Vibe whichever view was chosen, and for nothing while Compute shows or has yet to show again after a visit to Vibe", async (t) => {
+test("the Chat section asks Herdr to show and focus the chat while Overview shows, and in Vibe whichever view was chosen, and for nothing while Cards or Compute shows or Compute has yet to show again after a visit to Vibe", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW }); // Chat asks for the same again after 200 ms.
   backAfter(t);
   const folder = "/code/api";
@@ -375,6 +422,8 @@ test("the Chat section asks Herdr to show and focus the chat while Overview show
   };
   const shown = [["layout.select", { stack: "chat-body", child: "chat-pane" }], ["agent.focus", { terminal: "t1" }]];
   assert.deepEqual(asks(), shown);
+  await goTo("cards");
+  assert.deepEqual(asks(), [], "in Cards");
   await goTo("compute");
   assert.deepEqual(asks(), []);
   world.layout = layoutOf("hive");
