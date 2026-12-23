@@ -1,7 +1,8 @@
 // Starts hive: rent
 // hive rent profile names the AWS profile that hive runs aws with: what it checks
 // before it saves the name, and which profile each hive rent command then gives
-// aws. scaler-log.test.ts has the dispatcher with one.
+// aws. With no name it says which profile holds, and with --none it removes it.
+// scaler-log.test.ts has the dispatcher with one.
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -60,6 +61,28 @@ for (const before of [null, "older\n"]) {
   });
 }
 
+const OWN = "hive asks AWS with this computer's own sign-in.\n";
+
+/** Each row is the text of the file before, or null for none, and what hive rent profile alone then says. */
+const HOLDS: [before: string | null, says: string][] = [
+  [null, OWN],
+  ["hive-rent\n", "hive asks AWS with the profile hive-rent.\n"],
+  ["a b\n", OWN], // It counts as none.
+];
+
+for (const [before, holds] of HOLDS) {
+  for (const [args, says, after] of [[[], holds, before], [["--none"], OWN, null]] as [string[], string, string | null][]) {
+    test(`with ${before === null ? "no file" : `a file that has ${JSON.stringify(before)}`}, ${["hive rent profile", ...args].join(" ")} says with what hive asks AWS, asks it nothing and ${after === null ? "leaves no file" : "leaves the file"}`, async (t) => {
+      begin(t, before);
+      const calls = fakeAws(t, ONE);
+      assert.deepEqual(await rent("profile", ...args), { status: 0, stdout: says, stderr: "" });
+      assert.equal(saved(), after);
+      assert.deepEqual(await rent("profile"), { status: 0, stdout: says, stderr: "" }, "it says the same from then on");
+      assert.deepEqual(calls(), []);
+    });
+  }
+}
+
 /** Each row is what aws answers, or null when there is none, what the command says, and the name that it is given when that isn't hive-rent. */
 const FAILURES: [what: string, answer: AwsAnswer | null, stderr: string, name?: string][] = [
   ["aws fails", { says: "\nThe config profile (hive-rent)\n  could not be found.\n" }, cantReach("hive-rent", "The config profile (hive-rent) could not be found")],
@@ -103,6 +126,8 @@ const UNREAD = "The AWS profile that hive rents with can't be read from ~/.hive/
 /** Each row is a command that needs the file, its exit code, what it says of the file, with ~ for the test's home folder, and the profile of each aws that it runs. */
 const UNUSABLE: [args: string[], status: number, says: string, profiles: string[]][] = [
   [["profile", "hive-rent"], 1, "The AWS profile can't be saved to ~/.hive/dispatcher/aws-profile: EISDIR", ["hive-rent"]],
+  [["profile"], 1, UNREAD, []],
+  [["profile", "--none"], 1, "The AWS profile can't be removed from ~/.hive/dispatcher/aws-profile: ", []],
   [[], 1, UNREAD, []],
   [["level"], 0, `How many machines are rented can't be told.\n${UNREAD}`, []],
 ];
@@ -164,12 +189,12 @@ for (const [args, awsOf, calls, text = "hive-rent\n"] of COMMANDS) {
   });
 }
 
-for (const args of [[], ["--none"], ["hive-rent", "more"]]) {
-  test(`${["hive rent profile", ...args].join(" ")} prints the usage, which has the command, and changes nothing`, async (t) => {
+for (const args of [["hive-rent", "more"], ["--none", "more"]]) {
+  test(`${["hive rent profile", ...args].join(" ")} prints the usage, which has the three forms of the command, and changes nothing`, async (t) => {
     begin(t, "older\n");
     const calls = fakeAws(t, ONE);
     assert.deepEqual(await rent("profile", ...args), { status: 2, stdout: "", stderr: `${USAGE}\n` });
-    assert.match(USAGE, /\n  hive rent profile <name> +\S/);
+    for (const form of [/\n  hive rent profile <name> +\S/, /\n  hive rent profile {2,}\S/, /\n  hive rent profile --none +\S/]) assert.match(USAGE, form);
     assert.deepEqual([calls(), saved()], [[], "older\n"]);
   });
 }

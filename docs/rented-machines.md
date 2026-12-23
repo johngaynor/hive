@@ -294,8 +294,9 @@ To make a profile that doesn't expire:
 
 - **The name can't be empty or have a space or a control character.** `hive rent profile` refuses such a name with `An AWS profile's name has no spaces.` A file that has one counts as no profile.
 - **hive gives `aws` the name as `AWS_PROFILE`,** in place of one in the environment that hive runs in. It leaves the rest of that environment as it is. There, `aws` takes an access key in `AWS_ACCESS_KEY_ID` before the profile's key, and a region in `AWS_REGION` or `AWS_DEFAULT_REGION` before the profile's region, so set none of them there.
-- **To go back to this computer's own sign-in,** remove the file `~/.hive/dispatcher/aws-profile`.
-- **When the file is there but can't be read,** hive says why, and doesn't ask AWS with the other sign-in instead. Only `hive rent profile <name>` still asks AWS, with the name that you give it, since it doesn't read the file. It then puts a new file in its place, which mends one that you have no permission to read. A folder in its place you have to remove yourself.
+- **To see which one holds,** run `hive rent profile` alone. It says `hive asks AWS with the profile <name>.`, or `hive asks AWS with this computer's own sign-in.` when no profile is set. It doesn't check at AWS that the profile still works, which `hive rent` shows.
+- **To go back to this computer's own sign-in,** run `hive rent profile --none`. It removes the file, asks AWS nothing and says `hive asks AWS with this computer's own sign-in.`, also when no profile was set.
+- **When the file is there but can't be read,** hive says why, and doesn't ask AWS with the other sign-in instead. `hive rent profile` alone then ends with 1. Only `hive rent profile <name>` still asks AWS, with the name that you give it, since it doesn't read the file. It then puts a new file in its place, which mends one that you have no permission to read. `hive rent profile --none` removes such a file. A folder in its place you have to remove yourself.
 
 `hive rent`, `hive rent up` and `hive rent down` start by asking AWS which machines are rented. When that fails, they end with 1 and say why, and `hive rent down` changes nothing:
 
