@@ -1,7 +1,7 @@
 // Prints which events the notifier sends, as { on, problem } in JSON: the events
 // that ~/.hive/notify switches on, and why the file couldn't be followed, or null.
 // Given on or off and an event, it switches that event so first. The settings
-// dialog runs this, so that hive's own code reads and writes the file.
+// run this, so that hive's own code reads and writes the file.
 
 import { EVENT_NAMES, readSwitches, saveSwitches } from "../../../src/notify/switches.ts";
 import type { EventName } from "../../../src/card/events.ts";

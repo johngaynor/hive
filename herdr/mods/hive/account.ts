@@ -2,7 +2,7 @@
 // JSON: the name of its folder in ~/.hive/accounts, or null for the account that
 // claude itself is signed in to, and the command that signs in to it when that
 // folder is missing. Given `--folder <name>` or `--default`, it sets that first.
-// The settings dialog runs this, so that hive's own code reads and writes the file.
+// The settings run this, so that hive's own code reads and writes the file.
 
 import { readAccount, saveAccount } from "../../../src/agent/billing.ts";
 
