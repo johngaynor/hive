@@ -288,7 +288,15 @@ async function untilStopped(work: (stop: AbortSignal) => Promise<boolean | void>
     });
   }
   process.chdir(homedir()); // The folder it was started in may be a card's, which goes once the card has merged.
-  const again = await work(stop.signal);
+  let again: boolean | void;
+  try {
+    again = await work(stop.signal);
+  } catch (error) {
+    if (!(error instanceof HiveError)) throw error;
+    await hearInterrupt(); // A Ctrl-C reaches the ps that it asks for its lock too, and may be all that went wrong.
+    if (stop.signal.aborted) process.exit(code);
+    throw error;
+  }
   if (again) await hearInterrupt(); // Nothing may come between this and the new code, which wouldn't know of a stop.
   if (again && !stop.signal.aborted) startAgain();
   process.exit(code);

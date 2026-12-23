@@ -114,6 +114,7 @@
 29.1 test/runner/changed.test.ts
 1.0 test/runner/compute.test.ts
 22.1 test/runner/dispatcher-address.test.ts
+25.3 test/runner/dispatcher-bad-line.test.ts
 63.0 test/runner/dispatcher-ends.test.ts
 72.5 test/runner/dispatcher-goes-back.test.ts
 25.7 test/runner/dispatcher-purge.test.ts
@@ -122,11 +123,12 @@
 56.4 test/runner/dispatcher-refuses.test.ts
 17.3 test/runner/dispatcher-restart-itself.test.ts
 42.6 test/runner/dispatcher-restart-off.test.ts
-16.0 test/runner/dispatcher-restart-queue.test.ts
+35.4 test/runner/dispatcher-restart-queue.test.ts
 32.3 test/runner/dispatcher-restart-stopped.test.ts
 20.8 test/runner/dispatcher-restart-waits.test.ts
 46.2 test/runner/dispatcher-shards.test.ts
 53.2 test/runner/dispatcher-shown.test.ts
+3.5 test/runner/escapes.test.ts
 6.1 test/runner/flaky-filed.test.ts
 1.6 test/runner/in-use.test.ts
 13.6 test/runner/load.test.ts
