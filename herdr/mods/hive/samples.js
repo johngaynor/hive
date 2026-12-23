@@ -11,6 +11,7 @@ import { samples as chatSamples } from "./chat.js";
 import { samples as dashboardSamples } from "./dashboard.js";
 import { samples as factoriesSamples } from "./factories.js";
 import { samples as limitsSamples } from "./limits.js";
+import { samples as macTileSamples } from "./mac-tile.js";
 import { samples as machinesSamples } from "./machines.js";
 import { samples as needsSamples } from "./needs.js";
 import { samples as pixelSamples } from "./pixel.js";
@@ -54,6 +55,7 @@ export const GROUPS = {
   needs: needsSamples,
   tile: tileSamples,
   "test-runs": runsTileSamples,
+  "mac-tile": macTileSamples,
   views: viewsSamples,
   bar: barSamples,
   settings: (t, { settings }) => settings.samples(t),
